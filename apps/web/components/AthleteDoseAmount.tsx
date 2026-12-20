@@ -202,7 +202,7 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
       {/* An always-mounted live region holding the dose in force: when a 409 brings in the winner it is announced with its lead. */}
       <div className="space-y-[var(--s1)]" role="status" data-testid="dose-saved-now-block">
         {open && winnerShown && dose ? <p className="t-label" data-testid="dose-saved-now">{DOSE_WINNER_LEAD}</p> : null}
-        {dose ? <DoseShown dose={dose} /> : null}
+        {dose ? <DoseShown key={dose.dose_id} dose={dose} /> : null}
       </div>
       {ais ? (
         <div className="space-y-[var(--s1)]" data-testid="ais-caffeine">

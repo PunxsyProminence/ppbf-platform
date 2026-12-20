@@ -305,7 +305,7 @@ function EntryView({ entry, dose, dosesRead, name, athleteId, onCorrected }: { e
           <p className="t-body" data-testid="coach-dose-check-line">{dose.check.line}</p>
           {dose.athlete_version ? (
             <div className="space-y-[var(--s1)]">
-              <button type="button" className="btn btn--ghost" aria-expanded={ownDose} onClick={() => setOwnDose((shown) => !shown)}>{ownDose ? hideWhatAthleteWroteLabel(name) : seeWhatAthleteWroteLabel(name)}</button>
+              <button type="button" className="btn btn--ghost" aria-expanded={ownDose} aria-label={`${ownDose ? hideWhatAthleteWroteLabel(name) : seeWhatAthleteWroteLabel(name)}: ${COACH_DOSE_AMOUNT_LABEL}`} onClick={() => setOwnDose((shown) => !shown)}>{ownDose ? hideWhatAthleteWroteLabel(name) : seeWhatAthleteWroteLabel(name)}</button>
               {ownDose ? (
                 <div className="space-y-[var(--s1)]" data-testid="what-athlete-wrote-dose">
                   <p className="t-label">{whatAthleteWroteHeading(name)}</p>

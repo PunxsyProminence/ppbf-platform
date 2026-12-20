@@ -143,13 +143,15 @@ test('a dose a coach wrote carries the athlete\'s own earlier dose one press awa
     ], long_road: null, more: false }),
   });
   await show();
-  expect(screen.getAllByRole('button', { name: 'See what Sam wrote' })).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: 'See what Sam wrote' }));
+  // The dose's button is named apart from the entry words' ("See what Sam wrote"), from an existing word, so a screen reader can tell them apart.
+  expect(screen.getAllByRole('button', { name: 'See what Sam wrote: Dose amount' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'See what Sam wrote' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'See what Sam wrote: Dose amount' }));
   const own = within(screen.getByTestId('what-athlete-wrote-dose'));
   expect(own.getByText('What Sam wrote')).toBeTruthy();
   expect(own.getByText('Dose amount: 3.5 g per day, split dose')).toBeTruthy();
   expect(screen.getAllByTestId('coach-dose-check-line')).toHaveLength(3);
-  fireEvent.click(screen.getByRole('button', { name: 'Hide what Sam wrote' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide what Sam wrote: Dose amount' }));
   expect(screen.queryByTestId('what-athlete-wrote-dose')).toBeNull();
 });
 
@@ -161,7 +163,7 @@ test('a dose version of the wrong type or shape refuses the dose part whole, and
   await show();
   expect(screen.getByTestId('coach-supplement-entry')).toBeTruthy();
   expect(screen.queryByTestId('coach-dose')).toBeNull();
-  expect(screen.queryByRole('button', { name: 'See what Sam wrote' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^See what Sam wrote/ })).toBeNull();
 });
 
 test('an entry a coach wrote carries the athlete\'s own earlier entry one press away', async () => {
