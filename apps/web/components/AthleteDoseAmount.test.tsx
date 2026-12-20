@@ -17,7 +17,7 @@ import AthleteDoseAmount, { asDose, type Dose } from './AthleteDoseAmount';
 
 const check = (status: string, line: string) => ({ status, line });
 const doseRow = (over: Record<string, unknown> = {}) => ({
-  dose_id: 'd-1', use_id: 'u-1', amount: 4, unit: 'g', per: 'day', split: false, written_by: 'athlete', check: check('inside', 'Inside the Long Road range. This compares numbers; it is not advice to take it.'), ...over,
+  dose_id: 'd-1', use_id: 'u-1', amount: 4, unit: 'g', per: 'day', split: false, written_by: 'athlete', written_at: '2026-12-19T15:00:00.000Z', check: check('inside', 'Inside the Long Road range. This compares numbers; it is not advice to take it.'), ...over,
 });
 const dose = (over: Record<string, unknown> = {}): Dose => asDose(doseRow(over)) as Dose;
 
@@ -122,6 +122,15 @@ test('the AIS caffeine lines: a Caffeine entry shows the one for the athlete\'s 
   expect(screen.queryByTestId('ais-caffeine')).toBeNull();
 });
 
+test('a dose amount a COACH wrote says "Corrected by your coach on <date>" above the amount and the check; an athlete\'s own dose never does', () => {
+  const coach = mount({ dose: dose({ written_by: 'staff', amount: 6 }) });
+  expect(screen.getByTestId('corrected-by-coach').textContent).toMatch(/^Corrected by your coach on \S+/);
+  expect(screen.getByText('Dose amount: 6 g per day')).toBeTruthy();
+  coach.unmount();
+  mount({ dose: dose() });
+  expect(screen.queryByTestId('corrected-by-coach')).toBeNull();
+});
+
 test('a dose that cannot be shown whole is refused: no check line, an unknown unit, an unknown per, a non-number amount, no writer', () => {
   expect(asDose(doseRow())).not.toBeNull();
   expect(asDose(doseRow({ check: null }))).toBeNull();
@@ -131,6 +140,8 @@ test('a dose that cannot be shown whole is refused: no check line, an unknown un
   expect(asDose(doseRow({ per: 'week' }))).toBeNull();
   expect(asDose(doseRow({ amount: '4' }))).toBeNull();
   expect(asDose(doseRow({ written_by: undefined }))).toBeNull();
+  expect(asDose(doseRow({ written_at: 'soon' }))).toBeNull();
+  expect(asDose(doseRow({ written_at: undefined }))).toBeNull();
 });
 
 test('a save the server accepted but whose answer cannot be read closes the form and asks the caller to read again, never "couldn\'t save"', async () => {

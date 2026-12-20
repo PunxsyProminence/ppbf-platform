@@ -57,7 +57,7 @@ const CHART = {
 };
 
 const doseRow = (useId: string, over: Record<string, unknown> = {}) => ({
-  dose_id: `d-${useId}`, use_id: useId, amount: 4, unit: 'g', per: 'day', split: false, written_by: 'athlete', check: { status: 'inside', line: 'Inside the Long Road range. This compares numbers; it is not advice to take it.' }, ...over,
+  dose_id: `d-${useId}`, use_id: useId, amount: 4, unit: 'g', per: 'day', split: false, written_by: 'athlete', written_at: '2026-12-19T15:00:00.000Z', check: { status: 'inside', line: 'Inside the Long Road range. This compares numbers; it is not advice to take it.' }, ...over,
 });
 const DOSE_AFTER_POST = doseRow('u-1', { amount: 5, check: { status: 'outside', line: 'Above the Long Road range (3–5 g/day). This compares numbers; ask your coach.' } });
 

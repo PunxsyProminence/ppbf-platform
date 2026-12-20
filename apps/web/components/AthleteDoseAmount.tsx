@@ -3,6 +3,7 @@
 import { useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
 import {
   ADD_DOSE_AMOUNT_LABEL,
@@ -21,6 +22,7 @@ import {
   SPLIT_DOSE_LABEL,
   aisCaffeineAdultLine,
   aisCaffeineYouthLine,
+  correctedByCoachLine,
   type DosePerKey,
   type DoseUnitKey,
 } from '@/src/shared/nutritionLogLines';
@@ -45,6 +47,8 @@ export interface Dose {
   readonly per: DosePerKey;
   readonly split: boolean;
   readonly written_by: 'athlete' | 'staff';
+  /** When the row was written (a parseable time, or the dose is refused). */
+  readonly written_at: string;
   readonly check: DoseCheck;
 }
 
@@ -59,9 +63,10 @@ export function asDose(value: unknown): Dose | null {
   if (typeof row.dose_id !== 'string' || typeof row.use_id !== 'string' || typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return null;
   if (!isUnit(row.unit) || !isPer(row.per) || typeof row.split !== 'boolean') return null;
   if (row.written_by !== 'athlete' && row.written_by !== 'staff') return null;
+  if (typeof row.written_at !== 'string' || Number.isNaN(Date.parse(row.written_at))) return null;
   if (!check || typeof check !== 'object' || typeof check.line !== 'string' || check.line === '') return null;
   if (check.status !== 'inside' && check.status !== 'outside' && check.status !== 'not_checked' && check.status !== 'unavailable') return null;
-  return { dose_id: row.dose_id, use_id: row.use_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_by: row.written_by, check: { status: check.status, line: check.line } };
+  return { dose_id: row.dose_id, use_id: row.use_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_by: row.written_by, written_at: row.written_at, check: { status: check.status, line: check.line } };
 }
 
 const BODY = { fontSize: 'var(--t-md)' } as const;
@@ -188,8 +193,12 @@ export default function AthleteDoseAmount({ useId: entryUseId, longRoadPick, isA
 }
 
 function DoseShown({ dose }: { dose: Dose }) {
+  // A dose amount a coach wrote reads "Corrected by your coach on <date>" (plan 2.7): never as the athlete's own number, which the check then judges. There is no "See what you wrote"
+  // here yet: the dose reader returns no athlete version (a server item, as #2888 did for the entries).
+  const wroteOn = dose.written_by === 'staff' ? gymDayIso(new Date(dose.written_at)) : null;
   return (
     <div className="space-y-[var(--s2)]">
+      {dose.written_by === 'staff' ? <p className="t-label" data-testid="corrected-by-coach">{correctedByCoachLine(formatGymDateNumeric(wroteOn ?? '') ?? wroteOn ?? '')}</p> : null}
       <p className="t-data" style={BODY}>
         {DOSE_AMOUNT_LABEL}: {dose.amount} {DOSE_UNIT_WORDS[dose.unit]} {DOSE_PER_WORDS[dose.per].toLowerCase()}{dose.split ? `, ${SPLIT_DOSE_LABEL.toLowerCase()}` : ''}
       </p>
