@@ -146,7 +146,8 @@ export function bodyProblems(body, containers, wanted, name) {
     for (const want of wanted) {
       const ofType = sentProbes.filter((probe) => isObject(probe) && probe.type === want.type);
       if (ofType.length !== 1) { found.push(`container ${JSON.stringify(live.name)}: ${ofType.length} ${want.type} probes sent, expected exactly 1`); continue; }
-      found.push(...covers(want, ofType[0], `${live.name}.${want.type}`));
+      // EXACTLY the repo's probe, both ways: the body is built with the repo's probes whole, so (unlike what Azure hands back) it carries no extra field.
+      if (!sameJson(want, ofType[0])) found.push(`${live.name}.${want.type}: expected ${JSON.stringify(want)}, sent ${JSON.stringify(ofType[0])}`);
     }
   });
   return found;

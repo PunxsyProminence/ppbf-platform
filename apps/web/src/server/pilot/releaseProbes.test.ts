@@ -41,7 +41,7 @@ const container = (extra: Record<string, unknown> = {}) => ({ name: 'app', image
 const livePrefixed = [{ ...wanted[0], httpGet: { ...wanted[0].httpGet, httpHeaders: [] }, successThreshold: 1 }];
 
 describe('deploy/containerapp-probes.json', () => {
-  it('is one startup check on /login, port 3000, about 110 s of room, inside Azure limits', () => {
+  it('is one startup check on /login, port 3000, about 100 s of room (the tenth attempt starts at 100 s), inside Azure limits', () => {
     expect(wanted).toHaveLength(1);
     expect(wanted[0]).toMatchObject({ type: 'Startup', httpGet: { path: '/login', port: 3000, scheme: 'HTTP' }, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 10 });
     expect(wanted[0].initialDelaySeconds + wanted[0].periodSeconds * wanted[0].failureThreshold).toBe(110);
@@ -426,6 +426,7 @@ describe('validate: the PATCH body is read before it is sent', () => {
     ['no startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [] }; return b; }, 'sent 0 probes, expected 1'],
     ['a second startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [wanted[0], wanted[0]] }; return b; }, 'sent 2 probes, expected 1'],
     ['a startup probe that is not the repo\'s', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], periodSeconds: 99 }] }; return b; }, 'periodSeconds'],
+    ['a startup probe with a field the repo\'s does not have', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], successThreshold: 1 }] }; return b; }, 'successThreshold'],
     ['a different probe type in place of the startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], type: 'Readiness' }] }; return b; }, '0 Startup probes sent'],
     ['another top-level property', (b) => ({ ...(b as object), tags: { a: 'b' } }), 'not exactly { properties: { template: { containers } } }'],
     ['another template property', (b) => ({ properties: { template: { ...containersOfTemplate(b), scale: { minReplicas: 0 } } } }), 'not exactly { properties: { template: { containers } } }'],
