@@ -38,6 +38,7 @@ import {
   reviewOutcome,
 } from './interventionEvidence';
 import { RECORD_CHANGED_MESSAGE } from './interventionExecutions';
+import { readLessonLedgerInputs } from './lessonLedgerInputs';
 
 // Lane N3-02's route-level block (bottom of this file) drives the real
 // routes. They take their principal from here; everything else in the module
@@ -1205,5 +1206,147 @@ describe('through the routes: revise, unlink and correct, and what the next read
       expect(await runsUnder(['cmp-ath-1', 'cmp-ath-2', 'cmp-gym-1', 'cmp-gym-2', 'cmp-gone-1'])).toEqual([]);
       expect(await ledger()).toBe(before);
     });
+  });
+});
+
+// Build item 11 (#2919): the ledger read for the lesson engine, against real rows. Nothing calls it yet, so this is its proof. The two lesson columns come from the learning-loop
+// migration, applied here to this test's own database only (the shared chain above is left as it is).
+describe('readLessonLedgerInputs against real rows', () => {
+  const LEARNING_LOOP_FILE = 'pilot_slice_postgres_learning_loop_migration.sql';
+
+  async function ledgerDatabase(name: string): Promise<Client> {
+    const client = await freshDatabase(name);
+    await client.query(await fs.readFile(path.join(INFRA_DIR, LEARNING_LOOP_FILE), 'utf8'));
+    await client.query(migrationSql); // the outcome-reviews table
+    // The creator guard on behaviour names reads account-lifecycle columns this suite's migration chain does not carry, and it is not what is under test: it is switched off on this
+    // throwaway database only, for the one seed row.
+    await client.query('alter table pilot.behaviour_keys disable trigger trg_behaviour_keys_guard');
+    await client.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, 'guard_height', 'Guard height', 'SK-DEF-01', $2)`,
+      [ORG_ID, ADMIN_ID],
+    );
+    await client.query(`update pilot.intervention_protocols set behaviour_key = 'guard_height' where organization_id = $1 and protocol_id = 'proto-1'`, [ORG_ID]);
+    await client.query(
+      `update pilot.intervention_executions
+          set trained_task_context_key = 'drill:round-3-guard', actual_start = '2026-11-02T18:00:00Z', actual_end = '2026-11-02T19:00:00Z'
+        where organization_id = $1 and execution_id = 'exec-1'`,
+      [ORG_ID],
+    );
+    return client;
+  }
+
+  async function reading<T>(name: string, body: (client: Client) => Promise<T>): Promise<T> {
+    const client = await ledgerDatabase(name);
+    process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(name);
+    // db.ts only honors this when NODE_ENV is exactly 'test' (Jest sets it).
+    process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+    try {
+      return await body(client);
+    } finally {
+      await closePool();
+      await client.end();
+    }
+  }
+
+  test('an execution with no review: the intervention is built from the ledger, the review is null, no gaps', async () => {
+    await reading('ledger_input_none', async () => {
+      const result = await readLessonLedgerInputs(ORG_ID, 'exec-1');
+      expect(result).toMatchObject({ gaps: [], review: null });
+      expect(result?.intervention).toMatchObject({
+        interventionId: 'exec-1',
+        organizationId: ORG_ID,
+        athleteId: ATHLETE_ID,
+        behaviourKey: 'guard_height',
+        trainedTaskContextKey: 'drill:round-3-guard',
+        startedAt: '2026-11-02T18:00:00.000Z',
+        endedAt: '2026-11-02T19:00:00.000Z',
+      });
+    });
+  });
+
+  test('an active review is returned as the coach wrote it; a superseded one on the same execution is not', async () => {
+    await reading('ledger_input_review', async (client) => {
+      await insertReview(client, 'rev-old', { status: 'superseded' });
+      await insertReview(client, 'rev-now');
+      const result = await readLessonLedgerInputs(ORG_ID, 'exec-1');
+      expect(result?.gaps).toEqual([]);
+      expect(result?.review).toMatchObject({
+        organizationId: ORG_ID,
+        reviewId: 'rev-now',
+        executionId: 'exec-1',
+        hypothesisResult: 'supported',
+        performanceResult: 'improved',
+        reviewedByAccountId: ADMIN_ID,
+      });
+      expect(Date.parse(result?.review?.reviewedAt ?? '')).not.toBeNaN();
+    });
+  });
+
+  test('only the standing review: when the one active review is superseded, the read has none', async () => {
+    await reading('ledger_input_review_gone', async (client) => {
+      await insertReview(client, 'rev-1');
+      await client.query(`update pilot.intervention_outcome_reviews set status = 'superseded' where organization_id = $1 and review_id = 'rev-1'`, [ORG_ID]);
+      expect((await readLessonLedgerInputs(ORG_ID, 'exec-1'))?.review).toBeNull();
+    });
+  });
+
+  test('a superseded execution is named, never turned into an intervention', async () => {
+    await reading('ledger_input_superseded', async (client) => {
+      await client.query(
+        `insert into pilot.intervention_executions
+           (organization_id, execution_id, lineage_id, version, athlete_id, protocol_id, protocol_version, recorded_by_account_id, status,
+            trained_task_context_key, actual_start)
+         values ($1, 'exec-old', 'exec-old', 1, $2, 'proto-1', 1, $3, 'superseded', 'drill:round-3-guard', '2026-11-01T18:00:00Z')`,
+        [ORG_ID, ATHLETE_ID, ADMIN_ID],
+      );
+      const result = await readLessonLedgerInputs(ORG_ID, 'exec-old');
+      expect(result).toMatchObject({ intervention: null, gaps: ['EXECUTION_SUPERSEDED'], review: null });
+    });
+  });
+
+  test("another gym's id, and an id nobody holds, read as nothing; the other gym's own execution is not reachable from this one", async () => {
+    await reading('ledger_input_org', async (client) => {
+      await insertReview(client, 'rev-1');
+      expect(await readLessonLedgerInputs(OTHER_ORG_ID, 'exec-1')).toBeNull();
+      expect(await readLessonLedgerInputs(ORG_ID, 'exec-missing')).toBeNull();
+      // The same execution id in another gym is that gym's own row, with none of this gym's review on it.
+      await client.query(
+        `insert into pilot.intervention_protocols
+           (organization_id, protocol_id, lineage_id, version, title, target_problem, hypothesis, intervention_description, expected_outcome, created_by_account_id)
+         values ($1, 'proto-x', 'proto-x', 1, 'Elsewhere block', 'p', 'h', 'd', 'e', $2)`,
+        [OTHER_ORG_ID, OTHER_ADMIN_ID],
+      );
+      await client.query(
+        `insert into pilot.intervention_executions
+           (organization_id, execution_id, lineage_id, version, athlete_id, protocol_id, protocol_version, recorded_by_account_id, status)
+         values ($1, 'exec-1', 'exec-1', 1, $2, 'proto-x', 1, $3, 'completed')`,
+        [OTHER_ORG_ID, OTHER_ATHLETE_ID, OTHER_ADMIN_ID],
+      );
+      const elsewhere = await readLessonLedgerInputs(OTHER_ORG_ID, 'exec-1');
+      expect(elsewhere?.review).toBeNull();
+      expect(elsewhere?.intervention).toBeNull();
+      expect((await readLessonLedgerInputs(ORG_ID, 'exec-1'))?.review?.organizationId).toBe(ORG_ID);
+    });
+  });
+
+  test('the reviewer account id is in the server-side result and in no route: nothing under app/ reads this module yet', async () => {
+    await reading('ledger_input_reviewer', async (client) => {
+      await insertReview(client, 'rev-1');
+      expect((await readLessonLedgerInputs(ORG_ID, 'exec-1'))?.review?.reviewedByAccountId).toBe(ADMIN_ID);
+    });
+    // Built from parts: the NoReaderYet guards read a quoted module path as an import.
+    const needle = ['lesson', 'LedgerInputs'].join('');
+    const appRoot = path.resolve(__dirname, '../../../app');
+    const hits: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (/\.(ts|tsx)$/.test(entry.name) && (await fs.readFile(full, 'utf8')).includes(needle)) hits.push(path.relative(appRoot, full));
+      }
+    };
+    await walk(appRoot);
+    expect(hits).toEqual([]);
   });
 });
