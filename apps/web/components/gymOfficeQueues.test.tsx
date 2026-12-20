@@ -314,8 +314,21 @@ describe('the limits are the routes\' own', () => {
 
   test('the SHADOW review queue reads at most 200', () => {
     const source = read('src/server/pilot/shadowConversations.ts');
-    const query = source.slice(source.indexOf('from pilot.shadow_human_review_queue\n     where organization_id = $1 and status = $2'));
-    expect(query).toMatch(new RegExp(`^[\\s\\S]*?limit ${SHADOW_REVIEWS_LIMIT}\``));
+    expect(source).toContain(`export const SHADOW_REVIEW_PAGE_SIZE = ${SHADOW_REVIEWS_LIMIT};`);
+    const start = source.indexOf('from pilot.shadow_human_review_queue q\n     where q.organization_id = $1 and q.status = $2');
+    expect(start).toBeGreaterThan(0);
+    expect(source.slice(start)).toMatch(/^[\s\S]*?limit \$\{SHADOW_REVIEW_PAGE_SIZE\}`/);
+  });
+
+  // Overflow B (OD-2026-12-20-002): rows past the hourly review allowance notify nobody, so the
+  // office's "open" count must not include them. Its read names no list, and the route's default
+  // list is the normal one.
+  test('the SHADOW review count reads the normal list only', () => {
+    expect(QUEUES.find((queue) => queue.key === 'shadow-reviews')?.url).toBe('/api/pilot/shadow/reviews?status=open');
+    expect(read('app/api/pilot/shadow/reviews/route.ts')).toContain("request.nextUrl.searchParams.get('list') ?? 'review';");
+    expect(read('src/server/pilot/shadowConversations.ts')).toContain(
+      "const allowance = options.list === 'overflow' ? 'overflow' : 'within';",
+    );
   });
 
   test('the feedback route returns at least the 100 asked for', () => {

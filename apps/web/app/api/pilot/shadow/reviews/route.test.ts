@@ -21,11 +21,16 @@ import { requirePrincipal } from '@/src/server/pilot/http';
  * understand rather than guessing.
  */
 
-jest.mock('@/src/server/pilot/shadowConversations', () => ({
-  listHumanReviews: jest.fn(),
-  loadHumanReviewExchange: jest.fn(),
-  updateHumanReview: jest.fn(),
-}));
+jest.mock('@/src/server/pilot/shadowConversations', () => {
+  const actual = jest.requireActual('@/src/server/pilot/shadowConversations');
+  return {
+    SHADOW_REVIEW_PAGE_SIZE: actual.SHADOW_REVIEW_PAGE_SIZE,
+    ShadowReviewCursorNotFound: actual.ShadowReviewCursorNotFound,
+    listHumanReviews: jest.fn(),
+    loadHumanReviewExchange: jest.fn(),
+    updateHumanReview: jest.fn(),
+  };
+});
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -76,7 +81,9 @@ describe('GET /api/pilot/shadow/reviews', () => {
     expect(body.reviews).toHaveLength(1);
     // The organization comes from the principal, never from the query string --
     // the caller cannot ask for another gym's queue.
-    expect(mockList).toHaveBeenCalledWith('org-a', 'open');
+    expect(mockList).toHaveBeenCalledWith('org-a', 'open', { list: 'review' });
+    // One row is not a full page: there is no next page.
+    expect(body.nextCursor).toBeNull();
   });
 
   test('a caller-supplied organization_id is ignored, not honoured', async () => {
@@ -95,8 +102,8 @@ describe('GET /api/pilot/shadow/reviews', () => {
       ),
     );
 
-    expect(mockList).toHaveBeenCalledWith('org-a', 'open');
-    expect(mockList).not.toHaveBeenCalledWith('org-victim', expect.anything());
+    expect(mockList).toHaveBeenCalledWith('org-a', 'open', { list: 'review' });
+    expect(mockList).not.toHaveBeenCalledWith('org-victim', expect.anything(), expect.anything());
   });
 
   test('status defaults to open, so the queue that matters is what loads first', async () => {
@@ -105,7 +112,91 @@ describe('GET /api/pilot/shadow/reviews', () => {
 
     await GET(new NextRequest('https://example.test/api/pilot/shadow/reviews'));
 
-    expect(mockList).toHaveBeenCalledWith(expect.any(String), 'open');
+    expect(mockList).toHaveBeenCalledWith(expect.any(String), 'open', { list: 'review' });
+  });
+
+  // OVERFLOW B (OD-2026-12-20-002): rows past the hourly review allowance are a separate list.
+  test('the list defaults to the normal one, which is the one the gym office counts', async () => {
+    // GymOfficeQueues.tsx reads ?status=open with no list: that must be the normal list only.
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+    mockList.mockResolvedValueOnce([] as never);
+
+    await GET(new NextRequest('https://example.test/api/pilot/shadow/reviews?status=open'));
+
+    expect(mockList).toHaveBeenCalledWith('org-a', 'open', { list: 'review' });
+  });
+
+  test('?list=overflow reads the Overflow list, with the same status and organization scope', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin', 'org-b'));
+    mockList.mockResolvedValueOnce([] as never);
+
+    const response = await GET(
+      new NextRequest('https://example.test/api/pilot/shadow/reviews?list=overflow&status=in_review&organization_id=org-victim'),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockList).toHaveBeenCalledWith('org-b', 'in_review', { list: 'overflow' });
+  });
+
+  test.each(['everything', 'within', 'OVERFLOW', ''])('an unsupported list (%p) is refused rather than guessed at', async (list) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+
+    const response = await GET(
+      new NextRequest(`https://example.test/api/pilot/shadow/reviews?list=${encodeURIComponent(list)}`),
+    );
+
+    expect(response.status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('platform_owner cannot read the Overflow list either', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('platform_owner'));
+
+    const response = await GET(new NextRequest('https://example.test/api/pilot/shadow/reviews?list=overflow'));
+
+    expect(response.status).toBe(403);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('a full page names the last row as the next page; ?after= passes it back', async () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({
+      review_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    }));
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+    mockList.mockResolvedValueOnce(rows as never);
+
+    const first = await (await GET(new NextRequest('https://example.test/api/pilot/shadow/reviews?list=overflow'))).json();
+    expect(first.reviews).toHaveLength(200);
+    expect(first.nextCursor).toBe(rows[199].review_id);
+
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+    mockList.mockResolvedValueOnce([] as never);
+    const second = await GET(new NextRequest(
+      `https://example.test/api/pilot/shadow/reviews?list=overflow&after=${first.nextCursor}`,
+    ));
+    expect(second.status).toBe(200);
+    expect(mockList).toHaveBeenLastCalledWith('org-a', 'open', { list: 'overflow', after: rows[199].review_id });
+    expect((await second.json()).nextCursor).toBeNull();
+  });
+
+  test('a cursor that is not a uuid is refused and not looked up', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+
+    const response = await GET(new NextRequest("https://example.test/api/pilot/shadow/reviews?after=1' or '1'='1"));
+
+    expect(response.status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('a cursor that is not one of this organization\'s rows is refused, not read as an empty page', async () => {
+    const { ShadowReviewCursorNotFound } = jest.requireActual('@/src/server/pilot/shadowConversations');
+    mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
+    mockList.mockRejectedValueOnce(new ShadowReviewCursorNotFound());
+
+    const response = await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?after=${REVIEW_ID}`));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Unsupported review cursor' });
   });
 
   test('an unsupported status is refused rather than guessed at', async () => {

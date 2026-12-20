@@ -84,6 +84,21 @@ const JOB_TYPES = new Set<JobType>([
   'film_study',
 ]);
 
+// THE OVERFLOW LIST'S BOUND (OD-2026-12-20-002 with OD-2026-09-30-005, Jason
+// "a": "safety wins, with its own bounded throttle"). An Overflow row takes no
+// review slot, so something else must bound it. These three are enqueued only
+// by the chat route (through executeHeavyBagAsync), after its chat and
+// chat_daily limits pass, and each job writes at most one review row, so those
+// limits bound their Overflow rows. film_study is absent: its producer, the
+// video-analysis route, has no rate limit. Past the hour, a type not listed
+// here keeps the behaviour it had before OD-2026-12-20-002: not written, with
+// the log line.
+export const OVERFLOW_BOUNDED_JOB_TYPES: ReadonlySet<JobType> = new Set<JobType>([
+  'heavy_bag_session',
+  'scout_report',
+  'board_summary',
+]);
+
 // Empty, and that is the point: a job type listed here is one the product can
 // enqueue but not execute, which strands the request. film_study was the last
 // entry and left it when the vision pipeline became real (#103) -- deployment
@@ -353,7 +368,8 @@ export async function processNextShadowJob(jobTypeFilter?: JobType): Promise<Job
       // Bounded like the route's response-safety writes, by the bucket
       // resolveShadowReviewBucket names for a generated-answer row, and with
       // the same rules: the hour being spent suppresses this row and nothing
-      // else; a limiter that FAILS is not a limiter that is spent, and the
+      // else (the row goes to the staff Overflow list, OD-2026-12-20-002); a
+      // limiter that FAILS is not a limiter that is spent, and the
       // row is attempted without a slot; a slot whose row was never written
       // is given back to the exact bucket row that was charged.
       //
@@ -376,10 +392,27 @@ export async function processNextShadowJob(jobTypeFilter?: JobType): Promise<Job
       } catch (limiterError) {
         if (limiterError instanceof ShadowRateLimitExceeded) {
           reviewSuppressed = true;
-          console.error('SHADOW async human-review quota reached for this account; the review row was not written', {
-            jobId: job.jobId,
-            jobType: job.jobType,
-          });
+          // OVERFLOW (OD-2026-12-20-002, Jason: "b"): the row goes on the staff Overflow list
+          // instead of being dropped. No slot, so nothing to refund; it notifies nobody. Two
+          // attempts, as for a normal row; if both fail, the log line stays. Neither may throw.
+          // Only for a job type whose producer is behind an existing limit
+          // (OVERFLOW_BOUNDED_JOB_TYPES, OD-2026-09-30-005); any other keeps the log line.
+          let overflowWritten = false;
+          const overflowBounded = OVERFLOW_BOUNDED_JOB_TYPES.has(job.jobType);
+          for (let attempt = 1; overflowBounded && attempt <= 2 && !overflowWritten; attempt += 1) {
+            try {
+              await queueHumanReview({ ...reviewTicket, reviewAllowance: 'overflow' });
+              overflowWritten = true;
+            } catch {
+              // The next attempt, or the log line below.
+            }
+          }
+          console.error(
+            overflowWritten
+              ? 'SHADOW async human-review quota reached for this account; the review row went to the Overflow list'
+              : 'SHADOW async human-review quota reached for this account; the review row was not written',
+            { jobId: job.jobId, jobType: job.jobType },
+          );
         } else {
           console.error('SHADOW async human-review limiter unavailable; writing the review row without a slot', {
             jobId: job.jobId,

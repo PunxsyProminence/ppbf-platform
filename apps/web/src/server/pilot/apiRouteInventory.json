@@ -16518,7 +16518,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "reviews/route.ts:30-31 gate; listHumanReviews (shadowConversations.ts) returns shadow_human_review_queue rows (conversation_id, account_id, category, severity, summary) for the org. Per-account chat safety/filter escalations. Coach not admitted. ?reviewId=<uuid> (W5, OD-2026-10-07-009 card 2 item 4): loadHumanReviewExchange returns the one flagged user message + assistant reply behind that ticket, bounded by the ticket's org and conversation, and WRITES an audit_events row 'shadow_review_exchange_read' (who read whose) on the same transaction -- a member's (often a minor's) words, no neighbours, no transcript.",
+    "notes": "reviews/route.ts:34-35 gate; listHumanReviews (shadowConversations.ts) returns shadow_human_review_queue rows (conversation_id, account_id, category, severity, summary) for the org. Per-account chat safety/filter escalations. Coach not admitted. ?list=review (default) | overflow (OD-2026-12-20-002): the normal list, or the rows that came in after the hourly review allowance was used up; same gate, same org scoping. ?after=<review_id>: the next page of 200, refused (400) unless that id is one of the org's own rows. ?reviewId=<uuid> (W5, OD-2026-10-07-009 card 2 item 4): loadHumanReviewExchange returns the one flagged user message + assistant reply behind that ticket, bounded by the ticket's org and conversation, and WRITES an audit_events row 'shadow_review_exchange_read' (who read whose) on the same transaction -- a member's (often a minor's) words, no neighbours, no transcript.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

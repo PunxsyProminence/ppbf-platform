@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 54;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 56;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -212,6 +212,11 @@ export const SHADOW_CONTEXT_CONTRACT_VERSION = 54;
 // so a v51 job still queued at deploy, built with topics in it, is refused as
 // STALE rather than answered.
 // 53 (2026-12-10, SHADOW-1 17E-F2, Q2 A on #2545): a Heavy Bag job also carries the budgeted conversation turns; authorizedContext unchanged.
+// 55 (2026-12-20, Overflow B, OD-2026-12-20-002): the chat route writes a review row past the hourly
+// allowance to the staff Overflow list instead of dropping it. What goes into authorizedContext is
+// unchanged; bumped because a listed file moved. A v54 job still queued at deploy is refused as STALE.
+// 56 (2026-12-20, Overflow B, OD-2026-12-20-002 with OD-2026-09-30-005): the chat route writes an Overflow
+// row only for a request that got through its chat and chat_daily limits. authorizedContext unchanged.
 // 3: the first bump made by the fingerprint below -- #1133, #1132 and
 // others changed watched files after v2 was recorded.
 // 2 was BUMPED for the near-miss
@@ -326,6 +331,9 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 52, sha256: 'f8f74e11f52e21fdc1dd94b40cfb52edd308b0a4cd24c006a8b8dc20a25041c1' },
   { version: 53, sha256: '7b32844fdadec0bac2047031f294bba9968eea8b428831edb5013f67ccc56651' },
   { version: 54, sha256: '58b56702276f3e9429eb989a04c4dc05599b3673b8ef55a297e8ebcf3f333567' },
+  // Overflow B (OD-2026-12-20-002): over-allowance review rows go to the Overflow list; context unchanged.
+  { version: 55, sha256: 'b2cf7b52727d47883604c4578c390c272912440f40241fffedc3459bee98a8e4' },
+  { version: 56, sha256: '080bd3bdbbf4458d907bab659fc83d5cde3c205e3b99ab0ffba688e949bae4fd' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
