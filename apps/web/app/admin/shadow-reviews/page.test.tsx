@@ -504,6 +504,208 @@ describe('the flagged exchange behind a ticket', () => {
   });
 });
 
+/**
+ * The Overflow list (OD-2026-12-20-002, Jason: "b"): tickets written after the
+ * asking account's hourly review allowance was used up. What is held: the
+ * normal list keeps exactly the request it made before (the gym office count
+ * reads that list); the Overflow list is asked for by name; the status tabs
+ * work on whichever list is chosen; an overflow ticket has the same exchange
+ * read and the same actions; and the words say nobody was alerted.
+ */
+describe('the Overflow list', () => {
+  const OVERFLOW_LINE =
+    "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it.";
+
+  test('the normal list is chosen first, asks exactly what it asked before, and carries no overflow line', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/Nothing waiting/);
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/pilot/shadow/reviews?status=open']);
+    const lists = within(screen.getByRole('navigation', { name: 'Which list' })).getAllByRole('button');
+    expect(lists.map((b) => b.textContent)).toEqual(['Review', 'Overflow']);
+    expect(lists.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    for (const button of lists) expect(button.className).toMatch(/\bbtn\b/);
+    expect(lists[1].className).toContain('btn--ghost');
+    expect(screen.queryByText(OVERFLOW_LINE)).toBeNull();
+  });
+
+  test('choosing Overflow asks for that list by name, explains it in the agreed words, and has its own empty line', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/Nothing waiting/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Overflow' }));
+
+    await screen.findByText('Nothing in Overflow.');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/pilot/shadow/reviews?status=open&list=overflow',
+      expect.objectContaining({ credentials: 'include' }),
+    );
+    expect(screen.getByText(OVERFLOW_LINE)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Overflow' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText(/Nothing waiting/)).toBeNull();
+  });
+
+  test('the status tabs work on the Overflow list, and going back reads the normal list again', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/Nothing waiting/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Overflow' }));
+    await screen.findByText('Nothing in Overflow.');
+    fireEvent.click(screen.getByRole('button', { name: 'Resolved' }));
+    await screen.findByText('No resolved tickets in Overflow.');
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+    await screen.findByText('No resolved tickets.');
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/pilot/shadow/reviews?status=open',
+      '/api/pilot/shadow/reviews?status=open&list=overflow',
+      '/api/pilot/shadow/reviews?status=resolved&list=overflow',
+      '/api/pilot/shadow/reviews?status=resolved',
+    ]);
+    expect(screen.queryByText(OVERFLOW_LINE)).toBeNull();
+  });
+
+  test('an overflow ticket opens the same one exchange and takes the same actions, then the Overflow list is re-read', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-over' })] }))
+      .mockResolvedValueOnce(jsonResponse({ success: true, exchange: { recorded: false, reason: 'no_message_on_ticket' } }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/Nothing waiting/);
+    fireEvent.click(screen.getByRole('button', { name: 'Overflow' }));
+    const row = await screen.findByRole('listitem');
+
+    for (const name of [/I am looking at this/, /Resolved — acted on in the gym/, /Dismiss — nothing to act on/]) {
+      expect(within(row).getByRole('button', { name })).toBeTruthy();
+    }
+    fireEvent.click(within(row).getByRole('button', { name: /read the flagged exchange/i }));
+    await screen.findByText(/exchange not recorded/i);
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/pilot/shadow/reviews?reviewId=rev-over');
+
+    fireEvent.click(within(row).getByRole('button', { name: /I am looking at this/ }));
+    await screen.findByText('Nothing in Overflow.');
+    expect(fetchMock.mock.calls[3]).toEqual([
+      '/api/pilot/shadow/reviews',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ reviewId: 'rev-over', status: 'in_review' }) }),
+    ]);
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/pilot/shadow/reviews?status=open&list=overflow');
+  });
+
+  test('a slow normal-list response cannot paint its tickets under the Overflow list', async () => {
+    let releaseReview: (value: Response) => void = () => {};
+    const slowReview = new Promise<Response>((resolve) => { releaseReview = resolve; });
+    fetchMock
+      .mockReturnValueOnce(slowReview)
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Overflow' }));
+    await screen.findByText('Nothing in Overflow.');
+
+    await act(async () => {
+      releaseReview(jsonResponse({ reviews: [ticket({ summary: 'stale normal-list ticket' })] }));
+      await slowReview;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText(/stale normal-list ticket/)).toBeNull();
+    expect(screen.getByText('Nothing in Overflow.')).toBeTruthy();
+  });
+});
+
+/**
+ * "Show the next 200" (App Overwatch on Overflow B PR 3, item 4: "needed so no
+ * row becomes unreachable"). The server pages at 200 and names the last row of
+ * a full page as nextCursor; the page asks for the rows after it, on either
+ * list, adds them below, and offers no button when the list is complete.
+ */
+describe('Show the next 200', () => {
+  const NEXT = /Show the next 200/;
+
+  test('with no next cursor the list is complete, and there is no button', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [ticket()], nextCursor: null }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/withheld by the pre-generation safety boundary/);
+
+    expect(screen.queryByRole('button', { name: NEXT })).toBeNull();
+  });
+
+  test.each([
+    ['the normal list', [], '/api/pilot/shadow/reviews?status=open', '/api/pilot/shadow/reviews?status=open&after=rev-a'],
+    ['the Overflow list', ['Overflow'], '/api/pilot/shadow/reviews?status=open&list=overflow', '/api/pilot/shadow/reviews?status=open&list=overflow&after=rev-a'],
+  ])('on %s it asks for the rows after the last one shown and adds them below', async (_name, clicks, firstUrl, nextUrl) => {
+    if (clicks.length > 0) fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a', summary: 'first page ticket' })], nextCursor: 'rev-a' }))
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-b', summary: 'second page ticket' })], nextCursor: null }));
+    render(<ShadowReviewsPage />);
+    for (const name of clicks) {
+      await screen.findByText(/Nothing waiting/);
+      fireEvent.click(screen.getByRole('button', { name }));
+    }
+    await screen.findByText('first page ticket');
+    expect(fetchMock).toHaveBeenLastCalledWith(firstUrl, expect.objectContaining({ credentials: 'include' }));
+
+    fireEvent.click(screen.getByRole('button', { name: NEXT }));
+
+    await screen.findByText('second page ticket');
+    expect(fetchMock).toHaveBeenLastCalledWith(nextUrl, expect.objectContaining({ credentials: 'include' }));
+    expect(screen.getAllByRole('listitem').map((li) => within(li).getByText(/page ticket/).textContent))
+      .toEqual(['first page ticket', 'second page ticket']);
+    // The second page was not full, so the list is complete.
+    expect(screen.queryByRole('button', { name: NEXT })).toBeNull();
+  });
+
+  test('a next page that lands after the reviewer switched status is not added', async () => {
+    let releaseNext: (value: Response) => void = () => {};
+    const slowNext = new Promise<Response>((resolve) => { releaseNext = resolve; });
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a' })], nextCursor: 'rev-a' }))
+      .mockReturnValueOnce(slowNext)
+      .mockResolvedValueOnce(jsonResponse({ reviews: [] }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText(/withheld by the pre-generation safety boundary/);
+    fireEvent.click(screen.getByRole('button', { name: NEXT }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismissed' }));
+    await screen.findByText(/No dismissed tickets/);
+
+    await act(async () => {
+      releaseNext(jsonResponse({ reviews: [ticket({ review_id: 'rev-b', summary: 'stale next-page ticket' })], nextCursor: null }));
+      await slowNext;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText(/stale next-page ticket/)).toBeNull();
+    expect(screen.getByText(/No dismissed tickets/)).toBeTruthy();
+  });
+
+  test('a failed next page keeps the tickets shown, says so, and can be asked again', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a', summary: 'first page ticket' })], nextCursor: 'rev-a' }))
+      .mockResolvedValueOnce(jsonResponse({ success: false, error: 'Unsupported review cursor' }, false));
+    render(<ShadowReviewsPage />);
+    await screen.findByText('first page ticket');
+
+    fireEvent.click(screen.getByRole('button', { name: NEXT }));
+
+    await screen.findByText('Unsupported review cursor');
+    expect(screen.getByText('first page ticket')).toBeTruthy();
+    expect((screen.getByRole('button', { name: NEXT }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
 test('a read still in flight when the tab changes cannot refill a cleared panel', async () => {
   let release: (value: Response) => void = () => {};
   const slowExchange = new Promise<Response>((resolve) => { release = resolve; });
