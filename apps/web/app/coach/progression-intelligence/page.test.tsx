@@ -357,7 +357,7 @@ describe('deterministic gap suggestions', () => {
     full_name: 'Jordan Doe',
     rule: 'readiness_falling',
     gap_type: 'endurance',
-    suggested_description: 'Readiness check-ins fell from an average of 7.0 to 5.5 across the recent window.',
+    suggested_description: 'Readiness scores your coaches entered fell from an average of 7.0 to 5.5 across the recent window.',
     evidence: { readiness_early_avg: 7, readiness_late_avg: 5.5 },
   };
 

@@ -79,6 +79,22 @@ describe('readiness_falling', () => {
     expect(suggestions[0].evidence.readiness_early_avg).toBe(7);
   });
 
+  test('the words say the scores are the coaches\' (typed in by staff at intake), never "check-in": the coach sentence, the stored text and the family sentence', () => {
+    const [suggestion] = deriveSuggestions(
+      [rollupRow({ readiness_early_avg: 7.0, readiness_late_avg: 7.0 - READINESS_DROP_POINTS })],
+      NO_STALLED,
+      NO_OPEN_GAPS,
+    );
+    expect(suggestion.suggested_description).toMatch(/^Readiness scores your coaches entered fell from an average of 7\.0 to /);
+    const family = familyGapJustifications([
+      { gap_id: 'g-r', rule: 'readiness_falling', fields: { avg_readiness: 6.1, readiness_late_avg: 5.5 }, filed: {}, filed_at: null },
+    ]);
+    for (const text of [suggestion.suggested_description, ...family.map((item) => item.explanation)]) {
+      expect(text).not.toMatch(/check-?in/i);
+      expect(text).toContain('coaches entered');
+    }
+  });
+
   test('a smaller drop stays silent', () => {
     const suggestions = deriveSuggestions(
       [rollupRow({ readiness_early_avg: 7.0, readiness_late_avg: 7.0 - READINESS_DROP_POINTS + 0.1 })],
@@ -852,7 +868,7 @@ describe('familyGapJustifications', () => {
       { gap_id: 'g-t', rule: 'training_days_dropping', fields: { training_days: 10 }, filed: {}, filed_at: null },
     ]);
     expect(items).toEqual([
-      { gap_id: 'g-r', explanation: 'Your check-ins have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.' },
+      { gap_id: 'g-r', explanation: 'The readiness scores your coaches entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.' },
       { gap_id: 'g-t', explanation: 'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.' },
     ]);
     const text = JSON.stringify(items);
