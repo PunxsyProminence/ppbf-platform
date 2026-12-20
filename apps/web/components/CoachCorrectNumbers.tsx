@@ -86,6 +86,30 @@ const doseLines = (row: Record<string, unknown>): Array<[string, string]> => {
   return [[COACH_DOSE_AMOUNT_LABEL, `${typeof row.amount === 'number' ? row.amount : NOT_REPORTED} ${unit} ${per}${row.split === true ? `, ${COACH_SPLIT_DOSE_WORD}` : ''}`]];
 };
 
+/**
+ * The dose now in force for an entry that was REPLACED (corrected) once after the form opened, when the dose was replaced too: neither the dose id nor the old entry id is on
+ * the list any more (the list holds only current entries). The entries list says which entry replaced which: the entry in force names the one it replaced, so find it and take
+ * ITS dose. The walk follows more links if the list holds them, but in production the list holds only current entries, so a SECOND replacement leaves no link from the old entry
+ * and ends in "changed again" (nothing sent). Undefined when the entry was not replaced or the entry in force has no dose (the caller says "changed again"); null when the entries cannot be read (the caller
+ * says "Couldn't save"). Nothing is guessed: a link that is not in the list ends the walk.
+ */
+async function doseOnReplacedEntry(athleteId: string, useId: string, doses: Array<Record<string, unknown>>): Promise<Record<string, unknown> | undefined | null> {
+  const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-supplements?athlete_id=${encodeURIComponent(athleteId)}`, { method: 'GET', credentials: 'include' });
+  if (!response.ok) return null;
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || !Array.isArray(payload.entries)) return null;
+  for (const raw of payload.entries) if (!isRecord(raw) || typeof raw.use_id !== 'string') return null;
+  const entries = payload.entries as Array<Record<string, unknown>>;
+  let cursor = useId;
+  for (let hops = 0; hops < entries.length; hops += 1) {
+    const next = entries.find((candidate) => candidate.supersedes_use_id === cursor);
+    if (!next) break;
+    cursor = next.use_id as string;
+  }
+  if (cursor === useId) return undefined;
+  return doses.find((candidate) => candidate.use_id === cursor);
+}
+
 /** The dose in force for this entry: the same dose id while it stands, else the dose now in force for the entry (the entry itself may have been corrected, which moves its dose to the new entry id). Null when it cannot be read. */
 async function readCurrentDose(athleteId: string, doseId: string, useId: string, useIdOf: { current: string }): Promise<Now> {
   try {
@@ -95,7 +119,8 @@ async function readCurrentDose(athleteId: string, doseId: string, useId: string,
     if (!isRecord(payload) || !Array.isArray(payload.doses)) return null;
     for (const raw of payload.doses) if (!isRecord(raw) || typeof raw.dose_id !== 'string' || typeof raw.use_id !== 'string' || !readable(raw)) return null;
     const doses = payload.doses as Array<Record<string, unknown>>;
-    const row = doses.find((candidate) => candidate.dose_id === doseId) ?? doses.find((candidate) => candidate.use_id === useId);
+    const row = doses.find((candidate) => candidate.dose_id === doseId) ?? doses.find((candidate) => candidate.use_id === useId) ?? (await doseOnReplacedEntry(athleteId, useId, doses));
+    if (row === null) return null;
     if (!row) return 'lost';
     // The save goes to the entry the dose is NOW on (a corrected entry has a new id).
     useIdOf.current = row.use_id as string;
