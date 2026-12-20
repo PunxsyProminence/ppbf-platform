@@ -389,8 +389,9 @@ describe("today's ended session's note stays the adult's to change or withdraw (
     ];
     await openDashboard();
 
-    const boxes = await screen.findAllByLabelText(ENDED_LABEL);
-    expect(boxes.map((box) => (box as HTMLTextAreaElement).value)).toEqual(['Late note.', 'Early note.']);
+    // Wait for BOTH boxes: findAll resolves as soon as the first exists, and the second can render a tick later under load (it flaked once in CI, run 50582043687).
+    await waitFor(() => expect(screen.getAllByLabelText(ENDED_LABEL).map((box) => (box as HTMLTextAreaElement).value)).toEqual(['Late note.', 'Early note.']));
+    const boxes = screen.getAllByLabelText(ENDED_LABEL);
 
     // Withdraw the EARLIER one only.
     fireEvent.change(boxes[1], { target: { value: '' } });

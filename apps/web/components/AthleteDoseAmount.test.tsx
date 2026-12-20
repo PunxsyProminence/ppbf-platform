@@ -179,6 +179,25 @@ test('an answer about ANOTHER entry is not shown under this one: it is treated a
   expect(onRefused).toHaveBeenCalledWith('', true);
 });
 
+test('a dose read that finishes BETWEEN the Save click and the 409 reply is not taken as the re-read the 409 asked for: Save stays held until the NEXT finished read (#2902 nit)', async () => {
+  let reply: (value: Response) => void = () => undefined;
+  fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { reply = resolve; }));
+  const same = dose({ dose_id: 'd-same', amount: 3 });
+  const view = render(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={same} readTick={0} onSaved={jest.fn()} onRefused={jest.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: /dose amount/i }));
+  fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '4' } });
+  pick('Unit', 'g');
+  pick('Per', 'day');
+  await act(async () => { fireEvent.click(save()); });
+  // An unrelated read finishes while the POST is still in flight.
+  view.rerender(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={same} readTick={1} onSaved={jest.fn()} onRefused={jest.fn()} />);
+  await act(async () => { reply(respond(409, { error: 'This entry changed. Read it again.' })); });
+  expect(save().disabled).toBe(true);
+  // The re-read the 409 asked for finishes: now Save is back.
+  view.rerender(<AthleteDoseAmount useId="u-1" longRoadPick="Creatine monohydrate" isAdult dose={same} readTick={2} onSaved={jest.fn()} onRefused={jest.fn()} />);
+  expect(save().disabled).toBe(false);
+});
+
 test('Save is released when the re-read asked for at the 409 has FINISHED, even if it failed or found the same dose: no winner is shown, the 409 words stay, and Save works again (lane B/A nit on #2893)', async () => {
   fetchMock.mockImplementation(async () => respond(409, { error: 'This entry changed. Read it again.' }));
   const onRefused = jest.fn();

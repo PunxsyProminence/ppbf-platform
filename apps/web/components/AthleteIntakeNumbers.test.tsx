@@ -195,7 +195,10 @@ test('after a 409 the WINNING numbers are shown ("Saved now:") with their writer
   await act(async () => { fireEvent.click(save()); });
   const shown = await screen.findByTestId('winning-numbers');
   // A live region, so a screen reader announces the winner Save is held for (lane A).
-  expect(shown.getAttribute('role')).toBe('status');
+  // An ALWAYS-MOUNTED live region holds the winner (it is there before the 409 and the winner is filled into it).
+  const region = screen.getByTestId('winning-numbers-region');
+  expect(region.getAttribute('role')).toBe('status');
+  expect(region.contains(shown)).toBe(true);
   const winning = within(shown);
   expect(winning.getByText('Saved now:')).toBeTruthy();
   expect(winning.getByText(`${NUMBER_BOX_LABELS.energy_kcal}: 2400`)).toBeTruthy();
@@ -323,6 +326,11 @@ test('step 5: under each box the coach\'s target, exactly as stored and in its o
   expect(screen.getByTestId('target-fluid_ml').textContent).toBe('Your coach\'s target: at least 3000 ml a day');
   expect(screen.queryByTestId('target-carbohydrate_g')).toBeNull();
   expect(screen.queryByTestId('target-fat_g')).toBeNull();
+  // Each target line is tied to its box for a screen reader (#2903 nit); a box with no target has no description.
+  const describedBy = box('protein_g').getAttribute('aria-describedby');
+  expect(describedBy).not.toBeNull();
+  expect(document.getElementById(describedBy as string)).toBe(screen.getByTestId('target-protein_g'));
+  expect(box('fat_g').getAttribute('aria-describedby')).toBeNull();
 });
 
 test('step 5: the target also shows beside the SAVED numbers, and typing a number never changes or compares with it', async () => {
