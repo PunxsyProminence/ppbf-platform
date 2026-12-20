@@ -328,6 +328,20 @@ export async function getCoachDisplayName(
 }
 
 /**
+ * The coach's titled name ("Coach Jordan", as getCoachDisplayName), or NULL when nobody can be named (no typed name and no usable login). ONE read of the member, where calling getCoachDisplayName and
+ * getStaffDisplayName would be two. For the coach readers' writer name only (coachWriterNames.ts): a writer who cannot be named is null there, never the floor phrase "Your coach", which on a coach's own
+ * screen reads as the viewer. The null test is exactly staffDisplayNameFor's, so it agrees with getStaffDisplayName (null exactly when the floor would be printed).
+ */
+export async function getCoachDisplayNameOrNull(
+  organizationId: string,
+  accountId: string,
+): Promise<string | null> {
+  const member = await memberName(organizationId, accountId);
+  if (staffDisplayNameFor(member?.staff_display_name, member?.login_email) === null) return null;
+  return coachDisplayNameFor(member?.staff_display_name, member?.login_email);
+}
+
+/**
  * The same person named without the "Coach" title, or null when they cannot
  * be named. For a record a non-coach can author (a training hold placed by an
  * organization admin, #1558 item three): calling an admin "Coach" points a
