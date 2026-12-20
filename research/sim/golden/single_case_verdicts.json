@@ -1,0 +1,2027 @@
+{
+  "schema": 1,
+  "source": "apps/web/src/server/pilot/patterns/inference/singleCase.ts",
+  "generatedBy": "apps/web/src/server/pilot/patterns/inference/singleCaseGolden.test.ts",
+  "note": "Synthetic parity fixtures: made-up series, and policy/rule values chosen to hit branches and boundaries. None is a ratified threshold. Parity proves equivalence on these inputs, not validity.",
+  "tolerance": {
+    "relative": 1e-12,
+    "absolute": 1e-12
+  },
+  "cases": [
+    {
+      "id": "tau-empty",
+      "fn": "kendallTau",
+      "covers": "fewer than two values is 0",
+      "input": {
+        "values": []
+      },
+      "expected": 0
+    },
+    {
+      "id": "tau-one",
+      "fn": "kendallTau",
+      "covers": "one value is 0",
+      "input": {
+        "values": [
+          5
+        ]
+      },
+      "expected": 0
+    },
+    {
+      "id": "tau-rising",
+      "fn": "kendallTau",
+      "covers": "all concordant",
+      "input": {
+        "values": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "expected": 1
+    },
+    {
+      "id": "tau-falling",
+      "fn": "kendallTau",
+      "covers": "all discordant",
+      "input": {
+        "values": [
+          4,
+          3,
+          2,
+          1
+        ]
+      },
+      "expected": -1
+    },
+    {
+      "id": "tau-flat",
+      "fn": "kendallTau",
+      "covers": "ties stay in the denominator",
+      "input": {
+        "values": [
+          2,
+          2,
+          2,
+          2
+        ]
+      },
+      "expected": 0
+    },
+    {
+      "id": "tau-mixed",
+      "fn": "kendallTau",
+      "covers": "mixed with a tie",
+      "input": {
+        "values": [
+          1,
+          3,
+          2,
+          4,
+          3
+        ]
+      },
+      "expected": 0.5
+    },
+    {
+      "id": "tau-float",
+      "fn": "kendallTau",
+      "covers": "float noise in the values",
+      "input": {
+        "values": [
+          0.1,
+          0.2,
+          0.30000000000000004,
+          0.3
+        ]
+      },
+      "expected": 0.6666666666666666
+    },
+    {
+      "id": "nap-empty",
+      "fn": "nonoverlapOfAllPairs",
+      "covers": "no pairs is 0.5",
+      "input": {
+        "baseline": [],
+        "treatment": [
+          1
+        ],
+        "direction": "decrease"
+      },
+      "expected": {
+        "nap": 0.5,
+        "improvedPairs": 0,
+        "totalPairs": 0
+      }
+    },
+    {
+      "id": "nap-ties",
+      "fn": "nonoverlapOfAllPairs",
+      "covers": "ties count half",
+      "input": {
+        "baseline": [
+          2,
+          2
+        ],
+        "treatment": [
+          2,
+          1
+        ],
+        "direction": "decrease"
+      },
+      "expected": {
+        "nap": 0.75,
+        "improvedPairs": 3,
+        "totalPairs": 4
+      }
+    },
+    {
+      "id": "nap-increase",
+      "fn": "nonoverlapOfAllPairs",
+      "covers": "increase direction",
+      "input": {
+        "baseline": [
+          1,
+          2,
+          3
+        ],
+        "treatment": [
+          2,
+          4,
+          5
+        ],
+        "direction": "increase"
+      },
+      "expected": {
+        "nap": 0.8333333333333334,
+        "improvedPairs": 7.5,
+        "totalPairs": 9
+      }
+    },
+    {
+      "id": "tauu-clean",
+      "fn": "tauU",
+      "covers": "no baseline drift",
+      "input": {
+        "baseline": [
+          1,
+          2,
+          1
+        ],
+        "treatment": [
+          4,
+          5,
+          6
+        ],
+        "direction": "increase"
+      },
+      "expected": 0.75
+    },
+    {
+      "id": "tauu-drift",
+      "fn": "tauU",
+      "covers": "baseline drift is subtracted",
+      "input": {
+        "baseline": [
+          6,
+          5,
+          4
+        ],
+        "treatment": [
+          3,
+          2,
+          1
+        ],
+        "direction": "decrease"
+      },
+      "expected": 0.5
+    },
+    {
+      "id": "tauu-empty",
+      "fn": "tauU",
+      "covers": "empty series is 0",
+      "input": {
+        "baseline": [],
+        "treatment": [],
+        "direction": "increase"
+      },
+      "expected": 0
+    },
+    {
+      "id": "mw-empty",
+      "fn": "exactMannWhitneyP",
+      "covers": "empty phase is 1",
+      "input": {
+        "baselineSize": 0,
+        "treatmentSize": 5,
+        "improvedPairs": 0
+      },
+      "expected": 1
+    },
+    {
+      "id": "mw-3x3-max",
+      "fn": "exactMannWhitneyP",
+      "covers": "m=n=3, U=9 gives exactly 1/20",
+      "input": {
+        "baselineSize": 3,
+        "treatmentSize": 3,
+        "improvedPairs": 9
+      },
+      "expected": 0.05
+    },
+    {
+      "id": "mw-3x3-half",
+      "fn": "exactMannWhitneyP",
+      "covers": "half pair floors down",
+      "input": {
+        "baselineSize": 3,
+        "treatmentSize": 3,
+        "improvedPairs": 8.5
+      },
+      "expected": 0.1
+    },
+    {
+      "id": "mw-5x5-max",
+      "fn": "exactMannWhitneyP",
+      "covers": "m=n=5, U=25",
+      "input": {
+        "baselineSize": 5,
+        "treatmentSize": 5,
+        "improvedPairs": 25
+      },
+      "expected": 0.003968253968253968
+    },
+    {
+      "id": "mw-5x5-zero",
+      "fn": "exactMannWhitneyP",
+      "covers": "U=0 is 1",
+      "input": {
+        "baselineSize": 5,
+        "treatmentSize": 5,
+        "improvedPairs": 0
+      },
+      "expected": 1
+    },
+    {
+      "id": "mw-4x6",
+      "fn": "exactMannWhitneyP",
+      "covers": "unequal phases with a half pair",
+      "input": {
+        "baselineSize": 4,
+        "treatmentSize": 6,
+        "improvedPairs": 20.5
+      },
+      "expected": 0.05714285714285714
+    },
+    {
+      "id": "mw-5x10",
+      "fn": "exactMannWhitneyP",
+      "covers": "m=5, n=10, U=40",
+      "input": {
+        "baselineSize": 5,
+        "treatmentSize": 10,
+        "improvedPairs": 40
+      },
+      "expected": 0.03762903762903763
+    },
+    {
+      "id": "binom-all",
+      "fn": "binomialUpperTail",
+      "covers": "5 of 5",
+      "input": {
+        "successes": 5,
+        "trials": 5
+      },
+      "expected": 0.03125
+    },
+    {
+      "id": "binom-none",
+      "fn": "binomialUpperTail",
+      "covers": "0 of 5 is 1",
+      "input": {
+        "successes": 0,
+        "trials": 5
+      },
+      "expected": 1
+    },
+    {
+      "id": "binom-4of5",
+      "fn": "binomialUpperTail",
+      "covers": "4 of 5",
+      "input": {
+        "successes": 4,
+        "trials": 5
+      },
+      "expected": 0.1875
+    },
+    {
+      "id": "binom-7of10",
+      "fn": "binomialUpperTail",
+      "covers": "7 of 10",
+      "input": {
+        "successes": 7,
+        "trials": 10
+      },
+      "expected": 0.171875
+    },
+    {
+      "id": "scd-short-baseline",
+      "fn": "assessSingleCaseDesign",
+      "covers": "SCD_PHASE_TOO_SHORT, baseline",
+      "input": {
+        "baseline": [
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 2,
+        "treatmentSize": 3,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 6,
+          "totalPairs": 6
+        },
+        "tauU": 0.8571428571428571,
+        "exactP": 0.1,
+        "verdict": "insufficient_evidence",
+        "reasons": [
+          "SCD_PHASE_TOO_SHORT"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-short-treatment",
+      "fn": "assessSingleCaseDesign",
+      "covers": "SCD_PHASE_TOO_SHORT, treatment",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 3,
+        "treatmentSize": 2,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 6,
+          "totalPairs": 6
+        },
+        "tauU": 0.6666666666666666,
+        "exactP": 0.1,
+        "verdict": "insufficient_evidence",
+        "reasons": [
+          "SCD_PHASE_TOO_SHORT"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-unstable",
+      "fn": "assessSingleCaseDesign",
+      "covers": "SCD_BASELINE_UNSTABLE",
+      "input": {
+        "baseline": [
+          5,
+          4,
+          3,
+          2
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 4,
+        "treatmentSize": 3,
+        "baselineTrend": -1,
+        "baselineStable": false,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 12,
+          "totalPairs": 12
+        },
+        "tauU": 0.3333333333333333,
+        "exactP": 0.02857142857142857,
+        "verdict": "baseline_unstable",
+        "reasons": [
+          "SCD_BASELINE_UNSTABLE"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-trend-at-bound",
+      "fn": "assessSingleCaseDesign",
+      "covers": "|tau| exactly at the bound is stable",
+      "input": {
+        "baseline": [
+          2,
+          1,
+          3,
+          3
+        ],
+        "treatment": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 4,
+        "treatmentSize": 4,
+        "baselineTrend": 0.5,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 16,
+          "totalPairs": 16
+        },
+        "tauU": 0.8636363636363636,
+        "exactP": 0.014285714285714285,
+        "verdict": "effect_supported",
+        "reasons": [],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-effect",
+      "fn": "assessSingleCaseDesign",
+      "covers": "effect_supported",
+      "input": {
+        "baseline": [
+          5,
+          6,
+          5,
+          6,
+          5
+        ],
+        "treatment": [
+          1,
+          2,
+          1,
+          2,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 5,
+        "treatmentSize": 5,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 25,
+          "totalPairs": 25
+        },
+        "tauU": 0.7142857142857143,
+        "exactP": 0.003968253968253968,
+        "verdict": "effect_supported",
+        "reasons": [],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-p-at-alpha",
+      "fn": "assessSingleCaseDesign",
+      "covers": "p exactly at alpha counts",
+      "input": {
+        "baseline": [
+          4,
+          5,
+          4
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 3,
+        "treatmentSize": 3,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 9,
+          "totalPairs": 9
+        },
+        "tauU": 0.75,
+        "exactP": 0.05,
+        "verdict": "effect_supported",
+        "reasons": [],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-nap-at-bar",
+      "fn": "assessSingleCaseDesign",
+      "covers": "NAP exactly at the bar counts",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          9,
+          9
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 5,
+        "treatmentSize": 10,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 0.8,
+          "improvedPairs": 40,
+          "totalPairs": 50
+        },
+        "tauU": 0.5,
+        "exactP": 0.03762903762903763,
+        "verdict": "effect_supported",
+        "reasons": [],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-ties-floor",
+      "fn": "assessSingleCaseDesign",
+      "covers": "tied pairs, floored U",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          3,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 3,
+        "treatmentSize": 3,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 0.8333333333333334,
+          "improvedPairs": 7.5,
+          "totalPairs": 9
+        },
+        "tauU": 0.5,
+        "exactP": 0.2,
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "SCD_NOT_SIGNIFICANT"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-increase",
+      "fn": "assessSingleCaseDesign",
+      "covers": "increase direction effect",
+      "input": {
+        "baseline": [
+          2,
+          3,
+          2,
+          3
+        ],
+        "treatment": [
+          7,
+          8,
+          7,
+          8
+        ],
+        "direction": "increase",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 4,
+        "treatmentSize": 4,
+        "baselineTrend": 0.3333333333333333,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 1,
+          "improvedPairs": 16,
+          "totalPairs": 16
+        },
+        "tauU": 0.6363636363636364,
+        "exactP": 0.014285714285714285,
+        "verdict": "effect_supported",
+        "reasons": [],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-no-effect",
+      "fn": "assessSingleCaseDesign",
+      "covers": "SCD_NOT_SIGNIFICANT and SCD_NONOVERLAP_BELOW_POLICY",
+      "input": {
+        "baseline": [
+          3,
+          5,
+          4,
+          3
+        ],
+        "treatment": [
+          4,
+          3,
+          5,
+          4
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 4,
+        "treatmentSize": 4,
+        "baselineTrend": -0.16666666666666666,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 0.40625,
+          "improvedPairs": 6.5,
+          "totalPairs": 16
+        },
+        "tauU": -0.18181818181818182,
+        "exactP": 0.7571428571428571,
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "SCD_NOT_SIGNIFICANT",
+          "SCD_NONOVERLAP_BELOW_POLICY"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-bad-policy",
+      "fn": "assessSingleCaseDesign",
+      "covers": "refuses a two-point baseline policy",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 2,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "error": "minimumBaselineObservations must be at least 3: two points cannot show whether a baseline is stable."
+    },
+    {
+      "id": "scd-bad-date",
+      "fn": "assessSingleCaseDesign",
+      "covers": "refuses an unreadable ratifiedAt",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "not-a-date",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "error": "Single-case design policy requires a valid ratifiedAt timestamp."
+    },
+    {
+      "id": "scd-bad-direction",
+      "fn": "assessSingleCaseDesign",
+      "covers": "refuses an unknown direction",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "sideways",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "error": "assessSingleCaseDesign requires an explicit improvement direction: which way is better is not inferable from the data."
+    },
+    {
+      "id": "scd-nan",
+      "fn": "assessSingleCaseDesign",
+      "covers": "refuses a non-finite value",
+      "input": {
+        "baseline": [
+          3,
+          {
+            "$nonFinite": "NaN"
+          },
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "error": "Series values must be finite numbers; absence is not a value."
+    },
+    {
+      "id": "cdc-short-baseline",
+      "fn": "conservativeDualCriterion",
+      "covers": "too_few_points, below baselinePoints",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "too_few_points",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": null,
+        "immediacy": null,
+        "baselineTrendNap": null
+      }
+    },
+    {
+      "id": "cdc-below-four",
+      "fn": "conservativeDualCriterion",
+      "covers": "too_few_points, below the screen floor of 4",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 3,
+          "afterPoints": 3,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "too_few_points",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 3,
+        "pValue": null,
+        "immediacy": null,
+        "baselineTrendNap": null
+      }
+    },
+    {
+      "id": "cdc-short-immediacy",
+      "fn": "conservativeDualCriterion",
+      "covers": "too_few_points, after shorter than immediacy",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 2,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "too_few_points",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 2,
+        "pValue": null,
+        "immediacy": null,
+        "baselineTrendNap": null
+      }
+    },
+    {
+      "id": "cdc-already-improving",
+      "fn": "conservativeDualCriterion",
+      "covers": "baseline_already_improving",
+      "input": {
+        "baseline": [
+          9,
+          9,
+          8,
+          2,
+          1,
+          1
+        ],
+        "treatment": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "baseline_already_improving",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": null,
+        "immediacy": null,
+        "baselineTrendNap": 1
+      }
+    },
+    {
+      "id": "cdc-flat-screen-at-bound",
+      "fn": "conservativeDualCriterion",
+      "covers": "zero SD; trend NAP exactly at the screen bound",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          4,
+          4,
+          4,
+          4,
+          4
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.5
+        }
+      },
+      "expected": {
+        "verdict": "effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": true,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-effect",
+      "fn": "conservativeDualCriterion",
+      "covers": "effect",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": true,
+        "baselineTrendNap": 0.3333333333333333
+      }
+    },
+    {
+      "id": "cdc-p-fails",
+      "fn": "conservativeDualCriterion",
+      "covers": "no_effect, 4 of 5 beyond",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          8,
+          3
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 4,
+        "afterPoints": 5,
+        "pValue": 0.1875,
+        "immediacy": true,
+        "baselineTrendNap": 0.3333333333333333
+      }
+    },
+    {
+      "id": "cdc-immediacy-fails",
+      "fn": "conservativeDualCriterion",
+      "covers": "no_effect, p passes but immediacy does not",
+      "input": {
+        "baseline": [
+          10,
+          10,
+          10,
+          0,
+          10,
+          10,
+          10
+        ],
+        "treatment": [
+          9.6,
+          9.6,
+          9.6,
+          9.6,
+          9.6
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": false,
+        "baselineTrendNap": 0.625
+      }
+    },
+    {
+      "id": "cdc-immediacy-last-points",
+      "fn": "conservativeDualCriterion",
+      "covers": "immediacy compares with the LAST baseline points, not the first",
+      "input": {
+        "baseline": [
+          8,
+          8,
+          8,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          6,
+          6,
+          6,
+          6,
+          6
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 1
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": false,
+        "baselineTrendNap": 1
+      }
+    },
+    {
+      "id": "cdc-on-the-line",
+      "fn": "conservativeDualCriterion",
+      "covers": "a point on the line is not beyond it",
+      "input": {
+        "baseline": [
+          5,
+          5,
+          5,
+          5,
+          5
+        ],
+        "treatment": [
+          5,
+          5,
+          5,
+          4,
+          4
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 2,
+        "afterPoints": 5,
+        "pValue": 0.8125,
+        "immediacy": false,
+        "baselineTrendNap": 0.5
+      }
+    },
+    {
+      "id": "cdc-sample-sd",
+      "fn": "conservativeDualCriterion",
+      "covers": "sample SD (n-1): a point between the sample and population lines is not beyond",
+      "input": {
+        "baseline": [
+          4,
+          6,
+          4,
+          6,
+          4,
+          6
+        ],
+        "treatment": [
+          3.95,
+          3.95,
+          3.95,
+          3.95,
+          3.95
+        ],
+        "direction": "decrease",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 1,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect",
+        "pointsBeyondBothLines": 0,
+        "afterPoints": 5,
+        "pValue": 1,
+        "immediacy": true,
+        "baselineTrendNap": 0.3333333333333333
+      }
+    },
+    {
+      "id": "cdc-increase",
+      "fn": "conservativeDualCriterion",
+      "covers": "increase direction effect",
+      "input": {
+        "baseline": [
+          2,
+          3,
+          2,
+          3,
+          2
+        ],
+        "treatment": [
+          7,
+          8,
+          7,
+          8,
+          7
+        ],
+        "direction": "increase",
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "effect",
+        "pointsBeyondBothLines": 5,
+        "afterPoints": 5,
+        "pValue": 0.03125,
+        "immediacy": true,
+        "baselineTrendNap": 0.4166666666666667
+      }
+    },
+    {
+      "id": "c-both-effect",
+      "fn": "assessRulingC",
+      "covers": "both say effect",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "effect_supported",
+        "reasons": [],
+        "singleCase": {
+          "baselineSize": 6,
+          "treatmentSize": 5,
+          "baselineTrend": 0.2,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 30,
+            "totalPairs": 30
+          },
+          "tauU": 0.7333333333333333,
+          "exactP": 0.0021645021645021645,
+          "verdict": "effect_supported",
+          "reasons": [],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "effect",
+          "pointsBeyondBothLines": 5,
+          "afterPoints": 5,
+          "pValue": 0.03125,
+          "immediacy": true,
+          "baselineTrendNap": 0.3333333333333333
+        }
+      }
+    },
+    {
+      "id": "c-scd-only",
+      "fn": "assessRulingC",
+      "covers": "SCD effect, CDC no_effect: SCD_TESTS_DISAGREE",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          8,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.07
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "CDC_NO_EFFECT",
+          "SCD_TESTS_DISAGREE"
+        ],
+        "singleCase": {
+          "baselineSize": 6,
+          "treatmentSize": 5,
+          "baselineTrend": 0.2,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 0.8,
+            "improvedPairs": 24,
+            "totalPairs": 30
+          },
+          "tauU": 0.4666666666666667,
+          "exactP": 0.06277056277056277,
+          "verdict": "effect_supported",
+          "reasons": [],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "no_effect",
+          "pointsBeyondBothLines": 4,
+          "afterPoints": 5,
+          "pValue": 0.1875,
+          "immediacy": true,
+          "baselineTrendNap": 0.3333333333333333
+        }
+      }
+    },
+    {
+      "id": "c-cdc-only",
+      "fn": "assessRulingC",
+      "covers": "CDC effect, SCD no effect: SCD_TESTS_DISAGREE",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.0001
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "SCD_NOT_SIGNIFICANT",
+          "SCD_TESTS_DISAGREE"
+        ],
+        "singleCase": {
+          "baselineSize": 6,
+          "treatmentSize": 5,
+          "baselineTrend": 0.2,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 30,
+            "totalPairs": 30
+          },
+          "tauU": 0.7333333333333333,
+          "exactP": 0.0021645021645021645,
+          "verdict": "no_effect_detected",
+          "reasons": [
+            "SCD_NOT_SIGNIFICANT"
+          ],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "effect",
+          "pointsBeyondBothLines": 5,
+          "afterPoints": 5,
+          "pValue": 0.03125,
+          "immediacy": true,
+          "baselineTrendNap": 0.3333333333333333
+        }
+      }
+    },
+    {
+      "id": "c-scd-short",
+      "fn": "assessRulingC",
+      "covers": "SCD too short: insufficient",
+      "input": {
+        "baseline": [
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "reasons": [
+          "SCD_PHASE_TOO_SHORT",
+          "CDC_TOO_FEW_POINTS"
+        ],
+        "singleCase": {
+          "baselineSize": 2,
+          "treatmentSize": 5,
+          "baselineTrend": 1,
+          "baselineStable": false,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 10,
+            "totalPairs": 10
+          },
+          "tauU": 1,
+          "exactP": 0.047619047619047616,
+          "verdict": "insufficient_evidence",
+          "reasons": [
+            "SCD_PHASE_TOO_SHORT"
+          ],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "too_few_points",
+          "pointsBeyondBothLines": 0,
+          "afterPoints": 5,
+          "pValue": null,
+          "immediacy": null,
+          "baselineTrendNap": null
+        }
+      }
+    },
+    {
+      "id": "c-cdc-short",
+      "fn": "assessRulingC",
+      "covers": "CDC too few, SCD fine: insufficient",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "insufficient_evidence",
+        "reasons": [
+          "CDC_TOO_FEW_POINTS"
+        ],
+        "singleCase": {
+          "baselineSize": 4,
+          "treatmentSize": 5,
+          "baselineTrend": 0.3333333333333333,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 20,
+            "totalPairs": 20
+          },
+          "tauU": 0.8461538461538461,
+          "exactP": 0.007936507936507936,
+          "verdict": "effect_supported",
+          "reasons": [],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "too_few_points",
+          "pointsBeyondBothLines": 0,
+          "afterPoints": 5,
+          "pValue": null,
+          "immediacy": null,
+          "baselineTrendNap": null
+        }
+      }
+    },
+    {
+      "id": "c-scd-unstable",
+      "fn": "assessRulingC",
+      "covers": "SCD baseline unstable",
+      "input": {
+        "baseline": [
+          9,
+          8,
+          7,
+          6,
+          5
+        ],
+        "treatment": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 1
+        }
+      },
+      "expected": {
+        "verdict": "baseline_unstable",
+        "reasons": [
+          "SCD_BASELINE_UNSTABLE",
+          "CDC_NO_EFFECT"
+        ],
+        "singleCase": {
+          "baselineSize": 5,
+          "treatmentSize": 5,
+          "baselineTrend": -1,
+          "baselineStable": false,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 25,
+            "totalPairs": 25
+          },
+          "tauU": 0.42857142857142855,
+          "exactP": 0.003968253968253968,
+          "verdict": "baseline_unstable",
+          "reasons": [
+            "SCD_BASELINE_UNSTABLE"
+          ],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "no_effect",
+          "pointsBeyondBothLines": 3,
+          "afterPoints": 5,
+          "pValue": 0.5,
+          "immediacy": true,
+          "baselineTrendNap": 1
+        }
+      }
+    },
+    {
+      "id": "c-cdc-improving",
+      "fn": "assessRulingC",
+      "covers": "CDC baseline already improving, SCD stable",
+      "input": {
+        "baseline": [
+          9,
+          9,
+          8,
+          2,
+          1,
+          1
+        ],
+        "treatment": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.99,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "baseline_unstable",
+        "reasons": [
+          "CDC_BASELINE_ALREADY_IMPROVING"
+        ],
+        "singleCase": {
+          "baselineSize": 6,
+          "treatmentSize": 5,
+          "baselineTrend": -0.8666666666666667,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 1,
+            "improvedPairs": 30,
+            "totalPairs": 30
+          },
+          "tauU": 0.37777777777777777,
+          "exactP": 0.0021645021645021645,
+          "verdict": "effect_supported",
+          "reasons": [],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "baseline_already_improving",
+          "pointsBeyondBothLines": 0,
+          "afterPoints": 5,
+          "pValue": null,
+          "immediacy": null,
+          "baselineTrendNap": 1
+        }
+      }
+    },
+    {
+      "id": "c-neither",
+      "fn": "assessRulingC",
+      "covers": "neither says effect: no disagreement",
+      "input": {
+        "baseline": [
+          3,
+          5,
+          4,
+          3,
+          4
+        ],
+        "treatment": [
+          4,
+          3,
+          5,
+          4,
+          4
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "expected": {
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "SCD_NOT_SIGNIFICANT",
+          "SCD_NONOVERLAP_BELOW_POLICY",
+          "CDC_NO_EFFECT"
+        ],
+        "singleCase": {
+          "baselineSize": 5,
+          "treatmentSize": 5,
+          "baselineTrend": 0,
+          "baselineStable": true,
+          "nonoverlap": {
+            "nap": 0.42,
+            "improvedPairs": 10.5,
+            "totalPairs": 25
+          },
+          "tauU": -0.11428571428571428,
+          "exactP": 0.7261904761904762,
+          "verdict": "no_effect_detected",
+          "reasons": [
+            "SCD_NOT_SIGNIFICANT",
+            "SCD_NONOVERLAP_BELOW_POLICY"
+          ],
+          "policyVersion": "golden-fixture"
+        },
+        "dualCriterion": {
+          "verdict": "no_effect",
+          "pointsBeyondBothLines": 1,
+          "afterPoints": 5,
+          "pValue": 0.96875,
+          "immediacy": false,
+          "baselineTrendNap": 0.5833333333333334
+        }
+      }
+    },
+    {
+      "id": "c-bad-rule",
+      "fn": "assessRulingC",
+      "covers": "refuses a rule with alpha 1",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 1,
+          "immediacyFirstPoints": 3,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "error": "CDC_RULE_INVALID: alpha must be strictly between 0 and 1."
+    },
+    {
+      "id": "c-bad-both",
+      "fn": "assessRulingC",
+      "covers": "rule is checked before the policy",
+      "input": {
+        "baseline": [
+          6,
+          7,
+          6,
+          7,
+          6
+        ],
+        "treatment": [
+          2,
+          3,
+          2,
+          2,
+          3
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0
+        },
+        "rule": {
+          "baselinePoints": 5,
+          "afterPoints": 5,
+          "shiftSd": 0.25,
+          "alpha": 0.05,
+          "immediacyFirstPoints": 0,
+          "baselineTrendScreenMaxNap": 0.75
+        }
+      },
+      "error": "CDC_RULE_INVALID: immediacyFirstPoints must be a whole number of points, at least 1."
+    }
+  ]
+}
