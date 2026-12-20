@@ -92,6 +92,14 @@ describe('PATCH /api/pilot/earned/choices', () => {
     },
   );
 
+  test('the role gate refuses a staff session even when it carries an athlete id', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach', 'ath-1'));
+    const response = await PATCH(patch({ finish: 'plank' }));
+    expect(response.status).toBe(403);
+    expect(mockAssertAccess).not.toHaveBeenCalled();
+    expect(mockWrite).not.toHaveBeenCalled();
+  });
+
   test('an athlete session with no athlete record writes nothing', async () => {
     mockRequirePrincipal.mockResolvedValue(principal('athlete', null));
     const response = await PATCH(patch({ finish: 'plank' }));
@@ -118,6 +126,8 @@ describe('PATCH /api/pilot/earned/choices', () => {
     const response = await PATCH(patch(body));
     expect(response.status).toBe(400);
     expect(mockWrite).not.toHaveBeenCalled();
+    // Whatever the body says, the only athlete ever looked up is the session's.
+    for (const [, athleteId] of mockAssertAccess.mock.calls) expect(athleteId).toBe('ath-1');
   });
 
   test('a body that is not JSON is a 400 and writes nothing', async () => {

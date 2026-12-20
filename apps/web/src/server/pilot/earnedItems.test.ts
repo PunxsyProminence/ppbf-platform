@@ -332,8 +332,8 @@ describe('the athlete\'s choices, as the read applies them (FC-2b)', () => {
   test('every item is out unless the athlete put it in the bag, by its own kind and key; every reader sees the same', async () => {
     mockStored.mockResolvedValue(stored({
       bagged: [['session_seal', '5'], ['recognition', 'rec-1'], ['goal', 'goal-older'], ['one_percent_club', 'nom-1'],
-        // A key of another kind, and a choice for an item that is not live: neither moves anything.
-        ['milestone', 'rec-1'], ['goal', 'goal-working']],
+        // The milestone's key under another kind, and a choice for an item that is not live: neither moves anything.
+        ['recognition', 'conditioning.mile_unbroken'], ['goal', 'goal-working']],
     }));
     for (const readerRole of ['athlete', 'coach', 'parent'] as const) {
       const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole });
