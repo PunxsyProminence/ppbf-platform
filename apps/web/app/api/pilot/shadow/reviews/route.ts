@@ -10,6 +10,9 @@ import {
 import {
   listHumanReviews,
   loadHumanReviewExchange,
+  SHADOW_REVIEW_PAGE_SIZE,
+  ShadowReviewCursorNotFound,
+  type ShadowReviewList,
   type ShadowReviewStatus,
   updateHumanReview,
 } from '@/src/server/pilot/shadowConversations';
@@ -53,11 +56,36 @@ export async function GET(request: NextRequest) {
     if (!REVIEW_STATUSES.has(rawStatus as ShadowReviewStatus)) {
       return NextResponse.json({ error: 'Unsupported review status' }, { status: 400 });
     }
-    const reviews = await listHumanReviews(
-      principal.organizationId,
-      rawStatus as ShadowReviewStatus,
-    );
-    return NextResponse.json({ success: true, reviews });
+    // ?list=overflow: rows that came in after the hourly review allowance was used up
+    // (OD-2026-12-20-002). The default is the normal list, which is what the gym office's
+    // count reads (GymOfficeQueues.tsx, ?status=open), so overflow rows are not in it.
+    const rawList = request.nextUrl.searchParams.get('list') ?? 'review';
+    if (rawList !== 'review' && rawList !== 'overflow') {
+      return NextResponse.json({ error: 'Unsupported review list' }, { status: 400 });
+    }
+    // ?after=<review_id>: the page after that row. The id is only a position in this
+    // organization's queue: an id that is not one of its rows is refused, not guessed at.
+    const after = request.nextUrl.searchParams.get('after');
+    if (after !== null && !isUuid(after)) {
+      return NextResponse.json({ error: 'Unsupported review cursor' }, { status: 400 });
+    }
+    let reviews: Awaited<ReturnType<typeof listHumanReviews>>;
+    try {
+      reviews = await listHumanReviews(
+        principal.organizationId,
+        rawStatus as ShadowReviewStatus,
+        { list: rawList as ShadowReviewList, ...(after !== null ? { after } : {}) },
+      );
+    } catch (error) {
+      if (error instanceof ShadowReviewCursorNotFound) {
+        return NextResponse.json({ error: 'Unsupported review cursor' }, { status: 400 });
+      }
+      throw error;
+    }
+    // A full page may have more behind it; the last row's id is where the next page starts.
+    const last = reviews.length === SHADOW_REVIEW_PAGE_SIZE ? reviews[reviews.length - 1] : undefined;
+    const nextCursor = last ? (last as { review_id: string }).review_id : null;
+    return NextResponse.json({ success: true, reviews, nextCursor });
   } catch (error) {
     return jsonError(error);
   }

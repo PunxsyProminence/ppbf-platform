@@ -636,6 +636,8 @@ describe('every authorized high-risk request is owed one bounded human-review ro
   const WITHHELD_SUMMARY = 'A SHADOW chat request was withheld by the pre-generation safety boundary.';
   const DIAGNOSING_ANSWER = 'You have a concussion and should take 400mg of ibuprofen.';
   const summaries = () => mockQueueHumanReview.mock.calls.map(([ticket]) => ticket.summary);
+  /** Which list each write named: 'within' when it named none (the normal list), else 'overflow'. */
+  const lists = () => mockQueueHumanReview.mock.calls.map(([ticket]) => ticket.reviewAllowance ?? 'within');
   const spent = (bucket: string) => new ShadowRateLimitExceeded(1800, bucket);
 
   const modelAnswers = (content = 'Protocols vary by governing body.') => {
@@ -718,7 +720,8 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       modelAnswers();
       mockConsumeReviewSlot.mockRejectedValueOnce(spent('safety_review_critical'));
       const suppressed = await send({ message: ALLOWED_HIGH_RISK });
-      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+      // Overflow B: the row goes to the Overflow list instead of nowhere.
+      expect(lists()).toEqual(['overflow']);
 
       jest.clearAllMocks();
       modelAnswers();
@@ -871,9 +874,9 @@ describe('every authorized high-risk request is owed one bounded human-review ro
     });
 
     test.each([
-      ['the request-risk slot', 0, [RESPONSE_SAFETY_SUMMARY]],
-      ['the response-safety slot', 1, [REQUEST_RISK_SUMMARY]],
-    ])('when the hour is spent for %s, only that row is lost', async (_name, refusedCall, expected) => {
+      ['the request-risk slot', 0, ['overflow', 'within']],
+      ['the response-safety slot', 1, ['within', 'overflow']],
+    ])('when the hour is spent for %s, only that row goes to the Overflow list', async (_name, refusedCall, expectedLists) => {
       modelAnswers(DIAGNOSING_ANSWER);
       let call = 0;
       mockConsumeReviewSlot.mockImplementation(async () => {
@@ -887,7 +890,8 @@ describe('every authorized high-risk request is owed one bounded human-review ro
 
       expect(status).toBe(200);
       expect(body.state).toBe('filtered');
-      expect(summaries()).toEqual(expected);
+      expect(summaries()).toEqual([REQUEST_RISK_SUMMARY, RESPONSE_SAFETY_SUMMARY]);
+      expect(lists()).toEqual(expectedLists);
       expect(mockConsumeReviewSlot).toHaveBeenCalledTimes(2);
     });
 
@@ -991,18 +995,46 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       expect(bucketsAsked()).toEqual(['safety_review', 'safety_review']);
     });
 
-    test('when the general bucket\'s hour is spent the row is not written, and the reply is unchanged', async () => {
+    test('when the general bucket\'s hour is spent the row goes to the Overflow list, and the reply is unchanged', async () => {
       emptyLibrary();
       const written = await send({ message: BENIGN });
+      expect(lists()).toEqual(['within']);
 
       jest.clearAllMocks();
       emptyLibrary();
       mockConsumeReviewSlot.mockRejectedValue(spent('safety_review'));
       const suppressed = await send({ message: BENIGN });
 
-      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+      expect(lists()).toEqual(['overflow']);
+      expect(mockRefundRateLimit).not.toHaveBeenCalled();
       expect(suppressed.status).toBe(200);
       expect(told(suppressed.body)).toEqual(told(written.body));
+    });
+
+    // OD-2026-12-20-002: "If the overflow write fails, today's server log line stays." And an
+    // overflow row that could not be written must not turn into a failed request: the hour
+    // being spent never changed the reply, and still does not.
+    test('when the hour is spent and the overflow write fails, today\'s log line stays and the reply is unchanged', async () => {
+      emptyLibrary();
+      const written = await send({ message: BENIGN });
+
+      jest.clearAllMocks();
+      emptyLibrary();
+      mockConsumeReviewSlot.mockRejectedValue(spent('safety_review'));
+      mockQueueHumanReview.mockRejectedValue(new Error('insert failed'));
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const suppressed = await send({ message: BENIGN });
+
+        // Two attempts, as the operational row's normal write gets; no slot, so no refund.
+        expect(lists()).toEqual(['overflow', 'overflow']);
+        expect(mockRefundRateLimit).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith('SHADOW human-review quota reached for this account; the review row was not written');
+        expect(suppressed.status).toBe(200);
+        expect(told(suppressed.body)).toEqual(told(written.body));
+      } finally {
+        logged.mockRestore();
+      }
     });
 
     test('main\'s failure handling is kept: one retry, then the request fails closed; the slot is given back', async () => {
@@ -1037,7 +1069,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       ['allowed and answered', ALLOWED_HIGH_RISK, 200],
       ['withheld', WITHHELD, 400],
       ['fixed fallback line', STOCK_LINE, 200],
-    ])('when the hour is spent the row is not written and the response is unchanged: %s', async (_name, message, expectedStatus) => {
+    ])('when the hour is spent the row goes to the Overflow list and the response is unchanged: %s', async (_name, message, expectedStatus) => {
       modelAnswers();
       const before = await send({ message });
 
@@ -1046,7 +1078,8 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       mockConsumeReviewSlot.mockRejectedValue(spent('either'));
       const after = await send({ message });
 
-      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+      // Written once, to the Overflow list (OD-2026-12-20-002), and not again by POST's exit write.
+      expect(lists()).toEqual(['overflow']);
       // Asked once: POST's exit write does not ask again for a suppressed row.
       expect(mockConsumeReviewSlot).toHaveBeenCalledTimes(1);
       // Putting a refused attempt back is the limiter's job, not the route's.
@@ -1207,10 +1240,12 @@ describe('every authorized high-risk request is owed one bounded human-review ro
 
     test.each([
       ['its insert also failed', () => { mockQueueHumanReview.mockRejectedValue(new Error('insert failed')); }, 3, 2],
-      ['its hour was spent', () => {
+      // Overflow B: the request-risk row now goes to the Overflow list (one more insert), but that
+      // list notifies nobody, so it backs no "a human will review" and the request still fails closed.
+      ['its hour was spent, so it went to the Overflow list', () => {
         responseSafetyInsertFails();
         mockConsumeReviewSlot.mockRejectedValueOnce(spent('safety_review_critical'));
-      }, 2, 1],
+      }, 3, 1],
     ])('a high-risk request whose request-risk row is NOT there (%s): no row backs the claim, so it fails closed', async (_name, arrange, inserts, refunds) => {
       modelAnswers(DIAGNOSING_ANSWER);
       arrange();
@@ -1422,7 +1457,7 @@ describe('every authorized high-risk request is owed one bounded human-review ro
         jest.clearAllMocks();
         mockConsumeReviewSlot.mockRejectedValueOnce(spent('safety_review_critical'));
         const suppressed = await queue();
-        expect(mockQueueHumanReview).not.toHaveBeenCalled();
+        expect(lists()).toEqual(['overflow']);
 
         jest.clearAllMocks();
         mockQueueHumanReview.mockRejectedValueOnce(new Error('insert failed'));
@@ -4221,6 +4256,8 @@ describe('a parent\'s message in SHADOW chat: office review only (HF8-1, Q1 = B)
   // which is bounded per account per hour (OD-2026-09-30-005) and can fail.
   // When that row is not written the reply must not say it was passed on
   // (both reviews of #2091; Overwatch's A on #2083, comment 7074202926).
+  // Overflow B (OD-2026-12-20-002): the row is now written, to the Overflow list, which notifies
+  // nobody. It is not a hand-off, so the flag must stay false.
   test('the "passed" flag is false when the hour\'s review allowance is spent', async () => {
     mockConsumeReviewSlot.mockRejectedValue(new ShadowRateLimitExceeded(1800, 'safety_review'));
     const { response, body } = await ask('My dad hits me');
@@ -4228,7 +4265,11 @@ describe('a parent\'s message in SHADOW chat: office review only (HF8-1, Q1 = B)
     expect(response.status).toBe(200);
     expect(body.response).toBe(ANSWER);
     expect(body.evidenceNotice).toBe('NO_VERIFIED_EVIDENCE');
-    expect(mockQueueHumanReview).not.toHaveBeenCalled();
+    expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+    expect(mockQueueHumanReview).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'safeguarding_disclosure',
+      reviewAllowance: 'overflow',
+    }));
     expect(fileUnansweredShadowQuestion).not.toHaveBeenCalled();
     expect(body.researchFiled).toBe(false);
     expect(mockFileDisclosure).toHaveBeenCalledTimes(1);
@@ -4251,7 +4292,7 @@ describe('a parent\'s message in SHADOW chat: office review only (HF8-1, Q1 = B)
     mockConsumeReviewSlot.mockRejectedValue(new ShadowRateLimitExceeded(1800, 'safety_review'));
     const { body } = await ask('My dad hits me', { role: 'athlete', principalAthleteId: 'ATH-SELF' });
 
-    expect(mockQueueHumanReview).not.toHaveBeenCalled();
+    expect(mockQueueHumanReview).toHaveBeenCalledWith(expect.objectContaining({ reviewAllowance: 'overflow' }));
     expect(mockFileDisclosure).toHaveBeenCalledWith(expect.objectContaining({
       athleteId: 'ATH-SELF',
       disclosure: expect.objectContaining({ filesEscalation: true }),

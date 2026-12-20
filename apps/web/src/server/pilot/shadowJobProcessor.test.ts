@@ -393,7 +393,9 @@ describe('the worker\'s response-safety review row is bounded and refunded', () 
     expect(mockConsumeReviewSlot).not.toHaveBeenCalled();
   });
 
-  test('the hour is spent: the row is not written, nothing is refunded, and the job is still completed, not failed', async () => {
+  // OVERFLOW B (OD-2026-12-20-002) changed this case: the row is no longer dropped, it goes on
+  // the staff Overflow list. Still no slot and no refund, and the job's outcome is unchanged.
+  test('the hour is spent: the row goes to the Overflow list, nothing is refunded, and the job is still completed, not failed', async () => {
     llmReply(REPLACED);
     mockConsumeReviewSlot.mockRejectedValueOnce(new ShadowRateLimitExceeded(1800, 'safety_review'));
     const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -403,12 +405,53 @@ describe('the worker\'s response-safety review row is bounded and refunded', () 
 
       expect(result.processed).toBe(true);
       expect(result.error).toBeUndefined();
-      expect(mockQueueHumanReview).not.toHaveBeenCalled();
+      expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+      expect(mockQueueHumanReview).toHaveBeenCalledWith(expect.objectContaining({
+        reviewAllowance: 'overflow',
+        metadata: expect.objectContaining({ assistantMessageId: 'assistant-msg-1' }),
+      }));
       expect(mockRefundRateLimit).not.toHaveBeenCalled();
       expect(mockCompleteJob).toHaveBeenCalledTimes(1);
       expect(mockFailJob).not.toHaveBeenCalled();
       // The answer was still persisted as replaced: suppressing the row changes nothing else.
       expect(mockAppendAssistantMessage).toHaveBeenCalledWith(expect.objectContaining({ responseState: 'filtered' }));
+      expect(quiet).toHaveBeenCalledWith(
+        'SHADOW async human-review quota reached for this account; the review row went to the Overflow list',
+        expect.anything(),
+      );
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
+  test('a row written within the allowance names no list: it stays on the normal list', async () => {
+    llmReply(REPLACED);
+
+    await processNextShadowJob();
+
+    expect(mockQueueHumanReview).toHaveBeenCalledTimes(1);
+    expect(mockQueueHumanReview.mock.calls[0][0]).not.toHaveProperty('reviewAllowance');
+  });
+
+  test('the hour is spent and the overflow write fails twice: today\'s log line stays, and the job is still completed', async () => {
+    llmReply(REPLACED);
+    mockConsumeReviewSlot.mockRejectedValueOnce(new ShadowRateLimitExceeded(1800, 'safety_review'));
+    mockQueueHumanReview.mockRejectedValue(new Error('insert failed'));
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const result = await processNextShadowJob();
+
+      expect(result.processed).toBe(true);
+      expect(result.error).toBeUndefined();
+      expect(mockQueueHumanReview).toHaveBeenCalledTimes(2);
+      expect(mockRefundRateLimit).not.toHaveBeenCalled();
+      expect(mockCompleteJob).toHaveBeenCalledTimes(1);
+      expect(mockFailJob).not.toHaveBeenCalled();
+      expect(quiet).toHaveBeenCalledWith(
+        'SHADOW async human-review quota reached for this account; the review row was not written',
+        expect.anything(),
+      );
     } finally {
       quiet.mockRestore();
     }

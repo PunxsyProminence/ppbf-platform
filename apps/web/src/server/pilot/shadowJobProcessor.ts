@@ -353,7 +353,8 @@ export async function processNextShadowJob(jobTypeFilter?: JobType): Promise<Job
       // Bounded like the route's response-safety writes, by the bucket
       // resolveShadowReviewBucket names for a generated-answer row, and with
       // the same rules: the hour being spent suppresses this row and nothing
-      // else; a limiter that FAILS is not a limiter that is spent, and the
+      // else (the row goes to the staff Overflow list, OD-2026-12-20-002); a
+      // limiter that FAILS is not a limiter that is spent, and the
       // row is attempted without a slot; a slot whose row was never written
       // is given back to the exact bucket row that was charged.
       //
@@ -376,10 +377,24 @@ export async function processNextShadowJob(jobTypeFilter?: JobType): Promise<Job
       } catch (limiterError) {
         if (limiterError instanceof ShadowRateLimitExceeded) {
           reviewSuppressed = true;
-          console.error('SHADOW async human-review quota reached for this account; the review row was not written', {
-            jobId: job.jobId,
-            jobType: job.jobType,
-          });
+          // OVERFLOW (OD-2026-12-20-002, Jason: "b"): the row goes on the staff Overflow list
+          // instead of being dropped. No slot, so nothing to refund; it notifies nobody. Two
+          // attempts, as for a normal row; if both fail, the log line stays. Neither may throw.
+          let overflowWritten = false;
+          for (let attempt = 1; attempt <= 2 && !overflowWritten; attempt += 1) {
+            try {
+              await queueHumanReview({ ...reviewTicket, reviewAllowance: 'overflow' });
+              overflowWritten = true;
+            } catch {
+              // The next attempt, or the log line below.
+            }
+          }
+          console.error(
+            overflowWritten
+              ? 'SHADOW async human-review quota reached for this account; the review row went to the Overflow list'
+              : 'SHADOW async human-review quota reached for this account; the review row was not written',
+            { jobId: job.jobId, jobType: job.jobType },
+          );
         } else {
           console.error('SHADOW async human-review limiter unavailable; writing the review row without a slot', {
             jobId: job.jobId,

@@ -771,7 +771,9 @@ async function handleShadowChat(
     // each is OD-2026-09-30-005's "3 per hour"). The limit is on persisting
     // the row, never on the reply.
     //   * The hour being spent suppresses THAT ROW and nothing else. What the
-    //     person is told does not change.
+    //     person is told does not change. The suppressed row is written to the
+    //     staff Overflow list instead, which takes no slot and notifies nobody
+    //     (OD-2026-12-20-002).
     //   * EXHAUSTION AND FAILURE ARE DIFFERENT EVENTS. Only
     //     ShadowRateLimitExceeded means the hour is spent. Any other limiter
     //     error is not exhaustion, and the row is attempted without a slot.
@@ -798,6 +800,21 @@ async function handleShadowChat(
         receipt = await consumeShadowReviewSlot({ organizationId, accountId: userId, event });
       } catch (limiterError) {
         if (limiterError instanceof ShadowRateLimitExceeded) {
+          // OVERFLOW (OD-2026-12-20-002, Jason: "b"). The hour being spent no longer drops the
+          // row: it goes on the staff Overflow list instead. It takes no slot, so there is no
+          // receipt and nothing to give back, and it notifies nobody. The outcome stays
+          // 'suppressed': what the person is told, and every choice below that rests on a row
+          // that someone was told about ('written': the disclosure "passed" line, failing
+          // closed), is exactly as it was. If the overflow write fails, the log line stays.
+          for (let attempt = 1; attempt <= attempts; attempt += 1) {
+            try {
+              await queueHumanReview({ ...ticket, reviewAllowance: 'overflow' });
+              console.error('SHADOW human-review quota reached for this account; the review row went to the Overflow list');
+              return { result: 'suppressed' };
+            } catch {
+              // The next attempt, or the log line below.
+            }
+          }
           console.error('SHADOW human-review quota reached for this account; the review row was not written');
           return { result: 'suppressed' };
         }

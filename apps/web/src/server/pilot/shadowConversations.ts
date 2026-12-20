@@ -44,6 +44,14 @@ export type ShadowStoredEvidenceTier =
   | 'EXPERIMENTAL'
   | 'RESEARCH_NEEDED';
 export type ShadowReviewStatus = 'open' | 'in_review' | 'resolved' | 'dismissed';
+/**
+ * Which staff list a review row is on (OD-2026-12-20-002, Overflow B). 'review' is the normal
+ * list (review_allowance 'within'); 'overflow' holds rows that came in after the account's hourly
+ * human-review allowance was used up. Those take no allowance slot and notify nobody.
+ */
+export type ShadowReviewList = 'review' | 'overflow';
+/** One page of a review list. The gym office's count reads the first page (GymOfficeQueues.tsx). */
+export const SHADOW_REVIEW_PAGE_SIZE = 200;
 export type ShadowEvidenceClaimStatus = 'supported' | 'research_needed' | 'unavailable' | 'filtered';
 
 export interface ShadowConversation {
@@ -1452,13 +1460,24 @@ export async function queueHumanReview(input: {
   severity: 'moderate' | 'high' | 'critical';
   summary: string;
   metadata?: Record<string, unknown>;
+  /**
+   * 'overflow': the row came in after the hourly review allowance was used up and goes on the
+   * Overflow list (OD-2026-12-20-002). Omitted: the normal list -- the insert names no list and
+   * the column's default, 'within', applies, exactly as before Overflow B.
+   */
+  reviewAllowance?: 'overflow';
 }): Promise<string> {
   if (!input.organizationId.trim() || !input.accountId.trim()) {
     throw new Error('Forbidden: SHADOW review requires an organization-scoped account');
   }
   const reviewId = randomUUID();
   const insert = (conversationId: string | null) => query(
-    `insert into pilot.shadow_human_review_queue
+    input.reviewAllowance === 'overflow'
+      ? `insert into pilot.shadow_human_review_queue
+           (review_id, organization_id, conversation_id, account_id, category, severity, summary, metadata,
+            review_allowance)
+         values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'overflow')`
+      : `insert into pilot.shadow_human_review_queue
        (review_id, organization_id, conversation_id, account_id, category, severity, summary, metadata)
      values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
     [
@@ -1492,23 +1511,56 @@ export async function queueHumanReview(input: {
   return reviewId;
 }
 
+/** `after` names no review row of this organization: the caller's page position is gone. */
+export class ShadowReviewCursorNotFound extends Error {
+  constructor() {
+    super('SHADOW_REVIEW_CURSOR_NOT_FOUND');
+    this.name = 'ShadowReviewCursorNotFound';
+  }
+}
+
+/**
+ * One page of one review list, in triage order: critical -> high -> moderate, oldest first
+ * within a severity, then review_id, so rows that share a severity and a created_at still have
+ * one order and a page boundary never drops or repeats one.
+ *
+ * `after` is the review_id of the last row of the previous page. The position is compared IN SQL
+ * against that row's own stored values, never against a value round-tripped through JavaScript:
+ * a Date keeps milliseconds and created_at has microseconds (see loadHumanReviewExchange).
+ */
 export async function listHumanReviews(
   organizationId: string,
   status: ShadowReviewStatus = 'open',
+  options: { list?: ShadowReviewList; after?: string } = {},
 ) {
   if (!organizationId.trim()) {
     throw new Error('Forbidden: SHADOW reviews require an organization');
   }
+  const allowance = options.list === 'overflow' ? 'overflow' : 'within';
+  const after = options.after ?? null;
+  if (after !== null) {
+    const cursor = await query(
+      `select 1 from pilot.shadow_human_review_queue where review_id = $1 and organization_id = $2`,
+      [after, organizationId],
+    );
+    if (!cursor[0]) throw new ShadowReviewCursorNotFound();
+  }
   return query(
-    `select review_id, conversation_id, account_id, category, severity, summary,
-            status, metadata, reviewed_by, reviewed_at, created_at
-     from pilot.shadow_human_review_queue
-     where organization_id = $1 and status = $2
+    `select q.review_id, q.conversation_id, q.account_id, q.category, q.severity, q.summary,
+            q.status, q.metadata, q.reviewed_by, q.reviewed_at, q.created_at
+     from pilot.shadow_human_review_queue q
+     where q.organization_id = $1 and q.status = $2 and q.review_allowance = $3
+       and ($4::uuid is null
+            or (case q.severity when 'critical' then 0 when 'high' then 1 else 2 end, q.created_at, q.review_id)
+               > (select case c.severity when 'critical' then 0 when 'high' then 1 else 2 end, c.created_at, c.review_id
+                    from pilot.shadow_human_review_queue c
+                   where c.review_id = $4 and c.organization_id = $1))
      order by
-       case severity when 'critical' then 0 when 'high' then 1 else 2 end,
-       created_at asc
-     limit 200`,
-    [organizationId, status],
+       case q.severity when 'critical' then 0 when 'high' then 1 else 2 end,
+       q.created_at asc,
+       q.review_id asc
+     limit ${SHADOW_REVIEW_PAGE_SIZE}`,
+    [organizationId, status, allowance, after],
   );
 }
 
