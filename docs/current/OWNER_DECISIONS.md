@@ -3,6 +3,8 @@
 The record of decisions Jason has actually made, in his own words, with the
 evidence each was made on.
 
+Entries whose Provenance says AI are calls made by AI under OD-2026-12-11-005 and OD-2026-12-20-003, not Jason's words; they are listed for his end-of-build review.
+
 ## Index of rulings
 
 <!-- owner-decisions-index:start -->
