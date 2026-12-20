@@ -514,7 +514,7 @@ describe('the flagged exchange behind a ticket', () => {
  */
 describe('the Overflow list', () => {
   const OVERFLOW_LINE =
-    "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it.";
+    "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages the chat speed limit turned away, are kept only in the server log.";
 
   test('the normal list is chosen first, asks exactly what it asked before, and carries no overflow line', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [] }));
@@ -691,7 +691,9 @@ describe('Show the next 200', () => {
     expect(screen.getByText(/No dismissed tickets/)).toBeTruthy();
   });
 
-  test('a failed next page keeps the tickets shown, says so, and can be asked again', async () => {
+  const NEXT_FAILED = 'Could not load the next tickets. Reload the page to start the list again.';
+
+  test('a failed next page keeps the tickets shown, says so in words a reviewer can act on, and can be asked again', async () => {
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a', summary: 'first page ticket' })], nextCursor: 'rev-a' }))
       .mockResolvedValueOnce(jsonResponse({ success: false, error: 'Unsupported review cursor' }, false));
@@ -700,10 +702,83 @@ describe('Show the next 200', () => {
 
     fireEvent.click(screen.getByRole('button', { name: NEXT }));
 
-    await screen.findByText('Unsupported review cursor');
+    await screen.findByText(NEXT_FAILED);
+    // The route's refusal is not shown as it is: it tells a reviewer nothing to do.
+    expect(screen.queryByText('Unsupported review cursor')).toBeNull();
     expect(screen.getByText('first page ticket')).toBeTruthy();
     expect((screen.getByRole('button', { name: NEXT }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  test('a next page the screen cannot read is a failed page: the rows and the button stay', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a', summary: 'first page ticket' })], nextCursor: 'rev-a' }))
+      .mockResolvedValueOnce({ ok: true, json: async () => { throw new SyntaxError('Unexpected token <'); } } as unknown as Response);
+    render(<ShadowReviewsPage />);
+    await screen.findByText('first page ticket');
+
+    fireEvent.click(screen.getByRole('button', { name: NEXT }));
+
+    await screen.findByText(NEXT_FAILED);
+    expect(screen.getByText('first page ticket')).toBeTruthy();
+    // The cursor was kept: the list is not presented as complete.
+    expect((screen.getByRole('button', { name: NEXT }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('the button waits while a decision is pending, so a page is never added to rows the decision replaces', async () => {
+    let releasePatch: (value: Response) => void = () => {};
+    const slowPatch = new Promise<Response>((resolve) => { releasePatch = resolve; });
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-a', summary: 'first page ticket' })], nextCursor: 'rev-a' }))
+      .mockReturnValueOnce(slowPatch)
+      .mockResolvedValueOnce(jsonResponse({ reviews: [], nextCursor: null }));
+    render(<ShadowReviewsPage />);
+    await screen.findByText('first page ticket');
+
+    fireEvent.click(screen.getByRole('button', { name: /Resolved — acted on in the gym/ }));
+
+    await waitFor(() => expect((screen.getByRole('button', { name: NEXT }) as HTMLButtonElement).disabled).toBe(true));
+    await act(async () => {
+      releasePatch(jsonResponse({ ok: true }));
+      await slowPatch;
+    });
+    await screen.findByText(/Nothing waiting/);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/pilot/shadow/reviews?status=open',
+      '/api/pilot/shadow/reviews',
+      '/api/pilot/shadow/reviews?status=open',
+    ]);
+  });
+});
+
+/**
+ * A decision re-reads the list after its PATCH returns. If the reviewer has
+ * switched list (or status) in between, the re-read is of the list now on
+ * screen, not the one chosen at click time: otherwise the normal list's rows
+ * would be painted under the Overflow label (lane A, #2936 nit 1).
+ */
+test('a decision that returns after a switch re-reads the list now on screen', async () => {
+  let releasePatch: (value: Response) => void = () => {};
+  const slowPatch = new Promise<Response>((resolve) => { releasePatch = resolve; });
+  fetchMock
+    .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ summary: 'normal-list ticket' })] }))  // Review, open
+    .mockReturnValueOnce(slowPatch)                                                                // Resolve, PATCH
+    .mockResolvedValueOnce(jsonResponse({ reviews: [] }))                                          // switch to Overflow
+    .mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ review_id: 'rev-o', summary: 'overflow ticket' })] })); // the re-read
+  render(<ShadowReviewsPage />);
+  await screen.findByText('normal-list ticket');
+
+  fireEvent.click(screen.getByRole('button', { name: /Resolved — acted on in the gym/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Overflow' }));
+  await screen.findByText('Nothing in Overflow.');
+  await act(async () => {
+    releasePatch(jsonResponse({ ok: true }));
+    await slowPatch;
+  });
+
+  await screen.findByText('overflow ticket');
+  expect(fetchMock.mock.calls[3][0]).toBe('/api/pilot/shadow/reviews?status=open&list=overflow');
+  expect(screen.queryByText('normal-list ticket')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Overflow' }).getAttribute('aria-pressed')).toBe('true');
 });
 
 test('a read still in flight when the tab changes cannot refill a cleared panel', async () => {

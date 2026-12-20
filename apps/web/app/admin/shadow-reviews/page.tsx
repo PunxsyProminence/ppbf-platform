@@ -67,8 +67,10 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
  * TWO LISTS (OD-2026-12-20-002, Jason: "b"). Each account has an hourly
  * allowance of human-review tickets. A ticket that comes in after it is used up
  * is kept on a separate Overflow list (GET ?list=overflow) instead of being
- * dropped. It takes no allowance slot, nothing alerts anyone about it, and the
- * gym office count does not include it. The status tabs work on whichever list
+ * dropped, where an existing limit bounds it (OD-2026-09-30-005): Film Study
+ * tickets, and requests the chat limits turned away, are still only logged, and
+ * the line on screen says so. An Overflow ticket takes no allowance slot,
+ * nothing alerts anyone about it, and the gym office count does not include it. The status tabs work on whichever list
  * is chosen, and an overflow ticket has the same exchange read and the same
  * three actions as any other, so it stays open until a person handles it.
  */
@@ -145,7 +147,14 @@ const LIST_TABS: { value: ReviewList; label: string }[] = [
 
 /** Shown while the Overflow list is chosen (OD-2026-12-20-002). It says nobody was alerted, because nobody was. */
 const OVERFLOW_EXPLAINED =
-  "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it.";
+  "Overflow holds tickets that came in after the account's hourly review allowance was used up. They are not in the gym office count, and nothing alerted anyone when they arrived. Each stays open until someone handles it. Not every ticket past the allowance appears here: Film Study tickets, and messages the chat speed limit turned away, are kept only in the server log.";
+
+/**
+ * A next page that failed, or came back in a shape this page cannot read. The
+ * route's own refusal ("Unsupported review cursor", when the row the page was
+ * paging from has since been purged) would tell a reviewer nothing they can act on.
+ */
+const NEXT_PAGE_FAILED = 'Could not load the next tickets. Reload the page to start the list again.';
 
 /**
  * The normal list keeps exactly the request it always made, so the gym office
@@ -224,6 +233,15 @@ function ShadowReviewsConsole() {
   const requestRef = useRef(0);
 
   /**
+   * The list and status on screen NOW, for work that finishes later. A decision
+   * re-reads the list after its PATCH returns; by then the reviewer may have
+   * switched, and re-reading the list chosen at click time would paint its rows
+   * under the label of the list now chosen. Written in the switch handlers, so
+   * it is current the moment a switch is clicked.
+   */
+  const selectionRef = useRef<{ status: ReviewStatus; list: ReviewList }>({ status: 'open', list: 'review' });
+
+  /**
    * Nothing here sets state before the first await, deliberately: this runs
    * from an effect, and a synchronous setState in an effect cascades renders.
    * Entering the loading state is the caller's job -- the initial state covers
@@ -275,13 +293,16 @@ function ShadowReviewsConsole() {
         `${listUrl(status, list)}&after=${encodeURIComponent(nextCursor)}`,
         { credentials: 'include' },
       );
-      const payload = await response.json().catch(() => ({})) as { reviews?: HumanReview[]; nextCursor?: string | null; error?: string };
+      const payload = await response.json().catch(() => null) as { reviews?: HumanReview[]; nextCursor?: string | null } | null;
       if (ticket !== requestRef.current) return;
-      if (!response.ok) {
-        setError(payload.error ?? 'Could not load the next tickets.');
+      // A refusal, or a page this screen cannot read: the rows shown and the
+      // cursor stay, so the button can be asked again.
+      if (!response.ok || !payload || !Array.isArray(payload.reviews)) {
+        setError(NEXT_PAGE_FAILED);
         return;
       }
-      setReviews((current) => [...current, ...(payload.reviews ?? [])]);
+      const page = payload.reviews;
+      setReviews((current) => [...current, ...page]);
       setNextCursor(payload.nextCursor ?? null);
       setError(null);
     } catch {
@@ -315,12 +336,14 @@ function ShadowReviewsConsole() {
 
   function selectStatus(next: ReviewStatus) {
     if (next === status) return;
+    selectionRef.current = { ...selectionRef.current, status: next };
     clearForSwitch();
     setStatus(next);
   }
 
   function selectList(next: ReviewList) {
     if (next === list) return;
+    selectionRef.current = { ...selectionRef.current, list: next };
     clearForSwitch();
     setList(next);
   }
@@ -378,14 +401,15 @@ function ShadowReviewsConsole() {
           setError(payload.error ?? 'That change was refused.');
           return;
         }
-        await load(status, list);
+        // The list on screen now, not the one chosen at click time (selectionRef).
+        await load(selectionRef.current.status, selectionRef.current.list);
       } catch {
         setError('Could not reach the review queue.');
       } finally {
         setPending(null);
       }
     },
-    [load, status, list],
+    [load],
   );
 
   const criticalCount = reviews.filter((r) => r.severity === 'critical').length;
@@ -614,7 +638,9 @@ function ShadowReviewsConsole() {
         <button
           type="button"
           className="btn btn--ghost"
-          disabled={loadingMore}
+          // Not while a decision is pending: its re-read replaces the rows, and a
+          // page added to the rows before it would show the ticket just decided.
+          disabled={loadingMore || pending !== null}
           onClick={() => void loadMore()}
         >
           Show the next 200
