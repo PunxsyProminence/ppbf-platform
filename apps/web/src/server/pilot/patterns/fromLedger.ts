@@ -54,6 +54,7 @@ export interface LedgerExecutionFacts {
 
 /** The standing outcome review, as the coach wrote it. */
 export interface LedgerReviewFacts {
+  readonly organizationId: string;
   readonly reviewId: string;
   readonly executionId: string;
   readonly hypothesisResult: InterventionHypothesisResult;
@@ -79,6 +80,19 @@ export interface LedgerLessonInputs {
 const present = (value: string | null | undefined): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+/**
+ * A database timestamp as an ISO string, or null (ChatGPT review F1 on #2919).
+ * node-postgres returns timestamptz columns as Date objects (db.ts changes
+ * only the DATE parser), so the boundary normalizes: a Date or a readable
+ * string becomes ISO; null stays null; anything unreadable becomes null, so it
+ * is reported as missing rather than passed on.
+ */
+export function isoOrNull(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const ms = value instanceof Date ? value.getTime() : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 export function lessonInputsFromLedger(
   execution: LedgerExecutionFacts,
   review: LedgerReviewFacts | null,
@@ -87,10 +101,15 @@ export function lessonInputsFromLedger(
   if (execution.status === 'superseded') gaps.push('EXECUTION_SUPERSEDED');
   if (!present(execution.protocolBehaviourKey)) gaps.push('NO_BEHAVIOUR_KEY');
   if (!present(execution.trainedTaskContextKey)) gaps.push('NO_TRAINED_TASK_CONTEXT');
-  if (!present(execution.actualStart)) gaps.push('NO_ACTUAL_START');
+  if (!present(execution.actualStart) || !Number.isFinite(Date.parse(execution.actualStart))) gaps.push('NO_ACTUAL_START');
 
-  // A review of another execution is not this one's.
-  const ownReview = review && review.executionId === execution.executionId ? review : null;
+  // A review of another execution, or of another organization's execution
+  // with the same id, is not this one's.
+  const ownReview = review
+    && review.executionId === execution.executionId
+    && review.organizationId === execution.organizationId
+    ? review
+    : null;
 
   if (gaps.length > 0) {
     return Object.freeze({ intervention: null, gaps: Object.freeze(gaps), review: ownReview });

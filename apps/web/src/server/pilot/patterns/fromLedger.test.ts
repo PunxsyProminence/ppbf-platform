@@ -4,7 +4,7 @@
  */
 
 import { evaluateValidatedAthleteLesson, type AthleteLessonPolicy } from './lessons';
-import { lessonInputsFromLedger, type LedgerExecutionFacts, type LedgerReviewFacts } from './fromLedger';
+import { isoOrNull, lessonInputsFromLedger, type LedgerExecutionFacts, type LedgerReviewFacts } from './fromLedger';
 
 const execution: LedgerExecutionFacts = {
   organizationId: 'org-1',
@@ -14,7 +14,8 @@ const execution: LedgerExecutionFacts = {
   protocolId: 'protocol-1',
   protocolTitle: 'Chin-down mitt rounds',
   protocolBehaviourKey: 'chin_up_on_jab',
-  trainedTaskContextKey: 'task-mitts',
+  // The column's own key shape (^(drill|block|context):..., learning-loop migration).
+  trainedTaskContextKey: 'drill:mitts',
   actualStart: '2026-06-01T00:00:00.000Z',
   actualEnd: null,
   status: 'in_progress',
@@ -22,6 +23,7 @@ const execution: LedgerExecutionFacts = {
 };
 
 const review: LedgerReviewFacts = {
+  organizationId: 'org-1',
   reviewId: 'review-1',
   executionId: 'exec-1',
   hypothesisResult: 'supported',
@@ -42,7 +44,7 @@ describe('lessonInputsFromLedger', () => {
       decisionId: 'decision-1',
       startedAt: '2026-06-01T00:00:00.000Z',
       endedAt: null,
-      trainedTaskContextKey: 'task-mitts',
+      trainedTaskContextKey: 'drill:mitts',
       description: 'Chin-down mitt rounds',
       adherence: 'delivered_as_planned',
     });
@@ -76,8 +78,27 @@ describe('lessonInputsFromLedger', () => {
     }
   });
 
-  test('a review of another execution is not handed on', () => {
+  test('a review of another execution, or of another organization, is not handed on', () => {
     expect(lessonInputsFromLedger(execution, { ...review, executionId: 'exec-2' }).review).toBeNull();
+    // Execution ids are unique within an organization, not across them.
+    expect(lessonInputsFromLedger(execution, { ...review, organizationId: 'org-2' }).review).toBeNull();
+  });
+
+  test('database timestamps arrive as Date objects and are read, not refused (review F1)', () => {
+    expect(isoOrNull(new Date('2026-06-01T00:00:00.000Z'))).toBe('2026-06-01T00:00:00.000Z');
+    expect(isoOrNull('2026-06-01T00:00:00Z')).toBe('2026-06-01T00:00:00.000Z');
+    expect(isoOrNull(null)).toBeNull();
+    expect(isoOrNull(undefined)).toBeNull();
+    expect(isoOrNull('not a time')).toBeNull();
+    expect(isoOrNull(new Date('nonsense'))).toBeNull();
+    const fromDb = lessonInputsFromLedger(
+      { ...execution, actualStart: isoOrNull(new Date('2026-06-01T00:00:00.000Z')) },
+      null,
+    );
+    expect(fromDb.gaps).toEqual([]);
+    expect(fromDb.intervention?.startedAt).toBe('2026-06-01T00:00:00.000Z');
+    // An unreadable start that reaches the mapper is a named gap, not a start.
+    expect(lessonInputsFromLedger({ ...execution, actualStart: 'not a time' }, null).gaps).toEqual(['NO_ACTUAL_START']);
   });
 
   test('no match state is produced: the coach review is handed on as read', () => {
