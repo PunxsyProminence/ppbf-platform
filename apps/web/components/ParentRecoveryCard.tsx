@@ -41,7 +41,7 @@ interface Answer {
 const NOT_REPORTED = 'Not reported';
 
 /** Words for a child the gym has no date of birth on file for: the read fails closed on age, so nothing of their log is shown. */
-export const NO_DATE_OF_BIRTH_LINE = 'Your child\'s sleep and recovery answers are not shown, because the gym has no date of birth on file for them. Please ask the gym to add it.';
+export const NO_DATE_OF_BIRTH_LINE = 'If your child has saved sleep or recovery answers, they are not shown, because the gym has no date of birth on file for them. Please ask the gym to add it.';
 
 function dayText(day: string): string {
   return formatGymDayShort(day) ?? day;
