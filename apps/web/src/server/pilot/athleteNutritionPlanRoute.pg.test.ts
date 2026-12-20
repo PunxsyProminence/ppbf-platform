@@ -382,6 +382,31 @@ describe('GET /api/pilot/athlete/nutrition-plan', () => {
     expect((await getAs(AS_A)).body.supervision).toBeNull();
   });
 
+  test('supervision words are read only WHILE the athlete is a minor: an adult with an old stored supervision row reads null; a minor still reads them (an unknown date of birth is a minor in the rule, and cannot be stored here: the column is NOT NULL)', async () => {
+    const client = await useFreshDatabase('np_supervision_age');
+    const yearsAgo = (years: number) => `${new Date().getUTCFullYear() - years}-01-01`;
+    await addSupervision(client, ATHLETE_A, 'A coach is on the floor for every round');
+    await client.query(`update pilot.athletes set dob = $1 where organization_id = $2 and athlete_id = $3`, [yearsAgo(15), ORG, ATHLETE_A]);
+    expect((await getAs(AS_A)).body.supervision).toMatchObject({ text: 'A coach is on the floor for every round' });
+    // Turned 18 (the words are still stored, and still read by staff): the athlete's own screen no longer gets them.
+    await client.query(`update pilot.athletes set dob = $1 where organization_id = $2 and athlete_id = $3`, [yearsAgo(30), ORG, ATHLETE_A]);
+    const adult = await getAs(AS_A);
+    expect(adult.status).toBe(200);
+    expect(adult.body.supervision).toBeNull();
+    expect(JSON.stringify(adult.body)).not.toMatch(/on the floor/);
+    expect((await client.query(`select count(*)::int as n from pilot.athlete_minor_limits where organization_id = $1 and athlete_id = $2`, [ORG, ATHLETE_A])).rows[0].n).toBe(1);
+    // The day before the 18th birthday (still a minor) reads them; the 18th birthday itself does not.
+    // The age rule counts by the GYM's day (America/New_York), not the UTC date.
+    const { gymDayIso } = await import('@/src/lib/gymTime');
+    const gymToday = gymDayIso(new Date()) as string;
+    const eighteenToday = `${Number(gymToday.slice(0, 4)) - 18}${gymToday.slice(4)}`;
+    await client.query(`update pilot.athletes set dob = $1 where organization_id = $2 and athlete_id = $3`, [eighteenToday, ORG, ATHLETE_A]);
+    expect((await getAs(AS_A)).body.supervision).toBeNull();
+    const seventeenAndNearly = new Date(Date.UTC(Number(gymToday.slice(0, 4)) - 18, Number(gymToday.slice(5, 7)) - 1, Number(gymToday.slice(8, 10)) + 1)).toISOString().slice(0, 10);
+    await client.query(`update pilot.athletes set dob = $1 where organization_id = $2 and athlete_id = $3`, [seventeenAndNearly, ORG, ATHLETE_A]);
+    expect((await getAs(AS_A)).body.supervision).toMatchObject({ text: 'A coach is on the floor for every round' });
+  });
+
   test('own athlete only: another athlete in the gym, and another gym, never leak; an athlete_id or organization_id in the query is ignored', async () => {
     const client = await useFreshDatabase('np_scope');
     await addTarget(client, ATHLETE_B, 'energy_kcal_day', 5000, 6000, '2026-11-01T10:00:00Z');

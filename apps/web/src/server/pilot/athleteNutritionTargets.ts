@@ -370,7 +370,12 @@ export async function readOwnNutritionPlan(organizationId: string, athleteId: st
     ? { min_hours: resolved.band.low, max_hours: resolved.band.high, source: resolved.band.origin, set_at: resolved.band.origin === 'coach' ? override?.set_at ?? null : null, gaps: [...resolved.gaps] }
     : null;
 
-  const supervisionWords = supervision !== null && supervision.value_text !== null && supervision.value_text.trim() !== '' ? { text: supervision.value_text, set_at: supervision.set_at } : null;
+  // Supervision words are a coach's limits "for a minor" (athleteMinorLimits.ts; NUTRI2 2.5: the minor's coach-set supervision words): the athlete reads them only WHILE they are a minor by the one age rule
+  // (isMinor: an unknown date of birth reads as a minor), so an athlete who has turned 18, or an adult a coach once typed words for, never reads old supervision words on their own screen (lane A, ChatGPT check).
+  // No minor flag is returned: the words are simply null.
+  const supervisionWords = isMinor(athlete.dob, now) && supervision !== null && supervision.value_text !== null && supervision.value_text.trim() !== ''
+    ? { text: supervision.value_text, set_at: supervision.set_at }
+    : null;
   return { targets, meal_plan: mealPlan, meal_plan_ended: timing.ended, meal_plan_not_started: timing.notStarted, sleep_target: sleepTarget, supervision: supervisionWords };
 }
 

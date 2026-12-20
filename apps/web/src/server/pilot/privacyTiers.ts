@@ -958,7 +958,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   'athlete_minor_limits.value_text': {
     tier: 'organization',
     enforcedBy: ['athleteMinorLimits.ts#assertLimitAccess'],
-    note: 'The supervision a coach requires for one child, in the coach\'s words; the staff gate for staff reads. THE ATHLETE reads the newest supervision words (words and time only, no note or setter) about themselves through /api/pilot/athlete/nutrition-plan (readOwnNutritionPlan in athleteNutritionTargets.ts, athlete role only, own sign-in, assertActorCanAccessAthlete).',
+    note: 'The supervision a coach requires for one child, in the coach\'s words; the staff gate for staff reads. THE ATHLETE reads the newest supervision words (words and time only, no note or setter) about themselves, ONLY WHILE they are a minor by the one age rule (an adult reads null), through /api/pilot/athlete/nutrition-plan (readOwnNutritionPlan in athleteNutritionTargets.ts, athlete role only, own sign-in, assertActorCanAccessAthlete).',
   },
   'athlete_minor_limits.note': {
     tier: 'organization',
