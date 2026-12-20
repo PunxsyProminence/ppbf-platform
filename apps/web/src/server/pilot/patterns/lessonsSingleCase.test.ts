@@ -550,6 +550,56 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     }
   });
 
+  test('each fault is judged as its own reading, not by whichever copy of its id came first (review F13)', () => {
+    const fault = { ...observation('post-fault', 'session-post-x', '2026-06-20T10:00:00.000Z', 'occurrence'), opportunityKey: 'rep-x' };
+    // A same-id, same-polarity copy in an untrained context, earlier.
+    const untrainedCopy = { ...fault, taskContextKey: 'task-sparring', observedAt: '2026-06-10T10:00:00.000Z' };
+    const shadowed = evaluateWith([...steadyBaseline, untrainedCopy], [...postObservations, fault]);
+    expect(shadowed.blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A revision that matches a conflicting copy's moment, not the fault's.
+    const conflictingCopy = { ...fault, sessionId: 'session-post-y', opportunityKey: 'rep-y', observedAt: '2026-06-10T10:00:00.000Z', polarity: 'counterexample' as const };
+    const revisionOfCopy = {
+      ...observation('revision-of-copy', 'session-post-y', '2026-06-10T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-y',
+      supersedesObservationId: 'post-fault',
+    };
+    const misaimed = evaluateWith([...steadyBaseline, conflictingCopy], [...postObservations, fault, revisionOfCopy]);
+    expect(misaimed.blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A second coach's contrary call is a second reading, not a correction.
+    const otherCoach = {
+      ...observation('revision-other-coach', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+      observerAccountId: 'coach-b',
+    };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault, otherCoach]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // Same coach, same time and task, but another session's rep: not this moment.
+    const sameTimeOtherRep = {
+      ...observation('revision-other-rep', 'session-post-z', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-z',
+      supersedesObservationId: 'post-fault',
+    };
+    expect(evaluateWith(steadyBaseline, [...postObservations, fault, sameTimeOtherRep]).blockers).toContain('POST_INTERVENTION_REGRESSION');
+
+    // A perfect same-moment revision, but not this athlete's record, or a
+    // failed capture: no standing to clear the fault.
+    const sameMoment = {
+      ...observation('revision-same-moment', 'session-post-x', '2026-06-20T10:00:00.000Z', 'counterexample'),
+      opportunityKey: 'rep-x',
+      supersedesObservationId: 'post-fault',
+    };
+    for (const [label, revision] of [
+      ['another athlete', { ...sameMoment, athleteId: 'athlete-2' }],
+      ['a failed capture', { ...sameMoment, source: { ...sameMoment.source, quality: 'failed' as const } }],
+    ] as const) {
+      const result = evaluateWith(steadyBaseline, [...postObservations, fault, revision]);
+      expect([label, result.blockers.includes('POST_INTERVENTION_REGRESSION')]).toEqual([label, true]);
+    }
+  });
+
   test('a start nobody can place: no comparison is made, and the lesson is refused', () => {
     const result = evaluateWith(steadyBaseline, postObservations, {
       intervention: { ...intervention, startedAt: 'not a date' },
