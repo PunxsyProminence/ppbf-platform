@@ -79,9 +79,10 @@ describe('soft derived read after a save', () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const saved = await correctDoseAmountAsCoach(COACH, ATHLETE, 'u-2', VALUES);
     expect(saved).toMatchObject({ dose_id: 'd-2', written_by: 'staff', athlete_version: null });
+    // The derived query ran and failed (once), and exactly these ids were logged: an exact match, so logging the Error object itself (whose message and stack JSON.stringify hides) fails here.
+    expect(mockQuery).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(log.mock.calls[0])).toContain('supplement_dose');
-    expect(JSON.stringify(log.mock.calls[0])).not.toContain('secret detail');
+    expect(log).toHaveBeenCalledWith('athlete version read failed after a save', { kind: 'supplement_dose', organization_id: ORG, athlete_id: ATHLETE, error: 'Error' });
     log.mockRestore();
   });
 
