@@ -356,6 +356,24 @@ describe('the coach route for dose ranges', () => {
     expect(((await get(COACH, ATHLETE_B)).body as unknown as Reading).ranges[0]).toMatchObject({ range_low: 8, range_high: 9 });
   });
 
+  test('set_by_name: a setter with a typed name reads "Coach Jordan Rivera"; a setter nobody can name reads NULL (never "Your coach") (App Overwatch 2026-12-20)', async () => {
+    const client = await useFreshDatabase('dr_names');
+    const named = principal('coach', 'acct-name-named');
+    const unnamed = principal('coach', 'acct-name-unnamed');
+    for (const who of [named, unnamed]) await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [who.accountId, ORG]);
+    // The typed name is read only for an active membership here in a role that may carry a name; both coaches are active staff here (a write needs it); only the first has a typed name, the other has neither a typed name nor a login.
+    for (const who of [named, unnamed]) await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [who.accountId, ORG]);
+    await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [ORG, named.accountId]);
+    await setRange(named, ATHLETE_A);
+    await setRange(unnamed, ATHLETE_A, { long_road_pick: 'Caffeine', range_low: 100, range_high: 200, unit: 'mg', per: 'dose' });
+    for (const who of [COACH, ORG_ADMIN]) {
+      const reading = (await get(who, ATHLETE_A)).body as unknown as Reading;
+      expect(reading.ranges.find((range) => range.long_road_pick === 'Creatine monohydrate')?.set_by_name).toBe('Coach Jordan Rivera');
+      expect(reading.ranges.find((range) => range.long_road_pick === 'Caffeine')?.set_by_name).toBeNull();
+      expect(JSON.stringify(reading)).not.toContain('Your coach');
+    }
+  });
+
   test('the range is the coach\'s call: it is not capped, and nothing is checked or refused against a Long Road number', async () => {
     await useFreshDatabase('dr_uncapped');
     expect((await setRange(COACH, ATHLETE_A, { range_low: 0, range_high: 100000 })).status).toBe(200);

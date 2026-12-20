@@ -45,7 +45,7 @@ export const COACH_CANCEL_LABEL = 'Cancel';
 export const COACH_SAVING_LABEL = 'Saving…';
 export const COACH_SAVED_LINE = 'Saved.';
 /** PROPOSED (App Overwatch 2026-12-19): shown INSTEAD of saving when the row in force changed since the form was filled; one explicit Save after it goes through. */
-export const changedByLine = (name: string, date: string, value: string): string => `Changed by ${name} on ${date}: ${value}`;
+export const changedByLine = (name: string | null, date: string, value: string): string => `Changed by ${name || 'a coach'} on ${date}: ${value}`;
 export const COACH_SAVE_FAILED_LINE = 'Couldn\'t save. Try again.';
 
 export const NO_TARGET_SET = 'No target set';
@@ -55,7 +55,8 @@ export const COACH_HISTORY_LABEL = 'History';
 export const COACH_HIDE_HISTORY_LABEL = 'Hide history';
 export const COACH_CLEARED_WORD = 'Cleared';
 export const COACH_WITHDRAWN_WORD = 'Withdrawn';
-export const setByLine = (name: string, date: string): string => `Set by ${name} on ${date}`;
+/** A setter the server could not name (null, App Overwatch 2026-12-20) reads "a coach", the one rule; no string is matched. */
+export const setByLine = (name: string | null, date: string): string => `Set by ${name || 'a coach'} on ${date}`;
 export const reasonLine = (reason: string): string => `Reason: ${reason}`;
 export const startsOnLine = (date: string): string => `Starts on ${date}`;
 export const endedOnLine = (date: string): string => `Ended on ${date}`;

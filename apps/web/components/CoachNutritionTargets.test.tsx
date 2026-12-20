@@ -185,6 +185,34 @@ test('the section-level "Saved." is cleared by the next interaction (a click or 
   expect(screen.queryByTestId('coach-targets-saved')).toBeNull();
 });
 
+test('a setter the server could not name (set_by_name null) reads "Set by a coach on <date>" on a target, the meal plan and the sleep target, and "Changed by a coach" in the re-read guard; a name of the wrong type refuses the whole read', async () => {
+  serve(plan({
+    targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, 2.2, { set_by_name: null }) },
+    meal_plan: { ...mealRow('m-1', 'Old plan', '2026-02-01', null), set_by_name: null },
+    sleep_target: { ...sleepRow('s-1', 8, 9), set_by_name: null },
+  }));
+  await show();
+  expect(kindBox('protein_g_kg_day').getByText(/^Set by a coach on /)).toBeTruthy();
+  expect(within(screen.getByTestId('coach-meal-plan')).getByText(/^Set by a coach on /)).toBeTruthy();
+  expect(within(screen.getByTestId('coach-sleep')).getByText(/^Set by a coach on /)).toBeTruthy();
+  expect(screen.queryByText(/Your coach|null/)).toBeNull();
+  // The guard: another setter (also unnamed) replaced the target meanwhile.
+  fireEvent.click(kindBox('protein_g_kg_day').getByRole('button', { name: /^Set target/ }));
+  const form = within(screen.getByTestId('coach-target-form-protein_g_kg_day'));
+  fireEvent.change(form.getByLabelText('Minimum'), { target: { value: '1.8' } });
+  fireEvent.change(form.getByLabelText('Reason (required)'), { target: { value: 'Mine' } });
+  current = plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 2, 2.4, { set_by_name: null, target_id: 'newer' }) } });
+  const save = form.getAllByRole('button', { name: 'Set target' }).find((button) => !button.className.includes('ghost')) as HTMLButtonElement;
+  await act(async () => { fireEvent.click(save); });
+  expect((await screen.findByTestId('coach-changed')).textContent).toMatch(/^Changed by a coach on /);
+});
+
+test('a set_by_name of the wrong type means the read is not what the route promises: nothing is shown in part', async () => {
+  serve(plan({ targets: { ...plan().targets, protein_g_kg_day: target('protein_g_kg_day', 1.6, 2.2, { set_by_name: 5 }) } }));
+  render(<CoachNutritionTargets athleteId="ath-1" athleteName="Sam" />);
+  expect(await screen.findByText(COACH_READ_FAILED)).toBeTruthy();
+});
+
 test('the five Set target buttons are told apart by their accessible names (the kind is in the name)', async () => {
   serve(plan());
   await show();
