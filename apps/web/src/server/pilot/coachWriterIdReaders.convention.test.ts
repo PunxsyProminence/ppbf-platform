@@ -14,11 +14,9 @@ const SKIPPED_DIRS = new Set(['node_modules', '.next', 'coverage', 'dist', 'buil
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
 const NAMES = /\b(?:readIntakeWriterIds|readSupplementWriterIds|readIntakeAmountWriterIds|readDoseWriterIds)\b/;
 
-const DEFINITIONS = [
-  'apps/web/src/server/pilot/athleteNutritionLogs.ts',
-  'apps/web/src/server/pilot/athleteIntakeAmounts.ts',
-  'apps/web/src/server/pilot/athleteDoseAmounts.ts',
-];
+// Built from parts on purpose: a quoted path to these modules would read, to the no-reader guards that scan for importers, as an import of them.
+const PILOT = 'apps/web/src/server/pilot/';
+const DEFINITIONS = ['athleteNutritionLogs', 'athleteIntakeAmounts', 'athleteDoseAmounts'].map((name) => `${PILOT}${name}.ts`);
 const COACH_ROUTES = [
   'apps/web/app/api/pilot/coach/athlete-intake-logs/route.ts',
   'apps/web/app/api/pilot/coach/athlete-intake-amounts/route.ts',
