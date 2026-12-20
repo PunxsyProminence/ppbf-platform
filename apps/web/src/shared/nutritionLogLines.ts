@@ -103,6 +103,33 @@ export const SUPPLEMENTS_LOAD_FAILED_LINE = 'Couldn\'t load your supplements.';
 /** PROPOSED (lane B finding): said when the entry being fixed was changed again and can no longer be found to correct: the typed words stay on screen, Save is off, and the athlete closes the form and presses Fix on the entry as it shows now. */
 export const ENTRY_CHANGED_AGAIN_LINE = 'This entry changed again. Close this and press Fix on it as it shows now. What you typed stays here until you close it.';
 
+// ---- The dose amount under a saved supplement entry (NUTRI-2 N2-11a, lane S3b; NUTRI2_PLAN 2.5 and 4.4). PROPOSED (App Overwatch 2026-12-19). The check's words are the SERVER's
+// (athleteDoseCheck.ts) and are shown verbatim, never written here. ----
+
+export const DOSE_AMOUNT_LABEL = 'Dose amount';
+export const DOSE_AMOUNT_FIELD_LABELS = { amount: 'Amount', unit: 'Unit', per: 'Per' } as const;
+export const SPLIT_DOSE_LABEL = 'Split dose';
+export const ADD_DOSE_AMOUNT_LABEL = 'Add dose amount';
+export const FIX_DOSE_AMOUNT_LABEL = 'Fix dose amount';
+export const CHOOSE_LABEL = 'Choose';
+export const DOSE_CHECK_LABEL = 'Dose check';
+export const DOSES_LOAD_FAILED_LINE = 'Couldn\'t load your dose amounts.';
+
+/** PROPOSED (App Overwatch 2026-12-19): after a refused save because the dose was saved meanwhile, the saved dose is shown before the next Save, and Save says what it will do. */
+export const DOSE_WINNER_LEAD = 'Saved now:';
+export const DOSE_REPLACE_LINE = 'Save will replace this with what you typed here.';
+
+/** The units the dose route stores and validates (athleteDoseAmounts.ts UNITS), in the words the server's own check lines use (athleteDoseCheck.ts UNIT_WORDS). */
+export const DOSE_UNIT_WORDS = { g: 'g', mg: 'mg', mmol: 'mmol', g_per_kg: 'g/kg', mg_per_kg: 'mg/kg' } as const;
+export type DoseUnitKey = keyof typeof DOSE_UNIT_WORDS;
+export const DOSE_PER_WORDS = { dose: 'Per dose', day: 'Per day' } as const;
+export type DosePerKey = keyof typeof DOSE_PER_WORDS;
+
+/** PROPOSED (App Overwatch 2026-12-19): the two AIS caffeine lines, from the pinned values (nutritionRecoverySources.ts CAFFEINE_ADULT_REF and CAFFEINE_YOUTH_REF), each with its source. Information only. */
+export const AIS_CAFFEINE_SOURCE_LINE = 'Source: AIS caffeine page';
+export const aisCaffeineAdultLine = (atOneTime: number, perDay: number): string => `AIS: no more than ${atOneTime} mg at any one time and ${perDay} mg a day from all sources.`;
+export const aisCaffeineYouthLine = (perKgPerDay: number): string => `AIS: under 18s are advised to keep caffeine below ${perKgPerDay} mg/kg a day.`;
+
 // ---- The "Learn more" part of the card (NUTRI-1 PR 9, lane S2c screen; NUTRI1_PLAN 4.3). Library text only. PLAN = the plan's own name; PROPOSED = approved by App Overwatch 2026-12-19 for Jason's staging look. ----
 
 /** PLAN (4.3): the part's name, as the fold button; PROPOSED: "Hide" when open. Collapsed by default, aria-expanded (the app's other fold buttons do the same). */
