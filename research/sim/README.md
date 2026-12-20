@@ -70,7 +70,8 @@ Twin rules learned the hard way (ChatGPT review of #2925):
 
 - The Python suite is not in CI yet; run it by hand with any twin change.
 - The twin reads `ratifiedAt` only as a full ECMAScript date-time
-  (`YYYY-MM-DDTHH:MM:SS[.sss](Z|+HH:MM)`) naming a real calendar time.
+  (`YYYY-MM-DDTHH:MM:SS[.sss](Z|±HH:MM)`, offset at most ±23:59) naming a
+  real calendar time.
   JavaScript's `Date.parse` accepts all of those and more (a date alone,
   `2026-02-30`, `24:00`, free text). So the twin refuses some dates the app
   accepts, and never accepts one the app refuses. `20260101` is refused by

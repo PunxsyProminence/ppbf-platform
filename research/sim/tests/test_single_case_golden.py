@@ -120,6 +120,9 @@ def test_whole_float_counts_behave_as_integers():
     ("2026-01-01", False),           # JavaScript reads it; the twin asks for a full date-time
     ("2026-02-30T00:00:00Z", False), # not a real day
     ("2026-01-01T24:00:00Z", False),
+    ("2026-01-01T00:00:00+00:60", False),  # fromisoformat reads it as +01:00; JavaScript refuses it
+    ("2026-01-01T00:00:00+23:59", True),
+    ("2026-01-01T00:00:00+24:00", False),
 ])
 def test_ratified_at_is_a_full_date_time(stamp, readable):
     assert sc._readable_timestamp(stamp) is readable

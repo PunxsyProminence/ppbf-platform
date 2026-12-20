@@ -958,6 +958,35 @@
       "error": "Single-case design policy requires a valid ratifiedAt timestamp."
     },
     {
+      "id": "scd-bad-offset",
+      "fn": "assessSingleCaseDesign",
+      "covers": "refuses an offset with 60 minutes",
+      "input": {
+        "baseline": [
+          3,
+          3,
+          3
+        ],
+        "treatment": [
+          1,
+          1,
+          1
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00+00:60",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "error": "Single-case design policy requires a valid ratifiedAt timestamp."
+    },
+    {
       "id": "scd-bad-treatment-minimum",
       "fn": "assessSingleCaseDesign",
       "covers": "refuses a two-point treatment minimum",

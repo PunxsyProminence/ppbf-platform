@@ -35,7 +35,9 @@ import math
 import re
 from datetime import datetime
 
-_ES_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})")
+# The offset is range-checked here: fromisoformat would read "+00:60" as an hour,
+# where JavaScript refuses it (ChatGPT review F5).
+_ES_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)")
 
 
 def _is_finite_number(value) -> bool:
