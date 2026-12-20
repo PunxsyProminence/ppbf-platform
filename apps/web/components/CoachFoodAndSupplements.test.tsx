@@ -137,6 +137,13 @@ test('a numbers day a coach wrote carries the athlete\'s own earlier numbers one
   expect(screen.queryByTestId('what-athlete-wrote-numbers')).toBeNull();
 });
 
+test('an empty {} numbers version is refused whole too: no button over five "Not reported"', async () => {
+  serve({ amounts: ok('days', [amounts('a1', '2026-11-03', { written_by: 'staff', athlete_version: {} })]) });
+  await show();
+  expect(screen.queryByTestId('coach-numbers-day')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'See what Sam wrote' })).toBeNull();
+});
+
 test('a numbers version of the wrong type is refused whole, never shown in part', async () => {
   serve({ amounts: ok('days', [amounts('a1', '2026-11-03', { written_by: 'staff', athlete_version: { energy_kcal: 'lots' } })]) });
   await show();

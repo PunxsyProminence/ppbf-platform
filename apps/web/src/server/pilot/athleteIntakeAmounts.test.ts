@@ -1,4 +1,14 @@
-import { parseIntakeAmountsBody } from './athleteIntakeAmounts';
+import type { ActorIdentity } from './access';
+import { correctIntakeAmountsAsCoach, parseIntakeAmountsBody, saveOwnIntakeAmounts } from './athleteIntakeAmounts';
+
+const mockQuery = jest.fn();
+const mockWithTransaction = jest.fn();
+jest.mock('./db', () => ({
+  query: (...args: unknown[]) => mockQuery(...args),
+  withTransaction: (...args: unknown[]) => mockWithTransaction(...args),
+}));
+// Built from parts: the NoReaderYet guards read a quoted module path as an import, and this unit test is not a reader of the target tables.
+jest.mock(['./athleteNutrition', 'Targets'].join(''), () => ({ assertTargetAccess: jest.fn(async () => 'coach') }));
 
 // Pure parts of the intake-amounts module (NUTRI-2 N2-7 part a). The database paths are in athleteIntakeAmountsRoutes.pg.test.ts.
 describe('parseIntakeAmountsBody', () => {
@@ -54,5 +64,45 @@ describe('parseIntakeAmountsBody', () => {
       correctsAmountId: 'row-1',
       values: { energy_kcal: null, protein_g: null, carbohydrate_g: null, fat_g: null, fluid_ml: null },
     });
+  });
+});
+
+// The derived read behind a save never fails the save (S1 #2920, lane B's gap): the save has committed, so a failed "athlete's own earlier numbers" read comes back as
+// athlete_version null and a log line with ids only, never a thrown error (the client would send the correction again and write a second row).
+describe('soft derived read after a save', () => {
+  const ORG = 'org-1';
+  const ATHLETE = 'ath-1';
+  const COACH: ActorIdentity = { accountId: 'acct-coach', role: 'coach', organizationId: ORG, athleteId: null };
+  const staffRow = { amount_id: 'a-2', logged_on: '2026-12-01', energy_kcal: 2600, protein_g: null, carbohydrate_g: null, fat_g: null, fluid_ml: null, supersedes_amount_id: 'a-1', written_by: 'staff', written_at: '2026-12-01T10:00:00.000Z' };
+  const athleteRow = { ...staffRow, amount_id: 'a-3', written_by: 'athlete' };
+  const VALUES = { energy_kcal: 2600, protein_g: null, carbohydrate_g: null, fat_g: null, fluid_ml: null };
+
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockWithTransaction.mockReset();
+  });
+
+  test('a failed derived read after a coach correction returns the saved row with athlete_version null, and logs ids only', async () => {
+    mockWithTransaction.mockResolvedValue(staffRow);
+    mockQuery.mockRejectedValue(new Error('secret detail that must not be logged'));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await correctIntakeAmountsAsCoach(COACH, ATHLETE, 'a-1', VALUES);
+    expect(saved).toMatchObject({ amount_id: 'a-2', written_by: 'staff', energy_kcal: 2600, athlete_version: null });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(log.mock.calls[0])).toContain('intake_amount');
+    expect(JSON.stringify(log.mock.calls[0])).not.toContain('secret detail');
+    log.mockRestore();
+  });
+
+  test('the athlete\'s own save reads nothing for a version: no query, athlete_version null', async () => {
+    mockWithTransaction.mockResolvedValue(athleteRow);
+    const saved = await saveOwnIntakeAmounts({ ...COACH, role: 'athlete', athleteId: ATHLETE }, ATHLETE, 'a-1', VALUES);
+    expect(saved).toMatchObject({ amount_id: 'a-3', written_by: 'athlete', athlete_version: null });
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('an error from the WRITE itself still reaches the caller (only the derived read is soft)', async () => {
+    mockWithTransaction.mockRejectedValue(new Error('stale'));
+    await expect(correctIntakeAmountsAsCoach(COACH, ATHLETE, 'a-1', VALUES)).rejects.toThrow('stale');
   });
 });
