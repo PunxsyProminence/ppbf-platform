@@ -24,6 +24,8 @@ import {
 } from './guardianConsent';
 import { listLiveTagSubjects } from './videoClipTags';
 import { getVideoSessionForFilmStudyJob } from './videoSessions';
+import { queueHumanReview } from './shadowConversations';
+import { consumeShadowReviewSlot, ShadowRateLimitExceeded } from './shadowRateLimit';
 
 jest.mock('./shadowJobQueue', () => ({
   claimNextJob: jest.fn(),
@@ -48,6 +50,12 @@ jest.mock('./db', () => ({
 jest.mock('./shadowConversations', () => ({
   appendAssistantMessage: jest.fn(),
   queueHumanReview: jest.fn(),
+}));
+// Only the review-slot call is mocked (the Overflow tests at the end); the
+// error classes stay real, so the worker's instanceof checks still hold.
+jest.mock('./shadowRateLimit', () => ({
+  ...jest.requireActual('./shadowRateLimit'),
+  consumeShadowReviewSlot: jest.fn(),
 }));
 jest.mock('./blob', () => ({ downloadPilotVideoFile: jest.fn() }));
 jest.mock('./shadowFilmStudy', () => ({
@@ -499,5 +507,74 @@ describe('film study executor re-checks consent when the job runs', () => {
     expect(run.error).toBe('SHADOW_JOB_EXECUTION_FAILED');
     expect(mockDownload).not.toHaveBeenCalled();
     expect(mockFail).toHaveBeenCalledWith(expect.anything(), 'SHADOW_JOB_EXECUTION_FAILED');
+  });
+});
+
+// THE OVERFLOW LIST'S BOUND (OD-2026-12-20-002 with OD-2026-09-30-005). An
+// Overflow row takes no review slot, and Film Study's producer, the
+// video-analysis route, has no rate limit, so a Film Study row past the hour
+// keeps the behaviour it had before Overflow B: not written, with the log line.
+//
+// How a Film Study job reaches the review write at all: the observation is
+// checked before it is stored, but the job's own output sweep reads EVERY
+// string in the output. A string other than the observation that the
+// validator withholds -- here the deployment name the proposal row carries --
+// makes the job 'filtered', and a filtered job owes a review row.
+describe('a Film Study job whose output the sweep withholds, and the Overflow list', () => {
+  const mockQueueReview = jest.mocked(queueHumanReview);
+  const mockConsumeSlot = jest.mocked(consumeShadowReviewSlot);
+  const SWEEP_WITHHOLDS = 'You have a concussion and should take 400mg of ibuprofen.';
+
+  beforeEach(() => {
+    mockCreateProposal.mockResolvedValue({
+      proposal_id: PROPOSAL_ID,
+      organization_id: 'org-1',
+      athlete_id: 'ATH-1',
+      video_session_id: 'vs-1',
+      job_id: null,
+      observation_text: OBSERVATION,
+      evidence_id: 'film:vs-1',
+      model_deployment: SWEEP_WITHHOLDS,
+      frames_analyzed: 3,
+      review_state: 'pending_review',
+      reviewed_by_account_id: null,
+      reviewed_by_role: null,
+      reviewed_at: null,
+      review_notes: null,
+      created_at: '2026-07-31T12:00:02.000Z',
+      updated_at: '2026-07-31T12:00:02.000Z',
+    } as never);
+  });
+
+  // CONTROL: within the hour the row IS written, to the normal list. Without
+  // this, the test below would also pass if a Film Study job never reached
+  // the review write.
+  test('within the hour: the job is filtered and its row goes to the normal list', async () => {
+    mockConsumeSlot.mockResolvedValueOnce({} as never);
+
+    const run = await processNextShadowJob();
+
+    expect(run.error).toBeUndefined();
+    expect(mockComplete.mock.calls[0]?.[2]).toBe('filtered');
+    expect(mockQueueReview).toHaveBeenCalledTimes(1);
+    expect(mockQueueReview.mock.calls[0]?.[0]).not.toHaveProperty('reviewAllowance');
+  });
+
+  test('past the hour: no Overflow row, and the log line stays', async () => {
+    mockConsumeSlot.mockRejectedValueOnce(new ShadowRateLimitExceeded(1800, 'safety_review'));
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const run = await processNextShadowJob();
+
+      expect(run.error).toBeUndefined();
+      expect(mockComplete.mock.calls[0]?.[2]).toBe('filtered');
+      expect(mockQueueReview).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalledWith(
+        'SHADOW async human-review quota reached for this account; the review row was not written',
+        expect.objectContaining({ jobType: 'film_study' }),
+      );
+    } finally {
+      logged.mockRestore();
+    }
   });
 });

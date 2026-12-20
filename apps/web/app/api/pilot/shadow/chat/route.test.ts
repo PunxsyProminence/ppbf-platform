@@ -1089,6 +1089,51 @@ describe('every authorized high-risk request is owed one bounded human-review ro
       expect(told(after.body)).toEqual(told(before.body));
     });
 
+    // THE OVERFLOW LIST'S BOUND (OD-2026-12-20-002 with OD-2026-09-30-005). An
+    // Overflow row takes no slot, so the chat and chat_daily limits are what
+    // bound it -- and a request-risk row is owed before those limits run. A
+    // request refused AT or BEFORE them, past the hour, writes no Overflow row:
+    // the row is not written and the log line stays, as before Overflow B.
+    // The control is a 429 that came AFTER both limits passed (the Heavy Bag
+    // cap): that one does go to the Overflow list, so the rows below are empty
+    // because of where the request stopped, not because of the status code.
+    const limitSpentAt = (key: string) => () => {
+      mockEnforceRateLimit.mockImplementation(async (input) => {
+        if ((input as { endpointKey: string }).endpointKey === key) throw new ShadowRateLimitExceeded(60, key);
+      });
+    };
+    test.each([
+      ['the per-minute chat limit refused it', {}, 429, limitSpentAt('chat'), []],
+      ['the daily chat limit refused it', {}, 429, limitSpentAt('chat_daily'), []],
+      ['the runtime was not ready', {}, 500, () => {
+        jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(new Error('SHADOW runtime not ready'));
+      }, []],
+      ['the runtime was unavailable', {}, 503, () => {
+        jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(
+          new ShadowRuntimeUnavailableError({ missingTables: ['shadow_conversations'] }),
+        );
+      }, []],
+      ['CONTROL: the Heavy Bag cap refused it, after both chat limits passed', { sessionType: 'heavy_bag' }, 429, limitSpentAt('heavy_bag'), ['overflow']],
+    ])('past the hour, %s: Overflow rows %j', async (_name, extra, expectedStatus, arrange, expectedLists) => {
+      arrange();
+      mockConsumeReviewSlot.mockRejectedValue(spent('safety_review_critical'));
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const { status } = await send({ message: ALLOWED_HIGH_RISK, ...extra });
+
+        expect(status).toBe(expectedStatus);
+        // The row was owed and asked for its slot either way.
+        expect(bucketsAsked()).toEqual(['safety_review_critical']);
+        expect(lists()).toEqual(expectedLists);
+        expect(mockRefundRateLimit).not.toHaveBeenCalled();
+        expect(logged).toHaveBeenCalledWith(expectedLists.length === 0
+          ? 'SHADOW human-review quota reached for this account; the review row was not written'
+          : 'SHADOW human-review quota reached for this account; the review row went to the Overflow list');
+      } finally {
+        logged.mockRestore();
+      }
+    });
+
     test.each([
       ['allowed and answered', ALLOWED_HIGH_RISK],
       ['withheld', WITHHELD],

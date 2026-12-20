@@ -773,7 +773,8 @@ async function handleShadowChat(
     //   * The hour being spent suppresses THAT ROW and nothing else. What the
     //     person is told does not change. The suppressed row is written to the
     //     staff Overflow list instead, which takes no slot and notifies nobody
-    //     (OD-2026-12-20-002).
+    //     (OD-2026-12-20-002) -- but only for a request that got through the
+    //     chat and chat_daily limits (insideChatLimits, below).
     //   * EXHAUSTION AND FAILURE ARE DIFFERENT EVENTS. Only
     //     ShadowRateLimitExceeded means the hour is spent. Any other limiter
     //     error is not exhaustion, and the row is attempted without a slot.
@@ -786,6 +787,16 @@ async function handleShadowChat(
     // caller decides, because the callers differ: see where it is called.
     // -----------------------------------------------------------------
     type HumanReviewTicket = Parameters<typeof queueHumanReview>[0];
+    // THE OVERFLOW LIST'S BOUND. An Overflow row takes no slot, so the review
+    // allowance cannot bound it (OD-2026-09-30-005, Jason "a": "safety wins,
+    // with its own bounded throttle"). The chat and chat_daily limits do, and
+    // only for a request that got through them: a request-risk row is owed
+    // BEFORE those limits run and is written at the exit even when they refuse
+    // the request, so without this flag a throttled sender could write
+    // Overflow rows without end. Set once, after both limits pass, and never
+    // cleared. Before then, a row past the hour keeps the behaviour it had
+    // before OD-2026-12-20-002: not written, with the log line.
+    let insideChatLimits = false;
     type HumanReviewOutcome =
       | { result: 'written' }
       | { result: 'suppressed' }
@@ -806,7 +817,8 @@ async function handleShadowChat(
           // 'suppressed': what the person is told, and every choice below that rests on a row
           // that someone was told about ('written': the disclosure "passed" line, failing
           // closed), is exactly as it was. If the overflow write fails, the log line stays.
-          for (let attempt = 1; attempt <= attempts; attempt += 1) {
+          // Only inside the chat limits (insideChatLimits above).
+          for (let attempt = 1; insideChatLimits && attempt <= attempts; attempt += 1) {
             try {
               await queueHumanReview({ ...ticket, reviewAllowance: 'overflow' });
               console.error('SHADOW human-review quota reached for this account; the review row went to the Overflow list');
@@ -1014,6 +1026,9 @@ async function handleShadowChat(
       accountId: userId,
       ...resolveShadowRateLimit('chat_daily'),
     });
+    // Both limits passed: from here a review row past the hour may go to the
+    // Overflow list (see insideChatLimits).
+    insideChatLimits = true;
 
     if (athleteId) {
       await assertActorCanAccessAthlete(principal, athleteId);

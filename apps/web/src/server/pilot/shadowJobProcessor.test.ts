@@ -3,7 +3,7 @@
 // The response validator runs REAL here -- these tests pin what the deployed
 // worker persists, not what a mocked validator was told to say.
 
-import { processNextShadowJob } from './shadowJobProcessor';
+import { OVERFLOW_BOUNDED_JOB_TYPES, processNextShadowJob } from './shadowJobProcessor';
 import { claimNextJob, completeJob, failJob, type ShadowJob, SHADOW_CONTEXT_CONTRACT_VERSION } from './shadowJobQueue';
 import { queryOne } from './db';
 import { appendAssistantMessage, queueHumanReview } from './shadowConversations';
@@ -422,6 +422,13 @@ describe('the worker\'s response-safety review row is bounded and refunded', () 
     } finally {
       quiet.mockRestore();
     }
+  });
+
+  // THE OVERFLOW LIST'S BOUND (OD-2026-12-20-002 with OD-2026-09-30-005): the job types whose
+  // producer (the chat route, after its chat and chat_daily limits) bounds their Overflow rows.
+  // film_study's producer has no rate limit, so it is not one (filmStudyExecutor.test.ts).
+  test('only the chat route\'s job types may write an Overflow row', () => {
+    expect([...OVERFLOW_BOUNDED_JOB_TYPES].sort()).toEqual(['board_summary', 'heavy_bag_session', 'scout_report']);
   });
 
   test('a row written within the allowance names no list: it stays on the normal list', async () => {
