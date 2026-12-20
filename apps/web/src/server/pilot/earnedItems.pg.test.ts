@@ -285,10 +285,11 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
 
       const earned = await read();
       expect(earned.session_seals).toEqual([
-        { sessions: 13, earned_on: dayOf(26) },
-        { sessions: 5, earned_on: dayOf(10) },
+        // Out: no stored choice (FC-2b, call (b)).
+        { sessions: 13, earned_on: dayOf(26), out: true },
+        { sessions: 5, earned_on: dayOf(10), out: true },
         // "Walked in": the first completed session (Q-W A).
-        { sessions: 1, earned_on: dayOf(2) },
+        { sessions: 1, earned_on: dayOf(2), out: true },
       ]);
 
       const other = await read('coach', OTHER_ATHLETE);
@@ -368,7 +369,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
 
       const guardianView = await read('parent');
       expect(guardianView.goals_reached.map((g) => g.goal_id)).toEqual([reached.goal_id]);
-      expect(Object.keys(guardianView.goals_reached[0]).sort()).toEqual(['goal_id', 'reached_at', 'title']);
+      expect(Object.keys(guardianView.goals_reached[0]).sort()).toEqual(['goal_id', 'out', 'reached_at', 'title']);
       expect(JSON.stringify(guardianView)).not.toContain('Because I quit last time');
     });
   });
@@ -409,7 +410,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         nomination_id: 'nom-confirmed', source: 'coach_nomination', milestone_key: null,
       });
       expect(Object.keys(earned.one_percent_club[0]).sort())
-        .toEqual(['decided_at', 'milestone_key', 'nomination_id', 'source']);
+        .toEqual(['decided_at', 'milestone_key', 'nomination_id', 'out', 'source']);
       // An ISO instant in UTC, whatever the server's DateStyle.
       expect(earned.one_percent_club[0].decided_at).toBe('2026-11-23T18:00:00.000Z');
       const text = JSON.stringify(earned);
@@ -476,6 +477,10 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         recognitions_next: null,
         goals_reached: [],
         one_percent_club: [],
+        // FC-2b: nothing earned unlocks nothing past the starting finish, and nothing is pinned.
+        finish: 'plank',
+        finishes_unlocked: ['plank'],
+        pinned_goal: null,
       });
     });
   });
@@ -492,6 +497,10 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
         recognitions_next: null,
         goals_reached: [],
         one_percent_club: [],
+        // FC-2b: nothing earned unlocks nothing past the starting finish, and nothing is pinned.
+        finish: 'plank',
+        finishes_unlocked: ['plank'],
+        pinned_goal: null,
       });
     });
   });

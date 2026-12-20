@@ -426,6 +426,34 @@
     }
   },
   {
+    "id": "app/api/pilot/earned/choices/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/earned/choices",
+    "gate": "requirePrincipal + requireRole(CHOICE_WRITER_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane FLOORCARD FC-2b (plan section 5, line 4; App Overwatch comment 7896013464 on PR 2408). The athlete's own Locker choices, one field per request: one item out or in the bag, the locker finish (ladder A), or the pinned own-words goal (earnedChoices.ts). requireRole athlete only; the athlete is principal.athleteId, never named by the request; assertActorCanAccessAthlete's own-id arm checks the record is live. Each write is one statement that also checks the item is live and earned, the finish unlocked, or the goal this athlete's own-words goal; otherwise one plain 404. One audit event per change, field names only. PATCH only: the session cookie is SameSite=Lax, so no write may answer a GET.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/admin/accounts/microsoft-unbind/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/accounts/microsoft-unbind",

@@ -10,6 +10,15 @@ import {
 } from './achievements';
 import type { PilotRole } from './contracts';
 import { query } from './db';
+import {
+  finishShown,
+  isOut,
+  pinnedGoalOf,
+  readStoredChoices,
+  unlockedFinishes,
+  type EarnedPin,
+  type LockerFinish,
+} from './earnedChoices';
 import { readsFullGoals } from './goalProjection';
 import { listConfirmedMembershipsForAthlete, type ConfirmedMembership } from './onePercentClub';
 import { CONSISTENCY_THRESHOLDS, earnedMilestoneKeys } from '@/src/shared/achievementPaths';
@@ -49,6 +58,11 @@ import { CONSISTENCY_THRESHOLDS, earnedMilestoneKeys } from '@/src/shared/achiev
  * reached goal goes to the athlete and the coach and to nobody else
  * (OD-2026-10-12-011), through the same readsFullGoals rule the goals route
  * uses. No account id of anyone is returned.
+ *
+ * THE ATHLETE'S CHOICES (FC-2b, earnedChoices.ts). Every item says whether it
+ * is out or in the bag, and the page carries the locker finish and the pinned
+ * goal. They are applied here, to the live items only, and every reader gets
+ * the same ones: the Locker is one Locker, whoever opens it.
  */
 
 /**
@@ -100,11 +114,16 @@ export interface EarnedGoal {
   why_it_matters?: string;
 }
 
+/** The athlete's choice for an item: out on the Locker (true) or in the bag (false). */
+export interface OnDisplay {
+  out: boolean;
+}
+
 export interface EarnedItems {
   athlete_id: string;
-  session_seals: EarnedSessionSeal[];
-  milestones: EarnedMilestone[];
-  recognitions: EarnedRecognition[];
+  session_seals: Array<EarnedSessionSeal & OnDisplay>;
+  milestones: Array<EarnedMilestone & OnDisplay>;
+  recognitions: Array<EarnedRecognition & OnDisplay>;
   /**
    * True when the read found an older recognition than the newest
    * RECOGNITION_PAGE_MAX it returned (a row past the page, not a guess from the
@@ -113,8 +132,13 @@ export interface EarnedItems {
   recognitions_capped: boolean;
   /** Where "Show older" starts (the recognition route's `before_` pair); null when nothing is older. */
   recognitions_next: RecognitionCursor | null;
-  goals_reached: EarnedGoal[];
-  one_percent_club: ConfirmedMembership[];
+  goals_reached: Array<EarnedGoal & OnDisplay>;
+  one_percent_club: Array<ConfirmedMembership & OnDisplay>;
+  /** Ladder A: the stored finish while it is unlocked, otherwise plank. */
+  finish: LockerFinish;
+  /** The unlocked finishes only, in ladder order; a locked one is never sent. */
+  finishes_unlocked: LockerFinish[];
+  pinned_goal: EarnedPin | null;
 }
 
 /**
@@ -195,7 +219,7 @@ export async function readEarnedItems(params: {
 }): Promise<EarnedItems> {
   const { organizationId, athleteId, readerRole } = params;
 
-  const [seals, awards, coachNames, completedSessions, recognitions, goals, memberships] = await Promise.all([
+  const [seals, awards, coachNames, completedSessions, recognitions, goals, memberships, stored] = await Promise.all([
     listSessionSeals(organizationId, athleteId),
     listMilestoneAwards(organizationId, athleteId),
     coachNamesByMilestone(organizationId, athleteId),
@@ -203,6 +227,7 @@ export async function readEarnedItems(params: {
     listRecognitionsForAthlete(organizationId, athleteId, RECOGNITION_PAGE_MAX),
     listPersonalGoals(organizationId, athleteId),
     listConfirmedMembershipsForAthlete(organizationId, athleteId),
+    readStoredChoices(organizationId, athleteId),
   ]);
 
   // What the athlete holds now, by the one rule the panel and the 1% Club use.
@@ -211,15 +236,26 @@ export async function readEarnedItems(params: {
     awardedKeys: awards.map((award) => award.milestone_key),
   }));
 
+  const unlocked = unlockedFinishes({
+    milestones: awards.length,
+    recognitions: recognitions.items.length,
+    memberships: memberships.length,
+  });
+
   return {
     athlete_id: athleteId,
-    session_seals: seals.map((seal) => ({ sessions: Number(seal.sessions), earned_on: String(seal.earned_on) })),
+    session_seals: seals.map((seal) => ({
+      sessions: Number(seal.sessions),
+      earned_on: String(seal.earned_on),
+      out: isOut(stored, 'session_seal', String(seal.sessions)),
+    })),
     milestones: awards.map((award) => ({
       milestone_key: award.milestone_key,
       awarded_by_role: award.awarded_by_role,
       coach_display_name: award.awarded_by_role === 'coach' ? coachNames.get(award.milestone_key) ?? null : null,
       note: award.note,
       awarded_at: award.awarded_at,
+      out: isOut(stored, 'milestone', award.milestone_key),
     })),
     recognitions: recognitions.items.map((recognition) => ({
       recognition_id: recognition.recognition_id,
@@ -227,13 +263,14 @@ export async function readEarnedItems(params: {
       kind: recognition.kind,
       note: recognition.note,
       created_at: recognition.created_at,
+      out: isOut(stored, 'recognition', recognition.recognition_id),
     })),
     recognitions_capped: recognitions.next !== null,
     recognitions_next: recognitions.next,
     goals_reached: goals
       .filter(isReached)
       .sort((a, b) => newestFirst(a.reached_at, b.reached_at))
-      .map((goal) => toEarnedGoal(goal, readerRole)),
+      .map((goal) => ({ ...toEarnedGoal(goal, readerRole), out: isOut(stored, 'goal', goal.goal_id) })),
     one_percent_club: memberships.map((membership) => ({
       nomination_id: membership.nomination_id,
       source: membership.source,
@@ -241,6 +278,10 @@ export async function readEarnedItems(params: {
         ? membership.milestone_key
         : null,
       decided_at: membership.decided_at,
+      out: isOut(stored, 'one_percent_club', membership.nomination_id),
     })),
+    finish: finishShown(stored.finish, unlocked),
+    finishes_unlocked: unlocked,
+    pinned_goal: pinnedGoalOf(goals, stored.pinnedGoalId),
   };
 }

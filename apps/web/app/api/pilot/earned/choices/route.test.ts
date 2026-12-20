@@ -31,12 +31,13 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAssertAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockWrite = writeEarnedChoice as jest.Mock;
 
-function principal(role: string, athleteId: string | undefined = role === 'athlete' ? 'ath-1' : undefined) {
+/** `athleteId: null` stands for a session that carries no athlete record. */
+function principal(role: string, athleteId: string | null = role === 'athlete' ? 'ath-1' : null) {
   return {
     accountId: `acct-${role}`,
     role,
     organizationId: 'org-a',
-    athleteId,
+    athleteId: athleteId ?? undefined,
     sessionToken: 'token',
     authProvider: 'pin',
   };
@@ -92,7 +93,7 @@ describe('PATCH /api/pilot/earned/choices', () => {
   );
 
   test('an athlete session with no athlete record writes nothing', async () => {
-    mockRequirePrincipal.mockResolvedValue(principal('athlete', undefined));
+    mockRequirePrincipal.mockResolvedValue(principal('athlete', null));
     const response = await PATCH(patch({ finish: 'plank' }));
     expect(response.status).toBe(403);
     expect(mockAssertAccess).not.toHaveBeenCalled();
