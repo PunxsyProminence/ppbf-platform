@@ -365,12 +365,15 @@ describe('the coach route for dose ranges', () => {
     for (const who of [named, unnamed]) await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true) on conflict do nothing`, [who.accountId, ORG]);
     await client.query(`insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1, $2, 'Jordan Rivera')`, [ORG, named.accountId]);
     await setRange(named, ATHLETE_A);
-    await setRange(unnamed, ATHLETE_A, { long_road_pick: 'Caffeine', range_low: 100, range_high: 200, unit: 'mg', per: 'dose' });
+    const wrote = await setRange(unnamed, ATHLETE_A, { long_road_pick: 'Caffeine', range_low: 100, range_high: 200, unit: 'mg', per: 'dose' });
+    // The writer's account id never leaves the server: not in the answer to a write, not in a read.
+    expect(JSON.stringify(wrote.body)).not.toMatch(/_by_account_id/);
     for (const who of [COACH, ORG_ADMIN]) {
       const reading = (await get(who, ATHLETE_A)).body as unknown as Reading;
       expect(reading.ranges.find((range) => range.long_road_pick === 'Creatine monohydrate')?.set_by_name).toBe('Coach Jordan Rivera');
       expect(reading.ranges.find((range) => range.long_road_pick === 'Caffeine')?.set_by_name).toBeNull();
       expect(JSON.stringify(reading)).not.toContain('Your coach');
+      expect(JSON.stringify(reading)).not.toMatch(/_by_account_id/);
     }
   });
 

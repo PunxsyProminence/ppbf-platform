@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
 import { getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
+import { type WriterAccountIdKey, withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
 import {
   DOSE_PERS,
   DOSE_UNITS,
@@ -36,12 +37,12 @@ function actorOf(principal: ActorIdentity): ActorIdentity {
 }
 
 /** set_by_name is null when nobody can be named (never the floor phrase "Your coach"): the screen says "a coach" (App Overwatch 2026-12-20). */
-type Named = DoseRangeRow & { set_by_name: string | null };
+type Named = Omit<DoseRangeRow, WriterAccountIdKey> & { set_by_name: string | null };
 
 async function withNames(organizationId: string, rows: DoseRangeRow[]): Promise<Named[]> {
   const names = new Map<string, string | null>();
   for (const id of new Set(rows.map((row) => row.set_by_account_id))) names.set(id, await getCoachDisplayNameOrNull(organizationId, id));
-  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? null }));
+  return rows.map((row) => ({ ...withoutWriterAccountIds(row), set_by_name: names.get(row.set_by_account_id) ?? null }));
 }
 
 function present(body: Record<string, unknown>, field: string): unknown {

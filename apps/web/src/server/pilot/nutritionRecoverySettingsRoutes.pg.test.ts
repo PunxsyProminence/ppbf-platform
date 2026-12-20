@@ -355,10 +355,14 @@ describe('the coach route for the nutrition and recovery rule settings', () => {
       `insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($2, $1, 'Jordan Rivera')`,
       [COACH.accountId, ORG],
     );
-    const named = ((await get(COACH, null)).body as unknown as { gym_history: Array<{ set_by_account_id: string; set_by_name: string | null }> }).gym_history;
-    expect(named.find((row) => row.set_by_account_id === 'acct-rs-unnamed')?.set_by_name).toBeNull();
-    expect(named.find((row) => row.set_by_account_id === COACH.accountId)?.set_by_name).toBe('Coach Jordan Rivera');
+    const read = (await get(COACH, null)).body;
+    const named = (read as unknown as { gym_history: Array<{ reason: string; set_by_name: string | null }> }).gym_history;
+    expect(named.find((row) => row.reason === 'unnamed setter')?.set_by_name).toBeNull();
+    expect(named.find((row) => row.reason === 'Gym default for camp')?.set_by_name).toBe('Coach Jordan Rivera');
     expect(JSON.stringify(named)).not.toMatch(/A coach|Your coach/);
+    // The writer's account id never leaves the server: not in a read, not in the answer to a write.
+    expect(JSON.stringify(read)).not.toMatch(/_by_account_id/);
+    expect(JSON.stringify(first.body)).not.toMatch(/_by_account_id/);
     // Another gym sees none of this.
     expect(Object.values(((await get(OTHER_GYM_COACH, null)).body as unknown as Reading).gym).every((row) => row === null)).toBe(true);
   });
