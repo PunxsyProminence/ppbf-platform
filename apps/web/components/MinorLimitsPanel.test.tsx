@@ -192,7 +192,8 @@ test.each([['a number', 7], ['an object', {}], ['a boolean', false]])('a writer 
     limits: () => respond({ ok: true, athlete_is_minor: false, limits: { ...NONE, heat_exposure_minutes_per_session: row }, history: [HEAT] }),
   });
   openPanel();
-  await waitFor(() => expect(screen.queryByText(/Adult — limits are recorded/)).toBeNull());
+  expect(await screen.findByText(/This athlete’s limits could not be read just now/)).toBeTruthy();
+  expect(screen.queryByText(/Adult — limits are recorded/)).toBeNull();
   expect(screen.queryByText(/a coach on/)).toBeNull();
 });
 

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
-import { getCoachDisplayName } from '@/src/server/pilot/achievements';
+import { getCoachDisplayNameOrNull } from '@/src/server/pilot/achievements';
 import {
   CONTACT_CAP_ROLES,
   CONTACT_STAGES,
@@ -53,12 +53,13 @@ function actorOf(principal: ActorIdentity): ActorIdentity {
   };
 }
 
+/** set_by_name is null when nobody can be named (never the floor phrase "A coach" or "Your coach"): the screen says "a coach" (App Overwatch 2026-12-20). */
 async function withNames(organizationId: string, rows: AthleteContactCapRow[]) {
-  const names = new Map<string, string>();
+  const names = new Map<string, string | null>();
   for (const id of new Set(rows.map((row) => row.set_by_account_id))) {
-    names.set(id, (await getCoachDisplayName(organizationId, id)) ?? 'A coach');
+    names.set(id, await getCoachDisplayNameOrNull(organizationId, id));
   }
-  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? 'A coach' }));
+  return rows.map((row) => ({ ...row, set_by_name: names.get(row.set_by_account_id) ?? null }));
 }
 
 function stageOrNull(value: unknown): ContactStage | null {
