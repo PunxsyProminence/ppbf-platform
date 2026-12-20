@@ -22,7 +22,7 @@ import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilo
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { type LinkedClip, listLinkedClipsForExposures } from '@/src/server/pilot/videoClipTags';
-import { type WriterAccountIdKey, withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
+import { type WriterAccountIdKey, withoutSparringAccountIds, withoutWriterAccountIds } from '@/src/server/pilot/withoutWriterAccountIds';
 import {
   type AthletePresentation,
   type CoachObservedHeadContact,
@@ -412,7 +412,7 @@ export async function GET(request: NextRequest) {
         { athleteId, sinceDay: day, untilDay: day, limit: ENTRY_LIMIT + 1 });
       return NextResponse.json({
         day,
-        entries: dayRows.slice(0, ENTRY_LIMIT),
+        entries: dayRows.slice(0, ENTRY_LIMIT).map(withoutSparringAccountIds),
         entries_truncated: dayRows.length > ENTRY_LIMIT,
       });
     }
@@ -443,7 +443,7 @@ export async function GET(request: NextRequest) {
       window_days: windowDays,
       since_day: sinceDay,
       entries: entries.map((entry) => ({
-        ...entry,
+        ...withoutSparringAccountIds(entry),
         ...(clips === undefined ? {} : { linked_clips: clips === null ? null : clips.get(entry.exposure_id) ?? [] }),
       })),
       entries_truncated: rows.length > ENTRY_LIMIT,
@@ -538,7 +538,7 @@ export async function POST(request: NextRequest) {
       }).catch(() => null);
       return NextResponse.json(
         {
-          entry: saved,
+          entry: withoutSparringAccountIds(saved),
           cap_check: check,
           ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
           app_notes: appNotes,
@@ -601,7 +601,7 @@ export async function PATCH(request: NextRequest) {
       actorRole: principal.role as SparringExposureVoidRole,
     });
     if (!entry) throw notFound;
-    return NextResponse.json({ entry });
+    return NextResponse.json({ entry: withoutSparringAccountIds(entry) });
   } catch (error) {
     return jsonError(error);
   }

@@ -3,6 +3,8 @@
 The record of decisions Jason has actually made, in his own words, with the
 evidence each was made on.
 
+Entries whose Provenance says AI are calls made by AI under OD-2026-12-11-005 and OD-2026-12-20-003, not Jason's words; they are listed for his end-of-build review.
+
 ## Index of rulings
 
 <!-- owner-decisions-index:start -->
@@ -20,6 +22,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-20-004 | 2026-12-20 | SHADOW algorithm lane: AI calls D1, D2, D3, D4, D5, D23, D24, D25 and merge authority, made under OD-2026-12-11-005 and OD-2026-12-20-003 | AI |  | yes |
+| OD-2026-12-20-003 | 2026-12-20 | "all deciesions are left to AI" / "all decisions ger reviewed by two AI reviewers are good to be made": OD-2026-12-11-005 applies to SHADOW algorithm decisions | PRIMARY |  | yes |
+| OD-2026-12-20-002 | 2026-12-20 | Human-review overflow "b": rows past the allowance go to a staff-visible Overflow list that notifies nobody; the allowance is unchanged | REPORTED |  | yes |
+| OD-2026-12-20-001 | 2026-12-20 | Verdict test C: a suggestion or lesson "worked" only when the conservative dual criterion and the Mann-Whitney + NAP test both say so | REPORTED |  | yes |
 | OD-2026-12-19-001 | 2026-12-19 | NUTRI-2: the nutrition and recovery log is built into the app (calories and macros, targets and warnings, readiness and hold inputs, a sleep target, the Long Road dose as a rule), "B" | RECONSTRUCTED |  | yes |
 | OD-2026-12-16-005 | 2026-12-16 | NUTRI-1's three questions: a youth logs their own food and supplements, parents see the new recovery fields, and nutrition education and advice go into the app | PRIMARY |  | yes |
 | OD-2026-12-16-004 | 2026-12-16 | "when things are ready release them, we can change it later if i dont like it" | PRIMARY |  |  |
@@ -798,6 +804,71 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-20-004 -- SHADOW algorithm lane: AI calls D1, D2, D3, D4, D5, D23, D24, D25 and merge authority, made under OD-2026-12-11-005 and OD-2026-12-20-003
+
+**Provenance: AI calls (the SHADOW algorithm lane in Claude chat, with ChatGPT as the second reviewer), not Jason's words.** Settled under OD-2026-12-11-005 and OD-2026-12-20-003: a decision is made once two AI reviewers agree. Picks and the options they were chosen from are in the lane's reconciliation doc ("SHADOW algorithm lane — reconciled state", section (d)). ChatGPT reviewed D1, D3, D4 and D23 in its first 2026-12-20 review of that doc and agreed with the picks, D3 and D4(a) with changes; its conditions are in that review (REPORTED from its chat in Jason's account, "SHADOW Reconciliation Review"). Its re-check of this entry at 15:44 UTC could not establish the exact form of that first D23 agreement, so it confirmed D23 directly in its round-2 review of this PR at 15:53 UTC: "D23: Confirmed now. Only a current `established` snapshot under an in-force bar qualifies." (REPORTED, same chat). It agreed with D2, D5, D24 and merge authority in a second review the same day, with the qualifications written into each call below. D25 was raised by ChatGPT in its round-2 code review of #2910 and agreed in round 3. Every pick is listed for Jason's end-of-build review.
+
+**The calls:**
+1. **D1, system of record for behaviour patterns:** the live stored-bar tier path (`patterns/fromStore.ts` -> `tiers.ts`). The unwired `evaluatePatternCandidate` engine (#337) becomes a library or is retired.
+2. **D2, values for the Mann-Whitney + NAP half of verdict test C (OD-2026-12-20-001):** reuse the approved v1 lesson bar's 5 before, 5 after and alpha 0.05 (`learningPolicyApprovedV1.ts`); set the NAP and baseline-trend values only from a simulation of the combined verdict (ties, autocorrelation, unequal phases, baseline trend; 5- and 6-or-more-point phases, given WWC v5), reviewed independently before they enter a v2 approved bar in code. Existing approved values are reused as simulation inputs only; no new statistical parameter is ratified by this call, and verdict test C abstains until the applicable v2 policy is approved and ratified.
+3. **D3, how the knowledge-ladder item names lesson states:** reuse the existing labels (`improved_after`, `likely_worked`, `worked_replicated`) and the existing intervention and outcome ids; a new table holds only the staff confirmation itself.
+4. **D4, how the approved lesson bar drives the lesson engine:** (a) suggestion outcomes share verdict test C but not the behaviour-specific transfer and retention rules; (b) the chat lane designs the converter and proposes sourced values for the four engine fields with no approved number, as a v2 bar.
+5. **D5, which approved v1 bars to ratify in the app:** the pattern and observer-calibration bars now; the lesson bar waits for D2 and the converter. Ratification still goes through the app's authenticated organization-admin route (`assertApprovedBar` accepts only the exact approved values); this call does not perform it.
+6. **D23, which stored pattern tier counts as "established in context" for lessons:** only `established`, under the bar in force and from a current snapshot; `pattern` and `emerging` never do.
+7. **D24, the research age guard against RULES section 1 (OD-2026-11-10-001):** label only. No new age-based retrieval restriction is added; existing privacy, authorization, verification and safety controls stay unchanged. Study population and curator-confirmed applicability are kept as separate fields, with unknown or unreviewed shown as such, and they accompany both library results and generated SHADOW answers wherever the evidence grade shows. Adult-only or unknown-population evidence cannot substantiate a youth-specific conclusion (`docs/SHADOW_RESEARCH_ARCHITECTURE.md`: adult evidence "must not silently become youth evidence").
+8. **D25, a session under way when an intervention began:** it counts in neither single-case phase (built in #2910). Which sessions are left out is decided by time alone; the effect on a given result can go either way.
+9. **Merge authority for this lane's PRs:** App Overwatch merges after two AI reviewers say SHIP (OD-2026-12-11-005; `docs/current/CLOUD_LANE_RULES.md`). The algorithm lane opens PRs and never merges. Two reviewers saying SHIP does not bypass CI, staging, signed-in checks or release requirements.
+
+**Not ruled here:** no threshold, weight or cutoff value; nothing that loosens minors' safety or privacy; no medical, contact or sparring clearance; the in-app ratification itself, which needs an authorized organization-admin session; what Jason changes at the end-of-build review.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-003 -- "all deciesions are left to AI" / "all decisions ger reviewed by two AI reviewers are good to be made": OD-2026-12-11-005 applies to SHADOW algorithm decisions
+
+**Provenance: PRIMARY.** Typed by Jason in the Claude chat for the SHADOW algorithm lane (claude.ai Project "PPBF SHADOW — Algorithm Completio"), observed directly by that session.
+
+**Jason (2026-12-20 07:12 UTC, 02:12 ET):** *"you guys are review each other all deciesions are left to AI, i am going to bed i will check in in the morning"*
+
+**Jason (2026-12-20 15:38 UTC, 10:38 ET), after the lane had sent D2, D5, D24 and merge authority back to him:** *"then all decisions ger reviewed by two AI reviewers are good to be made, your not following instructions and my current rules"*
+
+**Ruling:** OD-2026-12-11-005 covers the SHADOW algorithm lane's decisions. A decision two AI reviewers agree on is made, recorded, and listed for Jason's end-of-build review, instead of being sent to him as a question.
+
+**Not ruled here:** the limits OD-2026-12-11-005 keeps (nothing loosens minors' safety or privacy); no invented numbers (a threshold still comes from ratified policy, the controlling spec, or calibration authorized for use); actions that need Jason's own authenticated session.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-002 -- Human-review overflow "b": rows past the allowance go to a staff-visible Overflow list that notifies nobody; the allowance is unchanged
+
+**Provenance: REPORTED.** From the SHADOW algorithm lane's project file `SHADOW_ALGORITHM_LANE_ARCHIVE_2026-12-20.md`, section "Owner decisions", item 1: "DECIDED B (Jason, 2026-12-20, in chat: \"b\")". The time of the message is not recorded there.
+
+**Jason (2026-12-20, as relayed):** *"b"*
+
+**Ruling:** past the per-account review allowance (`safety_review` 3 per hour, `safety_review_critical` 3 per hour; `shadowRateLimit.ts`), a review row that today is only logged (`shadowJobProcessor.ts`; same suppression on the chat route) is written to `pilot.shadow_human_review_queue` with an overflow marker and shown to staff on the existing review screen as a separate Overflow list. An overflow row notifies nobody, stays open until a person handles it, and is covered by the same staff scope, organization scoping and purge as other review rows. The 3-per-hour numbers and their buckets stay exactly as ruled (OD-2026-09-30-005, OD-2026-10-01-006). If the overflow write fails, today's server log line stays.
+
+**Not ruled here:** the marker's exact form (a column or a status value, chosen after reading `ShadowReviewStatus`); any change to the allowance numbers.
+
+**Status:** recorded 2026-12-20 by PR.
+
+---
+
+## OD-2026-12-20-001 -- Verdict test C: a suggestion or lesson "worked" only when the conservative dual criterion and the Mann-Whitney + NAP test both say so
+
+**Provenance: REPORTED.** From the SHADOW algorithm lane's project file `SHADOW_algorithm_lane_consolidated_2026-12-20-b.md`, section 1: "Jason in this chat: \"i choose C\"", dated 2026-12-20 04:31 UTC.
+
+**Jason (2026-12-20 04:31 UTC, as relayed):** *"i choose C"*
+
+**Ruling:** a suggestion or lesson counts as having worked only when both the conservative dual criterion (`conservativeDualCriterion`) and the exact Mann-Whitney + NAP test (`assessSingleCaseDesign`) find an effect on the same series. If they disagree, no effect is claimed; if either abstains, the verdict abstains. Built as `assessRulingC` (#2911, merged 2026-12-20); not yet wired into the lesson evaluator.
+
+**Not ruled here:** the values either test uses (see OD-2026-12-20-004, D2); calibrated error rates, which are for simulation to measure.
+
+**Status:** recorded 2026-12-20 by PR.
 
 ---
 

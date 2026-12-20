@@ -144,39 +144,105 @@ const IN_FORCE_SQL = `
    order by f.created_at desc, f.dose_id desc
    limit ${DOSE_AMOUNT_LIST_LIMIT + 1}`;
 
+/** The nearest earlier dose WRITTEN BY THE ATHLETE in the supersedes_dose_id chains of these doses (never the dose itself, never a staff dose): start_id -> that dose. */
+async function chainVersions(doseIds: readonly string[], organizationId: string, athleteId: string): Promise<Map<string, DoseAmountVersion>> {
+  const versions = new Map<string, DoseAmountVersion>();
+  if (doseIds.length === 0) return versions;
+  const found = await query<DoseAmountVersion & { start_id: string }>(
+    `with recursive chain(start_id, cur_id, depth) as (
+       select d.dose_id, d.supersedes_dose_id, 1
+         from pilot.athlete_supplement_dose_amounts d
+        where d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = any($3::text[])
+       union all
+       select c.start_id, p.supersedes_dose_id, c.depth + 1
+         from chain c
+         join pilot.athlete_supplement_dose_amounts p on p.organization_id = $1 and p.athlete_id = $2 and p.dose_id = c.cur_id
+     )
+     select distinct on (c.start_id) c.start_id, d.dose_id, d.amount::float8 as amount, d.unit, d.per, d.split, d.created_at as written_at
+       from chain c
+       join pilot.athlete_supplement_dose_amounts d on d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = c.cur_id
+       left join pilot.accounts w on w.organization_id = d.organization_id and w.account_id = d.created_by_account_id
+      where w.athlete_id is not distinct from d.athlete_id
+      order by c.start_id, c.depth`,
+    [organizationId, athleteId, [...doseIds]],
+  );
+  for (const row of found) {
+    versions.set(row.start_id, { dose_id: row.dose_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_at: row.written_at });
+  }
+  return versions;
+}
+
+/** The dose in force on the nearest OLDER version of this entry (the dose a corrected entry carries), as IN_FORCE_SQL picks it: nearest entry first, the dose nothing replaces. Null when no older version has a dose. */
+async function carriedDoseOf(
+  useId: string,
+  organizationId: string,
+  athleteId: string,
+): Promise<(DoseAmountVersion & { use_id: string; supersedes_dose_id: string | null; written_by: 'athlete' | 'staff' }) | null> {
+  const rows = await query<DoseAmountVersion & { use_id: string; supersedes_dose_id: string | null; written_by: 'athlete' | 'staff' }>(
+    `with recursive older(use_id, depth) as (
+       select u.supersedes_use_id, 1
+         from pilot.athlete_supplement_uses u
+        where u.organization_id = $1 and u.athlete_id = $2 and u.use_id = $3 and u.supersedes_use_id is not null
+       union all
+       select u.supersedes_use_id, o.depth + 1
+         from older o
+         join pilot.athlete_supplement_uses u on u.organization_id = $1 and u.athlete_id = $2 and u.use_id = o.use_id
+        where u.supersedes_use_id is not null
+     )
+     select d.dose_id, d.use_id, d.supersedes_dose_id, d.amount::float8 as amount, d.unit, d.per, d.split, d.created_at as written_at,
+            case when w.athlete_id is not distinct from d.athlete_id then 'athlete' else 'staff' end as written_by
+       from older o
+       join pilot.athlete_supplement_dose_amounts d on d.organization_id = $1 and d.athlete_id = $2 and d.use_id = o.use_id
+        and not exists (select 1 from pilot.athlete_supplement_dose_amounts s where s.organization_id = d.organization_id and s.supersedes_dose_id = d.dose_id)
+       left join pilot.accounts w on w.organization_id = d.organization_id and w.account_id = d.created_by_account_id
+      order by o.depth, d.created_at desc, d.dose_id desc
+      limit 1`,
+    [organizationId, athleteId, useId],
+  );
+  return rows[0] ?? null;
+}
+
 /**
- * For each dose a STAFF member wrote, the athlete's own latest earlier dose in ITS OWN supersedes_dose_id chain, and nothing else (App Overwatch 2026-12-20: "the dose
- * definition is the supersedes_dose_id chain only, with nothing from carries"). A dose CARRIED forward from an older version of the entry is not a link in that chain
- * (a carry leaves supersedes_dose_id null: writeDoseAmount starts the newer entry's own first row), so a coach's correction of a carried dose has NO athlete_version, even though
- * the athlete typed the dose it carried from; and a carried athlete dose never takes a version from the older entry. null also when staff wrote the first row of the chain,
- * and for every row the athlete wrote (no query then). One query per list. A writer whose account cannot be found reads 'staff' (the safe side, as written_by does). Its own
- * module, not athleteNutritionLogs.ts (this module imports nothing from that one).
+ * The athlete's own dose behind a coach dose that REPLACED A CARRIED DOSE (S2b; App Overwatch 2026-12-20, amending the S2 rule). Such a dose starts its own chain (a carry leaves
+ * supersedes_dose_id null), so its own chain holds no athlete dose; the value to keep visible is the one the athlete had typed on the older entry:
+ *   - the carried dose was written by the athlete: that dose;
+ *   - the carried dose was a coach's: the athlete's latest earlier dose in THAT dose's own chain, and, if its chain holds none, whatever the carry behind its chain's root gives,
+ *     further back along the older entries (bounded at 12 hops, then null); null when no athlete dose exists anywhere back there.
+ * A carried dose that nobody replaced is not asked about here (it is not a coach's replacement): it keeps only the version from its own chain.
+ */
+async function carriedVersion(useId: string, organizationId: string, athleteId: string): Promise<DoseAmountVersion | null> {
+  let at = useId;
+  for (let hops = 0; hops < 12; hops += 1) {
+    const carried = await carriedDoseOf(at, organizationId, athleteId);
+    if (!carried) return null;
+    if (carried.written_by === 'athlete') return { dose_id: carried.dose_id, amount: carried.amount, unit: carried.unit, per: carried.per, split: carried.split, written_at: carried.written_at };
+    const own = (await chainVersions([carried.dose_id], organizationId, athleteId)).get(carried.dose_id);
+    if (own) return own;
+    // No athlete dose in that coach dose's own chain: the chain lives on ONE entry (carried.use_id) and its root, a coach dose, replaced a carry or was a seed, so the next
+    // older version of that entry is the next place to look (a seed with nothing behind it ends the walk at the top of this loop).
+    at = carried.use_id;
+  }
+  return null;
+}
+
+/**
+ * For each dose a STAFF member wrote, the athlete's own latest earlier dose in ITS OWN supersedes_dose_id chain (App Overwatch 2026-12-20: the chain). A dose CARRIED forward from
+ * an older version of the entry is not a link in that chain (a carry leaves supersedes_dose_id null: writeDoseAmount starts the newer entry's own first row), so:
+ *   - a carried dose nobody replaced gets nothing from the older entry (an athlete dose: null; a coach dose: only the version from its own chain);
+ *   - a coach dose that REPLACED a carried dose, with no athlete dose in its own chain, takes the athlete's dose from the carry (carriedVersion, S2b).
+ * null also when no athlete dose exists to show, and for every row the athlete wrote (no query then). One chain query per list, plus a carry read only for a coach dose that
+ * replaced a carried dose. A writer whose account cannot be found reads 'staff' (the safe side, as written_by does). Its own module, not athleteNutritionLogs.ts.
  */
 async function withAthleteVersions(rows: DoseAmountBase[], organizationId: string, athleteId: string): Promise<DoseAmountRow[]> {
-  const staffIds = rows.filter((row) => row.written_by === 'staff').map((row) => row.dose_id);
-  const versions = new Map<string, DoseAmountVersion>();
-  if (staffIds.length > 0) {
-    const found = await query<DoseAmountVersion & { start_id: string }>(
-      `with recursive chain(start_id, cur_id, depth) as (
-         select d.dose_id, d.supersedes_dose_id, 1
-           from pilot.athlete_supplement_dose_amounts d
-          where d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = any($3::text[])
-         union all
-         select c.start_id, p.supersedes_dose_id, c.depth + 1
-           from chain c
-           join pilot.athlete_supplement_dose_amounts p on p.organization_id = $1 and p.athlete_id = $2 and p.dose_id = c.cur_id
-       )
-       select distinct on (c.start_id) c.start_id, d.dose_id, d.amount::float8 as amount, d.unit, d.per, d.split, d.created_at as written_at
-         from chain c
-         join pilot.athlete_supplement_dose_amounts d on d.organization_id = $1 and d.athlete_id = $2 and d.dose_id = c.cur_id
-         left join pilot.accounts w on w.organization_id = d.organization_id and w.account_id = d.created_by_account_id
-        where w.athlete_id is not distinct from d.athlete_id
-        order by c.start_id, c.depth`,
-      [organizationId, athleteId, staffIds],
-    );
-    for (const row of found) {
-      versions.set(row.start_id, { dose_id: row.dose_id, amount: row.amount, unit: row.unit, per: row.per, split: row.split, written_at: row.written_at });
-    }
+  const staff = rows.filter((row) => row.written_by === 'staff');
+  const versions = await chainVersions(staff.map((row) => row.dose_id), organizationId, athleteId);
+  // A coach dose typed for THIS entry (typed_for_use_id null) whose chain holds no athlete dose: its chain's root replaced a carried dose (or was a seed), however many times a coach
+  // has corrected it since (the whole chain sits on this entry), so the athlete's dose is found the same way, from this entry. A carried coach dose (typed_for_use_id set) is not
+  // asked: nobody replaced it on this entry.
+  for (const row of staff) {
+    if (versions.has(row.dose_id) || row.typed_for_use_id !== null) continue;
+    const carried = await carriedVersion(row.use_id, organizationId, athleteId);
+    if (carried) versions.set(row.dose_id, carried);
   }
   return rows.map((row) => ({ ...row, athlete_version: row.written_by === 'staff' ? versions.get(row.dose_id) ?? null : null }));
 }

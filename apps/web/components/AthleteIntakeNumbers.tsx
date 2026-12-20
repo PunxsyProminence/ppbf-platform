@@ -84,7 +84,10 @@ function asAmount(value: unknown): Amount | null {
   let athleteVersion: Record<NumberBoxKey, number | null> | null = null;
   if (row.athlete_version !== null && row.athlete_version !== undefined) {
     if (typeof row.athlete_version !== 'object' || Array.isArray(row.athlete_version)) return null;
-    athleteVersion = numbersOf(row.athlete_version as Record<string, unknown>);
+    // The server always sends all five numbers of the version (null for a blank): an object without them (for example {}) is not a version, and would show a button over five "Not reported".
+    const version = row.athlete_version as Record<string, unknown>;
+    if (!NUMBER_BOX_KEYS.every((key) => Object.prototype.hasOwnProperty.call(version, key))) return null;
+    athleteVersion = numbersOf(version);
     if (athleteVersion === null) return null;
   }
   return { amount_id: row.amount_id, logged_on: row.logged_on, ...numbers, written_by: row.written_by, written_at: row.written_at, athlete_version: row.written_by === 'staff' ? athleteVersion : null };

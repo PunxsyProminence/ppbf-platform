@@ -156,7 +156,10 @@ function parseAmounts(payload: unknown): { days: AmountDay[]; more: boolean } | 
     let version: Amounts | null = null;
     if (raw.athlete_version !== null && raw.athlete_version !== undefined) {
       if (!isRecord(raw.athlete_version)) return null;
-      version = amountsOf(raw.athlete_version);
+      // All five numbers must be there (null for a blank): {} is not a version, and would show a button over five "Not reported".
+      const own = raw.athlete_version;
+      if (!COACH_NUMBER_KEYS.every((key) => Object.prototype.hasOwnProperty.call(own, key))) return null;
+      version = amountsOf(own);
       if (version === null) return null;
     }
     days.push({ ...numbers, amount_id: raw.amount_id, logged_on: raw.logged_on, written_by: raw.written_by, written_by_name: writer.name, written_at: raw.written_at, athlete_version: raw.written_by === 'staff' ? version : null });

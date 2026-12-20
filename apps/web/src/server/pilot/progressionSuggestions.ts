@@ -204,7 +204,9 @@ export function deriveSuggestions(
         rule: 'readiness_falling',
         gap_type: 'endurance',
         suggested_description:
-          `Readiness check-ins fell from an average of ${row.readiness_early_avg.toFixed(1)} to `
+          // The scores are typed in by gym staff at intake review (the only writer of pilot.readiness, method 'staff_entered_intake'; a coach or a gym admin), not an athlete's own check-ins: the words say so.
+          // This sentence is also stored as the gap's description and read by the family as it is.
+          `Readiness scores gym staff entered fell from an average of ${row.readiness_early_avg.toFixed(1)} to `
           + `${row.readiness_late_avg.toFixed(1)} across the recent window. Worth a recovery/conditioning look.`,
         evidence: {
           readiness_early_avg: Number(row.readiness_early_avg.toFixed(2)),
@@ -648,7 +650,7 @@ export async function getGapSuggestions(
 // `evidence` object for that rule. The exact numbers already land in the
 // gap's own gap_description as prose (see each rule's suggested_description
 // above) -- an athlete or parent reading a confirmed gap today already reads
-// "Readiness check-ins fell from an average of 6.5 to 4.2...". This section
+// "Readiness scores gym staff entered fell from an average of 6.5 to 4.2...". This section
 // does not disclose a new category of data; it restates that SAME already-
 // visible justification as typed fields instead of frozen prose, scoped to
 // exactly the rollup fields the rule that flagged this gap actually used.
@@ -945,7 +947,7 @@ export interface FamilyGapJustification {
 
 const FAMILY_JUSTIFICATION_WORDING: Readonly<Record<SuggestionRule, string | null>> = {
   readiness_falling:
-    'Your check-ins have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
+    'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
   training_days_dropping:
     'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.',
   // No justification is produced for these (RULE_JUSTIFICATION_FIELDS is

@@ -427,9 +427,11 @@ describe('SPAR-3 sparring segment void: who may void, and the audit row', () => 
     expect(response.status).toBe(200);
     const { entry } = (await response.json()) as { entry: Record<string, unknown> };
     expect(entry).toMatchObject({
-      exposure_id: row.exposure_id, voided_by_account_id: ADMIN_ID, voided_by_role: 'organization_admin',
+      exposure_id: row.exposure_id, voided_by_role: 'organization_admin',
       void_reason: 'Entered for the wrong member',
     });
+    // Who voided the entry (and who supervised it) never leaves the server: the role stays, the account ids do not.
+    expect(JSON.stringify(entry)).not.toMatch(/_by_account_id|supervising_coach_account_id/);
     expect(entry.voided_at).toEqual(expect.any(String));
     expect(await auditRows(row.exposure_id)).toEqual([{
       event_type: 'update', actor_account_id: ADMIN_ID, actor_role: 'organization_admin', organization_id: ORG_ID,
