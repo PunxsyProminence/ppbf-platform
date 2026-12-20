@@ -1330,6 +1330,24 @@ describe('readLessonLedgerInputs against real rows', () => {
     });
   });
 
+  test('two executions in one gym, each with its own active review: each reads its own, never the other\'s', async () => {
+    await reading('ledger_input_two', async (client) => {
+      await client.query(
+        `insert into pilot.intervention_executions
+           (organization_id, execution_id, lineage_id, version, athlete_id, protocol_id, protocol_version, recorded_by_account_id, status,
+            trained_task_context_key, actual_start)
+         values ($1, 'exec-2', 'exec-2', 1, $2, 'proto-1', 1, $3, 'completed', 'drill:round-3-guard', '2026-11-03T18:00:00Z')`,
+        [ORG_ID, ATHLETE_ID, ADMIN_ID],
+      );
+      await insertReview(client, 'rev-one');
+      await insertReview(client, 'rev-two', { execution_id: 'exec-2', hypothesis_result: 'contradicted', performance_result: 'declined', learning_signal: 'prior_belief_weakened' });
+      const one = await readLessonLedgerInputs(ORG_ID, 'exec-1');
+      const two = await readLessonLedgerInputs(ORG_ID, 'exec-2');
+      expect(one?.review).toMatchObject({ reviewId: 'rev-one', executionId: 'exec-1', hypothesisResult: 'supported' });
+      expect(two?.review).toMatchObject({ reviewId: 'rev-two', executionId: 'exec-2', hypothesisResult: 'contradicted' });
+    });
+  });
+
   test('the reviewer account id is in the server-side result and in no route: nothing under app/ reads this module yet', async () => {
     await reading('ledger_input_reviewer', async (client) => {
       await insertReview(client, 'rev-1');
