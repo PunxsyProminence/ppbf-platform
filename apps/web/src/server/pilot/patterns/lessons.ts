@@ -119,20 +119,18 @@ function observationExclusion(
 }
 
 /**
- * The intervention as it stood at asOf, or null.
- *
- * One that belongs to another organization, athlete or behaviour, or whose
- * start nobody can place, is absent and reported. One that had not started
- * by asOf is absent silently: it did not exist yet, so a later start cannot
- * change an earlier lesson.
- */
-/**
  * Whether a fault reading was corrected (ChatGPT review F12, F13): only by a
  * revision naming this reading's id, from the same observer, of the same
- * moment and attempt -- same session, task, opportunity key and time, as the
- * store writes one (behaviourObservations.ts). Nothing else -- another copy
- * of the id, a revision matching some other copy, a second coach's contrary
- * call -- can clear a fault.
+ * moment and attempt -- same session, task, opportunity key and time. Nothing
+ * else -- another copy of the id, a revision matching some other copy, a
+ * second coach's contrary call -- can clear a fault.
+ *
+ * This is stricter than the store: a revision keeps its moment's time, but
+ * takes its session and task context from its own report
+ * (behaviourObservations.ts), and the table's guard checks only episode and
+ * observer. So a revision filed under a different session or drill clears the
+ * fault in admission but not here. That errs on the safe side: the fault still
+ * counts as regression.
  */
 function correctedBy(fault: BehaviourObservation, readings: readonly BehaviourObservation[]): boolean {
   return readings.some((revision) => (
@@ -154,6 +152,14 @@ function outsidePhase(reading: BehaviourObservation): LessonExclusion {
   return Object.freeze({ kind: 'observation' as const, id: reading.observationId, reason: 'OBSERVATION_OUTSIDE_PHASE' as const });
 }
 
+/**
+ * The intervention as it stood at asOf, or null.
+ *
+ * One that belongs to another organization, athlete or behaviour, or whose
+ * start nobody can place, is absent and reported. One that had not started
+ * by asOf is absent silently: it did not exist yet, so a later start cannot
+ * change an earlier lesson.
+ */
 function admitIntervention(
   intervention: PatternIntervention | null,
   scope: { readonly organizationId: string; readonly athleteId: string; readonly behaviourKey: string },
