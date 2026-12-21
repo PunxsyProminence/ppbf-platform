@@ -321,6 +321,21 @@ describe('SHADOW Library study-population migration (build item 9, part 1)', () 
     }
   });
 
+  test("the runner's readiness refuses an applicability check that lost the who-and-when pairing", async () => {
+    const client = await freshDatabase('population_unpaired');
+    try {
+      await client.query(
+        `alter table pilot.shadow_library_sources
+           drop constraint pilot_shadow_library_sources_population_applicability_check,
+           add constraint pilot_shadow_library_sources_population_applicability_check
+             check (population_applicability in ('pending', 'applies', 'applies_with_limits', 'does_not_apply'))`,
+      );
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(/LIBRARY_STUDY_POPULATION_NOT_READY: population_applicability_check_ready/);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('the file holds nothing destructive and touches no other table', async () => {
     const code = migrationSql.replace(/--.*$/gm, '');
     expect(code).not.toMatch(/\b(drop|truncate|delete|update|insert|grant|revoke)\b/i);

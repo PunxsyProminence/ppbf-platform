@@ -32,8 +32,9 @@ const COLUMN_READY = (name, type, notNull, defaultText) => `
     )`;
 
 // A check by name ON its own table, validated, whose quoted words are exactly the words this
-// migration allows. A same-named check that admits more (or fewer) fails.
-const CHECK_READY = (name, words) => `
+// migration allows (and, for the applicability check, that still carries the who-and-when pairing).
+// A same-named check that admits more (or fewer), or drops the pairing, fails.
+const CHECK_READY = (name, words, extra = 'true') => `
     exists (
       select 1 from pg_constraint c
        where c.conrelid = to_regclass('pilot.shadow_library_sources')
@@ -42,6 +43,7 @@ const CHECK_READY = (name, words) => `
            select array_agg(distinct m[1] order by m[1])
              from regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_]+)''::text', 'g') as m
          ), '{}'::text[]) = array[${words.map((w) => `'${w}'`).join(', ')}]::text[]
+         and ${extra}
     )`;
 
 const READINESS_QUERY = `
@@ -59,7 +61,7 @@ const READINESS_QUERY = `
          and c.conname = 'pilot_shadow_library_sources_study_population_note_check'
          and pg_get_constraintdef(c.oid) like '%500%'
     ) as study_population_note_check_ready,
-    ${CHECK_READY('pilot_shadow_library_sources_population_applicability_check', ['applies', 'applies_with_limits', 'does_not_apply', 'pending'])} as population_applicability_check_ready,
+    ${CHECK_READY('pilot_shadow_library_sources_population_applicability_check', ['applies', 'applies_with_limits', 'does_not_apply', 'pending'], "pg_get_constraintdef(c.oid) like '%IS NULL%' and pg_get_constraintdef(c.oid) like '%IS NOT NULL%'")} as population_applicability_check_ready,
     (
       -- This file must not disturb the columns the library already reads.
       select count(*) = 5 from pg_attribute
