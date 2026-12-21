@@ -247,6 +247,8 @@ const COPIES: Copy[] = [
   fromStaging('Wait For New Revision To Take Traffic'),
   fromStaging('Verify The Startup Check On The New Version'),
   fromStaging('Resolve Staging API Base URL'),
+  // HEALTH-1 (a): one real GET of the new staging version's /login (no cookie, no redirect followed) must answer exactly 200; copied byte for byte from deploy-staging.
+  fromStaging('Check Login Answers Exactly 200 With No Redirect'),
   fromStaging('Resolve Staging Database Connection For Gate'),
   fromStaging('Resolve Staging Default Organization For Gate'),
   fromStaging('Mint Ephemeral Gate Athlete PIN'),
