@@ -40,7 +40,7 @@ function mockFetch(options: { openVideo?: () => Response; observations?: unknown
   return jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/api/pilot/video/list')) {
-      return { ok: true, json: async () => ({ items: [video()] }) } as Response;
+      return { ok: true, json: async () => ({ items: [video()], has_more: false, next_cursor: null }) } as Response;
     }
     if (url.includes('/api/pilot/shadow/observation-projection')) {
       return { ok: true, json: async () => ({ items: options.observations ?? [] }) } as Response;
@@ -413,7 +413,7 @@ describe('a late playback answer never shows the wrong round (VIDPRIV-1 10E-F5)'
     return jest.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/api/pilot/video/list')) {
-        return { ok: true, json: async () => ({ items: [video(), video({ video_session_id: 'vid-2', title: 'Pad work round 1', file_name: 'pads1.mp4' })] }) } as Response;
+        return { ok: true, json: async () => ({ items: [video(), video({ video_session_id: 'vid-2', title: 'Pad work round 1', file_name: 'pads1.mp4' })], has_more: false, next_cursor: null }) } as Response;
       }
       if (url.endsWith('/api/pilot/video/vid-1')) return first;
       if (url.endsWith('/api/pilot/video/vid-2')) return second;
@@ -522,5 +522,174 @@ describe('a late playback answer never shows the wrong round (VIDPRIV-1 10E-F5)'
 
     await screen.findByText('Pad work round 1', { selector: 'h2' });
     expect(screen.queryByText('A guardian has withdrawn consent for this video.')).toBeNull();
+  });
+});
+
+
+// VIDREVIEW-1 PR b1: My Film pages (items 6 and 7).
+describe('My Film paging and reading again on return (VIDREVIEW-1 PR b1)', () => {
+  const clip = (n: number, extra: Record<string, unknown> = {}) =>
+    video({ video_session_id: `clip-${n}`, title: `Clip ${n}`, file_name: `c${n}.mp4`, created_at: new Date(Date.UTC(2026, 6, 30, 0, 0, 0) - n * 1000).toISOString(), ...extra });
+  const cursorOf = (n: number) => ({ before_at: clip(n).created_at, before_id: `clip-${n}` });
+
+  type Answer = () => Promise<Response> | Response;
+  function film(listAnswers: Answer[], urls: string[] = []) {
+    let i = 0;
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/video/list')) {
+        urls.push(url);
+        const answer = listAnswers[Math.min(i, listAnswers.length - 1)];
+        i += 1;
+        return answer();
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    });
+  }
+  const page = (items: unknown[], more: boolean, cursor: unknown = null) =>
+    ({ ok: true, json: async () => ({ items, has_more: more, next_cursor: cursor }) }) as Response;
+
+  beforeEach(() => {
+    createPersistentRoleSession('athlete');
+  });
+
+  async function open() {
+    render(<AthleteVideoAnalysisPage />);
+    await act(async () => { await Promise.resolve(); });
+  }
+  const comeBack = async () => {
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+  };
+
+  it('Show older sends the cursor, appends once, skips a repeat, and says so', async () => {
+    const urls: string[] = [];
+    global.fetch = film([() => page([clip(1), clip(2)], true, cursorOf(2)), () => page([clip(2), clip(3)], false)], urls) as unknown as typeof fetch;
+    await open();
+    expect(await screen.findByText('Clip 1')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    expect(await screen.findByText('Clip 3')).toBeTruthy();
+    expect(urls[1]).toContain(`before_at=${encodeURIComponent(clip(2).created_at)}`);
+    expect(urls[1]).toContain('before_id=clip-2');
+    expect(screen.getAllByText('Clip 2')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    expect(screen.getByText('That is all of your film.').getAttribute('role')).toBe('status');
+  });
+
+  it('a second press while Show older is running sends nothing', async () => {
+    const urls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    global.fetch = film([() => page([clip(1)], true, cursorOf(1)), async () => { await gate; return page([clip(2)], false); }], urls) as unknown as typeof fetch;
+    await open();
+    const button = await screen.findByRole('button', { name: 'Show older' });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: 'Loading…' }));
+    expect(urls).toHaveLength(2);
+    await act(async () => { release(); await Promise.resolve(); });
+    expect(await screen.findByText('Clip 2')).toBeTruthy();
+  });
+
+  it('a failed older read keeps the list and says so as an alert', async () => {
+    global.fetch = film([() => page([clip(1)], true, cursorOf(1)), () => ({ ok: false, status: 500, json: async () => ({}) }) as Response]) as unknown as typeof fetch;
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    const alert = await screen.findByText('Older film could not be read. Try again.');
+    expect(alert.getAttribute('role')).toBe('alert');
+    expect(screen.getByText('Clip 1')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
+  });
+
+  it('focus stays in the list when Show older goes away: on the first added row', async () => {
+    global.fetch = film([() => page([clip(1)], true, cursorOf(1)), () => page([clip(2)], false)]) as unknown as typeof fetch;
+    await open();
+    const button = await screen.findByRole('button', { name: 'Show older' });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByText('Clip 2');
+    expect((document.activeElement as HTMLElement | null)?.getAttribute('data-film-row')).toBe('clip-2');
+  });
+
+  it('a 2xx without items, or with a bad flag or cursor, is a failed read and never "no film yet"', async () => {
+    for (const body of [{}, { items: [] }, { items: [clip(1)], has_more: 'yes' }, { items: [clip(1)], has_more: true, next_cursor: { before_at: 'nope', before_id: 'x' } }, { items: [clip(1)], has_more: true }]) {
+      global.fetch = film([() => ({ ok: true, json: async () => body }) as Response]) as unknown as typeof fetch;
+      const view = render(<AthleteVideoAnalysisPage />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(await screen.findByText('Your film did not load. Try again in a minute.')).toBeTruthy();
+      expect(screen.queryByText(/No film yet/)).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('film released while the page was away shows when the person comes back', async () => {
+    global.fetch = film([() => page([clip(2)], false), () => page([clip(1), clip(2)], false)]) as unknown as typeof fetch;
+    await open();
+    await screen.findByText('Clip 2');
+    await comeBack();
+    expect(await screen.findByText('Clip 1')).toBeTruthy();
+    expect(screen.getAllByText('Clip 2')).toHaveLength(1);
+  });
+
+  it('a read on return drops a loaded row the fresh page no longer holds, and keeps the older pages', async () => {
+    global.fetch = film([
+      () => page([clip(1), clip(2)], true, cursorOf(2)),
+      () => page([clip(3), clip(4)], false),
+      () => page([clip(1), clip(3)], true, cursorOf(3)),
+    ]) as unknown as typeof fetch;
+    await open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older' }));
+    await screen.findByText('Clip 4');
+    await comeBack();
+    await waitFor(() => expect(screen.queryByText('Clip 2')).toBeNull());
+    expect(screen.getByText('Clip 1')).toBeTruthy();
+    expect(screen.getByText('Clip 3')).toBeTruthy();
+    expect(screen.getByText('Clip 4')).toBeTruthy();
+  });
+
+  it('a failed quiet read keeps the film and says nothing new; with no film it says "could not be checked", not "no film yet"', async () => {
+    global.fetch = film([() => page([clip(1)], false), () => ({ ok: false, status: 500, json: async () => ({}) }) as Response]) as unknown as typeof fetch;
+    await open();
+    await screen.findByText('Clip 1');
+    await comeBack();
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText('Clip 1')).toBeTruthy();
+    expect(screen.queryByText('Your film could not be checked just now.')).toBeNull();
+  });
+
+  it('a failed quiet read after an empty read says it could not be checked, never that there is no film', async () => {
+    global.fetch = film([() => page([], false), () => ({ ok: false, status: 500, json: async () => ({}) }) as Response]) as unknown as typeof fetch;
+    await open();
+    await screen.findByText(/No film yet/);
+    await comeBack();
+    expect((await screen.findByText('Your film could not be checked just now.')).closest('[role="alert"]')).toBeTruthy();
+    expect(screen.queryByText(/No film yet/)).toBeNull();
+  });
+
+  it('overlapping return events are one read, and an answer after unmount changes nothing', async () => {
+    const urls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    global.fetch = film([() => page([clip(1)], false), async () => { await gate; return page([clip(1), clip(0)], false); }], urls) as unknown as typeof fetch;
+    const view = render(<AthleteVideoAnalysisPage />);
+    await screen.findByText('Clip 1');
+    await comeBack();
+    await comeBack();
+    await comeBack();
+    expect(urls).toHaveLength(2);
+    view.unmount();
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('the Check for new film button reads again', async () => {
+    global.fetch = film([() => page([clip(2)], false), () => page([clip(1), clip(2)], false)]) as unknown as typeof fetch;
+    await open();
+    await screen.findByText('Clip 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Check for new film' }));
+    expect(await screen.findByText('Clip 1')).toBeTruthy();
   });
 });

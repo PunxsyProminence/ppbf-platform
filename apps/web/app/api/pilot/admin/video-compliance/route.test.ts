@@ -170,12 +170,16 @@ describe('GET /api/pilot/admin/video-compliance', () => {
     const response = await GET(request('/api/pilot/admin/video-compliance'));
 
     expect(response.status).toBe(200);
-    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'pending_review' });
+    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'pending_review', oldestFirst: true, limit: 51 });
     // compliance_check_status is 'pending' here, so no prior review has
     // happened and the latest-check lookup must not even run.
     expect(mockGetLatestCheck).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toEqual({
       ok: true,
+      items_more: false,
+      items_next_cursor: null,
+      drafts_more: false,
+      drafts_next_cursor: null,
       items: [
         {
           publication_id: 'pub-1',
@@ -254,7 +258,7 @@ describe('GET /api/pilot/admin/video-compliance', () => {
     const response = await GET(request('/api/pilot/admin/video-compliance'));
 
     expect(response.status).toBe(200);
-    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'draft' });
+    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'draft', oldestFirst: true, limit: 51 });
     const payload = (await response.json()) as {
       items: unknown[];
       drafts: Array<{ publication_id: string; uploader_name: string | null; athlete_name: string | null }>;
@@ -457,6 +461,110 @@ describe('GET /api/pilot/admin/video-compliance', () => {
       const response = await GET(request('/api/pilot/admin/video-compliance'));
       expect(response.status).toBe(403);
     }
+    expect(mockList).not.toHaveBeenCalled();
+  });
+});
+
+// VIDREVIEW-1 PR b2: the two waiting lists page, oldest first.
+describe('GET /api/pilot/admin/video-compliance: the waiting lists page (VIDREVIEW-1 PR b2)', () => {
+  const pub = (n: number, status = 'pending_review') =>
+    publication({
+      publication_id: `pub-${String(n).padStart(3, '0')}`,
+      status,
+      created_at: new Date(Date.UTC(2026, 7, 1) + n * 1000).toISOString(),
+    });
+  const many = (count: number, status = 'pending_review') => Array.from({ length: count }, (_, i) => pub(i, status));
+  function seed(waiting: unknown[], drafts: unknown[] = []) {
+    mockList.mockImplementation(async (_org, filters) => {
+      const status = (filters as { status?: string } | undefined)?.status;
+      if (status === 'pending_review') return waiting as never;
+      if (status === 'draft') return drafts as never;
+      return [] as never;
+    });
+    mockGetAthlete.mockResolvedValue({ athlete_id: 'ath-1', full_name: 'Sample Athlete' } as never);
+    mockGetSubjectIdentity.mockResolvedValue({ accountId: 'acct-coach', fullName: 'Coach Alice', athleteId: null } as never);
+    mockGetVideoSession.mockResolvedValue({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'ready' } as never);
+  }
+  const get = async (query = '') => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+    return GET(request(`/api/pilot/admin/video-compliance${query}`));
+  };
+
+  test.each([49, 50])('%i waiting: no more, and no cursor', async (count) => {
+    seed(many(count), many(count, 'draft'));
+    const body = await (await get()).json();
+    expect(body.items).toHaveLength(count);
+    expect(body.items_more).toBe(false);
+    expect(body.items_next_cursor).toBeNull();
+    expect(body.drafts).toHaveLength(count);
+    expect(body.drafts_more).toBe(false);
+  });
+
+  test('51 waiting and 51 drafts: 50 of each, each list has more, and each cursor is the LAST RETURNED row, not the extra one', async () => {
+    seed(many(51), many(51, 'draft'));
+    const body = await (await get()).json();
+    expect(body.items).toHaveLength(50);
+    expect(body.items_more).toBe(true);
+    expect(body.items_next_cursor).toEqual({ after_at: (pub(49) as { created_at: string }).created_at, after_id: 'pub-049' });
+    expect(body.drafts).toHaveLength(50);
+    expect(body.drafts_more).toBe(true);
+    expect(body.drafts_next_cursor).toEqual({ after_at: (pub(49) as { created_at: string }).created_at, after_id: 'pub-049' });
+  });
+
+  test('the extra row is dropped before any consent check or playback link: at most 50 links', async () => {
+    seed(many(51));
+    await get();
+    expect(mockGetVideoSession).toHaveBeenCalledTimes(50);
+  });
+
+  test('both lists are asked for oldest first, one row past a page', async () => {
+    seed([]);
+    await get();
+    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'pending_review', oldestFirst: true, limit: 51 });
+    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'draft', oldestFirst: true, limit: 51 });
+    expect(mockList).toHaveBeenCalledWith('org-a', { status: 'published', limit: 500 });
+  });
+
+  test('"Show more" on the waiting list sends its cursor, reads only that list, and answers only that list', async () => {
+    seed(many(3));
+    const body = await (await get('?list=waiting&after_at=2026-08-01T00:00:49.000Z&after_id=pub-049')).json();
+    expect(mockList).toHaveBeenCalledTimes(1);
+    expect(mockList).toHaveBeenCalledWith('org-a', {
+      status: 'pending_review',
+      oldestFirst: true,
+      limit: 51,
+      after: { createdAt: '2026-08-01T00:00:49.000Z', publicationId: 'pub-049' },
+    });
+    expect(Object.keys(body).sort()).toEqual(['items', 'items_more', 'items_next_cursor', 'ok']);
+  });
+
+  test('"Show more" on the drafts list reads only the drafts and answers only the drafts', async () => {
+    seed([], many(3, 'draft'));
+    const body = await (await get('?list=drafts&after_at=2026-08-01T00:00:49.000Z&after_id=pub-049')).json();
+    expect(mockList).toHaveBeenCalledTimes(1);
+    expect(mockList).toHaveBeenCalledWith('org-a', expect.objectContaining({ status: 'draft', oldestFirst: true, limit: 51 }));
+    expect(Object.keys(body).sort()).toEqual(['drafts', 'drafts_more', 'drafts_next_cursor', 'ok']);
+  });
+
+  test.each([
+    ['an unknown list', '?list=published&after_at=2026-08-01T00:00:49.000Z&after_id=pub-1'],
+    ['half a cursor', '?list=waiting&after_at=2026-08-01T00:00:49.000Z'],
+    ['the other half', '?list=waiting&after_id=pub-1'],
+    ['a date that is not one', '?list=waiting&after_at=yesterday&after_id=pub-1'],
+    ['an empty id', '?list=waiting&after_at=2026-08-01T00:00:49.000Z&after_id=%20'],
+    ['a cursor with no list', '?after_at=2026-08-01T00:00:49.000Z&after_id=pub-1'],
+    ['a list with no cursor', '?list=waiting'],
+  ])('%s is a 400 that reads nothing', async (_label, query) => {
+    seed([]);
+    const response = await get(query);
+    expect(response.status).toBe(400);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('a non-admin is refused before anything is read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    const response = await GET(request('/api/pilot/admin/video-compliance?list=waiting&after_at=2026-08-01T00:00:49.000Z&after_id=pub-1'));
+    expect(response.status).toBe(403);
     expect(mockList).not.toHaveBeenCalled();
   });
 });

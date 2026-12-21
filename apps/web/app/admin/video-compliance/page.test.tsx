@@ -20,8 +20,14 @@ jest.mock('next/link', () => ({
   ),
 }));
 
+// A good first read carries both lists and both "more" flags (VIDREVIEW-1 PR b2); tests that only care about one list leave
+// the rest at these defaults. A body without `items` (an error, a malformed answer) is passed through untouched.
 function jsonResponse(body: unknown, ok = true) {
-  return { ok, json: async () => body } as Response;
+  const filled =
+    body && typeof body === 'object' && 'items' in (body as object) && !('items_more' in (body as object))
+      ? { items_more: false, items_next_cursor: null, drafts: [], drafts_more: false, drafts_next_cursor: null, ...(body as object) }
+      : body;
+  return { ok, json: async () => filled } as Response;
 }
 
 const PENDING = [
@@ -610,4 +616,217 @@ test('a playable video still offers Approve', async () => {
 
   await screen.findByText('Sparring Round 1');
   expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+});
+
+// VIDREVIEW-1 PR b2: the two waiting lists page, oldest first; a failed reset after a decision keeps the rows, marked not current.
+describe('the waiting lists page (VIDREVIEW-1 PR b2)', () => {
+  const row = (n: number, extra: Record<string, unknown> = {}) => ({
+    ...PENDING[0],
+    publication_id: `pub-w${n}`,
+    title: `Waiting ${n}`,
+    created_at: new Date(Date.UTC(2026, 7, 1) + n * 1000).toISOString(),
+    stream_url: `https://blob.example/w${n}`,
+    ...extra,
+  });
+  const draftRow = (n: number) => ({
+    publication_id: `pub-d${n}`,
+    title: `Draft ${n}`,
+    description: 'd',
+    athlete_id: 'ath-1',
+    athlete_name: 'Sample Athlete One',
+    uploader_account_id: 'acct-coach',
+    uploader_name: 'Coach Alice',
+    created_at: new Date(Date.UTC(2026, 7, 1) + n * 1000).toISOString(),
+  });
+  const cursorFor = (n: number, prefix: string) => ({ after_at: new Date(Date.UTC(2026, 7, 1) + n * 1000).toISOString(), after_id: `pub-${prefix}${n}` });
+  const first = (overrides: Record<string, unknown> = {}) => ({
+    ok: true,
+    items: [row(1), row(2)],
+    items_more: true,
+    items_next_cursor: cursorFor(2, 'w'),
+    drafts: [draftRow(1)],
+    drafts_more: true,
+    drafts_next_cursor: cursorFor(1, 'd'),
+    published: [],
+    retracted: [],
+    ...overrides,
+  });
+
+  it('"Show more" on the waiting list sends its own cursor, appends, skips a repeat, and leaves the drafts alone', async () => {
+    const urls: string[] = [];
+    global.fetch = jest.fn(async (url: string) => {
+      urls.push(String(url));
+      if (String(url).includes('list=waiting')) {
+        return jsonResponse({ ok: true, items: [row(2), row(3)], items_more: false, items_next_cursor: null });
+      }
+      return jsonResponse(first());
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    expect(screen.getByText('More videos are waiting. The ones waiting longest are shown first.')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show more' })[0]);
+    expect(await screen.findByText('Waiting 3')).toBeInTheDocument();
+    expect(urls[1]).toContain('list=waiting');
+    expect(urls[1]).toContain(`after_id=pub-w2`);
+    expect(screen.getAllByText('Waiting 2')).toHaveLength(1);
+    expect(screen.getByText('Draft 1')).toBeInTheDocument();
+    expect(screen.getByText('That is all of them.')).toHaveAttribute('role', 'status');
+    // The button went away: focus stays in the list, on the first added row's first control.
+    expect(document.activeElement?.closest('[data-queue-row]')?.getAttribute('data-queue-row')).toBe('waiting:pub-w3');
+    // The drafts list still has its own button.
+    expect(screen.getAllByRole('button', { name: 'Show more' })).toHaveLength(1);
+  });
+
+  it('"Show more" on the drafts list reads only the drafts and says each warning separately', async () => {
+    const urls: string[] = [];
+    global.fetch = jest.fn(async (url: string) => {
+      urls.push(String(url));
+      if (String(url).includes('list=drafts')) return jsonResponse({ ok: true, drafts: [draftRow(2)], drafts_more: false, drafts_next_cursor: null });
+      return jsonResponse(first());
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Draft 1');
+    expect(screen.getByText('More drafts are waiting. The oldest are shown first.')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show more' })[1]);
+    expect(await screen.findByText('Draft 2')).toBeInTheDocument();
+    expect(urls[1]).toContain('list=drafts');
+    expect(urls[1]).toContain('after_id=pub-d1');
+    expect(screen.getByText('Waiting 2')).toBeInTheDocument();
+    expect(screen.getByText('More videos are waiting. The ones waiting longest are shown first.')).toBeInTheDocument();
+  });
+
+  it('a second press while one is running sends nothing, and a failed read keeps the list and says so as an alert', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let calls = 0;
+    global.fetch = jest.fn(async (url: string) => {
+      if (String(url).includes('list=waiting')) {
+        calls += 1;
+        await gate;
+        return jsonResponse({ error: 'no' }, false);
+      }
+      return jsonResponse(first());
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    const button = screen.getAllByRole('button', { name: 'Show more' })[0];
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: 'Loading…' }));
+    expect(calls).toBe(1);
+    release();
+    const alert = await screen.findByText('More could not be read. Try again.');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(screen.getByText('Waiting 2')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Show more' })).toHaveLength(2);
+  });
+
+  it('a first read without a flag, an array or a good cursor is a failed read, never "Nothing pending"', async () => {
+    for (const body of [
+      { ok: true, items: [row(1)], drafts: [] },
+      { ok: true, items: [row(1)], items_more: false, drafts: [], drafts_more: 'no' },
+      { ok: true, items: [row(1)], items_more: true, drafts: [], drafts_more: false },
+      { ok: true, items: [row(1)], items_more: true, items_next_cursor: { after_at: 'nope', after_id: 'x' }, drafts: [], drafts_more: false },
+      { ok: true, items_more: false, drafts: [], drafts_more: false },
+    ]) {
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => body } as Response) as unknown as typeof fetch;
+      const view = render(<VideoCompliancePage />);
+      await screen.findByText('The queue could not be loaded');
+      expect(screen.queryByText('Nothing pending')).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
+  it('a failed reset after a decision removes the decided row, keeps the rest marked not current, and disables play and decide', async () => {
+    let reads = 0;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true, status: 'approved' });
+      reads += 1;
+      return reads === 1 ? jsonResponse(first({ items_more: false, items_next_cursor: null })) : jsonResponse({ error: 'down' }, false);
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
+    expect(await screen.findByText('The queue could not be refreshed. Try again.')).toBeInTheDocument();
+    expect(screen.getByText('Out of date. Disabled until the queue is refreshed.')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting 1')).not.toBeInTheDocument();
+    const remaining = screen.getByText('Waiting 2');
+    expect(remaining).toBeInTheDocument();
+    // Not current: aria-disabled (still focusable), not the HTML disabled attribute, and a press sends nothing.
+    const approve = screen.getByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).not.toBeDisabled();
+    const postsBefore = (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === 'POST').length;
+    fireEvent.click(approve);
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect((global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(postsBefore);
+    // Try again repeats the reset, and a good answer clears the mark.
+    (global.fetch as jest.Mock).mockImplementation(async () => jsonResponse(first({ items: [row(2)], items_more: false, items_next_cursor: null })));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Out of date. Disabled until the queue is refreshed.')).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('while not current, published and retracted rows allow no action, and a video has no source to play', async () => {
+    let reads = 0;
+    const PUB = [{ publication_id: 'pub-live', title: 'Live', description: 'd', athlete_id: 'ath-1', athlete_name: 'A', uploader_account_id: 'c', uploader_name: 'C', created_at: '2026-08-01T00:00:00.000Z' }];
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true, status: 'approved' });
+      reads += 1;
+      return reads === 1
+        ? jsonResponse(first({ items_more: false, items_next_cursor: null, published: PUB, retracted: [{ ...PUB[0], publication_id: 'pub-gone', title: 'Gone' }] }))
+        : jsonResponse({ error: 'down' }, false);
+    }) as unknown as typeof fetch;
+    const view = render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
+    await screen.findByText('The queue could not be refreshed. Try again.');
+    const retract = screen.getByRole('button', { name: 'Retract from distribution' });
+    const reopen = screen.getByRole('button', { name: 'Reopen for review' });
+    expect(retract).toHaveAttribute('aria-disabled', 'true');
+    expect(reopen).toHaveAttribute('aria-disabled', 'true');
+    const posts = () => (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === 'POST').length;
+    const before = posts();
+    fireEvent.click(retract);
+    fireEvent.click(reopen);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(posts()).toBe(before);
+    expect(view.container.querySelector('video')?.getAttribute('src')).toBeNull();
+  });
+
+  it('while not current, Show more is disabled too', async () => {
+    let reads = 0;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true, status: 'approved' });
+      if (String(url).includes('list=')) return jsonResponse({ ok: true, items: [], items_more: false, items_next_cursor: null });
+      reads += 1;
+      return reads === 1 ? jsonResponse(first()) : jsonResponse({ error: 'down' }, false);
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
+    await screen.findByText('The queue could not be refreshed. Try again.');
+    const calls = (global.fetch as jest.Mock).mock.calls.length;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show more' })[0]);
+    expect((global.fetch as jest.Mock).mock.calls).toHaveLength(calls);
+  });
+
+  it('after a decision focus moves to the next row\'s first control, or to the list heading when none is left', async () => {
+    let reads = 0;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true, status: 'approved' });
+      reads += 1;
+      if (reads === 1) return jsonResponse(first({ items_more: false, items_next_cursor: null }));
+      if (reads === 2) return jsonResponse(first({ items: [row(2)], items_more: false, items_next_cursor: null }));
+      return jsonResponse(first({ items: [], items_more: false, items_next_cursor: null }));
+    }) as unknown as typeof fetch;
+    render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
+    await waitFor(() => expect(screen.queryByText('Waiting 1')).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement?.closest('[data-queue-row]')?.getAttribute('data-queue-row')).toBe('waiting:pub-w2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByText('Nothing pending');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Waiting for review' }));
+  });
 });

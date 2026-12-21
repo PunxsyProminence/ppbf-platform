@@ -405,6 +405,12 @@ function videoCompliance() {
         playback_blocked: blocked,
       };
     }),
+    // VIDREVIEW-1 PR b2: the two waiting lists page, so a first read carries both flags and a cursor for each; "more" is true here so the
+    // page's "Show more" lines and buttons are part of what the narrow-width check measures.
+    items_more: true,
+    items_next_cursor: { after_at: iso(7), after_id: id('pub', 7007) },
+    drafts_more: true,
+    drafts_next_cursor: { after_at: iso(7), after_id: id('pub', 7207) },
     drafts: Array.from({ length: 8 }, (_, i) => videoBase(i, 7200)),
     published: Array.from({ length: 8 }, (_, i) => videoBase(i, 7300)),
     retracted: Array.from({ length: 8 }, (_, i) => videoBase(i, 7400)),

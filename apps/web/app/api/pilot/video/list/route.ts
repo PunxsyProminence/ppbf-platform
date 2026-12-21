@@ -166,8 +166,11 @@ export async function GET(request: NextRequest) {
       // The organization admin's Video Analysis list (VIDLIST-1; REVIEW-3P
       // 31C-F2) pages the same way: no athlete named and not the scope=all
       // safeguarding view, which stays one page as before.
+      // The athlete's own My Film pages the same way (VIDREVIEW-1 PR b1): only the athlete's own list, no athlete_id named.
+      // A parent's list still refuses a cursor.
       const pagedList =
-        !athleteId && (principal.role === 'coach' || (isOrganizationAdminRole(principal.role) && scope !== 'all'));
+        !athleteId &&
+        (principal.role === 'coach' || principal.role === 'athlete' || (isOrganizationAdminRole(principal.role) && scope !== 'all'));
       if (!pagedList) {
         throw new ValidationError('before_at and before_id are only for the coach and admin video lists.');
       }
@@ -252,7 +255,10 @@ export async function GET(request: NextRequest) {
       // Live row required: a session that outlived the athlete's deletion
       // carries the same id (OD-2026-09-29-002 item 10).
       await assertAthleteBelongsToOrganization(principal.organizationId, principal.athleteId);
-      rows = await query<VideoSessionRow>(
+      // My Film pages (VIDREVIEW-1 PR b1): newest first on both keys, a strict "<" on the position, the SAME millisecond
+      // truncation in the order and in the comparison (the column holds microseconds, a JSON date keeps milliseconds), one
+      // row past the limit to learn whether older film exists.
+      const page = await query<VideoSessionRow>(
         `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
          from pilot.video_sessions
          where organization_id = $1
@@ -260,9 +266,14 @@ export async function GET(request: NextRequest) {
            and status = 'ready'
            ${mediaFilter}
            ${await untaggedVideoSql('pilot.video_sessions')}
-         order by created_at desc limit $3`,
-        [principal.organizationId, principal.athleteId, limit],
+           and ($4::timestamptz is null
+                or (date_trunc('milliseconds', created_at), video_session_id) < ($4::timestamptz, $5::text))
+         order by date_trunc('milliseconds', created_at) desc, video_session_id desc
+         limit $3`,
+        [principal.organizationId, principal.athleteId, limit + 1, before?.createdAt ?? null, before?.videoSessionId ?? null],
       );
+      hasMore = page.length > limit;
+      rows = page.slice(0, limit);
     } else if (principal.role === 'parent') {
       if (!athleteId) {
         throw new Error('Missing athlete_id: parents must specify an athlete_id parameter');
@@ -397,6 +408,13 @@ export async function GET(request: NextRequest) {
     // the notes reach them on the single-video read, after the playback
     // consent check, and the id never does (OD-2026-10-06-025).
     if (isFamilyVideoCaller(principal.role)) {
+      if (principal.role === 'athlete' && hasMore !== undefined) {
+        // next_cursor is built from the last row actually returned, never from the extra row read to learn has_more.
+        const last = rows[rows.length - 1];
+        const nextCursor =
+          hasMore && last ? { before_at: new Date(last.created_at).toISOString(), before_id: last.video_session_id } : null;
+        return NextResponse.json({ items: rows.map(toFamilyVideoListItem), has_more: hasMore, next_cursor: nextCursor });
+      }
       return NextResponse.json({ items: rows.map(toFamilyVideoListItem) });
     }
     if (scope === 'all') {

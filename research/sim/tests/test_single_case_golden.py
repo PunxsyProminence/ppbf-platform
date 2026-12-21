@@ -119,7 +119,8 @@ def test_whole_float_counts_behave_as_integers():
     ("20260101", False),             # Python's fromisoformat reads it; JavaScript refuses it
     ("2026-01-01", False),           # JavaScript reads it; the twin asks for a full date-time
     ("2026-02-30T00:00:00Z", False), # not a real day
-    ("2026-01-01T24:00:00Z", False),
+    # JavaScript reads 24:00:00 as the next midnight. Python 3.14 does too; earlier versions refuse it.
+    ("2026-01-01T24:00:00Z", sys.version_info >= (3, 14)),
     ("2026-01-01T00:00:00+00:60", False),  # fromisoformat reads it as +01:00; JavaScript refuses it
     ("2026-01-01T00:00:00+23:59", True),
     ("2026-01-01T00:00:00+24:00", False),
