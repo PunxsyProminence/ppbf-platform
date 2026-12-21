@@ -1,0 +1,57 @@
+"""Small JavaScript behaviours the twins must copy (used by wellness_trend, load_jumps, baseline).
+
+Only what the golden vectors exercise is copied; each helper says where it stops.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from datetime import datetime, timezone
+
+_DECIMAL = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+_ES_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)")
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def js_number(value) -> float:
+    """``Number(value)`` for numbers, null, booleans and plain decimal strings.
+
+    A string that is not a plain decimal (hex, ``Infinity``, underscores) reads as NaN here.
+    JavaScript reads some of those as numbers; every such value is non-finite or refused
+    downstream by the functions that use this, and no golden vector depends on the gap.
+    """
+    if value is None:
+        return 0.0
+    if isinstance(value, bool):
+        return 1.0 if value else 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "":
+            return 0.0
+        return float(text) if _DECIMAL.fullmatch(text) else math.nan
+    return math.nan
+
+
+def is_integer(value) -> bool:
+    """``Number.isInteger``: a whole number, as an int or a whole float (3.0)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and float(value).is_integer()
+
+
+def parse_ms(value) -> float:
+    """``Date.parse`` in whole milliseconds for a full ECMAScript date-time; NaN otherwise.
+
+    Same limit as single_case: a date alone and other shapes JavaScript accepts read as NaN here.
+    """
+    if not isinstance(value, str) or not _ES_DATE_TIME.fullmatch(value):
+        return math.nan
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return math.nan
+    delta = moment - _EPOCH
+    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
