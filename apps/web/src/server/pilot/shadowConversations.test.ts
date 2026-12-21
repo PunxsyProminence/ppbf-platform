@@ -249,7 +249,7 @@ describe('SHADOW durable conversation isolation', () => {
     expect(message.evidenceAlsoCites).toEqual(['EMERGING', 'EXPERIMENTAL']);
     expect(message.evidenceSourceGraded).toBe(true);
     for (const sent of message.citations ?? []) {
-      expect(Object.keys(sent).sort()).toEqual(['documentName', 'evidenceId', 'sourceTitle', 'token']);
+      expect(Object.keys(sent).sort()).toEqual(['documentName', 'evidenceId', 'populationApplicability', 'sourceTitle', 'studyPopulation', 'token']);
     }
   });
 
