@@ -33,7 +33,16 @@ const THREAD: StaffThreadView = {
 
 type Handler = (init?: RequestInit) => Response | Promise<Response>;
 
-function install(list: Handler, post: Handler = () => jsonResponse({ ok: true }, true, 201), read: Handler = () => jsonResponse({ ok: true })) {
+type DraftHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
+// PMD-1b: the draft route is off unless a test turns it on (404, as the server answers while the feature is off), and its calls
+// are kept apart from the family-threads calls so the existing call counts mean what they meant.
+function install(
+  list: Handler,
+  post: Handler = () => jsonResponse({ ok: true }, true, 201),
+  read: Handler = () => jsonResponse({ ok: true }),
+  draft: DraftHandler = () => jsonResponse({ error: 'Not found' }, false, 404),
+) {
+  const draftMock = jest.fn(draft);
   const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
     const key = String(url);
     if (key.includes('/api/pilot/coach/family-thread-reads')) return read(init);
@@ -41,7 +50,9 @@ function install(list: Handler, post: Handler = () => jsonResponse({ ok: true },
     if (key.endsWith('/api/pilot/coach/family-threads') && init?.method === 'POST') return post(init);
     throw new Error(`Unexpected fetch: ${key}`);
   });
-  global.fetch = fetchMock as unknown as typeof fetch;
+  global.fetch = ((url: string, init?: RequestInit) =>
+    String(url).includes('/api/pilot/shadow/family-reply-draft') ? draftMock(String(url), init) : fetchMock(url, init)) as unknown as typeof fetch;
+  (fetchMock as unknown as { draftMock: jest.Mock }).draftMock = draftMock;
   return fetchMock;
 }
 
@@ -241,6 +252,7 @@ describe('FamilyThreadsForStaff', () => {
   test('a reply that fails while its athlete is on screen is told under its thread only; moving on adds no notice', async () => {
     const fetchMock = jest.fn((url: string, init?: RequestInit) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.endsWith('/api/pilot/coach/family-threads') && init?.method === 'POST') {
         return Promise.resolve(jsonResponse({ error: 'down' }, false, 500));
       }
@@ -265,6 +277,7 @@ describe('FamilyThreadsForStaff', () => {
     let release: (response: Response) => void = () => {};
     const fetchMock = jest.fn((url: string, init?: RequestInit) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.endsWith('/api/pilot/coach/family-threads') && init?.method === 'POST') {
         return new Promise<Response>((resolve) => { release = resolve; });
       }
@@ -308,6 +321,7 @@ describe('FamilyThreadsForStaff', () => {
     let release: (response: Response) => void = () => {};
     const fetchMock = jest.fn((url: string, init?: RequestInit) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.endsWith('/api/pilot/coach/family-threads') && init?.method === 'POST') {
         return new Promise<Response>((resolve) => { release = resolve; });
       }
@@ -360,6 +374,7 @@ describe('FamilyThreadsForStaff', () => {
     let releaseB: (response: Response) => void = () => {};
     const fetchMock = jest.fn((url: string) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.includes('athlete_id=ath-1')) return Promise.resolve(jsonResponse({ ok: true, items: [THREAD] }));
       if (key.includes('athlete_id=ath-2')) return new Promise<Response>((resolve) => { releaseB = resolve; });
       throw new Error(`Unexpected fetch: ${key}`);
@@ -400,6 +415,7 @@ describe('FamilyThreadsForStaff', () => {
     let readsOfA = 0;
     global.fetch = jest.fn((url: string) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.includes('athlete_id=ath-1')) {
         readsOfA += 1;
         return new Promise<Response>((resolve) => { releaseA = resolve; });
@@ -421,6 +437,7 @@ describe('FamilyThreadsForStaff', () => {
     let readsOfA = 0;
     global.fetch = jest.fn((url: string) => {
       const key = String(url);
+      if (key.includes('/api/pilot/shadow/family-reply-draft')) return Promise.resolve(jsonResponse({ error: 'Not found' }, false, 404));
       if (key.includes('athlete_id=ath-1')) {
         readsOfA += 1;
         const posts = THREAD.posts.map((post) => ({ ...post, new_to_me: readsOfA === 1 && post.new_to_me }));
@@ -600,5 +617,162 @@ describe('FamilyThreadsUnread', () => {
     expect(screen.queryByText('Checking for new messages from families…')).toBeNull();
     await act(async () => release(jsonResponse({ ok: true, items: [] })));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Athlete One (1 new)' })).toBeNull());
+  });
+});
+
+// PMD-1b: SHADOW drafts a reply for the coach.
+describe('FamilyThreadsForStaff: SHADOW drafts a reply (PMD-1b)', () => {
+  const ok = (draft: string) => jsonResponse({ ok: true, draft });
+  const draftRoute = (answer: () => Response | Promise<Response>): DraftHandler => (url, init) =>
+    init?.method === 'POST' ? answer() : jsonResponse({ ok: true });
+  const listOne = () => jsonResponse({ ok: true, items: [THREAD] });
+  const drafting = (fetchMock: jest.Mock) => (fetchMock as unknown as { draftMock: jest.Mock }).draftMock;
+  const posts = (fetchMock: jest.Mock) => drafting(fetchMock).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+  async function open() {
+    render(<FamilyThreadsForStaff athleteId="ath-1" />);
+    await screen.findByRole('button', { name: 'Draft a reply with SHADOW' });
+  }
+
+  it('the button is hidden when the route answers 404 (the feature is off), and no call is made until it is shown', async () => {
+    const fetchMock = install(listOne);
+    render(<FamilyThreadsForStaff athleteId="ath-1" />);
+    await screen.findByText('Reply to First Guardian', { exact: false });
+    await waitFor(() => expect(drafting(fetchMock)).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Draft a reply with SHADOW' })).toBeNull();
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+
+  it('the button is not offered when replies are not (canReply false): no availability call is made', async () => {
+    const fetchMock = install(listOne, undefined, undefined, draftRoute(() => ok('x')));
+    render(<FamilyThreadsForStaff athleteId="ath-1" canReply={false} />);
+    await screen.findByText('No', { exact: false }).catch(() => undefined);
+    expect(drafting(fetchMock)).not.toHaveBeenCalled();
+  });
+
+  it('a draft fills only the preview, rendered as plain text; the reply box is untouched until "Put draft in reply box"', async () => {
+    const fetchMock = install(listOne, undefined, undefined, draftRoute(() => ok('<b>Thanks</b>, see you Friday.')));
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Draft a reply with SHADOW' }));
+    const preview = await screen.findByLabelText('SHADOW draft');
+    expect(preview.textContent).toContain('<b>Thanks</b>, see you Friday.');
+    expect(preview.querySelector('b')).toBeNull();
+    expect((screen.getByLabelText(/Reply to First Guardian/) as HTMLTextAreaElement).value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Put draft in reply box' }));
+    expect((screen.getByLabelText(/Reply to First Guardian/) as HTMLTextAreaElement).value).toBe('<b>Thanks</b>, see you Friday.');
+    expect(posts(fetchMock)).toHaveLength(1);
+    const sent = JSON.parse(String((posts(fetchMock)[0][1] as RequestInit).body));
+    expect(sent).toEqual({ athlete_id: 'ath-1', thread_id: 't1' });
+  });
+
+  it('the note goes with the request, trimmed, and an empty note sends no note field', async () => {
+    const fetchMock = install(listOne, undefined, undefined, draftRoute(() => ok('Thanks.')));
+    await open();
+    fireEvent.change(screen.getByLabelText('What should the reply say? (optional)'), { target: { value: '  say yes  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Draft a reply with SHADOW' }));
+    await screen.findByLabelText('SHADOW draft');
+    expect(JSON.parse(String((posts(fetchMock)[0][1] as RequestInit).body)).note).toBe('say yes');
+  });
+
+  it('with text already in the reply box it asks first, and Keep mine leaves the box alone', async () => {
+    install(listOne, undefined, undefined, draftRoute(() => ok('The draft.')));
+    await open();
+    const box = screen.getByLabelText(/Reply to First Guardian/) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'What I typed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Draft a reply with SHADOW' }));
+    await screen.findByLabelText('SHADOW draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Put draft in reply box' }));
+    expect(screen.getByText('Replace what you typed with the draft?')).toBeInTheDocument();
+    expect(box.value).toBe('What I typed');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+    expect(box.value).toBe('What I typed');
+    fireEvent.click(screen.getByRole('button', { name: 'Put draft in reply box' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    expect(box.value).toBe('The draft.');
+  });
+
+  it.each([
+    ['a refusal with nothing newer', () => jsonResponse({ ok: false, reason: 'nothing_newer' }, false, 422), 'There is nothing newer to reply to, so SHADOW has no draft. You can write the reply yourself.'],
+    ['a draft that failed the check', () => jsonResponse({ ok: false, reason: 'no_draft' }, false, 422), 'SHADOW could not write a draft. You can write the reply yourself.'],
+    ['an unavailable model', () => jsonResponse({ ok: false, reason: 'unavailable' }, false, 503), 'SHADOW is unavailable right now. You can write the reply yourself.'],
+    ['a rate limit', () => jsonResponse({ ok: false, error: 'slow down' }, false, 429), 'SHADOW has reached its limit for now. You can write the reply yourself.'],
+    ['a late 404', () => jsonResponse({ error: 'Not found' }, false, 404), 'SHADOW could not write a draft. You can write the reply yourself.'],
+  ])('%s says so as an alert and the reply box keeps what was typed', async (_label, answer, words) => {
+    install(listOne, undefined, undefined, draftRoute(answer as () => Response));
+    await open();
+    const box = screen.getByLabelText(/Reply to First Guardian/) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Keep this' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Draft a reply with SHADOW' }));
+    const alert = await screen.findByText(words);
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(box.value).toBe('Keep this');
+    expect(screen.queryByLabelText('SHADOW draft')).toBeNull();
+  });
+
+  it('a second press while a call is outstanding sends nothing', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetchMock = install(listOne, undefined, undefined, draftRoute(async () => { await gate; return ok('Done.'); }));
+    await open();
+    const button = screen.getByRole('button', { name: 'Draft a reply with SHADOW' });
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', { name: 'SHADOW is drafting…' }));
+    expect(posts(fetchMock)).toHaveLength(1);
+    await act(async () => { release(); await Promise.resolve(); });
+    await screen.findByLabelText('SHADOW draft');
+  });
+
+  it('after 30 seconds the screen says SHADOW is slow and the reply box works; a late answer is dropped; the button returns when the call settles', async () => {
+    jest.useFakeTimers();
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fetchMock = install(listOne, undefined, undefined, draftRoute(async () => { await gate; return ok('Too late.'); }));
+      render(<FamilyThreadsForStaff athleteId="ath-1" />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      fireEvent.click(await screen.findByRole('button', { name: 'Draft a reply with SHADOW' }));
+      await act(async () => { jest.advanceTimersByTime(30_000); });
+      expect(screen.getByText('SHADOW is slow. You can write the reply yourself.')).toHaveAttribute('role', 'alert');
+      fireEvent.change(screen.getByLabelText(/Reply to First Guardian/), { target: { value: 'Typed meanwhile' } });
+      expect((screen.getByLabelText(/Reply to First Guardian/) as HTMLTextAreaElement).value).toBe('Typed meanwhile');
+      // Still off while the call is outstanding.
+      fireEvent.click(screen.getByRole('button', { name: 'SHADOW is drafting…' }));
+      expect(posts(fetchMock)).toHaveLength(1);
+      await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.queryByLabelText('SHADOW draft')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Draft a reply with SHADOW' })).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('editing the note while a call is outstanding drops its answer and clears the preview', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    install(listOne, undefined, undefined, draftRoute(async () => { await gate; return ok('For the old note.'); }));
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Draft a reply with SHADOW' }));
+    fireEvent.change(screen.getByLabelText('What should the reply say? (optional)'), { target: { value: 'a new note' } });
+    await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.queryByLabelText('SHADOW draft')).toBeNull();
+    expect(screen.queryByText('For the old note.')).toBeNull();
+  });
+
+  it('after a switch of athlete the preview and the note are gone, and a late answer for the last athlete does not land on the next', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fetchMock = install(
+      () => jsonResponse({ ok: true, items: [THREAD] }),
+      undefined,
+      undefined,
+      (url, init) => (init?.method === 'POST' ? (async () => { await gate; return ok('For ath-1.'); })() : jsonResponse({ ok: true })),
+    );
+    const view = render(<FamilyThreadsForStaff athleteId="ath-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Draft a reply with SHADOW' }));
+    fireEvent.change(screen.getByLabelText('What should the reply say? (optional)'), { target: { value: 'note for one' } });
+    view.rerender(<FamilyThreadsForStaff athleteId="ath-2" />);
+    await act(async () => { release(); await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.queryByText('For ath-1.')).toBeNull();
+    expect(screen.queryByLabelText('SHADOW draft')).toBeNull();
+    expect(fetchMock).toBeDefined();
   });
 });

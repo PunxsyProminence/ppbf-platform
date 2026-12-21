@@ -48,6 +48,30 @@ export interface StaffThreadView {
   posts: StaffThreadPostView[];
 }
 
+/* PMD-1b: SHADOW drafts a reply for the coach (the route is PMD-1a's). The coach reads and edits the draft and sends it with
+   the existing Send reply; nothing here sends anything. The request, the preview and the note belong to the athlete AND thread
+   they were made for: a change of athlete, thread or note invalidates an outstanding request and clears the preview, and a
+   late answer (success, error or 404) for another request is dropped. The screen waits 30 seconds, then says SHADOW is slow
+   and leaves the reply box working; the button stays off until the call itself settles, so a second press cannot start a
+   second call. A failure never touches what the coach typed. */
+const AI_WAIT_MS = 30_000;
+const AI_NOTE_MAX = 500;
+const AI_NOTHING_NEWER = 'There is nothing newer to reply to, so SHADOW has no draft. You can write the reply yourself.';
+const AI_COULD_NOT = 'SHADOW could not write a draft. You can write the reply yourself.';
+const AI_UNAVAILABLE = 'SHADOW is unavailable right now. You can write the reply yourself.';
+const AI_LIMIT = 'SHADOW has reached its limit for now. You can write the reply yourself.';
+const AI_SLOW = 'SHADOW is slow. You can write the reply yourself.';
+
+interface AiDraft {
+  note: string;
+  busy: boolean;
+  waiting: boolean;
+  draft: string;
+  message: string;
+  confirmReplace: boolean;
+}
+const AI_IDLE: AiDraft = { note: '', busy: false, waiting: false, draft: '', message: '', confirmReplace: false };
+
 // newIds: the guardian posts new to this staff member on this visit, so far.
 type ReadState =
   | { state: 'loading' }
@@ -78,6 +102,14 @@ export default function FamilyThreadsForStaff({
   // A reply that failed for another athlete than the one on screen: told here until the coach goes back.
   const [elsewhere, setElsewhere] = useState<{ athleteId: string; text: string } | null>(null);
   const seq = useRef(0);
+  // PMD-1b: whether the draft button shows for this athlete (the route answers 404 to anyone it is off for), and the per-thread
+  // note, call and preview. The epoch changes with the athlete; a thread's generation changes with each request and each note
+  // edit: an answer is applied only if both are still the ones it was sent under.
+  const [aiAvailable, setAiAvailable] = useState<{ athleteId: string; ok: boolean } | null>(null);
+  const [ai, setAi] = useState<Record<string, AiDraft>>({});
+  const aiEpoch = useRef(0);
+  const aiGens = useRef<Record<string, number>>({});
+  const availSeq = useRef(0);
   // The athlete on screen now, for a reply that answers after a switch. Set in the commit that puts
   // the athlete on screen (a layout effect), not in a passive effect: a reply's callback can run
   // between that commit and the passive effects, and would then compare against the athlete before
@@ -136,6 +168,28 @@ export default function FamilyThreadsForStaff({
     })();
   }, [athleteId, attempt]);
 
+  useEffect(() => {
+    // A new athlete: whatever was asked, drafted or noted for the last one is gone, and its answers will not land here.
+    aiEpoch.current += 1;
+    aiGens.current = {};
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAi({});
+    setAiAvailable(null);
+    if (!athleteId || !canReply) return;
+    const mine = ++availSeq.current;
+    void (async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/shadow/family-reply-draft?athlete_id=${encodeURIComponent(athleteId)}`,
+          { credentials: 'include' },
+        );
+        if (mine === availSeq.current) setAiAvailable({ athleteId, ok: response.ok });
+      } catch {
+        if (mine === availSeq.current) setAiAvailable({ athleteId, ok: false });
+      }
+    })();
+  }, [athleteId, canReply]);
+
   /* SEEING A GUARDIAN'S POST: at least half of it on screen, or, for a post
      taller than the screen, half the screen filled with it. */
   useEffect(() => {
@@ -182,6 +236,75 @@ export default function FamilyThreadsForStaff({
     });
     return () => observer.disconnect();
   }, [read, athleteId]);
+
+  const aiOf = (threadId: string): AiDraft => ai[threadId] ?? AI_IDLE;
+  const patchAi = (threadId: string, change: Partial<AiDraft>) =>
+    setAi((held) => ({ ...held, [threadId]: { ...(held[threadId] ?? AI_IDLE), ...change } }));
+
+  // Any edit of the note invalidates an outstanding request and clears the preview.
+  function editAiNote(threadId: string, note: string) {
+    aiGens.current[threadId] = (aiGens.current[threadId] ?? 0) + 1;
+    patchAi(threadId, { note, draft: '', message: '', waiting: false, confirmReplace: false });
+  }
+
+  async function requestAiDraft(threadId: string) {
+    const held = aiOf(threadId);
+    if (held.busy) return;
+    const sentFor = athleteId;
+    const epoch = aiEpoch.current;
+    const generation = (aiGens.current[threadId] = (aiGens.current[threadId] ?? 0) + 1);
+    const current = () => aiEpoch.current === epoch && aiGens.current[threadId] === generation && onScreen.current === sentFor;
+    let timedOut = false;
+    patchAi(threadId, { busy: true, waiting: true, draft: '', message: '', confirmReplace: false });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (current()) patchAi(threadId, { waiting: false, message: AI_SLOW });
+    }, AI_WAIT_MS);
+    const fail = (message: string) => {
+      if (current() && !timedOut) patchAi(threadId, { waiting: false, message });
+    };
+    try {
+      const note = held.note.trim();
+      const response = await fetch(`${apiBase()}/api/pilot/shadow/family-reply-draft`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ athlete_id: sentFor, thread_id: threadId, ...(note ? { note } : {}) }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { draft?: unknown; reason?: unknown };
+      if (!current() || timedOut) return;
+      if (response.ok && typeof payload.draft === 'string' && payload.draft.trim() !== '') {
+        patchAi(threadId, { waiting: false, draft: payload.draft, message: '' });
+      } else if (response.status === 429) fail(AI_LIMIT);
+      else if (payload.reason === 'nothing_newer') fail(AI_NOTHING_NEWER);
+      else if (response.status === 503 || payload.reason === 'unavailable') fail(AI_UNAVAILABLE);
+      else fail(AI_COULD_NOT);
+    } catch {
+      fail(AI_UNAVAILABLE);
+    } finally {
+      clearTimeout(timer);
+      // The call has settled: the button comes back, whatever happened to its answer.
+      if (aiEpoch.current === epoch) patchAi(threadId, { busy: false, ...(timedOut && current() ? { waiting: false } : {}) });
+    }
+  }
+
+  // Never silently overwrites what the coach typed: with text in the box it asks first.
+  function putDraftInBox(threadId: string) {
+    const held = aiOf(threadId);
+    if (!held.draft) return;
+    if ((drafts[threadId] ?? '').trim() !== '') {
+      patchAi(threadId, { confirmReplace: true });
+      return;
+    }
+    replaceWithDraft(threadId);
+  }
+
+  function replaceWithDraft(threadId: string) {
+    const held = aiOf(threadId);
+    if (!held.draft) return;
+    setDrafts((current) => ({ ...current, [threadId]: held.draft.slice(0, 2000) }));
+    patchAi(threadId, { draft: '', confirmReplace: false });
+  }
 
   async function sendReply(threadId: string) {
     const sentFor = athleteId;
@@ -292,6 +415,44 @@ export default function FamilyThreadsForStaff({
                       className="textarea"
                     />
                   </label>
+                  {aiAvailable && aiAvailable.athleteId === athleteId && aiAvailable.ok ? (
+                    <div className="space-y-[var(--s2)]">
+                      <label className="field block">
+                        <span className="t-label">What should the reply say? (optional)</span>
+                        <textarea
+                          value={aiOf(thread.thread_id).note}
+                          onChange={(event) => editAiNote(thread.thread_id, event.target.value)}
+                          maxLength={AI_NOTE_MAX}
+                          className="textarea"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn--ghost"
+                        aria-disabled={aiOf(thread.thread_id).busy}
+                        onClick={() => { void requestAiDraft(thread.thread_id); }}
+                      >
+                        {aiOf(thread.thread_id).busy ? 'SHADOW is drafting…' : 'Draft a reply with SHADOW'}
+                      </button>
+                      {aiOf(thread.thread_id).waiting ? <p role="status" className="t-muted">SHADOW is drafting a reply. Your reply box still works.</p> : null}
+                      {aiOf(thread.thread_id).message ? <p role="alert" className="t-body">{aiOf(thread.thread_id).message}</p> : null}
+                      {aiOf(thread.thread_id).draft ? (
+                        <section aria-label="SHADOW draft" className="rounded-[var(--r-md)] mat-leather--raised p-[var(--s3)]">
+                          <p className="t-label">SHADOW draft. Check it and edit it before you send anything.</p>
+                          <p className="t-body mt-[var(--s1)] whitespace-pre-wrap">{aiOf(thread.thread_id).draft}</p>
+                          {aiOf(thread.thread_id).confirmReplace ? (
+                            <div role="group" aria-label="Replace what you typed?" className="mt-[var(--s2)] space-x-[var(--s2)]">
+                              <p className="t-body">Replace what you typed with the draft?</p>
+                              <button type="button" className="btn btn--ghost" onClick={() => replaceWithDraft(thread.thread_id)}>Replace</button>
+                              <button type="button" className="btn btn--ghost" onClick={() => patchAi(thread.thread_id, { confirmReplace: false })}>Keep mine</button>
+                            </div>
+                          ) : (
+                            <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => putDraftInBox(thread.thread_id)}>Put draft in reply box</button>
+                          )}
+                        </section>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <button
                     type="submit"
                     className="btn btn--ghost"
