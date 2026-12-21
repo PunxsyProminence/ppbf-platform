@@ -413,6 +413,57 @@ describe('reads: the live athlete gets their own record; the deleted athlete is 
   });
 });
 
+// VIDREVIEW-1 PR b1: My Film pages with a cursor, against a real database. Clips of other people share the live athlete's
+// millisecond (and differ only in the microseconds the column keeps), and the ids interleave, so a cursor that dropped or
+// repeated a row at the boundary, or a comparison that lost its athlete filter, would show here.
+describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREVIEW-1 PR b1)', () => {
+  const SHARED = [
+    // [id, athlete, microseconds]
+    ['zz-a-live', LIVE_ATHLETE, '123100'],
+    ['zz-b-other', DELETED_ATHLETE, '123200'],
+    ['zz-c-live', LIVE_ATHLETE, '123300'],
+    ['zz-d-unassigned', null, '123400'],
+    ['zz-e-live', LIVE_ATHLETE, '123500'],
+    ['zz-f-other', DELETED_ATHLETE, '123600'],
+    ['zz-g-live', LIVE_ATHLETE, '123700'],
+  ] as const;
+
+  test('two athletes and an unassigned clip in one millisecond: the live athlete pages through exactly their own clips, newest first, each once', async () => {
+    for (const [id, athlete, micros] of SHARED) {
+      await activeClient!.query(
+        `insert into pilot.video_sessions
+           (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title,
+            blob_path, file_name, file_size_bytes, mime_type, status, created_at)
+         values ($1, $2, $3, $4, 'Shared ms', $5, 'v.mp4', 2048, 'video/mp4', 'ready', $6::timestamptz)`,
+        [id, ORG_ID, COACH, athlete, `p/${id}.mp4`, `2026-01-01T00:00:00.${micros}Z`],
+      );
+    }
+    try {
+      const seen: string[] = [];
+      let url = '/api/pilot/video/list?limit=2';
+      for (let page = 0; page < 10; page += 1) {
+        const body = await expectOk(call(athletePrincipal(LIVE_ATHLETE), videoListGET, url));
+        const items = body.items as Array<{ video_session_id: string; athlete_id: string }>;
+        expect(items.length).toBeLessThanOrEqual(2);
+        for (const item of items) {
+          expect(item.athlete_id).toBe(LIVE_ATHLETE);
+          seen.push(item.video_session_id);
+        }
+        if (!body.has_more) {
+          expect(body.next_cursor).toBeNull();
+          break;
+        }
+        const cursor = body.next_cursor as { before_at: string; before_id: string };
+        url = `/api/pilot/video/list?limit=2&before_at=${encodeURIComponent(cursor.before_at)}&before_id=${encodeURIComponent(cursor.before_id)}`;
+      }
+      // The 2026-01-01 clips are older than the seeded "now" clip, which comes first; none of the other people's clips appear.
+      expect(seen).toEqual([`video-${LIVE_ATHLETE}`, 'zz-g-live', 'zz-e-live', 'zz-c-live', 'zz-a-live']);
+    } finally {
+      await activeClient!.query(`delete from pilot.video_sessions where video_session_id = any($1::text[])`, [SHARED.map(([id]) => id)]);
+    }
+  });
+});
+
 describe('writes: the deleted athlete is refused and nothing is written', () => {
   test('check-in POST (a check-in, a weigh-in and an audit row)', async () => {
     const before = await snapshot(DELETED_ATHLETE);
