@@ -652,7 +652,7 @@ jobs:
         run: |
           python3 --version
           python3 -m venv "$RUNNER_TEMP/sim-venv"
-          "$RUNNER_TEMP/sim-venv/bin/pip" install --quiet pytest
+          "$RUNNER_TEMP/sim-venv/bin/pip" install --quiet pytest==9.2.0
           "$RUNNER_TEMP/sim-venv/bin/python" -m pytest research/sim -q
 
       - name: Build production application
