@@ -37,6 +37,9 @@ export interface StoredShadowCitation {
   documentName: string;
   /** The cited passage, when the server sends one (A-Q11). */
   excerpt?: string;
+  /** Who the study was done on, and a curator's applicability call (OD-2026-12-20-004 D24); absent from an older server. */
+  studyPopulation?: string;
+  populationApplicability?: string;
 }
 
 export interface StoredShadowConversationMessage {
@@ -236,6 +239,8 @@ function parseCitations(value: unknown): StoredShadowCitation[] {
       || typeof entry.sourceTitle !== 'string'
       || typeof entry.documentName !== 'string'
       || (entry.excerpt !== undefined && typeof entry.excerpt !== 'string')
+      || (entry.studyPopulation !== undefined && typeof entry.studyPopulation !== 'string')
+      || (entry.populationApplicability !== undefined && typeof entry.populationApplicability !== 'string')
     ) {
       throw new ShadowSessionsRequestError(502, 'SHADOW session messages were malformed.');
     }
@@ -245,6 +250,8 @@ function parseCitations(value: unknown): StoredShadowCitation[] {
       sourceTitle: entry.sourceTitle,
       documentName: entry.documentName,
       ...(typeof entry.excerpt === 'string' && entry.excerpt ? { excerpt: entry.excerpt } : {}),
+      ...(typeof entry.studyPopulation === 'string' ? { studyPopulation: entry.studyPopulation } : {}),
+      ...(typeof entry.populationApplicability === 'string' ? { populationApplicability: entry.populationApplicability } : {}),
     };
   });
 }

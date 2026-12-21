@@ -12,6 +12,7 @@ import ShadowStructuredProse from '@/components/shadowStructuredProse';
 import {
   EVIDENCE_TIER_MEANINGS,
   EVIDENCE_TIER_ORDER,
+  citationPopulationLines,
   type ShadowDisplayCitation,
 } from '@/components/shadowEvidenceDisplay';
 import { apiBase } from '@/lib/apiBase';
@@ -2196,6 +2197,11 @@ function ShadowChatPageContent() {
                         {msg.citations.map((citation) => (
                           <li key={citation.evidenceId} className="t-data text-[color:var(--bone-400)]">
                             [{citation.token}] {citation.sourceTitle} — {citation.documentName}
+                            {/* Who the evidence is about and whether a reviewer confirmed it fits
+                                our athletes (D24): a label, never a limit. */}
+                            {citationPopulationLines(citation).map((line) => (
+                              <span key={line} className="block">{line}</span>
+                            ))}
                             {/* The passage itself, sent only within the rights
                                 rule (A-Q11); a licensed or unknown source stays
                                 a title. */}
