@@ -60,10 +60,10 @@ const W_EMPTY = {
   soreness_recent_avg: null, soreness_recent_count: 0, soreness_prior_avg: null, soreness_prior_count: 0,
 };
 const wrow = (athlete_id: string, over: Args = {}) => ({ athlete_id, ...W_EMPTY, ...over });
-const energy = (recent: unknown, prior: unknown, rc = 3, pc = 5): Args => ({
+const energy = (recent: unknown, prior: unknown, rc: unknown = 3, pc: unknown = 5): Args => ({
   energy_recent_avg: recent, energy_recent_count: rc, energy_prior_avg: prior, energy_prior_count: pc,
 });
-const soreness = (recent: unknown, prior: unknown, rc = 3, pc = 5): Args => ({
+const soreness = (recent: unknown, prior: unknown, rc: unknown = 3, pc: unknown = 5): Args => ({
   soreness_recent_avg: recent, soreness_recent_count: rc, soreness_prior_avg: prior, soreness_prior_count: pc,
 });
 const wc = (id: string, covers: string, rows: unknown[]): GoldenCase => ({ id, fn: 'readWellnessDeclines', covers, input: { rows } });
@@ -266,9 +266,9 @@ const PINNED: Readonly<Record<string, (e: Out) => unknown>> = {
   'w-both-items': (e) => e.map((d: Out) => d.item).join() === 'energy,soreness',
   'w-athlete-order': (e) => e.map((d: Out) => `${d.athlete_id}:${d.item}`).join() === 'a:soreness,b:energy',
   'w-non-numeric-average': (e) => e.length === 1 && e[0].recent_avg?.$nonFinite === 'NaN',
-  'lw-status-3': (e) => e === 'rest_marked',
-  'lw-status-5': (e) => e === 'logged' && 3 / 4 === RATED_SHARE_MIN,
-  'lw-status-6': (e) => e === 'partly_logged',
+  'lw-status-3': (e) => (e as unknown) === 'rest_marked',
+  'lw-status-5': (e) => (e as unknown) === 'logged' && 3 / 4 === RATED_SHARE_MIN,
+  'lw-status-6': (e) => (e as unknown) === 'partly_logged',
   'j-double': (e) => e.length === 1 && e[0].ratio === 2 && e[0].prior_weeks_with_load === LOAD_JUMP_PRIOR_WEEKS,
   'j-exactly-two': (e) => e.length === 1 && e[0].ratio === 2,
   'j-uneven-usual': (e) => e.length === 1 && e[0].usual_weekly_load === 250 && e[0].ratio === 2,
