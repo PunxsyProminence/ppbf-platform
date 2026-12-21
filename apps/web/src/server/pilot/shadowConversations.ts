@@ -9,6 +9,7 @@ import { query, withTransaction } from './db';
 import { SERVABLE_GYM_WIDE_LIBRARY_DOCUMENT_SQL, SERVABLE_LIBRARY_SOURCE_SQL } from './libraryServability';
 import { PASSAGE_DISPLAY_RIGHTS, replayCitedPassage } from './shadowEvidence';
 import { describeFactSupport, type FactSupport } from './shadowPersonalizationGate';
+import { normalizePopulationApplicability, normalizeStudyPopulation } from './shadowStudyPopulation';
 import {
   alsoCitedTiers,
   gradeableEvidence,
@@ -598,6 +599,8 @@ export async function loadConversationMessages(input: {
       evidenceClass?: string;
       boxingSpecificity?: string;
       authorityTier?: number;
+      studyPopulation?: string;
+      populationApplicability?: string;
     }>;
   }>(
     `select
@@ -633,7 +636,10 @@ export async function loadConversationMessages(input: {
              -- Read and dropped here; never sent.
              'evidenceClass', c.metadata->>'evidence_class',
              'boxingSpecificity', c.metadata->>'boxing_specificity',
-             'authorityTier', ls.authority_tier
+             'authorityTier', ls.authority_tier,
+             -- Shown with the grade (OD-2026-12-20-004 D24); a label, not a limit.
+             'studyPopulation', ls.study_population,
+             'populationApplicability', ls.population_applicability
            ))
            order by mc.ordinal
          ) filter (where mc.evidence_id is not null),
@@ -724,8 +730,12 @@ export async function loadConversationMessages(input: {
       sessionType: row.session_type ?? null,
       // Named fields only: the passage source, its hash and the grading
       // fields stay on the server.
-      citations: cited.map(({ evidenceId, token, sourceTitle, documentName, passageSource, passageSha }) => {
-        const citation = { evidenceId, token, sourceTitle, documentName };
+      citations: cited.map(({ evidenceId, token, sourceTitle, documentName, passageSource, passageSha, studyPopulation, populationApplicability }) => {
+        const citation = {
+          evidenceId, token, sourceTitle, documentName,
+          studyPopulation: normalizeStudyPopulation(studyPopulation),
+          populationApplicability: normalizePopulationApplicability(populationApplicability),
+        };
         const excerpt = typeof passageSource === 'string' && typeof passageSha === 'string'
           ? replayCitedPassage(passageSource, passageSha)
           : undefined;

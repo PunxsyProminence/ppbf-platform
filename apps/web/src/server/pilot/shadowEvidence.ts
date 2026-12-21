@@ -11,6 +11,12 @@ import {
   type ShadowLibrarySearchResult,
 } from './shadowLibrary';
 import { LIBRARY_HAS_NOTHING_YET } from './shadowNoAnswer';
+import {
+  normalizePopulationApplicability,
+  normalizeStudyPopulation,
+  type PopulationApplicability,
+  type StudyPopulation,
+} from './shadowStudyPopulation';
 
 export const MAX_EVIDENCE_ITEMS = 4;
 export const MAX_EXCERPT_CHARS = 900;
@@ -202,6 +208,10 @@ function selectExcerptSpan(normalized: string, terms: string[]): { start: number
 /** A citation as the chat API sends it; `excerpt` only within the rights rule. */
 export interface ShadowPublicCitation extends ShadowEvidenceCitation {
   excerpt?: string;
+  /** Who the cited study was done on, and a curator's call on whether that is like this gym's athletes
+   *  (OD-2026-12-20-004 D24: shown with the evidence grade; a label, not a limit). */
+  studyPopulation?: StudyPopulation;
+  populationApplicability?: PopulationApplicability;
 }
 
 export interface ShadowEvidenceItem extends ShadowEvidenceCitation {
@@ -217,6 +227,8 @@ export interface ShadowEvidenceItem extends ShadowEvidenceCitation {
   authorityTier: number;
   evidenceClass: string | null;
   boxingSpecificity: string | null;
+  studyPopulation?: StudyPopulation;
+  populationApplicability?: PopulationApplicability;
   /** Where in the source the passage is (page, section or timestamp), when the curator gave one. */
   excerptLocator?: string | null;
   /** Whether the excerpt leaves out text before / after it in the passage (selectExcerpt). */
@@ -363,6 +375,8 @@ function buildEvidenceItems(
       authorityTier: row.authority_tier,
       evidenceClass: row.evidence_class,
       boxingSpecificity: row.boxing_specificity,
+      studyPopulation: normalizeStudyPopulation(row.study_population),
+      populationApplicability: normalizePopulationApplicability(row.population_applicability),
       excerptCutBefore: span.start > 0,
       excerptCutAfter: span.end < passage.length,
     });
@@ -587,11 +601,13 @@ export function publicEvidenceCitations(
   const requested = new Set(citationIds);
   return bundle.items
     .filter((item) => requested.has(item.evidenceId))
-    .map(({ evidenceId, token, sourceTitle, documentName, excerpt, passageDisplayable }) => ({
+    .map(({ evidenceId, token, sourceTitle, documentName, excerpt, passageDisplayable, studyPopulation, populationApplicability }) => ({
       evidenceId,
       token,
       sourceTitle,
       documentName,
+      studyPopulation: normalizeStudyPopulation(studyPopulation),
+      populationApplicability: normalizePopulationApplicability(populationApplicability),
       // Within the rights rule only (PASSAGE_DISPLAY_RIGHTS); never otherwise.
       ...(passageDisplayable === true ? { excerpt } : {}),
     }));

@@ -229,6 +229,11 @@ export interface ShadowLibrarySearchResult {
   // as a passing grade.
   evidence_class: string | null;
   boxing_specificity: string | null;
+  // The source's population label and a curator's applicability call (shadowStudyPopulation.ts,
+  // OD-2026-12-20-004 D24: label only). Absent on a row built before the columns existed; callers read
+  // them through the normalizers, which turn a missing value into unknown / pending.
+  study_population?: string;
+  population_applicability?: string;
   // Which path found the passage, which decides how its score maps to a
   // confidence level: a semantic search also returns keyword matches from
   // passages the semantic index does not hold.
@@ -1840,6 +1845,7 @@ export async function searchShadowLibrary(
              c.text_content, c.embedding,
              c.metadata->>'evidence_class' as evidence_class,
              c.metadata->>'boxing_specificity' as boxing_specificity,
+             s.study_population, s.population_applicability,
              0::float as score
            from pilot.shadow_library_chunks c
            join pilot.shadow_library_documents d on d.document_id = c.document_id and d.organization_id = c.organization_id
@@ -1967,6 +1973,8 @@ export async function searchShadowLibrary(
          c.text_content,
          c.metadata->>'evidence_class' as evidence_class,
          c.metadata->>'boxing_specificity' as boxing_specificity,
+         s.study_population,
+         s.population_applicability,
          (
            select count(*)::float / cardinality($4::text[])
              from unnest($4::text[]) as term

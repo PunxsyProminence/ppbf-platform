@@ -146,6 +146,10 @@ async function embeddedChunk(chunkId: string, documentId: string, subjectId: str
 }
 
 async function subjectSearch(semantic: boolean): Promise<string[]> {
+  return (await subjectSearchRows(semantic)).map((row) => row.chunk_id).sort();
+}
+
+async function subjectSearchRows(semantic: boolean) {
   mockSemanticEnabled.mockReturnValue(semantic);
   const detail: ShadowLibrarySearchDetail = { nearest: [], mode: 'keyword' };
   const results = await searchShadowLibrary({
@@ -158,7 +162,7 @@ async function subjectSearch(semantic: boolean): Promise<string[]> {
     limit: 8,
   }, detail);
   expect(detail.mode).toBe(semantic ? 'semantic' : 'keyword');
-  return results.map((row) => row.chunk_id).sort();
+  return results;
 }
 
 beforeAll(async () => {
@@ -269,6 +273,35 @@ describe('a Library document or chunk the retention purge held (F-086)', () => {
 
   test('keyword subject search does the same', async () => {
     expect(await subjectSearch(false)).toEqual([`${LIVE}-c0`]);
+  });
+
+  test('both search paths carry the source\'s population label and applicability call (D24)', async () => {
+    // One after the other: the semantic switch is a shared mock.
+    const read = async () => {
+      const seen = [];
+      for (const semantic of [true, false]) {
+        const [first] = await subjectSearchRows(semantic);
+        seen.push([first?.study_population, first?.population_applicability]);
+      }
+      return seen;
+    };
+    // Every source starts unknown and pending (the migration's backfill is its defaults).
+    expect(await read()).toEqual([['unknown', 'pending'], ['unknown', 'pending']]);
+    await requireClient().query(
+      `update pilot.shadow_library_sources
+          set study_population = 'adolescents', population_applicability = 'applies_with_limits',
+              population_applicability_confirmed_by_account_id = $2, population_applicability_confirmed_at = now()
+        where source_id = $1`,
+      [SOURCE, ADMIN],
+    );
+    expect(await read()).toEqual([['adolescents', 'applies_with_limits'], ['adolescents', 'applies_with_limits']]);
+    await requireClient().query(
+      `update pilot.shadow_library_sources
+          set study_population = 'unknown', population_applicability = 'pending',
+              population_applicability_confirmed_by_account_id = null, population_applicability_confirmed_at = null
+        where source_id = $1`,
+      [SOURCE],
+    );
   });
 
   test('the curator queue leaves the held documents out', async () => {

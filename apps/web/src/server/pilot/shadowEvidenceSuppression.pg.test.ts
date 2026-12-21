@@ -103,6 +103,7 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_platform_library_scope_migration.sql',
   // The bundle insert reads rights_status to decide which passages may be shown.
   'pilot_slice_postgres_source_rights_migration.sql',
+  'pilot_slice_postgres_library_study_population_migration.sql',
 ];
 
 const actor = {
