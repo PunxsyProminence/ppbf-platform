@@ -26,7 +26,7 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 | `dualCriterionRule.baselineTrendScreenMaxNap` | `baselineTrendScreenMaxNap` | approved v1 value 0.85 |
 | `verdictPolicy.minimumBaselineObservations`, `.minimumTreatmentObservations`, `.significanceLevel` | `baselinePoints`, `afterPoints`, `effectRule.alpha` | D2: reuse 5, 5, 0.05 |
 | `verdictPolicy.minimumNonoverlap`, `.maximumBaselineTrend` | none | **no approved number.** D2: only from a simulation of the combined verdict (ties, autocorrelation, unequal phases, baseline trend; 5- and 6-or-more-point phases), reviewed independently, in a v2 bar. Not proposed here. |
-| `lessonPolicy.retentionWindowDays` | `delayedProbe.minimumHours / 24` | see 3a |
+| `lessonPolicy.retentionWindowDays` | `delayedProbe.minimumHours / 24` (only when a whole multiple of 24; else abstain) | see 3a |
 | `lessonPolicy.minimumRetentionObservations` | `labels.likely_worked.delayedProbe` | see 3b |
 | `lessonPolicy.minimumTransferContexts` | none | see 3c |
 | `lessonPolicy.acceptedMatchStates` | none | see 3d |
@@ -40,7 +40,7 @@ D4(a): suggestion outcomes share test C but not the behaviour-specific transfer 
 
 ### 3a. `retentionWindowDays`: propose 1 (derived, not new)
 
-The approved bar already says a delayed probe comes at least 24 hours after (`delayedProbe.minimumHours: 24`), and the engine measures retention from the lesson's end (`retentionFromMs`, `lessons.ts:287`). 24 hours is 1 day, so the converter sets `retentionWindowDays = minimumHours / 24`. This adds no number.
+The approved bar already says a delayed probe comes at least 24 hours after (`delayedProbe.minimumHours: 24`), and the engine measures retention from the lesson's end (`retentionFromMs`, `lessons.ts:287`). 24 hours is 1 day, so the converter sets `retentionWindowDays = minimumHours / 24` when `minimumHours` is a whole multiple of 24, and abstains otherwise. The bar's validator accepts any whole number of hours (at least 1) but the engine's field is days; a 36-hour bar would give 1.5, and rounding either way would change what Jason approved (review lane B). This adds no number.
 
 - **Source for the number:** none. The local research report (`Documents\PPBF-overwatch\research\HABIT-AND-LESSON-THRESHOLDS-2026-10-18.md`, row C1, REPORTED) rates it "B for direction, D for numbers": 24 hours is a convention separating immediate from delayed performance; it is not a measured threshold.
 - **Source for the direction:** Kantak, S. S., & Winstein, C. J. (2012). Learning-performance distinction and memory processes for motor skills: a focused review and perspective. *Behavioural Brain Research, 228*(1), 219-231. Existence and abstract checked 2026-12-21 ([PubMed 22142953](https://pubmed.ncbi.nlm.nih.gov/22142953/)): performance at a delayed retention or transfer test is a better indicator of motor learning than performance at the end of practice. Full text not read.
@@ -54,7 +54,7 @@ The approved bar already says a delayed probe comes at least 24 hours after (`de
 
 ### 3c. `minimumTransferContexts`: no sourced value; propose the engine's own floor of 1 and say so
 
-The bar has no transfer item. The report rates the transfer part of row P1 "C" and finds no numeric standard for transfer in coaching of boxing (REPORTED). Stokes, T. F., & Baer, D. M. (1977), *An implicit technology of generalization*, *Journal of Applied Behavior Analysis, 10*(2), 349-367, doi:10.1901/jaba.1977.10-349 (existence, volume and pages confirmed by a 2026-12-21 search of several indexes; abstract-level only) supports the idea that generalization has to be programmed and checked, with "train sufficient exemplars" among its strategies, but gives no number of contexts.
+The bar has no transfer item. The report rates the transfer part of row P1 "C" and finds no numeric standard for transfer in coaching of boxing (REPORTED). Stokes, T. F., & Baer, D. M. (1977), *An implicit technology of generalization*, *Journal of Applied Behavior Analysis, 10*(2), 349-367, doi:10.1901/jaba.1977.10-349 (PMID 16795561, PMC1311194; abstract only, ids REPORTED by review lane B) organises studies that assess or program generalization under nine headings, one of them "Train Sufficient Exemplars"; the abstract gives no number of contexts.
 
 - **Proposal:** 1, the value the code's own refusal message justifies ("improvement only where it was trained is not transfer"), until a simulation or the owner sets more. A higher count is a policy choice with no source today; I propose none.
 - **Why it matters:** the engine already blocks with `NO_TRANSFER_EVIDENCE` at zero contexts and `TRANSFER_CONTEXT_NOT_DISTINCT` below the count (`lessons.ts:569-572`), so 1 is the weakest bar that still requires improvement outside the trained context.
