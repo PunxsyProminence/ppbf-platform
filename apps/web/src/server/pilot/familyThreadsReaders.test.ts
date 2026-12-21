@@ -40,6 +40,11 @@ const STORE_IMPORTERS: readonly string[] = [
   'apps/web/app/api/pilot/coach/family-threads/unread/route.ts',
   'apps/web/app/api/pilot/parent/family-thread-reads/route.ts',
   'apps/web/app/api/pilot/parent/family-threads/route.ts',
+  // PMD-1a (the family-reply draft, flag off by default): a DELIBERATE new reader. The coach-only route re-reads one thread through the
+  // gated staff read (listFamilyThreadsForStaff) and hands its post text to the SHADOW model for a draft the coach edits; the module
+  // names the type only. Nothing is stored or sent from there.
+  'apps/web/app/api/pilot/shadow/family-reply-draft/route.ts',
+  'apps/web/src/server/pilot/shadowFamilyReplyDraft.ts',
 ];
 
 const TABLE = /\bfamily_thread_(?:posts|reads)\b/;
