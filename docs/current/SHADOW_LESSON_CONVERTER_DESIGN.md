@@ -44,7 +44,7 @@ The approved bar already says a delayed probe comes at least 24 hours after (`de
 
 - **Source for the number:** none. The local research report (`Documents\PPBF-overwatch\research\HABIT-AND-LESSON-THRESHOLDS-2026-10-18.md`, row C1, REPORTED) rates it "B for direction, D for numbers": 24 hours is a convention separating immediate from delayed performance; it is not a measured threshold.
 - **Source for the direction:** Kantak, S. S., & Winstein, C. J. (2012). Learning-performance distinction and memory processes for motor skills: a focused review and perspective. *Behavioural Brain Research, 228*(1), 219-231. Existence and abstract checked 2026-12-21 ([PubMed 22142953](https://pubmed.ncbi.nlm.nih.gov/22142953/)): performance at a delayed retention or transfer test is a better indicator of motor learning than performance at the end of practice. Full text not read.
-- **Gap the converter cannot close:** the engine's window is a lower bound only (`observedMs - fromMs >= windowMs`, up to `asOf`). The bar's upper bound ("within 7 days") and the 1, 4 and 12 week follow-ups are not expressible in this field. They belong to the follow-up lifecycle, not here.
+- **Gap the converter cannot close:** the engine's window is a lower bound only (`observedMs - fromMs >= windowMs`, up to `asOf`). The bar's upper bound ("within 7 days") and the 1, 4 and 12 week follow-ups are not expressible in this field. They belong to the follow-up lifecycle, not here. So a retention observation months after the lesson counts as retention, and the field cannot express "within 7 days"; that is intentional until a v2 bar says otherwise (lane A's review).
 
 ### 3b. `minimumRetentionObservations`: propose 1 (derived, not new)
 
