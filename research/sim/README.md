@@ -106,6 +106,22 @@ vectors start from the rows the SQL returns (`./db` is mocked), so the query its
 not covered. Twins: `baseline_comparison.py`, `body_mass.py`; the shared comparison
 used by the new suite is `tests/golden_compare.py`.
 
+## Golden vectors, fourth file (item 7b, part 3)
+
+`golden/progression_rules.json` holds vectors for `deriveSuggestions`
+(`progressionSuggestions.ts`), the pure evaluation of Progression Intelligence's seven
+rules over already-fetched aggregates: readiness falling, training days dropping, stalled
+assignments, failed transfer, unresolved competition loss, load jumped, and load up with
+wellness down. It covers each rule's firing edge on both sides, the silences (an open gap,
+a gap closed inside or just before the rule's window, a gap closed on the day of the
+evidence), the rules that speak instead of another (Rule 7 for Rules 1 and 6; Rule 2 for
+Rule 3), plural wording, JavaScript's `toFixed` ties and `Math.round` halves, and the order
+of a mixed board. Written by `apps/web/src/server/pilot/progressionRulesGolden.test.ts`
+(`PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/progressionRulesGolden`); twin:
+`progression_rules.py`, with `to_fixed` added to `js_compat.py`. The load-jump and wellness
+readings Rules 6 and 7 consume are covered by the part 1 file; the queries that fetch the
+aggregates are not.
+
 ## Known gaps
 
 - The Python suite is not in CI yet; run it by hand with any twin change.
@@ -131,7 +147,6 @@ used by the new suite is `tests/golden_compare.py`.
 
 ## Still to come (item 7b, later parts)
 
-Golden vectors and twins for progression Rules 1-7 end to end, and the Python
-suite in CI; then the synthetic generator, a CPU benchmark with the current rules as
+The Python suite in CI; then the synthetic generator, a CPU benchmark with the current rules as
 the control, the simulation runs and a proposed versioned threshold set for
 ratification.
