@@ -98,6 +98,7 @@ const SCHEMA_FILES = [
   /* The rights marker (#1258) the research-bridge export now reads, and the
      triggers that keep full text off any source not PPBF-owned or open-licence. */
   'pilot_slice_postgres_source_rights_migration.sql',
+  'pilot_slice_postgres_library_study_population_migration.sql',
 ];
 
 function connectionStringFor(database: string): string {
