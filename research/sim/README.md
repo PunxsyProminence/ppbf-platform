@@ -108,12 +108,7 @@ used by the new suite is `tests/golden_compare.py`.
 
 ## Known gaps
 
-- The Python suite is not in CI yet; run it by hand with any twin change.
-- `test_ratified_at_is_a_full_date_time[...T24:00:00Z]` in the first suite fails
-  on Python 3.14 (OBSERVED 2026-12-20, 3.14.6): 3.14's `fromisoformat` reads
-  `24:00:00` as the next midnight, as JavaScript does, so the twin accepts it
-  where the test (and the note below) say it refuses. Harmless to parity, but the
-  test's expectation needs a small fix of its own.
+- The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
 - The twin reads `ratifiedAt` only as a full ECMAScript date-time
   (`YYYY-MM-DDTHH:MM:SS[.sss](Z|±HH:MM)`, offset at most ±23:59) naming a
   real calendar time.
