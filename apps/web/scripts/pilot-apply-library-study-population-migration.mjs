@@ -51,7 +51,7 @@ const READINESS_QUERY = `
     ${COLUMN_READY('population_applicability', 'text', true, "''pending''::text")} as population_applicability_column_ready,
     ${COLUMN_READY('population_applicability_confirmed_by_account_id', 'text', false, null)} as confirmed_by_column_ready,
     ${COLUMN_READY('population_applicability_confirmed_at', 'timestamp with time zone', false, null)} as confirmed_at_column_ready,
-    ${CHECK_READY('pilot_shadow_library_sources_study_population_check', ['adolescents', 'adults', 'children', 'mixed_ages', 'unknown'])} as study_population_check_ready,
+    ${CHECK_READY('pilot_shadow_library_sources_study_population_check', ['adolescents', 'adults', 'children', 'children_and_adolescents', 'mixed_ages', 'unknown'])} as study_population_check_ready,
     exists (
       select 1 from pg_constraint c
        where c.conrelid = to_regclass('pilot.shadow_library_sources')

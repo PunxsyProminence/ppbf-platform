@@ -239,7 +239,7 @@ describe('SHADOW Library study-population migration (build item 9, part 1)', () 
   test('only the listed words are accepted for each field', async () => {
     const client = await freshDatabase('population_words');
     try {
-      for (const word of ['unknown', 'children', 'adolescents', 'adults', 'mixed_ages']) {
+      for (const word of ['unknown', 'children', 'adolescents', 'children_and_adolescents', 'adults', 'mixed_ages']) {
         expect(await refusal(sourceWith(client, { study_population: word }))).toBeNull();
       }
       for (const word of ['youth', 'Adults', '', 'older_adults']) {
@@ -313,7 +313,7 @@ describe('SHADOW Library study-population migration (build item 9, part 1)', () 
         `alter table pilot.shadow_library_sources
            drop constraint pilot_shadow_library_sources_study_population_check,
            add constraint pilot_shadow_library_sources_study_population_check
-             check (study_population in ('unknown', 'children', 'adolescents', 'adults', 'mixed_ages', 'youth'))`,
+             check (study_population in ('unknown', 'children', 'adolescents', 'children_and_adolescents', 'adults', 'mixed_ages', 'youth'))`,
       );
       await expect(applyRunner(client, migrationSql)).rejects.toThrow(/LIBRARY_STUDY_POPULATION_NOT_READY: study_population_check_ready/);
     } finally {
