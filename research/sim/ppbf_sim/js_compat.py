@@ -75,3 +75,13 @@ def number_text(value) -> str:
     if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
         return str(int(value))
     return repr(value)
+
+
+def to_fixed(value, digits: int) -> str:
+    """``Number.prototype.toFixed`` for ordinary finite numbers: the exact binary value, halves
+    going away from zero (V8 takes the larger n at a tie). Python's ``%.1f`` rounds halves to
+    even, so 0.25 would print 0.2 where JavaScript prints 0.3."""
+    from decimal import ROUND_HALF_UP, Decimal
+
+    quantum = Decimal(1).scaleb(-digits)
+    return str(Decimal(float(value)).quantize(quantum, rounding=ROUND_HALF_UP))

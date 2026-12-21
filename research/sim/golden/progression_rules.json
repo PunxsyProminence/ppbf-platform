@@ -1,0 +1,2070 @@
+{
+  "schema": 1,
+  "source": "apps/web/src/server/pilot/progressionSuggestions.ts (deriveSuggestions)",
+  "generatedBy": "apps/web/src/server/pilot/progressionRulesGolden.test.ts",
+  "note": "Synthetic parity fixtures: made-up rows. The thresholds are the code's own; none is ratified here. Parity proves equivalence on these inputs, not that the rules are right.",
+  "tolerance": {
+    "relative": 1e-12,
+    "absolute": 1e-12
+  },
+  "cases": [
+    {
+      "id": "empty",
+      "fn": "deriveSuggestions",
+      "covers": "no inputs, no suggestions",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": []
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-exactly-one-point",
+      "fn": "deriveSuggestions",
+      "covers": "readiness 4.0 to 3.0 with 3 and 3 check-ins: Rule 1 speaks",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 3,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.0 to 3.0 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 3,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1-just-short",
+      "fn": "deriveSuggestions",
+      "covers": "4.0 to 3.01 is under a point: silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 3.01,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-counts-exactly-two",
+      "fn": "deriveSuggestions",
+      "covers": "two check-ins in each half is enough",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 2,
+            "readiness_late_count": 2,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.0 to 2.0 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 2,
+            "readiness_late_count": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1-count-one",
+      "fn": "deriveSuggestions",
+      "covers": "one check-in in the older half is too few",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 1,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-null-average",
+      "fn": "deriveSuggestions",
+      "covers": "a missing average is silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-tie-rounding",
+      "fn": "deriveSuggestions",
+      "covers": "averages that sit on a tie print the way JavaScript prints them (4.25 reads 4.3, 3.25 reads 3.3)",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4.25,
+            "readiness_late_avg": 3.25,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.3 to 3.3 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4.25,
+            "readiness_late_avg": 3.25,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1-open-endurance",
+      "fn": "deriveSuggestions",
+      "covers": "an open endurance gap silences Rule 1",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "endurance"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-closed-inside-window",
+      "fn": "deriveSuggestions",
+      "covers": "an endurance gap closed on the first day of the 28-day window silences it",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "endurance": "2026-11-23"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r1-closed-before-window",
+      "fn": "deriveSuggestions",
+      "covers": "an endurance gap closed the day before the window starts does not",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "endurance": "2026-11-22"
+          }
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.0 to 2.0 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1-open-recovery-no-jump",
+      "fn": "deriveSuggestions",
+      "covers": "an open recovery gap with no load jump leaves Rule 1 speaking",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "recovery"
+          ]
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.0 to 2.0 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r1-open-recovery-with-jump",
+      "fn": "deriveSuggestions",
+      "covers": "an open recovery gap with the load jump still present silences Rule 1",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "recovery"
+          ]
+        },
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r2-three-to-one",
+      "fn": "deriveSuggestions",
+      "covers": "training days 3 to 1: half of 3 is 1.5, so 1 fires",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 3,
+            "training_days_late": 1,
+            "training_days_recorded_late": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "training_days_dropping",
+          "gap_type": "mental",
+          "suggested_description": "Training days dropped from 3 to 1 between the older and newer halves of the window. Worth a consistency conversation.",
+          "evidence": {
+            "training_days_early": 3,
+            "training_days_late": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2-three-to-two",
+      "fn": "deriveSuggestions",
+      "covers": "3 to 2 is not at most half: silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 3,
+            "training_days_late": 2,
+            "training_days_recorded_late": 5
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r2-four-to-two",
+      "fn": "deriveSuggestions",
+      "covers": "4 to 2 is exactly half: fires",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 4,
+            "training_days_late": 2,
+            "training_days_recorded_late": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "training_days_dropping",
+          "gap_type": "mental",
+          "suggested_description": "Training days dropped from 4 to 2 between the older and newer halves of the window. Worth a consistency conversation.",
+          "evidence": {
+            "training_days_early": 4,
+            "training_days_late": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "r2-early-too-few",
+      "fn": "deriveSuggestions",
+      "covers": "an older half with only 2 days is not a habit: silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 2,
+            "training_days_late": 0,
+            "training_days_recorded_late": 5
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r2-no-register",
+      "fn": "deriveSuggestions",
+      "covers": "no register in the newer half (recorded 0): silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 5,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r2-open-mental",
+      "fn": "deriveSuggestions",
+      "covers": "an open mental gap silences Rule 2",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 4,
+            "training_days_late": 1,
+            "training_days_recorded_late": 5
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "mental"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r3-one",
+      "fn": "deriveSuggestions",
+      "covers": "one stalled drill reads singular",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 1,
+            "oldest_due_date": "2026-12-01"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "assignments_stalled",
+          "gap_type": "mental",
+          "suggested_description": "1 drill assignment past due (oldest due 2026-12-01) without completion. Worth a follow-through check.",
+          "evidence": {
+            "stalled_count": 1,
+            "oldest_due_date": "2026-12-01"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r3-three",
+      "fn": "deriveSuggestions",
+      "covers": "three stalled drills read plural",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 3,
+            "oldest_due_date": "2026-11-20",
+            "newest_due_date": "2026-12-05"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "assignments_stalled",
+          "gap_type": "mental",
+          "suggested_description": "3 drill assignments past due (oldest due 2026-11-20) without completion. Worth a follow-through check.",
+          "evidence": {
+            "stalled_count": 3,
+            "oldest_due_date": "2026-11-20"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r3-open-mental",
+      "fn": "deriveSuggestions",
+      "covers": "an open mental gap silences Rule 3",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "mental"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r3-closed-after-due",
+      "fn": "deriveSuggestions",
+      "covers": "a mental gap closed on the newest due date silences it",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-11-20",
+            "newest_due_date": "2026-12-05"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "mental": "2026-12-05"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r3-closed-before-due",
+      "fn": "deriveSuggestions",
+      "covers": "a mental gap closed before the newest due date does not",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-11-20",
+            "newest_due_date": "2026-12-05"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "mental": "2026-12-04"
+          }
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "assignments_stalled",
+          "gap_type": "mental",
+          "suggested_description": "2 drill assignments past due (oldest due 2026-11-20) without completion. Worth a follow-through check.",
+          "evidence": {
+            "stalled_count": 2,
+            "oldest_due_date": "2026-11-20"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r3-oldest-stands-in",
+      "fn": "deriveSuggestions",
+      "covers": "with no newest date, the oldest stands in for the silence test",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "mental": "2026-12-01"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r3-rule2-spoke",
+      "fn": "deriveSuggestions",
+      "covers": "when Rule 2 already spoke for the athlete, Rule 3 folds into silence",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 4,
+            "training_days_late": 1,
+            "training_days_recorded_late": 5
+          }
+        ],
+        "stalled": [
+          {
+            "athlete_id": "a",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          },
+          {
+            "athlete_id": "b",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "training_days_dropping",
+          "gap_type": "mental",
+          "suggested_description": "Training days dropped from 4 to 1 between the older and newer halves of the window. Worth a consistency conversation.",
+          "evidence": {
+            "training_days_early": 4,
+            "training_days_late": 1
+          }
+        },
+        {
+          "athlete_id": "b",
+          "rule": "assignments_stalled",
+          "gap_type": "mental",
+          "suggested_description": "2 drill assignments past due (oldest due 2026-12-01) without completion. Worth a follow-through check.",
+          "evidence": {
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-basic",
+      "fn": "deriveSuggestions",
+      "covers": "controlled 8 of 10, live 1 of 10: 80% and 10%",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "jab holds up in controlled practice (8/10, 80%) but is not transferring to live sparring (1/10, 10%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-zero-live",
+      "fn": "deriveSuggestions",
+      "covers": "no live attempts reads 0%",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 5,
+            "controlled_misses": 0,
+            "live_makes": 0,
+            "live_misses": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "jab holds up in controlled practice (5/5, 100%) but is not transferring to live sparring (0/0, 0%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "jab",
+            "controlled_makes": 5,
+            "controlled_misses": 0,
+            "live_makes": 0,
+            "live_misses": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-half-rounds-up",
+      "fn": "deriveSuggestions",
+      "covers": "1 of 8 is 12.5%, which Math.round reads as 13",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "hook",
+            "controlled_makes": 7,
+            "controlled_misses": 1,
+            "live_makes": 1,
+            "live_misses": 7
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "hook holds up in controlled practice (7/8, 88%) but is not transferring to live sparring (1/8, 13%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "hook",
+            "controlled_makes": 7,
+            "controlled_misses": 1,
+            "live_makes": 1,
+            "live_misses": 7
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-controlled-half-rounds-up",
+      "fn": "deriveSuggestions",
+      "covers": "a controlled rate of 1 of 8 (12.5%) reads 13%, as the live rate does",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "cross",
+            "controlled_makes": 1,
+            "controlled_misses": 7,
+            "live_makes": 0,
+            "live_misses": 8
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "cross holds up in controlled practice (1/8, 13%) but is not transferring to live sparring (0/8, 0%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "cross",
+            "controlled_makes": 1,
+            "controlled_misses": 7,
+            "live_makes": 0,
+            "live_misses": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-two-metrics",
+      "fn": "deriveSuggestions",
+      "covers": "two failing metrics for one athlete give two suggestions",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          },
+          {
+            "athlete_id": "a",
+            "metric_kind": "slip",
+            "controlled_makes": 9,
+            "controlled_misses": 1,
+            "live_makes": 2,
+            "live_misses": 8
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "jab holds up in controlled practice (8/10, 80%) but is not transferring to live sparring (1/10, 10%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        },
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "slip holds up in controlled practice (9/10, 90%) but is not transferring to live sparring (2/10, 20%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "slip",
+            "controlled_makes": 9,
+            "controlled_misses": 1,
+            "live_makes": 2,
+            "live_misses": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "r4-open-skill",
+      "fn": "deriveSuggestions",
+      "covers": "an open skill gap silences Rule 4",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "skill"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r4-closed-edge-inside",
+      "fn": "deriveSuggestions",
+      "covers": "a skill gap closed 60 days ago (the first day of the 61-day window) silences it",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "skill": "2026-10-21"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r4-closed-edge-outside",
+      "fn": "deriveSuggestions",
+      "covers": "a skill gap closed 61 days ago does not",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "skill": "2026-10-20"
+          }
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "jab holds up in controlled practice (8/10, 80%) but is not transferring to live sparring (1/10, 10%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "r5-one",
+      "fn": "deriveSuggestions",
+      "covers": "one recorded loss reads singular",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 1,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "competition_loss_unresolved",
+          "gap_type": "technique",
+          "suggested_description": "1 recorded competition loss, most recently at Club Open (2026-12-10): \"Dropped the guard\". Worth turning the lesson into a tracked gap.",
+          "evidence": {
+            "loss_count": 1,
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "most_recent_lesson_note": "Dropped the guard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r5-many",
+      "fn": "deriveSuggestions",
+      "covers": "three losses read plural",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 3,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "competition_loss_unresolved",
+          "gap_type": "technique",
+          "suggested_description": "3 recorded competition losses, most recently at Club Open (2026-12-10): \"Dropped the guard\". Worth turning the lesson into a tracked gap.",
+          "evidence": {
+            "loss_count": 3,
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "most_recent_lesson_note": "Dropped the guard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r5-open-technique",
+      "fn": "deriveSuggestions",
+      "covers": "an open technique gap silences Rule 5",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 1,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10"
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "technique"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r5-closed-after-bout-typed-late",
+      "fn": "deriveSuggestions",
+      "covers": "a gap closed after the bout does not hide a loss typed in later",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 1,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "last_entered_day": "2026-12-18"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "technique": "2026-12-15"
+          }
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "competition_loss_unresolved",
+          "gap_type": "technique",
+          "suggested_description": "1 recorded competition loss, most recently at Club Open (2026-12-10): \"Dropped the guard\". Worth turning the lesson into a tracked gap.",
+          "evidence": {
+            "loss_count": 1,
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "most_recent_lesson_note": "Dropped the guard"
+          }
+        }
+      ]
+    },
+    {
+      "id": "r5-closed-covers-entry",
+      "fn": "deriveSuggestions",
+      "covers": "a gap closed on the day the loss was entered silences it",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 1,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "last_entered_day": "2026-12-15"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "technique": "2026-12-15"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r5-no-entered-day-uses-bout",
+      "fn": "deriveSuggestions",
+      "covers": "with no entered day, the bout day decides",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "competitionLosses": [
+          {
+            "athlete_id": "a",
+            "loss_count": 1,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10"
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "technique": "2026-12-10"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r6-exactly-two",
+      "fn": "deriveSuggestions",
+      "covers": "a ratio of exactly 2.0 fires Rule 6",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2,
+            "prior_weeks_with_load": 4
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 600 over the last 7 days against a usual week of 300 (2.0x, averaged over 4 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2,
+            "ratio_shown": "2.0",
+            "prior_weeks_with_load": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "r6-just-under",
+      "fn": "deriveSuggestions",
+      "covers": "a ratio of 1.99 is silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 1.99,
+            "prior_weeks_with_load": 4
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r6-rounding",
+      "fn": "deriveSuggestions",
+      "covers": "ratio 2.25 prints 2.3 (a tie JavaScript rounds up), loads round half up",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600.5,
+            "usual_weekly_load": 266.5,
+            "ratio": 2.25,
+            "prior_weeks_with_load": 4
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 601 over the last 7 days against a usual week of 267 (2.3x, averaged over 4 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 601,
+            "usual_weekly_load": 267,
+            "ratio": 2.25,
+            "ratio_shown": "2.3",
+            "prior_weeks_with_load": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "r6-open-endurance",
+      "fn": "deriveSuggestions",
+      "covers": "an open endurance gap silences Rule 6",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "endurance"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r6-open-recovery",
+      "fn": "deriveSuggestions",
+      "covers": "an open recovery gap silences Rule 6",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "recovery"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r6-closed-endurance-window",
+      "fn": "deriveSuggestions",
+      "covers": "an endurance gap closed on the first day of the 35-day window silences it",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "endurance": "2026-11-16"
+          }
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r6-closed-endurance-before",
+      "fn": "deriveSuggestions",
+      "covers": "one closed the day before does not",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "endurance": "2026-11-15"
+          }
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 600 over the last 7 days against a usual week of 300 (2.5x, averaged over 4 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "ratio_shown": "2.5",
+            "prior_weeks_with_load": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "r6-rule1-spoke",
+      "fn": "deriveSuggestions",
+      "covers": "when Rule 1 spoke for the athlete, Rule 6 stays silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": []
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x); readiness 4.0 → 2.0. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-energy",
+      "fn": "deriveSuggestions",
+      "covers": "a load jump with energy down: Rule 7 speaks instead of Rule 6",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2.6,
+            "prior_avg": 3.8,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x); energy 3.8 → 2.6. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "energy_prior_avg": 3.8,
+            "energy_recent_avg": 2.6,
+            "energy_prior_count": 5,
+            "energy_recent_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-soreness",
+      "fn": "deriveSuggestions",
+      "covers": "a load jump with soreness up",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "soreness",
+            "direction": "higher_is_worse",
+            "recent_avg": 3.25,
+            "prior_avg": 2,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x); soreness 2.0 → 3.3. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "soreness_prior_avg": 2,
+            "soreness_recent_avg": 3.25,
+            "soreness_prior_count": 5,
+            "soreness_recent_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-readiness-only",
+      "fn": "deriveSuggestions",
+      "covers": "a load jump with only the readiness drop: Rule 7 carries the readiness numbers and Rule 1 stays silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x); readiness 4.0 → 2.0. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-all-signals",
+      "fn": "deriveSuggestions",
+      "covers": "every signal at once, in the order energy, soreness, readiness",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4.25,
+            "readiness_late_avg": 3.25,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 3,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 3,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          },
+          {
+            "athlete_id": "a",
+            "item": "soreness",
+            "direction": "higher_is_worse",
+            "recent_avg": 3,
+            "prior_avg": 2,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (3.0x); energy 4.0 → 3.0; soreness 2.0 → 3.0; readiness 4.3 → 3.3. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 3,
+            "prior_weeks_with_load": 4,
+            "energy_prior_avg": 4,
+            "energy_recent_avg": 3,
+            "energy_prior_count": 5,
+            "energy_recent_count": 3,
+            "soreness_prior_avg": 2,
+            "soreness_recent_avg": 3,
+            "soreness_prior_count": 5,
+            "soreness_recent_count": 3,
+            "readiness_early_avg": 4.25,
+            "readiness_late_avg": 3.25,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-no-jump",
+      "fn": "deriveSuggestions",
+      "covers": "wellness down with no load jump: Rule 7 is silent",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r7-jump-under-ratio",
+      "fn": "deriveSuggestions",
+      "covers": "a reading under 2.0 never speaks",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 1.9,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": []
+    },
+    {
+      "id": "r7-open-recovery",
+      "fn": "deriveSuggestions",
+      "covers": "an open recovery gap silences Rule 7 (and Rules 6 and 1)",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "recovery"
+          ]
+        }
+      },
+      "expected": []
+    },
+    {
+      "id": "r7-open-endurance-still-speaks",
+      "fn": "deriveSuggestions",
+      "covers": "an open endurance gap does not silence Rule 7: falling wellness is new",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ],
+        "openGapTypes": {
+          "a": [
+            "endurance"
+          ]
+        }
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x); energy 4.0 → 2.0. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "energy_prior_avg": 4,
+            "energy_recent_avg": 2,
+            "energy_prior_count": 5,
+            "energy_recent_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-other-athletes-decline",
+      "fn": "deriveSuggestions",
+      "covers": "a decline for another athlete does not count: Rule 6 speaks instead",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "b",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2,
+            "prior_avg": 4,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 600 over the last 7 days against a usual week of 300 (2.5x, averaged over 4 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "ratio_shown": "2.5",
+            "prior_weeks_with_load": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-order",
+      "fn": "deriveSuggestions",
+      "covers": "several athletes and rules: the board keeps rule order, Rule 7 last",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 4,
+            "training_days_late": 1,
+            "training_days_recorded_late": 5
+          },
+          {
+            "athlete_id": "b",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          },
+          {
+            "athlete_id": "c",
+            "readiness_early_avg": null,
+            "readiness_late_avg": null,
+            "readiness_early_count": 0,
+            "readiness_late_count": 0,
+            "training_days_early": 5,
+            "training_days_late": 1,
+            "training_days_recorded_late": 5
+          }
+        ],
+        "stalled": [
+          {
+            "athlete_id": "c",
+            "stalled_count": 2,
+            "oldest_due_date": "2026-12-01"
+          },
+          {
+            "athlete_id": "d",
+            "stalled_count": 1,
+            "oldest_due_date": "2026-12-02"
+          }
+        ],
+        "transferFailures": [
+          {
+            "athlete_id": "d",
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        ],
+        "competitionLosses": [
+          {
+            "athlete_id": "e",
+            "loss_count": 2,
+            "most_recent_lesson_note": "Dropped the guard",
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10"
+          }
+        ],
+        "loadJumps": [
+          {
+            "athlete_id": "b",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.4,
+            "prior_weeks_with_load": 4
+          },
+          {
+            "athlete_id": "f",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.1,
+            "prior_weeks_with_load": 4
+          },
+          {
+            "athlete_id": "g",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.2,
+            "prior_weeks_with_load": 4
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "g",
+            "item": "soreness",
+            "direction": "higher_is_worse",
+            "recent_avg": 3.5,
+            "prior_avg": 2,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "readiness_falling",
+          "gap_type": "endurance",
+          "suggested_description": "Readiness scores gym staff entered fell from an average of 4.0 to 2.0 across the recent window. Worth a recovery/conditioning look.",
+          "evidence": {
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        },
+        {
+          "athlete_id": "a",
+          "rule": "training_days_dropping",
+          "gap_type": "mental",
+          "suggested_description": "Training days dropped from 4 to 1 between the older and newer halves of the window. Worth a consistency conversation.",
+          "evidence": {
+            "training_days_early": 4,
+            "training_days_late": 1
+          }
+        },
+        {
+          "athlete_id": "c",
+          "rule": "training_days_dropping",
+          "gap_type": "mental",
+          "suggested_description": "Training days dropped from 5 to 1 between the older and newer halves of the window. Worth a consistency conversation.",
+          "evidence": {
+            "training_days_early": 5,
+            "training_days_late": 1
+          }
+        },
+        {
+          "athlete_id": "d",
+          "rule": "assignments_stalled",
+          "gap_type": "mental",
+          "suggested_description": "1 drill assignment past due (oldest due 2026-12-02) without completion. Worth a follow-through check.",
+          "evidence": {
+            "stalled_count": 1,
+            "oldest_due_date": "2026-12-02"
+          }
+        },
+        {
+          "athlete_id": "d",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "jab holds up in controlled practice (8/10, 80%) but is not transferring to live sparring (1/10, 10%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "jab",
+            "controlled_makes": 8,
+            "controlled_misses": 2,
+            "live_makes": 1,
+            "live_misses": 9
+          }
+        },
+        {
+          "athlete_id": "e",
+          "rule": "competition_loss_unresolved",
+          "gap_type": "technique",
+          "suggested_description": "2 recorded competition losses, most recently at Club Open (2026-12-10): \"Dropped the guard\". Worth turning the lesson into a tracked gap.",
+          "evidence": {
+            "loss_count": 2,
+            "most_recent_competition_name": "Club Open",
+            "most_recent_competition_date": "2026-12-10",
+            "most_recent_lesson_note": "Dropped the guard"
+          }
+        },
+        {
+          "athlete_id": "f",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 600 over the last 7 days against a usual week of 300 (2.1x, averaged over 4 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.1,
+            "ratio_shown": "2.1",
+            "prior_weeks_with_load": 4
+          }
+        },
+        {
+          "athlete_id": "b",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.4x); readiness 4.0 → 2.0. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.4,
+            "prior_weeks_with_load": 4,
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 2,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3
+          }
+        },
+        {
+          "athlete_id": "g",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.2x); soreness 2.0 → 3.5. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.2,
+            "prior_weeks_with_load": 4,
+            "soreness_prior_avg": 2,
+            "soreness_recent_avg": 3.5,
+            "soreness_prior_count": 5,
+            "soreness_recent_count": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "quiet-board",
+      "fn": "deriveSuggestions",
+      "covers": "a recovery gap closed long ago and a quiet board: nothing speaks",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [
+          {
+            "athlete_id": "a",
+            "readiness_early_avg": 4,
+            "readiness_late_avg": 3.5,
+            "readiness_early_count": 3,
+            "readiness_late_count": 3,
+            "training_days_early": 0,
+            "training_days_late": 0,
+            "training_days_recorded_late": 0
+          }
+        ],
+        "closedGapDays": {
+          "a": {
+            "recovery": "2026-01-01"
+          }
+        }
+      },
+      "expected": []
+    }
+  ]
+}
