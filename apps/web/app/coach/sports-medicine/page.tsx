@@ -509,14 +509,23 @@ export default function SportsMedicinePage() {
       const mine = bumpHoldSeq(athleteId);
       const triedAt = Date.now();
       let hold: ActiveHold | null = null;
-      let failure: unknown = null;
+      // An explicit flag, not a nullable value: "failed" must never be read as "no hold" whatever was thrown.
+      let failed = false;
+      let refused = false;
       try {
         hold = await readActiveHold(athleteId);
       } catch (error) {
-        failure = error ?? new Error('hold read failed');
+        failed = true;
+        refused = error instanceof HoldReadRefused;
+      }
+      // A refused read (401 or 403) is about the SESSION, not this row: it ends the session even if this row's read was replaced,
+      // aborted or is busy now.
+      if (refused) {
+        endSession();
+        return;
       }
       if (signal.aborted || sessionEndedRef.current || holdSeq.current.get(athleteId) !== mine || busyRef.current.has(athleteId)) return;
-      if (!failure) {
+      if (!failed) {
         // A hold the board had not shown for this athlete is announced (a coach should hear it without looking for it).
         const before = rowsRef.current.find((row) => row.athlete_id === athleteId);
         if (hold && before && !before.hold) {
@@ -526,11 +535,6 @@ export default function SportsMedicinePage() {
         return;
       }
       bumpHoldSeq(athleteId);
-      // A refused read (401 or 403): the session ended. The board clears what it can no longer confirm and says to sign in again.
-      if (failure instanceof HoldReadRefused) {
-        endSession();
-        return;
-      }
       setRows((current) => current.map((row) => {
         if (row.athlete_id !== athleteId) return row;
         return row.hold

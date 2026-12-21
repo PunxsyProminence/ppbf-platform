@@ -451,6 +451,19 @@ describe('a refused read ends the session on the board', () => {
     expect(document.querySelector('[data-session-ended]')).not.toBeNull();
   });
 
+  it('a 401 from a read whose pass was replaced still ends the session (a 401 is about the session, not the row)', async () => {
+    await open();
+    let release!: () => void;
+    gates.set('a01', new Promise<void>((resolve) => { release = resolve; }));
+    await comeBack(); // pass 1: a01's read waits on the gate
+    await comeBack(); // pass 2 replaces pass 1; a01 is read again at once and says "no hold"
+    expect(document.querySelector('[data-session-ended]')).toBeNull();
+    holds.set('a01', { status: 401, hold: null });
+    await act(async () => { release(); });
+    await act(async () => { jest.advanceTimersByTime(50); });
+    expect(document.querySelector('[data-session-ended]')?.getAttribute('role')).toBe('alert');
+  });
+
   it('after the session ended no further re-read is sent', async () => {
     holds.set('a01', { status: 401, hold: null });
     await open();
