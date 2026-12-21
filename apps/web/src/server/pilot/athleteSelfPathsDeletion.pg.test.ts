@@ -418,7 +418,9 @@ describe('reads: the live athlete gets their own record; the deleted athlete is 
 // repeated a row at the boundary, or a comparison that lost its athlete filter, would show here.
 describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREVIEW-1 PR b1)', () => {
   const SHARED = [
-    // [id, athlete, microseconds]
+    // [id, athlete, microseconds]. zz-0-live sits in the NEXT millisecond (.124) and sorts before the .123 rows by id: if the
+    // cursor were ROUNDED (a boundary row at .1237 read as .124) instead of truncated, it would be repeated on the next page.
+    ['zz-0-live', LIVE_ATHLETE, '124200'],
     ['zz-a-live', LIVE_ATHLETE, '123100'],
     ['zz-b-other', DELETED_ATHLETE, '123200'],
     ['zz-c-live', LIVE_ATHLETE, '123300'],
@@ -428,7 +430,7 @@ describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREV
     ['zz-g-live', LIVE_ATHLETE, '123700'],
   ] as const;
 
-  test('two athletes and an unassigned clip in one millisecond: the live athlete pages through exactly their own clips, newest first, each once', async () => {
+  test.each([2, 3])('two athletes and an unassigned clip in one millisecond, pages of %i (a boundary row at .1237 ms): the live athlete pages through exactly their own clips, newest first, each once', async (pageSize) => {
     for (const [id, athlete, micros] of SHARED) {
       await activeClient!.query(
         `insert into pilot.video_sessions
@@ -440,11 +442,11 @@ describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREV
     }
     try {
       const seen: string[] = [];
-      let url = '/api/pilot/video/list?limit=2';
+      let url = `/api/pilot/video/list?limit=${pageSize}`;
       for (let page = 0; page < 10; page += 1) {
         const body = await expectOk(call(athletePrincipal(LIVE_ATHLETE), videoListGET, url));
         const items = body.items as Array<{ video_session_id: string; athlete_id: string }>;
-        expect(items.length).toBeLessThanOrEqual(2);
+        expect(items.length).toBeLessThanOrEqual(pageSize);
         for (const item of items) {
           expect(item.athlete_id).toBe(LIVE_ATHLETE);
           seen.push(item.video_session_id);
@@ -454,10 +456,10 @@ describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREV
           break;
         }
         const cursor = body.next_cursor as { before_at: string; before_id: string };
-        url = `/api/pilot/video/list?limit=2&before_at=${encodeURIComponent(cursor.before_at)}&before_id=${encodeURIComponent(cursor.before_id)}`;
+        url = `/api/pilot/video/list?limit=${pageSize}&before_at=${encodeURIComponent(cursor.before_at)}&before_id=${encodeURIComponent(cursor.before_id)}`;
       }
       // The 2026-01-01 clips are older than the seeded "now" clip, which comes first; none of the other people's clips appear.
-      expect(seen).toEqual([`video-${LIVE_ATHLETE}`, 'zz-g-live', 'zz-e-live', 'zz-c-live', 'zz-a-live']);
+      expect(seen).toEqual([`video-${LIVE_ATHLETE}`, 'zz-0-live', 'zz-g-live', 'zz-e-live', 'zz-c-live', 'zz-a-live']);
     } finally {
       await activeClient!.query(`delete from pilot.video_sessions where video_session_id = any($1::text[])`, [SHARED.map(([id]) => id)]);
     }

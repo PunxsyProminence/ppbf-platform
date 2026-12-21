@@ -83,7 +83,9 @@ function readFilmPage(data: unknown): FilmPage | null {
   return { items: body.items as VideoSession[], hasMore: body.has_more, cursor };
 }
 
-/* Newest first, the same two keys the server orders by. */
+/* Newest first, the same two keys the server orders by. The id tie-break is a plain string compare, where the database uses its
+   own collation: it is only used to decide which shown rows are older than a fresh page's last row, so a same-millisecond tie
+   at most keeps or drops one row until the next read. */
 function isOlderThan(row: VideoSession, than: VideoSession): boolean {
   const a = new Date(row.created_at).getTime();
   const b = new Date(than.created_at).getTime();
@@ -435,11 +437,10 @@ export default function AthleteVideoAnalysisPage() {
               </div>
             </div>
           ) : null}
-          {!listLoaded && !listError && videos.length === 0 ? (
-            <p role="status" className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
-              Loading…
-            </p>
-          ) : null}
+          {/* Always rendered, so a screen reader that only announces changes inside an existing live region speaks it. */}
+          <p role="status" className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+            {!listLoaded && !listError && videos.length === 0 ? 'Loading…' : ''}
+          </p>
           {listLoaded && !listError && !videoError && videos.length === 0 ? (
             <p className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
               No film yet. It shows up here when your coach puts some up.
