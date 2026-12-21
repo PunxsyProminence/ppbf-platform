@@ -14,6 +14,7 @@ import {
   type PersonalGoal,
 } from './achievements';
 import { listConfirmedMembershipsForAthlete } from './onePercentClub';
+import { readStoredChoices, type StoredChoices } from './earnedChoices';
 import { SESSION_SEAL_THRESHOLDS, readEarnedItems } from './earnedItems';
 import { WALL_MILESTONES } from './wallDisplay';
 import { CONSISTENCY_THRESHOLDS } from '@/src/shared/achievementPaths';
@@ -32,6 +33,10 @@ jest.mock('./onePercentClub', () => ({
   ...jest.requireActual('./onePercentClub'),
   listConfirmedMembershipsForAthlete: jest.fn(),
 }));
+jest.mock('./earnedChoices', () => ({
+  ...jest.requireActual('./earnedChoices'),
+  readStoredChoices: jest.fn(),
+}));
 
 const mockQuery = query as jest.Mock;
 const mockAwards = listMilestoneAwards as jest.Mock;
@@ -40,6 +45,17 @@ const mockRecognitions = listRecognitionsForAthlete as jest.Mock;
 const mockMemberships = listConfirmedMembershipsForAthlete as jest.Mock;
 const mockCompleted = countCompletedSessions as jest.Mock;
 const mockCoachName = getCoachDisplayName as jest.Mock;
+const mockStored = readStoredChoices as jest.Mock;
+
+/** What FC-2b stores, as readStoredChoices hands it back (earnedChoices.ts). */
+function stored(overrides: Partial<StoredChoices> & { bagged?: Array<[string, string]> } = {}): StoredChoices {
+  return {
+    finish: overrides.finish ?? null,
+    pinnedGoalId: overrides.pinnedGoalId ?? null,
+    display: new Map((overrides.bagged ?? []).map(([kind, key]) => [JSON.stringify([kind, key]), false])),
+    unlocked: overrides.unlocked ?? ['plank'],
+  };
+}
 
 const SEAL_ROWS = [
   { sessions: 13, earned_on: '2026-11-20' },
@@ -76,6 +92,7 @@ beforeEach(() => {
     (sql.includes('pilot.athlete_milestones') ? COACH_MARK_ROWS : SEAL_ROWS));
   mockCompleted.mockResolvedValue(14);
   mockCoachName.mockResolvedValue('Coach J.');
+  mockStored.mockResolvedValue(stored());
   mockAwards.mockResolvedValue([
     {
       athlete_id: ATHLETE,
@@ -154,13 +171,14 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
       title: 'Run a mile without stopping',
       reached_at: '2026-11-25T12:00:00.000Z',
       why_it_matters: 'My brother said I could not',
+      out: true,
     });
   });
 
   test('"why it matters" never goes to a guardian: the key is absent, not empty', async () => {
     const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'parent' });
     for (const reached of earned.goals_reached) {
-      expect(Object.keys(reached).sort()).toEqual(['goal_id', 'reached_at', 'title']);
+      expect(Object.keys(reached).sort()).toEqual(['goal_id', 'out', 'reached_at', 'title']);
     }
     expect(JSON.stringify(earned)).not.toContain('My brother said I could not');
   });
@@ -180,8 +198,8 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'coach' });
     expect(earned.athlete_id).toBe(ATHLETE);
     expect(earned.session_seals).toEqual([
-      { sessions: 13, earned_on: '2026-11-20' },
-      { sessions: 5, earned_on: '2026-10-02' },
+      { sessions: 13, earned_on: '2026-11-20', out: true },
+      { sessions: 5, earned_on: '2026-10-02', out: true },
     ]);
     expect(earned.milestones).toEqual([
       {
@@ -190,6 +208,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
         coach_display_name: 'Coach J.',
         note: 'Clean mile',
         awarded_at: '2026-11-21T18:00:00.000Z',
+        out: true,
       },
     ]);
     expect(earned.recognitions).toEqual([
@@ -199,10 +218,11 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
         kind: 'helped_someone',
         note: 'Held pads for the new kid',
         created_at: '2026-11-22T18:00:00.000Z',
+        out: true,
       },
     ]);
     expect(earned.one_percent_club).toEqual([
-      { nomination_id: 'nom-1', source: 'coach_nomination', milestone_key: null, decided_at: '2026-11-23T18:00:00.000Z' },
+      { nomination_id: 'nom-1', source: 'coach_nomination', milestone_key: null, decided_at: '2026-11-23T18:00:00.000Z', out: true },
     ]);
   });
 
@@ -210,9 +230,13 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
     expect(Object.keys(earned).sort()).toEqual([
       'athlete_id',
+      'finish',
+      'finish_waiting',
+      'finishes_unlocked',
       'goals_reached',
       'milestones',
       'one_percent_club',
+      'pinned_goal',
       'recognitions',
       'recognitions_capped',
       'recognitions_next',
@@ -298,5 +322,57 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     mockMemberships.mockRejectedValue(new Error('connection reset'));
     await expect(readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' }))
       .rejects.toThrow('connection reset');
+  });
+});
+
+describe('the athlete\'s choices, as the read applies them (FC-2b)', () => {
+  test('reads this athlete\'s stored choices in this gym', async () => {
+    await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'coach' });
+    expect(mockStored).toHaveBeenCalledWith(ORG, ATHLETE);
+  });
+
+  test('every item is out unless the athlete put it in the bag, by its own kind and key; every reader sees the same', async () => {
+    mockStored.mockResolvedValue(stored({
+      bagged: [['session_seal', '5'], ['recognition', 'rec-1'], ['goal', 'goal-older'], ['one_percent_club', 'nom-1'],
+        // The milestone's key under another kind, and a choice for an item that is not live: neither moves anything.
+        ['recognition', 'conditioning.mile_unbroken'], ['goal', 'goal-working']],
+    }));
+    for (const readerRole of ['athlete', 'coach', 'parent'] as const) {
+      const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole });
+      expect(earned.session_seals.map((seal) => [seal.sessions, seal.out])).toEqual([[13, true], [5, false]]);
+      expect(earned.milestones.map((entry) => entry.out)).toEqual([true]);
+      expect(earned.recognitions.map((entry) => entry.out)).toEqual([false]);
+      expect(earned.goals_reached.map((entry) => [entry.goal_id, entry.out])).toEqual([['goal-newer', true], ['goal-older', false]]);
+      expect(earned.one_percent_club.map((entry) => entry.out)).toEqual([false]);
+    }
+  });
+
+  test('the finish comes from the stored choice and the unlock statement, not from the lists on the page', async () => {
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'canvas', 'hide', 'brass'] }));
+    const all = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'parent' });
+    expect([all.finish, all.finishes_unlocked, all.finish_waiting]).toEqual(['hide', ['plank', 'canvas', 'hide', 'brass'], false]);
+
+    // No recognition on the page, yet hide stays unlocked: the second seal unlocks it too.
+    mockRecognitions.mockResolvedValue({ items: [], next: null });
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'hide'] }));
+    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).finish).toBe('hide');
+
+    // Its award went: plank shows, the choice is kept, and the picker is told it is waiting.
+    mockStored.mockResolvedValue(stored({ finish: 'hide', unlocked: ['plank', 'canvas'] }));
+    const fewer = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+    expect([fewer.finish, fewer.finishes_unlocked, fewer.finish_waiting]).toEqual(['plank', ['plank', 'canvas'], true]);
+  });
+
+  test('the pin carries the goal\'s own words and whether it is reached, to every reader, never why it matters', async () => {
+    mockStored.mockResolvedValue(stored({ pinnedGoalId: 'goal-working' }));
+    for (const readerRole of ['athlete', 'coach', 'parent'] as const) {
+      const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole });
+      expect(earned.pinned_goal).toEqual({ goal_id: 'goal-working', title: 'Run a mile without stopping', reached: false });
+    }
+    expect(JSON.stringify(await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'parent' })))
+      .not.toContain('My brother said I could not');
+
+    mockStored.mockResolvedValue(stored({ pinnedGoalId: 'goal-gone' }));
+    expect((await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' })).pinned_goal).toBeNull();
   });
 });

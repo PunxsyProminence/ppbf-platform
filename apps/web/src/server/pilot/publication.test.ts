@@ -500,6 +500,42 @@ describe('the claim will not publish a publication that is not cleared', () => {
 // rosters, footage their own GET /api/pilot/video/list withholds from them.
 // The scope is a predicate on the statement, so no unreachable athlete's row
 // is ever fetched into the process to be filtered afterwards.
+// VIDREVIEW-1 PR b2: the compliance queue's waiting lists read OLDEST first.
+describe('getOrganizationPublications oldest first (VIDREVIEW-1 PR b2)', () => {
+  test('oldestFirst orders ascending on the truncated date and the id, with no position when there is none', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { getOrganizationPublications } = await import('./publication');
+    await getOrganizationPublications('org-1', { status: 'pending_review', oldestFirst: true, limit: 51 });
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain("order by date_trunc('milliseconds', created_at) asc, publication_id asc limit");
+    expect(sql).not.toContain('::timestamptz');
+    expect(params).toEqual(['org-1', 'pending_review', 51]);
+  });
+
+  test('a position is a strict row-wise ">" on the same truncation, after the organization and status filters', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { getOrganizationPublications } = await import('./publication');
+    await getOrganizationPublications('org-1', {
+      status: 'draft',
+      oldestFirst: true,
+      limit: 51,
+      after: { createdAt: '2026-08-01T00:00:49.000Z', publicationId: 'pub-049' },
+    });
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain("(date_trunc('milliseconds', created_at), publication_id) > ($3::timestamptz, $4::text)");
+    expect(sql.indexOf('organization_id = $1')).toBeLessThan(sql.indexOf('> ($3::timestamptz'));
+    expect(params).toEqual(['org-1', 'draft', '2026-08-01T00:00:49.000Z', 'pub-049', 51]);
+  });
+
+  test('without oldestFirst the order is unchanged: newest first, no position', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    const { getOrganizationPublications } = await import('./publication');
+    await getOrganizationPublications('org-1', { status: 'published', limit: 500 });
+    const [sql] = mockQuery.mock.calls[0];
+    expect(sql).toContain('order by created_at desc limit');
+  });
+});
+
 describe('getOrganizationPublications athlete scope', () => {
   test('a supplied scope becomes a bound SQL predicate, not a post-query filter', async () => {
     mockQuery.mockResolvedValueOnce([]);

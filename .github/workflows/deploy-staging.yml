@@ -477,7 +477,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      # HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845).
+      # HEALTH-1 PR 1 (#2846; its plan PR #2845 was closed unmerged, so there is no plan file; see docs/AI_DELIVERY_PIPELINE.md, "Startup check (HEALTH-1)").
       #
       # Until proof 6 passes, only this workflow sends the startup check (App Overwatch's GO on
       # #2845, condition 2): deploy-production and release-one-approval are not touched.
@@ -496,12 +496,15 @@ jobs:
           LIVE="$RUNNER_TEMP/live-containers.json"
           az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
             --query properties.template.containers -o json > "$LIVE"
-          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json --container app-ppbf-staging; then
             echo "The serving version already carries the repo's startup check."
             exit 0
           fi
           BODY="$RUNNER_TEMP/probes-body.json"
-          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json --container app-ppbf-staging > "$BODY"
+          # The body is read once more BEFORE it is sent: the whole containers array, the same containers in the same order, the app's own container
+          # carrying exactly the repo's check and otherwise as read, every other container untouched. Anything else stops the release here.
+          node scripts/release-probes.mjs validate "$BODY" "$LIVE" deploy/containerapp-probes.json --container app-ppbf-staging
           # `az rest` does not wait for Azure to finish the change, so the new version may not exist
           # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
           OLD="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
@@ -519,7 +522,7 @@ jobs:
           # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
           # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
           # person decides first. Nothing has been changed when this stops.
-          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json --container app-ppbf-staging; then
             echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
             exit 1
           fi
@@ -548,7 +551,7 @@ jobs:
                 if [ "$PROVISIONING" = "Succeeded" ]; then
                   az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
                     --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
-                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json --container app-ppbf-staging
                   exit 0
                 fi
                 echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
@@ -769,13 +772,20 @@ jobs:
           test -n "$LATEST"
           az containerapp revision show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" \
             --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
-          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json --container app-ppbf-staging
 
       - name: Resolve Staging API Base URL
         run: |
           FQDN="$(az containerapp show --name app-ppbf-staging --resource-group "$RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
           test -n "$FQDN"
           echo "PILOT_GATE_BASE_URL=https://$FQDN" >> "$GITHUB_ENV"
+
+      # Azure's startup check calls any answer from 200 up to 400 healthy, so a /login that began to redirect would pass it.
+      # One real GET of the new staging version's /login, no cookie, no redirect followed, must answer exactly 200
+      # (docs/AI_DELIVERY_PIPELINE.md, "Startup check (HEALTH-1)"). A release that fails here stops before anything goes to production.
+      - name: Check Login Answers Exactly 200 With No Redirect
+        run: |
+          node scripts/release-probes.mjs login "$PILOT_GATE_BASE_URL"
 
       - name: Install Web Dependencies For Gate
         run: |
