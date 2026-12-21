@@ -66,21 +66,58 @@ Twin rules learned the hard way (ChatGPT review of #2925):
 - Sum with explicit left-to-right loops, never `sum()` (compensated in 3.12+).
 - Treat whole floats (`3.0`) as integers, as JavaScript does.
 
+## Golden vectors, second file (item 7b, first part)
+
+`golden/wellness_load_baseline.json` holds vectors for `readWellnessDeclines`
+(`wellnessTrend.ts`), `classifyLoadWeek`, `readLoadWeekCoverage` and
+`readLoadJumps` (`weeklySessionLoad.ts`, with CORE-13's ratio) and
+`buildPersonalBaselineSnapshot` (`formulas/baseline.ts`, formula MVP-09's stored
+baseline, count window and day window). Written by
+`apps/web/src/server/pilot/readersGolden.test.ts`; regenerate the same way:
+
+```sh
+cd apps/web
+PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/readersGolden
+cd ../..
+python3 -m pytest research/sim
+```
+
+The constants these readers use are the code's own; the vectors sit on both
+sides of each (the 1.0 shift and its 1e-9 tolerance, two check-ins, the 0.75
+rated share, four rest days, three usual weeks, the 8-12 window, the 28-day
+strict boundary) and none is ratified here. Twin modules: `wellness_trend.py`,
+`load_jumps.py`, `baseline.py`, with `js_compat.py` for `Number()` and `Date.parse`.
+
+Left out on purpose: the snapshot's `calculationKey` (a hash of the inputs) and
+`formulaVersion` (read from the registry); identity, not statistics.
+
 ## Known gaps
 
 - The Python suite is not in CI yet; run it by hand with any twin change.
+- `test_ratified_at_is_a_full_date_time[...T24:00:00Z]` in the first suite fails
+  on Python 3.14 (OBSERVED 2026-12-20, 3.14.6): 3.14's `fromisoformat` reads
+  `24:00:00` as the next midnight, as JavaScript does, so the twin accepts it
+  where the test (and the note below) say it refuses. Harmless to parity, but the
+  test's expectation needs a small fix of its own.
 - The twin reads `ratifiedAt` only as a full ECMAScript date-time
   (`YYYY-MM-DDTHH:MM:SS[.sss](Z|±HH:MM)`, offset at most ±23:59) naming a
   real calendar time.
   JavaScript's `Date.parse` accepts all of those and more (a date alone,
   `2026-02-30`, `24:00`, free text). So the twin refuses some dates the app
   accepts, and never accepts one the app refuses. `20260101` is refused by
-  both (Python's own `fromisoformat` would read it).
+  both (Python's own `fromisoformat` would read it). The baseline twin reads
+  timestamps the same way.
+- Baseline history with an unreadable `observedAt` is not vectored: JavaScript's
+  sort with a NaN comparator is implementation-defined.
+- `js_compat.js_number` reads plain decimal strings only; hex, `Infinity` and
+  underscored strings differ from `Number()` and no vector uses them.
+- A `d ** 2` instead of `d * d` in `baseline.py` is not caught by these vectors
+  (it differs only in rare last-bit cases; the twin keeps `d * d`).
 
-## Still to come (item 7, later slices)
+## Still to come (item 7b, later parts)
 
-Golden vectors and twins for `wellnessTrend`, `weeklySessionLoad.readLoadJumps`,
-`formulas/baseline` with `engine` MVP-09, the body-mass flag and Rules 1-7 end
-to end; then the synthetic generator, a CPU benchmark with the current rules as
+Golden vectors and twins for `calculatePersonalBaselineComparison` (MVP-09's
+raw and standardized change), the body-mass flag and progression Rules 1-7 end to
+end; then the synthetic generator, a CPU benchmark with the current rules as
 the control, the simulation runs and a proposed versioned threshold set for
 ratification.
