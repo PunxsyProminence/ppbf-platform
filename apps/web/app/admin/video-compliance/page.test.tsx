@@ -767,6 +767,33 @@ describe('the waiting lists page (VIDREVIEW-1 PR b2)', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'false');
   });
 
+  it('while not current, published and retracted rows allow no action, and a video has no source to play', async () => {
+    let reads = 0;
+    const PUB = [{ publication_id: 'pub-live', title: 'Live', description: 'd', athlete_id: 'ath-1', athlete_name: 'A', uploader_account_id: 'c', uploader_name: 'C', created_at: '2026-08-01T00:00:00.000Z' }];
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true, status: 'approved' });
+      reads += 1;
+      return reads === 1
+        ? jsonResponse(first({ items_more: false, items_next_cursor: null, published: PUB, retracted: [{ ...PUB[0], publication_id: 'pub-gone', title: 'Gone' }] }))
+        : jsonResponse({ error: 'down' }, false);
+    }) as unknown as typeof fetch;
+    const view = render(<VideoCompliancePage />);
+    await screen.findByText('Waiting 1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
+    await screen.findByText('The queue could not be refreshed. Try again.');
+    const retract = screen.getByRole('button', { name: 'Retract from distribution' });
+    const reopen = screen.getByRole('button', { name: 'Reopen for review' });
+    expect(retract).toHaveAttribute('aria-disabled', 'true');
+    expect(reopen).toHaveAttribute('aria-disabled', 'true');
+    const posts = () => (global.fetch as jest.Mock).mock.calls.filter(([, init]) => init?.method === 'POST').length;
+    const before = posts();
+    fireEvent.click(retract);
+    fireEvent.click(reopen);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(posts()).toBe(before);
+    expect(view.container.querySelector('video')?.getAttribute('src')).toBeNull();
+  });
+
   it('while not current, Show more is disabled too', async () => {
     let reads = 0;
     global.fetch = jest.fn(async (url: string, init?: RequestInit) => {

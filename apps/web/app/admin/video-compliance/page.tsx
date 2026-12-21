@@ -359,6 +359,8 @@ export default function VideoCompliancePage() {
   // directly back to published -- fresh review and fresh publish, each with
   // its own consent gate, still stand between it and distribution.
   async function lifecycle(publicationId: string, decision: 'retract' | 'reopen_review', reasonText = '') {
+    // A list that is not current allows no action of any kind (also an already-open retract reason form).
+    if (stale) return;
     let note = '';
     if (decision === 'retract') {
       note = reasonText.trim();
@@ -486,7 +488,8 @@ export default function VideoCompliancePage() {
                       {item.stream_url ? (
                         <video
                           controls={!stale}
-                          src={item.stream_url}
+                          // Nothing can play from a link minted before a failed refresh (it may predate a consent change).
+                          src={stale ? undefined : item.stream_url}
                           onPlay={(event) => { if (stale) event.currentTarget.pause(); }}
                           className="w-full rounded-[var(--r-md)] bg-black"
                         />
@@ -683,7 +686,8 @@ export default function VideoCompliancePage() {
                       <button
                         type="button"
                         disabled={pendingIds.has(row.publication_id)}
-                        onClick={() => setReasonFor({ publicationId: row.publication_id, decision: 'retract' })}
+                        aria-disabled={stale}
+                        onClick={() => { if (!stale) setReasonFor({ publicationId: row.publication_id, decision: 'retract' }); }}
                         className="btn--lever min-h-[44px] disabled:opacity-50"
                       >
                         Retract from distribution
@@ -726,6 +730,7 @@ export default function VideoCompliancePage() {
                       <button
                         type="button"
                         disabled={pendingIds.has(row.publication_id)}
+                        aria-disabled={stale}
                         onClick={() => void lifecycle(row.publication_id, 'reopen_review')}
                         className="btn--lever min-h-[44px] disabled:opacity-50"
                       >
