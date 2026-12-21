@@ -648,6 +648,12 @@ export async function getOrganizationPublications(
        Overwatch's ruling (Q1 = A). Still inside the organization and the
        deleted-athlete rule above. Ignored without athleteIds. */
     orSubmittedBy?: string;
+    /* OLDEST first (VIDREVIEW-1 PR b2): the compliance queue's two waiting lists, so the one that has waited longest is
+       never the one cut. Both keys ascending, the same millisecond truncation in the order and in the position
+       comparison (the column holds microseconds; a JSON date keeps milliseconds). `after` is the last row already read;
+       only with oldestFirst. */
+    oldestFirst?: boolean;
+    after?: { createdAt: string; publicationId: string };
   },
 ): Promise<VideoPublication[]> {
   let sql = `
@@ -685,7 +691,15 @@ export async function getOrganizationPublications(
     }
   }
 
-  sql += ` order by created_at desc limit $${params.length + 1}`;
+  if (filters?.oldestFirst) {
+    if (filters.after) {
+      sql += ` and (date_trunc('milliseconds', created_at), publication_id) > ($${params.length + 1}::timestamptz, $${params.length + 2}::text)`;
+      params.push(filters.after.createdAt, filters.after.publicationId);
+    }
+    sql += ` order by date_trunc('milliseconds', created_at) asc, publication_id asc limit $${params.length + 1}`;
+  } else {
+    sql += ` order by created_at desc limit $${params.length + 1}`;
+  }
   params.push(filters?.limit || 50);
 
   return query<VideoPublication>(sql, params);
