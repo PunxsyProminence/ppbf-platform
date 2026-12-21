@@ -94,6 +94,7 @@ import { GET as exportRosterGET } from '@/app/api/pilot/admin/export/roster/rout
 import { GET as pinDirectoryGET } from '@/app/api/pilot/admin/athlete-pin-directory/route';
 import { GET as researchRequirementsGET } from '@/app/api/pilot/shadow/research-requirements/route';
 import { GET as videoListGET } from '@/app/api/pilot/video/list/route';
+import { GYM_TIME_ZONE } from '@/lib/gymTime';
 
 import { athleteIdsForCoach, listActiveCoachCoverage } from './access';
 import { listMentorshipsForAthlete } from './achievements';
@@ -158,6 +159,10 @@ const THIRD = 'ATH-SB-THIRD';
 
 const CLASS_TODAY = 'class-sb-today';
 const CLASS_LAST_WEEK = 'class-sb-last-week';
+/* Saturday 00:00 of the gym's last completed week. The weekly trend counts weeks Monday to Sunday in the GYM's zone, not the
+   database's, so a seed taken from the database's own week start fell into the gym's CURRENT week (and was left out) for the
+   hours after Monday 00:00 UTC, before Monday in New York began. */
+const LAST_WEEK_SQL = `(date_trunc('week', now() at time zone '${GYM_TIME_ZONE}') - interval '2 days') at time zone '${GYM_TIME_ZONE}'`;
 /** Capacity 1, held by GONE. */
 const CLASS_SEAT = 'class-sb-seat';
 /** Capacity 1, held by LIVE -- the seat control. */
@@ -339,7 +344,7 @@ async function seed(client: Client): Promise<void> {
   );
   for (const [classId, start, capacity] of [
     [CLASS_TODAY, `now() - interval '1 minute'`, 20],
-    [CLASS_LAST_WEEK, `date_trunc('week', now()) - interval '2 days'`, 20],
+    [CLASS_LAST_WEEK, LAST_WEEK_SQL, 20],
     [CLASS_SEAT, `now() + interval '2 days'`, 1],
     [CLASS_FULL, `now() + interval '2 days'`, 1],
   ] as const) {
@@ -423,7 +428,7 @@ async function seed(client: Client): Promise<void> {
         `insert into pilot.scheduler_attendance (organization_id, attendance_id, class_id, athlete_id, status, method,
            checked_in_by_role, checked_in_by_account_id, checked_in_at)
          values ($1, $2, $3, $4, 'present', 'coach_override', 'coach', $5,
-                 ${classId === CLASS_TODAY ? `now() - interval '1 minute'` : `date_trunc('week', now()) - interval '2 days'`})`,
+                 ${classId === CLASS_TODAY ? `now() - interval '1 minute'` : LAST_WEEK_SQL})`,
         [ORG, `att-${k}-${classId}`, classId, athlete, COACH],
       );
     }
