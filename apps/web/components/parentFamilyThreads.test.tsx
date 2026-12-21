@@ -365,3 +365,47 @@ describe("seeing the gym's reply (half on screen, FC-05 Q-1 A)", () => {
     // That it is watched after the wait is proved with fake timers in ParentFamilyThreadsMarkRetry.test.tsx.
   });
 });
+
+// PMD-1c: the line about SHADOW, shown every time and only while the server says the feature is on.
+describe('the family-facing line about SHADOW (PMD-1c)', () => {
+  const LINE = /Gym staff read your messages\. A coach may use SHADOW, an AI helper, to draft a reply; SHADOW reads the messages in the thread as written\. The coach reads every draft, and nothing is sent without them\. The AI service.s provider may review samples of messages to prevent abuse\./;
+
+  test('absent while the server does not say the feature is on: no field, false, and a value that is not exactly true', async () => {
+    for (const extra of [{}, { ai_draft_notice: false }, { ai_draft_notice: 'true' }, { ai_draft_notice: 1 }, { ai_draft_notice: null }]) {
+      install(() => jsonResponse({ ok: true, items: [], ...extra }));
+      const view = render(<Hub activeChildId="ath_1" />);
+      await screen.findByText('You have not written to the coach yet.');
+      expect(screen.queryByText(LINE)).toBeNull();
+      expect(document.querySelector('[data-ai-draft-notice]')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  test('present, in App Overwatch\'s words, when the server says the feature is on, and it stays through a re-read', async () => {
+    let reads = 0;
+    install(() => {
+      reads += 1;
+      return jsonResponse({ ok: true, items: reads === 1 ? [] : [THREAD], ai_draft_notice: true });
+    });
+    render(<Hub activeChildId="ath_1" />);
+    expect(await screen.findByText(LINE)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Your message about First Child'), { target: { value: 'Hello' } });
+    fireEvent.submit(screen.getByLabelText('Your message about First Child').closest('form') as HTMLFormElement);
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+    expect(screen.getByText(LINE)).toBeInTheDocument();
+    expect(screen.getAllByText(LINE)).toHaveLength(1);
+  });
+
+  test('a read that turns the feature off takes the line away', async () => {
+    let reads = 0;
+    install(() => {
+      reads += 1;
+      return jsonResponse({ ok: true, items: [], ai_draft_notice: reads === 1 });
+    });
+    render(<Hub activeChildId="ath_1" />);
+    await screen.findByText(LINE);
+    fireEvent.change(screen.getByLabelText('Your message about First Child'), { target: { value: 'Hello' } });
+    fireEvent.submit(screen.getByLabelText('Your message about First Child').closest('form') as HTMLFormElement);
+    await waitFor(() => expect(screen.queryByText(LINE)).toBeNull());
+  });
+});
