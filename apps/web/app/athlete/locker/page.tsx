@@ -173,8 +173,7 @@ export default function AthleteEarnedPage() {
       onItem: (kind, key, out) => send('item', { item: { kind, key, out } }, (e) => withItemOut(e, kind, key, out)),
       onFinish: (finish) => send('finish', { finish }, (e) => ({ ...e, finish, finish_waiting: false })),
       onPin: (goalId) => {
-        const stray = earned.pinned_goal?.goal_id === goalId ? earned.pinned_goal : null;
-        const goal = pinnable?.find((each) => each.goal_id === goalId) ?? stray;
+        const goal = pinnable?.find((each) => each.goal_id === goalId) ?? null;
         send('pin', { pinned_goal_id: goalId }, (e) => ({ ...e, pinned_goal: goal }));
       },
     }

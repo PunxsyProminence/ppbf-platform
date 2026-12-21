@@ -326,6 +326,9 @@ describe('what the two reviews of FC-2c found', () => {
     expect(screen.getByRole('alert').textContent).toBe('');
     await flip('13 sessions logged');
     expect(screen.getByRole('status').textContent).toBe('');
+    // Both lines sit together, kept in view while the card scrolls.
+    expect(screen.getByRole('status').parentElement).toBe(screen.getByRole('alert').parentElement);
+    expect(screen.getByRole('status').parentElement?.className).toContain('sticky');
   });
 
   test('the alert names each setting that could not be saved', async () => {
