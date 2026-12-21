@@ -209,9 +209,12 @@ export default function SportsMedicinePage() {
   // HOLDREAD-1 follow-up: the session ended (a hold read answered 401 or 403). The board stops showing what it can no longer confirm:
   // no hold, no clearance, no last-known anything, and says to sign in again (App Overwatch's ruling, 2026-12-20).
   const [sessionEnded, setSessionEnded] = useState(false);
+  // Set at once, inside endSession (not by an effect after the render): an answer that was already in flight must not repaint a hold under the banner.
+  const sessionEndedRef = useRef(false);
   // Holds a return found that the board had not shown ("A hold was found for {name}."), announced as an alert. Reset at the start of each pass.
   const [foundHolds, setFoundHolds] = useState<ReadonlyArray<{ athlete_id: string; name: string }>>([]);
   const endSession = useCallback(() => {
+    sessionEndedRef.current = true;
     setSessionEnded(true);
     setFoundHolds([]);
     setRows((current) => current.map((row) => ({
@@ -431,6 +434,8 @@ export default function SportsMedicinePage() {
   // shared with the re-read on return). `readAt` is when the read was made.
   const settleHold = useCallback(
     (athleteId: string, settled: { hold: ActiveHold | null; hold_read: HoldRead }, readAt: number) => {
+      // After the session ended nothing is painted on the board: a late answer must not put a hold back under the sign-in banner.
+      if (sessionEndedRef.current) return;
       bumpHoldSeq(athleteId);
       // A read that finds this athlete's hold carrying the kept sentences
       // means they saved: they are not offered again once it is lifted.
@@ -489,13 +494,11 @@ export default function SportsMedicinePage() {
   const rowsRef = useRef<ClearanceRow[]>([]);
   const findRef = useRef('');
   const loadingRef = useRef(true);
-  const sessionEndedRef = useRef(false);
   useEffect(() => {
     rowsRef.current = rows;
     findRef.current = findText;
     loadingRef.current = loading;
-    sessionEndedRef.current = sessionEnded;
-  }, [rows, findText, loading, sessionEnded]);
+  }, [rows, findText, loading]);
   /* HOLDREAD-1 (6A-F1): the holds of the athletes on screen, read again when the coach comes back to the board.
      One GET of the per-athlete route each (a coach has no org-wide hold list, by design). The answer is applied
      only if nothing wrote to or refreshed that athlete meanwhile and the athlete is not busy NOW. A failed read
@@ -512,7 +515,7 @@ export default function SportsMedicinePage() {
       } catch (error) {
         failure = error ?? new Error('hold read failed');
       }
-      if (signal.aborted || holdSeq.current.get(athleteId) !== mine || busyRef.current.has(athleteId)) return;
+      if (signal.aborted || sessionEndedRef.current || holdSeq.current.get(athleteId) !== mine || busyRef.current.has(athleteId)) return;
       if (!failure) {
         // A hold the board had not shown for this athlete is announced (a coach should hear it without looking for it).
         const before = rowsRef.current.find((row) => row.athlete_id === athleteId);
@@ -1098,13 +1101,15 @@ export default function SportsMedicinePage() {
 
           {/* A hold a return found that the board had not shown. An alert, not a status: it is a safety fact a coach should hear. */}
           {foundHolds.length > 0 ? (
-            <div className="alert alert--warning" role="alert" data-new-hold-alert>
-              <span className="alert-icon" aria-hidden="true">▲</span>
-              <div className="alert-body">
-                {foundHolds.map((found) => (
-                  <p key={found.athlete_id} className="alert-msg">{`A hold was found for ${found.name}.`}</p>
-                ))}
-              </div>
+            <div data-new-hold-alert>
+              {foundHolds.map((found) => (
+                <div key={found.athlete_id} className="alert alert--warning" role="alert" data-new-hold-alert-for={found.athlete_id}>
+                  <span className="alert-icon" aria-hidden="true">▲</span>
+                  <div className="alert-body">
+                    <p className="alert-msg">{`A hold was found for ${found.name}.`}</p>
+                  </div>
+                </div>
+              ))}
             </div>
           ) : null}
 
@@ -1334,7 +1339,7 @@ export default function SportsMedicinePage() {
                         data-hold-age={row.athlete_id}
                         className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]"
                       >
-                        {`Last checked ${formatGymTimeOfDay(row.hold_read_at ?? clockNow) ?? 'earlier'}; the re-check failed, so this hold may have changed. `}
+                        {`Last checked ${(row.hold_read_at ? formatGymTimeOfDay(row.hold_read_at) : null) ?? 'earlier'}; the re-check failed, so this hold may have changed. `}
                         <button
                           type="button"
                           className="btn btn--ghost"

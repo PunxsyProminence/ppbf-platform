@@ -410,10 +410,10 @@ describe('rows waiting in the queue, and a hold a return finds', () => {
     await open();
     holds.set('a01', { status: 200, hold: holdFor('a01', 'Placed elsewhere today.') });
     await comeBack();
-    const alert = document.querySelector('[data-new-hold-alert]');
+    const alert = document.querySelector('[data-new-hold-alert-for="a01"]');
     expect(alert?.getAttribute('role')).toBe('alert');
     expect(alert?.textContent).toContain('A hold was found for Athlete 01.');
-    expect(alert?.textContent).not.toContain('Athlete 02');
+    expect(document.querySelector('[data-new-hold-alert]')?.textContent).not.toContain('Athlete 02');
     // The next return starts clean: the hold is shown now, so nothing new is found.
     await comeBack();
     expect(document.querySelector('[data-new-hold-alert]')).toBeNull();
@@ -433,6 +433,22 @@ describe('a refused read ends the session on the board', () => {
     expect(banner?.textContent).toContain('Your session has ended. Sign in again to see holds.');
     expect(banner?.querySelector('a')?.getAttribute('href')).toBe('/login');
     expect(text()).not.toMatch(/Last checked .*; the re-check failed/);
+  });
+
+  it('an answer that was already in flight when the session ended does not repaint a hold under the banner', async () => {
+    roster = names(3);
+    await open();
+    let release!: () => void;
+    gates.set('a02', new Promise<void>((resolve) => { release = resolve; }));
+    holds.set('a01', { status: 401, hold: null });
+    holds.set('a02', { status: 200, hold: holdFor('a02', 'Late answer that must not show.') });
+    await comeBack();
+    // a01's 401 ended the session while a02's read is still waiting; now a02's 200 lands.
+    expect(document.querySelector('[data-session-ended]')).not.toBeNull();
+    await act(async () => { release(); });
+    await act(async () => { jest.advanceTimersByTime(50); });
+    expect(text()).not.toContain('Late answer that must not show.');
+    expect(document.querySelector('[data-session-ended]')).not.toBeNull();
   });
 
   it('after the session ended no further re-read is sent', async () => {
