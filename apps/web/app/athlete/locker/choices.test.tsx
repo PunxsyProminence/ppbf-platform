@@ -404,3 +404,20 @@ describe('what the two reviews of FC-2c found', () => {
     expect(sealSwitch('13 sessions logged').checked).toBe(true);
   });
 });
+
+test('while another athlete\'s goals are still being read, or cannot be read, the last athlete\'s are never offered', async () => {
+  await renderPage();
+  expect(screen.getByRole('combobox', { name: 'Pinned goal' })).toBeTruthy();
+  const other = held();
+  goalsRead = () => other.response;
+  signedIn = 'ath-other';
+  earnedRead = () => Promise.resolve(json(200, { ...EARNED, athlete_id: 'ath-other' }));
+  await comeBack();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(document.body.textContent).not.toContain('Run a mile without stopping');
+  await act(async () => {
+    other.release(500, { ok: false });
+  });
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(document.body.textContent).not.toContain('Skip rope for five minutes');
+});
