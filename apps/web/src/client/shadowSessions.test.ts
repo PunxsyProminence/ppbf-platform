@@ -247,6 +247,26 @@ describe('restored citations', () => {
     expect(restored.citations).toEqual([withPassage, citation]);
   });
 
+  test('a reopened citation keeps its study-population labels, and a server that sends none sends none (U2, D24)', async () => {
+    const row = (cited: Record<string, unknown>) => ({
+      ...base, citations: [{ ...citation, ...cited }],
+    });
+    const fetchImpl = jest.fn().mockResolvedValue(jsonResponse({
+      success: true,
+      messages: [
+        row({ studyPopulation: 'adolescents', populationApplicability: 'applies' }),
+        row({}),
+      ],
+    }));
+    const messages = await loadOwnedShadowSessionMessages('', 'c-1', undefined, fetchImpl);
+    expect(messages[0].citations?.[0]).toMatchObject({ studyPopulation: 'adolescents', populationApplicability: 'applies' });
+    expect(messages[1].citations?.[0]).not.toHaveProperty('studyPopulation');
+    expect(messages[1].citations?.[0]).not.toHaveProperty('populationApplicability');
+    await expect(loadOwnedShadowSessionMessages('', 'c-1', undefined, jest.fn().mockResolvedValue(jsonResponse({
+      success: true, messages: [row({ studyPopulation: 3 })],
+    })))).rejects.toThrow(/malformed/);
+  });
+
   test('an answer stored without citations restores with none, not an empty block', () => {
     const restored = mapStoredShadowMessage({ ...base, citations: [] });
     expect(restored.citations).toBeUndefined();
