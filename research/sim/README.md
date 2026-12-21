@@ -91,6 +91,21 @@ strict boundary) and none is ratified here. Twin modules: `wellness_trend.py`,
 Left out on purpose: the snapshot's `calculationKey` (a hash of the inputs) and
 `formulaVersion` (read from the registry); identity, not statistics.
 
+## Golden vectors, third file (item 7b, part 2)
+
+`golden/baseline_comparison_body_mass.json` holds vectors for
+`calculatePersonalBaselineComparison` (`formulas/engine.ts`, formula MVP-09's raw and
+standardized change against the baseline: count window and day window with the SD
+floor, every refusal in the order the checks run, the short-baseline warning) and
+`summarizeBodyMass` (`athleteBodyMass.ts`: the latest weigh-in, the 7-day change, the
+largest change inside the window, the flag and its sentence, the correctable entries;
+MVP-12's change is the plain difference there). Written by
+`apps/web/src/server/pilot/baselineBodyMassGolden.test.ts` the same way
+(`PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/baselineBodyMassGolden`). The body-mass
+vectors start from the rows the SQL returns (`./db` is mocked), so the query itself is
+not covered. Twins: `baseline_comparison.py`, `body_mass.py`; the shared comparison
+used by the new suite is `tests/golden_compare.py`.
+
 ## Known gaps
 
 - The Python suite is not in CI yet; run it by hand with any twin change.
@@ -116,8 +131,7 @@ Left out on purpose: the snapshot's `calculationKey` (a hash of the inputs) and
 
 ## Still to come (item 7b, later parts)
 
-Golden vectors and twins for `calculatePersonalBaselineComparison` (MVP-09's
-raw and standardized change), the body-mass flag and progression Rules 1-7 end to
-end; then the synthetic generator, a CPU benchmark with the current rules as
+Golden vectors and twins for progression Rules 1-7 end to end, and the Python
+suite in CI; then the synthetic generator, a CPU benchmark with the current rules as
 the control, the simulation runs and a proposed versioned threshold set for
 ratification.

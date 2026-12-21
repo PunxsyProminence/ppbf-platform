@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _DECIMAL = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 _ES_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)")
@@ -55,3 +55,23 @@ def parse_ms(value) -> float:
         return math.nan
     delta = moment - _EPOCH
     return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+
+
+def js_round(value: float) -> float:
+    """``Math.round``: halves go toward +infinity (Python's ``round`` goes to even)."""
+    if not math.isfinite(value):
+        return value
+    return float(math.floor(value + 0.5))
+
+
+def iso_from_ms(ms) -> str:
+    """``new Date(ms).toISOString()`` for a whole-millisecond instant in years 0001-9999."""
+    moment = _EPOCH + timedelta(milliseconds=int(ms))
+    return f"{moment:%Y-%m-%dT%H:%M:%S}.{int(ms) % 1000:03d}Z"
+
+
+def number_text(value) -> str:
+    """A number as JavaScript prints it in a template string (150.0 is "150")."""
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e21:
+        return str(int(value))
+    return repr(value)
