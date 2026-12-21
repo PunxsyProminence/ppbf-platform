@@ -62,6 +62,8 @@ function controls(overrides: Partial<LockerChoiceControls> = {}): LockerChoiceCo
   return { pinnable: PINNABLE, onItem: jest.fn(), onFinish: jest.fn(), onPin: jest.fn(), ...overrides };
 }
 
+const PIN_SEEN = 'Your coaches and a linked parent can see a pinned goal.';
+
 const CALL_A = 'These change only how your Locker looks. Everything you earned stays here, and anyone who can open your Locker sees it the same way.';
 
 describe('every reader sees the same Locker', () => {
@@ -77,6 +79,7 @@ describe('every reader sees the same Locker', () => {
     expect(screen.queryAllByRole('radio')).toEqual([]);
     expect(screen.queryAllByRole('combobox')).toEqual([]);
     expect(document.body.textContent).not.toContain(CALL_A);
+    expect(document.body.textContent).not.toContain(PIN_SEEN);
   });
 
   test('an item with no stored choice is out (call (b)); a reached pin is not "working toward"', () => {
@@ -167,6 +170,9 @@ describe('the athlete\'s controls', () => {
       'No pinned goal', 'Run a mile without stopping', 'Skip rope for five minutes',
     ]);
     expect(pin.value).toBe('g-2');
+    // Who can see the pinned words, next to the control and as its description (App Overwatch, PR 2943 comment 7897710523).
+    expect(document.getElementById(String(pin.getAttribute('aria-describedby')))?.textContent).toBe(PIN_SEEN);
+    expect(pin.parentElement?.textContent).toContain(PIN_SEEN);
     fireEvent.change(pin, { target: { value: 'g-1' } });
     expect(choice.onPin).toHaveBeenLastCalledWith('g-1');
     fireEvent.change(pin, { target: { value: '' } });
@@ -182,6 +188,7 @@ describe('the athlete\'s controls', () => {
     const { unmount } = render(<EarnedItemsCard earned={{ ...LOCKER, pinned_goal: null }} audience="athlete" choices={controls({ pinnable: [] })} />);
     expect(screen.getByText('No goal in your own words to pin yet.')).toBeTruthy();
     expect(screen.queryByRole('combobox')).toBeNull();
+    expect(document.body.textContent).not.toContain(PIN_SEEN);
     unmount();
 
     render(

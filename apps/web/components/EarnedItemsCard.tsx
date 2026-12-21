@@ -235,11 +235,14 @@ function LockerPart({ earned, isFamily, choices }: {
                 id={`${id}-pin`}
                 className="mt-[var(--s2)] block min-h-[var(--tap)] w-full rounded-[var(--r-md)] bg-[rgba(0,0,0,.3)] px-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]"
                 value={pin?.goal_id ?? ''}
+                aria-describedby={`${id}-pin-seen`}
                 onChange={(event) => choices.onPin(event.target.value || null)}
               >
                 <option value="">No pinned goal</option>
                 {pinOptions.map((goal) => <option key={goal.goal_id} value={goal.goal_id}>{goal.title}</option>)}
               </select>
+              {/* App Overwatch's words (PR 2943, comment 7897710523): who can see the pinned words. */}
+              <p id={`${id}-pin-seen`} className={DETAIL}>Your coaches and a linked parent can see a pinned goal.</p>
             </div>
           )}
         </>
