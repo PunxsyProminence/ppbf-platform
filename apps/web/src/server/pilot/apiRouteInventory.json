@@ -16197,6 +16197,56 @@
     "notes": "coachForAthlete gets principal, enforces role coach and assertActorCanAccessAthlete (a refusal is 404, a failed check 500). Explicit draft request counts against the SHADOW chat rate limits (429), signs only with a server-only HKDF key (503 when the deployment secret is absent), reads the athlete's coach-set limits through SHADOW chat's own helper (a minor with a limit not set gets no draft), reads scoped formula + approved Library (score-gap gate applies; the search logs its usual shadow.library.search telemetry row) and calls the Azure model, then runs SHADOW chat's response validator on the draft text, but stores no recommendation, audit entry or evidence; explicit save rechecks formula and evidence (that search logs telemetry too), locks the live athlete row, and inserts one provisional recommendation with same-transaction audit attribution."
   },
   {
+    "path": "/api/pilot/shadow/family-reply-draft",
+    "gate": "requirePrincipal (coach only) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": []
+    },
+    "id": "app/api/pilot/shadow/family-reply-draft/route.ts#GET",
+    "method": "GET",
+    "writes": false,
+    "notes": "Flag off (or no/future go-live floor) answers the same plain 404 as a non-coach, after the session and before anything else is read. Then role coach and assertActorCanAccessAthlete (a refusal is 404). No model call and no thread text: whether the coach may see the draft button. Cache-Control no-store."
+  },
+  {
+    "path": "/api/pilot/shadow/family-reply-draft",
+    "gate": "requirePrincipal (coach only) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": []
+    },
+    "id": "app/api/pilot/shadow/family-reply-draft/route.ts#POST",
+    "method": "POST",
+    "writes": true,
+    "notes": "Same gates as GET, then the thread is re-read through listFamilyThreadsForStaff (role, reach and seat again in its SQL; a thread not on the athlete is 404). Only athlete_id, thread_id and an optional note (500 chars, no NUL) are read from the body. Counts against the SHADOW chat and chat_daily limits (429), calls the Azure model with only post text, sender roles and the note, and runs validateShadowResponse on the draft. Stores nothing, sends nothing: the coach sends through the existing reply route. Cache-Control no-store."
+  },
+  {
     "id": "app/api/pilot/shadow/recommendations/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/shadow/recommendations",

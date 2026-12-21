@@ -55,6 +55,9 @@ const ALLOWED_FILES = new Set([
   // The draft GET reads formulas without invoking Azure, and the POST failure
   // returns an unavailable draft rather than blocking the coach's core work.
   'src/server/pilot/shadowCoachRecommendation.ts',
+  // Coach-requested SHADOW draft of a reply in a family thread (PMD-1a): flag off by default, coach only, nothing stored or sent;
+  // a refusal or an outage returns no draft and the coach writes the reply themselves, so no core path waits on it.
+  'src/server/pilot/shadowFamilyReplyDraft.ts',
   'src/server/pilot/pilotOpsReadiness.ts',
 ]);
 
