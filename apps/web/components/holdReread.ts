@@ -6,17 +6,15 @@ import { useEffect, useState } from 'react';
  * HOLDREAD-1 (6A-F1; plan docs/current/HOLDREAD1_PLAN.md, #2849): the medical hold board re-reads the holds
  * of the athletes on screen when the coach comes back to it. These are its constants and pure pieces, so
  * each can be tested on its own. The board (app/coach/sports-medicine/page.tsx) does the reading and the
- * settling; this file decides WHICH rows, HOW MANY AT ONCE, and WHEN a row's age is worth saying.
+ * settling; this file decides WHICH rows, in WHAT ORDER and batches, HOW MANY AT ONCE, and WHEN a row's age is worth saying.
  */
 
 /**
- * The most athletes re-read on one return. One GET of the per-athlete training-holds route each, so this is
- * also the read count per return. ROSTER SIZE: to confirm from the live app (UNVERIFIED by the build lane
- * when this was written); if the roster in view is usually larger, raise this or page the board.
+ * Every athlete SHOWN is re-read on a return (App Overwatch's ruling, 2026-12-20: the safety goal, another coach's hold showing on
+ * return, outranks the earlier cap and the 60 s per-row floor). They are read in batches of this size, one batch after the other,
+ * so a long roster is read in order and the queue can stop between batches when the page is hidden.
  */
-export const HOLD_REREAD_CAP = 25;
-/** A row tried less than this long ago is not tried again on a return (per ROW, by last attempt). */
-export const HOLD_REREAD_FLOOR_MS = 60_000;
+export const HOLD_REREAD_BATCH = 25;
 /** How many holds are read at once within a pass. */
 export const HOLD_REREAD_CONCURRENCY = 3;
 /** A row whose last successful read is this old says how old it is ("as of 3:42 PM"). */
@@ -31,37 +29,39 @@ export interface RereadCandidate {
 }
 
 /**
- * Which of the SHOWN rows to re-read now: not busy (a write in flight owns its row), last attempt at least
- * HOLD_REREAD_FLOOR_MS ago, oldest attempt first (so a row that fails every time takes its turn like any other
- * and the cap rotates), at most `cap`.
+ * Which of the SHOWN rows to re-read now: every one that is not busy (a write in flight owns its row), the oldest attempt first
+ * (so a row that fails every time takes its turn like any other). No cap and no per-row floor on a return.
  */
-export function chooseRowsToReread(
-  shown: readonly RereadCandidate[],
-  busy: ReadonlySet<string>,
-  now: number,
-  cap: number = HOLD_REREAD_CAP,
-  floorMs: number = HOLD_REREAD_FLOOR_MS,
-): string[] {
+export function chooseRowsToReread(shown: readonly RereadCandidate[], busy: ReadonlySet<string>): string[] {
   return shown
-    .filter((row) => !busy.has(row.athlete_id) && now - (row.hold_tried_at ?? 0) >= floorMs)
+    .filter((row) => !busy.has(row.athlete_id))
     .sort((a, b) => (a.hold_tried_at ?? 0) - (b.hold_tried_at ?? 0))
-    .slice(0, Math.max(0, cap))
     .map((row) => row.athlete_id);
 }
 
+/** `items` in order, in groups of at most `size` (at least 1). */
+export function inBatches<T>(items: readonly T[], size: number): T[][] {
+  const step = Math.max(1, Math.floor(size));
+  const groups: T[][] = [];
+  for (let at = 0; at < items.length; at += step) groups.push(items.slice(at, at + step));
+  return groups;
+}
+
 /**
- * Runs `work` over `ids`, at most `limit` at a time, and starts no new one once `signal` is aborted. A
- * worker that throws does not stop the others (each row settles on its own answer).
+ * Runs `work` over `ids`, at most `limit` at a time, and starts no new one once `signal` is aborted or `shouldStop()` says so
+ * (checked before EACH request: a page that went hidden stops the queue). A worker that throws does not stop the others (each
+ * row settles on its own answer).
  */
 export async function runLimited(
   ids: readonly string[],
   limit: number,
   signal: AbortSignal,
   work: (id: string) => Promise<void>,
+  shouldStop?: () => boolean,
 ): Promise<void> {
   let next = 0;
   const lane = async () => {
-    while (!signal.aborted && next < ids.length) {
+    while (!signal.aborted && !shouldStop?.() && next < ids.length) {
       const id = ids[next];
       next += 1;
       try {
