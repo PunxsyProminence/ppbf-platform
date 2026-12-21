@@ -46,6 +46,25 @@ describe('askLibrary', () => {
     expect(result.evidence[0].sourceTitle).toBe('SHADOW Canonical Authority Model');
   });
 
+  test('the population label and applicability call come through when the server sends them, and only then (U2, D24)', async () => {
+    const labelled = {
+      ...claim,
+      evidence: [
+        { ...claim.evidence[0], study_population: 'adults', population_applicability: 'pending' },
+        { ...claim.evidence[0], study_population: 7 },
+        claim.evidence[0],
+      ],
+    };
+    const fetchImpl = jest.fn(async () => jsonResponse(200, { ok: true, claim: labelled }));
+
+    const result = await askLibrary('', 'q', fetchImpl as unknown as typeof fetch);
+
+    expect(result.evidence[0]).toMatchObject({ studyPopulation: 'adults', populationApplicability: 'pending' });
+    expect(result.evidence[1]).not.toHaveProperty('studyPopulation');
+    expect(result.evidence[2]).not.toHaveProperty('studyPopulation');
+    expect(result.evidence[2]).not.toHaveProperty('populationApplicability');
+  });
+
   test('long snippets are truncated for display, not dumped whole', async () => {
     const longClaim = {
       ...claim,

@@ -18,6 +18,9 @@ export interface LibraryEvidenceItem {
   documentName: string;
   authorityTier: number;
   snippet: string;
+  /** Who the study was done on and a curator's applicability call (OD-2026-12-20-004 D24, U2); absent from an older server. */
+  studyPopulation?: string;
+  populationApplicability?: string;
 }
 
 export type LibraryConfidenceLevel = 'high' | 'medium' | 'low' | 'none';
@@ -98,6 +101,8 @@ function parseEvidence(value: unknown): LibraryEvidenceItem[] {
         snippet: entry.text_content.length > 280
           ? `${entry.text_content.slice(0, 280).trimEnd()}…`
           : entry.text_content,
+        ...(typeof entry.study_population === 'string' ? { studyPopulation: entry.study_population } : {}),
+        ...(typeof entry.population_applicability === 'string' ? { populationApplicability: entry.population_applicability } : {}),
       });
     }
   }

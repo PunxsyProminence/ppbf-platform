@@ -173,6 +173,47 @@ describe('background Heavy Bag completion parity with the synchronous path', () 
     expect(completedOutput.evidenceSourceGraded).toBe(true);
   });
 
+  // U2 (OD-2026-12-20-004 D24): the receipts of a queued answer carry the same population labels as a live one.
+  test('the completed answer\'s citations carry the source\'s population label and applicability call', async () => {
+    const job = heavyBagJob();
+    const snapshot = job.inputPayload.evidenceSnapshot as { citationCatalog: Array<Record<string, unknown>> };
+    snapshot.citationCatalog[0].studyPopulation = 'adolescents';
+    snapshot.citationCatalog[0].populationApplicability = 'applies_with_limits';
+    mockClaimNextJob.mockResolvedValue(job);
+    llmReply(`The rotation the gym already logged supports a tighter pivot drill. [E:${LIBRARY_ID}]`);
+
+    await processNextShadowJob();
+
+    const completedOutput = mockCompleteJob.mock.calls[0][1] as { citations: Array<Record<string, unknown>> };
+    expect(completedOutput.citations[0]).toMatchObject({
+      evidenceId: LIBRARY_ID, studyPopulation: 'adolescents', populationApplicability: 'applies_with_limits',
+    });
+  });
+
+  test('a job queued before the labels existed still completes, and its citation carries none', async () => {
+    mockClaimNextJob.mockResolvedValue(heavyBagJob());
+    llmReply(`The rotation the gym already logged supports a tighter pivot drill. [E:${LIBRARY_ID}]`);
+
+    await processNextShadowJob();
+
+    const completedOutput = mockCompleteJob.mock.calls[0][1] as { resultStatus: string; citations: Array<Record<string, unknown>> };
+    expect(completedOutput.resultStatus).toBe('ok');
+    expect(completedOutput.citations[0]).not.toHaveProperty('studyPopulation');
+    expect(completedOutput.citations[0]).not.toHaveProperty('populationApplicability');
+  });
+
+  test('a label of the wrong type is a malformed binding, refused like any other field', async () => {
+    const job = heavyBagJob();
+    (job.inputPayload.evidenceSnapshot as { citationCatalog: Array<Record<string, unknown>> }).citationCatalog[0].studyPopulation = 3;
+    mockClaimNextJob.mockResolvedValue(job);
+    llmReply(`Keep the pivot tight. [E:${LIBRARY_ID}]`);
+
+    await processNextShadowJob();
+
+    expect(mockCompleteJob).not.toHaveBeenCalled();
+    expect(mockFailJob).toHaveBeenCalled();
+  });
+
   // F-161 (d), sync parity: the live chat grades an uncited answer that says
   // the Library has nothing on the question as Research Needed; a queued one
   // must grade the same, not Experimental.
