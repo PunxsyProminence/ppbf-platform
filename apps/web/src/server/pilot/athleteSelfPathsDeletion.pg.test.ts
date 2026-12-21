@@ -418,12 +418,14 @@ describe('reads: the live athlete gets their own record; the deleted athlete is 
 // repeated a row at the boundary, or a comparison that lost its athlete filter, would show here.
 describe('video/list GET: My Film pages never carry anyone else\'s clips (VIDREVIEW-1 PR b1)', () => {
   const SHARED = [
-    // [id, athlete, microseconds]. zz-0-live sits in the NEXT millisecond (.124) and sorts before the .123 rows by id: if the
+    // [id, athlete, microseconds]. The microseconds do NOT rise with the ids (zz-c .1239 is later than zz-e .1235 and zz-g .1237), so
+    // ordering by raw created_at gives a different sequence from (millisecond, id): a route that dropped date_trunc from its ORDER BY fails.
+    // zz-0-live sits in the NEXT millisecond (.124) and sorts before the .123 rows by id: if the
     // cursor were ROUNDED (a boundary row at .1237 read as .124) instead of truncated, it would be repeated on the next page.
     ['zz-0-live', LIVE_ATHLETE, '124200'],
     ['zz-a-live', LIVE_ATHLETE, '123100'],
     ['zz-b-other', DELETED_ATHLETE, '123200'],
-    ['zz-c-live', LIVE_ATHLETE, '123300'],
+    ['zz-c-live', LIVE_ATHLETE, '123900'],
     ['zz-d-unassigned', null, '123400'],
     ['zz-e-live', LIVE_ATHLETE, '123500'],
     ['zz-f-other', DELETED_ATHLETE, '123600'],
