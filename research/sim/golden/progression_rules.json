@@ -816,6 +816,40 @@
       ]
     },
     {
+      "id": "r4-controlled-half-rounds-up",
+      "fn": "deriveSuggestions",
+      "covers": "a controlled rate of 1 of 8 (12.5%) reads 13%, as the live rate does",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "transferFailures": [
+          {
+            "athlete_id": "a",
+            "metric_kind": "cross",
+            "controlled_makes": 1,
+            "controlled_misses": 7,
+            "live_makes": 0,
+            "live_misses": 8
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "transfer_check_failed",
+          "gap_type": "skill",
+          "suggested_description": "cross holds up in controlled practice (1/8, 13%) but is not transferring to live sparring (0/8, 0%). Worth a pressure-tested look.",
+          "evidence": {
+            "metric_kind": "cross",
+            "controlled_makes": 1,
+            "controlled_misses": 7,
+            "live_makes": 0,
+            "live_misses": 8
+          }
+        }
+      ]
+    },
+    {
       "id": "r4-two-metrics",
       "fn": "deriveSuggestions",
       "covers": "two failing metrics for one athlete give two suggestions",
