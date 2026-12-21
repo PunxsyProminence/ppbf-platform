@@ -219,7 +219,8 @@ describe('only what is earned', () => {
   test('an athlete with nothing yet gets one plain line, not a row of empty slots', () => {
     render(<EarnedItemsCard earned={EMPTY} audience="athlete" />);
     expect(screen.getByText('Nothing here yet. What you earn in this gym shows up here.')).toBeTruthy();
-    expect(screen.queryAllByRole('heading')).toHaveLength(0);
+    // FC-2c: the Locker's finish (and pin) shows for every reader, earned or not; no kind is drawn empty.
+    expect(screen.queryAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Your Locker']);
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   });
 

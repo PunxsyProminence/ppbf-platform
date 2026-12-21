@@ -250,3 +250,152 @@ describe('withItemOut: one item\'s choice, by its kind and key', () => {
     expect(withItemOut(LOCKER, 'goal', 'rec-1', true).recognitions[0].out).toBe(false);
   });
 });
+
+describe('what the two reviews of FC-2c found', () => {
+  const BARE: EarnedItemsPayload = {
+    athlete_id: 'ath-1',
+    session_seals: [{ sessions: 5, earned_on: '2026-10-02' }],
+    milestones: [{ milestone_key: 'conditioning.mile_unbroken', awarded_by_role: 'coach', coach_display_name: 'Coach J.', note: '', awarded_at: '2026-11-21T18:00:00.000Z' }],
+    recognitions: [{ recognition_id: 'rec-1', coach_display_name: 'Coach J.', kind: 'left_it_better', note: '', created_at: '2026-11-22T18:00:00.000Z' }],
+    recognitions_capped: false,
+    goals_reached: [{ goal_id: 'g-1', title: 'Skip rope for five minutes', reached_at: '2026-11-25T18:00:00.000Z' }],
+    one_percent_club: [{ nomination_id: 'nom-1', source: 'coach_nomination', milestone_key: null, decided_at: '2026-11-23T18:00:00.000Z' }],
+  };
+  const NEXT = { created_at: '2026-11-22 18:00:00+00', recognition_id: 'rec-1' };
+  const NOTHING: EarnedItemsPayload = {
+    athlete_id: 'ath-1', session_seals: [], milestones: [], recognitions: [], recognitions_capped: false,
+    goals_reached: [], one_percent_club: [], finish: 'canvas', finishes_unlocked: ['canvas', 'plank'], finish_waiting: false,
+    pinned_goal: { goal_id: 'g-2', title: 'Run a mile without stopping', reached: false },
+  };
+
+  function olderAnswer(out?: boolean) {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async () => {
+      await held;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [{ recognition_id: 'rec-old', coach_display_name: 'Coach K.', kind: 'good_partner', note: '', created_at: '2026-01-02T18:00:00.000Z', out }],
+          next: null,
+        }),
+      };
+    }) as unknown as typeof fetch;
+    return () => release();
+  }
+  const row = (id: string) => document.querySelector(`[data-recognition-id="${id}"]`) as HTMLElement;
+
+  test('no stored choice is out, for every kind, on every reader\'s card', () => {
+    for (const audience of ['athlete', 'family'] as const) {
+      const { unmount } = render(<EarnedItemsCard earned={BARE} audience={audience} choices={audience === 'athlete' ? controls() : undefined} />);
+      const items = screen.getAllByRole('listitem');
+      expect(items).toHaveLength(5);
+      for (const item of items) expect(within(item).getByText('Out')).toBeTruthy();
+      if (audience === 'athlete') expect(screen.getAllByRole('switch').map((each) => (each as HTMLInputElement).checked)).toEqual([true, true, true, true, true]);
+      unmount();
+    }
+  });
+
+  test('the coach\'s and guardian\'s card heads it "Their Locker"; the athlete\'s, "Your Locker"', () => {
+    const { unmount } = render(<EarnedItemsCard earned={LOCKER} audience="family" />);
+    expect(screen.getByRole('heading', { name: 'Their Locker' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Your Locker' })).toBeNull();
+    unmount();
+    render(<EarnedItemsCard earned={LOCKER} audience="athlete" />);
+    expect(screen.getByRole('heading', { name: 'Your Locker' })).toBeTruthy();
+  });
+
+  test('nothing earned yet: every reader still sees the finish and the pin', () => {
+    for (const audience of ['athlete', 'family'] as const) {
+      const { unmount } = render(<EarnedItemsCard earned={NOTHING} audience={audience} />);
+      expect(screen.getByText('Locker finish: Canvas')).toBeTruthy();
+      expect(screen.getByText('Working toward: Run a mile without stopping')).toBeTruthy();
+      expect(screen.queryAllByRole('listitem')).toEqual([]);
+      unmount();
+    }
+  });
+
+  test('a pinned goal no longer in the list to pin is still an option, and chosen', () => {
+    render(<EarnedItemsCard earned={LOCKER} audience="athlete" choices={controls({ pinnable: [PINNABLE[1]] })} />);
+    const pin = screen.getByRole('combobox', { name: 'Pinned goal' }) as HTMLSelectElement;
+    expect(Array.from(pin.options).map((option) => option.value)).toEqual(['', 'g-1', 'g-2']);
+    expect(pin.value).toBe('g-2');
+  });
+
+  test('a reply with no unlocked list offers Plank alone, chosen', () => {
+    const older = Object.fromEntries(Object.entries(LOCKER).filter(([key]) => key !== 'finishes_unlocked' && key !== 'finish')) as EarnedItemsPayload;
+    render(<EarnedItemsCard earned={older} audience="athlete" choices={controls()} />);
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((radio) => [radio.value, radio.checked])).toEqual([['plank', true]]);
+  });
+
+  test('while a finish waits, the line is the radiogroup\'s description, and the finish shown can be chosen to end the wait', () => {
+    const choice = controls();
+    const { rerender } = render(
+      <EarnedItemsCard earned={{ ...LOCKER, finish: 'plank', finish_waiting: true }} audience="athlete" choices={choice} />,
+    );
+    const group = screen.getByRole('radiogroup', { name: 'Locker finish' });
+    const described = document.getElementById(String(group.getAttribute('aria-describedby')));
+    expect(described?.textContent).toBe('Comes back if the award it needs is restored.');
+    fireEvent.click(screen.getByRole('radio', { name: 'Plank' }));
+    expect(choice.onFinish).toHaveBeenCalledTimes(1);
+    expect(choice.onFinish).toHaveBeenLastCalledWith('plank');
+    fireEvent.click(screen.getByRole('radio', { name: 'Canvas' }));
+    expect(choice.onFinish).toHaveBeenCalledTimes(2);
+    expect(choice.onFinish).toHaveBeenLastCalledWith('canvas');
+
+    // Not waiting: the finish already chosen sends nothing again.
+    rerender(<EarnedItemsCard earned={{ ...LOCKER, finish: 'plank', finish_waiting: false }} audience="athlete" choices={choice} />);
+    expect(screen.getByRole('radiogroup', { name: 'Locker finish' }).getAttribute('aria-describedby')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Plank' }));
+    expect(choice.onFinish).toHaveBeenCalledTimes(2);
+  });
+
+  test('an older row that carries a choice still takes none', async () => {
+    const release = olderAnswer(false);
+    render(<EarnedItemsCard earned={{ ...LOCKER, recognitions_capped: true, recognitions_next: NEXT }} audience="athlete" choices={controls()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+      release();
+    });
+    expect(row('rec-old')).toBeTruthy();
+    expect(within(row('rec-old')).queryByRole('switch')).toBeNull();
+    expect(within(row('rec-old')).queryByText('In the bag')).toBeNull();
+  });
+
+  test('after "Show older", the newest rows follow the page: a change shows, and can be changed back', async () => {
+    const release = olderAnswer();
+    const earned: EarnedItemsPayload = { ...LOCKER, recognitions_capped: true, recognitions_next: NEXT };
+    const { rerender } = render(<EarnedItemsCard earned={earned} audience="athlete" choices={controls()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+      release();
+    });
+    expect(row('rec-old')).toBeTruthy();
+    const choice = controls();
+    rerender(<EarnedItemsCard earned={withItemOut(earned, 'recognition', 'rec-1', true)} audience="athlete" choices={choice} />);
+    const newest = within(row('rec-1')).getByRole('switch') as HTMLInputElement;
+    expect(newest.checked).toBe(true);
+    expect(within(row('rec-1')).getByText('Out')).toBeTruthy();
+    fireEvent.click(newest);
+    expect(choice.onItem).toHaveBeenLastCalledWith('recognition', 'rec-1', false);
+    expect(row('rec-old')).toBeTruthy();
+  });
+
+  test('a choice made while "Show older" is reading keeps the older rows', async () => {
+    const release = olderAnswer();
+    const earned: EarnedItemsPayload = { ...LOCKER, recognitions_capped: true, recognitions_next: NEXT };
+    const { rerender } = render(<EarnedItemsCard earned={earned} audience="athlete" choices={controls()} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    });
+    rerender(<EarnedItemsCard earned={withItemOut(earned, 'recognition', 'rec-1', true)} audience="athlete" choices={controls()} />);
+    await act(async () => {
+      release();
+    });
+    expect(row('rec-old')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Older ones are shown.');
+  });
+});

@@ -205,7 +205,7 @@ function LockerPart({ earned, isFamily, choices }: {
             These change only how your Locker looks. Everything you earned stays here, and anyone who can open your
             Locker sees it the same way.
           </p>
-          <fieldset role="radiogroup" aria-labelledby={`${id}-finish`}>
+          <fieldset role="radiogroup" aria-labelledby={`${id}-finish`} aria-describedby={earned.finish_waiting ? `${id}-waiting` : undefined}>
             <legend id={`${id}-finish`} className={HEADING}>Locker finish</legend>
             {byName.map((option) => (
               <label key={option} className={CONTROL}>
@@ -216,11 +216,15 @@ function LockerPart({ earned, isFamily, choices }: {
                   value={option}
                   checked={finish === option}
                   onChange={() => choices.onFinish(option)}
+                  // The finish shown while the chosen one waits can still be chosen, which ends the wait.
+                  onClick={() => {
+                    if (finish === option && earned.finish_waiting) choices.onFinish(option);
+                  }}
                 />
                 {FINISH_NAMES[option]}
               </label>
             ))}
-            {earned.finish_waiting ? <p className={DETAIL}>Comes back if the award it needs is restored.</p> : null}
+            {earned.finish_waiting ? <p id={`${id}-waiting`} className={DETAIL}>Comes back if the award it needs is restored.</p> : null}
           </fieldset>
           {pinnable === null ? null : pinOptions.length === 0 ? (
             <p className={DETAIL}>No goal in your own words to pin yet.</p>
@@ -242,6 +246,11 @@ function LockerPart({ earned, isFamily, choices }: {
       ) : null}
     </section>
   );
+}
+
+/** The rows and position of a page of recognitions, without the choices on them. */
+function wallKey(earned: EarnedItemsPayload): string {
+  return JSON.stringify([earned.athlete_id, earned.recognitions.map((row) => row.recognition_id), earned.recognitions_next ?? null]);
 }
 
 /** An instant (a mark, a recognition) as the gym's calendar day. */
@@ -354,8 +363,9 @@ export default function EarnedItemsCard({
         limit: 100,
         before: wallNext,
       });
-      // A fresh read of the page landed meanwhile: this answer was not asked of that list.
-      if (latestEarned.current !== readFor) {
+      // A fresh read of the page landed meanwhile with other rows: this answer was not asked of that list.
+      // A choice made meanwhile changes no row or position, so it keeps the answer.
+      if (wallKey(latestEarned.current) !== wallKey(readFor)) {
         setOlderState('idle');
         return;
       }
@@ -384,8 +394,9 @@ export default function EarnedItemsCard({
     && earned.goals_reached.length === 0
     && earned.one_percent_club.length === 0;
 
-  // Only the newest page of recognitions takes a choice; an older row read by "Show older" says neither.
-  const choosable = new Set(earned.recognitions.map((recognition) => recognition.recognition_id));
+  // Only the newest page of recognitions takes a choice, and always as `earned` has it now (the rows
+  // "Show older" keeps are older copies); an older row read by "Show older" says neither.
+  const outById = new Map(earned.recognitions.map((recognition) => [recognition.recognition_id, recognition.out ?? true]));
   const flip = (kind: EarnedItemKind, key: string) => (choices ? (out: boolean) => choices.onItem(kind, key, out) : undefined);
 
   if (nothingYet) {
@@ -395,7 +406,6 @@ export default function EarnedItemsCard({
         {isFamily ? 'Nothing here yet.' : 'Nothing here yet. What you earn in this gym shows up here.'}
       </p>
     );
-    if (!choices) return line;
     return (
       <div className="space-y-[var(--s5)]">
         <LockerPart earned={earned} isFamily={isFamily} choices={choices} />
@@ -421,7 +431,7 @@ export default function EarnedItemsCard({
                 <ChosenItem
                   key={recognition.recognition_id}
                   recognitionId={recognition.recognition_id}
-                  out={choosable.has(recognition.recognition_id) ? recognition.out ?? true : undefined}
+                  out={outById.get(recognition.recognition_id)}
                   onFlip={flip('recognition', recognition.recognition_id)}
                 >
                   {isFamily ? phrase?.family ?? recognition.kind : phrase?.said ?? recognition.kind}
