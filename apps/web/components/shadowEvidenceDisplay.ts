@@ -54,11 +54,12 @@ export interface ShadowDisplayCitation {
 
 // U2 (OD-2026-12-20-004 D24, label only): under each source, say plainly who the evidence is about and
 // whether a reviewer has confirmed it fits this gym's athletes. These lines describe; they never say a
-// source may not be used, and an unrecorded or unreviewed value is shown as exactly that. A value the
-// server sent but this list does not know reads as the "not recorded" / "not reviewed" line, never as a
-// confirmation. When the server sent neither field (an answer reopened by an older server, or one finished
-// by a background job that does not carry them yet) NO line is shown: saying "not recorded" there could
-// contradict a reviewer's call the screen was never given.
+// source may not be used, and an unrecorded or unreviewed value is shown as exactly that. Each field is
+// shown only when the server sent it: when it sent neither (an answer reopened by an older server, or one
+// finished by a background job that does not carry them yet) NO line is shown, because "not recorded"
+// could contradict a reviewer's call the screen was never given. A word the server sent but this list
+// does not know (a future one) reads "not shown here": it was recorded, this screen cannot say what it
+// means, and it is never read as a confirmation.
 const STUDY_POPULATION_WORDS: Record<string, string> = {
   unknown: 'Who the study was done on: not recorded yet.',
   children: 'The study was done on children.',
@@ -78,13 +79,15 @@ const POPULATION_APPLICABILITY_WORDS: Record<string, string> = {
 export function citationPopulationLines(
   citation: Pick<ShadowDisplayCitation, 'studyPopulation' | 'populationApplicability'>,
 ): string[] {
-  if (citation.studyPopulation === undefined && citation.populationApplicability === undefined) return [];
-  const population = citation.studyPopulation ?? '';
-  const applicability = citation.populationApplicability ?? '';
-  return [
-    Object.hasOwn(STUDY_POPULATION_WORDS, population) ? STUDY_POPULATION_WORDS[population] : STUDY_POPULATION_WORDS.unknown,
-    Object.hasOwn(POPULATION_APPLICABILITY_WORDS, applicability)
+  const lines: string[] = [];
+  const { studyPopulation: population, populationApplicability: applicability } = citation;
+  if (population !== undefined) {
+    lines.push(Object.hasOwn(STUDY_POPULATION_WORDS, population) ? STUDY_POPULATION_WORDS[population] : 'Who the study was done on: not shown here.');
+  }
+  if (applicability !== undefined) {
+    lines.push(Object.hasOwn(POPULATION_APPLICABILITY_WORDS, applicability)
       ? POPULATION_APPLICABILITY_WORDS[applicability]
-      : POPULATION_APPLICABILITY_WORDS.pending,
-  ];
+      : 'Whether it fits our athletes: not shown here.');
+  }
+  return lines;
 }
