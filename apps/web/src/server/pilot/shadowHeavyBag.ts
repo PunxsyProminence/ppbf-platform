@@ -41,6 +41,10 @@ export interface HeavyBagEvidenceSnapshot {
     authorityTier: number;
     evidenceClass: string | null;
     boxingSpecificity: string | null;
+    // Who the study was done on and a curator's applicability call (shadowStudyPopulation.ts, D24: a label).
+    // Absent on a job queued before these existed.
+    studyPopulation?: string;
+    populationApplicability?: string;
   }>;
 }
 

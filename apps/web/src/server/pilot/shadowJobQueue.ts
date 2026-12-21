@@ -35,7 +35,7 @@ import type { ShadowSessionType } from './shadowRouter';
  * cannot see a job enqueued a second later; this makes the guarantee a
  * property of the payload instead of a property of timing.
  */
-export const SHADOW_CONTEXT_CONTRACT_VERSION = 57;
+export const SHADOW_CONTEXT_CONTRACT_VERSION = 58;
 // 5: #1176 -- Film Study analysis now also checks every tagged athlete's
 // consent before enqueueing (shadow/video-analysis route).
 // 6: Film Study's consent check moved to filmStudyConsent.ts: photo-only and
@@ -221,6 +221,10 @@ export const SHADOW_CONTEXT_CONTRACT_VERSION = 57;
 // source's study_population and population_applicability (labels shown with the evidence grade). What goes
 // into authorizedContext is unchanged; bumped because a listed file moved. A v56 job still queued at deploy
 // is refused as STALE.
+// 58 (2026-12-21, U2 finished, OD-2026-12-20-004 D24): a queued Heavy Bag job's citation catalog also carries each
+// source's study_population and population_applicability labels, shown under the source when the job completes.
+// What goes into authorizedContext for the model is unchanged; bumped because a listed file moved. A v57 job
+// still queued at deploy is refused as STALE.
 // 3: the first bump made by the fingerprint below -- #1133, #1132 and
 // others changed watched files after v2 was recorded.
 // 2 was BUMPED for the near-miss
@@ -339,6 +343,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 55, sha256: 'b2cf7b52727d47883604c4578c390c272912440f40241fffedc3459bee98a8e4' },
   { version: 56, sha256: '080bd3bdbbf4458d907bab659fc83d5cde3c205e3b99ab0ffba688e949bae4fd' },
   { version: 57, sha256: '3fa94fbd8a2e665cd26082f12b235642f1beebd52be187a00ed1ce960d458044' },
+  { version: 58, sha256: '152f9d25c58ff01c025db54fa009f6c483c6a8d81d6950163bf9180c5ac4e278' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

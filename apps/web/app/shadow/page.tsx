@@ -1469,6 +1469,8 @@ function ShadowChatPageContent() {
                 token: entry.token as string,
                 sourceTitle: entry.sourceTitle as string,
                 documentName: entry.documentName as string,
+                ...(typeof entry.studyPopulation === 'string' ? { studyPopulation: entry.studyPopulation } : {}),
+                ...(typeof entry.populationApplicability === 'string' ? { populationApplicability: entry.populationApplicability } : {}),
               }))
           : [];
         // The completion carries the persisted assistant message's server id.

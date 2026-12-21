@@ -1471,6 +1471,10 @@ async function handleShadowChat(
             authorityTier: item.authorityTier,
             evidenceClass: item.evidenceClass,
             boxingSpecificity: item.boxingSpecificity,
+            // Shown under the source when the job completes (OD-2026-12-20-004 D24, U2): a label, captured here
+            // with everything else the receipt shows, never re-read at completion.
+            studyPopulation: item.studyPopulation,
+            populationApplicability: item.populationApplicability,
           })),
         },
       });

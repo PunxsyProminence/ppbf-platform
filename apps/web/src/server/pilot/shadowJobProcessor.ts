@@ -666,6 +666,8 @@ interface HeavyBagConversationBinding {
     authorityTier: number;
     evidenceClass: string | null;
     boxingSpecificity: string | null;
+    studyPopulation?: string;
+    populationApplicability?: string;
   }>;
 }
 
@@ -720,6 +722,12 @@ function parseConversationBinding(payload: Record<string, unknown>): HeavyBagCon
         (entry as Record<string, unknown>).boxingSpecificity === null
         || typeof (entry as Record<string, unknown>).boxingSpecificity === 'string'
       )
+      // The two population labels (D24, U2) are optional: a job queued before they existed carries none and
+      // runs as before; a present one of the wrong type is a malformed binding like any other field.
+      || ((entry as Record<string, unknown>).studyPopulation !== undefined
+        && typeof (entry as Record<string, unknown>).studyPopulation !== 'string')
+      || ((entry as Record<string, unknown>).populationApplicability !== undefined
+        && typeof (entry as Record<string, unknown>).populationApplicability !== 'string')
     ) {
       throw new Error('SHADOW_JOB_CONTEXT_INVALID');
     }
@@ -731,6 +739,8 @@ function parseConversationBinding(payload: Record<string, unknown>): HeavyBagCon
       authorityTier: number;
       evidenceClass: string | null;
       boxingSpecificity: string | null;
+      studyPopulation?: string;
+      populationApplicability?: string;
     };
     catalog.push({
       evidenceId: item.evidenceId,
@@ -740,6 +750,8 @@ function parseConversationBinding(payload: Record<string, unknown>): HeavyBagCon
       authorityTier: item.authorityTier,
       evidenceClass: item.evidenceClass,
       boxingSpecificity: item.boxingSpecificity,
+      ...(item.studyPopulation !== undefined ? { studyPopulation: item.studyPopulation } : {}),
+      ...(item.populationApplicability !== undefined ? { populationApplicability: item.populationApplicability } : {}),
     });
   }
   return {

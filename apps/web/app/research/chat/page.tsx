@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { citationPopulationLines } from '@/components/shadowEvidenceDisplay';
 import { apiBase } from '@/lib/apiBase';
 import {
   askLibrary,
@@ -226,6 +227,10 @@ export default function ResearchQAChatPage() {
                                 <span className="font-semibold">
                                   {item.sourceTitle} (tier {item.authorityTier}) — {item.documentName}
                                 </span>
+                                {/* Who the study was about and whether a reviewer confirmed it fits (D24, U2): a label, never a limit. */}
+                                {citationPopulationLines(item).map((line) => (
+                                  <span key={line} className="mt-[var(--s1)] block opacity-80">{line}</span>
+                                ))}
                                 <span className="mt-[var(--s1)] block opacity-80">“{item.snippet}”</span>
                               </li>
                             ))}

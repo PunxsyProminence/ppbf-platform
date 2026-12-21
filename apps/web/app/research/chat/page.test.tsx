@@ -201,3 +201,42 @@ test('an unauthenticated visitor gets no Library surface, only the bounce', asyn
   expect(screen.getByText('Checking access')).toBeTruthy();
   expect(mockReplace).toHaveBeenCalledWith('/login');
 });
+
+// U2 finished (OD-2026-12-20-004 D24, label only): a Library answer's sources say who each study was about and
+// whether a reviewer confirmed it fits our athletes, in the same words as the SHADOW answer screen.
+test('each source under a Library answer shows its population label; a source sent without labels shows none', async () => {
+  global.fetch = jest.fn(async (url: string) => {
+    if (String(url).includes('/api/pilot/shadow/library/claims')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          claim: {
+            answer: 'Library answer.',
+            status: 'supported',
+            confidence: 78,
+            evidence: [
+              { source_title: 'Teen Footwork Study', document_name: 'Paper', authority_tier: 2, text_content: 'Pivot off the lead foot.', study_population: 'adolescents', population_applicability: 'does_not_apply' },
+              { source_title: 'Older Server Source', document_name: 'Chapter 1', authority_tier: 3, text_content: 'Keep the guard up.' },
+            ],
+            researchRequirementId: null,
+          },
+        }),
+      } as Response;
+    }
+    return { ok: true, json: async () => ({ items: [] }) } as Response;
+  }) as unknown as typeof fetch;
+  await renderPage();
+
+  fireEvent.change(screen.getByPlaceholderText(/Ask the Library/), { target: { value: 'How do I pivot?' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+  });
+
+  const teen = (await screen.findByText(/Teen Footwork Study/)).closest('li') as HTMLElement;
+  expect(teen.textContent).toContain('The study was done on adolescents.');
+  expect(teen.textContent).toContain('A reviewer found it does not fit our athletes.');
+  const older = screen.getByText(/Older Server Source/).closest('li') as HTMLElement;
+  expect(older.textContent).not.toMatch(/The study was done|fits our athletes|Who the study was done on/);
+});
