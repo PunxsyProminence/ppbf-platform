@@ -125,6 +125,23 @@ describe('drill library: tags of non-US rules (JURISRC-1)', () => {
     }
   });
 
+  test('a drill left with no grounding claim does not carry the LITERATURE-GROUNDED label (it is a coaching-craft draft until a US source is found)', () => {
+    const byId = new Map(rows().map((row) => [row.drill_id, row]));
+    for (const drillId of EDITED_DRILLS) {
+      const row = byId.get(drillId);
+      if (!row || row.grounding_claim_ids.trim() !== '') continue;
+      expect({ drillId, literature: row.field_provenance.startsWith('LITERATURE-GROUNDED DRAFT') }).toEqual({ drillId, literature: false });
+    }
+    // The five drills this change left ungrounded.
+    for (const drillId of ['drl_d54f831b93ec55', 'drl_9e0e66daf70fed', 'drl_0ffe13585e6bdc', 'drl_d305c9e9ba7ddd', 'drl_2d85a3b7a132a7']) {
+      expect({ drillId, grounding: byId.get(drillId)?.grounding_claim_ids, craft: byId.get(drillId)?.field_provenance.startsWith('COACHING-CRAFT DRAFT') }).toEqual({
+        drillId,
+        grounding: '',
+        craft: true,
+      });
+    }
+  });
+
   test('the sparring rows state the check in USA Boxing\'s own terms: athlete membership and a current yearly physical', () => {
     const byId = new Map(rows().map((row) => [row.drill_id, row]));
     const open = byId.get('drl_93b8eac77911a2');
