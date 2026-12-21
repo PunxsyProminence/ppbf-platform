@@ -482,9 +482,32 @@ describe('GET /api/pilot/parent/athlete-recovery', () => {
     expect(result.body).toEqual({ recovery: { check_ins: [], session_logs: [] } });
   });
 
-  test('no date of birth counts as a youth, as everywhere else in the app', () => {
-    // pilot.athletes.dob is NOT NULL, so this cannot arise from the table today; the rule is the codebase's
-    // (isMinor(null) is true, minorAge.ts) and the route uses it through athleteIsYouth, as body mass does.
+  // OD (App Overwatch, 2026-12-20): the parent read fails CLOSED on age. It is allowed only when a date of birth is on file and shows under 18; a missing one refuses the read and no
+  // recovery query runs. pilot.athletes.dob is NOT NULL, so the table cannot hold one today; the throwaway database below drops the constraint to prove the route's own rule.
+  test('the table itself refuses a child with no date of birth', async () => {
+    const client = await useFreshDatabase('pr_nodob_table');
+    await expect(client.query(`update pilot.athletes set dob = null where organization_id = $1 and athlete_id = $2`, [ORG, YOUTH])).rejects.toMatchObject({ code: '23502' });
+  });
+
+  test('a linked parent of a child with NO date of birth on file is refused, with the reason, and no check-in or log is read', async () => {
+    const client = await useFreshDatabase('pr_nodob_route');
+    await client.query('alter table pilot.athletes alter column dob drop not null');
+    await client.query(`update pilot.athletes set dob = null where organization_id = $1 and athlete_id = $2`, [ORG, YOUTH]);
+    await seedCheckIn(client, YOUTH, '2026-12-20', { hours: 8, fatigue: 3 });
+    const dbModule = jest.requireMock('./db') as { query: jest.Mock; queryOne: jest.Mock };
+    dbModule.query.mockClear();
+    dbModule.queryOne.mockClear();
+    const result = await callGet(PARENT, YOUTH);
+    expect(result.status).toBe(200);
+    expect(result.cacheControl).toBe('private, no-store');
+    expect(result.body).toEqual({ recovery: null, withheld: 'no_date_of_birth' });
+    const sqlSeen = [...dbModule.query.mock.calls, ...dbModule.queryOne.mock.calls].map((call) => String(call[0]));
+    expect(sqlSeen.some((sql) => /athlete_check_ins|athlete_session_logs/.test(sql))).toBe(false);
+  });
+
+  test('isMinor(null) is still true for safety limits; the parent read does not use it (it fails closed on age, above)', () => {
+    // pilot.athletes.dob is NOT NULL, so this cannot arise from the table today; isMinor(null) is true (minorAge.ts) and stays so
+    // everywhere else (safety limits, body mass); it does not grant a parent this read.
     const { isMinor } = jest.requireActual('./wallDisplay') as { isMinor: (dob: string | null, now?: Date) => boolean };
     expect(isMinor(null, NOW)).toBe(true);
   });

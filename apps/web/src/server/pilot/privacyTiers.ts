@@ -169,7 +169,7 @@ const ATHLETE_SESSION_LOG_TIER: FieldTierEntry = {
     + 'the writer\'s. The guard named here fails if any other file names '
     + 'the table or imports the module. ONE parent read path, for a YOUTH only (OD-2026-12-16-005 ruling 2; '
     + 'NUTRI-1 PR 11b): GET /api/pilot/parent/athlete-recovery (requireRole(parent), assertActorCanAccessAthlete, the '
-    + 'youth check) through youthRecoveryRead.ts, which keeps four keys, reads only logs first written on or after '
+    + 'youth check: a date of birth on file that shows under 18, and none on file is refused) through youthRecoveryRead.ts, which keeps four keys, reads only logs first written on or after '
     + 'the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails closed), '
     + 'today and the 14 gym days before it, at most 14. No other family read path. No board, platform or SHADOW read (plan section '
     + '4.5). Never a readiness input (D-PK74-4). Compared with a coach-set threshold in ONE place: nutritionRecoveryRules.ts (NUTRI-2 N2-8a part 2b) reads session_quality and the time of the log only, never the after-training words, after its caller\'s own gate, and the rules engine warns when a coach has switched that rule on; nothing else reads it for a band.',
@@ -815,7 +815,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'reads their own; coach / organization admin / admin read it through assertActorCanAccessAthlete. '
       + 'A PARENT READS THIS ONE FIELD AND FATIGUE, FOR A YOUTH ONLY (OD-2026-12-16-005 ruling 2; NUTRI-1 PR 11b): '
       + 'GET /api/pilot/parent/athlete-recovery runs requireRole(parent), assertActorCanAccessAthlete (the guardian '
-      + 'link) and the youth check, then youthRecoveryRead.ts, which selects exactly these two columns and the date, '
+      + 'link) and the youth check (a date of birth on file that shows under 18; none on file is refused), then youthRecoveryRead.ts, which selects exactly these two columns and the date, '
       + 'from the gym day after the athlete\'s own "who can see this" lines went live (PARENT_RECOVERY_FROM, fails '
       + 'closed while unset), today and the 14 gym days before it, at most 14 rows. No other check-in answer reaches a parent, and the '
       + 'check_in_answers entry above is untouched. The sleep-opportunity hours themselves are recorded, never judged: '

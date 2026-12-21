@@ -33,12 +33,15 @@ interface RecoveryLog {
 
 interface Answer {
   athleteId: string;
-  state: 'read' | 'failed';
+  state: 'read' | 'failed' | 'no_date_of_birth';
   checkIns: RecoveryCheckIn[];
   logs: RecoveryLog[];
 }
 
 const NOT_REPORTED = 'Not reported';
+
+/** Words for a child the gym has no date of birth on file for: the read fails closed on age, so nothing of their log is shown. */
+export const NO_DATE_OF_BIRTH_LINE = 'If your child has saved sleep or recovery answers, they are not shown, because the gym has no date of birth on file for them. Please ask the gym to add it.';
 
 function dayText(day: string): string {
   return formatGymDayShort(day) ?? day;
@@ -111,9 +114,14 @@ export default function ParentRecoveryCard({ athleteId }: { readonly athleteId: 
           setAnswer({ athleteId, state: 'failed', checkIns: [], logs: [] });
           return;
         }
-        const payload = (await response.json().catch(() => null)) as { recovery?: unknown } | null;
+        const payload = (await response.json().catch(() => null)) as { recovery?: unknown; withheld?: unknown } | null;
         if (controller.signal.aborted) return;
         const recovery = payload?.recovery;
+        if ((recovery === null || recovery === undefined) && payload?.withheld === 'no_date_of_birth') {
+          // The read fails closed on age: the gym has no date of birth on file for this child, so nothing is read (App Overwatch, 2026-12-20).
+          setAnswer({ athleteId, state: 'no_date_of_birth', checkIns: [], logs: [] });
+          return;
+        }
         if (recovery === null || recovery === undefined) {
           // An adult child, or nothing the parent may read yet: nothing is drawn. A body that is not the
           // route's own shape is a failed read, not "nothing".
@@ -139,6 +147,13 @@ export default function ParentRecoveryCard({ athleteId }: { readonly athleteId: 
     return (
       <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
         <p className="t-body" role="status">Your child&apos;s sleep and recovery notes could not be read just now.</p>
+      </div>
+    );
+  }
+  if (shown.state === 'no_date_of_birth') {
+    return (
+      <div className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]" data-testid="parent-recovery">
+        <p className="t-body" role="status">{NO_DATE_OF_BIRTH_LINE}</p>
       </div>
     );
   }
