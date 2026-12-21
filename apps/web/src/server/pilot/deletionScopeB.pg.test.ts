@@ -1094,6 +1094,84 @@ describe('after deleteGuardianAccount: a child the trigger withdraws is marked t
   });
 });
 
+// VIDREVIEW-1 PR b2: the compliance queue's waiting list pages OLDEST first with a cursor, against a real database. Rows share a
+// millisecond (differing only in microseconds, which the column keeps and a JSON date does not), the page boundary falls on a row
+// at .1239 ms (a cursor that ROUNDED instead of truncating would skip the rows behind it), and rows of another organization and of
+// another status sit between them: none may appear on any page.
+describe('getOrganizationPublications pages oldest first without dropping, repeating or leaking (VIDREVIEW-1 PR b2)', () => {
+  beforeAll(async () => {
+    activeClient = await cloneTemplate('scope_b_queue_paging');
+  });
+  afterAll(async () => {
+    await activeClient?.end();
+    activeClient = null;
+  });
+
+  const SHARED = [
+    // [id, status, organization, microseconds]
+    ['zz-a', 'pending_review', ORG, '123100'],
+    ['zz-b', 'pending_review', ORG, '123900'],
+    ['zz-c', 'pending_review', ORG, '123500'],
+    ['zz-other-org', 'pending_review', OTHER_ORG, '123550'],
+    ['zz-d', 'pending_review', ORG, '123700'],
+    ['zz-draft', 'draft', ORG, '123750'],
+    ['zz-e', 'pending_review', ORG, '124200'],
+  ] as const;
+
+  test.each([2, 3])('pages of %i: exactly this organization\'s waiting rows of the seeded set, oldest first, each once', async (pageSize) => {
+    const session = await activeClient!.query<{ video_session_id: string; athlete_id: string }>(
+      `select video_session_id, athlete_id from pilot.video_sessions where organization_id = $1 and athlete_id = $2 limit 1`,
+      [ORG, LIVE],
+    );
+    const { video_session_id: sessionId, athlete_id: athleteId } = session.rows[0];
+    const inserted: string[] = [];
+    try {
+      for (const [id, status, organization, micros] of SHARED) {
+        if (organization !== ORG) {
+          // Another organization's own session and athlete, so the rows are valid where they live.
+          await activeClient!.query(
+            `insert into pilot.video_publications (publication_id, organization_id, video_session_id, athlete_id,
+               submitted_by_account_id, publication_type, title, description, status, created_at)
+             select $1, $2, video_session_id, athlete_id, uploaded_by_account_id, 'research_library', 'pub', 'd', $3, $4::timestamptz
+             from pilot.video_sessions where organization_id = $2 limit 1`,
+            [id, organization, status, `2026-01-01T00:00:00.${micros}Z`],
+          );
+        } else {
+          await activeClient!.query(
+            `insert into pilot.video_publications (publication_id, organization_id, video_session_id, athlete_id,
+               submitted_by_account_id, publication_type, title, description, status, created_at)
+             values ($1, $2, $3, $4, $5, 'research_library', 'pub', 'd', $6, $7::timestamptz)`,
+            [id, organization, sessionId, athleteId, COACH, status, `2026-01-01T00:00:00.${micros}Z`],
+          );
+        }
+        inserted.push(id);
+      }
+      const seen: string[] = [];
+      let after: { createdAt: string; publicationId: string } | undefined;
+      for (let page = 0; page < 20; page += 1) {
+        const rows = await getOrganizationPublications(ORG, {
+          status: 'pending_review',
+          oldestFirst: true,
+          limit: pageSize + 1,
+          ...(after ? { after } : {}),
+        });
+        const shown = rows.slice(0, pageSize);
+        seen.push(...shown.map((row) => row.publication_id));
+        if (rows.length <= pageSize) break;
+        const last = shown[shown.length - 1];
+        after = { createdAt: new Date(last.created_at).toISOString(), publicationId: last.publication_id };
+      }
+      // The seeded 2026-01-01 rows come first (oldest), in (millisecond, id) order, then the older-than-now rows the suite itself seeded.
+      expect(seen.filter((id) => id.startsWith('zz-'))).toEqual(['zz-a', 'zz-b', 'zz-c', 'zz-d', 'zz-e']);
+      expect(seen).not.toContain('zz-other-org');
+      expect(seen).not.toContain('zz-draft');
+      expect(new Set(seen).size).toBe(seen.length);
+    } finally {
+      await activeClient!.query(`delete from pilot.video_publications where publication_id = any($1::text[])`, [inserted]);
+    }
+  });
+});
+
 async function addBoardFillers(): Promise<void> {
   for (let n = 1; n <= 4; n += 1) {
     await activeClient!.query(
