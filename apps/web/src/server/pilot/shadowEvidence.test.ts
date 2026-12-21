@@ -267,6 +267,28 @@ describe('the cited passage goes out only within the rights rule', () => {
     expect(licensed).not.toHaveProperty('excerpt');
   });
 
+  it('every citation carries its source\'s population label and applicability call, unknown and pending when the source has none (D24)', async () => {
+    mockSearchShadowLibrary.mockResolvedValue([
+      { ...searchRow('chunk-youth', 'Youth passage text.'), study_population: 'adolescents', population_applicability: 'applies_with_limits' },
+      searchRow('chunk-old-row', 'A row from before the columns.'),
+      { ...searchRow('chunk-garbled', 'A garbled value.'), study_population: 'youth', population_applicability: 'yes' },
+    ] as never);
+    mockWithTransaction.mockImplementation(async (callback) => callback({
+      query: jest.fn(async (sql: string, params: unknown[]) => ({
+        rows: sql.includes('returning evidence_id') ? [{ evidence_id: params[0], passage_displayable: false }] : [],
+      })),
+    } as never));
+
+    const bundle = await retrieveShadowEvidenceBundle({ actor, queryText: 'pivot' });
+    const byTitle = Object.fromEntries(publicEvidenceCitations(bundle, bundle.items.map((item) => item.evidenceId))
+      .map((citation) => [citation.sourceTitle, [citation.studyPopulation, citation.populationApplicability]]));
+    expect(byTitle).toEqual({
+      'Source chunk-youth': ['adolescents', 'applies_with_limits'],
+      'Source chunk-old-row': ['unknown', 'pending'],
+      'Source chunk-garbled': ['unknown', 'pending'],
+    });
+  });
+
   it('a citation not asked for is not sent, passage or not', async () => {
     mockSearchShadowLibrary.mockResolvedValue([searchRow('chunk-owned', 'Owned passage text.')] as never);
     mockWithTransaction.mockImplementation(async (callback) => callback({

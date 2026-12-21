@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { getAthleteById } from '@/src/server/pilot/entities';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
-import { ConflictError } from '@/src/server/pilot/errors';
+import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { getPilotVideoSasUrl } from '@/src/server/pilot/blob';
 import { assertGuardianMediaConsent, assertGuardianMediaConsentWithClient, assertNewPublicationConsentPath, GuardianConsentMissingError } from '@/src/server/pilot/guardianConsent';
@@ -122,19 +122,63 @@ async function mintQueuePlayback(
  * means and what is deliberately not yet enforced (scope matching, retroactive
  * un-publishing on revocation).
  */
+// A page of the two waiting lists (VIDREVIEW-1 PR b2).
+const WAITING_PAGE = 50;
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, ['admin', 'organization_admin']);
 
-    const [publications, draftRows, publishedRows, retractedRows] = await Promise.all([
-      getOrganizationPublications(principal.organizationId, { status: 'pending_review' }),
+    // The two waiting lists (pending_review and draft) are read OLDEST first, WAITING_PAGE at a time, with one extra row
+    // read to learn whether more exist (VIDREVIEW-1 PR b2). The first GET returns both lists' first pages; "Show more" on
+    // one list names it (list=waiting | drafts) with its own cursor (after_at and after_id, both or neither) and gets only
+    // that list's next page. The cursor is built from the last row actually returned, never from the extra row.
+    const params = new URL(request.url).searchParams;
+    const listName = params.get('list');
+    const afterAt = params.get('after_at');
+    const afterId = params.get('after_id');
+    if (listName !== null && listName !== 'waiting' && listName !== 'drafts') {
+      throw new ValidationError('list must be waiting or drafts.');
+    }
+    if ((afterAt === null) !== (afterId === null)) throw new ValidationError('after_at and after_id go together.');
+    let after: { createdAt: string; publicationId: string } | undefined;
+    if (afterAt !== null && afterId !== null) {
+      if (listName === null) throw new ValidationError('after_at and after_id need list=waiting or list=drafts.');
+      const when = new Date(afterAt);
+      if (afterAt.trim() === '' || afterId.trim() === '' || Number.isNaN(when.getTime())) {
+        throw new ValidationError('after_at must be a date and after_id a publication id.');
+      }
+      after = { createdAt: when.toISOString(), publicationId: afterId };
+    }
+    if (listName !== null && after === undefined) throw new ValidationError('list needs after_at and after_id.');
+
+    const readWaiting = (status: 'pending_review' | 'draft', cursor?: typeof after) =>
+      getOrganizationPublications(principal.organizationId, {
+        status,
+        oldestFirst: true,
+        limit: WAITING_PAGE + 1,
+        ...(cursor ? { after: cursor } : {}),
+      });
+    const pageOf = <T extends { created_at: string | Date; publication_id: string }>(rows: T[]) => {
+      const more = rows.length > WAITING_PAGE;
+      const shown = rows.slice(0, WAITING_PAGE);
+      const last = shown[shown.length - 1];
+      return {
+        shown,
+        more,
+        next: more && last ? { after_at: new Date(last.created_at).toISOString(), after_id: last.publication_id } : null,
+      };
+    };
+
+    const [waitingRows, draftRows, publishedRows, retractedRows] = await Promise.all([
+      listName === 'drafts' ? Promise.resolve([]) : readWaiting('pending_review', listName === 'waiting' ? after : undefined),
       // Drafts are normally the submitting coach's business, but the submit
       // route deliberately lets an org admin move one into this queue -- the
       // case that needs it is a coach who left the gym with drafts nobody
       // else could reach from any screen (owner decision, 2026-08-14). This
       // console is the approved surface for that lever; do not build another.
-      getOrganizationPublications(principal.organizationId, { status: 'draft' }),
+      listName === 'waiting' ? Promise.resolve([]) : readWaiting('draft', listName === 'drafts' ? after : undefined),
       // Published and retracted are the retraction workflow's two sides
       // (owner decision, 2026-08-14): an org admin may suppress a live
       // publication from distribution, and may reopen a retracted one back
@@ -143,9 +187,14 @@ export async function GET(request: NextRequest) {
       // when a withdrawal's automatic sweep fails, so it must reach beyond
       // the default 50 newest rows. Anything older still surfaces through
       // pilot-check-videos-missing-consent.mjs and the audit trail.
-      getOrganizationPublications(principal.organizationId, { status: 'published', limit: 500 }),
-      getOrganizationPublications(principal.organizationId, { status: 'retracted', limit: 500 }),
+      listName === null ? getOrganizationPublications(principal.organizationId, { status: 'published', limit: 500 }) : Promise.resolve([]),
+      listName === null ? getOrganizationPublications(principal.organizationId, { status: 'retracted', limit: 500 }) : Promise.resolve([]),
     ]);
+    // The extra row is dropped HERE, before the consent checks and playback links are built: a page makes at most
+    // WAITING_PAGE consent-checked links.
+    const waiting = pageOf(waitingRows);
+    const publications = waiting.shown;
+    const draftsPage = pageOf(draftRows);
 
     const items = await Promise.all(
       publications.map(async (publication) => {
@@ -233,7 +282,7 @@ export async function GET(request: NextRequest) {
       );
 
     const [drafts, published, retracted] = await Promise.all([
-      summarize(draftRows),
+      summarize(draftsPage.shown),
       summarize(publishedRows),
       summarize(retractedRows),
     ]);
@@ -245,9 +294,27 @@ export async function GET(request: NextRequest) {
     // any intermediary -- is a batch disclosure. Not storable, therefore, with
     // the same header value the portrait routes use (GATES.md §5).
     // The POST responses below carry no SAS URL and are left alone.
+    // A "Show more" answer carries only the named list and its own flag and cursor.
+    const noStore = { headers: { 'Cache-Control': 'private, no-store, max-age=0' } };
+    if (listName === 'waiting') {
+      return NextResponse.json({ ok: true, items, items_more: waiting.more, items_next_cursor: waiting.next }, noStore);
+    }
+    if (listName === 'drafts') {
+      return NextResponse.json({ ok: true, drafts, drafts_more: draftsPage.more, drafts_next_cursor: draftsPage.next }, noStore);
+    }
     return NextResponse.json(
-      { ok: true, items, drafts, published, retracted },
-      { headers: { 'Cache-Control': 'private, no-store, max-age=0' } },
+      {
+        ok: true,
+        items,
+        items_more: waiting.more,
+        items_next_cursor: waiting.next,
+        drafts,
+        drafts_more: draftsPage.more,
+        drafts_next_cursor: draftsPage.next,
+        published,
+        retracted,
+      },
+      noStore,
     );
   } catch (error) {
     return jsonError(error);

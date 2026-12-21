@@ -1,10 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 /**
- * HEALTH-1 PR 1 (docs/current/HEALTH1_PLAN.md, #2845; App Overwatch's GO with five conditions).
+ * HEALTH-1 PR 1 (#2846; its plan PR #2845 was closed unmerged, so there is no plan file; App Overwatch's GO with five conditions).
  * What is pinned:
  * - scripts/release-probes.mjs: `body` sets the repo's probes on the first container and changes nothing else;
  *   `same` / `check` say whether a container carries exactly the repo's check (Azure's extra fields are not compared);
@@ -32,7 +33,7 @@ const write = (name: string, value: unknown) => {
   fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
   return file;
 };
-const run = (mode: string, live: unknown, probes: string = REPO_PROBES) => spawnSync('node', [SCRIPT, mode, write(`${mode}-live.json`, live), probes], { encoding: 'utf8' });
+const run = (mode: string, live: unknown, probes: string = REPO_PROBES, ...extra: string[]) => spawnSync('node', [SCRIPT, mode, write(`${mode}-live.json`, live), probes, ...extra], { encoding: 'utf8' });
 
 const wanted = JSON.parse(fs.readFileSync(REPO_PROBES, 'utf8'));
 const container = (extra: Record<string, unknown> = {}) => ({ name: 'app', image: 'acr/x@sha256:1', env: [{ name: 'A', value: '1' }, { name: 'S', secretRef: 's' }], resources: { cpu: 1 }, ...extra });
@@ -40,9 +41,12 @@ const container = (extra: Record<string, unknown> = {}) => ({ name: 'app', image
 const livePrefixed = [{ ...wanted[0], httpGet: { ...wanted[0].httpGet, httpHeaders: [] }, successThreshold: 1 }];
 
 describe('deploy/containerapp-probes.json', () => {
-  it('is one startup check on /login, port 3000, about 110 s of room, inside Azure limits', () => {
+  it('is one startup check on /login, port 3000, about 100 s of room (the tenth attempt starts at 100 s), inside Azure limits', () => {
     expect(wanted).toHaveLength(1);
     expect(wanted[0]).toMatchObject({ type: 'Startup', httpGet: { path: '/login', port: 3000, scheme: 'HTTP' }, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 10 });
+    // The tenth (last) attempt STARTS at 10 + 9 x 10 = 100 s (about 105 s if it times out); 110 s is the round budget the formula
+    // initialDelay + period x failureThreshold gives, kept as the upper bound (docs/AI_DELIVERY_PIPELINE.md, "The startup window").
+    expect(wanted[0].initialDelaySeconds + (wanted[0].failureThreshold - 1) * wanted[0].periodSeconds).toBe(100);
     expect(wanted[0].initialDelaySeconds + wanted[0].periodSeconds * wanted[0].failureThreshold).toBe(110);
     expect(wanted[0].initialDelaySeconds).toBeLessThanOrEqual(60);
     expect(wanted[0].failureThreshold).toBeLessThanOrEqual(10);
@@ -50,11 +54,11 @@ describe('deploy/containerapp-probes.json', () => {
 });
 
 describe('scripts/release-probes.mjs', () => {
-  it('body: sets the probes on the first container and changes nothing else, other containers untouched', () => {
-    const live = [container({ probes: [] }), { name: 'side', image: 'y' }];
-    const r = run('body', live);
+  it('body: sets the probes on the container named, changes nothing else, other containers untouched (the whole array is sent)', () => {
+    const live = [{ name: 'side', image: 'y' }, container({ probes: [] })];
+    const r = run('body', live, REPO_PROBES, '--container', 'app');
     expect(r.status).toBe(0);
-    expect(JSON.parse(r.stdout)).toEqual({ properties: { template: { containers: [{ ...live[0], probes: wanted }, live[1]] } } });
+    expect(JSON.parse(r.stdout)).toEqual({ properties: { template: { containers: [live[0], { ...live[1], probes: wanted }] } } });
   });
 
   it('body: replaces a different check rather than adding to it', () => {
@@ -70,11 +74,13 @@ describe('scripts/release-probes.mjs', () => {
     ['the wrong type', [container({ probes: [{ ...wanted[0], type: 'Readiness' }] })]],
     ['an extra probe', [container({ probes: [wanted[0], { type: 'Liveness', tcpSocket: { port: 3000 } }] })]],
     ['no container', []],
-  ])('same and check refuse %s', (_label, live) => {
-    expect(run('same', live).status).toBe(1);
+  ])('same and check refuse %s', (label, live) => {
+    // No container at all is an error (exit 2), not a difference: there is nothing to compare.
+    const expected = label === 'no container' ? 2 : 1;
+    expect(run('same', live).status).toBe(expected);
     const r = run('check', live);
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain('::error::startup check differs');
+    expect(r.status).toBe(expected);
+    expect(r.stderr).toContain(expected === 1 ? '::error::startup check differs' : '::error::the app has no container');
   });
 
   it('same and check accept exactly the repo\'s check, with fields of Azure\'s own beside it', () => {
@@ -164,8 +170,10 @@ describe.each(PLACES)('$label: the startup check goes out before the image and i
     const bin = fs.mkdtempSync(path.join(tmp, 'bin-'));
     const log = path.join(bin, 'calls.log');
     const bodyCopy = path.join(bin, 'sent-body.json');
-    fs.writeFileSync(path.join(bin, 'live.json'), JSON.stringify(opts.live));
-    if (opts.newVersionContainers !== undefined) fs.writeFileSync(path.join(bin, 'new-containers.json'), JSON.stringify(opts.newVersionContainers));
+    // The real container is named like its app (App Overwatch, az, 2026-12-20): the fixtures' 'app' container takes this place's app name.
+    const named = (value: unknown) => (Array.isArray(value) ? value.map((c) => (c && (c as { name?: string }).name === 'app' ? { ...(c as object), name: place.app } : c)) : value);
+    fs.writeFileSync(path.join(bin, 'live.json'), JSON.stringify(named(opts.live)));
+    if (opts.newVersionContainers !== undefined) fs.writeFileSync(path.join(bin, 'new-containers.json'), JSON.stringify(named(opts.newVersionContainers)));
     const az = [
       '#!/bin/bash',
       `echo "az $*" >> "${log}"`,
@@ -228,7 +236,9 @@ describe.each(PLACES)('$label: the startup check goes out before the image and i
     expect(r.status).toBe(0);
     expect(calls.match(/az rest --method PATCH/g)).toHaveLength(1);
     expect(calls).toContain(`Microsoft.App/containerApps/${place.app}`);
-    expect(sent).toEqual({ properties: { template: { containers: [{ ...live[0], probes: wanted }] } } });
+    expect(sent).toEqual({ properties: { template: { containers: [{ ...live[0], name: place.app, probes: wanted }] } } });
+    // The body was validated BEFORE it went (the step's own `validate` line), and it names the app's container.
+    expect(r.stdout).toContain('The PATCH body is exactly the app\'s containers');
     expect(r.stdout).toContain('Waiting for a new revision after app--0000000');
     expect(r.stdout).toContain('app--0000001 Running 100 Healthy');
   });
@@ -368,5 +378,185 @@ describe('/login stays a page that answers 200 with no cookie (the check\'s addr
       expect(text).not.toMatch(/\b(redirect|permanentRedirect|notFound)\s*\(/);
       expect(text).not.toMatch(/from\s+['"]next\/headers['"]/);
     }
+  });
+});
+
+// HEALTH-1 follow-up (a): the app's container is picked BY NAME, and the PATCH body is validated BEFORE it is sent.
+describe('the container is picked by name', () => {
+  const two = [{ name: 'side', image: 'y', probes: [] }, container({ probes: [] })];
+
+  it('with no name and more than one container: an error (exit 2), never "the first"', () => {
+    for (const mode of ['body', 'same', 'check', 'foreign']) {
+      const r = run(mode, two);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('name the one to use');
+    }
+  });
+
+  it.each([['a name no container has', 'nope', 0], ['a name two containers share', 'dup', 2]])('%s: an error (exit 2)', (_label, name, copies) => {
+    const live = copies === 2 ? [container({ name: 'dup' }), container({ name: 'dup' })] : two;
+    const r = run('body', live, REPO_PROBES, '--container', name);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(`expected exactly one container named ${name}, found ${copies}`);
+  });
+
+  it('same, check and foreign read the NAMED container, not the first', () => {
+    const live = [{ name: 'side', image: 'y', probes: [{ type: 'Liveness', tcpSocket: { port: 1 } }] }, container({ probes: wanted })];
+    expect(run('same', live, REPO_PROBES, '--container', 'app').status).toBe(0);
+    expect(run('same', live, REPO_PROBES, '--container', 'side').status).toBe(1);
+    expect(run('foreign', live, REPO_PROBES, '--container', 'app').status).toBe(0);
+    expect(run('foreign', live, REPO_PROBES, '--container', 'side').status).toBe(1);
+  });
+});
+
+describe('validate: the PATCH body is read before it is sent', () => {
+  const live = [{ name: 'side', image: 'y', probes: [{ type: 'Liveness', tcpSocket: { port: 2 } }] }, container({ probes: [] })];
+  const good = () => JSON.parse(run('body', live, REPO_PROBES, '--container', 'app').stdout);
+  const validate = (body: unknown, extra: string[] = ['--container', 'app']) => spawnSync('node', [SCRIPT, 'validate', write('v-body.json', body), write('v-live.json', live), REPO_PROBES, ...extra], { encoding: 'utf8' });
+  const containersOf = (body: ReturnType<typeof good>) => body.properties.template.containers as Array<Record<string, unknown>>;
+
+  it('accepts exactly what body makes, and says so', () => {
+    const r = validate(good());
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('exactly the app\'s containers');
+  });
+
+  it.each<[string, (body: ReturnType<typeof good>) => unknown, string]>([
+    ['a partial containers array (only the app container)', (b) => ({ properties: { template: { containers: [containersOf(b)[1]] } } }), 'containers: sent 1, the app has 2'],
+    ['the containers in another order', (b) => ({ properties: { template: { containers: [containersOf(b)[1], containersOf(b)[0]] } } }), 'named "app", the app has "side"'],
+    ['another container\'s probes changed', (b) => { containersOf(b)[0] = { ...containersOf(b)[0], probes: wanted }; return b; }, 'not the one being changed'],
+    ['another field of the app container changed', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], image: 'acr/other@sha256:2' }; return b; }, 'something other than its probes differs'],
+    ['no startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [] }; return b; }, 'sent 0 probes, expected 1'],
+    ['a second startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [wanted[0], wanted[0]] }; return b; }, 'sent 2 probes, expected 1'],
+    ['a startup probe that is not the repo\'s', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], periodSeconds: 99 }] }; return b; }, 'periodSeconds'],
+    ['a startup probe with a field the repo\'s does not have', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], successThreshold: 1 }] }; return b; }, 'successThreshold'],
+    ['a different probe type in place of the startup probe', (b) => { containersOf(b)[1] = { ...containersOf(b)[1], probes: [{ ...wanted[0], type: 'Readiness' }] }; return b; }, '0 Startup probes sent'],
+    ['another top-level property', (b) => ({ ...(b as object), tags: { a: 'b' } }), 'not exactly { properties: { template: { containers } } }'],
+    ['another template property', (b) => ({ properties: { template: { ...containersOfTemplate(b), scale: { minReplicas: 0 } } } }), 'not exactly { properties: { template: { containers } } }'],
+    ['a body that is JSON null', () => null, 'not exactly'],
+  ])('refuses %s (exit 2), naming why', (_label, change, why) => {
+    const r = validate(change(good()));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('::error::the PATCH body is not what was meant to be sent');
+    expect(r.stderr).toContain(why);
+  });
+
+  it('refuses a body for the wrong container name, and needs the name when there are two', () => {
+    expect(validate(good(), ['--container', 'side']).status).toBe(2);
+    expect(validate(good(), []).status).toBe(2);
+  });
+});
+function containersOfTemplate(body: unknown): { containers: unknown } {
+  return (body as { properties: { template: { containers: unknown } } }).properties.template;
+}
+
+describe('login: one real GET of /login, no cookie, no redirect followed, exactly 200', () => {
+  let server: http.Server;
+  let base = '';
+  let mode = 'ok';
+  const seen: Array<{ method?: string; url?: string; cookie?: string }> = [];
+
+  beforeAll(async () => {
+    server = http.createServer((request, response) => {
+      seen.push({ method: request.method, url: request.url, cookie: request.headers.cookie });
+      if (mode === 'ok') { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<html></html>'); return; }
+      if (mode === 'redirect') { response.writeHead(302, { location: '/somewhere' }); response.end(); return; }
+      if (mode === 'moved') { response.writeHead(308, { location: 'https://elsewhere.example/login' }); response.end(); return; }
+      response.writeHead(404); response.end();
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', () => resolve()); });
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => { server.close(() => resolve()); }));
+  beforeEach(() => { seen.length = 0; });
+
+  const login = (url: string, ...extra: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+    execFile('node', [SCRIPT, 'login', url, '--attempts', '2', '--wait-seconds', '0', ...extra], { encoding: 'utf8' }, (error, stdout, stderr) => {
+      resolve({ code: error ? Number((error as { code?: number }).code ?? 1) : 0, stdout, stderr });
+    });
+  });
+
+  it('exactly 200 passes; the request is a plain GET of /login with no cookie', async () => {
+    mode = 'ok';
+    const r = await login(base);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('answered exactly 200');
+    expect(seen).toEqual([{ method: 'GET', url: '/login', cookie: undefined }]);
+  });
+
+  it('a trailing slash on the base is not doubled', async () => {
+    mode = 'ok';
+    expect((await login(`${base}/`)).code).toBe(0);
+    expect(seen[0].url).toBe('/login');
+  });
+
+  it.each([['redirect', 302], ['moved', 308]])('a %s (%s) fails at once with the status and Location, and the redirect is NOT followed', async (which) => {
+    mode = which;
+    const r = await login(base);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/answered 30[28]/);
+    expect(r.stderr).toContain('Location:');
+    expect(r.stderr).toContain('/login must never redirect');
+    expect(seen).toHaveLength(1);
+  });
+
+  it('a 404 fails after the attempts (retried, because it may be transient)', async () => {
+    mode = 'missing';
+    const r = await login(base);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('after 2 attempts');
+    expect(seen).toHaveLength(2);
+  });
+
+  it('nothing listening fails (exit 1), never passes', async () => {
+    const r = await login('http://127.0.0.1:9');
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain('::error::');
+  });
+
+  it('with no URL: usage, exit 2', async () => {
+    const r = await new Promise<number>((resolve) => { execFile('node', [SCRIPT, 'login'], (error) => resolve(error ? Number((error as { code?: number }).code) : 0)); });
+    expect(r).toBe(2);
+  });
+});
+
+describe('the workflows pick the container by name, validate the body before the PATCH, and check /login on the staging version', () => {
+  const FILES = ['deploy-staging.yml', 'deploy-production.yml', 'release-one-approval.yml'];
+
+  it.each(FILES)('%s: every release-probes call (except login) names the container', (file) => {
+    const text = fs.readFileSync(path.join(REPO, '.github/workflows', file), 'utf8');
+    const calls = text.split('\n').filter((line) => /node scripts\/release-probes\.mjs (same|body|foreign|check|validate)\b/.test(line));
+    expect(calls.length).toBeGreaterThanOrEqual(5);
+    for (const line of calls) expect(line).toMatch(/--container (app-ppbf-staging|"\$CONTAINER_APP_NAME")/);
+  });
+
+  it.each(FILES)('%s: validate runs after body and before any PATCH of the step', (file) => {
+    const text = fs.readFileSync(path.join(REPO, '.github/workflows', file), 'utf8');
+    const lines = text.split('\n');
+    const bodies = lines.flatMap((line, at) => (line.includes('release-probes.mjs body') ? [at] : []));
+    expect(bodies.length).toBeGreaterThanOrEqual(1);
+    for (const at of bodies) {
+      const validateAt = lines.findIndex((line, i) => i > at && line.includes('release-probes.mjs validate "$BODY" "$LIVE"'));
+      const patchAt = lines.findIndex((line, i) => i > at && line.includes('az rest --method PATCH'));
+      expect(validateAt).toBeGreaterThan(at);
+      expect(patchAt).toBeGreaterThan(validateAt);
+    }
+  });
+
+  it.each([
+    ['deploy-staging.yml', 'deploy-and-gate'],
+    ['release-one-approval.yml', 'staging'],
+  ])('%s (%s): the /login check is after the staging address is resolved and before the gate steps', (file, job) => {
+    const steps = stepsOfJob(file, job).map((step) => step.name);
+    const resolve = steps.indexOf('Resolve Staging API Base URL');
+    const login = steps.indexOf('Check Login Answers Exactly 200 With No Redirect');
+    expect(resolve).toBeGreaterThan(-1);
+    expect(login).toBe(resolve + 1);
+    expect(stepNamed('Check Login Answers Exactly 200 With No Redirect', file, job).trim()).toBe('node scripts/release-probes.mjs login "$PILOT_GATE_BASE_URL"');
+  });
+
+  it('deploy-production does NOT run the /login check itself: it deploys a digest a staging run produced (documented in the pipeline doc)', () => {
+    const steps = stepsOfJob('deploy-production.yml', 'build-and-deploy').map((step) => step.name);
+    expect(steps).not.toContain('Check Login Answers Exactly 200 With No Redirect');
   });
 });

@@ -823,12 +823,15 @@ jobs:
           LIVE="$RUNNER_TEMP/live-containers.json"
           az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
             --query properties.template.containers -o json > "$LIVE"
-          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json; then
+          if node scripts/release-probes.mjs same "$LIVE" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME"; then
             echo "The serving version already carries the repo's startup check."
             exit 0
           fi
           BODY="$RUNNER_TEMP/probes-body.json"
-          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json > "$BODY"
+          node scripts/release-probes.mjs body "$LIVE" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME" > "$BODY"
+          # The body is read once more BEFORE it is sent: the whole containers array, the same containers in the same order, the app's own container
+          # carrying exactly the repo's check and otherwise as read, every other container untouched. Anything else stops the release here.
+          node scripts/release-probes.mjs validate "$BODY" "$LIVE" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME"
           # `az rest` does not wait for Azure to finish the change, so the new version may not exist
           # yet when it returns. Remember the version that serves now, and wait for a DIFFERENT one.
           OLD="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
@@ -846,7 +849,7 @@ jobs:
           # `body` replaces the WHOLE set of probes. A health check on the serving version that this release
           # does not send (set by hand: a liveness or readiness check) would be dropped without a word, so a
           # person decides first. Nothing has been changed when this stops.
-          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json; then
+          if ! node scripts/release-probes.mjs foreign "$LIVE" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME"; then
             echo "::error::The serving version carries health checks this release does not send (listed above). Putting the repo's startup check on it would drop them. Nothing was changed; a person decides first."
             exit 1
           fi
@@ -890,7 +893,7 @@ jobs:
                 if [ "$PROVISIONING" = "Succeeded" ]; then
                   az containerapp revision show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
                     --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/probe-revision-containers.json"
-                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json
+                  node scripts/release-probes.mjs check "$RUNNER_TEMP/probe-revision-containers.json" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME"
                   exit 0
                 fi
                 echo "  $i: healthy, but the app is still '$PROVISIONING', not Succeeded" ;;
@@ -1195,7 +1198,7 @@ jobs:
           test -n "$LATEST"
           az containerapp revision show --name "$CONTAINER_APP_NAME" --resource-group "$RESOURCE_GROUP" \
             --revision "$LATEST" --query properties.template.containers -o json > "$RUNNER_TEMP/new-containers.json"
-          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json
+          node scripts/release-probes.mjs check "$RUNNER_TEMP/new-containers.json" deploy/containerapp-probes.json --container "$CONTAINER_APP_NAME"
 
       - name: Resolve Production Base URL
         run: |

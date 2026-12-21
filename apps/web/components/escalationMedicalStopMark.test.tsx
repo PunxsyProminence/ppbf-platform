@@ -959,7 +959,8 @@ describe('the medical-stop mark appears nowhere else in the source', () => {
       .map((match) => match[1])
       .sort();
     expect(exported).toEqual([
-      'ActiveHold', 'CLEARANCE_UNREAD', 'ClearanceReading', 'ClearanceValue', 'clearanceBadge', 'isActiveHold',
+      // HOLD_READ_TIMEOUT_MS and HoldReadRefused (HOLDREAD-1 follow-up): the hold read's timeout and its 401/403 error; neither is a way to the badge.
+      'ActiveHold', 'CLEARANCE_UNREAD', 'ClearanceReading', 'ClearanceValue', 'HOLD_READ_TIMEOUT_MS', 'HoldReadRefused', 'clearanceBadge', 'isActiveHold',
       'isClearanceRow', 'isoInstant', 'readActiveHold', 'readClearance', 'whenPassed',
     ]);
     // Every `export` in the file is one of those declarations.

@@ -164,10 +164,12 @@ describe('only what is earned', () => {
   test('a kind with nothing in it is left out, not drawn empty', () => {
     // Each render leaves every kind but one empty, so each kind's guard is met from both sides.
     const { unmount } = render(<EarnedItemsCard earned={{ ...EMPTY, goals_reached: FULL.goals_reached }} audience="athlete" />);
-    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Goals reached']);
+    // FC-2c: the Locker's finish and pin come first, for every reader.
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your Locker', 'Goals reached']);
     unmount();
     render(<EarnedItemsCard earned={{ ...EMPTY, session_seals: FULL.session_seals }} audience="athlete" />);
-    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Sessions']);
+    // FC-2c: the Locker's finish and pin come first, for every reader.
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Your Locker', 'Sessions']);
   });
 
   test('nothing is counted, totalled, ranked or shown as still to earn', () => {
@@ -217,7 +219,8 @@ describe('only what is earned', () => {
   test('an athlete with nothing yet gets one plain line, not a row of empty slots', () => {
     render(<EarnedItemsCard earned={EMPTY} audience="athlete" />);
     expect(screen.getByText('Nothing here yet. What you earn in this gym shows up here.')).toBeTruthy();
-    expect(screen.queryAllByRole('heading')).toHaveLength(0);
+    // FC-2c: the Locker's finish (and pin) shows for every reader, earned or not; no kind is drawn empty.
+    expect(screen.queryAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Your Locker']);
     expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   });
 

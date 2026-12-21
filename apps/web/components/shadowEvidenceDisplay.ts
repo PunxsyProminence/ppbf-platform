@@ -46,4 +46,48 @@ export interface ShadowDisplayCitation {
   documentName: string;
   /** The cited passage; sent only within the rights rule (A-Q11). */
   excerpt?: string;
+  /** Who the cited study was done on, and a curator's call on whether that is like this gym's athletes
+   *  (shadowStudyPopulation.ts, OD-2026-12-20-004 D24). Absent on an answer saved before they existed. */
+  studyPopulation?: string;
+  populationApplicability?: string;
+}
+
+// U2 (OD-2026-12-20-004 D24, label only): under each source, say plainly who the evidence is about and
+// whether a reviewer has confirmed it fits this gym's athletes. These lines describe; they never say a
+// source may not be used, and an unrecorded or unreviewed value is shown as exactly that. Each field is
+// shown only when the server sent it: when it sent neither (an answer reopened by an older server, or one
+// finished by a background job that does not carry them yet) NO line is shown, because "not recorded"
+// could contradict a reviewer's call the screen was never given. A word the server sent but this list
+// does not know (a future one) reads "not shown here": it was recorded, this screen cannot say what it
+// means, and it is never read as a confirmation.
+const STUDY_POPULATION_WORDS: Record<string, string> = {
+  unknown: 'Who the study was done on: not recorded yet.',
+  children: 'The study was done on children.',
+  adolescents: 'The study was done on adolescents.',
+  children_and_adolescents: 'The study was done on children and adolescents.',
+  adults: 'The study was done on adults.',
+  mixed_ages: 'The study was done on a mix of ages.',
+};
+
+const POPULATION_APPLICABILITY_WORDS: Record<string, string> = {
+  pending: 'Whether it fits our athletes: not reviewed yet.',
+  applies: 'A reviewer confirmed it fits our athletes.',
+  applies_with_limits: 'A reviewer confirmed it fits our athletes, with limits.',
+  does_not_apply: 'A reviewer found it does not fit our athletes.',
+};
+
+export function citationPopulationLines(
+  citation: Pick<ShadowDisplayCitation, 'studyPopulation' | 'populationApplicability'>,
+): string[] {
+  const lines: string[] = [];
+  const { studyPopulation: population, populationApplicability: applicability } = citation;
+  if (population !== undefined) {
+    lines.push(Object.hasOwn(STUDY_POPULATION_WORDS, population) ? STUDY_POPULATION_WORDS[population] : 'Who the study was done on: not shown here.');
+  }
+  if (applicability !== undefined) {
+    lines.push(Object.hasOwn(POPULATION_APPLICABILITY_WORDS, applicability)
+      ? POPULATION_APPLICABILITY_WORDS[applicability]
+      : 'Whether it fits our athletes: not shown here.');
+  }
+  return lines;
 }

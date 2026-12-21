@@ -643,6 +643,18 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # The Python twins of SHADOW's algorithms (research/sim, build item 7) must give the TypeScript's
+      # answers on every golden vector, so a change to either side that the other does not follow fails
+      # here. Standard library only for the twins; pytest in a throwaway venv (the runner's system
+      # Python is externally managed). Takes seconds. The TypeScript half of the parity check is the
+      # jest golden suites in the unit job.
+      - name: Python twins match the golden vectors
+        run: |
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/sim-venv"
+          "$RUNNER_TEMP/sim-venv/bin/pip" install --quiet pytest==9.2.0
+          "$RUNNER_TEMP/sim-venv/bin/python" -m pytest research/sim -q
+
       - name: Build production application
         run: npm run build
 
