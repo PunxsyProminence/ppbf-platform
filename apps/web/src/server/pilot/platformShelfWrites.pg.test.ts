@@ -58,6 +58,7 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_platform_library_scope_migration.sql',
   // The rights marker and the full-text rule the library writers now carry.
   'pilot_slice_postgres_source_rights_migration.sql',
+  'pilot_slice_postgres_library_study_population_migration.sql',
 ];
 
 let PG_PORT: number;

@@ -84,6 +84,7 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_shadow_chunk_embedding_migration.sql',
   'pilot_slice_postgres_retraction_surveillance_migration.sql',
   'pilot_slice_postgres_platform_library_scope_migration.sql',
+  'pilot_slice_postgres_library_study_population_migration.sql',
 ];
 
 const searchInput = {
