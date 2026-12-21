@@ -200,13 +200,36 @@ export function isActiveHold(value: unknown): value is ActiveHold {
 // the same GET-based logic that displayed it before -- no write response is
 // trusted to paint the board on its own. Athlete Safety reads a hold with it
 // too. It throws when the hold could not be read: that is never "no hold".
+/** How long one hold read may take before it counts as failed. A read that never answers is a failure, never "no hold". */
+export const HOLD_READ_TIMEOUT_MS = 10_000;
+
+/** The read was refused because the session is not signed in (401) or not allowed (403): the screen must not keep showing medical detail it can no longer confirm. */
+export class HoldReadRefused extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super('Unable to read this athlete’s holds.');
+    this.name = 'HoldReadRefused';
+    this.status = status;
+  }
+}
+
 export async function readActiveHold(athleteId: string): Promise<ActiveHold | null> {
-  const response = await fetch(
-    `${apiBase()}/api/pilot/training-holds?athlete_id=${encodeURIComponent(athleteId)}&status=active`,
-    { method: 'GET', credentials: 'include' },
-  );
-  if (!response.ok) throw new Error('Unable to read this athlete’s holds.');
-  const payload = (await response.json()) as { ok?: unknown; holds?: unknown } | null;
+  // `cache: 'no-store'` (and the route's own Cache-Control) so a hold is never answered from a cache; a timer aborts a read that never answers.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HOLD_READ_TIMEOUT_MS);
+  let response: Response;
+  let payload: { ok?: unknown; holds?: unknown } | null;
+  try {
+    response = await fetch(
+      `${apiBase()}/api/pilot/training-holds?athlete_id=${encodeURIComponent(athleteId)}&status=active`,
+      { method: 'GET', credentials: 'include', cache: 'no-store', signal: controller.signal },
+    );
+    if (response.status === 401 || response.status === 403) throw new HoldReadRefused(response.status);
+    if (!response.ok) throw new Error('Unable to read this athlete’s holds.');
+    payload = (await response.json()) as { ok?: unknown; holds?: unknown } | null;
+  } finally {
+    clearTimeout(timer);
+  }
   // The route's success is `{ ok: true, holds: [...] }`. A 200 that does not
   // say ok, or does not carry the array, is not a statement that there are
   // no holds -- and an EMPTY array is the only array that is. `[null]`,

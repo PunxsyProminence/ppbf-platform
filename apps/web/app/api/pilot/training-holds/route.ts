@@ -165,7 +165,15 @@ async function auditHoldEvent(event: Parameters<typeof writePilotAuditEvent>[0])
   }
 }
 
+// A hold is a safety record about a child's health and conduct, and a coach decides on it. Every answer to this GET, an error included,
+// says it must not be stored by a browser, proxy or service worker (HOLDREAD-1 follow-up: private safety data is never cached).
 export async function GET(request: NextRequest) {
+  const response = await readTrainingHolds(request);
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
+}
+
+async function readTrainingHolds(request: NextRequest): Promise<NextResponse> {
   try {
     const principal = await requirePrincipal(request);
     const role = principal.role;

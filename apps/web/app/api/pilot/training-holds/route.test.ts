@@ -253,6 +253,24 @@ describe('GET /api/pilot/training-holds', () => {
     const response = await GET(getRequest('?status=nonsense'));
     expect(response.status).toBe(400);
   });
+  // HOLDREAD-1 follow-up: a hold is private safety data, so no answer of this GET is storable, whichever role asks and however it ends.
+  test.each([
+    ['an athlete reading their own hold', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' })); mockGetActive.mockResolvedValueOnce(FULL_HOLD); }, '', 200],
+    ['an athlete with no hold', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' })); mockGetActive.mockResolvedValueOnce(null); }, '', 200],
+    ['an athlete account with no athlete row', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('athlete')); }, '', 200],
+    ['a linked parent', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('parent')); mockGuardianIds.mockResolvedValueOnce(['ATH-1']); mockGetActive.mockResolvedValueOnce(FULL_HOLD); }, '?athlete_id=ATH-1', 200],
+    ['an unlinked parent (403)', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('parent')); mockGuardianIds.mockResolvedValueOnce([]); }, '?athlete_id=ATH-1', 403],
+    ['a coach with a missing athlete id (400)', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('coach')); }, '', 400],
+    ['an admin listing (200)', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin')); mockList.mockResolvedValueOnce([FULL_HOLD]); }, '?status=active', 200],
+    ['a role that may not read holds (403)', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('board')); }, '', 403],
+    ['an invalid status (400)', () => { mockRequirePrincipal.mockResolvedValueOnce(principal('admin')); }, '?status=nonsense', 400],
+    ['a signed-out request (401)', () => { mockRequirePrincipal.mockRejectedValueOnce(Object.assign(new Error('Unauthorized: sign in required'), {})); }, '', 401],
+  ])('%s: Cache-Control no-store', async (_label, arrange, params, expectedStatus) => {
+    arrange();
+    const response = await GET(getRequest(params));
+    expect(response.status).toBe(expectedStatus);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  });
 });
 
 describe('POST place', () => {
