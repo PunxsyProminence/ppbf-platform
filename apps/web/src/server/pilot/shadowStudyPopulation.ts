@@ -12,7 +12,7 @@
 // (docs/SHADOW_RESEARCH_ARCHITECTURE.md section 9: "Adult evidence must not silently become youth
 // evidence"): adult, mixed-age or unknown-population evidence must never be used to substantiate a
 // youth-specific conclusion. canSubstantiateYouthConclusion is that test, for the callers that
-// make such a conclusion.
+// make such a conclusion. It has no caller yet, so no answer or screen changes because of it.
 
 export const STUDY_POPULATIONS = ['unknown', 'children', 'adolescents', 'children_and_adolescents', 'adults', 'mixed_ages'] as const;
 export type StudyPopulation = (typeof STUDY_POPULATIONS)[number];
@@ -38,10 +38,12 @@ const YOUTH_POPULATIONS: ReadonlySet<StudyPopulation> = new Set(['children', 'ad
 
 /**
  * May this source back a conclusion about young people? Only when the study was done on children,
- * adolescents or both (never adults, a mixed-age pool with no youth subgroup, or an unknown
- * population), and a curator has not said it does not apply. A 'pending' applicability does not
- * block: the population label is what the architecture rule turns on; the curator's call can only
- * take a youth study back out.
+ * adolescents or both, and a curator has not said it does not apply. Every adults, mixed_ages and
+ * unknown source is excluded, whatever its note or a curator's call says: a mixed_ages study that
+ * had a youth subgroup would need the note and a curator to say so, which is a later decision, not
+ * made here. A 'pending' applicability does not block: the population label is what the
+ * architecture rule turns on, and the curator's call can only take a youth study back out (an
+ * 'applies' on an adult or mixed study never makes it youth evidence).
  */
 export function canSubstantiateYouthConclusion(source: {
   study_population?: unknown;
