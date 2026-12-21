@@ -100,7 +100,7 @@ describe('GET /api/pilot/video/list', () => {
     mockQuery.mockResolvedValueOnce([{ video_session_id: 'v1', athlete_id: 'ath-1' }]);
     const res = await GET(request());
     expect(res.status).toBe(200);
-    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining("status = 'ready'"), ['org-1', 'ath-1', 50]);
+    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining("status = 'ready'"), ['org-1', 'ath-1', 51, null, null]);
     expect(mockRoster).not.toHaveBeenCalled();
   });
 
@@ -537,7 +537,7 @@ describe('GET /api/pilot/video/list tagged clips', () => {
     queryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }); // live athlete row
     mockQuery.mockResolvedValueOnce([]);
     await GET(request());
-    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining(UNTAGGED_SENTINEL), ['org-1', 'ath-1', 50]);
+    expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining(UNTAGGED_SENTINEL), ['org-1', 'ath-1', 51, null, null]);
   });
 
   test('the parent list leaves tagged clips out', async () => {
@@ -761,7 +761,7 @@ describe('GET /api/pilot/video/list -- the coach list pages back', () => {
   });
 
   test.each([
-    ['an athlete', principal({ role: 'athlete', athleteId: 'ath-1' }), ''],
+    ['an athlete naming an athlete', principal({ role: 'athlete', athleteId: 'ath-1' }), '&athlete_id=ath-2'],
     ['a parent', principal({ role: 'parent' }), '&athlete_id=ath-1'],
     ['a coach naming an athlete', principal({ role: 'coach' }), '&athlete_id=ath-1'],
     ['an organization admin naming an athlete', principal({ role: 'organization_admin' }), '&athlete_id=ath-1'],
@@ -937,5 +937,68 @@ describe('GET /api/pilot/video/list -- the admin Video Analysis list pages back'
     const body = JSON.stringify(first.body);
     expect(body).not.toMatch(/sas|playback|url|token/i);
     expect(Object.keys(first.body).sort()).toEqual(['has_more', 'items']);
+  });
+
+  // VIDREVIEW-1 PR b1: My Film pages.
+  describe("the athlete's own list pages (VIDREVIEW-1 PR b1)", () => {
+    const row = (n: number) => ({
+      video_session_id: `v${String(n).padStart(3, '0')}`,
+      athlete_id: 'ath-1',
+      title: `t${n}`,
+      file_name: 'f.mp4',
+      file_size_bytes: 1,
+      status: 'ready',
+      created_at: new Date(Date.UTC(2026, 6, 30) - n * 1000),
+    });
+    async function athleteGet(url: string, rows: unknown[]) {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'athlete', athleteId: 'ath-1' }));
+      const { queryOne } = jest.requireMock('@/src/server/pilot/db');
+      queryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery.mockResolvedValueOnce(rows);
+      return GET(request(url));
+    }
+
+    test('reads one row past the page, with the same millisecond truncation in the order and in the comparison', async () => {
+      await athleteGet('http://localhost/api/pilot/video/list', []);
+      const [sql, params] = mockQuery.mock.calls[0];
+      expect(sql).toContain("(date_trunc('milliseconds', created_at), video_session_id) < ($4::timestamptz, $5::text)");
+      expect(sql).toContain("order by date_trunc('milliseconds', created_at) desc, video_session_id desc");
+      expect(params).toEqual(['org-1', 'ath-1', 51, null, null]);
+    });
+
+    test('has_more is false and the cursor null when the page is not full (49, 50 rows)', async () => {
+      for (const count of [49, 50]) {
+        const res = await athleteGet('http://localhost/api/pilot/video/list', Array.from({ length: count }, (_, i) => row(i)));
+        const body = await res.json();
+        expect(body.items).toHaveLength(count);
+        expect(body.has_more).toBe(false);
+        expect(body.next_cursor).toBeNull();
+      }
+    });
+
+    test('51 rows: 50 are returned, has_more is true, and the cursor is the LAST RETURNED row, not the extra one', async () => {
+      const res = await athleteGet('http://localhost/api/pilot/video/list', Array.from({ length: 51 }, (_, i) => row(i)));
+      const body = await res.json();
+      expect(body.items).toHaveLength(50);
+      expect(body.has_more).toBe(true);
+      expect(body.next_cursor).toEqual({ before_at: row(49).created_at.toISOString(), before_id: 'v049' });
+    });
+
+    test('a cursor is passed through to the statement, and the athlete keeps no coach fields', async () => {
+      const res = await athleteGet('http://localhost/api/pilot/video/list?before_at=2026-07-29T23:59:00.000Z&before_id=v010', [row(11)]);
+      expect(res.status).toBe(200);
+      expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'ath-1', 51, '2026-07-29T23:59:00.000Z', 'v010']);
+      const body = await res.json();
+      expect(JSON.stringify(body.items)).not.toMatch(/notes|uploaded_by/);
+    });
+
+    test('a parent answer carries no paging fields', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'parent' }));
+      const { queryOne } = jest.requireMock('@/src/server/pilot/db');
+      queryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery.mockResolvedValueOnce([row(1)]);
+      const res = await GET(request('http://localhost/api/pilot/video/list?athlete_id=ath-1'));
+      expect(Object.keys(await res.json())).toEqual(['items']);
+    });
   });
 });

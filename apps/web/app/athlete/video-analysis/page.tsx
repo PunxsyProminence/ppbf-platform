@@ -56,6 +56,41 @@ interface CoachNote {
   noted_at: string;
 }
 
+/* One page of My Film as the list route answers it (VIDREVIEW-1 PR b1). A read is good only when every part of its shape
+   validates: an items array, a boolean has_more, and, when more exists, a cursor with a date and an id. Anything else is a
+   failed read, never an empty list ("no film yet" must never come from a body that could not be read). */
+interface FilmCursor {
+  before_at: string;
+  before_id: string;
+}
+interface FilmPage {
+  items: VideoSession[];
+  hasMore: boolean;
+  cursor: FilmCursor | null;
+}
+
+function readFilmPage(data: unknown): FilmPage | null {
+  if (!data || typeof data !== 'object') return null;
+  const body = data as { items?: unknown; has_more?: unknown; next_cursor?: unknown };
+  if (!Array.isArray(body.items) || typeof body.has_more !== 'boolean') return null;
+  let cursor: FilmCursor | null = null;
+  if (body.has_more) {
+    const raw = body.next_cursor as Partial<FilmCursor> | null | undefined;
+    if (!raw || typeof raw.before_at !== 'string' || typeof raw.before_id !== 'string') return null;
+    if (raw.before_id.trim() === '' || Number.isNaN(new Date(raw.before_at).getTime())) return null;
+    cursor = { before_at: raw.before_at, before_id: raw.before_id };
+  }
+  return { items: body.items as VideoSession[], hasMore: body.has_more, cursor };
+}
+
+/* Newest first, the same two keys the server orders by. */
+function isOlderThan(row: VideoSession, than: VideoSession): boolean {
+  const a = new Date(row.created_at).getTime();
+  const b = new Date(than.created_at).getTime();
+  if (a !== b) return a < b;
+  return row.video_session_id < than.video_session_id;
+}
+
 interface ActiveVideo {
   url: string;
   title: string;
@@ -91,6 +126,28 @@ async function openVideoRefusal(response: Response): Promise<string> {
 export default function AthleteVideoAnalysisPage() {
   const [videos, setVideos] = useState<VideoSession[]>([]);
   const [videoError, setVideoError] = useState('');
+  const [listLoaded, setListLoaded] = useState(false);
+  const [listError, setListError] = useState('');
+  const [hasMore, setHasMore] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState('');
+  const [olderNote, setOlderNote] = useState('');
+  const [checking, setChecking] = useState(false);
+  /* The list on screen, its cursor, and the guards that keep a late answer off a newer list. Two request ids (the read
+     again and Show older) and one generation, which a rebuild bumps: an answer is applied only if its generation and its
+     id are still current. */
+  const listRef = useRef<VideoSession[]>([]);
+  const cursorRef = useRef<FilmCursor | null>(null);
+  const generationRef = useRef(0);
+  const refreshIdRef = useRef(0);
+  const olderIdRef = useRef(0);
+  const olderBusyRef = useRef(false);
+  const refreshingRef = useRef(false);
+  const refreshQueuedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const pendingFocusRef = useRef<string | 'heading' | null>(null);
+  const olderButtonRef = useRef<HTMLButtonElement>(null);
+  const roundsHeadingRef = useRef<HTMLHeadingElement>(null);
   const [observations, setObservations] = useState<ShadowObservationItem[]>([]);
   const [observationError, setObservationError] = useState('');
   const [showAllObservations, setShowAllObservations] = useState(false);
@@ -126,18 +183,138 @@ export default function AthleteVideoAnalysisPage() {
     title.focus({ preventScroll: true });
   }, [openedUrl]);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include' });
-        if (!res.ok) throw new Error('Your film did not load. Try again in a minute.');
-        const data = (await res.json()) as { items: VideoSession[] };
-        setVideos(data.items ?? []);
-      } catch (err) {
-        errorFromTapRef.current = false;
-        setVideoError(err instanceof Error ? err.message : 'Your film did not load. Try again in a minute.');
+  const applyList = (items: VideoSession[], more: boolean, cursor: FilmCursor | null) => {
+    listRef.current = items;
+    cursorRef.current = cursor;
+    setVideos(items);
+    setHasMore(more);
+  };
+
+  /* The first page. 'initial' is the load on arrival, 'return' a quiet read when the person comes back, 'manual' the
+     "Check for new film" button. The list stays on screen while it runs. Reads run one at a time: a return that arrives
+     while one is in flight is coalesced into a single read after it. */
+  const readFirstPage = async (mode: 'initial' | 'return' | 'manual') => {
+    if (refreshingRef.current) {
+      refreshQueuedRef.current = true;
+      return;
+    }
+    refreshingRef.current = true;
+    setChecking(true);
+    const id = ++refreshIdRef.current;
+    const generation = generationRef.current;
+    try {
+      const res = await fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include' });
+      if (!res.ok) throw new Error('read failed');
+      const page = readFilmPage(await res.json());
+      if (!page) throw new Error('read failed');
+      if (!mountedRef.current || id !== refreshIdRef.current || generation !== generationRef.current) return;
+      const shown = listRef.current;
+      const shownIds = new Set(shown.map((row) => row.video_session_id));
+      const overlaps = page.items.some((row) => shownIds.has(row.video_session_id));
+      if (shown.length === 0 || !overlaps) {
+        // Nothing in common: the list is rebuilt from page 1 and anything still in flight for the old list is dropped.
+        generationRef.current += 1;
+        applyList(page.items, page.hasMore, page.cursor);
+      } else {
+        // The fresh page is authoritative for the range it covers; rows older than its last row stay as they are.
+        const last = page.items[page.items.length - 1];
+        const freshIds = new Set(page.items.map((row) => row.video_session_id));
+        const kept = shown.filter((row) => !freshIds.has(row.video_session_id) && last && isOlderThan(row, last));
+        if (kept.length === 0) applyList(page.items, page.hasMore, page.cursor);
+        else {
+          listRef.current = [...page.items, ...kept];
+          setVideos(listRef.current);
+        }
       }
-    })();
+      setListLoaded(true);
+      setListError('');
+    } catch {
+      if (!mountedRef.current) return;
+      if (mode === 'initial') {
+        errorFromTapRef.current = false;
+        setListError('Your film did not load. Try again in a minute.');
+      } else if (mode === 'manual') setListError('Your film could not be checked just now.');
+      else if (listRef.current.length === 0) setListError('Your film could not be checked just now.');
+      // A failed quiet read with film on screen says nothing new: the list stays as it is.
+    } finally {
+      refreshingRef.current = false;
+      if (mountedRef.current) setChecking(false);
+      if (refreshQueuedRef.current) {
+        refreshQueuedRef.current = false;
+        if (mountedRef.current) void readFirstPage('return');
+      }
+    }
+  };
+
+  const showOlder = async () => {
+    if (olderBusyRef.current || !cursorRef.current) return;
+    olderBusyRef.current = true;
+    setOlderLoading(true);
+    setOlderError('');
+    setOlderNote('');
+    const id = ++olderIdRef.current;
+    const generation = generationRef.current;
+    const cursor = cursorRef.current;
+    try {
+      const query = new URLSearchParams({ before_at: cursor.before_at, before_id: cursor.before_id });
+      const res = await fetch(`${apiBase()}/api/pilot/video/list?${query.toString()}`, { credentials: 'include' });
+      if (!res.ok) throw new Error('read failed');
+      const page = readFilmPage(await res.json());
+      if (!page) throw new Error('read failed');
+      if (!mountedRef.current || id !== olderIdRef.current || generation !== generationRef.current) return;
+      const shownIds = new Set(listRef.current.map((row) => row.video_session_id));
+      const added = page.items.filter((row) => !shownIds.has(row.video_session_id));
+      pendingFocusRef.current = added[0]?.video_session_id ?? 'heading';
+      applyList([...listRef.current, ...added], page.hasMore, page.cursor);
+      setOlderNote(page.hasMore ? 'Older film added.' : 'That is all of your film.');
+    } catch {
+      if (mountedRef.current && id === olderIdRef.current && generation === generationRef.current) {
+        setOlderError('Older film could not be read. Try again.');
+      }
+    } finally {
+      // Released on every finish, failure or discard.
+      olderBusyRef.current = false;
+      if (mountedRef.current) setOlderLoading(false);
+    }
+  };
+
+  /* When "Show older" disappears (the last page), focus stays in the list: on the first added row, or the list heading
+     if none was added, never dropped to the page. */
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    pendingFocusRef.current = null;
+    // The button is still there: focus stays on it (aria-disabled keeps it).
+    if (olderButtonRef.current) return;
+    const row =
+      target === 'heading'
+        ? null
+        : Array.from(document.querySelectorAll<HTMLElement>('[data-film-row]')).find((element) => element.dataset.filmRow === target) ?? null;
+    (row ?? roundsHeadingRef.current)?.focus({ preventScroll: true });
+  }, [videos, hasMore]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void readFirstPage('initial');
+    /* Film released while the page is open: it is read again when the person comes back to it (visible again, or restored
+       from the back-forward cache). A page that stays visible gets no event, so there is also a button. */
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void readFirstPage('return');
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void readFirstPage('return');
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      mountedRef.current = false;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/observation-projection`, {
@@ -239,7 +416,16 @@ export default function AthleteVideoAnalysisPage() {
         ) : null}
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>Your rounds</h2>
+          <h2 ref={roundsHeadingRef} tabIndex={-1} className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>Your rounds</h2>
+          {listError ? (
+            <div className="alert alert--warning" role="alert">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">Failed</p>
+                <p className="alert-msg">{listError}</p>
+              </div>
+            </div>
+          ) : null}
           {videoError ? (
             <div className="alert alert--warning" role="alert">
               <span className="alert-icon" aria-hidden="true">▲</span>
@@ -249,14 +435,19 @@ export default function AthleteVideoAnalysisPage() {
               </div>
             </div>
           ) : null}
-          {!videoError && videos.length === 0 ? (
+          {!listLoaded && !listError && videos.length === 0 ? (
+            <p role="status" className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+              Loading…
+            </p>
+          ) : null}
+          {listLoaded && !listError && !videoError && videos.length === 0 ? (
             <p className="mt-[var(--s4)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
               No film yet. It shows up here when your coach puts some up.
             </p>
-          ) : (
+          ) : videos.length === 0 ? null : (
             <div className="mt-[var(--s4)] space-y-[var(--s3)]">
               {videos.map((v) => (
-                <div key={v.video_session_id} className="mat-leather--raised flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
+                <div key={v.video_session_id} data-film-row={v.video_session_id} tabIndex={-1} className="mat-leather--raised flex items-center justify-between gap-[var(--s4)] rounded-[var(--r-md)] p-[var(--s4)]">
                   <div>
                     <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{v.title}</p>
                     <p className="t-muted mt-[var(--s1)]">{v.file_name} · {formatBytes(v.file_size_bytes)} · {v.status}</p>
@@ -273,6 +464,29 @@ export default function AthleteVideoAnalysisPage() {
               ))}
             </div>
           )}
+          {hasMore ? (
+            <button
+              ref={olderButtonRef}
+              type="button"
+              aria-disabled={olderLoading}
+              onClick={() => { void showOlder(); }}
+              className="btn btn--ghost mt-[var(--s4)] min-h-[var(--tap)]"
+            >
+              {olderLoading ? 'Loading…' : 'Show older'}
+            </button>
+          ) : null}
+          {olderError ? (
+            <p role="alert" className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]">{olderError}</p>
+          ) : null}
+          <p role="status" className="mt-[var(--s3)] t-muted">{olderNote}</p>
+          <button
+            type="button"
+            aria-disabled={checking}
+            onClick={() => { void readFirstPage('manual'); }}
+            className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)]"
+          >
+            {checking ? 'Checking…' : 'Check for new film'}
+          </button>
         </section>
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
