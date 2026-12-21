@@ -200,8 +200,12 @@ export function isActiveHold(value: unknown): value is ActiveHold {
 // the same GET-based logic that displayed it before -- no write response is
 // trusted to paint the board on its own. Athlete Safety reads a hold with it
 // too. It throws when the hold could not be read: that is never "no hold".
-/** How long one hold read may take before it counts as failed. A read that never answers is a failure, never "no hold". */
-export const HOLD_READ_TIMEOUT_MS = 10_000;
+/**
+ * How long one hold read may take before it counts as failed. A read that never answers is a failure, never "no hold". 30 s, not 10: the
+ * timer starts when the read is called, and the board starts one read per athlete at once, so time spent waiting for a free connection
+ * counts against it (lane A, #2945): a long roster must not fail reads that were never sent. A hung read still fails.
+ */
+export const HOLD_READ_TIMEOUT_MS = 30_000;
 
 /** The read was refused because the session is not signed in (401) or not allowed (403): the screen must not keep showing medical detail it can no longer confirm. */
 export class HoldReadRefused extends Error {
