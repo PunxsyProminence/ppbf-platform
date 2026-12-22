@@ -16,11 +16,11 @@ import { evaluateShadowUnlockState, isFeatureEnabled, type ShadowUnlockState } f
 export type OutcomeSignal =
   | 'thumbs_up'           // User explicitly liked the response
   | 'thumbs_down'         // User explicitly disliked
-  | 'followed_advice'     // User reported they followed the suggestion
-  | 'ignored_advice'      // User indicated advice wasn't applied
-  | 'asked_followup'      // User asked a follow-up (engagement signal)
-  | 'session_ended'       // Session ended without follow-up (neutral)
-  | 'escalated_to_human'; // User escalated — SHADOW wasn't sufficient
+  | 'followed_advice'     // INACTIVE (see ACTIVE_OUTCOME_SIGNALS). User reported they followed the suggestion
+  | 'ignored_advice'      // INACTIVE. User indicated advice wasn't applied
+  | 'asked_followup'      // INACTIVE. User asked a follow-up (engagement signal)
+  | 'session_ended'       // INACTIVE. Session ended without follow-up (neutral)
+  | 'escalated_to_human'; // INACTIVE. User escalated — SHADOW wasn't sufficient
 
 export interface LearningSignal {
   feedbackId: number;
@@ -1046,3 +1046,22 @@ function outcomeToCategory(signal: OutcomeSignal): 'improved' | 'neutral' | 'deg
   if (['asked_followup', 'session_ended'].includes(signal)) return 'neutral';
   return 'unknown';
 }
+
+// ─── Active and inactive outcome signals ──────────────────────────────────
+
+/**
+ * The outcome signals the app can create today (SHADOW D10 A). The feedback
+ * route derives one of these from a thumbs up or down and nothing else writes
+ * a signal. The other five members of OutcomeSignal are INACTIVE: no current
+ * code produces them. They are not removed, and the code above that reads or
+ * scores them is unchanged, because stored rows may still hold them (before
+ * commit 6cc61a590, 2026-07-24, the route accepted a client-supplied signal).
+ * Removing them needs a read-only production row count first and its own
+ * reviewed change.
+ *
+ * A thumbs-up says the answer was liked. It is never read as "the advice was
+ * followed" or "the advice worked".
+ */
+export const ACTIVE_OUTCOME_SIGNALS = ['thumbs_up', 'thumbs_down'] as const satisfies readonly OutcomeSignal[];
+
+export type ActiveOutcomeSignal = (typeof ACTIVE_OUTCOME_SIGNALS)[number];

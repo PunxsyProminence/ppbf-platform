@@ -18,7 +18,7 @@ import {
   resolveShadowFeedbackReview,
   verifyShadowFeedbackCorrelation,
 } from '@/src/server/pilot/shadowFeedback';
-import { processLearningSignal } from '@/src/server/pilot/shadowLearningLoop';
+import { processLearningSignal, type ActiveOutcomeSignal } from '@/src/server/pilot/shadowLearningLoop';
 import {
   enforceShadowRateLimit,
   resolveShadowRateLimit,
@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
         { status: 404 },
       );
     }
-    const outcomeSignal = body.helpful ? 'thumbs_up' : 'thumbs_down';
+    const outcomeSignal: ActiveOutcomeSignal = body.helpful ? 'thumbs_up' : 'thumbs_down';
 
     const recordedFeedback = await recordShadowFeedback({
       organizationId: principal.organizationId,

@@ -252,6 +252,18 @@ The audited thresholds in rows 7–9 are therefore not merely uncalibrated — m
 of them have never executed. Calibrating them is meaningless until the feedback
 surface emits more than a boolean.
 
+*Status 2026-12-22 (SHADOW D10 A, build item 22): `followed_advice`,
+`ignored_advice`, `asked_followup`, `session_ended` and `escalated_to_human` are
+documented as INACTIVE: no current code writes them
+(`ACTIVE_OUTCOME_SIGNALS` in `shadowLearningLoop.ts` lists the two that are
+written). Nothing is removed and no score or stored row changes. "Never a value
+anything produces" describes current code only: before commit `6cc61a590`
+(2026-07-24) the feedback route accepted a client-supplied `outcome_signal` and
+passed it to the learning loop, which could store it in Library review flags and
+research requirements. Whether any such row exists is UNVERIFIED. Removal needs
+a read-only production row count first and a separate reviewed change. A
+thumbs-up is never read as advice followed or advice that worked.*
+
 **D7 — Three inconsistent definitions of "a positive outcome"** inside one
 file: `shadowLearningLoop.ts:172` (`thumbs_up`, `followed_advice`,
 `asked_followup`), `:592` (`asked_followup` is **neutral**, not improved), and
@@ -486,12 +498,12 @@ No audited constant is established as EV.
 | 2 | Evidence bundle total 3,600 characters (`shadowEvidence.ts:21`) | DC | moderate | derived: the bundle must hold every item's full excerpt (pinned by `shadowEvidence.test.ts`) |
 | 2 | Learning-loop literals 0.8 / 0.6 / 0.75 / 0.7 (`shadowLearningLoop.ts:785, 794, 803`); the file says at `:762` "THESE NUMBERS ARE NOT CONFIDENCES" | UH | moderate | must not promote knowledge or validate lessons; library changes already go to human review |
 | 2 | Effectiveness bands: promote at 0.75 or more, below 0.4 (`:836-838`) | UH | moderate | same |
-| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH | moderate | new submissions send only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so new feedback produces only 1.0 and 0.1. Stored feedback is read with all seven signals (`shadowFeedback.ts:359-362`), so the other scores can be reached from rows stored another way; whether any exist is UNVERIFIED. Run a reachability check before calling any of them inactive, and remove nothing except in a separate reviewed PR |
+| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH | moderate | new submissions send only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so new feedback produces only 1.0 and 0.1. Stored feedback is read with all seven signals (`shadowFeedback.ts:359-362`), so the other scores can be reached from rows stored another way; whether any exist is UNVERIFIED. Repo reachability check done 2026-12-22 (D10 A): the other five have no current writer and are INACTIVE (see D6). Remove nothing until a read-only production row count, and then only in a separate reviewed PR |
 | 3 | `SESSION_RUN_IDLE_LIMIT_SECONDS` 3 h (`sessionScriptRuns.ts:178`) | OL | moderate | settling an idle run also closes its open sampled observation windows (`:171-177`), so it bounds what evidence is collected, not only resources |
 | 3 | `SWEEP_FAILURE_LOG_INTERVAL_MS` 60 s (`sessionScriptRuns.ts:344`) | OL | low | no other top-level numeric constants in `assessmentProtocols.ts` or `sessionScripts.ts`; inline literals not audited |
 | 4 | Film study live sampling: frame interval 2 s; at most 90 frames per job (`shadowFilmStudy.ts:28-29`) | OL / UH | yes | footage left out of the sample stays missing evidence, never evidence that something did not happen |
 | 4 | Film study alternative strategies: thumbnail window 60 frames; 3 x 3 tiles; scene threshold 30% (`:141-144`) | UH (diagnostic only) | low | they power only the diagnostic until the owner picks a strategy on #103 (`:127-131`); they do not control live sampling |
-| 4 | The feedback route emits only thumbs_up or thumbs_down (`feedback/route.ts:152`) | structural gap | low | owner pick D6 (trim the unused signals or build follow-through capture) |
+| 4 | The feedback route emits only thumbs_up or thumbs_down (`feedback/route.ts:152`) | structural gap | low | D10 A (2026-12-22): the other five signals are documented as inactive; removal waits for a read-only production row count and a separate reviewed PR |
 | 4 | Near misses (`shadowNearMisses.ts`) | none at top level | | no top-level numeric constants; inline literals not audited |
 | 5 | Human-review allowance: `safety_review` 3 per hour and `safety_review_critical` 3 per hour per account (`shadowRateLimit.ts:119-138`, values at `:136-137`; OD-2026-09-30-005, OD-2026-10-01-006; deliberately not tunable by environment) | RP | yes | when exhausted, the review row is not written and only a server log line records it (`shadowJobProcessor.ts:369-382`). Ruled to change by overflow B, recorded as OD-2026-12-20-002 in #2916 (not yet merged) |
 | 5 | `BOARD_MINIMUM_COHORT_SIZE` 5 (`boardSummary.ts:5`; `ORGANIZATION_ROLE_MODEL.md:109-113`) | RP | yes | audit overlapping filters, repeated queries and report differencing, with no change to the minimum |

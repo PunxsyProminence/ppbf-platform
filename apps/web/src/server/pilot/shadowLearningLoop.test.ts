@@ -1,5 +1,10 @@
 import { query, queryOne, withTransaction } from './db';
-import { COACH_DECISION_RECOMMENDATION_TYPE, decisionOutcomeEffectiveness, processLearningSignal } from './shadowLearningLoop';
+import {
+  ACTIVE_OUTCOME_SIGNALS,
+  COACH_DECISION_RECOMMENDATION_TYPE,
+  decisionOutcomeEffectiveness,
+  processLearningSignal,
+} from './shadowLearningLoop';
 import { recordRecommendationEffectiveness } from './shadowMetrics';
 import { createShadowResearchRequirement } from './shadowResearch';
 import { evaluateShadowUnlockState, isFeatureEnabled } from './shadowUnlocks';
@@ -468,5 +473,13 @@ describe('decisionOutcomeEffectiveness (17F-F5)', () => {
     expect(withTransaction).not.toHaveBeenCalled();
     expect(recordRecommendationEffectiveness).not.toHaveBeenCalled();
     expect(evaluateShadowUnlockState).not.toHaveBeenCalled();
+  });
+});
+
+// D10: only these two signals have a writer. Making a third one active means a
+// new writer exists, and this pin is changed with it on purpose.
+describe('active outcome signals', () => {
+  test('are exactly thumbs up and thumbs down', () => {
+    expect([...ACTIVE_OUTCOME_SIGNALS]).toEqual(['thumbs_up', 'thumbs_down']);
   });
 });
