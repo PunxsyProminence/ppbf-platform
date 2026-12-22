@@ -46,13 +46,23 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
  * and its engine fields together. EMPTY today: nothing past the v1 bar is
  * approved (D2), so in production every conversion is refused with
  * ENGINE_FIELDS_NOT_APPROVED. Adding an entry is an owner-approved code change;
- * the design's section 3 proposals are not entries. Tests inject fixtures into
- * it and clear them again; no app code may push to it.
+ * the design's section 3 proposals are not entries. Deeply frozen: it cannot be
+ * changed at runtime. Tests use `convertLessonBarWith`, never this array.
  */
-export const APPROVED_LESSON_POLICY_SETS: readonly Readonly<{
-  bar: AthleteLessonBar;
-  engineFields: LessonEngineFields;
-}>[] = [];
+export interface ApprovedLessonPolicySet {
+  readonly bar: AthleteLessonBar;
+  readonly engineFields: LessonEngineFields;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value as object)) deepFreeze(inner);
+  }
+  return value;
+}
+
+export const APPROVED_LESSON_POLICY_SETS: readonly ApprovedLessonPolicySet[] = deepFreeze<ApprovedLessonPolicySet[]>([]);
 
 export interface RatifiedLessonBar {
   readonly policyVersion: string;
@@ -84,8 +94,20 @@ function refuse(reasons: string[], missingFields: string[] = []): LessonBarConve
   return Object.freeze({ state: 'refused' as const, reasons: Object.freeze(reasons), missingFields: Object.freeze(missingFields) });
 }
 
-/** Never throws: anything unusable is a refusal, so callers abstain. */
+/** Never throws: anything unusable is a refusal, so callers abstain. Reads only the frozen approved registry. */
 export function convertLessonBar(input: RatifiedLessonBar | null | undefined): LessonBarConversion {
+  return convertLessonBarWith(input, APPROVED_LESSON_POLICY_SETS);
+}
+
+/**
+ * @internal Test support only: the same conversion against a caller-supplied
+ * registry. Not exported from the patterns index and not for app code; the
+ * public `convertLessonBar` always uses the frozen production registry.
+ */
+export function convertLessonBarWith(
+  input: RatifiedLessonBar | null | undefined,
+  approvedSets: readonly ApprovedLessonPolicySet[],
+): LessonBarConversion {
   if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
     return refuse(['NO_RATIFIED_BAR']);
   }
@@ -151,7 +173,7 @@ export function convertLessonBar(input: RatifiedLessonBar | null | undefined): L
     return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
   }
   // Approval provenance: this exact bar with these exact engine fields must be an approved set.
-  const approved = APPROVED_LESSON_POLICY_SETS.some((set) => (
+  const approved = approvedSets.some((set) => (
     isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
   ));
   if (!approved) return refuse(['ENGINE_FIELDS_NOT_APPROVED']);
