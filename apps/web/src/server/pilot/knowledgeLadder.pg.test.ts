@@ -3,13 +3,19 @@
 //
 // What needs a real database to prove: the two tables and their columns; only the existing words; a row's shape by kind; ruling C
 // exactly as assessRulingC combines the two tests; a tier only with a calibration bar and admitted reports; the bars in force, the live
-// athlete, the intervention of this athlete and behaviour, and admitted reports of this subject no later than a cutoff that is not in
-// the future; a label only on the execution in force with its active review; D23 (established, current, both bars in force, no newer
-// fork) in one function; supersession of the same subject (a lesson by its intervention's lineage) by a current, later snapshot, once,
-// never in a loop, in a fixed order; no row edited, deleted by hand or by an unrelated nested trigger, or truncated; rows going with
-// the athlete and a replacement not deleted under what it replaced; the checks' rows held while an insert is open; a re-run that
-// converges; nothing destructive in the file; and the runner's readiness refusing objects it did not produce. Spins up the
-// disposable local embedded Postgres the other migration suites use. It never connects to production or staging.
+// athlete, the intervention of this athlete and behaviour, and admitted, unrevised reports of this subject no later than a cutoff
+// that is not in the future; until item 15 lands the v2 lesson bar, no lesson row with a label or ruling C's effect (D2, D5); a label
+// only on the execution in force with its active review; D23 (established, current, both bars in force, no newer fork) in one
+// function; the database's own snapshot id and clock time; supersession, once both snapshots exist, of the same subject (a lesson by
+// its intervention's lineage) by a current, later snapshot, once, never in a loop, in a fixed order; no row edited, deleted by hand or
+// by an unrelated nested trigger, or truncated (outside READ COMMITTED, never); rows going with the athlete and a replacement not
+// deleted or swapped under what it replaced; the checks' rows held while an insert is open; a re-run that converges; nothing
+// destructive in the file; and the runner's readiness refusing objects it did not produce. Spins up the disposable local embedded
+// Postgres the other migration suites use. It never connects to production or staging.
+//
+// The label rules (D23 at insert, the execution in force, the active review, a label's needs) are the ones item 15 will rely on once
+// it removes the lesson hold with the v2 bar; the cases that need a labelled row prove them in a disposable copy with the hold
+// removed (liftHold), and one case proves the hold itself on the schema as shipped.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -173,7 +179,7 @@ interface Snap {
   org?: string; athlete?: string; key?: string; kind?: string; policyId?: string | null; version?: number | null;
   calId?: string | null; calVersion?: number | null; ids?: Array<string | null>; algorithm?: string; tier?: string | null; cutoff?: string;
   intervention?: string | null; outcome?: string | null; pattern?: string | null; label?: string | null;
-  verdicts?: Verdicts | null; evaluation?: string;
+  verdicts?: Verdicts | null; evaluation?: string; id?: string; createdAt?: string;
 }
 const patternRow = (over: Snap = {}): Snap => ({ kind: 'pattern_formation', policyId: BARS.pattern, tier: 'established', ...over });
 const lessonRow = (pattern: string | null, over: Snap = {}): Snap => ({
@@ -186,13 +192,15 @@ async function addSnapshot(client: Client, s: Snap): Promise<string> {
   const row = await client.query<{ snapshot_id: string }>(
     `insert into pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version,
        calibration_policy_id, calibration_policy_version, evidence_cutoff, algorithm_version, admitted_observation_ids, tier, intervention_id,
-       outcome_id, pattern_snapshot_id, lesson_label, ruling_c_verdict, mann_whitney_nap_verdict, dual_criterion_verdict, evaluation)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb)
+       outcome_id, pattern_snapshot_id, lesson_label, ruling_c_verdict, mann_whitney_nap_verdict, dual_criterion_verdict, evaluation,
+       snapshot_id, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb,
+       coalesce($21::uuid, gen_random_uuid()), coalesce($22::timestamptz, now()))
      returning snapshot_id`,
     [s.org ?? ORG, s.athlete ?? ATHLETE, s.key ?? KEY, s.kind, s.policyId, s.version === undefined ? 1 : s.version,
       s.calId === undefined ? BARS.calibration : s.calId, s.calVersion === undefined ? 1 : s.calVersion, s.cutoff ?? CUTOFF,
       s.algorithm ?? 'tiers@0acf5b2b', s.ids ?? OBS.mine, s.tier ?? null, s.intervention ?? null, s.outcome ?? null, s.pattern ?? null,
-      s.label ?? null, verdicts[0], verdicts[1], verdicts[2], s.evaluation ?? '{"humanReviewRequired": true}'],
+      s.label ?? null, verdicts[0], verdicts[1], verdicts[2], s.evaluation ?? '{"humanReviewRequired": true}', s.id ?? null, s.createdAt ?? null],
   );
   return row.rows[0].snapshot_id;
 }
@@ -210,8 +218,14 @@ async function refusal(promise: Promise<unknown>): Promise<{ code?: string; cons
   );
 }
 const ck = (name: string) => ({ code: CHECK, constraint: `pilot_knowledge_ladder_${name}` });
+const HOLD = ck('snapshots_lesson_hold_check');
 
-/** A current established pattern snapshot and a labelled lesson standing on it. */
+/** Item 15's step, in a disposable copy only: the v2 lesson bar lands and the lesson hold comes off, so the label rules apply. */
+const liftHold = (client: Client) => client.query(
+  'alter table pilot.knowledge_ladder_snapshots drop constraint pilot_knowledge_ladder_snapshots_lesson_hold_check',
+);
+
+/** A current established pattern snapshot and a labelled lesson standing on it (needs liftHold). */
 async function ladder(client: Client): Promise<{ pattern: string; lesson: string }> {
   const pattern = await addSnapshot(client, patternRow());
   return { pattern, lesson: await addSnapshot(client, lessonRow(pattern)) };
@@ -291,7 +305,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
   test('applies on top of the full schema with exactly these columns; re-applying through the runner keeps stored rows', async () => {
     const client = await freshDatabase('kl_rerun');
     try {
-      const { pattern } = await ladder(client);
+      const pattern = await addSnapshot(client, patternRow());
+      await addSnapshot(client, unlabelled({ pattern }));
       await supersede(client, pattern, await addSnapshot(client, patternRow()));
       const stored = async () => {
         const rows: unknown[] = [];
@@ -330,9 +345,34 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       .filter((table) => !table.startsWith('pilot.knowledge_ladder_'))).toEqual([]);
   });
 
+  test('until item 15 lands the v2 lesson bar, no lesson row carries a label or ruling C\'s effect (D2, D5)', async () => {
+    const client = await freshDatabase('kl_hold');
+    try {
+      const established = await addSnapshot(client, patternRow());
+      expect(await inContext(client, established)).toBe(true);
+      // A labelled lesson that every other rule accepts (the active review, the execution in force, D23 holds) is still refused.
+      for (const label of ['improved_after', 'likely_worked', 'worked_replicated']) {
+        expect({ label, ...(await refusal(addSnapshot(client, lessonRow(established, { label })))) }).toEqual({ label, ...HOLD });
+      }
+      // Ruling C's effect without a label is an effect claim too.
+      expect(await refusal(addSnapshot(client, unlabelled({ verdicts: EFFECT })))).toEqual(HOLD);
+      expect(await refusal(addSnapshot(client, unlabelled({ pattern: established, verdicts: EFFECT })))).toEqual(HOLD);
+      // Every other combination, and the record that an intervention was evaluated, is kept.
+      for (const verdicts of [['insufficient_evidence', 'insufficient_evidence', 'effect'], ['baseline_unstable', 'effect_supported', 'baseline_already_improving'],
+        ['no_effect_detected', 'effect_supported', 'no_effect'], ['no_effect_detected', 'no_effect_detected', 'effect']] as Verdicts[]) {
+        await addSnapshot(client, unlabelled({ pattern: established, verdicts }));
+      }
+      await addSnapshot(client, unlabelled());
+      expect((await client.query("select count(*)::int as n from pilot.knowledge_ladder_snapshots where policy_kind = 'athlete_lesson'")).rows).toEqual([{ n: 5 }]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('only the existing words, and ruling C exactly as assessRulingC combines the two tests', async () => {
     const client = await freshDatabase('kl_words');
     try {
+      await liftHold(client);
       for (const tier of ['emerging', 'pattern', 'established', null]) await addSnapshot(client, patternRow({ tier }));
       const established = await addSnapshot(client, patternRow());
       for (const label of ['improved_after', 'likely_worked', 'worked_replicated']) await addSnapshot(client, lessonRow(established, { label }));
@@ -370,6 +410,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
   test('a row\'s shape by kind, a label\'s needs, a tier\'s needs and the record it keeps', async () => {
     const client = await freshDatabase('kl_shape');
     try {
+      await liftHold(client);
       const established = await addSnapshot(client, patternRow());
       for (const over of [{ intervention: EXEC }, { outcome: REVIEW }, { pattern: established }, { verdicts: EFFECT }] as Snap[]) {
         expect(await refusal(addSnapshot(client, patternRow(over)))).toEqual(ck('snapshots_shape_check'));
@@ -425,11 +466,30 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     } finally {
       await client.end();
     }
+    // A report its observer has since revised is not admitted; the revision is (listBehaviourReadingsForEvaluation reads the latest).
+    const revised = await freshDatabase('kl_revised');
+    try {
+      const revision = (await revised.query<{ observation_id: string }>(
+        `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+           polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at,
+           supersedes_observation_id)
+         select organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, 'counterexample', attribution_target,
+           attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, observation_id
+           from pilot.behaviour_observations where organization_id = $1 and observation_id = $2
+         returning observation_id`, [ORG, OBS.mine[0]],
+      )).rows[0].observation_id;
+      expect(await refusal(addSnapshot(revised, patternRow()))).toEqual(ck('snapshots_admitted_evidence'));
+      expect(await refusal(addSnapshot(revised, patternRow({ ids: [OBS.mine[0]] })))).toEqual(ck('snapshots_admitted_evidence'));
+      await addSnapshot(revised, patternRow({ ids: [revision, OBS.mine[1]] }));
+    } finally {
+      await revised.end();
+    }
   });
 
   test('a label stands only on the execution in force and its active review; a corrected execution\'s re-evaluation replaces the lesson by lineage', async () => {
     const client = await freshDatabase('kl_lineage');
     try {
+      await liftHold(client);
       const { pattern, lesson } = await ladder(client);
       const otherLineage = await addSnapshot(client, unlabelled({ intervention: SECOND_EXEC, outcome: null }));
       expect(await refusal(supersede(client, lesson, otherLineage))).toEqual(ck('supersessions_same_subject'));
@@ -453,6 +513,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
   test('D23 in one function: established, current, both bars in force, no newer fork, this athlete and behaviour', async () => {
     const client = await freshDatabase('kl_d23');
     try {
+      await liftHold(client);
       const d23 = ck('snapshots_established_in_context');
       for (const tier of ['emerging', 'pattern']) {
         const weaker = await addSnapshot(client, patternRow({ tier }));
@@ -490,6 +551,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
     const client2 = await freshDatabase('kl_d23_bar');
     try {
+      await liftHold(client2);
       const standing = await addSnapshot(client2, patternRow());
       await client2.query("update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_id = $2", [ORG, BARS.pattern]);
       expect(await inContext(client2, standing)).toBe(false);
@@ -502,7 +564,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
   test('append-only: no edit, no hand delete, no delete from an unrelated nested trigger, no truncate of a table with rows', async () => {
     const client = await freshDatabase('kl_append');
     try {
-      const { pattern, lesson } = await ladder(client);
+      const pattern = await addSnapshot(client, patternRow());
+      const lesson = await addSnapshot(client, unlabelled({ pattern }));
       await supersede(client, pattern, await addSnapshot(client, patternRow()));
       const edits: Array<[string, string, string]> = [
         ["update pilot.knowledge_ladder_snapshots set tier = 'emerging' where snapshot_id = $1", pattern, 'snapshots_append_only'],
@@ -550,6 +613,30 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     } finally {
       await empty.end();
     }
+    // Outside READ COMMITTED the emptiness read is the transaction's older snapshot (the delta review's T1 and S1), so a truncate
+    // there is always refused: here a row committed after the snapshot was taken, and an empty table under SERIALIZABLE.
+    const stale = await freshDatabase('kl_truncate_rr');
+    const writer = await connect('kl_truncate_rr');
+    try {
+      await stale.query('begin isolation level repeatable read');
+      await stale.query('select count(*) from pilot.knowledge_ladder_snapshots');
+      await addSnapshot(writer, patternRow());
+      expect(await refusal(stale.query('truncate pilot.knowledge_ladder_snapshots, pilot.knowledge_ladder_supersessions')))
+        .toEqual({ code: CHECK, constraint: expect.stringMatching(/^pilot_knowledge_ladder_(snapshots|supersessions)_no_truncate$/) });
+      await stale.query('rollback');
+      expect((await stale.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 1 }]);
+      const serializable = await freshDatabase('kl_truncate_serializable');
+      try {
+        await serializable.query('begin isolation level serializable');
+        expect(await refusal(serializable.query('truncate pilot.knowledge_ladder_supersessions'))).toEqual(ck('supersessions_no_truncate'));
+        await serializable.query('rollback');
+      } finally {
+        await serializable.end();
+      }
+    } finally {
+      await writer.end();
+      await stale.end();
+    }
   });
 
   test('a supersession replaces a snapshot of the same subject by a current, later one, once, never in a loop, in a fixed order', async () => {
@@ -577,12 +664,63 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
            and not exists (select 1 from pilot.knowledge_ladder_supersessions x where x.superseded_snapshot_id = s.snapshot_id)`, [ATHLETE, KEY],
       );
       expect(current.rows).toEqual([{ snapshot_id: fourth }]);
-      // Two snapshots written in one transaction share created_at: snapshot_id decides which is later, so only one direction is accepted.
+      // Two snapshots written in one transaction: the clock time, taken under the subject lock, orders them as written (the delta
+      // review's C1: now() gave both the transaction's start).
       await client.query('begin');
-      const twins = [await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow())].sort();
+      const written = [await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow())];
       await client.query('commit');
+      const later = (await client.query<{ later: boolean }>(
+        `select b.created_at > a.created_at as later from pilot.knowledge_ladder_snapshots a, pilot.knowledge_ladder_snapshots b
+          where a.snapshot_id = $1 and b.snapshot_id = $2`, written,
+      )).rows;
+      expect(later).toEqual([{ later: true }]);
+      expect(await refusal(supersede(client, written[1], written[0]))).toEqual(ck('supersessions_current_later'));
+      await supersede(client, written[0], written[1]);
+      // At an equal created_at (only reachable with the guard switched off, as an owner can), snapshot_id decides which is later.
+      await client.query('alter table pilot.knowledge_ladder_snapshots disable trigger trg_knowledge_ladder_snapshots_guard');
+      const instant = new Date(Date.now() - 60_000).toISOString();
+      const twins = [await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: instant })),
+        await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: instant }))].sort();
+      await client.query('alter table pilot.knowledge_ladder_snapshots enable trigger trg_knowledge_ladder_snapshots_guard');
       expect(await refusal(supersede(client, twins[1], twins[0]))).toEqual(ck('supersessions_current_later'));
       await supersede(client, twins[0], twins[1]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a supersession is checked as it is written: both snapshots already exist, under ids the database chose', async () => {
+    const client = await freshDatabase('kl_written');
+    try {
+      const earlier = await addSnapshot(client, patternRow());
+      // The id is the database's (writers read it back): one the writer names is not kept.
+      const asked = randomUUID();
+      expect(await addSnapshot(client, patternRow({ id: asked }))).not.toBe(asked);
+      // The delta review's finding 1: a supersession written before its replacement in one transaction, for another athlete, another
+      // behaviour, another kind or the same subject, is refused at once; the replacement then written under the planned id gets another.
+      const variants: Array<[string, Snap]> = [
+        ['another athlete', patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] })], ['another behaviour', patternRow({ key: OTHER_KEY, ids: [OBS.otherKey] })],
+        ['another kind', unlabelled()], ['the same subject', patternRow()],
+      ];
+      for (const [variant, row] of variants) {
+        const planned = randomUUID();
+        await client.query('begin');
+        expect({ variant, ...(await refusal(supersede(client, earlier, planned))) })
+          .toEqual({ variant, code: FK, constraint: 'pilot_knowledge_ladder_supersessions_superseding_fk' });
+        await client.query('rollback');
+        await client.query('begin');
+        expect(await addSnapshot(client, { ...row, id: planned })).not.toBe(planned);
+        expect({ variant, ...(await refusal(supersede(client, earlier, planned))) })
+          .toEqual({ variant, code: FK, constraint: 'pilot_knowledge_ladder_supersessions_superseding_fk' });
+        await client.query('rollback');
+      }
+      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_supersessions')).rows).toEqual([{ n: 0 }]);
+      // So the purge's athlete delete is never left holding a row it cannot remove: both athletes go, with every snapshot.
+      await addSnapshot(client, patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] }));
+      for (const athlete of [OTHER_ATHLETE, ATHLETE]) {
+        await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, athlete]);
+      }
+      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 0 }]);
     } finally {
       await client.end();
     }
@@ -601,6 +739,13 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       // Deleting the corrected execution would take the replacement and leave the lesson it replaced looking current.
       expect(await refusal(client.query("delete from pilot.intervention_executions where organization_id = $1 and execution_id = 'exec-ladder-1b'", [ORG])))
         .toEqual({ code: FK, constraint: 'pilot_knowledge_ladder_supersessions_superseding_fk' });
+      // Nor swapped (the delta review's X1): deleted and written again under its id as another athlete's in one transaction, the new
+      // row gets its own id and the commit is refused.
+      await client.query('begin');
+      await client.query("delete from pilot.intervention_executions where organization_id = $1 and execution_id = 'exec-ladder-1b'", [ORG]);
+      expect(await addSnapshot(client, patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete], id: corrected }))).not.toBe(corrected);
+      expect(await refusal(client.query('commit'))).toEqual({ code: FK, constraint: 'pilot_knowledge_ladder_supersessions_superseding_fk' });
+      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots where snapshot_id = $1', [corrected])).rows).toEqual([{ n: 1 }]);
       const kept = await addSnapshot(client, patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] }));
       await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
       expect((await client.query('select snapshot_id from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ snapshot_id: kept }]);
@@ -614,6 +759,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     const writer = await freshDatabase('kl_race');
     const other = await connect('kl_race');
     try {
+      // A labelled lesson takes the most locks (the pattern's bars too): the rule item 15 relies on once the hold comes off.
+      await liftHold(writer);
       const pattern = await addSnapshot(writer, patternRow());
       await writer.query('begin');
       await addSnapshot(writer, lessonRow(pattern));
@@ -648,6 +795,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       ['a kind check that admits the calibration bar', swap(S, 'snapshots_kind_check', "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'observer_calibration'))"), /\bsnapshots_kind_check_ready\b/],
       ['a ruling C check with no label rule', swap(S, 'snapshots_ruling_c_check', "check (ruling_c_verdict is not null or ruling_c_verdict is null)"), /\bsnapshots_ruling_c_check_ready\b/],
       ['a tier check that needs no calibration', swap(S, 'snapshots_tier_evidence_check', 'check (tier is null or cardinality(admitted_observation_ids) > 0)'), /\bsnapshots_tier_evidence_check_ready\b/],
+      ['a lesson hold that lets ruling C\'s effect through', swap(S, 'snapshots_lesson_hold_check', 'check (lesson_label is null)'), /\bsnapshots_lesson_hold_check_ready\b/],
+      ['a pattern-snapshot index over every row', 'drop index pilot.idx_knowledge_ladder_snapshots_pattern; create index idx_knowledge_ladder_snapshots_pattern on pilot.knowledge_ladder_snapshots (organization_id, pattern_snapshot_id)', /\bsnapshots_pattern_index_ready\b/],
       ['an athlete key that does not cascade', swap(S, 'snapshots_athlete_fk', 'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id)'), /\bsnapshots_athlete_fk_ready\b/],
       ['a gym key that does not cascade', swap(S, 'snapshots_organization_fk', 'foreign key (organization_id) references pilot.organizations (organization_id)'), /\bsnapshots_organization_fk_ready\b/],
       ['a replacement key that cascades', swap('pilot.knowledge_ladder_supersessions', 'supersessions_superseding_fk', 'foreign key (organization_id, superseding_snapshot_id) references pilot.knowledge_ladder_snapshots (organization_id, snapshot_id) on delete cascade'), /\bsupersessions_superseding_fk_ready\b/],

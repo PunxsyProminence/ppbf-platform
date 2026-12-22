@@ -5,18 +5,20 @@
 -- RULINGS (OD-2026-12-20-004, AI calls under OD-2026-12-20-003): D1 the stored-bar tier path (patterns/fromStore.ts -> tiers.ts) is
 -- the system of record; D3 lessons reuse the existing labels and intervention and outcome ids (execution_id, review_id); D23 only
 -- `established`, under the bars in force and from a current snapshot, is established in context for a lesson; D5 a snapshot needs a
--- bar of its own kind in force, so while the lesson bar is unratified no lesson row can be written; OD-2026-12-20-001 (ruling C) a
--- lesson worked only when the dual criterion and the Mann-Whitney + NAP test both find an effect.
+-- bar of its own kind in force; D2 verdict test C abstains until the v2 lesson bar is approved and ratified, so until item 15 lands
+-- it no lesson row carries a label or ruling C's effect (the lesson hold check); OD-2026-12-20-001 (ruling C) a lesson worked only
+-- when the dual criterion and the Mann-Whitney + NAP test both find an effect.
 -- NO NEW WORDS OR NUMBERS: each checked list is an existing one (learningPolicies.ts, patterns/inference/singleCase.ts).
 -- APPEND-ONLY by a guard trigger on each table: no row is edited, none is deleted except by the cascade of a parent row that is gone
 -- (the gym, the athlete, the intervention or its review; for a supersession, the replaced snapshot), and a table with rows is never
--- truncated. A correction is a new snapshot plus a supersession naming the one it replaces; a snapshot is CURRENT while none names it.
+-- truncated (outside READ COMMITTED, never). A correction is a new snapshot plus a supersession naming the one it replaces, both
+-- already written; a snapshot is CURRENT while none names it. The database assigns every snapshot_id and created_at.
 -- STAFF ONLY, ids only. Rows are deleted with the athlete, not de-identified. Additive: if-not-exists, create-or-replace, triggers
 -- dropped and created by name, no begin or commit. Runner: pilot:apply-knowledge-ladder.
 
 create table if not exists pilot.knowledge_ladder_snapshots (
   organization_id text not null,
-  snapshot_id uuid not null default gen_random_uuid(),
+  snapshot_id uuid not null default gen_random_uuid(), -- always the database's: the guard assigns it (writers read it back)
   athlete_id text not null,
   behaviour_key text not null,
   policy_kind text not null,                -- which evaluator: tiers.ts (pattern_formation) or lessons.ts (athlete_lesson)
@@ -36,7 +38,7 @@ create table if not exists pilot.knowledge_ladder_snapshots (
   mann_whitney_nap_verdict text null,
   dual_criterion_verdict text null,
   evaluation jsonb not null,                -- the evaluator's result: ids and reason codes only (item 14's writer keeps it so)
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default now(), -- the guard sets the clock time once it holds the subject lock
   constraint pilot_knowledge_ladder_snapshots_pkey primary key (organization_id, snapshot_id),
   constraint pilot_knowledge_ladder_snapshots_organization_fk foreign key (organization_id)
     references pilot.organizations(organization_id) on delete cascade,
@@ -80,6 +82,10 @@ create table if not exists pilot.knowledge_ladder_snapshots (
              else 'no_effect_detected' end
            and (lesson_label is null or (coalesce(ruling_c_verdict, '') = 'effect_supported' and pattern_snapshot_id is not null
                                          and outcome_id is not null))),
+  -- D2 and D5, executable: verdict test C abstains until the v2 lesson bar is approved and ratified, so until then no lesson row
+  -- carries a label or ruling C's effect. Item 15 removes this check when it lands the v2 bar (the label rules above then apply).
+  constraint pilot_knowledge_ladder_snapshots_lesson_hold_check
+    check (lesson_label is null and ruling_c_verdict is distinct from 'effect_supported'),
   -- tiers.ts: with no calibration bar nothing counts, and a tier counts admitted reports; so a tier needs both.
   constraint pilot_knowledge_ladder_snapshots_tier_evidence_check
     check (tier is null or (calibration_policy_id is not null and cardinality(admitted_observation_ids) > 0)),
@@ -88,15 +94,21 @@ create table if not exists pilot.knowledge_ladder_snapshots (
            and jsonb_typeof(evaluation) = 'object' and (calibration_policy_id is null) = (calibration_policy_version is null))
 );
 
--- A subject's snapshots newest first (the reader's and D23's lookup, the athlete cascade's); an intervention's lesson rows.
+-- A subject's snapshots newest first (the reader's and D23's lookup, the athlete cascade's); an intervention's, a review's and a
+-- pattern snapshot's lesson rows (each foreign key's delete check looks them up).
 create index if not exists idx_knowledge_ladder_snapshots_subject
   on pilot.knowledge_ladder_snapshots(organization_id, athlete_id, behaviour_key, policy_kind, created_at desc);
 create index if not exists idx_knowledge_ladder_snapshots_intervention
   on pilot.knowledge_ladder_snapshots(organization_id, intervention_id) where intervention_id is not null;
+create index if not exists idx_knowledge_ladder_snapshots_outcome
+  on pilot.knowledge_ladder_snapshots(organization_id, outcome_id) where outcome_id is not null;
+create index if not exists idx_knowledge_ladder_snapshots_pattern
+  on pilot.knowledge_ladder_snapshots(organization_id, pattern_snapshot_id) where pattern_snapshot_id is not null;
 
 -- One row per replaced snapshot, so each is replaced at most once; one new snapshot may replace several, which closes a fork. The
 -- replacing side does not cascade: a replacement cannot be deleted while what it replaced still stands. Its check runs at commit,
 -- because an athlete's cascade may delete the replacement before what it replaced, and an immediate check would refuse that delete.
+-- Deferral never lets a row in early: the guard refuses a supersession whose replacement does not already exist.
 create table if not exists pilot.knowledge_ladder_supersessions (
   organization_id text not null,
   superseded_snapshot_id uuid not null,
@@ -169,14 +181,19 @@ begin
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_append_only';
   end if;
-  -- INSERT, at the database's time. A missing key is left to NOT NULL, an unknown kind to its check. Every row the checks rely on is
-  -- held FOR SHARE to commit, so a ratification, an athlete's soft delete or an execution's correction waits for this insert.
-  new.created_at := now();
+  -- INSERT, under the database's id and time. The id is never the writer's (it reads it back with RETURNING), so a snapshot that a
+  -- cascade took away cannot come back under its id as another subject and inherit its supersession. A missing key is left to NOT
+  -- NULL, an unknown kind to its check. Every row the checks rely on is held FOR SHARE to commit, so a ratification, an athlete's
+  -- soft delete or an execution's correction waits for this insert.
+  new.snapshot_id := gen_random_uuid();
   if new.organization_id is null or new.athlete_id is null or new.behaviour_key is null or new.policy_id is null
      or new.policy_version is null or new.policy_kind is null or new.policy_kind not in ('pattern_formation', 'athlete_lesson') then
     return new;
   end if;
   perform pilot.knowledge_ladder_lock(new.organization_id, new.athlete_id, new.behaviour_key);
+  -- The clock time once the subject lock is held, not the transaction's start: a snapshot written after another of its subject
+  -- always carries the later time, even when its transaction began first.
+  new.created_at := clock_timestamp();
   if new.evidence_cutoff > now() then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_CUTOFF_IN_THE_FUTURE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_cutoff_not_future';
   end if;
@@ -200,12 +217,16 @@ begin
       raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_BAR_IN_FORCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_bar_in_force';
     end if;
   end if;
-  -- Every admitted report is this gym's, about this athlete and behaviour, observed no later than the cutoff (admitObservations).
+  -- Every admitted report is this gym's, about this athlete and behaviour, observed no later than the cutoff (admitObservations),
+  -- and not one its observer has since revised (listBehaviourReadingsForEvaluation reads only the latest revision).
   if exists (select 1 from unnest(new.admitted_observation_ids) as admitted(observation_id)
               where admitted.observation_id is not null and not exists (select 1 from pilot.behaviour_observations o
                                  where o.organization_id = new.organization_id and o.observation_id = admitted.observation_id
                                    and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
-                                   and o.observed_at <= new.evidence_cutoff)) then
+                                   and o.observed_at <= new.evidence_cutoff
+                                   and not exists (select 1 from pilot.behaviour_observations r
+                                                    where r.organization_id = o.organization_id
+                                                      and r.supersedes_observation_id = o.observation_id))) then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_ADMITTED_EVIDENCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_admitted_evidence';
   end if;
   -- A lesson's intervention is this athlete's and targets this behaviour (lessons.ts admitIntervention), and its outcome review is
@@ -275,15 +296,23 @@ begin
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_append_only';
   end if;
-  new.recorded_at := now();
+  if new.organization_id is null or new.superseded_snapshot_id is null or new.superseding_snapshot_id is null then
+    return new; -- a missing key is NOT NULL's to report
+  end if;
+  -- Both snapshots must already exist. The replacing key is checked only at commit, so without this a supersession written before its
+  -- replacement would skip every check below, and the row would then refuse the athlete's purge at every commit.
   select * into earlier from pilot.knowledge_ladder_snapshots s
    where s.organization_id = new.organization_id and s.snapshot_id = new.superseded_snapshot_id;
+  if earlier.snapshot_id is null then
+    raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_SNAPSHOT_NOT_WRITTEN' using errcode = '23503', constraint = 'pilot_knowledge_ladder_supersessions_superseded_fk';
+  end if;
   select * into later from pilot.knowledge_ladder_snapshots s
    where s.organization_id = new.organization_id and s.snapshot_id = new.superseding_snapshot_id;
-  if earlier.snapshot_id is null or later.snapshot_id is null then
-    return new; -- a snapshot that does not exist is the foreign key's to report
+  if later.snapshot_id is null then
+    raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_SNAPSHOT_NOT_WRITTEN' using errcode = '23503', constraint = 'pilot_knowledge_ladder_supersessions_superseding_fk';
   end if;
   perform pilot.knowledge_ladder_lock(earlier.organization_id, earlier.athlete_id, earlier.behaviour_key);
+  new.recorded_at := clock_timestamp();
   -- The same subject: athlete, behaviour, kind and, for a lesson, the intervention's lineage, so a re-evaluation on a corrected
   -- execution (interventionExecutions.ts: a new execution_id in the same lineage) replaces the old lesson.
   select e.lineage_id into earlier_lineage from pilot.intervention_executions e
@@ -310,13 +339,15 @@ create trigger trg_knowledge_ladder_supersessions_guard
   for each row execute function pilot.knowledge_ladder_supersessions_guard();
 
 -- TRUNCATE fires no row trigger. A table with rows is never truncated; an empty one loses nothing (test harnesses cascade-truncate
--- pilot.organizations, which reaches these tables).
+-- pilot.organizations, which reaches these tables). Emptiness is read only under READ COMMITTED, where the read sees every row
+-- committed before the truncate's lock; REPEATABLE READ and SERIALIZABLE read an older snapshot, so there it is always refused.
 create or replace function pilot.knowledge_ladder_truncate_guard()
 returns trigger
 language plpgsql
 as $knowledge_ladder_truncate_guard$
 begin
-  if (tg_table_name = 'knowledge_ladder_snapshots' and exists (select 1 from pilot.knowledge_ladder_snapshots))
+  if current_setting('transaction_isolation') <> 'read committed'
+     or (tg_table_name = 'knowledge_ladder_snapshots' and exists (select 1 from pilot.knowledge_ladder_snapshots))
      or (tg_table_name = 'knowledge_ladder_supersessions' and exists (select 1 from pilot.knowledge_ladder_supersessions)) then
     raise exception 'KNOWLEDGE_LADDER_IS_NOT_TRUNCATED' using errcode = '23514', constraint = 'pilot_' || tg_table_name || '_no_truncate';
   end if;
