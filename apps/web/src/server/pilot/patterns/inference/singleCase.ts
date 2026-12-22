@@ -199,10 +199,11 @@ export function tauU(
  * is no reason to approximate and every reason not to: an approximate p-value
  * at n=5 would be a confident-looking number with nothing behind it.
  *
- * Ties are handled conservatively -- a tie contributes half a pair to the
- * observed statistic but the null distribution is the untied one, which biases
- * the p-value UPWARD (toward finding no effect). Erring toward "we did not
- * detect anything" is the correct direction to be wrong in.
+ * VALID ONLY WITHOUT TIES. This is the null distribution of U over untied
+ * data; with ties it is NOT reliably conservative (Hothorn, Hornik, van de Wiel
+ * & Zeileis 2008; Mann & Whitney 1947 assume continuous data). The assessment
+ * therefore uses exactConditionalMannWhitneyP below, which equals this function
+ * whenever the pooled values are all distinct.
  */
 export function exactMannWhitneyP(
   baselineSize: number,
@@ -231,13 +232,99 @@ export function exactMannWhitneyP(
 
   // P(U >= observed) under the null of no phase difference.
   //
-  // floor(), not ceil(): a half-pair from a tie is rounded DOWN, which widens
-  // the tail and raises the p-value. Erring toward "we did not detect
-  // anything" is the correct direction to be wrong in.
+  // A half-pair is floored; that is only meaningful for a caller that has
+  // already ruled ties out. The assessment does not call this with ties.
   const threshold = Math.floor(improvedPairs);
   let atLeastObserved = 0;
   for (let u = threshold; u <= maximum; u += 1) atLeastObserved += counts[u];
 
+  return total === 0 ? 1 : Math.min(1, atLeastObserved / total);
+}
+
+/**
+ * Exact one-sided CONDITIONAL (permutation) p-value for Mann-Whitney U, ties
+ * included.
+ *
+ * Given the pooled observed values, the null distribution of U is taken over
+ * every way of assigning that multiset to the two phases (C(m+n, n) of them,
+ * counted exactly, not enumerated one by one). U carries half credit for tied
+ * pairs, exactly as in nonoverlapOfAllPairs, and p = P(U >= U_observed) in the
+ * improvement direction. No approximation, no flooring: the observed U is
+ * compared as a doubled integer, so a half pair is never rounded.
+ *
+ * Without ties this equals exactMannWhitneyP. With ties the untied null is the
+ * wrong reference (it can understate p), so the null must be conditioned on the
+ * ties actually present (Hothorn, Hornik, van de Wiel & Zeileis 2008, "Implementing
+ * a class of permutation tests: the coin package"; Mann & Whitney 1947 assume
+ * continuous data).
+ *
+ * Counting: walk the distinct pooled values from worst to best. At a value with
+ * c copies, a of them going to treatment adds a * (baseline items already
+ * placed) treatment-better pairs plus a * (c - a) / 2 tied pairs, and can be
+ * chosen C(c, a) ways. State = (treatment items placed, doubled U).
+ */
+export function exactConditionalMannWhitneyP(
+  baseline: readonly number[],
+  treatment: readonly number[],
+  direction: ImprovementDirection,
+): number {
+  const m = baseline.length;
+  const n = treatment.length;
+  if (m === 0 || n === 0) return 1;
+
+  // Score so that larger is always better; -0 and 0 are one value (Map keys).
+  const sign = direction === 'decrease' ? -1 : 1;
+  const copies = new Map<number, number>();
+  for (const value of [...baseline, ...treatment]) {
+    const score = sign * value;
+    copies.set(score, (copies.get(score) ?? 0) + 1);
+  }
+  const levels = [...copies.entries()].sort((x, y) => x[0] - y[0]).map(([, count]) => count);
+
+  // Observed doubled U, from the same pair rule as nonoverlapOfAllPairs.
+  let observedTwice = 0;
+  for (const before of baseline) {
+    for (const after of treatment) {
+      const delta = sign * (after - before);
+      if (delta > 0) observedTwice += 2;
+      else if (delta === 0) observedTwice += 1;
+    }
+  }
+
+  const maximumTwice = 2 * m * n;
+  // ways[t][u] = arrangements placing t treatment items with doubled U = u.
+  let ways: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(maximumTwice + 1).fill(0));
+  ways[0][0] = 1;
+  let placed = 0;
+
+  for (const count of levels) {
+    const choose: number[] = [1];
+    for (let a = 1; a <= count; a += 1) choose.push((choose[a - 1] * (count - a + 1)) / a);
+
+    const next: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(maximumTwice + 1).fill(0));
+    for (let t = 0; t <= Math.min(n, placed); t += 1) {
+      const baselinePlaced = placed - t;
+      for (let u = 0; u <= maximumTwice; u += 1) {
+        const here = ways[t][u];
+        if (here === 0) continue;
+        for (let a = 0; a <= count && t + a <= n; a += 1) {
+          const gained = 2 * a * baselinePlaced + a * (count - a);
+          const target = u + gained;
+          if (target > maximumTwice) continue;
+          next[t + a][target] += here * choose[a];
+        }
+      }
+    }
+    ways = next;
+    placed += count;
+  }
+
+  let total = 0;
+  let atLeastObserved = 0;
+  for (let u = 0; u <= maximumTwice; u += 1) {
+    total += ways[n][u];
+    if (u >= observedTwice) atLeastObserved += ways[n][u];
+  }
   return total === 0 ? 1 : Math.min(1, atLeastObserved / total);
 }
 
@@ -290,7 +377,7 @@ export function assessSingleCaseDesign(
   const baselineTrend = kendallTau(baseline);
   const nonoverlap = nonoverlapOfAllPairs(baseline, treatment, direction);
   const effect = tauU(baseline, treatment, direction);
-  const exactP = exactMannWhitneyP(baseline.length, treatment.length, nonoverlap.improvedPairs);
+  const exactP = exactConditionalMannWhitneyP(baseline, treatment, direction);
 
   const reasons: string[] = [];
   let verdict: SingleCaseVerdict;

@@ -156,6 +156,7 @@ export {
   type DualCriterionVerdict,
   type RulingCAssessment,
   exactMannWhitneyP,
+  exactConditionalMannWhitneyP,
   kendallTau,
   nonoverlapOfAllPairs,
   tauU,

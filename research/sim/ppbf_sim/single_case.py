@@ -171,6 +171,67 @@ def exact_mann_whitney_p(baseline_size, treatment_size, improved_pairs) -> float
     return 1 if total == 0 else min(1, at_least_observed / total)
 
 
+def exact_conditional_mann_whitney_p(baseline, treatment, direction) -> float:
+    """Exact one-sided conditional (permutation) p for U, ties included.
+
+    Null = every assignment of the pooled values to the two phases; U gives half
+    credit to tied pairs; p = P(U >= observed) in the improvement direction.
+    Counted exactly over distinct values (state: treatment items placed, doubled
+    U); the observed doubled U is compared as an integer, never rounded.
+    """
+    m, n = len(baseline), len(treatment)
+    if m == 0 or n == 0:
+        return 1
+    sign = -1 if direction == "decrease" else 1
+    copies: dict = {}
+    for value in [*baseline, *treatment]:
+        score = sign * value
+        copies[score] = copies.get(score, 0) + 1
+    levels = [copies[score] for score in sorted(copies)]
+
+    observed_twice = 0
+    for before in baseline:
+        for after in treatment:
+            delta = sign * (after - before)
+            if delta > 0:
+                observed_twice += 2
+            elif delta == 0:
+                observed_twice += 1
+
+    maximum_twice = 2 * m * n
+    ways = [[0] * (maximum_twice + 1) for _ in range(n + 1)]
+    ways[0][0] = 1
+    placed = 0
+    for count in levels:
+        choose = [1]
+        for a in range(1, count + 1):
+            choose.append(choose[a - 1] * (count - a + 1) // a)
+        following = [[0] * (maximum_twice + 1) for _ in range(n + 1)]
+        for t in range(min(n, placed) + 1):
+            baseline_placed = placed - t
+            for u in range(maximum_twice + 1):
+                here = ways[t][u]
+                if here == 0:
+                    continue
+                for a in range(count + 1):
+                    if t + a > n:
+                        break
+                    target = u + 2 * a * baseline_placed + a * (count - a)
+                    if target > maximum_twice:
+                        continue
+                    following[t + a][target] += here * choose[a]
+        ways = following
+        placed += count
+
+    total = 0
+    at_least_observed = 0
+    for u in range(maximum_twice + 1):
+        total += ways[n][u]
+        if u >= observed_twice:
+            at_least_observed += ways[n][u]
+    return 1 if total == 0 else min(1, at_least_observed / total)
+
+
 def assess_single_case_design(inputs: dict, policy: dict) -> dict:
     assert_single_case_design_policy(policy)
     baseline = inputs.get("baseline")
@@ -190,7 +251,7 @@ def assess_single_case_design(inputs: dict, policy: dict) -> dict:
     baseline_trend = kendall_tau(baseline)
     nonoverlap = nonoverlap_of_all_pairs(baseline, treatment, direction)
     effect = tau_u(baseline, treatment, direction)
-    exact_p = exact_mann_whitney_p(len(baseline), len(treatment), nonoverlap["improvedPairs"])
+    exact_p = exact_conditional_mann_whitney_p(baseline, treatment, direction)
 
     reasons: list[str] = []
     if (len(baseline) < policy["minimumBaselineObservations"]
