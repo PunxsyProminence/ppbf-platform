@@ -112,6 +112,23 @@ describe('the ongoing double-coding share', () => {
     expect(pairOf(rows, phases).ongoing!.shares).toEqual([1, 1]);
   });
 
+  test("a third coach's reading on the other side of the intervention start puts the whole session in neither phase (D25, as lessons.ts)", () => {
+    const phases = lessonCalibrationPhases('2026-01-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z');
+    const base = [...both('b', 30, '2026-02-01T10:00:00.000Z'), ...both('t', 30, '2026-05-01T10:00:00.000Z')];
+    // Ten baseline sessions the pair double-coded before the start; coach-c recorded the same session after it.
+    const straddled = Array.from({ length: 10 }, (_, i) => [
+      reading(`x-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `x-k${i}`), reading(`x-${i}`, 'coach-b', '2026-03-30T10:00:00.000Z', `x-k${i}`),
+      reading(`x-${i}`, 'coach-c', '2026-04-02T10:00:00.000Z', `x-k${i}`),
+    ]).flat();
+    // Pair-only reading would credit those 10 baseline sessions (shares [1, 1] either way); alone sessions would show the difference.
+    const alone10 = Array.from({ length: 100 }, (_, i) => reading(`y-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `y-k${i}`));
+    const withoutC = [...base, ...straddled.filter((r) => r.observerAccountId !== 'coach-c'), ...alone10];
+    const withC = [...base, ...straddled, ...alone10];
+    expect(pairOf(withoutC, phases).ongoing!.shares[0]).toBeCloseTo(40 / 140);
+    // With coach-c's later reading the ten sessions are in neither phase: baseline is 30 of 130.
+    expect(pairOf(withC, phases).ongoing!.shares[0]).toBeCloseTo(30 / 130);
+  });
+
   test("the window agrees with P4's gym-local day filter: 9 p.m. Eastern on the first day is in, the evening before is out", () => {
     const [phase] = patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, AS_OF)!;
     // asOf is 8 p.m. Eastern on 2026-06-30; 84 days back is 2026-04-07 (gym day).

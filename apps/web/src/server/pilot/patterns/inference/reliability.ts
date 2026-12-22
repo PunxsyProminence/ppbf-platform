@@ -474,9 +474,12 @@ export function assessPairCalibration(
 //
 // MEASURE. Per phase, over the sessions of this behaviour (every athlete) in
 // which EITHER coach of the pair coded it: the share in which BOTH did. A
-// session's time is its earliest reading by the pair. A phase in which the
-// pair coded nothing has no share and does not fail the pair. Scope
-// 'overall' pools the phases into one share.
+// session is placed by ALL its readings (any coach, any interpretation, not a
+// failed capture, none after asOf), as lessons.ts does for D25: if they fall
+// in more than one phase the session is in none (the straddle rule is the
+// session's, not the pair's). Double-coded needs a SHARED paired judgment, see
+// below. A started phase with no sessions of the pair abstains: the pair is
+// not current (it is not skipped). Scope 'overall' pools the phases.
 
 export interface CalibrationPhase {
   /** Inclusive start: an ISO instant, or with `gymDays` a gym-local date 'YYYY-MM-DD'. */
@@ -547,13 +550,15 @@ export function applyOngoingDoubleCoding(
   // (athlete + behaviour + attempt key, the unit assessPairCalibration pairs
   // on), each coach's one verdict. A coach who read an attempt both ways gave
   // none.
-  interface SessionRecord { times: Map<string, [number, number]>; attempts: Map<string, Map<string, ObservationPolarity | 'both'>> }
+  interface SessionRecord { range: [number, number] | null; times: Map<string, [number, number]>; attempts: Map<string, Map<string, ObservationPolarity | 'both'>> }
   const bySession = new Map<string, SessionRecord>();
   for (const reading of readings) {
-    if (!reading.observerAccountId || reading.interpretation !== 'human_observed') continue;
     const at = Date.parse(reading.observedAt);
-    if (!Number.isFinite(at)) continue;
-    const record = bySession.get(reading.sessionId) ?? { times: new Map(), attempts: new Map() };
+    if (!Number.isFinite(at) || at > asOfMs || reading.source.quality === 'failed') continue;
+    const record = bySession.get(reading.sessionId) ?? { range: null, times: new Map(), attempts: new Map() };
+    record.range = record.range ? [Math.min(record.range[0], at), Math.max(record.range[1], at)] : [at, at];
+    bySession.set(reading.sessionId, record);
+    if (!reading.observerAccountId || reading.interpretation !== 'human_observed') continue;
     const range = record.times.get(reading.observerAccountId);
     record.times.set(reading.observerAccountId, range ? [Math.min(range[0], at), Math.max(range[1], at)] : [at, at]);
     if (typeof reading.opportunityKey === 'string' && reading.opportunityKey.length > 0) {
@@ -563,7 +568,6 @@ export function applyOngoingDoubleCoding(
       verdicts.set(reading.observerAccountId, earlier === undefined || earlier === reading.polarity ? reading.polarity : 'both');
       record.attempts.set(attempt, verdicts);
     }
-    bySession.set(reading.sessionId, record);
   }
 
   const result = new Map<string, PairCalibration>();
@@ -578,11 +582,9 @@ export function applyOngoingDoubleCoding(
         const a = record.times.get(first);
         const b = record.times.get(second);
         if (a === undefined && b === undefined) continue;
-        const lo = Math.min(a?.[0] ?? Number.POSITIVE_INFINITY, b?.[0] ?? Number.POSITIVE_INFINITY);
-        const hi = Math.max(a?.[1] ?? Number.NEGATIVE_INFINITY, b?.[1] ?? Number.NEGATIVE_INFINITY);
         // A session straddling a phase boundary (D25: the intervention start)
-        // is in neither phase; one after asOf is not yet judged.
-        if (hi > asOfMs) continue;
+        // is in neither phase, decided on every coach's readings of it.
+        const [lo, hi] = record.range!;
         const index = started.findIndex((span) => within(span, lo) && within(span, hi));
         if (index < 0) continue;
         tallies[index].either += 1;
