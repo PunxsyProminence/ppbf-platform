@@ -187,7 +187,7 @@ export function deriveSuggestions(
 
   for (const row of rollup) {
     // Rule 1: readiness falling. Both halves of the window must carry enough
-    // check-ins to mean anything, and the newer half must sit at least
+    // staff-entered scores to mean anything, and the newer half must sit at least
     // READINESS_DROP_POINTS below the older one. Silent where Rule 7 already
     // shows this drop, or a confirmed Rule 7 (open recovery gap with the load
     // jump still present) means the coach has it.
@@ -205,7 +205,7 @@ export function deriveSuggestions(
         gap_type: 'endurance',
         suggested_description:
           // The scores are typed in by gym staff at intake review (the only writer of pilot.readiness, method 'staff_entered_intake'; a coach or a gym admin), not an athlete's own check-ins: the words say so.
-          // This sentence is also stored as the gap's description and read by the family as it is.
+          // This sentence is also stored as the gap's description, which staff read; the family reads familyGapDescription's line instead.
           `Readiness scores gym staff entered fell from an average of ${row.readiness_early_avg.toFixed(1)} to `
           + `${row.readiness_late_avg.toFixed(1)} across the recent window. Worth a recovery/conditioning look.`,
         evidence: {
@@ -669,11 +669,10 @@ export async function getGapSuggestions(
 // `deterministic_rule:<rule>` and detection_data set to this module's own
 // `evidence` object for that rule. The exact numbers already land in the
 // gap's own gap_description as prose (see each rule's suggested_description
-// above) -- an athlete or parent reading a confirmed gap today already reads
-// "Readiness scores gym staff entered fell from an average of 6.5 to 4.2...". This section
-// does not disclose a new category of data; it restates that SAME already-
-// visible justification as typed fields instead of frozen prose, scoped to
-// exactly the rollup fields the rule that flagged this gap actually used.
+// above), which staff read as stored. For staff this section restates that
+// same justification as typed fields, scoped to exactly the rollup fields the
+// rule that flagged this gap actually used. An athlete or parent reads
+// familyGapDescription and familyGapJustifications instead: words, no fields.
 //
 // A manually-created gap (detected_from = 'coach_observation' or anything
 // else that is not this prefix) gets no justification: there is no rule
@@ -764,25 +763,30 @@ export interface FamilyGapSource {
  * it; when the gap carries no usable ratio, the stored text is returned rather
  * than a made-up number (overwatch, 2026-10-05).
  *
+ * READINESS AND CHECK-INS (SHADOW build item 19, D6): no family reader, adult
+ * or under-18, gets a check-in item, a check-in value or a readiness score
+ * from a confirmed Rule 1 or Rule 7 gap, whatever its stored text or evidence
+ * says. Rule 1 reads READINESS_FAMILY_LINE. Rule 7 reads its training-load
+ * part only: for an adult, Rule 6's sentence; for an under-18, as below.
+ *
  * UNDER-18s (OD-2026-11-17-004, OW25-31 A, "No ratio for under-18s; plain
  * numbers"): for a confirmed Rule 6 or Rule 7 gap, an under-18 athlete and
  * their parents read plain numbers instead -- logged sessions and minutes in
- * the confirmed week against the usual weeks' low-high range, Rule 7's
- * check-in changes, and "Your coach is looking at it." No ratio and no coach
- * phrasing. With no usable load numbers (or a failed read) they read
- * MINOR_LOAD_FALLBACK, plus Rule 7's check-in changes when it has them, never
- * the stored coach text (it carries the ratio). Adults are unchanged.
+ * the confirmed week against the usual weeks' low-high range, and "Your coach
+ * is looking at it." No ratio and no coach phrasing. With no usable load
+ * numbers (or a failed read) they read LOAD_FAMILY_FALLBACK, never the stored
+ * coach text (it carries the ratio).
  */
 export function familyGapDescription(gap: FamilyGapSource, reader: FamilyReader): string {
   const rule = ruleFromDetectedFrom(gap.detected_from);
-  if (reader.minor && (rule === 'load_jumped' || rule === 'load_up_wellness_down')) {
-    return minorLoadSentence(rule, gap, reader);
-  }
-  // Adults read a Rule 7 gap as stored; the coach-only rest note is left out.
-  if (rule === 'load_up_wellness_down') return gap.gap_description.replace(REST_NOTE, '');
-  if (rule !== 'load_jumped') return gap.gap_description;
+  if (rule === 'readiness_falling') return READINESS_FAMILY_LINE;
+  if (rule !== 'load_jumped' && rule !== 'load_up_wellness_down') return gap.gap_description;
+  if (reader.minor) return minorLoadSentence(reader);
   const ratio = loadJumpRatioShown(gap.detection_data, gap.gap_description);
-  if (ratio === null) return gap.gap_description.replace(REST_NOTE, '');
+  if (ratio === null) {
+    // Rule 7's stored text names check-in items, so it is never the fallback.
+    return rule === 'load_up_wellness_down' ? LOAD_FAMILY_FALLBACK : gap.gap_description.replace(REST_NOTE, '');
+  }
   return `Your training this week was about ${ratio} times your usual week. Your coach is keeping an eye on it.`;
 }
 
@@ -791,9 +795,9 @@ function loadJumpRatioShown(data: Record<string, unknown> | null, storedText: st
   const shown = data.ratio_shown;
   if (typeof shown === 'string' && /^\d+\.\d$/.test(shown)) return shown;
   // Gaps confirmed before ratio_shown existed: the coach text itself says
-  // "(2.4x," -- take that, because rounding the stored 2-decimal ratio again
+  // "(2.4x," (Rule 7: "(2.4x)") -- take that, because rounding the stored 2-decimal ratio again
   // can disagree with it (2.449 -> 2.45 -> 2.5). Then the stored ratio.
-  const fromText = /\((\d+\.\d)x,/.exec(storedText);
+  const fromText = /\((\d+\.\d)x[,)]/.exec(storedText);
   if (fromText) return fromText[1];
   const ratio = typeof data.ratio === 'number' ? data.ratio : Number.NaN;
   return Number.isFinite(ratio) && ratio > 0 ? ratio.toFixed(1) : null;
@@ -812,32 +816,23 @@ export interface FamilyReader {
 
 export const ADULT_FAMILY_READER: FamilyReader = Object.freeze({ minor: false, loadNumbers: null, weekEnding: null });
 
-/** What an under-18 reader gets for a load gap with no usable numbers. */
-export const MINOR_LOAD_FALLBACK = 'Your coach is looking at your recent training.';
+/** What a family reader gets for a load gap with no usable numbers. */
+export const LOAD_FAMILY_FALLBACK = 'Your coach is looking at your recent training.';
 
-function minorLoadSentence(
-  rule: 'load_jumped' | 'load_up_wellness_down',
-  gap: FamilyGapSource,
-  reader: FamilyReader,
-): string {
-  // Rule 7's check-in changes are the minor's own plain numbers and are kept
-  // with or without load numbers (Overwatch 2026-11-19: Q2's "no numbers"
-  // meant load numbers; Q1 keeps the wellness part).
-  const changes = rule === 'load_up_wellness_down' ? wellnessChangesShown(gap) : [];
-  const checkIns = changes.length > 0 ? `Check-ins changed: ${changes.join('; ')}.` : null;
+/** The readiness signal in family words. It names no source, item, value or
+ * direction, so it stays true if Rule 1's source changes (D6). */
+export const READINESS_FAMILY_LINE = 'Your coach is looking at how your training and recovery are going.';
+
+function minorLoadSentence(reader: FamilyReader): string {
   const numbers = reader.loadNumbers;
-  if (!numbers || !reader.weekEnding) {
-    return checkIns ? `${MINOR_LOAD_FALLBACK} ${checkIns}` : MINOR_LOAD_FALLBACK;
-  }
+  if (!numbers || !reader.weekEnding) return LOAD_FAMILY_FALLBACK;
   const { this_week: week, usual } = numbers;
-  const parts = [
+  return [
     `In the 7 days to ${reader.weekEnding}: ${countOf(week.sessions, 'logged session')}, ${countOf(week.minutes, 'minute')}.`,
     `A usual week before that: ${rangeOf(usual.sessions_low, usual.sessions_high, 'logged session')}, `
       + `${rangeOf(usual.minutes_low, usual.minutes_high, 'minute')}.`,
-  ];
-  if (checkIns) parts.push(checkIns);
-  parts.push('Your coach is looking at it.');
-  return parts.join(' ');
+    'Your coach is looking at it.',
+  ].join(' ');
 }
 
 function countOf(value: number, noun: string): string {
@@ -846,32 +841,6 @@ function countOf(value: number, noun: string): string {
 
 function rangeOf(low: number, high: number, noun: string): string {
   return low === high ? countOf(low, noun) : `${low} to ${countOf(high, noun)}`;
-}
-
-const RULE7_SIGNAL_ITEMS = ['energy', 'soreness', 'readiness'] as const;
-
-/**
- * Rule 7's check-in changes as the coach text shows them ("energy 3.8 → 2.6"),
- * reworded "energy from 3.8 to 2.6". The coach text is read first, because
- * rounding the stored 2-decimal averages again can disagree with it; then the
- * stored averages. Nothing found: no check-in line, never a made-up number.
- */
-function wellnessChangesShown(gap: FamilyGapSource): string[] {
-  const fromText = [...gap.gap_description.matchAll(/\b(energy|soreness|readiness) (\d+\.\d) → (\d+\.\d)/g)];
-  if (fromText.length > 0) return fromText.map(([, item, from, to]) => `${item} from ${from} to ${to}`);
-  const data = gap.detection_data ?? {};
-  const changes: string[] = [];
-  for (const item of RULE7_SIGNAL_ITEMS) {
-    const [fromKey, toKey] = item === 'readiness'
-      ? ['readiness_early_avg', 'readiness_late_avg']
-      : [`${item}_prior_avg`, `${item}_recent_avg`];
-    const from = data[fromKey];
-    const to = data[toKey];
-    if (typeof from === 'number' && typeof to === 'number' && Number.isFinite(from) && Number.isFinite(to)) {
-      changes.push(`${item} from ${from.toFixed(1)} to ${to.toFixed(1)}`);
-    }
-  }
-  return changes;
 }
 
 const FAMILY_LOAD_RULES: ReadonlySet<SuggestionRule> = new Set(['load_jumped', 'load_up_wellness_down']);
