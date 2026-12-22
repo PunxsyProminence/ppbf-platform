@@ -1,0 +1,167 @@
+/**
+ * Build item 21 (D20 A, SHADOW D6-D22 two-AI decision of 2026-12-22): the hydration criterion and the method record.
+ * Below 1.020 on a refractometer meets it; 1.020 and above does not and starts a 48-hour wait; a reading inside the wait does not count;
+ * strip, colour and urinometer readings are kept, labelled, and never meet it; every result carries its method, time and policy version;
+ * no result names a condition or a clearance; and nothing outside this module and its value reads it, so no view changes.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import {
+  HYDRATION_CHECK_POLICY_VERSION, HYDRATION_CRITERION, HYDRATION_METHOD_LABELS, HYDRATION_METHODS, checkHydrationReading, type HydrationReading,
+} from './hydrationCheck';
+import { NUTRITION_SOURCES, nutritionValue } from './nutritionRecoverySources';
+
+const T0 = '2026-12-01T15:00:00Z';
+const hoursAfter = (hours: number, from = T0) => new Date(Date.parse(from) + hours * 3600 * 1000).toISOString();
+const refractometer = (specificGravity: number | null, testedAt = T0): HydrationReading => ({ method: 'refractometer', specificGravity, testedAt });
+
+describe('the criterion comes from the pinned value', () => {
+  it('is below 1.020, a 48-hour retest wait, refractometer only, cut-off from NATA 2011 (S7) and wait from MSHSAA 2025-26 (S9)', () => {
+    expect(HYDRATION_CRITERION).toEqual({ specificGravityBelow: 1.02, retestHours: 48, acceptedMethod: 'refractometer', cutoffSource: 'S7', retestSource: 'S9' });
+    const value = nutritionValue('HYDRATION_TEST_YOUTH');
+    expect(value?.sources).toEqual(['S7', 'S9']);
+    const label = (key: string) => NUTRITION_SOURCES.find((source) => source.key === key)?.label ?? '';
+    expect(label('S7')).toMatch(/^NATA .*/);
+    expect(NUTRITION_SOURCES.find((source) => source.key === 'S7')?.cite).toContain('2011');
+    expect(label('S9')).toMatch(/^MSHSAA .*2025-26$/);
+  });
+});
+
+describe('a refractometer reading', () => {
+  it.each([1.019, 1.01, 1.005, 1.0])('%s, below 1.020 with no earlier reading, meets the criterion', (gravity) => {
+    const result = checkHydrationReading(refractometer(gravity));
+    expect(result).toMatchObject({ outcome: 'below_cutoff', meetsCriterion: true, retestNotBefore: null, lowerConfidence: false });
+    expect(result.line).toBe(`Refractometer reading ${gravity.toFixed(3)}: below 1.020, meets this step.`);
+  });
+
+  it.each([1.02, 1.0200001, 1.021, 1.025, 1.035])('%s, at or above 1.020, does not, and a retest counts only after 48 hours', (gravity) => {
+    const result = checkHydrationReading(refractometer(gravity));
+    expect(result).toMatchObject({ outcome: 'at_or_above_cutoff', meetsCriterion: false, retestNotBefore: hoursAfter(48) });
+    expect(result.line).toBe(`Refractometer reading ${gravity.toFixed(3)}: not below 1.020; a retest counts after 48 hours.`);
+  });
+
+  it('taken less than 48 hours after one at or above 1.020 does not count, however low it reads', () => {
+    const failed = refractometer(1.024);
+    for (const hours of [0, 1, 24, 47.99]) {
+      const result = checkHydrationReading(refractometer(1.005, hoursAfter(hours)), [failed]);
+      expect({ hours, outcome: result.outcome, meets: result.meetsCriterion, retestNotBefore: result.retestNotBefore })
+        .toEqual({ hours, outcome: 'retest_too_soon', meets: false, retestNotBefore: hoursAfter(48) });
+      expect(result.line).toBe('Refractometer reading 1.005: taken within 48 hours of a reading at 1.020 or above, so it does not count for this step.');
+    }
+  });
+
+  it('taken 48 hours or more after it is judged on its own number again', () => {
+    const failed = refractometer(1.024);
+    expect(checkHydrationReading(refractometer(1.015, hoursAfter(48)), [failed])).toMatchObject({ outcome: 'below_cutoff', meetsCriterion: true });
+    expect(checkHydrationReading(refractometer(1.015, hoursAfter(72)), [failed])).toMatchObject({ outcome: 'below_cutoff', meetsCriterion: true });
+    expect(checkHydrationReading(refractometer(1.022, hoursAfter(48)), [failed])).toMatchObject({ outcome: 'at_or_above_cutoff', retestNotBefore: hoursAfter(96) });
+  });
+
+  it('waits for the latest of several failures, and ignores a failure tested after it or a reading that met the criterion', () => {
+    const earlier = [refractometer(1.026), refractometer(1.021, hoursAfter(30)), refractometer(1.01, hoursAfter(40)), refractometer(1.03, hoursAfter(60))];
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(50)), earlier)).toMatchObject({ outcome: 'retest_too_soon', retestNotBefore: hoursAfter(78) });
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(-1)), earlier)).toMatchObject({ outcome: 'below_cutoff' });
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(20)), [refractometer(1.012)])).toMatchObject({ outcome: 'below_cutoff' });
+  });
+
+  it('fails closed: no number, a number below water, not a number, or a time with no zone does not meet it', () => {
+    for (const reading of [refractometer(null), refractometer(Number.NaN), refractometer(Number.POSITIVE_INFINITY), refractometer(0.99), refractometer(1.01, '2026-12-01T15:00:00'), refractometer(1.01, 'yesterday')]) {
+      expect(checkHydrationReading(reading)).toMatchObject({ outcome: 'unreadable', meetsCriterion: false });
+    }
+    // A failure whose time cannot be read leaves the wait unknown, so a later low reading does not count.
+    expect(checkHydrationReading(refractometer(1.005, hoursAfter(100)), [refractometer(1.03, 'not a time')])).toMatchObject({ outcome: 'retest_too_soon', meetsCriterion: false, retestNotBefore: null });
+  });
+});
+
+describe('strip, colour and urinometer readings', () => {
+  it.each([1.0, 1.005, 1.015, 1.019, 1.03])('a reagent strip reading %s is kept, labelled lower confidence, and never meets the criterion', (gravity) => {
+    const result = checkHydrationReading({ method: 'reagent_strip', specificGravity: gravity, testedAt: T0 });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: true, specificGravity: gravity, methodLabel: 'Reagent strip' });
+    expect(result.line).toBe(`Reagent strip reading ${gravity.toFixed(3)}: lower confidence, not accepted for this step (refractometer only).`);
+  });
+
+  it('a urine colour reading (no number) is kept, labelled lower confidence, and never meets the criterion', () => {
+    const result = checkHydrationReading({ method: 'urine_colour', specificGravity: null, testedAt: T0 });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: true, specificGravity: null });
+    expect(result.line).toBe('Urine colour reading: lower confidence, not accepted for this step (refractometer only).');
+  });
+
+  it('a urinometer reading is kept and never meets the criterion (refractometer only); D20 does not label it lower confidence', () => {
+    const result = checkHydrationReading({ method: 'urinometer', specificGravity: 1.01, testedAt: T0 });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: false });
+    expect(result.line).toBe('Urinometer reading 1.010: not accepted for this step (refractometer only).');
+  });
+
+  it('a strip reading at or above 1.020 starts no wait: it is not a result for this step either way', () => {
+    const strip: HydrationReading = { method: 'reagent_strip', specificGravity: 1.03, testedAt: T0 };
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(1)), [strip])).toMatchObject({ outcome: 'below_cutoff', meetsCriterion: true });
+  });
+
+  it('an unknown method never meets the criterion', () => {
+    const result = checkHydrationReading({ method: 'dipstick' as never, specificGravity: 1.01, testedAt: T0 });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false });
+  });
+});
+
+describe('every result is a record a coach can read', () => {
+  const samples: HydrationReading[] = [
+    refractometer(1.01), refractometer(1.02), refractometer(null),
+    ...HYDRATION_METHODS.filter((m) => m !== 'refractometer').map((method) => ({ method, specificGravity: method === 'urine_colour' ? null : 1.01, testedAt: T0 })),
+  ];
+  const results = [...samples.map((reading) => checkHydrationReading(reading)), checkHydrationReading(refractometer(1.01, hoursAfter(2)), [refractometer(1.03)])];
+
+  it('keeps the method, its label, the reading, the time and the source-policy version', () => {
+    expect(HYDRATION_CHECK_POLICY_VERSION).toBe('hydration-check-d20-2026-12-22');
+    for (const [index, result] of results.slice(0, samples.length).entries()) {
+      expect(result).toMatchObject({
+        method: samples[index].method, methodLabel: HYDRATION_METHOD_LABELS[samples[index].method], specificGravity: samples[index].specificGravity,
+        testedAt: samples[index].testedAt, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
+      });
+    }
+    expect(new Set(results.map((result) => result.outcome))).toEqual(new Set(['below_cutoff', 'at_or_above_cutoff', 'unreadable', 'method_not_accepted', 'retest_too_soon']));
+  });
+
+  it('only a refractometer reading below 1.020 outside a wait meets the criterion', () => {
+    expect(results.filter((result) => result.meetsCriterion).map((result) => [result.method, result.outcome])).toEqual([['refractometer', 'below_cutoff']]);
+  });
+
+  it('never calls a reading a clearance and never names a condition', () => {
+    for (const result of results) {
+      expect({ line: result.line }).not.toEqual({ line: expect.stringMatching(/clear|dehydrat|\bhydrated\b|euhydrat|safe to/i) });
+      expect(Object.keys(result).filter((key) => /clear|pass/i.test(key))).toEqual([]);
+    }
+  });
+});
+
+describe('no view changes: nothing outside the value module and this module reads the hydration criterion', () => {
+  const REPO_ROOT = path.resolve(__dirname, '../../../..');
+  const SKIPPED = new Set(['node_modules', '.next', 'coverage', 'dist', 'build', 'out', 'test-results', 'playwright-report']);
+  const SOURCE = /\.(?:[cm]?[jt]sx?|sql|ps1|py|sh|ya?ml)$/;
+  const NAMES = /\bhydrationCheck\b|HYDRATION_TEST_YOUTH|HYDRATION_CRITERION|checkHydrationReading/;
+  const ALLOWED = new Set([
+    'apps/web/src/shared/hydrationCheck.ts',
+    'apps/web/src/shared/hydrationCheck.test.ts',
+    'apps/web/src/shared/nutritionRecoverySources.ts',
+    'apps/web/src/shared/nutritionRecoverySources.test.ts',
+  ]);
+
+  function walk(dir: string, out: string[] = []): string[] {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) { if (!SKIPPED.has(entry.name)) walk(path.join(dir, entry.name), out); } else if (SOURCE.test(entry.name)) out.push(path.join(dir, entry.name));
+    }
+    return out;
+  }
+
+  it('no route, screen, job or migration (athlete, parent or coach) names it', () => {
+    const naming = ['apps', 'packages', 'scripts', 'infra', '.github']
+      .map((root) => path.join(REPO_ROOT, root))
+      .filter((dir) => fs.existsSync(dir))
+      .flatMap((dir) => walk(dir))
+      .map((file) => path.relative(REPO_ROOT, file).split(path.sep).join('/'))
+      .filter((file) => NAMES.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')));
+    expect(naming.filter((file) => !ALLOWED.has(file))).toEqual([]);
+    expect([...ALLOWED].filter((file) => !naming.includes(file))).toEqual([]);
+  });
+});
