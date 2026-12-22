@@ -766,8 +766,9 @@ export interface FamilyGapSource {
  * READINESS AND CHECK-INS (SHADOW build item 19, D6): no family reader, adult
  * or under-18, gets a check-in item, a check-in value or a readiness score
  * from a confirmed Rule 1 or Rule 7 gap, whatever its stored text or evidence
- * says. Rule 1 reads READINESS_FAMILY_LINE. Rule 7 reads its training-load
- * part only: for an adult, Rule 6's sentence; for an under-18, as below.
+ * says. Rule 1 reads READINESS_FAMILY_LINE, and familyGapJustifications gives
+ * it no "Why". Rule 7 reads its training-load part only: for an adult, Rule
+ * 6's sentence; for an under-18, as below.
  *
  * UNDER-18s (OD-2026-11-17-004, OW25-31 A, "No ratio for under-18s; plain
  * numbers"): for a confirmed Rule 6 or Rule 7 gap, an under-18 athlete and
@@ -937,8 +938,11 @@ export interface FamilyGapJustification {
 }
 
 const FAMILY_JUSTIFICATION_WORDING: Readonly<Record<SuggestionRule, string | null>> = {
-  readiness_falling:
-    'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
+  // SHADOW build item 19 (D6): no "Why" for Rule 1. Any sentence here would
+  // name the readiness signal's source and direction to a family reader; the
+  // gap's own family line (READINESS_FAMILY_LINE) is what they read. Staff
+  // keep the rule and its fields.
+  readiness_falling: null,
   training_days_dropping:
     'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.',
   // No justification is produced for these (RULE_JUSTIFICATION_FIELDS is

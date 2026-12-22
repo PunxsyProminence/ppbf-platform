@@ -23,7 +23,8 @@ const SESSION_RPE_SELF_REPORT: SessionRpeMethod = 'athlete_post_session_self_rep
 //
 // Every number here is an aggregate over tables that already exist and are
 // already written by shipped flows -- pilot.sessions (session logs with RPE),
-// pilot.readiness (check-in scores), pilot.activity_log (go-forward
+// pilot.readiness (scores gym staff enter at intake review, not the
+// athlete's check-ins), pilot.activity_log (go-forward
 // attendance evidence per docs/current/ACTIVE_WORK.md), and the progression
 // tables. This module issues no DDL and writes nothing.
 //

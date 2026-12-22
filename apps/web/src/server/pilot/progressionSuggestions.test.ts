@@ -902,6 +902,17 @@ describe('family wording for Rules 1 and 7 carries no check-in item or value', (
     }
   });
 
+  // The "Why this gap" sentence (GET /gap-justification) is family wording too.
+  test('the family "Why" adds nothing for Rule 1 or Rule 7; staff keep Rule 1\'s rule and fields', () => {
+    const staff = buildGapJustifications(readinessDrop[0], [
+      { gap_id: 'g-1', detected_from: rule1.detected_from, detection_data: rule1.detection_data },
+      { gap_id: 'g-7', detected_from: rule7.detected_from, detection_data: rule7.detection_data },
+    ]);
+    expect(staff.map((item) => [item.gap_id, item.rule])).toEqual([['g-1', 'readiness_falling']]);
+    expect(staff[0].fields).toMatchObject({ readiness_early_avg: 7.3, readiness_late_avg: 5.1 });
+    expect(familyGapJustifications(staff)).toEqual([]);
+  });
+
   test('an adult Rule 7 gap keeps the load ratio its coach text shows, not a second rounding', () => {
     expect(rule7.detection_data?.ratio).toBe(2.45);
     expect(familyGapDescription(rule7, ADULT_FAMILY_READER)).toBe(
@@ -979,8 +990,8 @@ describe('familyGapJustifications', () => {
       { gap_id: 'g-r', rule: 'readiness_falling', fields: { avg_readiness: 6.1, readiness_late_avg: 5.5 }, filed: { readiness_late_avg: 7.7 }, filed_at: '2026-10-01T00:00:00.000Z' },
       { gap_id: 'g-t', rule: 'training_days_dropping', fields: { training_days: 10 }, filed: {}, filed_at: null },
     ]);
+    // Rule 1 has no family "Why" (SHADOW build item 19, D6): only Rule 2's sentence.
     expect(items).toEqual([
-      { gap_id: 'g-r', explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.' },
       { gap_id: 'g-t', explanation: 'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.' },
     ]);
     const text = JSON.stringify(items);
@@ -989,9 +1000,13 @@ describe('familyGapJustifications', () => {
     expect(text).not.toContain('6.1');
     expect(text).not.toContain('filed');
     expect(text).not.toContain('7.7');
+    expect(text).not.toMatch(/readiness|check-?in/i);
   });
 
-  test('a rule with no family sentence is dropped rather than named', () => {
-    expect(familyGapJustifications([{ gap_id: 'g-6', rule: 'load_jumped', fields: {}, filed: {}, filed_at: null }])).toEqual([]);
-  });
+  test.each(['load_jumped', 'load_up_wellness_down', 'readiness_falling'] as const)(
+    'a rule with no family sentence (%s) is dropped rather than named',
+    (rule) => {
+      expect(familyGapJustifications([{ gap_id: 'g-x', rule, fields: {}, filed: {}, filed_at: null }])).toEqual([]);
+    },
+  );
 });

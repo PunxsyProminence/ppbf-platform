@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
+import { GET as GET_GAP_JUSTIFICATION } from '../gap-justification/route';
 import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -193,6 +194,35 @@ describe('GET /api/pilot/progression/gaps: who reads which words for a load jump
       expect(res.status).toBe(200);
       return res.json();
     }
+    // The same gaps through GET /gap-justification ("Why this gap"). That
+    // route reads no date of birth, so an under-18's family and an adult's
+    // get the same answer from it.
+    async function readWhy(p: PilotPrincipal) {
+      const queryOneBefore = mockQueryOne.mock.calls.length;
+      const queryBefore = mockQuery.mock.calls.length;
+      mockRequirePrincipal.mockResolvedValueOnce(p);
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery
+        .mockResolvedValueOnce(signalRows())
+        // The performance rollup's five reads, in order.
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', sessions_total: 6, sessions_completed: 5, avg_rpe: 6 }])
+        .mockResolvedValueOnce([{
+          athlete_id: 'ath-1', readiness_count: 8, avg_readiness: 6.2, readiness_early_avg: 7.3, readiness_late_avg: 5.1,
+          readiness_early_count: 4, readiness_late_count: 4,
+        }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', training_days: 10, training_days_early: 5, training_days_late: 5 }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', open_gaps: 2 }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', active_assignments: 1, avg_assignment_completion: 40 }]);
+      const res = await GET_GAP_JUSTIFICATION(
+        new NextRequest('http://localhost/api/pilot/progression/gap-justification?athlete_id=ath-1'),
+      );
+      expect(res.status).toBe(200);
+      // The access check only (no age read), then the gaps and the rollup.
+      expect(mockQueryOne.mock.calls.length - queryOneBefore).toBe(1);
+      expect(mockQuery.mock.calls.length - queryBefore).toBe(6);
+      return res.json();
+    }
+    const NO_CHECK_IN = /check-?in|energy|soreness|readiness|wellness|4\.4|2\.7|1\.6|3\.9|7\.3|5\.1/i;
     const athlete = principal({ role: 'athlete', athleteId: 'ath-1' });
     const parent = principal({ role: 'parent', athleteId: null });
 
@@ -201,18 +231,25 @@ describe('GET /api/pilot/progression/gaps: who reads which words for a load jump
       ['parent of an adult', parent, '1990-01-01'],
       ['under-18 athlete', athlete, '2012-03-01'],
       ['parent of an under-18', parent, '2012-03-01'],
-    ])('%s: nothing in the answer names a check-in item or value', async (_who, p, dob) => {
+    ])('%s: nothing in the gaps or their "Why" names a check-in item or value', async (_who, p, dob) => {
       const payload = await readSignals(p, dob);
       expect(payload.items).toHaveLength(2);
-      expect(JSON.stringify(payload)).not.toMatch(/check-?in|energy|soreness|readiness|wellness|4\.4|2\.7|1\.6|3\.9|7\.3|5\.1/i);
+      expect(JSON.stringify(payload)).not.toMatch(NO_CHECK_IN);
+      // No "Why" for Rule 1 or Rule 7 (Rule 1's would name the readiness signal).
+      const why = await readWhy(p);
+      expect(why.items).toEqual([]);
+      expect(JSON.stringify(why)).not.toMatch(NO_CHECK_IN);
     });
 
     test.each([
       ['coach', principal({ role: 'coach', athleteId: null })],
       ['organization_admin', principal({ role: 'organization_admin', athleteId: null })],
-    ])('the %s keeps both stored texts', async (_role, p) => {
+    ])('the %s keeps both stored texts and Rule 1\'s rule and fields', async (_role, p) => {
       const { items } = await readSignals(p);
       expect(items.map((i: Record<string, unknown>) => i.gap_description)).toEqual([RULE1_TEXT, RULE7_TEXT]);
+      const why = await readWhy(p);
+      expect(why.items.map((i: Record<string, unknown>) => [i.gap_id, i.rule])).toEqual([['gap-r1', 'readiness_falling']]);
+      expect(why.items[0].fields).toMatchObject({ readiness_early_avg: 7.3, readiness_late_avg: 5.1 });
     });
   });
 
