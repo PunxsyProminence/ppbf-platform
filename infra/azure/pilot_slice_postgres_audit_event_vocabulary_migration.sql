@@ -72,13 +72,16 @@
 --     and CREATE INDEX on that table only).
 --
 -- The runner (apps/web/scripts/pilot-apply-audit-event-vocabulary-migration.mjs)
--- splits this file at that line and commits each part on its own. It reads the
--- constraint from the catalog first and skips what is already done:
---   validated, the same values and the same column comment: nothing runs. The
+-- splits this file at that line and commits each part on its own, on one
+-- connection holding a session advisory lock for the whole run, so two runs
+-- never interleave. It reads the constraint from the catalog first and skips
+-- what is already done ("the same" = pg_get_constraintdef's exact text for
+-- this file's check, not only its values, and the same column comment):
+--   validated, the same check and the same column comment: nothing runs. The
 --     catalog read takes only a brief ACCESS SHARE on pilot.audit_events (the
 --     lock any SELECT takes; pg_get_constraintdef opens the table), which
 --     blocks no read or write;
---   the same values and comment but NOT VALID (a run stopped after
+--   the same check and comment but NOT VALID (a run stopped after
 --     transaction 1): transaction 2 only;
 --   anything else: both.
 -- Apply it through that runner (the apply-migrations workflow does). Run whole

@@ -108,24 +108,32 @@ export function splitMigrationSql(sql) {
   };
 }
 
-// The string literals in a piece of SQL, unescaped and sorted. Applied to the
-// file's `event_type in (...)` list and to pg_get_constraintdef(), it compares
-// the values a check admits the way pilot-verify-schema.mjs does
-// (definitionLiterals), so "already done" here means what the deploy schema
-// check means by it.
-const literalsIn = (text) => [...text.matchAll(/'((?:[^']|'')*)'/g)]
-  .map((match) => match[1].replace(/''/g, "'"))
-  .sort();
+/**
+ * The exact text pg_get_constraintdef() prints for the file's check,
+ * `event_type in ('a', 'b')`: PostgreSQL stores IN as `= ANY (ARRAY[...])`
+ * and keeps the list in the order written. PostgreSQL 16 and 18 print it the
+ * same way (auditEventVocabularyMigration.pg.test.ts asserts this text against
+ * the server, and runs on both). Comparing the whole text, not only the
+ * literals, means a check with the same values but another predicate (NOT IN,
+ * an added OR, another column) is not "already done": it is replaced
+ * (ChatGPT CHANGES 32442204 item 2). A reordered list is replaced too, which
+ * costs one more transaction 1 and is otherwise harmless.
+ */
+export function canonicalDefinition(values) {
+  const items = values.map((value) => `'${value.replace(/'/g, "''")}'::text`).join(', ');
+  return `CHECK ((event_type = ANY (ARRAY[${items}])))`;
+}
 
-/** What transaction 1 writes: the values the check admits and the column comment. */
+/** What transaction 1 writes: the values in file order, the check's exact text, the column comment. */
 export function intendedState(replaceSql) {
   const code = replaceSql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
-  const values = /event_type\s+in\s*\(([^)]*)\)/i.exec(code);
+  const list = /event_type\s+in\s*\(([^)]*)\)/i.exec(code);
   const comment = /comment\s+on\s+column\s+pilot\.audit_events\.event_type\s+is\s*'((?:[^']|'')*)'/i.exec(code);
-  if (!values || !comment) {
+  if (!list || !comment) {
     throw new Error('AUDIT_EVENT_VOCABULARY_SQL_UNREADABLE: no event_type list or no column comment in transaction 1');
   }
-  return { values: literalsIn(values[1]), comment: comment[1].replace(/''/g, "'") };
+  const values = [...list[1].matchAll(/'((?:[^']|'')*)'/g)].map((match) => match[1].replace(/''/g, "'"));
+  return { values, definition: canonicalDefinition(values), comment: comment[1].replace(/''/g, "'") };
 }
 
 // Catalog reads, plus one brief ACCESS SHARE on pilot.audit_events:
@@ -157,40 +165,95 @@ export async function readVocabularyState(client) {
     throw error;
   }
   if (!row) return null;
-  return { validated: row.validated, values: literalsIn(row.definition), comment: row.comment };
+  // PostgreSQL appends " NOT VALID" to the text exactly when convalidated is
+  // false; that fact is compared through `validated`, so only that suffix is
+  // taken off. Nothing else is normalised.
+  const definition = !row.validated && row.definition.endsWith(' NOT VALID')
+    ? row.definition.slice(0, -' NOT VALID'.length)
+    : row.definition;
+  return { validated: row.validated, definition, comment: row.comment };
 }
 
 /**
  * Which transactions still need to run: [] (done), ['validate'] (a run that
- * stopped after transaction 1), or ['replace', 'validate'].
+ * stopped after transaction 1), or ['replace', 'validate']. "The same" means
+ * the check's exact text and the column comment (see canonicalDefinition).
  */
 export function remainingSteps(state, intended) {
   const sameShape = state !== null
-    && JSON.stringify(state.values) === JSON.stringify(intended.values)
+    && state.definition === intended.definition
     && state.comment === intended.comment;
   if (sameShape && state.validated) return [];
   if (sameShape) return ['validate'];
   return ['replace', 'validate'];
 }
 
-/**
- * The whole migration: transaction 1 (replace, NOT VALID) and transaction 2
- * (validate), each committed on its own by applyMigrationTransaction, skipping
- * what the catalog shows is already done. Ends by reading the catalog again and
- * refusing unless the constraint is validated with the intended values and
- * comment. Returns the steps it ran.
+/*
+ * ONE RUNNER AT A TIME (ChatGPT CHANGES 32442204 item 1). Two runners that
+ * both read the old state before either acts would both replace: the second
+ * would drop the constraint the first had just validated, and leave it NOT
+ * VALID if it stopped there, and its ACCESS EXCLUSIVE request could queue
+ * behind the first's VALIDATE and stall audit_events. The apply-migrations
+ * workflow already serialises dispatches per target; this covers a run from a
+ * shell. The runner takes a session-level advisory lock on its own connection
+ * before the first catalog read and keeps it through transaction 1,
+ * transaction 2 and the final check; a session-level lock survives the
+ * commits in between. It is released in `finally`, and by the server if the
+ * connection ends.
+ *
+ * pg_try_advisory_lock in a bounded retry loop, not pg_advisory_lock under a
+ * lock_timeout: the bound is the runner's own clock, not a server timer (#2967
+ * saw a lock wait on this repo's Windows embedded build never return at its
+ * lock_timeout); a refused attempt never sits in the lock queue; and running
+ * out of time is its own named error, not 55P03, which here means the table
+ * lock. Waiting is safe: the waiting runner has read nothing and changed
+ * nothing, and reads the state afresh once it holds the lock.
  */
-export async function applyVocabularyMigration(client, sql) {
+export const RUNNER_LOCK = 'ppbf_audit_event_vocabulary_migration_v1';
+
+export async function acquireRunnerLock(client, { waitMs = 30_000, retryMs = 250 } = {}) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const { rows } = await client.query('select pg_try_advisory_lock(hashtext($1)) as locked', [RUNNER_LOCK]);
+    if (rows[0].locked) return;
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `AUDIT_EVENT_VOCABULARY_RUNNER_BUSY: another run holds ${RUNNER_LOCK}; waited ${waitMs} ms and changed nothing. Re-run when it has finished.`,
+      );
+    }
+    await new Promise((resolve) => { setTimeout(resolve, retryMs); });
+  }
+}
+
+async function releaseRunnerLock(client) {
+  await client.query('select pg_advisory_unlock(hashtext($1))', [RUNNER_LOCK]).catch(() => {});
+}
+
+/**
+ * The whole migration, on one connection: the runner lock, then transaction 1
+ * (replace, NOT VALID) and transaction 2 (validate), each committed on its own
+ * by applyMigrationTransaction, skipping what the catalog shows is already
+ * done. Ends by reading the catalog again, still under the lock, and refusing
+ * unless the constraint is validated with exactly the intended text and
+ * comment. Returns the steps it ran. `lockWait` bounds the wait for the
+ * runner lock (tests shorten it).
+ */
+export async function applyVocabularyMigration(client, sql, lockWait = {}) {
   const { replaceSql, validateSql } = splitMigrationSql(sql);
   const intended = intendedState(replaceSql);
-  const steps = remainingSteps(await readVocabularyState(client), intended);
-  if (steps.includes('replace')) await applyMigrationTransaction(client, replaceSql);
-  if (steps.includes('validate')) await applyMigrationTransaction(client, validateSql);
-  const left = remainingSteps(await readVocabularyState(client), intended);
-  if (left.length > 0) {
-    throw new Error(`AUDIT_EVENT_VOCABULARY_NOT_READY: still to do after the run: ${left.join(', ')}`);
+  await acquireRunnerLock(client, lockWait);
+  try {
+    const steps = remainingSteps(await readVocabularyState(client), intended);
+    if (steps.includes('replace')) await applyMigrationTransaction(client, replaceSql);
+    if (steps.includes('validate')) await applyMigrationTransaction(client, validateSql);
+    const left = remainingSteps(await readVocabularyState(client), intended);
+    if (left.length > 0) {
+      throw new Error(`AUDIT_EVENT_VOCABULARY_NOT_READY: still to do after the run: ${left.join(', ')}`);
+    }
+    return steps;
+  } finally {
+    await releaseRunnerLock(client);
   }
-  return steps;
 }
 
 export async function run() {

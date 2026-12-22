@@ -16,6 +16,13 @@
 //   - a lock_timeout refusal of transaction 1 leaves the old constraint as it
 //     was, and an injected failure rolls back whole;
 //   - the end state is what the deploy schema check expects.
+// Round 2 (ChatGPT CHANGES 32442204):
+//   - a second runner started while the first holds the runner lock waits
+//     (or, given a short bound, refuses) without touching the constraint, and
+//     never replaces what the first validated;
+//   - the server prints the file's check exactly as the runner's canonical
+//     text, so a check with the same values but another predicate (NOT IN, an
+//     added OR, another column) is replaced, not kept.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging, and it
@@ -58,13 +65,16 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
   specifier: string,
 ) => Promise<Record<string, unknown>>;
 
-type VocabularyState = { validated: boolean; values: string[]; comment: string | null } | null;
+type VocabularyState = { validated: boolean; definition: string; comment: string | null } | null;
+type LockWait = { waitMs?: number; retryMs?: number };
 type Runner = {
   applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
-  applyVocabularyMigration: (client: Client, sql: string) => Promise<string[]>;
+  applyVocabularyMigration: (client: Client, sql: string, lockWait?: LockWait) => Promise<string[]>;
   splitMigrationSql: (sql: string) => { replaceSql: string; validateSql: string };
-  intendedState: (replaceSql: string) => { values: string[]; comment: string };
+  intendedState: (replaceSql: string) => { values: string[]; definition: string; comment: string };
+  canonicalDefinition: (values: readonly string[]) => string;
   readVocabularyState: (client: Client) => Promise<VocabularyState>;
+  RUNNER_LOCK: string;
 };
 
 let PG_PORT: number;
@@ -74,6 +84,7 @@ let migrationSql: string;
 let replaceSql: string;
 let validateSql: string;
 let intendedComment: string;
+let intendedDefinition: string;
 let runner: Runner;
 const openClients: Client[] = [];
 
@@ -111,6 +122,15 @@ async function connect(database: string): Promise<Client> {
  * comment the earlier runs of this migration wrote, plus a few audit rows.
  */
 async function databaseOnPreviousVocabulary(name: string): Promise<Client> {
+  const client = await databaseWithCheck(name, `event_type in (${quotedList(PREVIOUS_VOCABULARY)})`);
+  for (const eventType of ['login', 'shadow_review_exchange_read', 'microsoft_identity_mismatch']) {
+    await insertAudit(client, eventType);
+  }
+  return client;
+}
+
+/** The base schema with audit_events_event_type_check rebuilt as `check (<clause>)` (validated unless `notValid`), and the comment set. No rows. */
+async function databaseWithCheck(name: string, clause: string, notValid = false): Promise<Client> {
   const admin = await connect('postgres');
   await admin.query(`drop database if exists ${name}`);
   await admin.query(`create database ${name}`);
@@ -118,17 +138,35 @@ async function databaseOnPreviousVocabulary(name: string): Promise<Client> {
   const client = await connect(name);
   await client.query(baseSchemaSql);
   await client.query(`alter table pilot.audit_events drop constraint ${CONSTRAINT}`);
-  await client.query(
-    `alter table pilot.audit_events add constraint ${CONSTRAINT}
-       check (event_type in (${PREVIOUS_VOCABULARY.map((value) => `'${value}'`).join(', ')}))`,
-  );
+  await client.query(`alter table pilot.audit_events add constraint ${CONSTRAINT} check (${clause})${notValid ? ' not valid' : ''}`);
   await client.query(
     `comment on column pilot.audit_events.event_type is '${intendedComment.replace(/'/g, "''")}'`,
   );
-  for (const eventType of ['login', 'shadow_review_exchange_read', 'microsoft_identity_mismatch']) {
-    await insertAudit(client, eventType);
-  }
   return client;
+}
+
+const quotedList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
+
+async function rawDefinition(client: Client): Promise<string> {
+  const { rows } = await client.query<{ def: string }>(
+    `select pg_get_constraintdef(oid) as def from pg_constraint
+      where conrelid = 'pilot.audit_events'::regclass and conname = $1`,
+    [CONSTRAINT],
+  );
+  return rows[0].def;
+}
+
+/** Backends holding the runner's advisory lock. */
+async function runnerLockHolders(observer: Client): Promise<number[]> {
+  const { rows } = await observer.query<{ pid: number }>(
+    `select l.pid from pg_locks l
+      where l.locktype = 'advisory' and l.granted
+        and l.database = (select oid from pg_database where datname = current_database())
+        and l.objid = (hashtext($1)::bigint & 4294967295)::oid
+      order by l.pid`,
+    [runner.RUNNER_LOCK],
+  );
+  return rows.map((row) => row.pid);
 }
 
 async function insertAudit(client: Client, eventType: string): Promise<void> {
@@ -229,7 +267,7 @@ beforeAll(async () => {
   migrationSql = await fs.readFile(MIGRATION_PATH, 'utf8');
   runner = (await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href)) as unknown as Runner;
   ({ replaceSql, validateSql } = runner.splitMigrationSql(migrationSql));
-  intendedComment = runner.intendedState(replaceSql).comment;
+  ({ comment: intendedComment, definition: intendedDefinition } = runner.intendedState(replaceSql));
 });
 
 afterEach(async () => {
@@ -262,7 +300,7 @@ describe('the migration file and its two parts', () => {
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();
-    expect(runner.intendedState(replaceSql).values).toEqual(sorted(AUDIT_EVENT_TYPES));
+    expect(sorted(runner.intendedState(replaceSql).values)).toEqual(sorted(AUDIT_EVENT_TYPES));
     expect(code(replaceSql)).toMatch(/\)\) not valid;/);
     expect(code(replaceSql)).not.toMatch(/validate constraint/i);
     expect(code(validateSql)).toBe(`alter table pilot.audit_events validate constraint ${CONSTRAINT};`);
@@ -283,7 +321,7 @@ describe('audit-event-vocabulary migration, two transactions', () => {
 
     expect(await runner.readVocabularyState(client)).toEqual({
       validated: true,
-      values: sorted(AUDIT_EVENT_TYPES),
+      definition: intendedDefinition,
       comment: intendedComment,
     });
     await insertAudit(client, 'dev_signin');
@@ -334,7 +372,7 @@ describe('audit-event-vocabulary migration, two transactions', () => {
     await runner.applyMigrationTransaction(client, replaceSql);
     expect(await runner.readVocabularyState(client)).toEqual({
       validated: false,
-      values: sorted(AUDIT_EVENT_TYPES),
+      definition: intendedDefinition,
       comment: intendedComment,
     });
     const oid = await constraintOid(client);
@@ -437,7 +475,7 @@ describe('audit-event-vocabulary migration, two transactions', () => {
     expect(await constraintOid(client)).toBe(oid);
     expect(await runner.readVocabularyState(client)).toEqual({
       validated: true,
-      values: sorted(PREVIOUS_VOCABULARY),
+      definition: runner.canonicalDefinition(PREVIOUS_VOCABULARY),
       comment: intendedComment,
     });
     expect(await runner.applyVocabularyMigration(client, migrationSql)).toEqual(['replace', 'validate']);
@@ -453,7 +491,7 @@ describe('audit-event-vocabulary migration, two transactions', () => {
     expect(await constraintOid(client)).toBe(oid);
     expect(await runner.readVocabularyState(client)).toEqual({
       validated: true,
-      values: sorted(PREVIOUS_VOCABULARY),
+      definition: runner.canonicalDefinition(PREVIOUS_VOCABULARY),
       comment: intendedComment,
     });
   });
@@ -493,7 +531,158 @@ describe('audit-event-vocabulary migration, two transactions', () => {
     expect(expected.validated).toBe(true);
     expect(rows[0].convalidated).toBe(true);
     expect(JSON.parse(expected.shape)).toEqual(sorted(AUDIT_EVENT_TYPES));
-    expect(sorted([...rows[0].def.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1]))).toEqual(sorted(AUDIT_EVENT_TYPES));
+    expect(rows[0].def).toBe(intendedDefinition);
     expect(expected.comment).toBe(intendedComment);
+  });
+});
+
+describe('audit-event-vocabulary migration, the exact check (ChatGPT CHANGES 32442204 item 2)', () => {
+  test('the server prints the file\'s check exactly as the runner\'s canonical text, NOT VALID and validated', async () => {
+    const client = await databaseOnPreviousVocabulary('vocab_canonical_text');
+    const { rows } = await client.query<{ version: string }>("select current_setting('server_version') as version");
+    process.stdout.write(`audit-event-vocabulary canonical text checked on PostgreSQL ${rows[0].version}\n`);
+
+    expect(intendedDefinition).toBe(
+      `CHECK ((event_type = ANY (ARRAY[${runner.intendedState(replaceSql).values.map((value) => `'${value}'::text`).join(', ')}])))`,
+    );
+    expect(intendedDefinition.startsWith("CHECK ((event_type = ANY (ARRAY['create'::text, 'update'::text, ")).toBe(true);
+
+    await runner.applyMigrationTransaction(client, replaceSql);
+    expect(await rawDefinition(client)).toBe(`${intendedDefinition} NOT VALID`);
+    await runner.applyMigrationTransaction(client, validateSql);
+    expect(await rawDefinition(client)).toBe(intendedDefinition);
+
+    // A value with a quote in it is printed with the quote doubled, as
+    // canonicalDefinition writes it.
+    await client.query("create table pilot.vocab_quote_probe (event_type text check (event_type in ('a', 'o''b')))");
+    const probe = await client.query<{ def: string }>(
+      `select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'pilot.vocab_quote_probe'::regclass`,
+    );
+    expect(probe.rows[0].def).toBe(runner.canonicalDefinition(['a', "o'b"]));
+  });
+
+  // Each check admits-or-refuses by the same 18 literals the file lists, so a
+  // literal-only comparison (round 1) called it "already done". It is not the
+  // file's check; the runner must replace it and end validated with the exact
+  // text.
+  const fileOrder = () => runner.intendedState(replaceSql).values;
+  test.each([
+    ['NOT IN, validated', () => `event_type not in (${quotedList(fileOrder())})`, false],
+    ['the list OR true, validated', () => `event_type in (${quotedList(fileOrder())}) or true`, false],
+    ['the list on another column, validated', () => `entity_type in (${quotedList(fileOrder())})`, false],
+    ['NOT IN, NOT VALID', () => `event_type not in (${quotedList(fileOrder())})`, true],
+  ])('a check with the same literals but %s is replaced, not kept', async (_label, clause, notValid) => {
+    const database = `vocab_malformed_${Math.random().toString(36).slice(2, 8)}`;
+    const client = await databaseWithCheck(database, clause(), notValid);
+    const oid = await constraintOid(client);
+
+    // The regression: the literals alone match.
+    const before = await rawDefinition(client);
+    expect(sorted([...before.matchAll(/'((?:[^']|'')*)'/g)].map((match) => match[1]))).toEqual(sorted(AUDIT_EVENT_TYPES));
+    expect(before).not.toBe(intendedDefinition);
+
+    expect(await runner.applyVocabularyMigration(client, migrationSql)).toEqual(['replace', 'validate']);
+    expect(await constraintOid(client)).not.toBe(oid);
+    expect(await runner.readVocabularyState(client)).toEqual({
+      validated: true,
+      definition: intendedDefinition,
+      comment: intendedComment,
+    });
+    await insertAudit(client, 'dev_signin');
+    await expect(insertAudit(client, 'not_a_real_event')).rejects.toMatchObject({ code: '23514' });
+    expect(await runner.applyVocabularyMigration(client, migrationSql)).toEqual([]);
+  });
+});
+
+describe('audit-event-vocabulary migration, one runner at a time (ChatGPT CHANGES 32442204 item 1)', () => {
+  test('runner B started while runner A holds the lock waits, then finds A\'s work done and changes nothing', async () => {
+    const runnerA = await databaseOnPreviousVocabulary('vocab_two_runners');
+    const runnerB = await connect('vocab_two_runners');
+    const observer = await connect('vocab_two_runners');
+    const pidA = await backendPid(runnerA);
+    const pidB = await backendPid(runnerB);
+
+    // Pause A inside its run, after it has taken the runner lock and read the
+    // old state: a reader's open transaction holds ACCESS SHARE, so A's
+    // transaction 1 waits for ACCESS EXCLUSIVE.
+    const reader = await connect('vocab_two_runners');
+    await reader.query('begin');
+    await reader.query('select count(*) from pilot.audit_events');
+    const runA = runner.applyVocabularyMigration(runnerA, migrationSql);
+    runA.catch(() => {});
+    expect(await waitUntilWaitingOnLock(observer, pidA)).toBe(true);
+    expect(await runnerLockHolders(observer)).toEqual([pidA]);
+
+    // B starts now. Without the lock it would read the old state too and
+    // replace whatever A had validated.
+    const runB = runner.applyVocabularyMigration(runnerB, migrationSql, { waitMs: 120_000, retryMs: 50 });
+    runB.catch(() => {});
+    expect(await finishesWithin(runB, 1_500)).toBe('blocked');
+    expect(await runnerLockHolders(observer)).toEqual([pidA]);
+    expect(await auditLockModes(observer, pidB)).toEqual([]);
+    const { rows: waitingB } = await observer.query<{ waiting: boolean }>(
+      `select coalesce(bool_or(wait_event_type = 'Lock'), false) as waiting from pg_stat_activity where pid = $1`,
+      [pidB],
+    );
+    expect(waitingB[0].waiting).toBe(false);
+
+    await reader.query('rollback');
+    expect(await runA).toEqual(['replace', 'validate']);
+    const oidAfterA = await constraintOid(observer);
+
+    // B read the state only once A had released the lock, so it found the
+    // check validated and did nothing: had it read before A's transaction 1,
+    // it would have run both transactions.
+    expect(await runB).toEqual([]);
+    expect(await constraintOid(observer)).toBe(oidAfterA);
+    expect(await runner.readVocabularyState(observer)).toEqual({
+      validated: true,
+      definition: intendedDefinition,
+      comment: intendedComment,
+    });
+    expect(await runnerLockHolders(observer)).toEqual([]);
+  });
+
+  test('runner B given a short wait refuses with RUNNER_BUSY and changes nothing; A still finishes', async () => {
+    const runnerA = await databaseOnPreviousVocabulary('vocab_runner_busy');
+    const runnerB = await connect('vocab_runner_busy');
+    const observer = await connect('vocab_runner_busy');
+    const pidA = await backendPid(runnerA);
+    const oidBefore = await constraintOid(observer);
+
+    const reader = await connect('vocab_runner_busy');
+    await reader.query('begin');
+    await reader.query('select count(*) from pilot.audit_events');
+    const runA = runner.applyVocabularyMigration(runnerA, migrationSql);
+    runA.catch(() => {});
+    expect(await waitUntilWaitingOnLock(observer, pidA)).toBe(true);
+
+    await expect(runner.applyVocabularyMigration(runnerB, migrationSql, { waitMs: 500, retryMs: 50 }))
+      .rejects.toThrow(/AUDIT_EVENT_VOCABULARY_RUNNER_BUSY/);
+    expect(await constraintOid(observer)).toBe(oidBefore);
+    expect(await runnerLockHolders(observer)).toEqual([pidA]);
+
+    await reader.query('rollback');
+    expect(await runA).toEqual(['replace', 'validate']);
+    const oidAfterA = await constraintOid(observer);
+    expect(await runner.applyVocabularyMigration(runnerB, migrationSql)).toEqual([]);
+    expect(await constraintOid(observer)).toBe(oidAfterA);
+    expect((await runner.readVocabularyState(observer))?.validated).toBe(true);
+  });
+
+  test('a run that fails after taking the lock releases it (VALIDATE refused by an old row)', async () => {
+    // A row outside the vocabulary under a check that admits anything:
+    // transaction 1 commits NOT VALID, transaction 2 is refused with 23514.
+    const client = await databaseWithCheck('vocab_lock_released', 'true');
+    await insertAudit(client, 'not_a_real_event');
+    const observer = await connect('vocab_lock_released');
+
+    await expect(runner.applyVocabularyMigration(client, migrationSql)).rejects.toMatchObject({ code: '23514' });
+    expect(await runnerLockHolders(observer)).toEqual([]);
+    expect(await runner.readVocabularyState(observer)).toEqual({
+      validated: false,
+      definition: intendedDefinition,
+      comment: intendedComment,
+    });
   });
 });
