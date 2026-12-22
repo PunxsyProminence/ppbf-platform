@@ -75,6 +75,7 @@ export {
 
 export {
   evaluatePatternTiers,
+  patternWindowPhase,
   type EvaluatePatternTiersInput,
   type PatternTierEvaluation,
   type TierCounts,
@@ -175,6 +176,10 @@ export {
   pairKey,
   type PairCalibration,
   type PairCalibrationBar,
+  type CalibrationPhase,
+  type OngoingDoubleCoding,
+  applyOngoingDoubleCoding,
+  lessonCalibrationPhases,
   type CoRatedItem,
   type ObserverDeviation,
   type ObserverReliabilityAssessment,

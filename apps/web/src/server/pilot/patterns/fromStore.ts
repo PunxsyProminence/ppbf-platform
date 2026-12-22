@@ -32,7 +32,7 @@ import {
   type PatternFormationBar,
   type PolicyKind,
 } from '../learningPolicies';
-import { evaluatePatternTiers, type PatternTierEvaluation } from './tiers';
+import { evaluatePatternTiers, patternWindowPhase, type PatternTierEvaluation } from './tiers';
 import type {
   AttributionCertainty,
   AttributionTarget,
@@ -177,6 +177,7 @@ export function evaluateStoredPatternStanding(input: {
     calibrationReadings: readings,
     bar,
     calibration,
+    calibrationPhases: patternWindowPhase(bar, input.asOf),
     asOf: input.asOf,
   }));
 }

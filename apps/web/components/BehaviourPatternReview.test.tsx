@@ -74,7 +74,7 @@ test('one GET for this athlete and yesterday; the level is shown with the date a
   expect(screen.getByText('Level: Emerging')).toBeTruthy();
   expect(screen.getByText(/Shown in 6 of 8 counted chances, 75% of chances,\s+3 sessions, 2 settings,\s+1 coach, over 9 days\./)).toBeTruthy();
   expect(screen.getByText('For Pattern it still needs more sessions, more calibrated coaches who agree.')).toBeTruthy();
-  expect(screen.getByText('Unverified: 4 chances from readings by coaches not yet calibrated together, or naming no coach (shown in 3): shown, not counted.')).toBeTruthy();
+  expect(screen.getByText('Unverified: 4 chances from readings by coaches not yet calibrated together, or whose calibration has lapsed because they have not double-coded enough recently, or naming no coach (shown in 3): shown, not counted.')).toBeTruthy();
   expect(screen.getByText('1 attempt was read both ways by the coaches: left out of the counts.')).toBeTruthy();
   expect(screen.getByText('Only one coach has seen it.')).toBeTruthy();
   expect(screen.getByText(/pattern bar version 2, calibration bar version 1/)).toBeTruthy();

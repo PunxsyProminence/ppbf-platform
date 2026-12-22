@@ -78,7 +78,13 @@ import type {
 } from '../learningPolicies';
 import { collapseToEpisodes, episodeKeyOf, type EpisodeCollapse } from './episodes';
 import { admitObservations, detectVideoContradiction, summarizeAttribution } from './evidence';
-import { assessPairCalibration, pairKey, type PairCalibration } from './inference/reliability';
+import {
+  applyOngoingDoubleCoding,
+  assessPairCalibration,
+  pairKey,
+  type CalibrationPhase,
+  type PairCalibration,
+} from './inference/reliability';
 import type { AttributionSummary, BehaviourObservation, PatternReasonCode } from './types';
 
 const TIERS: readonly PatternTier[] = ['emerging', 'pattern', 'established'];
@@ -175,7 +181,18 @@ export interface EvaluatePatternTiersInput {
   readonly calibrationReadings: readonly BehaviourObservation[];
   readonly bar: PatternFormationBar;
   /** The gym's ratified calibration bar. None ratified: no pair is calibrated (3A). */
-  readonly calibration: Pick<ObserverCalibrationBar, 'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments'> | null;
+  readonly calibration: Pick<ObserverCalibrationBar,
+  'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments' | 'ongoingDoubleCodedShare' | 'ongoingDoubleCodedScope'> | null;
+  /**
+   * The gym's phases, for the approved ongoing double-coding share (R3, build
+   * item 31). In the approved bar's source (WWC 2010 / Horner, report R3) a
+   * phase is a single-case design phase or condition. Pattern formation has no
+   * intervention, so it has ONE phase: the observation window this bar already
+   * evaluates (`patternWindowPhase`), which is what applies when this is left
+   * out. Lessons pass baseline and treatment (`lessonCalibrationPhases`).
+   * Passing null abstains: the share cannot be checked, no pair is current.
+   */
+  readonly calibrationPhases?: readonly CalibrationPhase[] | null;
   readonly asOf: string;
 }
 
@@ -239,6 +256,27 @@ function admitCalibrationReadings(input: EvaluatePatternTiersInput): BehaviourOb
   return admitted;
 }
 
+/**
+ * The one phase of a pattern: the observation window the bar evaluates
+ * (`bar.currentWithinDays` gym days back from asOf, as P4 applies it). No
+ * length is invented. Null when asOf is not a valid instant. The 84-day
+ * window is a pragmatic stand-in for a design phase (pattern formation has no
+ * intervention). The per-pair denominator (sessions where either coach of the
+ * pair coded the behaviour) is slightly more generous than WWC's when a third
+ * coach codes alone.
+ */
+export function patternWindowPhase(bar: Pick<PatternFormationBar, 'currentWithinDays'>, asOf: string): readonly CalibrationPhase[] | null {
+  const day = gymDayNumber(asOf);
+  if (!Number.isFinite(day)) return null;
+  // Gym-local dates, compared by gym-local day: exactly P4's filter
+  // (gymDayNumber(at) >= asOfDay - currentWithinDays), not UTC midnight.
+  return Object.freeze([Object.freeze({
+    from: new Date((day - bar.currentWithinDays) * MILLISECONDS_PER_DAY).toISOString().slice(0, 10),
+    to: null,
+    gymDays: true,
+  })]);
+}
+
 export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternTierEvaluation {
   const asOfDay = gymDayNumber(input.asOf);
   if (!Number.isFinite(asOfDay)) throw new TypeError('evaluatePatternTiers requires a valid asOf timestamp.');
@@ -249,8 +287,18 @@ export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternT
   // every athlete and not only the current window: agreement earned last
   // season, or on another athlete, still counts.
   const calibration = input.calibration ?? null;
+  // Calibration lapses without ongoing double-coding (R3): a pair whose share
+  // of both-coded sessions is missed in any phase is not current.
+  const calibrationReadings = calibration ? admitCalibrationReadings(input) : [];
+  const phases = input.calibrationPhases === undefined ? patternWindowPhase(input.bar, input.asOf) : input.calibrationPhases;
   const pairs = calibration
-    ? assessPairCalibration(admitCalibrationReadings(input), calibration)
+    ? applyOngoingDoubleCoding(
+      assessPairCalibration(calibrationReadings, calibration),
+      calibrationReadings,
+      phases,
+      calibration,
+      input.asOf,
+    )
     : new Map<string, PairCalibration>();
 
   // P4 currency: older evidence is history, not the athlete now.
