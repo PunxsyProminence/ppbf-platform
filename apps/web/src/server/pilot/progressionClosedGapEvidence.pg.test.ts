@@ -311,7 +311,7 @@ async function lostEntry(
 interface Inputs {
   rollup?: AthletePerformanceRow[];
   transfer?: { athlete_id: string; metric_kind: string; controlled_makes: number; controlled_misses: number; live_makes: number; live_misses: number }[];
-  loads?: { athlete_id: string; ratio: number; acute_load: number; usual_weekly_load: number; prior_weeks_with_load: number }[];
+  loads?: { athlete_id: string; ratio: number; acute_load: number; usual_weekly_load: number; prior_weeks_with_load: number; rest_weeks_marked: number; back_from_rest: boolean }[];
 }
 
 async function suggestionsFor(athleteId: string, inputs: Inputs = {}): Promise<GapSuggestion[]> {
@@ -431,7 +431,7 @@ describe('a completed gap is not suggested again from evidence older than its cl
       athlete_id: athleteId, metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
     });
     const jump = (athleteId: string) => ({
-      athlete_id: athleteId, ratio: 3, acute_load: 900, usual_weekly_load: 300, prior_weeks_with_load: 4,
+      athlete_id: athleteId, ratio: 3, acute_load: 900, usual_weekly_load: 300, prior_weeks_with_load: 4, rest_weeks_marked: 0, back_from_rest: false,
     });
 
     const inside = await newAthlete();
@@ -452,7 +452,7 @@ describe('a completed gap is not suggested again from evidence older than its cl
   test('a closed recovery gap keeps Rule 6 and Rule 1 quiet where Rule 7 would have spoken', async () => {
     const athlete = await newAthlete();
     await closedGap(athlete, 'recovery', 3);
-    const jump = { athlete_id: athlete, ratio: 3, acute_load: 900, usual_weekly_load: 300, prior_weeks_with_load: 4 };
+    const jump = { athlete_id: athlete, ratio: 3, acute_load: 900, usual_weekly_load: 300, prior_weeks_with_load: 4, rest_weeks_marked: 0, back_from_rest: false };
     const dropped = {
       athlete_id: athlete, readiness_early_avg: 7, readiness_late_avg: 4, readiness_early_count: 3, readiness_late_count: 3,
       training_days_recorded_late: 0, training_days_early: 0, training_days_late: 0,

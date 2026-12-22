@@ -32,6 +32,8 @@ function loadJump(overrides: Partial<LoadJumpReading> = {}): LoadJumpReading {
     usual_weekly_load: 1000,
     ratio: 2,
     prior_weeks_with_load: 4,
+    rest_weeks_marked: 0,
+    back_from_rest: false,
     ...overrides,
   };
 }
@@ -858,6 +860,69 @@ describe('familyGapDescription for an under-18 reader', () => {
       expect(text).not.toMatch(/unvalidated|lighter week|RPE/i);
       expect(text).toMatch(/Your coach is looking at/);
     });
+  });
+});
+
+// D21 (2026-12-22): marked rest weeks still count as 0; the coach is told.
+describe('rest-week note on Rules 6 and 7', () => {
+  const declines: WellnessDecline[] = [{
+    athlete_id: 'ath-1', item: 'energy', direction: 'higher_is_better',
+    prior_avg: 4, recent_avg: 2.5, prior_count: 10, recent_count: 3,
+  }];
+  const card = (rule7: boolean, overrides: Partial<LoadJumpReading>) =>
+    deriveSuggestions([], NO_STALLED, NO_OPEN_GAPS, [], [], [loadJump(overrides)], rule7 ? declines : [])[0];
+  const family = (rule7: boolean, overrides: Partial<LoadJumpReading>, reader: FamilyReader) => {
+    const s = card(rule7, overrides);
+    return familyGapDescription(
+      { gap_description: s.suggested_description, detected_from: `deterministic_rule:${s.rule}`, detection_data: s.evidence },
+      reader,
+    );
+  };
+
+  test.each<[number, boolean, string]>([
+    [0, false, ''],
+    [1, false, ', includes 1 marked rest week'],
+    [1, true, ', includes 1 marked rest week, back from rest'],
+    [2, false, ', includes 2 marked rest weeks'],
+    [2, true, ', includes 2 marked rest weeks, back from rest'],
+  ])('%i rest weeks, back from rest %s: both coach texts, load still beside the ratio', (count, back, note) => {
+    const overrides = { rest_weeks_marked: count, back_from_rest: back };
+    expect(card(false, overrides).suggested_description).toBe(
+      'Training load jumped: 2000 over the last 7 days against a usual week of 1000 '
+      + `(2.0x, averaged over 4 of the 4 weeks before${note}; session RPE x minutes, unvalidated). Worth a look.`,
+    );
+    expect(card(true, overrides).suggested_description).toBe(
+      `Load up, wellness down: 2000 this week vs a usual 1000 (2.0x${note}); energy 4.0 → 2.5. `
+      + 'Session RPE x minutes, unvalidated. Consider whether a lighter week fits.',
+    );
+    for (const rule7 of [false, true]) {
+      const { evidence, suggested_description } = card(rule7, overrides);
+      expect(suggested_description).not.toMatch(/injur|risk|predict/i);
+      expect(evidence.rest_weeks_marked).toBe(count === 0 ? undefined : count);
+      expect(evidence.back_from_rest).toBe(count === 0 ? undefined : Number(back));
+    }
+  });
+
+  const MINOR_READER: FamilyReader = { minor: true, loadNumbers: null, weekEnding: null };
+
+  test('adult Rule 6 with no usable ratio reads the stored text without the note', () => {
+    const rest = { rest_weeks_marked: 2, back_from_rest: true };
+    const stored = card(false, rest).suggested_description;
+    expect(stored).toContain(', includes 2 marked rest weeks, back from rest');
+    expect(familyGapDescription(
+      { gap_description: stored, detected_from: 'deterministic_rule:load_jumped', detection_data: null },
+      ADULT_FAMILY_READER,
+    )).toBe(card(false, {}).suggested_description);
+  });
+
+  test.each([false, true])('family wording is unchanged by the note (Rule 7: %s), adult and under-18', (rule7) => {
+    const rested = { rest_weeks_marked: 2, back_from_rest: true };
+    for (const reader of [ADULT_FAMILY_READER, MINOR_READER]) {
+      const text = family(rule7, rested, reader);
+      expect(text).toBe(family(rule7, {}, reader));
+      expect(text).not.toMatch(/rest week|back from rest/i);
+    }
+    expect(family(rule7, rested, MINOR_READER)).not.toMatch(/\d\s*x\b|ratio/i);
   });
 });
 

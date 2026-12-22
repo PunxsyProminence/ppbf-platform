@@ -94,6 +94,10 @@ export interface LoadJumpReading {
    * weeks (a recorded 0). The name predates rest marks; it is kept because
    * confirmed gaps store it in their evidence. */
   prior_weeks_with_load: number;
+  /** How many of those usual weeks are marked rest weeks, counted as 0 (D21). */
+  rest_weeks_marked: number;
+  /** True only when the week just before this one is a marked rest week. */
+  back_from_rest: boolean;
 }
 
 /**
@@ -338,6 +342,8 @@ export function readLoadJumps(
       usual_weekly_load: usual,
       ratio: result.value,
       prior_weeks_with_load: prior.length,
+      rest_weeks_marked: usualWeeks.filter((week) => week.status === 'rest_marked').length,
+      back_from_rest: status[1].status === 'rest_marked',
     });
   }
   return readings;

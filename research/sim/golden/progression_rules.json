@@ -342,7 +342,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ]
       },
@@ -1181,7 +1183,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ]
       },
@@ -1214,7 +1218,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 1.99,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ]
       },
@@ -1233,7 +1239,9 @@
             "acute_load": 600.5,
             "usual_weekly_load": 266.5,
             "ratio": 2.25,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ]
       },
@@ -1254,6 +1262,94 @@
       ]
     },
     {
+      "id": "r6-rest-weeks",
+      "fn": "deriveSuggestions",
+      "covers": "marked rest weeks in the usual week are named, and \"back from rest\" when the last one is",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 2,
+            "back_from_rest": true
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_jumped",
+          "gap_type": "endurance",
+          "suggested_description": "Training load jumped: 600 over the last 7 days against a usual week of 300 (2.5x, averaged over 4 of the 4 weeks before, includes 2 marked rest weeks, back from rest; session RPE x minutes, unvalidated). Worth a look.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "ratio_shown": "2.5",
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 2,
+            "back_from_rest": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "r7-rest-week",
+      "fn": "deriveSuggestions",
+      "covers": "Rule 7 names one marked rest week that is not the week just before",
+      "input": {
+        "today": "2026-12-20",
+        "rollup": [],
+        "loadJumps": [
+          {
+            "athlete_id": "a",
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 1,
+            "back_from_rest": false
+          }
+        ],
+        "wellnessDeclines": [
+          {
+            "athlete_id": "a",
+            "item": "energy",
+            "direction": "higher_is_better",
+            "recent_avg": 2.6,
+            "prior_avg": 3.8,
+            "recent_count": 3,
+            "prior_count": 5
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "rule": "load_up_wellness_down",
+          "gap_type": "recovery",
+          "suggested_description": "Load up, wellness down: 600 this week vs a usual 300 (2.5x, includes 1 marked rest week); energy 3.8 → 2.6. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.",
+          "evidence": {
+            "acute_load": 600,
+            "usual_weekly_load": 300,
+            "ratio": 2.5,
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 1,
+            "back_from_rest": 0,
+            "energy_prior_avg": 3.8,
+            "energy_recent_avg": 2.6,
+            "energy_prior_count": 5,
+            "energy_recent_count": 3
+          }
+        }
+      ]
+    },
+    {
       "id": "r6-open-endurance",
       "fn": "deriveSuggestions",
       "covers": "an open endurance gap silences Rule 6",
@@ -1266,7 +1362,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "openGapTypes": {
@@ -1290,7 +1388,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "openGapTypes": {
@@ -1314,7 +1414,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "closedGapDays": {
@@ -1338,7 +1440,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "closedGapDays": {
@@ -1387,7 +1491,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": []
@@ -1424,7 +1530,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1471,7 +1579,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1529,7 +1639,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ]
       },
@@ -1576,7 +1688,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 3,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1662,7 +1776,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 1.9,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1703,7 +1819,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1738,7 +1856,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1790,7 +1910,9 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.5,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [
@@ -1896,21 +2018,27 @@
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.4,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           },
           {
             "athlete_id": "f",
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.1,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           },
           {
             "athlete_id": "g",
             "acute_load": 600,
             "usual_weekly_load": 300,
             "ratio": 2.2,
-            "prior_weeks_with_load": 4
+            "prior_weeks_with_load": 4,
+            "rest_weeks_marked": 0,
+            "back_from_rest": false
           }
         ],
         "wellnessDeclines": [

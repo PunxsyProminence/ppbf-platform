@@ -102,5 +102,7 @@ def read_load_jumps(rows, coverage) -> list:
             "usual_weekly_load": usual,
             "ratio": ratio,
             "prior_weeks_with_load": len(prior),
+            "rest_weeks_marked": sum(1 for week in usual_weeks if week["status"] == "rest_marked"),
+            "back_from_rest": status[1]["status"] == "rest_marked",
         })
     return readings

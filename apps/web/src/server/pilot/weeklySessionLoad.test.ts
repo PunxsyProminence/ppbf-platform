@@ -105,6 +105,8 @@ describe('readLoadJumps', () => {
       usual_weekly_load: 1000,
       ratio: 2,
       prior_weeks_with_load: 4,
+      rest_weeks_marked: 0,
+      back_from_rest: false,
     });
   });
 
@@ -262,6 +264,8 @@ describe('readLoadJumps speaks only on complete weeks', () => {
     expect(reading.usual_weekly_load).toBe(1125); // (1500 + 1500 + 0 + 1500) / 4
     expect(reading.prior_weeks_with_load).toBe(4);
     expect(reading.ratio).toBeCloseTo(1.78, 2);
+    // Week 3 is the rest week, not the week just before: counted, not "back from rest".
+    expect(reading).toMatchObject({ rest_weeks_marked: 1, back_from_rest: false });
   });
 
   test('an unlogged usual week (no mark) is still left out, not read as 0', () => {
@@ -270,6 +274,8 @@ describe('readLoadJumps speaks only on complete weeks', () => {
     const [reading] = readLoadJumps(ORG, rows, coverage);
     expect(reading.usual_weekly_load).toBe(1000);
     expect(reading.prior_weeks_with_load).toBe(3);
+    // The unlogged week is not a rest week.
+    expect(reading).toMatchObject({ rest_weeks_marked: 0, back_from_rest: false });
   });
 
   test('rest weeks fill the 3-week floor, but at least one usual week must be logged with load', () => {
@@ -302,16 +308,17 @@ describe('readLoadJumps speaks only on complete weeks', () => {
     const rows = [week(0, 1500), week(3, 1500)];
     const coverage = [cover(0, 3, 3), cover(1, 0, 0, 7), cover(2, 0, 0, 7), cover(3, 3, 3), cover(4, 0, 0, 0)];
     const readings = readLoadJumps(ORG, rows, coverage);
-    expect(readings).toEqual([{ athlete_id: 'ath-1', acute_load: 1500, usual_weekly_load: 500, ratio: 3, prior_weeks_with_load: 3 }]);
+    expect(readings).toEqual([{ athlete_id: 'ath-1', acute_load: 1500, usual_weekly_load: 500, ratio: 3, prior_weeks_with_load: 3, rest_weeks_marked: 2, back_from_rest: true }]);
     expect(readings[0].ratio).toBeGreaterThanOrEqual(LOAD_JUMP_RATIO);
 
     // Through the rule: a suggestion for the coach to confirm (nothing is
-    // filed until they do), with today's coach text unchanged.
+    // filed until they do); the coach is told about the rest weeks (D21).
     const [suggestion] = deriveSuggestions([], [], new Map(), [], [], readings, []);
     expect(suggestion).toMatchObject({ athlete_id: 'ath-1', rule: 'load_jumped', gap_type: 'endurance' });
     expect(suggestion.suggested_description).toBe(
       'Training load jumped: 1500 over the last 7 days against a usual week of 500 '
-      + '(3.0x, averaged over 3 of the 4 weeks before; session RPE x minutes, unvalidated). Worth a look.',
+      + '(3.0x, averaged over 3 of the 4 weeks before, includes 2 marked rest weeks, back from rest; '
+      + 'session RPE x minutes, unvalidated). Worth a look.',
     );
   });
 });
