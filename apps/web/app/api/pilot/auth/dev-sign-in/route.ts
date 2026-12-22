@@ -14,7 +14,7 @@ import { clearDurableRateLimit, getClientIp, reserveAttempts } from '@/src/serve
 
 export const runtime = 'nodejs';
 
-/** Longer than any account id; a longer one is not looked up or recorded whole. */
+/** Longer than any account id; a longer one is not looked up. */
 const MAX_ACCOUNT_ID_LENGTH = 200;
 
 function sqlStateOf(error: unknown): string | undefined {
@@ -23,11 +23,15 @@ function sqlStateOf(error: unknown): string | undefined {
 }
 
 /**
- * The refusal's audit row: a reason code and the account asked for, never a
- * secret. Organization null, so no SHADOW mirror is written for a stranger's
- * request. A lost row is logged and the answer stays 404.
+ * The refusal's audit row: a reason code, never a secret. `asked` is the
+ * account id only when the allowlist names it; for any other submitted value
+ * it is that value's length, recorded as 'unlisted' plus the length and never
+ * the value itself, which could be anything, a pasted secret included (review
+ * of PR #2968, finding 5); null when no account id was read. Organization
+ * null, so no SHADOW mirror is written for a stranger's request. A lost row
+ * is logged and the answer stays 404.
  */
-async function refuse(reason: DevSignInRefusal, accountId: string | null): Promise<NextResponse> {
+async function refuse(reason: DevSignInRefusal, asked: string | number | null): Promise<NextResponse> {
   console.warn('pilot-dev-signin refused', { reason });
   try {
     await writePilotAuditEvent({
@@ -36,8 +40,8 @@ async function refuse(reason: DevSignInRefusal, accountId: string | null): Promi
       actor_role: null,
       organization_id: null,
       entity_type: 'account',
-      entity_id: accountId?.slice(0, MAX_ACCOUNT_ID_LENGTH) || 'unknown',
-      details: { outcome: 'refused', reason },
+      entity_id: typeof asked === 'string' ? asked : asked === null ? 'unknown' : 'unlisted',
+      details: { outcome: 'refused', reason, ...(typeof asked === 'number' ? { submitted_length: asked } : {}) },
     });
   } catch (error) {
     const code = sqlStateOf(error);
@@ -84,8 +88,8 @@ export async function POST(request: NextRequest) {
     // `?? {}`: a body of literal null parses, and is not an object to read from.
     const body = ((await request.json().catch(() => ({}))) ?? {}) as { account_id?: unknown };
     const accountId = typeof body.account_id === 'string' ? body.account_id.trim() : '';
-    if (!accountId || accountId.length > MAX_ACCOUNT_ID_LENGTH) return await refuse('no_account_id', accountId || null);
-    if (!gate.config.accountIds.has(accountId)) return await refuse('not_allowlisted', accountId);
+    if (!accountId || accountId.length > MAX_ACCOUNT_ID_LENGTH) return await refuse('no_account_id', accountId.length || null);
+    if (!gate.config.accountIds.has(accountId)) return await refuse('not_allowlisted', accountId.length);
 
     const minted = await mintDevSession(accountId, gate.config);
     if (!minted.ok) return await refuse(minted.reason, accountId);

@@ -216,16 +216,39 @@ describe('every refusal behind an open door is a bare 404 with no session, and i
     expect(auditedReasons().every((reason) => reason === 'bad_secret')).toBe(true);
   });
 
-  test('an account that is not on the test allowlist', async () => {
+  test('an account that is not on the test allowlist: recorded as unlisted plus its length, never by name', async () => {
     await expectRefused(await post('real_member_account'));
     expect(auditedReasons()).toEqual(['not_allowlisted']);
-    expect(audit.mock.calls[0][0]).toMatchObject({ event_type: 'dev_signin', entity_id: 'real_member_account', organization_id: null });
+    expect(audit.mock.calls[0][0]).toMatchObject({
+      event_type: 'dev_signin', entity_id: 'unlisted', organization_id: null,
+      details: { outcome: 'refused', reason: 'not_allowlisted', submitted_length: 'real_member_account'.length },
+    });
+    expect(JSON.stringify(audit.mock.calls)).not.toContain('real_member_account');
     expect(transaction).not.toHaveBeenCalled();
+  });
+
+  // Review of PR #2968, finding 5: the secret pasted into the account field.
+  test('a secret submitted as the account id never reaches an audit row or the log', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await expectRefused(await post(SECRET));
+    rateLimit.clearRateLimit(IP_KEY); // the in-memory limiter holds the IP for a second after each attempt
+    await expectRefused(await post(`${SECRET}${'x'.repeat(200)}`));
+    expect(auditedReasons()).toEqual(['not_allowlisted', 'no_account_id']);
+    expect(audit.mock.calls.map(([event]) => event.entity_id)).toEqual(['unlisted', 'unlisted']);
+    expect(JSON.stringify(audit.mock.calls)).not.toContain(SECRET.slice(0, 12));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(SECRET.slice(0, 12));
+    warn.mockRestore();
   });
 
   test('no account id', async () => {
     await expectRefused(await post(undefined));
     expect(auditedReasons()).toEqual(['no_account_id']);
+    expect(audit.mock.calls[0][0]).toMatchObject({ entity_id: 'unknown', details: { outcome: 'refused', reason: 'no_account_id' } });
+  });
+
+  test('an allowlisted account refused later is recorded by its id', async () => {
+    await expectRefused(await post('zz_test_owner'));
+    expect(audit.mock.calls[0][0]).toMatchObject({ entity_id: 'zz_test_owner', details: { outcome: 'refused', reason: 'platform_admin' } });
   });
 
   test('a platform owner, even when allowlisted', async () => {

@@ -129,8 +129,10 @@ export function readDevSignInConfig(
 
   const accountIds = idList(env.PPBF_DEV_SIGNIN_ACCOUNT_IDS);
   if (accountIds.size === 0) return refuse('allowlist_unset');
-  // Optional; set to anything (even only commas) it must name a gym.
-  const organizationIds = env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS?.trim() ? idList(env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS) : null;
+  // Optional. Absent, any gym; present at all -- even empty, only spaces or
+  // only commas -- it must name a gym, or the door stays shut (review of PR
+  // #2968, finding 4: an empty value must never lift the restriction).
+  const organizationIds = env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS === undefined ? null : idList(env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS);
   if (organizationIds?.size === 0) return refuse('allowlist_unset');
 
   return { ok: true, config: { secret, expiresAt, accountIds, organizationIds } };
@@ -244,9 +246,8 @@ export async function mintDevSession(
 
     const token = createOpaqueToken();
     const normal = computeSessionExpiry();
-    // A dev session also ends when the door does. Labelling mode started from
-    // one mints its own 60-minute row (auth.ts startLabellingMode), which can
-    // outlast the door by up to an hour; the docs' close-now step revokes it.
+    // A dev session also ends when the door does, and so does a labelling
+    // mode started from it: startLabellingMode never outlives its parent.
     const expiresAt = normal.getTime() < door.expiresAt.getTime() ? normal : door.expiresAt;
     const tokenHash = hashToken(token);
     await client.query(

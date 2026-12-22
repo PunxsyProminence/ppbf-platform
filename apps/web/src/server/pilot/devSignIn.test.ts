@@ -90,6 +90,12 @@ describe('the door variables on staging', () => {
     }
   });
 
+  test('an absent organization allowlist admits any gym (null); present but empty is covered below', () => {
+    expect('PPBF_DEV_SIGNIN_ORGANIZATION_IDS' in STAGING).toBe(false);
+    const read = readDevSignInConfig(STAGING, NOW);
+    expect(read.ok && read.config.organizationIds).toBeNull();
+  });
+
   test('the optional organization allowlist is read when set', () => {
     const read = readDevSignInConfig({ ...STAGING, PPBF_DEV_SIGNIN_ORGANIZATION_IDS: 'org-test, org-two' }, NOW);
     expect(read.ok && [...(read.config.organizationIds ?? [])]).toEqual(['org-test', 'org-two']);
@@ -110,7 +116,11 @@ describe('the door variables on staging', () => {
     ['secret 31 bytes', { PPBF_DEV_SIGNIN_SECRET: 'x'.repeat(31) }, 'secret_unset'],
     ['allowlist missing', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: undefined }, 'allowlist_unset'],
     ['allowlist only commas', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: ' , ,' }, 'allowlist_unset'],
+    // Review of PR #2968, finding 4: set at all, it must name a gym.
+    ['organization allowlist set empty', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: '' }, 'allowlist_unset'],
+    ['organization allowlist set to only spaces', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: '   ' }, 'allowlist_unset'],
     ['organization allowlist set to only commas', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: ' ,' }, 'allowlist_unset'],
+    ['organization allowlist set to only commas, no spaces', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: ',,' }, 'allowlist_unset'],
   ])('%s', (_label, change, reason) => {
     expect(reasonFor({ ...STAGING, ...change })).toBe(reason);
   });

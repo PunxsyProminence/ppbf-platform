@@ -384,6 +384,7 @@
     "test:migrations:capture-marks-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/captureMarksRoutes.pg.test.ts --testTimeout=240000",
     "test:migrations:labelling-mode-sessions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/labellingModeSessionsMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:labelling-mode-auth": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/labellingMode.pg.test.ts --testTimeout=240000",
+    "test:migrations:dev-signin": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/devSignIn.pg.test.ts --testTimeout=240000",
     "test:migrations:calibration-gold-body-points": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/calibrationGoldBodyPointsMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:teach-training-exports": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/teachTrainingExportsMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:drill-home-safe-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/drillHomeSafeMarks.pg.test.ts --testTimeout=180000",

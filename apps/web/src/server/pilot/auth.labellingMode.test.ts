@@ -226,8 +226,9 @@ describe('the three writes each run in one transaction, and never outside it', (
   });
 
   test('start revokes the caller\'s own full token, then mints a labelling row with an explicit end', async () => {
+    const fullEnds = new Date('2026-12-05T12:00:00.000Z');
     txClient.query
-      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{ expires_at: fullEnds }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS }], rowCount: 1 });
     const full = { ...labellingPrincipal(), sessionToken: 'full-token', signInMethod: 'magic_link' as const };
     const minted = await startLabellingMode(full);
@@ -237,12 +238,15 @@ describe('the three writes each run in one transaction, and never outside it', (
     const [[revoke, revokeParams], [mint, mintParams]] = statements();
     expect(revoke).toContain('set revoked_at = now()');
     expect(revoke).toContain("sign_in_method is distinct from 'labelling_pin'");
+    expect(revoke).toContain('returning expires_at');
     expect(revokeParams).toEqual([hashToken('full-token'), 'coach-a', 'org-1']);
     expect(mint).toContain('insert into pilot.session_tokens');
     expect(mint).toContain('expires_at');
     expect(mint).toContain("'labelling_pin'");
     expect(mint).toContain('gen_random_uuid()');
-    expect(mintParams).toEqual([labellingKey(minted.token), 'coach-a', 'org-1', 60]);
+    // Review of PR #2968, finding 3: never past the full session it came from.
+    expect(mint).toContain("least(now() + ($4::int * interval '1 minute'), $5::timestamptz)");
+    expect(mintParams).toEqual([labellingKey(minted.token), 'coach-a', 'org-1', 60, fullEnds]);
     expect(minted).toEqual({ token: expect.stringMatching(/^[0-9a-f]{64}$/), labellingModeId: MODE_ID, expiresAt: ENDS });
   });
 

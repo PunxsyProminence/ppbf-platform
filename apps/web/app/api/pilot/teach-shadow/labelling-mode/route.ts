@@ -20,8 +20,9 @@ export const runtime = 'nodejs';
  * Labelling mode on a shared tablet (PUNCH-1 item 4, design comment
  * 7411059591; OD-2026-10-03-001 H1-H8). Only requireLabellingPrincipal admits
  * a labelling session; auth.ts resolvePrincipal refuses it everywhere else.
- *   POST    start, from a FULL session, for 60 minutes (H7). A labelling
- *           session cannot start one, so it cannot renew its hour.
+ *   POST    start, from a FULL session, for 60 minutes (H7), or until that
+ *           session's own end if sooner. A labelling session cannot start
+ *           one, so it cannot renew its hour.
  *   GET     this device's mode; in labelling mode, the picker.
  *   PUT     switch labeller by PIN, slowed per labeller and per device (H6 A).
  *   DELETE  end labelling mode; the tablet is then signed out (H5).

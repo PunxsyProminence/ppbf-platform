@@ -809,16 +809,19 @@ function labellingModeOf(principal: LabellingPrincipal): string {
  * Starts labelling mode, in one transaction: revokes the caller's full
  * session, then mints a labelling one with a new mode id. Both times come from
  * the database clock, as the 4a-m hour check needs: created_at defaults to
- * now(), and expires_at is now() + 60 minutes in the same statement.
+ * now(), and expires_at is now() + 60 minutes in the same statement -- or the
+ * full session's own end, if sooner: a derived session never outlives the one
+ * it came from (review of PR #2968, finding 3). A switch copies this end.
  */
 export async function startLabellingMode(principal: PilotPrincipal): Promise<LabellingSessionMint> {
   const token = createOpaqueToken();
   return withTransaction(async (client) => {
-    const revoked = await client.query(
+    const revoked = await client.query<{ expires_at: Date }>(
       `update pilot.session_tokens set revoked_at = now()
         where token_hash = $1 and account_id = $2 and organization_id = $3
           and revoked_at is null and expires_at > clock_timestamp()
-          and sign_in_method is distinct from 'labelling_pin'`,
+          and sign_in_method is distinct from 'labelling_pin'
+        returning expires_at`,
       [hashToken(principal.sessionToken), principal.accountId, principal.organizationId],
     );
     if (revoked.rowCount !== 1) {
@@ -826,9 +829,9 @@ export async function startLabellingMode(principal: PilotPrincipal): Promise<Lab
     }
     const minted = await client.query<{ labelling_mode_id: string; expires_at: Date }>(
       `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method, labelling_mode_id)
-       values ($1, $2, $3, now() + ($4::int * interval '1 minute'), 'labelling_pin', gen_random_uuid())
+       values ($1, $2, $3, least(now() + ($4::int * interval '1 minute'), $5::timestamptz), 'labelling_pin', gen_random_uuid())
        returning labelling_mode_id, expires_at`,
-      [labellingTokenHash(token), principal.accountId, principal.organizationId, LABELLING_MODE_MINUTES],
+      [labellingTokenHash(token), principal.accountId, principal.organizationId, LABELLING_MODE_MINUTES, revoked.rows[0].expires_at],
     );
     return { token, labellingModeId: minted.rows[0].labelling_mode_id, expiresAt: minted.rows[0].expires_at };
   });
@@ -2004,30 +2007,37 @@ export async function transferOrganizationAdmin(
  * there is no legitimate reason for a child's or guardian's account to carry
  * a platform-wide cross-organization export privilege.
  *
- * No session revocation on revoke: resolvePrincipal reads
- * has_master_shadow_access live from the database on every request rather
- * than caching it on the session token, so a revoke here takes effect on the
- * very next request without needing to invalidate anything.
+ * resolvePrincipal reads has_master_shadow_access live on every request, so
+ * a revoke here takes effect on the very next request with no invalidation.
+ * A GRANT therefore ends every session the account already holds, labelling
+ * rows included, in the same transaction: a session never gains a privilege
+ * after it was issued (review of PR #2968, finding 1). The account signs in
+ * again to use the grant.
  */
 export async function setAccountMasterShadowAccess(
   accountId: string,
   granted: boolean,
 ): Promise<{ accountId: string; role: PilotRole; organizationId: string | null; hasMasterShadowAccess: boolean }> {
-  const result = await queryOne<{
-    account_id: string;
-    role: PilotRole;
-    organization_id: string | null;
-    has_master_shadow_access: boolean;
-  }>(
-    `update pilot.accounts a
-     set has_master_shadow_access = $2,
-         updated_at = now()
-     where account_id = $1
-       and role not in ('athlete', 'parent')
-       and not ${accountDeletedSql('a')}
-     returning account_id, role, organization_id, has_master_shadow_access`,
-    [accountId, granted],
-  );
+  const result = await withTransaction(async (client) => {
+    const updated = await client.query<{
+      account_id: string;
+      role: PilotRole;
+      organization_id: string | null;
+      has_master_shadow_access: boolean;
+    }>(
+      `update pilot.accounts a
+       set has_master_shadow_access = $2,
+           updated_at = now()
+       where account_id = $1
+         and role not in ('athlete', 'parent')
+         and not ${accountDeletedSql('a')}
+       returning account_id, role, organization_id, has_master_shadow_access`,
+      [accountId, granted],
+    );
+    const row = updated.rows[0] ?? null;
+    if (row && granted) await revokeAllSessionsForAccountTx(client, row.account_id);
+    return row;
+  });
 
   if (!result) {
     // A deleted login holds no cross-organization privilege, granted or

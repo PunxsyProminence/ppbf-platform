@@ -23,20 +23,23 @@ The first five gates are the door itself. If any fails, the route answers 404 be
 | `PPBF_DEV_SIGNIN_ENABLED` is exactly `true` | `disabled` |
 | `PPBF_DEV_SIGNIN_EXPIRES_AT` is an ISO 8601 time with a zone (for example `2027-01-05T23:00:00Z`), in the future, and at most 31 days ahead | `expiry_unset`, `expired`, `expiry_too_far` |
 | `PPBF_DEV_SIGNIN_SECRET` is at least 32 bytes | `secret_unset` |
-| `PPBF_DEV_SIGNIN_ACCOUNT_IDS` names at least one account; `PPBF_DEV_SIGNIN_ORGANIZATION_IDS`, if set, names at least one gym | `allowlist_unset` |
+| `PPBF_DEV_SIGNIN_ACCOUNT_IDS` names at least one account; `PPBF_DEV_SIGNIN_ORGANIZATION_IDS`, if present at all (even empty), names at least one gym | `allowlist_unset` |
 | Per-IP attempt budget (durable and in-memory, as the other sign-in routes), counted before the secret is compared | `rate_limited` (logged, not audited, so the per-IP budget also bounds the audit rows one IP can cause) |
 | Header `x-ppbf-dev-signin-secret` equals the secret (constant-time compare) | `bad_secret` |
 | Body `{"account_id": "..."}` names an account in `PPBF_DEV_SIGNIN_ACCOUNT_IDS` (exact, case-sensitive) | `no_account_id`, `not_allowlisted` |
 | The account exists, is active, not deleted, not a platform owner, has no master SHADOW access, its organization is active (and on `PPBF_DEV_SIGNIN_ORGANIZATION_IDS` when that is set) and it has an active membership | `unknown_or_inactive_account`, `deleted_account`, `platform_admin`, `master_shadow_access`, `no_organization`, `organization_not_allowlisted`, `organization_not_active`, `no_membership` |
 | The account could sign in that way itself: an athlete is a local (PIN) account, an admin is a Microsoft account, a coach, staff member, volunteer or parent is not a local account | `credential_mismatch` |
 
-There is no test-account flag in the schema, so the allowlist is how test accounts are named. Name only test accounts. `PPBF_DEV_SIGNIN_ORGANIZATION_IDS` is optional: set it to the test gym's id so an account moved into another gym is refused.
+There is no test-account flag in the schema, so the allowlist is how test accounts are named. Name only test accounts. `PPBF_DEV_SIGNIN_ORGANIZATION_IDS` is optional: set it to the test gym's id so an account moved into another gym is refused. Absent, any gym is allowed; present but empty, only spaces or only commas, the door stays shut.
 
 The session records the sign-in method the account's own sign-in would (`pin`, `microsoft`, `magic_link`; `password` for a parent, so a dev session can never set a password). It lasts the normal 24 hours, or until `PPBF_DEV_SIGNIN_EXPIRES_AT` if that comes first.
 
-Every use past the closed-door and rate-limit checks writes a `pilot.audit_events` row with `event_type = 'dev_signin'`: `details.outcome` is `issued` (with the sign-in method, the session end and `session_token_hash_prefix`, the first 16 characters of the session's `token_hash`) or `refused` (with the reason). No secret or whole token hash is ever written. A session is never minted without its audit row.
+Every use past the closed-door and rate-limit checks writes a `pilot.audit_events` row with `event_type = 'dev_signin'`: `details.outcome` is `issued` (with the sign-in method, the session end and `session_token_hash_prefix`, the first 16 characters of the session's `token_hash`) or `refused` (with the reason). A refusal records the account id only when the allowlist names it; any other submitted value is recorded as `unlisted` with `details.submitted_length`, never the value. No secret or whole token hash is ever written. A session is never minted without its audit row.
 
-**Labelling mode is the one tail.** A coach or admin signed in this way can start labelling mode, which ends their session and mints a 60-minute labelling one (`auth.ts` `startLabellingMode`). That row is not capped by the door and can outlast it by up to an hour. The close-now step below revokes it.
+Two general rules keep a dev session inside the door (both in `auth.ts`, for every session, not only these):
+
+- **Labelling mode never outlives the session it came from.** `startLabellingMode` ends at 60 minutes or at the full session's own end, whichever is sooner, so a labelling mode started from a dev session ends by the door's expiry too.
+- **A master SHADOW grant ends the account's live sessions.** `setAccountMasterShadowAccess` revokes them in the grant's own transaction, so a session never gains cross-organization access after it was issued; the account signs in again to use it.
 
 ## Opening it on staging (App Overwatch)
 
@@ -56,20 +59,47 @@ The response sets the normal session cookie; reload the page.
 
 ## Closing it
 
-- It closes itself at `PPBF_DEV_SIGNIN_EXPIRES_AT`. Every session it minted ends then too, except a labelling-mode session started from one, which can run up to 60 minutes longer.
-- Closing the door does not end sessions already issued. To close it now:
-  1. Remove the variables and the secret from `app-ppbf-staging`. Any unset or wrong value refuses, before anything is read or written.
-  2. Revoke every live session of each allowlisted account, and any labelling mode one of them started, on the **staging** database only, through App Overwatch's approved staging write path (never from a laptop against production). With `$1` the allowlisted account ids:
+- It closes itself at `PPBF_DEV_SIGNIN_EXPIRES_AT`. Every session it minted ends then too, labelling-mode sessions started from one included.
+- Closing the door does not end sessions already issued. To close it now, all four steps, in order (App Overwatch; the database steps on the **staging** database only, through its approved staging write path, never against production):
+  1. Remove the variables, then the secret, from `app-ppbf-staging` (resource group `rg-ppbf-enterprise-staging`): `az containerapp update -n app-ppbf-staging -g rg-ppbf-enterprise-staging --remove-env-vars PPBF_DEV_SIGNIN_ENABLED PPBF_DEV_SIGNIN_SECRET PPBF_DEV_SIGNIN_EXPIRES_AT PPBF_DEV_SIGNIN_ACCOUNT_IDS PPBF_DEV_SIGNIN_ORGANIZATION_IDS`, then `az containerapp secret remove -n app-ppbf-staging -g rg-ppbf-enterprise-staging --secret-names <secret name>`. Any unset or wrong value refuses, before anything is read or written.
+  2. Confirm no running revision still holds the variables. Removing them makes a new revision; list the active ones with `az containerapp revision list -n app-ppbf-staging -g rg-ppbf-enterprise-staging --query "[?properties.active].{name:name, created:properties.createdTime, traffic:properties.trafficWeight}" -o table`. Deactivate every active revision other than the new one with `az containerapp revision deactivate -n app-ppbf-staging -g rg-ppbf-enterprise-staging --revision <name>`, then check the one left: `az containerapp revision show -n app-ppbf-staging -g rg-ppbf-enterprise-staging --revision <name> --query "properties.template.containers[].env[].name" -o tsv` lists no `PPBF_DEV_SIGNIN_` name.
+  3. Revoke every live session of every account the door ever issued a session to, read from the `issued` audit rows (not from the current variable, which may have changed while the door was open), and every labelling mode one of them started:
 
 ```sql
+with door_accounts as (
+  select distinct entity_id as account_id
+    from pilot.audit_events
+   where event_type = 'dev_signin' and details->>'outcome' = 'issued'
+)
 update pilot.session_tokens
    set revoked_at = now()
  where revoked_at is null
-   and (account_id = any($1::text[])
+   and (account_id in (select account_id from door_accounts)
         or labelling_mode_id in (
           select labelling_mode_id from pilot.session_tokens
-           where account_id = any($1::text[]) and labelling_mode_id is not null));
+           where account_id in (select account_id from door_accounts)
+             and labelling_mode_id is not null));
 ```
 
-  To find one issued session from its audit row: `select account_id, expires_at, revoked_at from pilot.session_tokens where token_hash like '<session_token_hash_prefix>%'`.
+  4. Prove none is left. This must return `0`:
+
+```sql
+with issued as (
+  select st.account_id, st.token_hash
+    from pilot.audit_events ae
+    join pilot.session_tokens st
+      on left(st.token_hash, 16) = ae.details->>'session_token_hash_prefix'
+   where ae.event_type = 'dev_signin' and ae.details->>'outcome' = 'issued'
+)
+select count(*)::int as live
+  from pilot.session_tokens st
+ where st.revoked_at is null and st.expires_at > now()
+   and (st.token_hash in (select token_hash from issued)
+        or st.labelling_mode_id in (
+          select labelling_mode_id from pilot.session_tokens
+           where account_id in (select account_id from issued)
+             and labelling_mode_id is not null));
+```
+
+  To find one issued session from its audit row: `select account_id, expires_at, revoked_at from pilot.session_tokens where left(token_hash, 16) = '<session_token_hash_prefix>'`.
 - To remove it for good: delete `apps/web/app/api/pilot/auth/dev-sign-in/`, `apps/web/src/server/pilot/devSignIn.ts`, `devSignIn.test.ts`, this file, its row in `apiRouteInventory.json` and its entry in `routeGateDeclaration.convention.test.ts`. Keep `dev_signin` in the audit vocabulary so the history stays readable.
