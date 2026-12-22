@@ -5,8 +5,10 @@
     python -I research/sim/item8a.py confirm --processes 12
     python -I research/sim/item8a.py report
 
-Every command but ``report`` first runs the parity suite (README: it must pass before any
-simulation run) and refuses if the twins differ from the commit it pins. Not run by CI; the
+Every command but ``report`` first refuses if the code a run depends on (``ppbf_sim``, ``tests``,
+``golden``, this file) has uncommitted changes, then runs the parity suite (README: it must
+pass before any simulation run) and records HEAD in the result. It does not compare HEAD with
+any fixed commit: the recorded HEAD is the pin. Not run by CI; the
 tests drive the same functions on tiny grids. Seeds are the pre-registered ones in
 results/item8a/PREREGISTRATION.md; the 8b hold-out seed is not accepted by any command here.
 """
@@ -39,8 +41,8 @@ def _git(*args) -> str:
 
 
 def pins() -> dict:
-    if _git("status", "--porcelain", "--", "research/sim/ppbf_sim"):
-        raise SystemExit("research/sim/ppbf_sim has uncommitted changes: commit the twins the run pins first.")
+    if _git("status", "--porcelain", "--", *(f"research/sim/{p}" for p in ("ppbf_sim", "tests", "golden", "item8a.py"))):
+        raise SystemExit("research/sim code, tests or golden vectors have uncommitted changes: commit them first.")
     parity = subprocess.run([sys.executable, "-m", "pytest", str(SIM), "-q", "-p", "no:cacheprovider"],
                             capture_output=True, text=True, cwd=REPO)
     summary = (parity.stdout.strip().splitlines() or [parity.stderr.strip()])[-1]

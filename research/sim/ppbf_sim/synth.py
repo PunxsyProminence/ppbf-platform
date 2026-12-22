@@ -7,7 +7,9 @@ Box-Muller from it here rather than ``random.gauss``, which carries no such prom
 A series is a latent AR(1) process with unit variance, plus an optional linear trend and a
 step effect in the treatment phase (both in latent SD units), mapped to a measure scale:
 ``continuous`` (no ties) or a whole-number scale (ties), like the 1-5 check-in items.
-The scale constants are simulation assumptions, not readings of any gym data.
+The scale constants are simulation assumptions, not readings of any gym data; scale points per
+latent SD set how often a trigger fires, so recheck them once real check-ins exist. Series come
+from ``math.log``/``cos``/``sqrt``, so bit-identical series on another OS or libm is not promised.
 """
 
 from __future__ import annotations

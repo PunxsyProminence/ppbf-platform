@@ -132,26 +132,28 @@ Logical CPUs: 12; Python 3.14.6.
 
 ### Each half alone under the null (phi 0, no trend), %
 
-| phase | scale | Mann-Whitney+NAP | dual criterion | ruling C | tests disagree | baseline unstable |
-|---|---|---|---|---|---|---|
-| 5 v 5 | continuous | 4.92 | 2.17 | 1.59 | 3.34 | 11.58 |
-| 5 v 5 | int_1_10 | 3.10 | 2.47 | 1.45 | 2.32 | 10.84 |
-| 5 v 5 | int_1_5 | 1.83 | 2.55 | 0.89 | 2.51 | 8.65 |
-| 6 v 6 | continuous | 4.88 | 1.27 | 1.05 | 3.57 | 9.69 |
-| 6 v 6 | int_1_10 | 3.90 | 1.31 | 0.85 | 3.20 | 8.13 |
-| 6 v 6 | int_1_5 | 2.87 | 1.61 | 0.94 | 2.43 | 7.18 |
-| 8 v 8 | continuous | 4.35 | 1.97 | 1.50 | 3.03 | 7.29 |
-| 8 v 8 | int_1_10 | 4.09 | 1.91 | 1.23 | 3.35 | 5.79 |
-| 8 v 8 | int_1_5 | 3.55 | 3.22 | 1.49 | 3.73 | 4.62 |
-| 10 v 10 | continuous | 4.84 | 0.68 | 0.65 | 4.07 | 6.04 |
-| 10 v 10 | int_1_10 | 4.72 | 0.95 | 0.80 | 3.86 | 4.45 |
-| 10 v 10 | int_1_5 | 4.48 | 1.76 | 1.11 | 3.84 | 3.68 |
-| 5 v 10 | continuous | 4.23 | 1.23 | 1.04 | 2.99 | 11.12 |
-| 5 v 10 | int_1_10 | 4.42 | 1.79 | 1.38 | 3.02 | 9.87 |
-| 5 v 10 | int_1_5 | 3.34 | 2.02 | 1.12 | 2.99 | 8.36 |
-| 10 v 5 | continuous | 4.69 | 1.40 | 1.13 | 3.54 | 5.59 |
-| 10 v 5 | int_1_10 | 4.17 | 1.70 | 1.28 | 3.10 | 4.39 |
-| 10 v 5 | int_1_5 | 3.65 | 2.39 | 1.35 | 3.15 | 3.68 |
+Exactly one test = scd_effect + cdc_effect - 2 x effect_supported (ruling C's effect is both tests' effect). SCD_TESTS_DISAGREE is the app's reason code, absent when either test abstains.
+
+| phase | scale | Mann-Whitney+NAP | dual criterion | ruling C | exactly one test | SCD_TESTS_DISAGREE | baseline unstable |
+|---|---|---|---|---|---|---|---|
+| 5 v 5 | continuous | 4.92 | 2.17 | 1.59 | 3.91 | 3.34 | 11.58 |
+| 5 v 5 | int_1_10 | 3.10 | 2.47 | 1.45 | 2.67 | 2.32 | 10.84 |
+| 5 v 5 | int_1_5 | 1.83 | 2.55 | 0.89 | 2.60 | 2.51 | 8.65 |
+| 6 v 6 | continuous | 4.88 | 1.27 | 1.05 | 4.05 | 3.57 | 9.69 |
+| 6 v 6 | int_1_10 | 3.90 | 1.31 | 0.85 | 3.51 | 3.20 | 8.13 |
+| 6 v 6 | int_1_5 | 2.87 | 1.61 | 0.94 | 2.60 | 2.43 | 7.18 |
+| 8 v 8 | continuous | 4.35 | 1.97 | 1.50 | 3.32 | 3.03 | 7.29 |
+| 8 v 8 | int_1_10 | 4.09 | 1.91 | 1.23 | 3.54 | 3.35 | 5.79 |
+| 8 v 8 | int_1_5 | 3.55 | 3.22 | 1.49 | 3.79 | 3.73 | 4.62 |
+| 10 v 10 | continuous | 4.84 | 0.68 | 0.65 | 4.22 | 4.07 | 6.04 |
+| 10 v 10 | int_1_10 | 4.72 | 0.95 | 0.80 | 4.07 | 3.86 | 4.45 |
+| 10 v 10 | int_1_5 | 4.48 | 1.76 | 1.11 | 4.02 | 3.84 | 3.68 |
+| 5 v 10 | continuous | 4.23 | 1.23 | 1.04 | 3.38 | 2.99 | 11.12 |
+| 5 v 10 | int_1_10 | 4.42 | 1.79 | 1.38 | 3.45 | 3.02 | 9.87 |
+| 5 v 10 | int_1_5 | 3.34 | 2.02 | 1.12 | 3.12 | 2.99 | 8.36 |
+| 10 v 5 | continuous | 4.69 | 1.40 | 1.13 | 3.83 | 3.54 | 5.59 |
+| 10 v 5 | int_1_10 | 4.17 | 1.70 | 1.28 | 3.31 | 3.10 | 4.39 |
+| 10 v 5 | int_1_5 | 3.65 | 2.39 | 1.35 | 3.34 | 3.15 | 3.68 |
 
 ### Smallest NAP seen with exact p <= 0.05 (every phi, trend and effect of the phase and scale)
 

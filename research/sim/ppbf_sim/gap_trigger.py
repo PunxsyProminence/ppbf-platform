@@ -10,11 +10,15 @@ Two rules read a repeated measure (progressionSuggestions.ts):
 
 * ``R1_readiness_falling`` (Rule 1): the 28-day window split into halves; fires when the newer
   half's mean is at least 1.0 below the older half's, with 2 or more points in each
-  (twin ``progression_rules._readiness_dropped``).
+  (twin ``progression_rules._readiness_dropped``). A COUNTERFACTUAL scenario: the app reads only
+  readiness whose method is established and none is today (readinessProvenance.ts), so Rule 1
+  cannot fire live; these cells assume an established readiness measure.
 * ``R7_energy_decline`` (Rule 7's wellness part): the last 7 days against the 28 before; fires
   when energy fell 1.0 or more, 2 or more points each side (twin
-  ``wellness_trend.read_wellness_declines``). Rule 7 also needs a load jump, taken here as
-  independent of the measure.
+  ``wellness_trend.read_wellness_declines``). Rule 7 also needs a load jump; here the jump is
+  present at every evaluation (no gate), so these cells are conditional on continuous load
+  eligibility. Energy is a 1-5 whole number (wellnessScales.ts): R7 on ``int_1_5`` is the
+  app-conforming scenario; every other rule-and-scale pair is a sensitivity scenario.
 
 Days become points at ``POINTS_PER_WEEK`` (an assumption: one reading per session, three
 sessions a week). The rule fires on the first window that meets it; the intervention is

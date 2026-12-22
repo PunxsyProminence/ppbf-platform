@@ -49,7 +49,11 @@ VERDICTS = ("effect_supported", "no_effect_detected", "baseline_unstable", "insu
 
 
 def new_tally() -> dict:
-    tally = {name: 0 for name in ("cases", *VERDICTS, "scd_effect", "cdc_effect", "disagree", "scd_significant")}
+    # "disagree" counts the app's SCD_TESTS_DISAGREE reason code, which is not emitted when either test
+    # abstains; "effects_differ" counts exactly one test finding an effect (the exclusive-or). Files
+    # without it give the same number as scd_effect + cdc_effect - 2 * effect_supported.
+    names = ("cases", *VERDICTS, "scd_effect", "cdc_effect", "disagree", "effects_differ", "scd_significant")
+    tally = {name: 0 for name in names}
     tally["nap_min_when_significant"] = None
     return tally
 
@@ -63,6 +67,7 @@ def add_case(tally: dict, baseline, treatment) -> None:
     tally["scd_effect"] += scd["verdict"] == "effect_supported"
     tally["cdc_effect"] += cdc["verdict"] == "effect"
     tally["disagree"] += "SCD_TESTS_DISAGREE" in result["reasons"]
+    tally["effects_differ"] += (scd["verdict"] == "effect_supported") != (cdc["verdict"] == "effect")
     if scd["exactP"] <= CONTROL_POLICY["significanceLevel"]:
         tally["scd_significant"] += 1
         nap, low = scd["nonoverlap"]["nap"], tally["nap_min_when_significant"]

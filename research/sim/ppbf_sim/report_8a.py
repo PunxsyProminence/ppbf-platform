@@ -22,6 +22,11 @@ def _rate(tally: dict, key: str = "effect_supported", ci: bool = True) -> str:
     return f"{text} ({100 * low:.2f}-{100 * high:.2f})" if ci else text
 
 
+def effects_differ(tally: dict) -> int:
+    """Cases where exactly one test found an effect, from the aggregates of any run."""
+    return tally["scd_effect"] + tally["cdc_effect"] - 2 * tally["effect_supported"]
+
+
 def _index(doc, kind):
     out = {}
     for record in doc["results"]:
@@ -56,11 +61,17 @@ def _plain_tables(doc) -> list:
     rows = []
     for (b, t) in phases:
         for scale in SCALES:
-            tally = _get(plain, baseline=b, treatment=t, phi=0.0, scale=scale, trend=0.0, effect=0.0)
+            tally = dict(_get(plain, baseline=b, treatment=t, phi=0.0, scale=scale, trend=0.0, effect=0.0))
+            tally.setdefault("effects_differ", effects_differ(tally))
             rows.append([f"{b} v {t}", scale] + [_rate(tally, k, ci=False) for k in
-                        ("scd_effect", "cdc_effect", "effect_supported", "disagree", "baseline_unstable")])
-    lines.extend(["### Each half alone under the null (phi 0, no trend), %", ""] + _table(
-        ["phase", "scale", "Mann-Whitney+NAP", "dual criterion", "ruling C", "tests disagree", "baseline unstable"], rows))
+                        ("scd_effect", "cdc_effect", "effect_supported", "effects_differ", "disagree",
+                         "baseline_unstable")])
+    lines.extend(["### Each half alone under the null (phi 0, no trend), %", "",
+                  "Exactly one test = scd_effect + cdc_effect - 2 x effect_supported (ruling C's effect is "
+                  "both tests' effect). SCD_TESTS_DISAGREE is the app's reason code, absent when either "
+                  "test abstains.", ""] + _table(
+        ["phase", "scale", "Mann-Whitney+NAP", "dual criterion", "ruling C", "exactly one test",
+         "SCD_TESTS_DISAGREE", "baseline unstable"], rows))
     rows = []
     for (b, t) in phases:
         row = [f"{b} v {t}"]

@@ -3,7 +3,7 @@
 import random
 from math import isclose
 
-from ppbf_sim import gap_trigger, run_a, single_case, synth
+from ppbf_sim import gap_trigger, report_8a, run_a, single_case, synth
 
 
 def _lag1(series):
@@ -85,6 +85,10 @@ def test_tallies_are_the_same_for_any_process_count_and_rerun():
     assert one == run_a.run_tasks(list(reversed(tasks)), 1) == run_a.run_tasks(tasks, 2)
     null = one["plain:baseline=5,effect=0.0,phi=0.4,scale=int_1_5,treatment=5,trend=0.0"]["tally"]
     assert null["cases"] == 60 and sum(null[v] for v in run_a.VERDICTS) == 60
+    for tally in (null, one["plain:baseline=5,effect=1.0,phi=0.4,scale=int_1_5,treatment=5,trend=0.0"]["tally"]):
+        # The exclusive-or tallied directly equals the one recovered from the aggregates, and it
+        # counts at least every SCD_TESTS_DISAGREE case.
+        assert tally["effects_differ"] == report_8a.effects_differ(tally) >= tally["disagree"]
     assert one["rtm:effect=0.0,lag=0,phi=0.2,scale=int_1_5,trigger=R1_readiness_falling"]["tally"]["include"]["cases"] == 30
 
 
