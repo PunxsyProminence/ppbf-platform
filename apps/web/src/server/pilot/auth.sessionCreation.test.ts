@@ -1,12 +1,16 @@
 jest.mock('./db', () => {
-  const query = jest.fn();
+  // Microsoft sign-in's locking read and its insert run on the transaction's
+  // own client (PR #2968, rounds 5-6), recorded here apart from `query`, so a
+  // test can tell a transaction statement from a pool one. The locking read
+  // answers an active, undeleted account without master SHADOW by default.
+  const txQuery = jest.fn(async (text: string) => (/for share\s*$/.test(text)
+    ? { rows: [{ active_flag: true, account_deleted: false, has_master_shadow_access: false }], rowCount: 1 }
+    : { rows: [], rowCount: 1 }));
   return {
-    query,
+    query: jest.fn(),
     queryOne: jest.fn(),
-    // Microsoft sign-in writes its session in a transaction, under the
-    // account-row lock (PR #2968, round 5); those statements land on `query` too.
-    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ query: async (text: string, params?: unknown[]) => ({ rows: (await query(text, params)) ?? [] }) })),
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: txQuery })),
+    txQuery,
     // Deliberately the REAL predicate, not a stub. The point of the loopback
     // cases below is that auth.ts asks the canonical check about the connection
     // string it is actually configured with; a stub would only prove auth.ts
@@ -28,6 +32,7 @@ import { SESSION_ABSOLUTE_LIFETIME_MS } from './sessionPolicy';
 
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
+const mockTxQuery = (jest.requireMock('./db') as { txQuery: jest.Mock }).txQuery;
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -111,16 +116,17 @@ describe('new sessions store expires_at', () => {
       has_master_shadow_access: false,
       organization_status: 'active',
     });
-    mockQuery.mockResolvedValueOnce([]);
 
     const before = Date.now();
     const result = await loginWithMicrosoftEmail('coach@example.com');
     const after = Date.now();
 
     expect(result).not.toBeNull();
-    // [0] is the account row's share lock (PR #2968, round 5).
-    expect(mockQuery.mock.calls[0][0]).toBe('select 1 from pilot.accounts where account_id = $1 for share');
-    const [sql, params] = mockQuery.mock.calls[1];
+    // On the transaction's own client: [0] the account row's share lock
+    // (PR #2968, rounds 5-6), [1] the insert; nothing on the pool.
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(String(mockTxQuery.mock.calls[0][0])).toMatch(/for share$/);
+    const [sql, params] = mockTxQuery.mock.calls[1];
     expect(sql).toContain('insert into pilot.session_tokens');
     expect(sql).toContain('expires_at');
     const expiresAt = params[3] as Date;

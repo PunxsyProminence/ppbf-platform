@@ -1,18 +1,24 @@
 import { loginWithMicrosoftEmail } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/db', () => {
-  const query = jest.fn();
+  // Microsoft sign-in's locking read and its insert run on the transaction's
+  // own client (PR #2968, rounds 5-6), recorded here apart from `query`, so a
+  // test can tell a transaction statement from a pool one. The locking read
+  // answers an active, undeleted account without master SHADOW by default.
+  const txQuery = jest.fn(async (text: string) => (/for share\s*$/.test(text)
+    ? { rows: [{ active_flag: true, account_deleted: false, has_master_shadow_access: false }], rowCount: 1 }
+    : { rows: [], rowCount: 1 }));
   return {
     queryOne: jest.fn(),
-    query,
-    // Microsoft sign-in writes its session in a transaction, under the
-    // account-row lock (PR #2968, round 5); those statements land on `query` too.
-    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) =>
-      fn({ query: async (text: string, params?: unknown[]) => ({ rows: (await query(text, params)) ?? [] }) })),
+    query: jest.fn(),
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: txQuery })),
+    txQuery,
   };
 });
 
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+
+const mockTxQuery = (jest.requireMock('@/src/server/pilot/db') as { txQuery: jest.Mock }).txQuery;
 
 describe('loginWithMicrosoftEmail', () => {
   const mockQuery = query as jest.MockedFunction<typeof query>;
@@ -22,6 +28,8 @@ describe('loginWithMicrosoftEmail', () => {
   beforeEach(() => {
     mockQuery.mockReset();
     mockQueryOne.mockReset();
+    mockTxQuery.mockClear();
+    (withTransaction as jest.Mock).mockClear();
     process.env.PPBF_PRIMARY_OWNER_EMAIL = 'admin@punxsyprominence.org';
   });
 
@@ -32,6 +40,13 @@ describe('loginWithMicrosoftEmail', () => {
       process.env.PPBF_PRIMARY_OWNER_EMAIL = originalPrimaryOwnerEmail;
     }
   });
+
+  /** Nothing on the pool and no transaction: no session row can exist. */
+  function expectNoSessionWritten() {
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(mockTxQuery).not.toHaveBeenCalled();
+  }
 
   function accountRow(overrides: Record<string, unknown> = {}) {
     return {
@@ -53,12 +68,11 @@ describe('loginWithMicrosoftEmail', () => {
     const result = await loginWithMicrosoftEmail('unknown@example.com');
 
     expect(result).toBeNull();
-    expect(mockQuery).not.toHaveBeenCalled();
+    expectNoSessionWritten();
   });
 
   test('allows known active Microsoft account and issues session token', async () => {
     mockQueryOne.mockResolvedValueOnce(accountRow());
-    mockQuery.mockResolvedValueOnce(undefined as never);
 
     const result = await loginWithMicrosoftEmail('Admin@punxsyprominence.org');
 
@@ -67,12 +81,41 @@ describe('loginWithMicrosoftEmail', () => {
     expect(result?.principal.role).toBe('platform_owner');
     expect(result?.principal.organizationId).toBe('ppbf-default-org');
     expect(result?.token).toBeTruthy();
-    // The account row's share lock, then the insert, in one transaction
-    // (PR #2968, round 5), so a master SHADOW grant cannot miss the row.
+    // The account row's share lock, then the insert, both on the one
+    // transaction's client (PR #2968, rounds 5-6), so a master SHADOW grant
+    // cannot miss the row; nothing goes through the pool.
     expect(withTransaction).toHaveBeenCalledTimes(1);
-    expect(mockQuery).toHaveBeenCalledTimes(2);
-    expect(mockQuery.mock.calls[0]).toEqual(['select 1 from pilot.accounts where account_id = $1 for share', ['admin@punxsyprominence.org']]);
-    expect(String(mockQuery.mock.calls[1][0])).toContain('insert into pilot.session_tokens');
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockTxQuery).toHaveBeenCalledTimes(2);
+    expect(String(mockTxQuery.mock.calls[0][0])).toMatch(/^select a\.active_flag, \(a\.deleted_at is not null\) as account_deleted, a\.has_master_shadow_access\s+from pilot\.accounts a\s+where a\.account_id = \$1\s+for share$/);
+    expect(mockTxQuery.mock.calls[0][1]).toEqual(['admin@punxsyprominence.org']);
+    expect(String(mockTxQuery.mock.calls[1][0])).toContain('insert into pilot.session_tokens');
+    expect(result?.principal.hasMasterShadowAccess).toBe(false);
+  });
+
+  // Round 6: what the locking read finds decides, not the read before it.
+  test('the principal carries the master SHADOW flag read under the lock, not the one read before it', async () => {
+    mockQueryOne.mockResolvedValueOnce(accountRow({ has_master_shadow_access: false }));
+    mockTxQuery.mockResolvedValueOnce({ rows: [{ active_flag: true, account_deleted: false, has_master_shadow_access: true }], rowCount: 1 });
+
+    const result = await loginWithMicrosoftEmail('Admin@punxsyprominence.org');
+
+    expect(result?.principal.hasMasterShadowAccess).toBe(true);
+    expect(mockTxQuery).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    ['deactivated', { active_flag: false, account_deleted: false, has_master_shadow_access: false }],
+    ['marked deleted', { active_flag: true, account_deleted: true, has_master_shadow_access: false }],
+    ['with no deletion flag', { active_flag: true, has_master_shadow_access: false }],
+    ['gone', undefined],
+  ])('an account %s by the time the lock is held is refused as before, and no session is written', async (_label, lockedRow) => {
+    mockQueryOne.mockResolvedValueOnce(accountRow());
+    mockTxQuery.mockResolvedValueOnce({ rows: lockedRow ? [lockedRow] : [], rowCount: lockedRow ? 1 : 0 });
+
+    expect(await loginWithMicrosoftEmail('Admin@punxsyprominence.org')).toBeNull();
+    expect(mockTxQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('issues a session for an invited volunteer', async () => {
@@ -82,12 +125,11 @@ describe('loginWithMicrosoftEmail', () => {
       organization_id: 'org-1',
       is_platform_owner: false,
     }));
-    mockQuery.mockResolvedValueOnce(undefined as never);
 
     const result = await loginWithMicrosoftEmail('vol@example.com');
 
     expect(result?.principal.role).toBe('volunteer');
-    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(mockTxQuery).toHaveBeenCalledTimes(2);
   });
 
   // Sign-in refuses any account marked deleted (OD-2026-09-29-003 Q9), even
@@ -104,7 +146,7 @@ describe('loginWithMicrosoftEmail', () => {
     const result = await loginWithMicrosoftEmail('coach@example.com');
 
     expect(result).toBeNull();
-    expect(mockQuery).not.toHaveBeenCalled();
+    expectNoSessionWritten();
   });
 
   // Fail closed: a row that does not say it is not deleted admits nobody.
@@ -121,7 +163,7 @@ describe('loginWithMicrosoftEmail', () => {
     const result = await loginWithMicrosoftEmail('coach@example.com');
 
     expect(result).toBeNull();
-    expect(mockQuery).not.toHaveBeenCalled();
+    expectNoSessionWritten();
   });
 
   // Every refusal below used to run after the insert, so a sign-in that was
@@ -136,7 +178,7 @@ describe('loginWithMicrosoftEmail', () => {
 
     await expect(loginWithMicrosoftEmail('future@example.com'))
       .rejects.toThrow('Forbidden: unsupported authenticated role');
-    expect(mockQuery).not.toHaveBeenCalled();
+    expectNoSessionWritten();
   });
 
   test('refuses a platform owner row on a different identity without writing a session row', async () => {
@@ -144,7 +186,7 @@ describe('loginWithMicrosoftEmail', () => {
 
     await expect(loginWithMicrosoftEmail('impostor@example.com'))
       .rejects.toThrow('Forbidden: platform owner identity mismatch');
-    expect(mockQuery).not.toHaveBeenCalled();
+    expectNoSessionWritten();
   });
 
   // CL-A19: the stored oid + tid decide; the email only finds the account.
@@ -154,8 +196,7 @@ describe('loginWithMicrosoftEmail', () => {
 
     test('a bound account presenting its own pair is admitted without a binding write', async () => {
       mockQueryOne.mockResolvedValueOnce(accountRow({ ...coach, microsoft_oid: 'oid-1', microsoft_tid: 'tenant-1' }));
-      mockQuery.mockResolvedValueOnce(undefined as never);
-
+  
       const result = await loginWithMicrosoftEmail('coach@example.com', identity);
 
       expect(result?.principal.accountId).toBe('coach@example.com');
@@ -170,15 +211,14 @@ describe('loginWithMicrosoftEmail', () => {
 
       await expect(loginWithMicrosoftEmail('coach@example.com', presented))
         .rejects.toThrow('Forbidden: Microsoft identity mismatch');
-      expect(mockQuery).not.toHaveBeenCalled();
+      expectNoSessionWritten();
     });
 
     test('an unbound account is bound to the pair it presented, then admitted', async () => {
       mockQueryOne
         .mockResolvedValueOnce(accountRow({ ...coach, microsoft_oid: null, microsoft_tid: null }))
         .mockResolvedValueOnce({ microsoft_oid: 'oid-1', microsoft_tid: 'tenant-1' });
-      mockQuery.mockResolvedValueOnce(undefined as never);
-
+  
       const result = await loginWithMicrosoftEmail('coach@example.com', identity);
 
       expect(result?.principal.accountId).toBe('coach@example.com');
@@ -193,7 +233,7 @@ describe('loginWithMicrosoftEmail', () => {
 
       await expect(loginWithMicrosoftEmail('coach@example.com', identity))
         .rejects.toThrow('Forbidden: Microsoft identity already bound to another account');
-      expect(mockQuery).not.toHaveBeenCalled();
+      expectNoSessionWritten();
     });
 
     test('a refused account is never bound', async () => {

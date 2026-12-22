@@ -507,8 +507,34 @@ describe('round 5: a grant and a Microsoft sign-in that overlap', () => {
       expect((await sessionRow(earlier)).revoked_at).not.toBeNull();
       expect((await sessionRow(login!.token)).revoked_at).toBeNull();
       expect(await resolvePrincipal(withToken(MODE_URL, 'GET', login!.token))).toMatchObject({ accountId: MS, hasMasterShadowAccess: true });
+      // Round 6 (ChatGPT CHANGES 65f728dd): the principal the sign-in hands
+      // back, which the callback's 'login' audit records, says so too.
+      expect(login!.principal.hasMasterShadowAccess).toBe(true);
     } finally {
       await setAccountMasterShadowAccess(MS, false);
+    }
+  });
+
+  // Round 6: the locking read re-checks what the first read decided on the
+  // account row, so a deactivation that commits while the sign-in waits
+  // refuses it, as the first read would have, and writes no session.
+  test('deactivation first: the sign-in waits for it, then is refused under the lock and writes no session', async () => {
+    const sessionsOf = async () => (await client.query(
+      'select count(*)::int as n from pilot.session_tokens where account_id = $1', [MS],
+    )).rows[0].n as number;
+    const before = await sessionsOf();
+    try {
+      const [, login] = await overlap(
+        (text) => text.startsWith('update pilot.accounts set active_flag = false'), // not committed
+        () => withTransaction(async (tx) => {
+          await tx.query('update pilot.accounts set active_flag = false where account_id = $1', [MS]);
+        }),
+        () => loginWithMicrosoftEmail(MS_EMAIL),
+      );
+      expect(login).toBeNull();
+      expect(await sessionsOf()).toBe(before);
+    } finally {
+      await client.query('update pilot.accounts set active_flag = true where account_id = $1', [MS]);
     }
   });
 });
