@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 
 import { parse as parseConnectionString } from 'pg-connection-string';
 
-import { homeMembershipRoleSql, sessionCredentialFits, type SignInMethod } from './auth';
+import { homeMembershipRoleSql, LABELLING_MODE_MINUTES, sessionCredentialFits, type SignInMethod } from './auth';
 import { writePilotAuditEvent } from './audit';
 import type { AuthProvider } from './authProviders';
 import type { PilotRole } from './contracts';
@@ -53,6 +53,13 @@ const STAGING_DATABASE_HOST = /^ppbf-pg-staging-[a-z0-9-]+\.postgres\.database\.
 export const MIN_SECRET_BYTES = 32;
 /** An expiry further ahead than this is refused, so the door cannot be propped open for years. */
 export const MAX_EXPIRY_AHEAD_MS = 31 * 24 * 60 * 60 * 1000;
+/**
+ * A dev session ends this long before the door closes: one labelling mode
+ * (OD-2026-10-03-001 H7, 60 minutes from its start, not shortened), so a
+ * labelling mode started from a dev session still ends by the door's expiry.
+ * A door closer than this to its expiry counts as closed.
+ */
+export const DEV_SESSION_DOOR_MARGIN_MS = LABELLING_MODE_MINUTES * 60 * 1000;
 /** ISO 8601 with a time and an explicit zone: a date alone or a zoneless time is ambiguous. */
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 /**
@@ -65,7 +72,7 @@ const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\
 const TARGET_QUERY_PARAMETERS = new Set(['host', 'hostaddr', 'port', 'database', 'dbname']);
 
 export type DevSignInRefusal =
-  | 'not_staging' | 'disabled' | 'expiry_unset' | 'expired' | 'expiry_too_far' | 'secret_unset'
+  | 'not_staging' | 'disabled' | 'expiry_unset' | 'expired' | 'expiry_too_close' | 'expiry_too_far' | 'secret_unset'
   | 'allowlist_unset' | 'rate_limited' | 'bad_secret' | 'no_account_id' | 'not_allowlisted'
   | 'unknown_or_inactive_account' | 'deleted_account' | 'platform_admin' | 'no_organization'
   | 'organization_not_active' | 'organization_not_allowlisted' | 'master_shadow_access' | 'no_membership'
@@ -122,6 +129,7 @@ export function readDevSignInConfig(
   const expiresAt = new Date(expiryText);
   if (!ISO_INSTANT.test(expiryText) || Number.isNaN(expiresAt.getTime())) return refuse('expiry_unset');
   if (expiresAt.getTime() <= now.getTime()) return refuse('expired');
+  if (expiresAt.getTime() - DEV_SESSION_DOOR_MARGIN_MS <= now.getTime()) return refuse('expiry_too_close');
   if (expiresAt.getTime() - now.getTime() > MAX_EXPIRY_AHEAD_MS) return refuse('expiry_too_far');
 
   const secret = env.PPBF_DEV_SIGNIN_SECRET?.trim() ?? '';
@@ -245,10 +253,12 @@ export async function mintDevSession(
     if (!signInMethod) return refuse('credential_mismatch');
 
     const token = createOpaqueToken();
+    // least(now + 24 hours, door expiry - 60 minutes): a labelling mode can
+    // start only while this session is live and lasts 60 minutes (H7), so it
+    // too ends by the door's expiry (App Overwatch, PR #2968 round 3b).
     const normal = computeSessionExpiry();
-    // A dev session also ends when the door does, and so does a labelling
-    // mode started from it: startLabellingMode never outlives its parent.
-    const expiresAt = normal.getTime() < door.expiresAt.getTime() ? normal : door.expiresAt;
+    const lastEnd = new Date(door.expiresAt.getTime() - DEV_SESSION_DOOR_MARGIN_MS);
+    const expiresAt = normal.getTime() < lastEnd.getTime() ? normal : lastEnd;
     const tokenHash = hashToken(token);
     await client.query(
       `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)

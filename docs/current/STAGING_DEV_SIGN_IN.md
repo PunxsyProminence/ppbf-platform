@@ -21,7 +21,7 @@ The first five gates are the door itself. If any fails, the route answers 404 be
 |---|---|
 | Staging, by the two facts above | `not_staging` |
 | `PPBF_DEV_SIGNIN_ENABLED` is exactly `true` | `disabled` |
-| `PPBF_DEV_SIGNIN_EXPIRES_AT` is an ISO 8601 time with a zone (for example `2027-01-05T23:00:00Z`), in the future, and at most 31 days ahead | `expiry_unset`, `expired`, `expiry_too_far` |
+| `PPBF_DEV_SIGNIN_EXPIRES_AT` is an ISO 8601 time with a zone (for example `2027-01-05T23:00:00Z`), more than 60 minutes ahead, and at most 31 days ahead | `expiry_unset`, `expired`, `expiry_too_close`, `expiry_too_far` |
 | `PPBF_DEV_SIGNIN_SECRET` is at least 32 bytes | `secret_unset` |
 | `PPBF_DEV_SIGNIN_ACCOUNT_IDS` names at least one account; `PPBF_DEV_SIGNIN_ORGANIZATION_IDS`, if present at all (even empty), names at least one gym | `allowlist_unset` |
 | Per-IP attempt budget (durable and in-memory, as the other sign-in routes), counted before the secret is compared | `rate_limited` (logged, not audited, so the per-IP budget also bounds the audit rows one IP can cause) |
@@ -32,14 +32,11 @@ The first five gates are the door itself. If any fails, the route answers 404 be
 
 There is no test-account flag in the schema, so the allowlist is how test accounts are named. Name only test accounts. `PPBF_DEV_SIGNIN_ORGANIZATION_IDS` is optional: set it to the test gym's id so an account moved into another gym is refused. Absent, any gym is allowed; present but empty, only spaces or only commas, the door stays shut.
 
-The session records the sign-in method the account's own sign-in would (`pin`, `microsoft`, `magic_link`; `password` for a parent, so a dev session can never set a password). It lasts the normal 24 hours, or until `PPBF_DEV_SIGNIN_EXPIRES_AT` if that comes first.
+The session records the sign-in method the account's own sign-in would (`pin`, `microsoft`, `magic_link`; `password` for a parent, so a dev session can never set a password). It lasts the normal 24 hours, or until 60 minutes before `PPBF_DEV_SIGNIN_EXPIRES_AT` if that comes first. The hour is one labelling mode: a coach or admin signed in this way can start labelling mode, which lasts 60 minutes from its start (OD-2026-10-03-001 H7, unchanged), and can start it only while the dev session is live, so it still ends by the door's expiry. That is also why an expiry less than 60 minutes ahead counts as a closed door.
 
 Every use past the closed-door and rate-limit checks writes a `pilot.audit_events` row with `event_type = 'dev_signin'`: `details.outcome` is `issued` (with the sign-in method, the session end and `session_token_hash_prefix`, the first 16 characters of the session's `token_hash`) or `refused` (with the reason). A refusal records the account id only when the allowlist names it; any other submitted value is recorded as `unlisted` with `details.submitted_length`, never the value. No secret or whole token hash is ever written. A session is never minted without its audit row.
 
-Two general rules keep a dev session inside the door (both in `auth.ts`, for every session, not only these):
-
-- **Labelling mode never outlives the session it came from.** `startLabellingMode` ends at 60 minutes or at the full session's own end, whichever is sooner, so a labelling mode started from a dev session ends by the door's expiry too.
-- **A master SHADOW grant ends the account's live sessions.** `setAccountMasterShadowAccess` revokes them in the grant's own transaction, so a session never gains cross-organization access after it was issued; the account signs in again to use it.
+**A master SHADOW grant ends the account's live sessions** (`auth.ts` `setAccountMasterShadowAccess`, for every account, not only these): it revokes them in the grant's own transaction, so a session never gains cross-organization access after it was issued; the account signs in again to use it.
 
 ## Opening it on staging (App Overwatch)
 
@@ -59,7 +56,7 @@ The response sets the normal session cookie; reload the page.
 
 ## Closing it
 
-- It closes itself at `PPBF_DEV_SIGNIN_EXPIRES_AT`. Every session it minted ends then too, labelling-mode sessions started from one included.
+- It closes itself at `PPBF_DEV_SIGNIN_EXPIRES_AT`. By then every session it minted has ended, labelling modes started from one included (each dev session ends an hour before the door).
 - Closing the door does not end sessions already issued. To close it now, all four steps, in order (App Overwatch; the database steps on the **staging** database only, through its approved staging write path, never against production):
   1. Remove the variables, then the secret, from `app-ppbf-staging` (resource group `rg-ppbf-enterprise-staging`): `az containerapp update -n app-ppbf-staging -g rg-ppbf-enterprise-staging --remove-env-vars PPBF_DEV_SIGNIN_ENABLED PPBF_DEV_SIGNIN_SECRET PPBF_DEV_SIGNIN_EXPIRES_AT PPBF_DEV_SIGNIN_ACCOUNT_IDS PPBF_DEV_SIGNIN_ORGANIZATION_IDS`, then `az containerapp secret remove -n app-ppbf-staging -g rg-ppbf-enterprise-staging --secret-names <secret name>`. Any unset or wrong value refuses, before anything is read or written.
   2. Confirm no running revision still holds the variables. Removing them makes a new revision; list the active ones with `az containerapp revision list -n app-ppbf-staging -g rg-ppbf-enterprise-staging --query "[?properties.active].{name:name, created:properties.createdTime, traffic:properties.trafficWeight}" -o table`. Deactivate every active revision other than the new one with `az containerapp revision deactivate -n app-ppbf-staging -g rg-ppbf-enterprise-staging --revision <name>`, then check the one left: `az containerapp revision show -n app-ppbf-staging -g rg-ppbf-enterprise-staging --revision <name> --query "properties.template.containers[].env[].name" -o tsv` lists no `PPBF_DEV_SIGNIN_` name.

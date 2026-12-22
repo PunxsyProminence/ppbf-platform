@@ -809,19 +809,16 @@ function labellingModeOf(principal: LabellingPrincipal): string {
  * Starts labelling mode, in one transaction: revokes the caller's full
  * session, then mints a labelling one with a new mode id. Both times come from
  * the database clock, as the 4a-m hour check needs: created_at defaults to
- * now(), and expires_at is now() + 60 minutes in the same statement -- or the
- * full session's own end, if sooner: a derived session never outlives the one
- * it came from (review of PR #2968, finding 3). A switch copies this end.
+ * now(), and expires_at is now() + 60 minutes in the same statement.
  */
 export async function startLabellingMode(principal: PilotPrincipal): Promise<LabellingSessionMint> {
   const token = createOpaqueToken();
   return withTransaction(async (client) => {
-    const revoked = await client.query<{ expires_at: Date }>(
+    const revoked = await client.query(
       `update pilot.session_tokens set revoked_at = now()
         where token_hash = $1 and account_id = $2 and organization_id = $3
           and revoked_at is null and expires_at > clock_timestamp()
-          and sign_in_method is distinct from 'labelling_pin'
-        returning expires_at`,
+          and sign_in_method is distinct from 'labelling_pin'`,
       [hashToken(principal.sessionToken), principal.accountId, principal.organizationId],
     );
     if (revoked.rowCount !== 1) {
@@ -829,9 +826,9 @@ export async function startLabellingMode(principal: PilotPrincipal): Promise<Lab
     }
     const minted = await client.query<{ labelling_mode_id: string; expires_at: Date }>(
       `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method, labelling_mode_id)
-       values ($1, $2, $3, least(now() + ($4::int * interval '1 minute'), $5::timestamptz), 'labelling_pin', gen_random_uuid())
+       values ($1, $2, $3, now() + ($4::int * interval '1 minute'), 'labelling_pin', gen_random_uuid())
        returning labelling_mode_id, expires_at`,
-      [labellingTokenHash(token), principal.accountId, principal.organizationId, LABELLING_MODE_MINUTES, revoked.rows[0].expires_at],
+      [labellingTokenHash(token), principal.accountId, principal.organizationId, LABELLING_MODE_MINUTES],
     );
     return { token, labellingModeId: minted.rows[0].labelling_mode_id, expiresAt: minted.rows[0].expires_at };
   });

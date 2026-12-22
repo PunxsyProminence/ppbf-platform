@@ -123,7 +123,7 @@ const NO_SESSION_GATE_ALLOWLIST = new Map<string, string>([
       + 'require one. devSignIn.ts refuses with a bare 404 unless the runtime is '
       + 'staging by two facts production cannot have (CONTAINER_APP_NAME and the '
       + 'staging database connection, read with pg\'s own parser), the enable '
-      + 'flag is set, the expiry has not passed, the secret header matches in '
+      + 'flag is set, the expiry is more than an hour off, the secret header matches in '
       + 'constant time behind a per-IP budget counted first, and the account is '
       + 'allowlisted (its gym too, when that list is set), not a platform owner '
       + 'and without master SHADOW access. Every use past the closed-door and '

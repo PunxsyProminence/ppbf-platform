@@ -1,8 +1,8 @@
 // Real PostgreSQL proof for the staging development sign-in (PR #2968, review
-// round 3: ChatGPT CHANGES 281f8743, findings 1 to 3).
+// round 3: ChatGPT CHANGES 281f8743, findings 1 to 3; round 3b keeps H7).
 //
 // WHY REAL POSTGRES. The findings are about rows: a session that outlives a
-// privilege change, a labelling row that outlives its parent, and close-now
+// privilege change, a labelling row that outlives the door, and close-now
 // SQL that has to find every door session. A mocked database answers whatever
 // it is told. Here the REAL dev-sign-in and labelling-mode route handlers and
 // the REAL auth functions run against an embedded Postgres built with the
@@ -13,8 +13,10 @@
 //      event_type check (the vocabulary migration admits 'dev_signin').
 //   2. A master SHADOW grant after a dev sign-in ends that session at once; a
 //      different account's session lives on; the door then refuses the account.
-//   3. A labelling mode started from a dev session ends when the door does;
-//      one started from an ordinary 24-hour session still lasts 60 minutes.
+//   3. A dev session ends 60 minutes before the door, so a labelling mode
+//      started from it (60 minutes, H7, unchanged) ends by the door's expiry,
+//      and none can start once the dev session has ended; a labelling mode
+//      from an ordinary 24-hour session also lasts exactly 60 minutes.
 //   4. The close-now SQL in docs/current/STAGING_DEV_SIGN_IN.md, read from the
 //      doc itself, revokes every session the door ever issued (an account
 //      taken off the allowlist while the door was open included) and the
@@ -95,8 +97,13 @@ const SECRET = 'fixture-secret-of-forty-characters-00000';
 const DEV_URL = 'http://localhost/api/pilot/auth/dev-sign-in';
 const MODE_URL = 'http://localhost/api/pilot/teach-shadow/labelling-mode';
 
-/** The door closes 20 minutes from the suite's start: inside the 60-minute labelling hour on purpose. */
-const DOOR_EXPIRES_AT = new Date(Date.now() + 20 * 60 * 1000);
+/**
+ * The door closes 80 minutes from the suite's start, so a dev session ends 20
+ * minutes from it (one labelling hour before the door, round 3b).
+ */
+const DOOR_EXPIRES_AT = new Date(Date.now() + 80 * 60 * 1000);
+const HOUR_MS = 60 * 60 * 1000;
+const DEV_SESSION_ENDS_AT = new Date(DOOR_EXPIRES_AT.getTime() - HOUR_MS);
 
 const DOOR_ENV: Record<string, string> = {
   CONTAINER_APP_NAME: 'app-ppbf-staging',
@@ -277,11 +284,11 @@ afterAll(async () => {
 });
 
 describe('the door against a real database', () => {
-  test('mints a real session that ends with the door, and its audit row under the real event_type check', async () => {
+  test('mints a real session that ends an hour before the door, and its audit row under the real event_type check', async () => {
     const { status, token } = await signIn(COACH);
     expect(status).toBe(200);
     expect(await sessionRow(token)).toMatchObject({ account_id: COACH, sign_in_method: 'magic_link', revoked_at: null });
-    expect((await sessionRow(token)).expires_at.getTime()).toBe(DOOR_EXPIRES_AT.getTime());
+    expect((await sessionRow(token)).expires_at.getTime()).toBe(DEV_SESSION_ENDS_AT.getTime());
 
     const { rows } = await client.query(
       `select entity_id, details from pilot.audit_events
@@ -314,16 +321,23 @@ describe('finding 1: a master SHADOW grant after a dev sign-in', () => {
   });
 });
 
-describe('finding 3: a labelling mode never outlives the session it came from', () => {
-  test('started from a dev session, it ends when the door does, not 60 minutes on', async () => {
+describe('finding 3: a labelling mode from a dev session ends by the door, and still lasts 60 minutes (H7)', () => {
+  test('started from a dev session, it lasts exactly 60 minutes and ends by the door\'s expiry', async () => {
     const { token } = await signIn(COACH);
     const labelling = await startLabelling(token);
-    expect(labelling.row.expires_at.getTime()).toBe(DOOR_EXPIRES_AT.getTime());
-    expect(labelling.endsAt).toBe(DOOR_EXPIRES_AT.toISOString());
-    expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', labelling.token))).toMatchObject({
-      accountId: COACH,
-      expiresAt: DOOR_EXPIRES_AT,
-    });
+    expect(labelling.row.expires_at.getTime() - labelling.row.created_at.getTime()).toBe(HOUR_MS);
+    expect(labelling.row.expires_at.getTime()).toBeLessThanOrEqual(DOOR_EXPIRES_AT.getTime());
+    expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', labelling.token))).toMatchObject({ accountId: COACH });
+  });
+
+  // Why that bound holds at the last moment too: a mode can start only from a
+  // live session, and the dev session is dead an hour before the door.
+  test('once the dev session has ended, no labelling mode can start from it', async () => {
+    const { token } = await signIn(COACH);
+    await client.query("update pilot.session_tokens set expires_at = now() - interval '1 second' where token_hash = $1", [hashToken(token)]);
+    const response = await startModeRoute(withToken(MODE_URL, 'POST', token));
+    expect(response.status).toBe(401);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '').toBe('');
   });
 
   test('started from an ordinary 24-hour session, it still lasts exactly 60 minutes (H7)', async () => {

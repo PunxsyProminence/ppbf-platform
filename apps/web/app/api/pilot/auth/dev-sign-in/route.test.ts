@@ -178,6 +178,8 @@ describe('a closed door on staging is refused like production: 404, and nothing 
   test.each([
     ['disabled', { PPBF_DEV_SIGNIN_ENABLED: undefined }],
     ['expired', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2020-01-01T00:00:00Z' }],
+    // Round 3b: a dev session ends 60 minutes before the door, so a door within the hour is closed.
+    ['expiry 59 minutes ahead', { PPBF_DEV_SIGNIN_EXPIRES_AT: new Date(Date.now() + 59 * 60 * 1000).toISOString() }],
     ['expiry missing', { PPBF_DEV_SIGNIN_EXPIRES_AT: undefined }],
     ['secret unset on the server', { PPBF_DEV_SIGNIN_SECRET: undefined }],
     ['account allowlist unset', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: undefined }],
@@ -332,13 +334,15 @@ describe('success issues the normal session for an allowlisted test account', ()
     expect(committedSessions[0][4]).toBe('microsoft');
   });
 
-  test('the session ends when the door does, if that is sooner', async () => {
-    const soon = new Date(Date.now() + 60 * 60 * 1000);
-    setEnv({ PPBF_DEV_SIGNIN_EXPIRES_AT: soon.toISOString() });
+  // Round 3b (App Overwatch, H7 kept): one labelling hour before the door, so a
+  // 60-minute labelling mode started from this session still ends by the door.
+  test('the session ends 60 minutes before the door, if that is sooner than 24 hours', async () => {
+    const door = new Date(Date.now() + 90 * 60 * 1000);
+    setEnv({ PPBF_DEV_SIGNIN_EXPIRES_AT: door.toISOString() });
     const response = await post('zz_test_athlete');
     expect(response.status).toBe(200);
-    expect((committedSessions[0][3] as Date).getTime()).toBe(soon.getTime());
-    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.maxAge).toBeLessThanOrEqual(3600);
+    expect((committedSessions[0][3] as Date).getTime()).toBe(door.getTime() - 60 * 60 * 1000);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.maxAge).toBeLessThanOrEqual(30 * 60);
   });
 
   test('if the audit row cannot be written, no session exists', async () => {

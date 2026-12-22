@@ -3451,7 +3451,7 @@
     "id": "app/api/pilot/auth/dev-sign-in/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/auth/dev-sign-in",
-    "gate": "none (session); STAGING ONLY: CONTAINER_APP_NAME app-ppbf-staging + staging database connection (pg's parser, no target query parameters), PPBF_DEV_SIGNIN_ENABLED, unexpired PPBF_DEV_SIGNIN_EXPIRES_AT, then a durable+volatile per-IP limit, PPBF_DEV_SIGNIN_SECRET header (constant time), account in PPBF_DEV_SIGNIN_ACCOUNT_IDS (and gym in PPBF_DEV_SIGNIN_ORGANIZATION_IDS when set)",
+    "gate": "none (session); STAGING ONLY: CONTAINER_APP_NAME app-ppbf-staging + staging database connection (pg's parser, no target query parameters), PPBF_DEV_SIGNIN_ENABLED, PPBF_DEV_SIGNIN_EXPIRES_AT more than 60 minutes ahead (a dev session ends an hour before it), then a durable+volatile per-IP limit, PPBF_DEV_SIGNIN_SECRET header (constant time), account in PPBF_DEV_SIGNIN_ACCOUNT_IDS (and gym in PPBF_DEV_SIGNIN_ORGANIZATION_IDS when set)",
     "rolesAdmitted": [],
     "athleteData": false,
     "writes": true,

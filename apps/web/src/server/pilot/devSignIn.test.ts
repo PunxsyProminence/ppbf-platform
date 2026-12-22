@@ -1,4 +1,5 @@
 import {
+  DEV_SESSION_DOOR_MARGIN_MS,
   MAX_EXPIRY_AHEAD_MS,
   devSessionMethod,
   devSignInSecretMatches,
@@ -111,6 +112,9 @@ describe('the door variables on staging', () => {
     ['expiry not a date', { PPBF_DEV_SIGNIN_EXPIRES_AT: 'next week' }, 'expiry_unset'],
     ['expiry passed', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T11:59:59Z' }, 'expired'],
     ['expiry exactly now', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T12:00:00Z' }, 'expired'],
+    // Round 3b: a dev session ends 60 minutes before the door, so a door within the hour is closed.
+    ['expiry 59 minutes ahead', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T12:59:00Z' }, 'expiry_too_close'],
+    ['expiry exactly 60 minutes ahead', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T13:00:00Z' }, 'expiry_too_close'],
     ['expiry more than 31 days ahead', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2027-01-23T12:00:01Z' }, 'expiry_too_far'],
     ['secret missing', { PPBF_DEV_SIGNIN_SECRET: undefined }, 'secret_unset'],
     ['secret 31 bytes', { PPBF_DEV_SIGNIN_SECRET: 'x'.repeat(31) }, 'secret_unset'],
@@ -123,6 +127,11 @@ describe('the door variables on staging', () => {
     ['organization allowlist set to only commas, no spaces', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: ',,' }, 'allowlist_unset'],
   ])('%s', (_label, change, reason) => {
     expect(reasonFor({ ...STAGING, ...change })).toBe(reason);
+  });
+
+  test('an expiry just over 60 minutes ahead is accepted', () => {
+    expect(reasonFor({ ...STAGING, PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T13:00:01Z' })).toBeNull();
+    expect(DEV_SESSION_DOOR_MARGIN_MS).toBe(60 * 60 * 1000);
   });
 
   test('an expiry 31 days ahead, with a zone offset, is accepted', () => {

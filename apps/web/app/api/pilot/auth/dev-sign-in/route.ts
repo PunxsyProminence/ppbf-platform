@@ -59,12 +59,12 @@ function notFound(): NextResponse {
  * (devSignIn.ts; docs/current/STAGING_DEV_SIGN_IN.md). Linked from no page.
  *
  * Every refusal is the same bare 404. Off staging, or with the door closed
- * (disabled, expiry unset or past, secret or allowlist unset), the route
- * returns before anything is read or written: no rate-limit bucket, no audit
- * row, so a production database never receives a row from this route and a
- * closed door costs nothing. With the door open, every attempt is first
- * counted per IP, before the secret is compared (the bootstrap route's
- * order); a success clears the bucket. Every outcome from the secret check on
+ * (disabled, expiry unset, past or within the hour, secret or allowlist
+ * unset), the route returns before anything is read or written: no rate-limit
+ * bucket, no audit row, so a production database never receives a row from
+ * this route and a closed door costs nothing. With the door open, every
+ * attempt is first counted per IP, before the secret is compared (the
+ * bootstrap route's order); a success clears the bucket. Every outcome from the secret check on
  * is audited as event 'dev_signin'. A limited attempt is logged, not audited,
  * so the per-IP limit also bounds the audit rows a stranger can cause.
  */
