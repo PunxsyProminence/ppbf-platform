@@ -8,7 +8,8 @@
  *   3 decimals (half up) before it is judged, so the number shown is the number judged: 1.0195 reads 1.020 and does not meet it.
  * - After a refractometer reading at 1.020 or above, a retest waits 48 hours (MSHSAA 2025-26, S9). A reading taken sooner does not meet the
  *   criterion, whatever it reads.
- * - Every result keeps the method, the time the sample was tested and the source-policy version it was judged under.
+ * - Every result keeps the method, the time the sample was tested and the source-policy version it was judged under; a colour reading also
+ *   keeps the colour as recorded, and a strip reading its number. A colour is never compared with anything.
  * - A reagent-strip or urine-colour reading is kept and labelled lower confidence, and NEVER meets the criterion. A urinometer reading is kept
  *   and never meets it either: refractometer only.
  * - No single reading is a clearance. Nothing here says cleared, writes a clearance, refuses a save or names a condition.
@@ -69,6 +70,8 @@ export interface HydrationReading {
   readonly specificGravity: number | null;
   /** When the sample was tested: ISO 8601 with a zone (Z or +hh:mm). */
   readonly testedAt: string;
+  /** The urine colour as recorded from the chart (a scale number or its label). Kept and shown, never compared: no colour is a pass (D20). */
+  readonly colourObservation?: number | string | null;
 }
 
 export type HydrationOutcome =
@@ -87,6 +90,8 @@ export interface HydrationCheckResult {
   /** The reading rounded to 3 decimals: the value judged, shown and stored (M7 plans numeric(5,3)). As given when it is not a usable number. */
   readonly specificGravity: number | null;
   readonly testedAt: string;
+  /** The colour as recorded, exactly as given; null when none was recorded. Never used for the verdict. */
+  readonly colourObservation: number | string | null;
   readonly policyVersion: string;
   /** After a reading at or above the cutoff, or inside a wait: when a retest first counts. null when unknown or not needed. */
   readonly retestNotBefore: string | null;
@@ -94,23 +99,41 @@ export interface HydrationCheckResult {
   readonly line: string;
 }
 
-const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const ISO_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2}))$/;
 const HOUR_MS = 60 * 60 * 1000;
 
+const isLeapYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+const daysInMonth = (year: number, month: number) => [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+
+/**
+ * The instant a time names, or null. Every calendar part is checked first, because Date.parse rolls an impossible date forward (30 February
+ * becomes 2 March), which could move an earlier failure past the reading it should hold back.
+ */
 function instant(text: string): number | null {
-  if (!ISO_WITH_ZONE.test(text)) return null;
+  const parts = typeof text === 'string' ? ISO_WITH_ZONE.exec(text) : null;
+  if (!parts) return null;
+  const [year, month, day, hour, minute] = parts.slice(1, 6).map(Number);
+  const [second, zoneHour, zoneMinute] = [parts[6], parts[7], parts[8]].map((part) => (part === undefined ? 0 : Number(part)));
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
+  if (hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return null;
   const ms = Date.parse(text);
   return Number.isFinite(ms) ? ms : null;
 }
 
 /**
  * The reading in thousandths, rounded half up (1.0195 -> 1020), so the verdict, the line and a 3-decimal store all hold the same value.
- * null when it is not a usable number. Water reads 1.000, so a urine reading below it is a slip, not a reading; it fails closed.
+ * null when it is not a usable number. Water reads 1.000, so a urine reading below it is a slip, not a reading; it fails closed, and it is
+ * refused BEFORE rounding, so 0.9999 cannot round up to 1.000 and count.
  */
 function thousandths(gravity: number | null): number | null {
-  if (typeof gravity !== 'number' || !Number.isFinite(gravity)) return null;
-  const value = Math.round(Number((gravity * 1000).toFixed(6)));
-  return value >= 1000 ? value : null;
+  if (typeof gravity !== 'number' || !Number.isFinite(gravity) || gravity < 1) return null;
+  return Math.round(Number((gravity * 1000).toFixed(6)));
+}
+
+/** A recorded colour as display text, or '' when there is none. */
+function colourText(observation: number | string | null | undefined): string {
+  if (typeof observation === 'number') return Number.isFinite(observation) ? String(observation) : '';
+  return typeof observation === 'string' ? observation.trim() : '';
 }
 
 const asText = (value: number) => (value / 1000).toFixed(3);
@@ -134,10 +157,11 @@ export function checkHydrationReading(reading: HydrationReading, earlier: readon
   const methodLabel = HYDRATION_METHOD_LABELS[reading.method] ?? 'Unknown method';
   const lowerConfidence = LOWER_CONFIDENCE.has(reading.method);
   const value = thousandths(reading.specificGravity);
-  const shown = value === null ? '' : ` ${asText(value)}`;
+  const colour = colourText(reading.colourObservation);
+  const shown = reading.method === 'urine_colour' && colour !== '' ? `, recorded as ${colour}` : value === null ? '' : ` ${asText(value)}`;
   const base = {
     method: reading.method, methodLabel, lowerConfidence, specificGravity: value === null ? reading.specificGravity : value / 1000,
-    testedAt: reading.testedAt, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
+    testedAt: reading.testedAt, colourObservation: reading.colourObservation ?? null, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
   };
   const result = (outcome: HydrationOutcome, retestNotBefore: number | null, line: string): HydrationCheckResult => (
     { ...base, outcome, meetsCriterion: outcome === 'below_cutoff', retestNotBefore: retestNotBefore === null ? null : new Date(retestNotBefore).toISOString(), line }

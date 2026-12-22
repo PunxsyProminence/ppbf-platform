@@ -116,6 +116,37 @@ describe('a refractometer reading', () => {
     expect(both).toMatchObject({ outcome: 'retest_too_soon', retestNotBefore: null });
     expect(both.line).toBe('Refractometer reading 1.005: taken within 48 hours of a reading at 1.020 or above, so it does not count for this step.');
   });
+
+  it('refuses a raw number below 1.000 before rounding: 0.9999, 0.9995 and 0.99995 are unreadable, 1.0000 is read', () => {
+    for (const gravity of [0.9999, 0.9995, 0.99995, 0.9994]) {
+      expect({ gravity, result: checkHydrationReading(refractometer(gravity)) }).toMatchObject({ gravity, result: { outcome: 'unreadable', meetsCriterion: false, specificGravity: gravity } });
+      // Nor does such a number count as a reading elsewhere: as a strip it shows no number.
+      expect(checkHydrationReading({ method: 'reagent_strip', specificGravity: gravity, testedAt: T0 }).line).toBe('Reagent strip reading: lower confidence, not accepted for this step (refractometer only).');
+    }
+    expect(checkHydrationReading(refractometer(1.0))).toMatchObject({ outcome: 'below_cutoff', specificGravity: 1, line: 'Refractometer reading 1.000: below 1.020, meets this step.' });
+  });
+
+  it.each([
+    ['30 February', '2026-02-30T10:00:00Z'], ['31 April', '2026-04-31T10:00:00Z'], ['month 13', '2026-13-01T10:00:00Z'], ['month 0', '2026-00-10T10:00:00Z'],
+    ['day 0', '2026-03-00T10:00:00Z'], ['hour 25', '2026-12-01T25:00:00Z'], ['minute 60', '2026-12-01T10:60:00Z'], ['second 60', '2026-12-01T10:00:60Z'],
+    ['29 February in 2026 (not a leap year)', '2026-02-29T10:00:00Z'], ['29 February in 2100 (not a leap year)', '2100-02-29T10:00:00Z'], ['zone +25:00', '2026-12-01T10:00:00+25:00'],
+  ])('an impossible time (%s) is unreadable, never rolled forward', (_name, testedAt) => {
+    expect(checkHydrationReading(refractometer(1.01, testedAt))).toMatchObject({ outcome: 'unreadable', meetsCriterion: false });
+  });
+
+  it('29 February in a leap year is a real date', () => {
+    expect(checkHydrationReading(refractometer(1.01, '2028-02-29T10:00:00Z'))).toMatchObject({ outcome: 'below_cutoff' });
+    expect(checkHydrationReading(refractometer(1.01, '2000-02-29T10:00:00-05:00'))).toMatchObject({ outcome: 'below_cutoff' });
+  });
+
+  it('an earlier failure with an impossible date is an unreadable time (the wait cannot be checked), never a reading in the future', () => {
+    // Date.parse would roll 30 February 2026 to 2 March and 31 April to 1 May, after these readings, and the failure would be ignored.
+    for (const [failedAt, readAt] of [['2026-02-30T10:00:00Z', '2026-03-01T12:00:00Z'], ['2026-04-31T10:00:00Z', '2026-04-30T23:00:00Z'], ['2026-02-29T10:00:00Z', '2026-02-28T23:00:00Z']]) {
+      const result = checkHydrationReading(refractometer(1.01, readAt), [refractometer(1.03, failedAt)]);
+      expect({ failedAt, outcome: result.outcome, meets: result.meetsCriterion, retestNotBefore: result.retestNotBefore }).toEqual({ failedAt, outcome: 'retest_too_soon', meets: false, retestNotBefore: null });
+      expect(result.line).toBe('Refractometer reading 1.010: an earlier reading at 1.020 or above has no readable time, so the wait cannot be checked; this reading does not count for this step.');
+    }
+  });
 });
 
 describe('strip, colour and urinometer readings', () => {
@@ -129,6 +160,25 @@ describe('strip, colour and urinometer readings', () => {
     const result = checkHydrationReading({ method: 'urine_colour', specificGravity: null, testedAt: T0 });
     expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: true, specificGravity: null });
     expect(result.line).toBe('Urine colour reading: lower confidence, not accepted for this step (refractometer only).');
+    expect(result.colourObservation).toBeNull();
+  });
+
+  it.each([[3, '3'], [1, '1'], ['pale yellow', 'pale yellow'], ['  8 ', '8']])('a urine colour reading keeps the colour as recorded (%p) and still never meets the criterion', (observation, shown) => {
+    const result = checkHydrationReading({ method: 'urine_colour', specificGravity: null, testedAt: T0, colourObservation: observation });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: true, colourObservation: observation });
+    expect(result.line).toBe(`Urine colour reading, recorded as ${shown}: lower confidence, not accepted for this step (refractometer only).`);
+  });
+
+  it('a recorded colour never changes a refractometer verdict', () => {
+    for (const colourObservation of [1, 8, 'dark', null, undefined]) {
+      for (const gravity of [1.01, 1.025]) {
+        const withColour = checkHydrationReading({ ...refractometer(gravity), colourObservation });
+        const { colourObservation: kept, ...rest } = withColour;
+        const { colourObservation: none, ...plain } = checkHydrationReading(refractometer(gravity));
+        expect({ colourObservation, gravity, rest }).toEqual({ colourObservation, gravity, rest: plain });
+        expect({ kept, none }).toEqual({ kept: colourObservation ?? null, none: null });
+      }
+    }
   });
 
   it('a urinometer reading is kept and never meets the criterion (refractometer only); D20 does not label it lower confidence', () => {
@@ -160,7 +210,7 @@ describe('every result is a record a coach can read', () => {
     for (const [index, result] of results.slice(0, samples.length).entries()) {
       expect(result).toMatchObject({
         method: samples[index].method, methodLabel: HYDRATION_METHOD_LABELS[samples[index].method], specificGravity: samples[index].specificGravity,
-        testedAt: samples[index].testedAt, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
+        testedAt: samples[index].testedAt, colourObservation: null, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
       });
     }
     expect(new Set(results.map((result) => result.outcome))).toEqual(new Set(['below_cutoff', 'at_or_above_cutoff', 'unreadable', 'method_not_accepted', 'retest_too_soon']));
