@@ -160,10 +160,10 @@ function evaluate(preObservations?: readonly BehaviourObservation[]) {
 }
 
 describe('single-case design inside the lesson gate', () => {
-  test('counting alone validates the lesson, baseline unseen', () => {
+  test('counting alone does not validate the lesson: no comparison, no lesson (ruling C, fails closed)', () => {
     const result = evaluate();
-    expect(result.blockers).toEqual([]);
-    expect(result.eligible).toBe(true);
+    expect(result.blockers).toEqual(['SCD_POLICY_MISSING']);
+    expect(result.eligible).toBe(false);
     expect(result.singleCase).toBeNull();
   });
 
@@ -244,7 +244,8 @@ describe('single-case design inside the lesson gate', () => {
 
     // A perfect effect does not rescue a lesson drawn from an unestablished
     // pattern. Every blocker survives.
-    for (const blocker of withoutScd.blockers) {
+    // (The counting-only run also carries SCD_POLICY_MISSING, which the comparison clears by being supplied.)
+    for (const blocker of withoutScd.blockers.filter((item) => item !== 'SCD_POLICY_MISSING')) {
       expect(withScd.blockers).toContain(blocker);
     }
     expect(withScd.eligible).toBe(false);
@@ -267,8 +268,8 @@ describe('single-case design inside the lesson gate', () => {
     expect({ ...result, excluded: [] }).toEqual(clean);
   });
 
-  test('an SCD policy with no baseline is refused, not silently skipped', () => {
-    expect(() => evaluateValidatedAthleteLesson({
+  test('an SCD policy with no baseline abstains and blocks, never silently skipped', () => {
+    const result = evaluateValidatedAthleteLesson({
       organizationId: ORG,
       athleteId: ATHLETE,
       behaviourKey: BEHAVIOUR,
@@ -279,7 +280,12 @@ describe('single-case design inside the lesson gate', () => {
       policy,
       asOf: AS_OF,
       singleCaseDesignPolicy: scdPolicy,
-    })).toThrow(/not a comparison/);
+      dualCriterionRule: cdcRule,
+      improvementDirection: 'decrease',
+    });
+    expect(result.blockers).toContain('SCD_POLICY_MISSING');
+    expect(result.singleCase).toBeNull();
+    expect(result.eligible).toBe(false);
   });
 
   test('human review remains required either way', () => {

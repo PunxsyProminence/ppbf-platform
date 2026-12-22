@@ -341,7 +341,9 @@ export interface EvaluateAthleteLessonInput {
   readonly asOf: string;
 
   /**
-   * Optional single-case design comparison. Supply all three or none.
+   * Single-case design comparison (ruling C). Required for a lesson to be
+   * eligible: supply all four inputs, or the lesson is blocked with
+   * SCD_POLICY_MISSING.
    *
    * Counting post-intervention occurrences cannot distinguish an intervention
    * that worked from a kid who was already improving before anyone intervened.
@@ -637,28 +639,27 @@ export function evaluateValidatedAthleteLesson(
     policyVersion: policy.policyVersion,
   });
 
-  // ── single-case design (optional; additive blockers only) ────────────────
+  // ── single-case design (ruling C; required, fails closed) ────────────────
   //
-  // Same asymmetry as the pattern ladder: this can only ever add a blocker.
-  // A lesson the counting rules refused stays refused, and no p-value clears
-  // a human-review or authorization gate.
+  // Ruling C (OD-2026-12-20-001) and D2 A: a lesson worked only when BOTH
+  // tests say effect, so counting alone never makes one eligible. A missing
+  // single-case policy, dual-criterion rule or comparison input (baseline
+  // readings, improvement direction) abstains and blocks. This can only ever
+  // add a blocker, and no p-value clears a human-review or authorization gate.
   let singleCase: RulingCAssessment | null = null;
-  if (input.singleCaseDesignPolicy) {
-    if (!input.preObservations || !input.improvementDirection) {
-      throw new TypeError(
-        'SCD_POLICY_MISSING: a single-case design policy requires preObservations and improvementDirection. '
-        + 'A post-intervention series with no baseline is not a comparison.',
-      );
-    }
+  if (
+    !input.singleCaseDesignPolicy
+    || !input.dualCriterionRule
+    || !input.preObservations
+    || !input.improvementDirection
+  ) {
+    blockers.push('SCD_POLICY_MISSING');
+  } else {
     if (preAdmission) {
       excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
       // No boundary, no comparison: singleCase stays null (see inPhase above).
-      // No dual-criterion rule, no ruling C: the comparison abstains and the
-      // lesson is blocked, never decided by one test alone (D2 A, fails closed).
-      if (!input.dualCriterionRule) {
-        blockers.push('SCD_POLICY_MISSING');
-      } else if (Number.isFinite(boundaryMs)) {
+      if (Number.isFinite(boundaryMs)) {
         // Straddling attempts (above) are in neither series, and neither is a
         // session under way when the intervention began (D25: decided by AI
         // on 2026-12-20 under Jason's overnight delegation, awaiting his

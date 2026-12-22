@@ -343,6 +343,14 @@ export { assertPatternInferencePolicy };
 // comparison). The baseline trend screen (W6): the last three baseline points
 // against the earlier ones by NAP; above the bar, the athlete was already
 // improving and the lesson cannot take the credit.
+//
+// PPBF ADAPTATION, NOT A REPRODUCTION. Fisher, Kelley & Lomas (2003) Table 1
+// (p. 399) needs 8 of 10 treatment points beyond both lines. PPBF instead uses
+// the exact one-tailed binomial tail at the injected alpha, which at alpha
+// 0.05 needs 9 of 10 (8 of 10 gives p = 0.0546875). The values come only from
+// the injected policy. Fisher et al. computed the split-middle-style trend by
+// least squares in their computerized study (pp. 394-395), so least squares
+// here is not a departure from them.
 
 export interface DualCriterionRule {
   readonly baselinePoints: number;
@@ -458,8 +466,10 @@ export function conservativeDualCriterion(
 // points, the joint rate is NOT the product of the two. What the joint rate
 // actually is on PPBF-style data, including under autocorrelation, is for the
 // simulation lane to measure. The CDC here is the PPBF adaptation of Fisher,
-// Kelley & Lomas (2003): least-squares trend, a baseline NAP screen and an
-// immediacy rule (see conservativeDualCriterion above).
+// Kelley & Lomas (2003): least-squares trend (as in their computerized study,
+// pp. 394-395), a baseline NAP screen and an exact binomial tail that needs 9
+// of 10 at alpha 0.05 where their Table 1 (p. 399) needs 8 of 10; see the note
+// above conservativeDualCriterion.
 
 export interface RulingCAssessment {
   /** The combined verdict, in the existing single-case vocabulary. */
