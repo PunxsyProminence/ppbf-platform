@@ -63,6 +63,10 @@ export const AUDIT_EVENT_TYPES = [
   // child's -- recorded as its own event, who read whose, so it is never
   // invisible and never a bare 'update'.
   'shadow_review_exchange_read',
+  // Owner 2026-12-22 ("let do the back door ... we will close it later"): the
+  // staging-only development sign-in (devSignIn.ts). Its own event, issued or
+  // refused with a reason, so it is never mistaken for a real 'login'.
+  'dev_signin',
 ] as const;
 
 export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number];

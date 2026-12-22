@@ -12,6 +12,12 @@
 -- human-review ticket. Apply this before deploying that code, or every such
 -- read fails on 23514 and the reviewer sees nothing.
 --
+-- Then 'dev_signin' (2026-12-22): the staging-only development sign-in
+-- (apps/web/src/server/pilot/devSignIn.ts) audits every use under it. Apply
+-- before deploying that code: without it the sign-in refuses (no session is
+-- minted without its audit row). Production needs it too, as the schema check
+-- compares this constraint, though the route never runs there.
+--
 -- THE BUG THIS FIXES, concretely: apps/web/app/api/pilot/shadow/upload/route.ts
 -- classifies an upload as a research requirement, writes the requirement row,
 -- and then calls writePilotAuditEvent with event_type
@@ -74,7 +80,8 @@ alter table pilot.audit_events
     'payment_account_connected',
     'payment_account_disconnected',
     'microsoft_identity_mismatch',
-    'shadow_review_exchange_read'
+    'shadow_review_exchange_read',
+    'dev_signin'
   ));
 
 comment on column pilot.audit_events.event_type is

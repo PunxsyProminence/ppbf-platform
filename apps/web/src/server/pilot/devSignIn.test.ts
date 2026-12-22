@@ -1,0 +1,125 @@
+import {
+  MAX_EXPIRY_AHEAD_MS,
+  devSessionMethod,
+  devSignInSecretMatches,
+  isStagingRuntime,
+  readDevSignInConfig,
+} from './devSignIn';
+
+const NOW = new Date('2026-12-22T12:00:00Z');
+const SECRET = 'fixture-secret-of-forty-characters-00000';
+const STAGING_DB = 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com:5432/ppbf_staging?sslmode=require';
+const PRODUCTION_DB = 'postgresql://u:p@ppbf-pg-195892.postgres.database.azure.com:5432/postgres?sslmode=require';
+
+const DOOR = {
+  PPBF_DEV_SIGNIN_ENABLED: 'true',
+  PPBF_DEV_SIGNIN_SECRET: SECRET,
+  PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-29T12:00:00Z',
+  PPBF_DEV_SIGNIN_ACCOUNT_IDS: 'zz_test_athlete, zz_test_coach',
+};
+const STAGING = { CONTAINER_APP_NAME: 'app-ppbf-staging', AZURE_POSTGRES_CONNECTION_STRING: STAGING_DB, ...DOOR };
+
+function reasonFor(env: Record<string, string | undefined>): string | null {
+  const read = readDevSignInConfig(env, NOW);
+  return read.ok ? null : read.reason;
+}
+
+describe('staging is identified by the container app name AND the staging database', () => {
+  test('staging passes', () => {
+    expect(isStagingRuntime(STAGING)).toBe(true);
+  });
+
+  test.each([
+    ['production, with every door variable copied onto it', { ...STAGING, CONTAINER_APP_NAME: 'app-ppbf-production', AZURE_POSTGRES_CONNECTION_STRING: PRODUCTION_DB }],
+    ['the production app name over the staging database', { ...STAGING, CONTAINER_APP_NAME: 'app-ppbf-production' }],
+    ['the staging app name over the production database', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: PRODUCTION_DB }],
+    ['no container app name (a laptop, CI)', { ...STAGING, CONTAINER_APP_NAME: undefined }],
+    ['the staging database name on another server', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: 'postgresql://u:p@ppbf-pg-195892.postgres.database.azure.com/ppbf_staging' }],
+    ['a staging-looking server with the production database name', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com/postgres' }],
+    ['a look-alike host under another domain', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: 'postgresql://u:p@ppbf-pg-staging-x.postgres.database.azure.com.evil.test/ppbf_staging' }],
+    ['a loopback database', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: 'postgresql://u:p@127.0.0.1:5432/ppbf_staging' }],
+    ['no connection string', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: undefined }],
+    ['a connection string that is not a URL', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: 'host=ppbf-pg-staging-ab12cd dbname=ppbf_staging' }],
+  ])('%s is refused as not_staging', (_label, env) => {
+    expect(isStagingRuntime(env)).toBe(false);
+    expect(reasonFor(env)).toBe('not_staging');
+  });
+
+  test('not_staging wins over every other gate: production is refused before the door variables are read', () => {
+    expect(reasonFor({ CONTAINER_APP_NAME: 'app-ppbf-production', AZURE_POSTGRES_CONNECTION_STRING: PRODUCTION_DB })).toBe('not_staging');
+  });
+});
+
+describe('the door variables on staging', () => {
+  test('a fully configured staging door opens', () => {
+    const read = readDevSignInConfig(STAGING, NOW);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect([...read.config.accountIds]).toEqual(['zz_test_athlete', 'zz_test_coach']);
+      expect(read.config.expiresAt.toISOString()).toBe('2026-12-29T12:00:00.000Z');
+    }
+  });
+
+  test.each([
+    ['disabled: unset', { PPBF_DEV_SIGNIN_ENABLED: undefined }, 'disabled'],
+    ['disabled: 1 is not true', { PPBF_DEV_SIGNIN_ENABLED: '1' }, 'disabled'],
+    ['disabled: false', { PPBF_DEV_SIGNIN_ENABLED: 'false' }, 'disabled'],
+    ['expiry missing', { PPBF_DEV_SIGNIN_EXPIRES_AT: undefined }, 'expiry_unset'],
+    ['expiry a date without a time', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-29' }, 'expiry_unset'],
+    ['expiry without a zone', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-29T12:00:00' }, 'expiry_unset'],
+    ['expiry not a date', { PPBF_DEV_SIGNIN_EXPIRES_AT: 'next week' }, 'expiry_unset'],
+    ['expiry passed', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T11:59:59Z' }, 'expired'],
+    ['expiry exactly now', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-22T12:00:00Z' }, 'expired'],
+    ['expiry more than 31 days ahead', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2027-01-23T12:00:01Z' }, 'expiry_too_far'],
+    ['secret missing', { PPBF_DEV_SIGNIN_SECRET: undefined }, 'secret_unset'],
+    ['secret 31 bytes', { PPBF_DEV_SIGNIN_SECRET: 'x'.repeat(31) }, 'secret_unset'],
+    ['allowlist missing', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: undefined }, 'allowlist_unset'],
+    ['allowlist only commas', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: ' , ,' }, 'allowlist_unset'],
+  ])('%s', (_label, change, reason) => {
+    expect(reasonFor({ ...STAGING, ...change })).toBe(reason);
+  });
+
+  test('an expiry 31 days ahead, with a zone offset, is accepted', () => {
+    const ahead = new Date(NOW.getTime() + MAX_EXPIRY_AHEAD_MS).toISOString();
+    expect(reasonFor({ ...STAGING, PPBF_DEV_SIGNIN_EXPIRES_AT: ahead })).toBeNull();
+    expect(reasonFor({ ...STAGING, PPBF_DEV_SIGNIN_EXPIRES_AT: '2026-12-29T07:00:00-05:00' })).toBeNull();
+  });
+});
+
+describe('the secret compare', () => {
+  test('only the exact secret matches', () => {
+    expect(devSignInSecretMatches(SECRET, SECRET)).toBe(true);
+    expect(devSignInSecretMatches(` ${SECRET} `, SECRET)).toBe(true);
+    expect(devSignInSecretMatches(SECRET.slice(0, -1), SECRET)).toBe(false);
+    expect(devSignInSecretMatches(`${SECRET}0`, SECRET)).toBe(false);
+    expect(devSignInSecretMatches(SECRET.toUpperCase(), SECRET)).toBe(false);
+    expect(devSignInSecretMatches(null, SECRET)).toBe(false);
+    expect(devSignInSecretMatches('', SECRET)).toBe(false);
+    expect(devSignInSecretMatches('', '')).toBe(false);
+  });
+});
+
+describe('the session records the method the account\'s own sign-in would', () => {
+  test.each([
+    ['local athlete', 'athlete', 'athlete', 'ppbf_local', 'pin'],
+    ['Microsoft organization admin', 'organization_admin', 'organization_admin', 'microsoft', 'microsoft'],
+    ['Microsoft board member', 'board', 'board', 'microsoft', 'microsoft'],
+    ['coach provisioned as microsoft', 'coach', 'coach', 'microsoft', 'magic_link'],
+    ['coach on magic_link', 'coach', 'coach', 'magic_link', 'magic_link'],
+    ['parent: password, never magic_link (no lasting credential)', 'parent', 'parent', 'microsoft', 'password'],
+    ['Microsoft admin acting as coach in its home gym', 'organization_admin', 'coach', 'microsoft', 'microsoft'],
+  ] as const)('%s', (_label, role, membershipRole, authProvider, method) => {
+    expect(devSessionMethod({ role, membershipRole, authProvider, isPlatformOwner: false })).toBe(method);
+  });
+
+  test.each([
+    ['a local coach (privileged local sessions are revoked on use)', 'coach', 'coach', 'ppbf_local'],
+    ['a local organization admin', 'organization_admin', 'organization_admin', 'ppbf_local'],
+    ['an athlete that is not a local account', 'athlete', 'athlete', 'microsoft'],
+    ['an organization admin on magic_link', 'organization_admin', 'organization_admin', 'magic_link'],
+    ['a coach whose membership is organization admin', 'coach', 'organization_admin', 'microsoft'],
+    ['a platform_owner membership on a non-owner account', 'organization_admin', 'platform_owner', 'microsoft'],
+  ] as const)('refuses %s', (_label, role, membershipRole, authProvider) => {
+    expect(devSessionMethod({ role, membershipRole, authProvider, isPlatformOwner: false })).toBeNull();
+  });
+});
