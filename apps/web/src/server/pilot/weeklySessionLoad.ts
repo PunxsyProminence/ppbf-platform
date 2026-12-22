@@ -349,6 +349,53 @@ export function readLoadJumps(
   return readings;
 }
 
+/** A load comparison that cannot be made yet because attended sessions are
+ * unrated: what is missing, in words. No load figure and no ratio
+ * (OD-2026-11-17-004: the ratio stays silent; no imputed numbers). */
+export interface LoadWaitingReading {
+  athlete_id: string;
+  missing: string[];
+}
+
+/**
+ * Pure (D7, build item 18): the athletes for whom partly rated weeks are what
+ * stops readLoadJumps from reading them. This week has sessions, at least one
+ * week in the window is partly rated, the athlete rates some sessions, and the
+ * history floor (LOAD_JUMP_MIN_PRIOR_WEEKS) would be met once those weeks
+ * counted. Too little history or nothing this week stays silent, as before.
+ */
+export function readLoadWaiting(
+  rows: readonly WeeklyLoadRow[],
+  coverage: readonly WeeklyCoverageRow[],
+): LoadWaitingReading[] {
+  const athletes = new Set(
+    rows.filter((row) => row.week_index >= 0 && row.week_index <= LOAD_JUMP_PRIOR_WEEKS).map((row) => row.athlete_id),
+  );
+  const waiting: LoadWaitingReading[] = [];
+  for (const athleteId of athletes) {
+    const [thisWeek, ...usualWeeks] = readLoadWeekCoverage(coverage, athleteId);
+    if (thisWeek.status !== 'logged' && thisWeek.status !== 'partly_logged') continue;
+    const partly = usualWeeks.filter((week) => week.status === 'partly_logged');
+    if (thisWeek.status === 'logged' && partly.length === 0) continue;
+    if (usualWeeks.filter((week) => week.status !== 'not_logged').length < LOAD_JUMP_MIN_PRIOR_WEEKS) continue;
+
+    const missing: string[] = [];
+    if (thisWeek.status === 'partly_logged') {
+      missing.push(`Ratings for this week: ${thisWeek.rated} of ${thisWeek.attended} attended sessions have a rating and minutes.`);
+    }
+    if (partly.length > 0) {
+      const rated = partly.reduce((sum, week) => sum + week.rated, 0);
+      const attended = partly.reduce((sum, week) => sum + week.attended, 0);
+      missing.push(
+        `Ratings for the usual week: ${partly.length} of the ${LOAD_JUMP_PRIOR_WEEKS} weeks before `
+        + `${partly.length === 1 ? 'is' : 'are'} partly rated (${rated} of ${attended} sessions rated).`,
+      );
+    }
+    waiting.push({ athlete_id: athleteId, missing });
+  }
+  return waiting;
+}
+
 /** The plain numbers an under-18 athlete and their parents read for a
  * confirmed load-jump gap (OD-2026-11-17-004, OW25-31 A): sessions and minutes
  * this week, against the low-high range of the usual weeks. */

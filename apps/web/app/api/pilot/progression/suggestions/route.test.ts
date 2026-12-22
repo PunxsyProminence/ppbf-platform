@@ -5,7 +5,7 @@ import { athleteIdsForCoach } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { getAthletesForCoach } from '@/src/server/pilot/entities';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { getGapSuggestions } from '@/src/server/pilot/progressionSuggestions';
+import { getSuggestionBoard } from '@/src/server/pilot/suggestionBoard';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -29,16 +29,13 @@ jest.mock('@/src/server/pilot/coachAthleteRoster', () => {
   return { ...actual, organizationActionableRoster: jest.fn() };
 });
 
-jest.mock('@/src/server/pilot/progressionSuggestions', () => {
-  const actual = jest.requireActual('@/src/server/pilot/progressionSuggestions');
-  return { ...actual, getGapSuggestions: jest.fn() };
-});
+jest.mock('@/src/server/pilot/suggestionBoard', () => ({ getSuggestionBoard: jest.fn() }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockCoachIds = athleteIdsForCoach as jest.Mock;
 const mockForCoach = getAthletesForCoach as jest.Mock;
 const mockForOrg = organizationActionableRoster as jest.Mock;
-const mockSuggestions = getGapSuggestions as jest.Mock;
+const mockSuggestions = getSuggestionBoard as jest.Mock;
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -89,14 +86,14 @@ describe('suggestions stay staff-side', () => {
       { athlete_id: 'ath-1', full_name: 'Jordan Doe' },
       { athlete_id: 'ath-2', full_name: 'Riley Doe' },
     ]);
-    mockSuggestions.mockImplementation(async (_organizationId: string, athleteIds: string[]) =>
+    mockSuggestions.mockImplementation(async (_actor: unknown, athleteIds: string[]) =>
       athleteIds.map((athleteId) => ({ ...SUGGESTION, athlete_id: athleteId })),
     );
 
     const payload = await (await GET(request())).json();
 
     expect(mockForOrg).toHaveBeenCalledWith('org-1');
-    expect(mockSuggestions).toHaveBeenCalledWith('org-1', ['ath-1', 'ath-2']);
+    expect(mockSuggestions).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), ['ath-1', 'ath-2']);
     expect(payload.items.map((item: { full_name: string }) => item.full_name)).toEqual(['Jordan Doe', 'Riley Doe']);
     expect(payload.items[0].rule).toBe('readiness_falling');
     // Neither the "my athletes" list nor the unfiltered display read decides it.
@@ -113,7 +110,7 @@ describe('suggestions stay staff-side', () => {
 
     expect(mockForOrg).toHaveBeenCalledTimes(1);
     expect(mockForOrg).toHaveBeenCalledWith('org-2');
-    expect(mockSuggestions).toHaveBeenCalledWith('org-2', ['ath-7']);
+    expect(mockSuggestions).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-2' }), ['ath-7']);
   });
 
   test('an organization admin reads the whole roster', async () => {

@@ -8,6 +8,7 @@ import {
   getFamilyGapReaders,
   readAthleteDobForFamilyWording,
 } from '@/src/server/pilot/progressionSuggestions';
+import { assertSuggestionStillConfirmable } from '@/src/server/pilot/suggestionBoard';
 
 export const runtime = 'nodejs';
 
@@ -71,6 +72,18 @@ export async function POST(request: NextRequest) {
     }
 
     await assertActorCanAccessAthlete(principal, body.athlete_id);
+
+    // D7: confirming a suggestion is re-checked against the records as they are
+    // now. A gap the coach files by hand is never checked or blocked.
+    if (body.detected_from?.startsWith('deterministic_rule:')) {
+      await assertSuggestionStillConfirmable({
+        organizationId: principal.organizationId,
+        athleteId: body.athlete_id,
+        detectedFrom: body.detected_from,
+        gapType: body.gap_type,
+        detectionData: body.detection_data,
+      });
+    }
 
     const gap = await createProgressionGap({
       organizationId: principal.organizationId,

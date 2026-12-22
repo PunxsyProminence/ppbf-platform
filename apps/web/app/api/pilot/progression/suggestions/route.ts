@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access';
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { getGapSuggestions } from '@/src/server/pilot/progressionSuggestions';
+import { getSuggestionBoard } from '@/src/server/pilot/suggestionBoard';
 
 export const runtime = 'nodejs';
 
@@ -33,8 +33,8 @@ export async function GET(request: NextRequest) {
         : [];
 
     const names = new Map(roster.map((athlete) => [athlete.athlete_id, athlete.full_name]));
-    const suggestions = await getGapSuggestions(
-      principal.organizationId,
+    const suggestions = await getSuggestionBoard(
+      principal,
       roster.map((athlete) => athlete.athlete_id),
     );
 

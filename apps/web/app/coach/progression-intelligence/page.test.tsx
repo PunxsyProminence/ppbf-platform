@@ -498,6 +498,29 @@ describe('deterministic gap suggestions', () => {
     expect(capture.gapPosts).toHaveLength(0);
   });
 
+  test('a waiting suggestion lists what is missing, cannot be confirmed, and a warning leaves Confirm available', async () => {
+    const capture = { gapPosts: [] as unknown[] };
+    global.fetch = mockFetchWithSuggestions([
+      { ...SUGGESTION, warnings: ['Training hold on file (all training). Warning only.'] },
+      {
+        athlete_id: 'athlete-002', full_name: 'Sam Roe', rule: 'load_jumped', gap_type: 'endurance',
+        suggested_description: 'Training load cannot be compared with the usual week yet.', evidence: {},
+        blocked: ['Ratings for this week: 2 of 5 attended sessions have a rating and minutes.'],
+      },
+    ], capture) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<CoachProgressionIntelligencePage />);
+    });
+
+    expect(screen.getByText(/^Waiting on data/)).toBeTruthy();
+    expect(screen.getByText(/^Missing: Ratings for this week/)).toBeTruthy();
+    expect(screen.getByText(/^Warning: Training hold on file/)).toBeTruthy();
+    const [open, waiting] = screen.getAllByRole('button', { name: 'Confirm as gap' }) as HTMLButtonElement[];
+    expect(open.disabled).toBe(false);
+    expect(waiting.disabled).toBe(true);
+  });
+
   test('no suggestions means no section, not an empty frame', async () => {
     const capture = { gapPosts: [] as unknown[] };
     global.fetch = mockFetchWithSuggestions([], capture) as unknown as typeof fetch;

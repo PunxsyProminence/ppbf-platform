@@ -630,11 +630,9 @@ async function getTransferFailures(
   return perAthlete.flat();
 }
 
-export async function getGapSuggestions(
-  organizationId: string,
-  athleteIds: readonly string[],
-): Promise<GapSuggestion[]> {
-  if (athleteIds.length === 0) return [];
+/** Everything the rules read, fetched once: the rules here and the board's
+ * blocked cards and ordering (suggestionBoard.ts) see the same reads. */
+export async function readSuggestionInputs(organizationId: string, athleteIds: readonly string[]) {
   const [rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage, closedGapDays] = await Promise.all([
     getPerformanceRollup(organizationId, athleteIds, PERFORMANCE_WINDOW_DAYS_DEFAULT),
     getStalledAssignments(organizationId, athleteIds),
@@ -648,16 +646,30 @@ export async function getGapSuggestions(
     getWeeklyLoadCoverage(organizationId, athleteIds),
     getClosedGapDays(organizationId, athleteIds),
   ]);
+  return { rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage, closedGapDays };
+}
+
+export type SuggestionInputs = Awaited<ReturnType<typeof readSuggestionInputs>>;
+
+export function deriveFromInputs(organizationId: string, inputs: SuggestionInputs): GapSuggestion[] {
   return deriveSuggestions(
-    rollup,
-    stalled,
-    openGaps,
-    transferFailures,
-    competitionLosses,
-    readLoadJumps(organizationId, weeklyLoads, loadCoverage),
-    readWellnessDeclines(wellnessWindows),
-    closedGapDays,
+    inputs.rollup,
+    inputs.stalled,
+    inputs.openGaps,
+    inputs.transferFailures,
+    inputs.competitionLosses,
+    readLoadJumps(organizationId, inputs.weeklyLoads, inputs.loadCoverage),
+    readWellnessDeclines(inputs.wellnessWindows),
+    inputs.closedGapDays,
   );
+}
+
+export async function getGapSuggestions(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<GapSuggestion[]> {
+  if (athleteIds.length === 0) return [];
+  return deriveFromInputs(organizationId, await readSuggestionInputs(organizationId, athleteIds));
 }
 
 // ---------------------------------------------------------------------------

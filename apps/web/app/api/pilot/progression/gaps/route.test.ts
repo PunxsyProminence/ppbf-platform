@@ -3,6 +3,9 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { ConflictError } from '@/src/server/pilot/errors';
+import * as progression from '@/src/server/pilot/progression';
+import { assertSuggestionStillConfirmable } from '@/src/server/pilot/suggestionBoard';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -15,6 +18,9 @@ jest.mock('@/src/server/pilot/db', () => ({
   queryOne: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/suggestionBoard', () => ({ assertSuggestionStillConfirmable: jest.fn() }));
+
+const mockRecheck = assertSuggestionStillConfirmable as jest.Mock;
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -254,5 +260,43 @@ describe('POST /api/pilot/progression/gaps', () => {
       postRequest({ athlete_id: 'ath-1', gap_type: 'technique', gap_description: 'x' }),
     );
     expect(res.status).toBe(201);
+  });
+});
+
+// D7 (build item 18): the server re-checks a suggestion at confirm; a gap the
+// coach files by hand is never checked.
+describe('POST /api/pilot/progression/gaps suggestion re-check', () => {
+  let mockCreate: jest.SpyInstance;
+  beforeEach(() => {
+    mockCreate = jest.spyOn(progression, 'createProgressionGap').mockResolvedValue({ gap_id: 'g' } as never);
+  });
+  afterEach(() => mockCreate.mockRestore());
+
+  const post = async (detected_from?: string) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: undefined }));
+    mockQueryOne.mockResolvedValue({ athlete_id: 'ath-1' });
+    return POST(new NextRequest('http://localhost/api/pilot/progression/gaps', {
+      method: 'POST',
+      body: JSON.stringify({ athlete_id: 'ath-1', gap_type: 'mental', gap_description: 'x', detected_from }),
+    }));
+  };
+
+  it('refuses a stale suggestion with 409 and files nothing', async () => {
+    const refusal = new ConflictError('Not filed.', 'SUGGESTION_NOT_CURRENT');
+    mockRecheck.mockRejectedValueOnce(refusal);
+    const res = await post('deterministic_rule:assignments_stalled');
+    expect(res.status).toBe(409);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('files a suggestion that still holds', async () => {
+    mockRecheck.mockResolvedValueOnce(undefined);
+    expect((await post('deterministic_rule:assignments_stalled')).status).toBe(201);
+    expect(mockRecheck).toHaveBeenCalledWith(expect.objectContaining({ athleteId: 'ath-1', gapType: 'mental' }));
+  });
+
+  it('never re-checks a gap the coach files by hand', async () => {
+    expect((await post('coach_observation')).status).toBe(201);
+    expect(mockRecheck).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,204 @@
+/**
+ * The Suggested Gaps board (build item 18, D7 + D22): what is blocked, what
+ * only warns, the order, the Waiting-on-data cards and the confirm re-check.
+ * The rules themselves run for real; the reads and gate reads are mocked.
+ */
+import { readCapForEntry } from './athleteContactCaps';
+import { readAthleteMinorLimits } from './athleteMinorLimits';
+import { findBlockingMedicalRestriction } from './medicalRestrictions';
+import { readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
+import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
+import { getActiveTrainingHold } from './trainingHolds';
+import { readLoadWaiting, type WeeklyCoverageRow, type WeeklyLoadRow } from './weeklySessionLoad';
+
+jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+jest.mock('./progressionSuggestions', () => {
+  const actual = jest.requireActual('./progressionSuggestions');
+  return { ...actual, readSuggestionInputs: jest.fn() };
+});
+jest.mock('./trainingHolds', () => ({ getActiveTrainingHold: jest.fn() }));
+jest.mock('./medicalRestrictions', () => ({ findBlockingMedicalRestriction: jest.fn() }));
+jest.mock('./athleteContactCaps', () => ({ readCapForEntry: jest.fn() }));
+jest.mock('./athleteMinorLimits', () => ({
+  ...jest.requireActual('./athleteMinorLimits'),
+  readAthleteMinorLimits: jest.fn(),
+}));
+
+const inputsRead = readSuggestionInputs as jest.Mock;
+const holdRead = getActiveTrainingHold as jest.Mock;
+const restrictionRead = findBlockingMedicalRestriction as jest.Mock;
+const capRead = readCapForEntry as jest.Mock;
+const limitsRead = readAthleteMinorLimits as jest.Mock;
+
+const actor = { accountId: 'acct-1', role: 'coach', organizationId: 'org-1' } as never;
+const adult = { athlete_is_minor: false, limits: {}, history: [] };
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  holdRead.mockResolvedValue(null);
+  restrictionRead.mockResolvedValue(null);
+  capRead.mockResolvedValue({ state: 'none', cap: null });
+  limitsRead.mockResolvedValue(adult);
+});
+
+function inputs(over: Partial<SuggestionInputs> = {}): SuggestionInputs {
+  return {
+    rollup: [], stalled: [], openGaps: new Map(), transferFailures: [], competitionLosses: [],
+    weeklyLoads: [], wellnessWindows: [], loadCoverage: [], closedGapDays: new Map(), ...over,
+  };
+}
+
+/** Five weeks of coverage, newest first, as [attended, rated]. */
+const coverage = (athlete_id: string, weeks: [number, number][]): WeeklyCoverageRow[] =>
+  weeks.map(([attended, rated], week_index) => ({ athlete_id, week_index, attended, rated, marked_days: 0 }));
+const load = (athlete_id: string, week_index: number, week_load = 300): WeeklyLoadRow =>
+  ({ athlete_id, week_index, week_load, session_count: 2, week_minutes: 60 });
+const FULL: [number, number] = [4, 4];
+const PARTLY: [number, number] = [5, 2];
+const NONE: [number, number] = [0, 0];
+
+const stalled = (athlete_id: string, newest: string) =>
+  ({ athlete_id, stalled_count: 1, oldest_due_date: '2026-10-01', newest_due_date: newest });
+const waitingInputs = () => inputs({
+  weeklyLoads: [load('w', 0), load('w', 1)],
+  loadCoverage: coverage('w', [PARTLY, FULL, PARTLY, FULL, FULL]),
+});
+
+describe('readLoadWaiting', () => {
+  const read = (weeks: [number, number][], rows = [load('a', 1)]) => readLoadWaiting(rows, coverage('a', weeks));
+
+  it('names this week when it is partly rated', () => {
+    expect(read([PARTLY, FULL, FULL, FULL, FULL])[0].missing).toEqual([
+      'Ratings for this week: 2 of 5 attended sessions have a rating and minutes.',
+    ]);
+  });
+
+  it('names the partly rated usual weeks', () => {
+    expect(read([FULL, PARTLY, FULL, FULL, NONE])[0].missing).toEqual([
+      'Ratings for the usual week: 1 of the 4 weeks before is partly rated (2 of 5 sessions rated).',
+    ]);
+  });
+
+  it('stays silent with complete weeks, nothing this week, too little history, or no ratings at all', () => {
+    expect(read([FULL, FULL, FULL, FULL, FULL])).toEqual([]);
+    expect(read([NONE, PARTLY, FULL, FULL, FULL])).toEqual([]);
+    expect(read([PARTLY, FULL, FULL, NONE, NONE])).toEqual([]);
+    expect(read([PARTLY, FULL, FULL, FULL, FULL], [])).toEqual([]);
+  });
+});
+
+describe('getSuggestionBoard', () => {
+  it('shows a load comparison that is waiting on ratings as blocked, with what is missing and no number', async () => {
+    inputsRead.mockResolvedValue(waitingInputs());
+    const [card] = await getSuggestionBoard(actor, ['w']);
+    expect(card).toMatchObject({ athlete_id: 'w', rule: 'load_jumped', evidence: {}, tier: 3 });
+    expect(card.blocked).toHaveLength(2);
+    expect(card.suggested_description).not.toMatch(/\d/);
+  });
+
+  it.each(['endurance', 'recovery'])('keeps the waiting card silent under an open %s gap', async (gapType) => {
+    inputsRead.mockResolvedValue({ ...waitingInputs(), openGaps: new Map([['w', new Set([gapType])]]) });
+    expect(await getSuggestionBoard(actor, ['w'])).toEqual([]);
+  });
+
+  it('warns for a hold, restriction, contact cap and missing minor limits, and blocks none of them', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
+    holdRead.mockResolvedValue({ scope: 'all_training' });
+    restrictionRead.mockResolvedValue({ restriction_id: 'r' });
+    capRead.mockResolvedValue({ state: 'set', cap: {} });
+    limitsRead.mockResolvedValue({
+      athlete_is_minor: true,
+      limits: { heat_exposure_minutes_per_session: null, weight_cut_max_percent_body_weight: {}, supervision: null },
+      history: [],
+    });
+    const [card] = await getSuggestionBoard(actor, ['a']);
+    expect(card.blocked).toEqual([]);
+    expect(card.tier).toBe(1);
+    expect(card.warnings).toHaveLength(4);
+    expect(card.warnings.join(' ')).toContain('Training hold on file (all training)');
+    expect(card.warnings.join(' ')).toContain('USA Boxing medical restriction on file');
+    expect(card.warnings.join(' ')).toContain('contact cap is in force');
+    expect(card.warnings.join(' ')).toContain('No coach-set limit recorded for heat minutes per session, supervision.');
+  });
+
+  it('says a gate that could not be read is unread, never clear', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
+    holdRead.mockRejectedValue(new Error('down'));
+    restrictionRead.mockRejectedValue(new Error('down'));
+    capRead.mockResolvedValue({ state: 'unknown', cap: null });
+    limitsRead.mockRejectedValue(new Error('down'));
+    const [card] = await getSuggestionBoard(actor, ['a']);
+    expect(card.blocked).toEqual([]);
+    expect(card.warnings).toHaveLength(4);
+    for (const warning of card.warnings) expect(warning).toContain('could not be read');
+  });
+
+  it('puts gate-related first, then newest evidence, and waiting cards last', async () => {
+    inputsRead.mockResolvedValue({
+      ...waitingInputs(),
+      stalled: [stalled('old', '2026-11-01'), stalled('new', '2026-12-01'), stalled('held', '2026-10-02')],
+    });
+    holdRead.mockImplementation(async (_org: string, id: string) =>
+      (id === 'held' || id === 'w' ? { scope: 'contact_only' } : null));
+    const board = await getSuggestionBoard(actor, ['old', 'new', 'held', 'w']);
+    expect(board.map((card) => card.athlete_id)).toEqual(['held', 'new', 'old', 'w']);
+  });
+});
+
+describe('sortBoard tie-breaks', () => {
+  const card = (athlete_id: string, rule: BoardSuggestion['rule'], metric?: string): BoardSuggestion => ({
+    athlete_id, rule, gap_type: 'skill', suggested_description: '', evidence: metric ? { metric_kind: metric } : {},
+    blocked: [], warnings: [], tier: 3, evidence_day: '2026-12-20',
+  });
+
+  it('orders ties by rule, athlete id, then metric, whatever order they arrive in', () => {
+    const cards = [
+      card('a', 'load_jumped'), card('b', 'transfer_check_failed', 'jab'), card('a', 'transfer_check_failed', 'kick'),
+      card('a', 'transfer_check_failed', 'jab'), card('z', 'readiness_falling'),
+    ];
+    const keys = (items: BoardSuggestion[]) => items.map((i) => `${i.rule}:${i.athlete_id}:${i.evidence.metric_kind ?? ''}`);
+    const expected = [
+      'readiness_falling:z:', 'transfer_check_failed:a:jab', 'transfer_check_failed:a:kick',
+      'transfer_check_failed:b:jab', 'load_jumped:a:',
+    ];
+    expect(keys(sortBoard(cards))).toEqual(expected);
+    expect(keys(sortBoard([...cards].reverse()))).toEqual(expected);
+  });
+});
+
+describe('assertSuggestionStillConfirmable', () => {
+  const check = (rule: string, gapType: string, detectionData?: Record<string, unknown>) =>
+    assertSuggestionStillConfirmable({
+      organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${rule}`, gapType, detectionData,
+    });
+
+  it('passes while the rule still speaks, without reading any gate', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
+    await expect(check('assignments_stalled', 'mental')).resolves.toBeUndefined();
+    expect(holdRead).not.toHaveBeenCalled();
+    expect(restrictionRead).not.toHaveBeenCalled();
+  });
+
+  it('refuses a stale confirm with a 409', async () => {
+    inputsRead.mockResolvedValue(inputs());
+    await expect(check('assignments_stalled', 'mental')).rejects.toMatchObject({
+      status: 409, code: 'SUGGESTION_NOT_CURRENT',
+    });
+  });
+
+  it('refuses an unknown rule, a changed gap type and a metric that now transfers', async () => {
+    inputsRead.mockResolvedValue(inputs({
+      stalled: [stalled('a', '2026-12-01')],
+      transferFailures: [{ athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9 }],
+    }));
+    await expect(check('made_up', 'mental')).rejects.toMatchObject({ status: 409 });
+    await expect(check('assignments_stalled', 'skill')).rejects.toMatchObject({ status: 409 });
+    await expect(check('transfer_check_failed', 'skill', { metric_kind: 'kick' })).rejects.toMatchObject({ status: 409 });
+    await expect(check('transfer_check_failed', 'skill', { metric_kind: 'jab' })).resolves.toBeUndefined();
+  });
+
+  it('names what is missing when a load suggestion is now waiting on ratings', async () => {
+    inputsRead.mockResolvedValue(waitingInputs());
+    await expect(check('load_jumped', 'endurance')).rejects.toThrow(/waiting on data\. Ratings for this week: 2 of 5/);
+  });
+});
