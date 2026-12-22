@@ -1,11 +1,12 @@
-import type { AthleteLessonBar, LessonLabel, PatternTier } from './learningPolicies';
+import { isDeepStrictEqual } from 'node:util';
+import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
 import { assertAthleteLessonPolicy, type AthleteLessonPolicy } from './patterns/lessons';
 import {
   assertDualCriterionRule,
   assertSingleCaseDesignPolicy,
   type DualCriterionRule,
   type SingleCaseDesignPolicy,
-  type SingleCaseVerdict,
+  type RulingCAssessment,
 } from './patterns/inference/singleCase';
 import type { PatternEpistemicState } from './patterns/types';
 
@@ -39,6 +40,19 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
   'minimumTransferContexts', 'retentionWindowDays', 'minimumRetentionObservations',
   'acceptedMatchStates', 'minimumNonoverlap', 'maximumBaselineTrend',
 ];
+
+/**
+ * The complete policies Jason has approved and a gym admin may ratify: the bar
+ * and its engine fields together. EMPTY today: nothing past the v1 bar is
+ * approved (D2), so in production every conversion is refused with
+ * ENGINE_FIELDS_NOT_APPROVED. Adding an entry is an owner-approved code change;
+ * the design's section 3 proposals are not entries. Tests inject fixtures into
+ * it and clear them again; no app code may push to it.
+ */
+export const APPROVED_LESSON_POLICY_SETS: readonly Readonly<{
+  bar: AthleteLessonBar;
+  engineFields: LessonEngineFields;
+}>[] = [];
 
 export interface RatifiedLessonBar {
   readonly policyVersion: string;
@@ -83,6 +97,13 @@ export function convertLessonBar(input: RatifiedLessonBar | null | undefined): L
   }
   const fields = given as unknown as LessonEngineFields;
   const reasons: string[] = [];
+
+  // The bar must be exactly shaped (labels, follow-up weeks, effect method, coherence): the ratification validator.
+  try {
+    barFor('athlete_lesson', bar);
+  } catch (error) {
+    return refuse([`BAR_INVALID: ${error instanceof Error ? error.message : 'invalid bar'}`]);
+  }
 
   // The engine requires a recorded delivery unconditionally; a bar that waives it cannot be honoured.
   if (bar.requireDeliveryRecorded !== true) reasons.push('DELIVERY_RECORD_CANNOT_BE_WAIVED');
@@ -129,6 +150,11 @@ export function convertLessonBar(input: RatifiedLessonBar | null | undefined): L
   } catch (error) {
     return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
   }
+  // Approval provenance: this exact bar with these exact engine fields must be an approved set.
+  const approved = APPROVED_LESSON_POLICY_SETS.some((set) => (
+    isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
+  ));
+  if (!approved) return refuse(['ENGINE_FIELDS_NOT_APPROVED']);
   return Object.freeze({
     state: 'converted' as const,
     policies: Object.freeze({
@@ -155,13 +181,18 @@ export function establishedInContextFor(input: {
 }
 
 /**
- * D26: a test that abstained, was inconclusive, or found the baseline unstable
- * is never a regression. Only a conclusive "no effect" on the latest points is,
- * and only when the bar counts a failing effect rule as regression.
+ * D26: regression only when test C is conclusive and BOTH of its tests say no
+ * effect, and the bar counts a failing effect rule. A split verdict
+ * (SCD_TESTS_DISAGREE, which ruling C also reports as no_effect_detected), an
+ * insufficient or unstable result, and any abstention are never regression.
  */
 export function isEffectRuleRegression(
   bar: Pick<AthleteLessonBar, 'regressionWhenEffectRuleFails'>,
-  verdict: SingleCaseVerdict | null | undefined,
+  assessment: Pick<RulingCAssessment, 'verdict' | 'singleCase' | 'dualCriterion'> | null | undefined,
 ): boolean {
-  return bar.regressionWhenEffectRuleFails === true && verdict === 'no_effect_detected';
+  return bar.regressionWhenEffectRuleFails === true
+    && !!assessment
+    && assessment.verdict === 'no_effect_detected'
+    && assessment.singleCase?.verdict === 'no_effect_detected'
+    && assessment.dualCriterion?.verdict === 'no_effect';
 }

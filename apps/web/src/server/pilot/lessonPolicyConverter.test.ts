@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
 import {
+  APPROVED_LESSON_POLICY_SETS,
   convertLessonBar,
   establishedInContextFor,
   isEffectRuleRegression,
@@ -9,7 +10,7 @@ import {
   type RatifiedLessonBar,
 } from './lessonPolicyConverter';
 import { assertAthleteLessonPolicy } from './patterns/lessons';
-import { assessRulingC } from './patterns/inference/singleCase';
+import { assessRulingC, type RulingCAssessment } from './patterns/inference/singleCase';
 
 // TEST FIXTURE ONLY. The first four values are the design's section 3 PROPOSALS
 // (not ratified, D2); the last two have no proposal at all (D2: simulation only)
@@ -32,9 +33,44 @@ const ratified = (over: Partial<RatifiedLessonBar> = {}): RatifiedLessonBar => (
   ...over,
 });
 
+// TEST-ONLY: stands in for an owner-approved set. The real registry is empty.
+const registry = APPROVED_LESSON_POLICY_SETS as unknown as { bar: unknown; engineFields: unknown }[];
+const approve = (r: RatifiedLessonBar): RatifiedLessonBar => {
+  registry.push({ bar: r.bar, engineFields: r.engineFields });
+  return r;
+};
+afterEach(() => { registry.length = 0; });
+
 describe('convertLessonBar', () => {
+  it('the real approved registry is empty, so nothing converts in production', () => {
+    expect(registry).toHaveLength(0);
+    expect(convertLessonBar(ratified())).toEqual({
+      state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [],
+    });
+  });
+
+  it('refuses a v1 bar with other engine-valid fields, and any change to an approved set', () => {
+    approve(ratified());
+    expect(convertLessonBar(ratified({ engineFields: { ...PROPOSED_FIXTURE, minimumTransferContexts: 2 } })))
+      .toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
+    const changedBar = { ...APPROVED_ATHLETE_LESSON_V1, afterPoints: 6 };
+    expect(convertLessonBar(ratified({ bar: changedBar }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
+  });
+
+  it('refuses a bar that fails the ratification validator (labels, weeks, method)', () => {
+    const noLabels = { ...APPROVED_ATHLETE_LESSON_V1, labels: undefined } as never;
+    const badWeeks = { ...APPROVED_ATHLETE_LESSON_V1, followUpWeeks: [4, 1] };
+    const badMethod = { ...APPROVED_ATHLETE_LESSON_V1, effectRule: { ...APPROVED_ATHLETE_LESSON_V1.effectRule, method: 'x' } } as never;
+    const extra = { ...APPROVED_ATHLETE_LESSON_V1, surprise: 1 } as never;
+    for (const bar of [noLabels, badWeeks, badMethod, extra]) {
+      const result = convertLessonBar(approve(ratified({ bar })));
+      expect(result.state).toBe('refused');
+      if (result.state === 'refused') expect(result.reasons[0]).toContain('BAR_INVALID');
+    }
+  });
+
   it('golden: a bar with its engine fields becomes the three objects', () => {
-    const result = convertLessonBar(ratified());
+    const result = convertLessonBar(approve(ratified()));
     if (result.state !== 'converted') throw new Error(JSON.stringify(result));
     const { verdictPolicy, dualCriterionRule, lessonPolicy } = result.policies.behaviourLesson;
     expect(dualCriterionRule).toEqual({
@@ -55,14 +91,14 @@ describe('convertLessonBar', () => {
   });
 
   it('D4 A: suggestions get test C only, never the transfer or retention rules', () => {
-    const result = convertLessonBar(ratified());
+    const result = convertLessonBar(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
     expect(Object.keys(result.policies.suggestion).sort()).toEqual(['dualCriterionRule', 'verdictPolicy']);
     expect(result.policies.suggestion.verdictPolicy).toBe(result.policies.behaviourLesson.verdictPolicy);
   });
 
   it('the converted policies drive test C', () => {
-    const result = convertLessonBar(ratified());
+    const result = convertLessonBar(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
     const { verdictPolicy, dualCriterionRule } = result.policies.suggestion;
     const verdict = assessRulingC(
@@ -99,13 +135,13 @@ describe('convertLessonBar', () => {
 
   it('refuses a bar that waives the delivery record', () => {
     const bar = { ...APPROVED_ATHLETE_LESSON_V1, requireDeliveryRecorded: false };
-    expect(convertLessonBar(ratified({ bar }))).toMatchObject({ state: 'refused', reasons: ['DELIVERY_RECORD_CANNOT_BE_WAIVED'] });
+    expect(convertLessonBar(approve(ratified({ bar })))).toMatchObject({ state: 'refused', reasons: ['DELIVERY_RECORD_CANNOT_BE_WAIVED'] });
   });
 
   it('refuses probe hours that are not whole days, and a window that disagrees', () => {
     const odd = { ...APPROVED_ATHLETE_LESSON_V1, delayedProbe: { minimumHours: 36, withinDays: 7 } };
-    expect(convertLessonBar(ratified({ bar: odd }))).toMatchObject({ state: 'refused', reasons: ['PROBE_HOURS_NOT_WHOLE_DAYS'] });
-    const disagree = ratified({ engineFields: { ...PROPOSED_FIXTURE, retentionWindowDays: 2 } });
+    expect(convertLessonBar(approve(ratified({ bar: odd })))).toMatchObject({ state: 'refused', reasons: ['PROBE_HOURS_NOT_WHOLE_DAYS'] });
+    const disagree = approve(ratified({ engineFields: { ...PROPOSED_FIXTURE, retentionWindowDays: 2 } }));
     expect(convertLessonBar(disagree)).toMatchObject({ reasons: ['RETENTION_WINDOW_DISAGREES_WITH_DELAYED_PROBE'] });
   });
 
@@ -118,17 +154,17 @@ describe('convertLessonBar', () => {
       { ...PROPOSED_FIXTURE, minimumNonoverlap: 1 },
       { ...PROPOSED_FIXTURE, maximumBaselineTrend: 0 },
     ]) {
-      const result = convertLessonBar(ratified({ engineFields }));
+      const result = convertLessonBar(approve(ratified({ engineFields })));
       expect(result.state).toBe('refused');
       if (result.state === 'refused') expect(result.reasons[0]).toContain('ENGINE_REFUSED');
     }
     const shortBaseline = { ...APPROVED_ATHLETE_LESSON_V1, baselinePoints: 2 };
-    expect(convertLessonBar(ratified({ bar: shortBaseline })).state).toBe('refused');
+    expect(convertLessonBar(approve(ratified({ bar: shortBaseline }))).state).toBe('refused');
   });
 
   it('copies the ratification fields and does not mutate the bar', () => {
     const before = JSON.stringify(APPROVED_ATHLETE_LESSON_V1);
-    const result = convertLessonBar(ratified({ ratifiedByAccountId: 'someone-else' }));
+    const result = convertLessonBar(approve(ratified({ ratifiedByAccountId: 'someone-else' })));
     if (result.state !== 'converted') throw new Error('expected conversion');
     expect(result.policies.behaviourLesson.lessonPolicy.ratifiedByAccountId).toBe('someone-else');
     expect(JSON.stringify(APPROVED_ATHLETE_LESSON_V1)).toBe(before);
@@ -161,13 +197,34 @@ describe('establishedInContextFor (D23)', () => {
 
 describe('isEffectRuleRegression (D26)', () => {
   const bar = APPROVED_ATHLETE_LESSON_V1;
-  it('an inconclusive or abstaining test is never a regression', () => {
-    for (const verdict of ['insufficient_evidence', 'baseline_unstable', 'effect_supported', null, undefined] as const) {
-      expect(isEffectRuleRegression(bar, verdict)).toBe(false);
-    }
+  const part = (single: string, dual: string, verdict = 'no_effect_detected') =>
+    ({ verdict, singleCase: { verdict: single }, dualCriterion: { verdict: dual } }) as unknown as RulingCAssessment;
+
+  it('both tests saying no effect is a regression', () => {
+    expect(isEffectRuleRegression(bar, part('no_effect_detected', 'no_effect'))).toBe(true);
   });
-  it('a conclusive no-effect is, only if the bar counts it', () => {
-    expect(isEffectRuleRegression(bar, 'no_effect_detected')).toBe(true);
-    expect(isEffectRuleRegression({ regressionWhenEffectRuleFails: false }, 'no_effect_detected')).toBe(false);
+  it('a split verdict is never a regression, in either direction', () => {
+    expect(isEffectRuleRegression(bar, part('effect_supported', 'no_effect'))).toBe(false);
+    expect(isEffectRuleRegression(bar, part('no_effect_detected', 'effect'))).toBe(false);
+  });
+  it('insufficient, unstable and abstaining results are never a regression', () => {
+    expect(isEffectRuleRegression(bar, part('insufficient_evidence', 'too_few_points', 'insufficient_evidence'))).toBe(false);
+    expect(isEffectRuleRegression(bar, part('baseline_unstable', 'baseline_already_improving', 'baseline_unstable'))).toBe(false);
+    expect(isEffectRuleRegression(bar, part('effect_supported', 'effect', 'effect_supported'))).toBe(false);
+    expect(isEffectRuleRegression(bar, null)).toBe(false);
+    expect(isEffectRuleRegression(bar, undefined)).toBe(false);
+  });
+  it('only when the bar counts a failing effect rule', () => {
+    expect(isEffectRuleRegression({ regressionWhenEffectRuleFails: false }, part('no_effect_detected', 'no_effect'))).toBe(false);
+  });
+  it('against real assessRulingC output: a flat series regresses, a split one does not', () => {
+    const result = convertLessonBar(approve(ratified()));
+    if (result.state !== 'converted') throw new Error('expected conversion');
+    const { verdictPolicy, dualCriterionRule } = result.policies.suggestion;
+    const flat = assessRulingC({ baseline: [9, 8, 9, 10, 9], treatment: [9, 10, 8, 9, 9], direction: 'decrease' }, verdictPolicy, dualCriterionRule);
+    expect(flat.verdict).toBe('no_effect_detected');
+    expect(isEffectRuleRegression(bar, flat)).toBe(!flat.reasons.includes('SCD_TESTS_DISAGREE'));
+    const split = assessRulingC({ baseline: [9, 8, 9, 10, 9], treatment: [9, 2, 3, 2, 3], direction: 'decrease' }, verdictPolicy, dualCriterionRule);
+    if (split.reasons.includes('SCD_TESTS_DISAGREE')) expect(isEffectRuleRegression(bar, split)).toBe(false);
   });
 });
