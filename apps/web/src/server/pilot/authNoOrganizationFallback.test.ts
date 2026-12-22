@@ -1,8 +1,15 @@
-jest.mock('./db', () => ({
-  query: jest.fn(),
-  queryOne: jest.fn(),
-  isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
-}));
+jest.mock('./db', () => {
+  const query = jest.fn();
+  return {
+    query,
+    queryOne: jest.fn(),
+    // Microsoft sign-in writes its session in a transaction, under the
+    // account-row lock (PR #2968, round 5); those statements land on `query` too.
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({ query: async (text: string, params?: unknown[]) => ({ rows: (await query(text, params)) ?? [] }) })),
+    isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
+  };
+});
 
 jest.mock('./security', () => ({
   createOpaqueToken: jest.fn(() => 'opaque-token'),
@@ -140,7 +147,8 @@ describe('Microsoft sign-in', () => {
     const result = await loginWithMicrosoftEmail('coach@example.com');
 
     expect(result?.principal.organizationId).toBe('org-1');
-    expect(mockQuery.mock.calls[0][1][2]).toBe('org-1');
+    // [0] is the account row's share lock (PR #2968, round 5); [1] the insert.
+    expect(mockQuery.mock.calls[1][1][2]).toBe('org-1');
   });
 });
 

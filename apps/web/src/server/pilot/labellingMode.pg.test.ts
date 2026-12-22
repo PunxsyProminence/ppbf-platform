@@ -836,15 +836,21 @@ describe('an end that races a switch', () => {
         await own.end();
       }
     });
+    // Whatever fails, the held switch is let go and both requests settle in
+    // finally, so no transaction stays open for the next test (PR #2968, round 5).
+    let put: ReturnType<typeof switchRoute> | undefined;
+    let end: ReturnType<typeof endModeRoute> | undefined;
     try {
-      const put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
-      await switchMinted;
-      const end = endModeRoute(request('DELETE', token));
+      put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      await Promise.race([switchMinted, put.then(() => undefined, () => undefined)]);
+      end = endModeRoute(request('DELETE', token));
       await untilABackendWaits();
       commit();
       expect((await put).status).toBe(200);
       expect((await end).status).toBe(200);
     } finally {
+      commit();
+      await Promise.allSettled([put, end].filter((pending) => pending !== undefined));
       mockTx.mockImplementation(original);
     }
     expect(await liveRowsOfMode(modeId)).toBe(0);
@@ -891,23 +897,29 @@ describe('a master SHADOW grant that races a switch', () => {
       }
     });
     let nextToken = '';
+    // Whatever fails, the held switch is let go, both settle and the grant is
+    // taken back in finally, so nothing leaks into the next test (round 5).
+    let put: ReturnType<typeof switchRoute> | undefined;
+    let grant: Promise<unknown> | undefined;
     try {
-      const put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
-      await switchMinted;
-      const grant = setAccountMasterShadowAccess(COACH_B, true);
+      put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      await Promise.race([switchMinted, put.then(() => undefined, () => undefined)]);
+      grant = setAccountMasterShadowAccess(COACH_B, true);
       await untilABackendWaits();
       commit();
       const response = await put;
       expect(response.status).toBe(200);
       nextToken = response.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '';
       await grant;
+      expect((await row(nextToken)).revoked_at).not.toBeNull();
+      expect(await liveRowsOfMode(modeId)).toBe(0);
+      expect(await resolveLabellingPrincipal(request('GET', nextToken))).toBeNull();
     } finally {
+      commit();
+      await Promise.allSettled([put, grant].filter((pending) => pending !== undefined));
       mockTx.mockImplementation(original);
+      await setAccountMasterShadowAccess(COACH_B, false);
     }
-    expect((await row(nextToken)).revoked_at).not.toBeNull();
-    expect(await liveRowsOfMode(modeId)).toBe(0);
-    expect(await resolveLabellingPrincipal(request('GET', nextToken))).toBeNull();
-    await setAccountMasterShadowAccess(COACH_B, false);
   });
 });
 

@@ -190,6 +190,14 @@ interface FederatedAccountRow extends AccountDeletionFlag {
   microsoft_tid?: string | null;
 }
 
+// Taken on the account a new session row is written for (Microsoft sign-in,
+// labelling start and switch), in the same transaction and before that row is
+// written. A master SHADOW grant's UPDATE of the same account row conflicts
+// with it, so the two serialize: a grant that comes second waits for the new
+// row to commit and then revokes it with the rest; a grant that comes first
+// commits before the new row is written (review of PR #2968, rounds 4 and 5).
+const LOCK_ACCOUNT_SHARE_SQL = 'select 1 from pilot.accounts where account_id = $1 for share';
+
 async function revokeAllSessionsForAccountTx(client: PoolClient, accountId: string): Promise<void> {
   await client.query(
     'update pilot.session_tokens set revoked_at = now() where account_id = $1 and revoked_at is null',
@@ -558,11 +566,16 @@ export async function loginWithMicrosoftEmail(
 
   // sign_in_method 'microsoft' is what requireMicrosoftAuthenticatedPrincipal
   // checks; the account's auth_provider alone does not say how it signed in.
-  await query(
-    `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
-     values ($1, $2, $3, $4, 'microsoft')`,
-    [tokenHash, data.account_id, organizationId, expiresAt],
-  );
+  // Under the account-row lock, in one transaction with it, so a master SHADOW
+  // grant committing alongside cannot miss this row (PR #2968, round 5).
+  await withTransaction(async (client) => {
+    await client.query(LOCK_ACCOUNT_SHARE_SQL, [data.account_id]);
+    await client.query(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
+       values ($1, $2, $3, $4, 'microsoft')`,
+      [tokenHash, data.account_id, organizationId, expiresAt],
+    );
+  });
 
   return {
     token,
@@ -797,14 +810,6 @@ export interface LabellingSessionMint {
 // Taken by a switch and by an end of the same mode, so neither runs on rows
 // the other has written but not yet committed (review A1).
 const LOCK_MODE_SQL = "select pg_advisory_xact_lock(hashtext('pilot.labelling_mode|' || $1))";
-
-// Taken on the account a new session row is derived for (labelling start and
-// switch), before that row is written. A master SHADOW grant's UPDATE of the
-// same account row conflicts with it, so the two serialize: a grant that comes
-// second waits for the new row to commit and then revokes it with the rest; a
-// grant that comes first commits before the derivation reads its source row
-// (review of PR #2968, round 4). Plain sign-ins are outside this.
-const LOCK_ACCOUNT_SHARE_SQL = 'select 1 from pilot.accounts where account_id = $1 for share';
 
 function labellingModeOf(principal: LabellingPrincipal): string {
   if (!principal.labellingModeId) {
@@ -2021,13 +2026,17 @@ export async function transferOrganizationAdmin(
  * after it was issued (review of PR #2968, finding 1). The account signs in
  * again to use the grant.
  *
- * Concurrency (round 4): the UPDATE below takes the account row's lock first.
- * Sign-in paths that lock that row in their own transaction (dev sign-in,
- * magic-link redemption, parent password) and the labelling start and switch
- * (LOCK_ACCOUNT_SHARE_SQL) therefore either finish before the revoke runs,
- * which then sees their row, or wait for the grant and run after it. The PIN
- * and Microsoft sign-ins take no such lock: one committing alongside a grant
- * can keep its new session, which then holds only the privilege just granted.
+ * Concurrency (rounds 4 and 5): the UPDATE below takes the account row's lock
+ * first. Every path that writes a session row for an account this grant can
+ * reach locks that row in the same transaction before writing: Microsoft
+ * sign-in, labelling start and switch (LOCK_ACCOUNT_SHARE_SQL), dev sign-in and
+ * parent password (FOR UPDATE), magic-link redemption (FOR NO KEY UPDATE). So
+ * each either commits before the revoke below runs, which then sees its row,
+ * or waits for the grant and writes after it. The PIN sign-in takes no such
+ * lock and needs none: off the offline local runtime it admits only athletes
+ * (credentialPolicy.ts pinLoginPermitted; the offline exception needs a
+ * loopback database, which staging and production are not), and this grant
+ * refuses athletes and parents.
  */
 export async function setAccountMasterShadowAccess(
   accountId: string,

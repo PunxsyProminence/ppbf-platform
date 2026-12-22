@@ -1,11 +1,18 @@
 import { loginWithMicrosoftEmail } from '@/src/server/pilot/auth';
 
-jest.mock('@/src/server/pilot/db', () => ({
-  queryOne: jest.fn(),
-  query: jest.fn(),
-}));
+jest.mock('@/src/server/pilot/db', () => {
+  const query = jest.fn();
+  return {
+    queryOne: jest.fn(),
+    query,
+    // Microsoft sign-in writes its session in a transaction, under the
+    // account-row lock (PR #2968, round 5); those statements land on `query` too.
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({ query: async (text: string, params?: unknown[]) => ({ rows: (await query(text, params)) ?? [] }) })),
+  };
+});
 
-import { query, queryOne } from '@/src/server/pilot/db';
+import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 
 describe('loginWithMicrosoftEmail', () => {
   const mockQuery = query as jest.MockedFunction<typeof query>;
@@ -60,7 +67,12 @@ describe('loginWithMicrosoftEmail', () => {
     expect(result?.principal.role).toBe('platform_owner');
     expect(result?.principal.organizationId).toBe('ppbf-default-org');
     expect(result?.token).toBeTruthy();
-    expect(mockQuery).toHaveBeenCalledTimes(1);
+    // The account row's share lock, then the insert, in one transaction
+    // (PR #2968, round 5), so a master SHADOW grant cannot miss the row.
+    expect(withTransaction).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(mockQuery.mock.calls[0]).toEqual(['select 1 from pilot.accounts where account_id = $1 for share', ['admin@punxsyprominence.org']]);
+    expect(String(mockQuery.mock.calls[1][0])).toContain('insert into pilot.session_tokens');
   });
 
   test('issues a session for an invited volunteer', async () => {
@@ -75,7 +87,7 @@ describe('loginWithMicrosoftEmail', () => {
     const result = await loginWithMicrosoftEmail('vol@example.com');
 
     expect(result?.principal.role).toBe('volunteer');
-    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery).toHaveBeenCalledTimes(2);
   });
 
   // Sign-in refuses any account marked deleted (OD-2026-09-29-003 Q9), even

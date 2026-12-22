@@ -14,7 +14,9 @@
 //   2. A master SHADOW grant after a dev sign-in ends that session at once; a
 //      different account's session lives on; the door then refuses the account.
 //      Round 4: a grant and a labelling start that overlap, on two connections,
-//      in either order, leave no live labelling row behind.
+//      in either order, leave no live labelling row behind. Round 5: the same
+//      for a Microsoft sign-in, whose session a grant that commits after it
+//      revokes, and which waits for a grant that is in flight.
 //   3. A dev session ends 60 minutes before the door, so a labelling mode
 //      started from it (60 minutes, H7, unchanged) ends by the door's expiry,
 //      and none can start once the dev session has ended; a labelling mode
@@ -72,7 +74,7 @@ jest.mock('./db', () => ({
 
 import { POST as devSignInPost } from '../../../app/api/pilot/auth/dev-sign-in/route';
 import { POST as startModeRoute } from '../../../app/api/pilot/teach-shadow/labelling-mode/route';
-import { resolveLabellingPrincipal, resolvePrincipal, setAccountMasterShadowAccess } from './auth';
+import { loginWithMicrosoftEmail, resolveLabellingPrincipal, resolvePrincipal, setAccountMasterShadowAccess } from './auth';
 import { withTransaction } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { clearRateLimit, getClientIp } from './rateLimit';
@@ -244,6 +246,43 @@ async function untilABackendWaits(): Promise<void> {
   throw new Error('no backend ever waited on a lock');
 }
 
+/**
+ * Starts `first` and holds its transaction open right after the statement
+ * `pauseAfter` matches; then starts `second` and requires it to block on a
+ * lock (pg_locks) before `first` may commit. Whatever fails, the held
+ * transaction is released and both settle before this returns, so no
+ * transaction is left open for the next test (review of PR #2968, round 5).
+ */
+async function overlap<A, B>(
+  pauseAfter: (text: string) => boolean,
+  first: () => Promise<A>,
+  second: () => Promise<B>,
+): Promise<[A, B]> {
+  const tx = ownConnectionTransactions(pauseAfter);
+  let a: Promise<A> | undefined;
+  let b: Promise<B> | undefined;
+  try {
+    a = first();
+    const finished = a.then(() => false, () => false);
+    if (!(await Promise.race([tx.paused.then(() => true), finished]))) {
+      await a;
+      throw new Error('the first transaction never reached its pause');
+    }
+    b = second();
+    await untilABackendWaits();
+    tx.release();
+    return [await a, await b];
+  } finally {
+    tx.release();
+    await Promise.allSettled([a, b].filter((pending) => pending !== undefined));
+    tx.restore();
+  }
+}
+
+const AFTER_LABELLING_INSERT = (text: string) => text.includes('insert into pilot.session_tokens') && text.includes("'labelling_pin'");
+const AFTER_MICROSOFT_INSERT = (text: string) => text.includes('insert into pilot.session_tokens') && text.includes("'microsoft')");
+const AFTER_GRANT_REVOKE = (text: string) => text.startsWith('update pilot.session_tokens set revoked_at = now() where account_id = $1');
+
 /** The fenced sql block of the doc that contains `marker`, exactly as the doc gives it. */
 async function docSql(marker: string): Promise<string> {
   const doc = await fs.readFile(DOC_PATH, 'utf8');
@@ -381,29 +420,24 @@ describe('finding 1: a master SHADOW grant after a dev sign-in', () => {
 describe('round 4: a grant and a labelling start that overlap', () => {
   test('labelling start first: the grant waits on the account lock, then revokes the row the start committed', async () => {
     const { token } = await signIn(COACH);
-    const tx = ownConnectionTransactions((text) => text.includes('insert into pilot.session_tokens') && text.includes("'labelling_pin'"));
-    let labellingToken = '';
     try {
-      const start = startModeRoute(withToken(MODE_URL, 'POST', token));
-      await tx.paused; // the labelling row is written, not committed
-      const grant = setAccountMasterShadowAccess(COACH, true);
-      await untilABackendWaits();
-      tx.release();
-      const started = await start;
+      const [started] = await overlap(
+        AFTER_LABELLING_INSERT, // the labelling row is written, not committed
+        () => startModeRoute(withToken(MODE_URL, 'POST', token)),
+        () => setAccountMasterShadowAccess(COACH, true),
+      );
       expect(started.status).toBe(200);
-      labellingToken = started.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '';
-      await grant;
+      const labellingToken = started.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '';
+      const { rows } = await client.query(
+        'select revoked_at from pilot.session_tokens where token_hash = $1',
+        [`labelling:${hashToken(labellingToken)}`],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].revoked_at).not.toBeNull();
+      expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', labellingToken))).toBeNull();
     } finally {
-      tx.restore();
+      await setAccountMasterShadowAccess(COACH, false);
     }
-    const { rows } = await client.query(
-      'select revoked_at from pilot.session_tokens where token_hash = $1',
-      [`labelling:${hashToken(labellingToken)}`],
-    );
-    expect(rows).toHaveLength(1);
-    expect(rows[0].revoked_at).not.toBeNull();
-    expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', labellingToken))).toBeNull();
-    await setAccountMasterShadowAccess(COACH, false);
   });
 
   // The reverse order holds without the account lock too: the start's own
@@ -411,23 +445,71 @@ describe('round 4: a grant and a labelling start that overlap', () => {
   test('grant first: the labelling start waits for the grant, then finds its session revoked and mints nothing', async () => {
     const { token } = await signIn(COACH);
     const before = (await client.query('select count(*)::int as n from pilot.session_tokens where labelling_mode_id is not null')).rows[0].n;
-    const tx = ownConnectionTransactions((text) => text.startsWith('update pilot.session_tokens set revoked_at = now() where account_id = $1'));
-    let status = 0;
     try {
-      const grant = setAccountMasterShadowAccess(COACH, true);
-      await tx.paused; // the grant has revoked, not committed
-      const start = startModeRoute(withToken(MODE_URL, 'POST', token));
-      await untilABackendWaits();
-      tx.release();
-      await grant;
-      status = (await start).status;
+      const [, started] = await overlap(
+        AFTER_GRANT_REVOKE, // the grant has revoked, not committed
+        () => setAccountMasterShadowAccess(COACH, true),
+        () => startModeRoute(withToken(MODE_URL, 'POST', token)),
+      );
+      expect(started.status).toBe(401);
+      expect((await client.query('select count(*)::int as n from pilot.session_tokens where labelling_mode_id is not null')).rows[0].n).toBe(before);
+      expect(await resolvePrincipal(withToken(MODE_URL, 'GET', token))).toBeNull();
     } finally {
-      tx.restore();
+      await setAccountMasterShadowAccess(COACH, false);
     }
-    expect(status).toBe(401);
-    expect((await client.query('select count(*)::int as n from pilot.session_tokens where labelling_mode_id is not null')).rows[0].n).toBe(before);
-    expect(await resolvePrincipal(withToken(MODE_URL, 'GET', token))).toBeNull();
-    await setAccountMasterShadowAccess(COACH, false);
+  });
+});
+
+// Review of PR #2968, round 5 (ChatGPT CHANGES 7fbb165a, 1): a Microsoft
+// sign-in writes its session under the account row's share lock, in one
+// transaction with it. The PIN sign-in is not here: off the offline local
+// runtime it admits only athletes, whom the grant refuses (auth.ts comment on
+// setAccountMasterShadowAccess).
+describe('round 5: a grant and a Microsoft sign-in that overlap', () => {
+  const MS = 'zz-dev-ms';
+  const MS_EMAIL = 'zz-dev-ms@dev.test';
+
+  beforeAll(async () => {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, login_email)
+       values ($1, 'coach', $2, 'microsoft', true, $3)`,
+      [MS, ORG, MS_EMAIL],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      [MS, ORG],
+    );
+  });
+
+  test('sign-in first: the grant waits on the account lock, then revokes the session the sign-in committed', async () => {
+    try {
+      const [login] = await overlap(
+        AFTER_MICROSOFT_INSERT, // the session row is written, not committed
+        () => loginWithMicrosoftEmail(MS_EMAIL),
+        () => setAccountMasterShadowAccess(MS, true),
+      );
+      expect(login?.principal.accountId).toBe(MS);
+      expect((await sessionRow(login!.token)).revoked_at).not.toBeNull();
+      expect(await resolvePrincipal(withToken(MODE_URL, 'GET', login!.token))).toBeNull();
+    } finally {
+      await setAccountMasterShadowAccess(MS, false);
+    }
+  });
+
+  test('grant first: the sign-in waits for the grant, so its session is written after it and holds the grant from the start', async () => {
+    const earlier = await ordinarySession(MS);
+    try {
+      const [, login] = await overlap(
+        AFTER_GRANT_REVOKE, // the grant has revoked, not committed
+        () => setAccountMasterShadowAccess(MS, true),
+        () => loginWithMicrosoftEmail(MS_EMAIL),
+      );
+      expect((await sessionRow(earlier)).revoked_at).not.toBeNull();
+      expect((await sessionRow(login!.token)).revoked_at).toBeNull();
+      expect(await resolvePrincipal(withToken(MODE_URL, 'GET', login!.token))).toMatchObject({ accountId: MS, hasMasterShadowAccess: true });
+    } finally {
+      await setAccountMasterShadowAccess(MS, false);
+    }
   });
 });
 
@@ -462,8 +544,14 @@ describe('finding 2: the documented close-now SQL', () => {
     const proof = await docSql('as live');
     // Round 4 (ChatGPT CHANGES fbe3ee6a, 2): the proof counts exactly what the
     // revocation targets, the same account list and the same where clause.
-    const cte = (sql: string) => sql.slice(0, sql.indexOf('\n)\n') + 3);
-    const where = (sql: string) => sql.slice(sql.indexOf(' where revoked_at is null'));
+    // Each marker must be found, or the comparison below would hold vacuously.
+    const at = (sql: string, marker: string) => {
+      const index = sql.indexOf(marker);
+      expect(index).toBeGreaterThan(-1);
+      return index;
+    };
+    const cte = (sql: string) => sql.slice(0, at(sql, '\n)\n') + 3);
+    const where = (sql: string) => sql.slice(at(sql, ' where revoked_at is null'));
     expect(cte(proof)).toBe(cte(revoke));
     expect(where(proof).replace(/;\s*$/, '')).toBe(where(revoke).replace(/;\s*$/, ''));
 

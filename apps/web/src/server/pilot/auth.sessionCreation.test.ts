@@ -1,12 +1,19 @@
-jest.mock('./db', () => ({
-  query: jest.fn(),
-  queryOne: jest.fn(),
-  // Deliberately the REAL predicate, not a stub. The point of the loopback
-  // cases below is that auth.ts asks the canonical check about the connection
-  // string it is actually configured with; a stub would only prove auth.ts
-  // calls something.
-  isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
-}));
+jest.mock('./db', () => {
+  const query = jest.fn();
+  return {
+    query,
+    queryOne: jest.fn(),
+    // Microsoft sign-in writes its session in a transaction, under the
+    // account-row lock (PR #2968, round 5); those statements land on `query` too.
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) =>
+      fn({ query: async (text: string, params?: unknown[]) => ({ rows: (await query(text, params)) ?? [] }) })),
+    // Deliberately the REAL predicate, not a stub. The point of the loopback
+    // cases below is that auth.ts asks the canonical check about the connection
+    // string it is actually configured with; a stub would only prove auth.ts
+    // calls something.
+    isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
+  };
+});
 
 jest.mock('./security', () => ({
   createOpaqueToken: jest.fn(() => 'opaque-token'),
@@ -111,7 +118,9 @@ describe('new sessions store expires_at', () => {
     const after = Date.now();
 
     expect(result).not.toBeNull();
-    const [sql, params] = mockQuery.mock.calls[0];
+    // [0] is the account row's share lock (PR #2968, round 5).
+    expect(mockQuery.mock.calls[0][0]).toBe('select 1 from pilot.accounts where account_id = $1 for share');
+    const [sql, params] = mockQuery.mock.calls[1];
     expect(sql).toContain('insert into pilot.session_tokens');
     expect(sql).toContain('expires_at');
     const expiresAt = params[3] as Date;
