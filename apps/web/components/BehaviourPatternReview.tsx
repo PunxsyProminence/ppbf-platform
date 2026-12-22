@@ -87,7 +87,7 @@ function Behaviour({ row }: { row: Row }) {
   if (num(row.heldForRulingConflictAttempts) > 0) notes.push(`${plural(num(row.heldForRulingConflictAttempts), 'attempt is', 'attempts are')} held for a ruling: no level is given until it is settled.`);
   if (num(row.disputedAttempts) > 0) notes.push(`${plural(num(row.disputedAttempts), 'attempt was', 'attempts were')} read both ways by the coaches: left out of the counts.`);
   if (num(row.uncountedDissentAttempts) > 0) notes.push(`${plural(num(row.uncountedDissentAttempts), 'other attempt was', 'other attempts were')} read both ways: for a person to look at.`);
-  if (num(unverified.codedChances) > 0) notes.push(`Unverified: ${plural(num(unverified.codedChances), 'chance', 'chances')} from readings by coaches not yet calibrated together, or naming no coach (shown in ${num(unverified.occurrences)}): shown, not counted.`);
+  if (num(unverified.codedChances) > 0) notes.push(`Unverified: ${plural(num(unverified.codedChances), 'chance', 'chances')} from readings by coaches not yet calibrated together, or whose calibration has lapsed because they have not double-coded enough recently, or naming no coach (shown in ${num(unverified.occurrences)}): shown, not counted.`);
   if (row.calibrationBarInForce === false) notes.push('No calibration bar is in force, so no coach is calibrated and nothing counts yet.');
   if (row.singleObserver === true) notes.push('Only one coach has seen it.');
   if (num(counts.trailingMisses) > 0) notes.push(`Not shown in the last ${plural(num(counts.trailingMisses), 'chance', 'chances')}.`);

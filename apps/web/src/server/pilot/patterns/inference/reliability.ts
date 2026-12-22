@@ -29,6 +29,7 @@
  * the strongest possible reliability claim.
  */
 
+import { gymDayIso } from '../../../../lib/gymTime';
 import { episodeKeyOf } from '../episodes';
 import type { BehaviourObservation, ObservationPolarity } from '../types';
 
@@ -478,10 +479,12 @@ export function assessPairCalibration(
 // 'overall' pools the phases into one share.
 
 export interface CalibrationPhase {
-  /** Inclusive start, an ISO instant. */
+  /** Inclusive start: an ISO instant, or with `gymDays` a gym-local date 'YYYY-MM-DD'. */
   readonly from: string;
-  /** Exclusive end, an ISO instant; null while the phase is still running. */
+  /** Exclusive end, same form; null while the phase is still running. */
   readonly to: string | null;
+  /** Edges are gym-local dates and a session is placed by its gym-local day, as P4's currency window does. */
+  readonly gymDays?: boolean;
 }
 
 export interface OngoingDoubleCoding {
@@ -511,51 +514,98 @@ export function applyOngoingDoubleCoding(
   asOf: string,
 ): ReadonlyMap<string, PairCalibration> {
   const asOfMs = Date.parse(asOf);
+  const asOfDay = gymDayIso(asOf);
+  // A phase is read by instant, or by gym-local day (`gymDays`) so it agrees
+  // with the day-based currency window (P4). `position` is what is compared.
+  const positionOf = (phase: CalibrationPhase | undefined, instantMs: number): string | number | null => {
+    if (phase?.gymDays) return gymDayIso(new Date(instantMs));
+    return Number.isFinite(instantMs) ? instantMs : null;
+  };
+  const edge = (phase: CalibrationPhase, value: string | null, open: number | string): number | string => {
+    if (value === null) return open;
+    if (phase.gymDays) return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : Number.NaN;
+    return Date.parse(value);
+  };
   const spans = (phases ?? []).map((phase) => ({
-    from: Date.parse(phase.from),
-    to: phase.to === null ? Number.POSITIVE_INFINITY : Date.parse(phase.to),
+    phase,
+    from: edge(phase, phase.from, Number.NEGATIVE_INFINITY),
+    to: edge(phase, phase.to, phase.gymDays ? '9999-12-31' : Number.POSITIVE_INFINITY),
   }));
-  const usable = spans.length > 0 && Number.isFinite(asOfMs)
-    && spans.every((span) => Number.isFinite(span.from) && span.to > span.from);
+  const valid = (value: string | number) => typeof value === 'string' || Number.isFinite(value) || value === Number.POSITIVE_INFINITY;
+  const usable = spans.length > 0 && Number.isFinite(asOfMs) && asOfDay !== null
+    && spans.every((span) => valid(span.from) && valid(span.to) && span.to > span.from);
+  const within = (span: (typeof spans)[number], instantMs: number): boolean => {
+    const at = positionOf(span.phase, instantMs);
+    return at !== null && at >= span.from && at < span.to;
+  };
   // A phase that has not started by asOf has nothing to judge yet.
-  const started = usable ? spans.filter((span) => span.from <= asOfMs) : [];
+  const started = usable
+    ? spans.filter((span) => (span.phase.gymDays ? (span.from as string) <= asOfDay! : (span.from as number) <= asOfMs))
+    : [];
 
-  const bySession = new Map<string, Map<string, number>>();
+  // Per session: each coach's first and last reading time, and, per attempt
+  // (athlete + behaviour + attempt key, the unit assessPairCalibration pairs
+  // on), each coach's one verdict. A coach who read an attempt both ways gave
+  // none.
+  interface SessionRecord { times: Map<string, [number, number]>; attempts: Map<string, Map<string, ObservationPolarity | 'both'>> }
+  const bySession = new Map<string, SessionRecord>();
   for (const reading of readings) {
     if (!reading.observerAccountId || reading.interpretation !== 'human_observed') continue;
     const at = Date.parse(reading.observedAt);
     if (!Number.isFinite(at)) continue;
-    const coaches = bySession.get(reading.sessionId) ?? new Map<string, number>();
-    coaches.set(reading.observerAccountId, Math.min(coaches.get(reading.observerAccountId) ?? Number.POSITIVE_INFINITY, at));
-    bySession.set(reading.sessionId, coaches);
+    const record = bySession.get(reading.sessionId) ?? { times: new Map(), attempts: new Map() };
+    const range = record.times.get(reading.observerAccountId);
+    record.times.set(reading.observerAccountId, range ? [Math.min(range[0], at), Math.max(range[1], at)] : [at, at]);
+    if (typeof reading.opportunityKey === 'string' && reading.opportunityKey.length > 0) {
+      const attempt = JSON.stringify([reading.organizationId, reading.athleteId, reading.behaviourKey, episodeKeyOf(reading)]);
+      const verdicts = record.attempts.get(attempt) ?? new Map<string, ObservationPolarity | 'both'>();
+      const earlier = verdicts.get(reading.observerAccountId);
+      verdicts.set(reading.observerAccountId, earlier === undefined || earlier === reading.polarity ? reading.polarity : 'both');
+      record.attempts.set(attempt, verdicts);
+    }
+    bySession.set(reading.sessionId, record);
   }
 
   const result = new Map<string, PairCalibration>();
   for (const [key, pair] of pairs) {
     let ongoing: OngoingDoubleCoding;
-    if (!usable) {
+    if (!usable || started.length === 0) {
       ongoing = Object.freeze({ current: false, reason: 'abstained' as const, shares: Object.freeze([]) });
     } else {
       const [first, second] = pair.observers;
       const tallies = started.map(() => ({ either: 0, both: 0 }));
-      for (const coaches of bySession.values()) {
-        const a = coaches.get(first);
-        const b = coaches.get(second);
+      for (const record of bySession.values()) {
+        const a = record.times.get(first);
+        const b = record.times.get(second);
         if (a === undefined && b === undefined) continue;
-        const at = Math.min(a ?? Number.POSITIVE_INFINITY, b ?? Number.POSITIVE_INFINITY);
-        const index = started.findIndex((span) => at >= span.from && at < span.to && at <= asOfMs);
+        const lo = Math.min(a?.[0] ?? Number.POSITIVE_INFINITY, b?.[0] ?? Number.POSITIVE_INFINITY);
+        const hi = Math.max(a?.[1] ?? Number.NEGATIVE_INFINITY, b?.[1] ?? Number.NEGATIVE_INFINITY);
+        // A session straddling a phase boundary (D25: the intervention start)
+        // is in neither phase; one after asOf is not yet judged.
+        if (hi > asOfMs) continue;
+        const index = started.findIndex((span) => within(span, lo) && within(span, hi));
         if (index < 0) continue;
         tallies[index].either += 1;
-        if (a !== undefined && b !== undefined) tallies[index].both += 1;
+        // Double-coded only on a SHARED paired judgment: both coaches coded
+        // the same athlete's same attempt, each with one verdict.
+        const shared = a !== undefined && b !== undefined && [...record.attempts.values()].some((verdicts) => {
+          const x = verdicts.get(first);
+          const y = verdicts.get(second);
+          return x !== undefined && y !== undefined && x !== 'both' && y !== 'both';
+        });
+        if (shared) tallies[index].both += 1;
       }
       const judged = bar.ongoingDoubleCodedScope === 'overall'
         ? [tallies.reduce((sum, t) => ({ either: sum.either + t.either, both: sum.both + t.both }), { either: 0, both: 0 })]
         : tallies;
+      // A started phase with no sessions of the pair is not skipped: nothing
+      // can be claimed, so the check abstains (build item 31, round 3).
+      const empty = judged.some((t) => t.either === 0);
       const shares = judged.filter((t) => t.either > 0).map((t) => t.both / t.either);
-      const current = shares.length > 0 && shares.every((share) => share >= bar.ongoingDoubleCodedShare);
+      const current = !empty && shares.every((share) => share >= bar.ongoingDoubleCodedShare);
       ongoing = Object.freeze({
         current,
-        reason: shares.length === 0 ? 'abstained' as const : current ? 'met' as const : 'share_missed' as const,
+        reason: empty ? 'abstained' as const : current ? 'met' as const : 'share_missed' as const,
         shares: Object.freeze(shares),
       });
     }

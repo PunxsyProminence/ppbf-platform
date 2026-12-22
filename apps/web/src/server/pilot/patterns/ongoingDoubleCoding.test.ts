@@ -31,11 +31,11 @@ function reading(sessionId: string, observer: string, observedAt: string, key: s
 }
 
 /** `count` sessions both coaches coded alike (a mix of present and absent), on day `at`. */
-function both(prefix: string, count: number, at: string): BehaviourObservation[] {
+function both(prefix: string, count: number, at: string, coaches: [string, string] = ['coach-a', 'coach-b']): BehaviourObservation[] {
   const rows: BehaviourObservation[] = [];
   for (let i = 0; i < count; i += 1) {
     const polarity = i % 3 === 0 ? 'counterexample' : 'occurrence';
-    rows.push(reading(`${prefix}-${i}`, 'coach-a', at, `${prefix}-k${i}`, polarity), reading(`${prefix}-${i}`, 'coach-b', at, `${prefix}-k${i}`, polarity));
+    rows.push(reading(`${prefix}-${i}`, coaches[0], at, `${prefix}-k${i}`, polarity), reading(`${prefix}-${i}`, coaches[1], at, `${prefix}-k${i}`, polarity));
   }
   return rows;
 }
@@ -78,10 +78,78 @@ describe('the ongoing double-coding share', () => {
     expect(pairOf(rows, [PHASE_1, PHASE_2], { ...BAR, ongoingDoubleCodedScope: 'overall' }).calibrated).toBe(true);
   });
 
-  test('a phase the pair coded nothing in, or one not started by asOf, does not fail it', () => {
+  test('a started phase the pair coded nothing in abstains; one not started by asOf is not judged', () => {
     const rows = both('p1', 30, '2026-02-01T10:00:00.000Z');
     const future: CalibrationPhase = { from: '2026-09-01T00:00:00.000Z', to: null };
-    expect(pairOf(rows, [PHASE_1, { from: '2026-04-01T00:00:00.000Z', to: '2026-06-01T00:00:00.000Z' }, future]).calibrated).toBe(true);
+    expect(pairOf(rows, [PHASE_1, future]).calibrated).toBe(true);
+    const empty = pairOf(rows, [PHASE_1, { from: '2026-04-01T00:00:00.000Z', to: '2026-06-01T00:00:00.000Z' }, future]);
+    expect(empty.calibrated).toBe(false);
+    expect(empty.ongoing).toMatchObject({ current: false, reason: 'abstained' });
+  });
+
+  test('two coaches on different athletes in one session earn no double-coding credit; on the same athlete they do', () => {
+    const at = '2026-02-01T10:00:00.000Z';
+    const history = both('h', 30, at);
+    const other = (observer: string, session: string): BehaviourObservation => ({
+      ...reading(session, observer, at, `${session}-k`), athleteId: 'athlete-2',
+    });
+    const split: BehaviourObservation[] = [];
+    for (let i = 0; i < 20; i += 1) split.push(reading(`s-${i}`, 'coach-a', at, `s-k${i}`), other('coach-b', `s-${i}`));
+    // 30 shared sessions + 20 sessions where each coach saw a different athlete: 30 of 50.
+    expect(pairOf([...history, ...split], [PHASE_1]).ongoing!.shares).toEqual([30 / 50]);
+    const same: BehaviourObservation[] = [];
+    for (let i = 0; i < 20; i += 1) same.push(reading(`t-${i}`, 'coach-a', at, `t-k${i}`), reading(`t-${i}`, 'coach-b', at, `t-k${i}`));
+    expect(pairOf([...history, ...same], [PHASE_1]).ongoing!.shares).toEqual([1]);
+    // Different athletes only, every session: no credit at all.
+    const noCredit = [...history.slice(0, 0), ...split];
+    expect(applyOngoingDoubleCoding(new Map([[KEY, assessPairCalibration(history, BAR).get(KEY)!]]), noCredit, [PHASE_1], BAR, AS_OF).get(KEY)!.ongoing!.shares).toEqual([0]);
+  });
+
+  test('a session straddling the intervention start counts in neither phase (D25)', () => {
+    const phases = lessonCalibrationPhases('2026-01-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z');
+    const rows = [...both('b', 30, '2026-02-01T10:00:00.000Z'), ...both('t', 30, '2026-05-01T10:00:00.000Z'),
+      reading('straddle', 'coach-a', '2026-03-31T23:00:00.000Z', 'x'), reading('straddle', 'coach-b', '2026-04-01T01:00:00.000Z', 'y')];
+    expect(pairOf(rows, phases).ongoing!.shares).toEqual([1, 1]);
+  });
+
+  test("the window agrees with P4's gym-local day filter: 9 p.m. Eastern on the first day is in, the evening before is out", () => {
+    const [phase] = patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, AS_OF)!;
+    // asOf is 8 p.m. Eastern on 2026-06-30; 84 days back is 2026-04-07 (gym day).
+    expect(phase).toMatchObject({ from: '2026-04-07', gymDays: true });
+    const inside = both('in', 30, '2026-04-08T01:00:00.000Z'); // 2026-04-07 9 p.m. Eastern
+    const outside = both('out', 30, '2026-04-07T01:00:00.000Z'); // 2026-04-06 9 p.m. Eastern
+    const phases = patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, AS_OF);
+    expect(pairOf(inside, phases).ongoing).toMatchObject({ current: true });
+    expect(pairOf(outside, phases).ongoing).toMatchObject({ current: false, reason: 'abstained' });
+  });
+
+  test('no sessions at all in the window: it abstains and the pair stops counting', () => {
+    const calibrate = evaluatePatternTiers({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, observations: [],
+      calibrationReadings: both('old', 30, '2026-01-10T10:00:00.000Z'), bar: APPROVED_PATTERN_FORMATION_V1, calibration: BAR, asOf: AS_OF,
+    });
+    expect(calibrate.pairCalibrations[0]).toMatchObject({ calibrated: false, ongoing: { reason: 'abstained' } });
+  });
+
+  test('consequence of stop_counting: a tier can RISE when a lapsed coach\'s counterexamples drop out', () => {
+    const day = '2026-06-10T10:00:00.000Z';
+    const a = ['2026-06-01', '2026-06-05', '2026-06-10'].flatMap((d, i) => [
+      reading(`ev-${i}`, 'coach-a', `${d}T10:00:00.000Z`, `ev-k${i}`), reading(`ev-${i}`, 'coach-a', `${d}T10:00:00.000Z`, `ev-k${i}b`),
+    ]).slice(0, 5);
+    const bMisses = [0, 1, 2].map((i) => reading(`evb-${i}`, 'coach-b', `2026-06-0${i + 2}T10:00:00.000Z`, `evb-k${i}`, 'counterexample'));
+    const observations = [...a, ...bMisses];
+    const history = [...both('ab', 30, day), ...both('ac', 30, day, ['coach-a', 'coach-c'])];
+    const run = (extra: BehaviourObservation[]) => evaluatePatternTiers({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, observations,
+      calibrationReadings: [...observations, ...history, ...extra], bar: APPROVED_PATTERN_FORMATION_V1, calibration: BAR, asOf: AS_OF,
+    });
+    // While coach-b counts, 5 of 8 chances showed it: under the emerging share.
+    expect(run([]).tier).toBeNull();
+    // Coach-b codes many sessions alone and the a-b pair lapses: b's misses stop counting, a's five stand.
+    const alone = Array.from({ length: 150 }, (_, i) => ({ ...reading(`bx-${i}`, 'coach-b', day, `bx-k${i}`), athleteId: 'athlete-2' }));
+    const lapsed = run(alone);
+    expect(lapsed.pairCalibrations.find((pair) => pair.observers.includes('coach-b'))!.ongoing).toMatchObject({ reason: 'share_missed' });
+    expect(lapsed.tier).toBe('emerging');
   });
 
   test('no phases passed, or unusable ones: abstains, the pair is not current', () => {
@@ -93,7 +161,6 @@ describe('the ongoing double-coding share', () => {
     }
   });
 
-  // Three coach-a-only sessions in phase 2; the pair also double-codes enough there.
   test('with no phases passed, the one phase is the bar\'s own window (no length invented); null abstains', () => {
     const inWindow = both('w', 10, '2026-06-10T10:00:00.000Z');
     const calibrate = (rows: BehaviourObservation[], phases?: CalibrationPhase[] | null) => evaluatePatternTiers({
@@ -114,6 +181,7 @@ describe('the ongoing double-coding share', () => {
     expect(phases).toEqual([PHASE_1, PHASE_2]);
   });
 
+  // Three sessions only coach-a coded; the pair double-codes enough in phase 2 to stay current.
   const evidence = (): BehaviourObservation[] => Array.from({ length: 3 }, (_, i) => reading(
     `ev-${i}`, 'coach-a', `2026-06-0${i + 1}T10:00:00.000Z`, `ev-k${i}`,
   ));

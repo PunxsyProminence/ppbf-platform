@@ -259,14 +259,21 @@ function admitCalibrationReadings(input: EvaluatePatternTiersInput): BehaviourOb
 /**
  * The one phase of a pattern: the observation window the bar evaluates
  * (`bar.currentWithinDays` gym days back from asOf, as P4 applies it). No
- * length is invented. Null when asOf is not a valid instant.
+ * length is invented. Null when asOf is not a valid instant. The 84-day
+ * window is a pragmatic stand-in for a design phase (pattern formation has no
+ * intervention). The per-pair denominator (sessions where either coach of the
+ * pair coded the behaviour) is slightly more generous than WWC's when a third
+ * coach codes alone.
  */
 export function patternWindowPhase(bar: Pick<PatternFormationBar, 'currentWithinDays'>, asOf: string): readonly CalibrationPhase[] | null {
   const day = gymDayNumber(asOf);
   if (!Number.isFinite(day)) return null;
+  // Gym-local dates, compared by gym-local day: exactly P4's filter
+  // (gymDayNumber(at) >= asOfDay - currentWithinDays), not UTC midnight.
   return Object.freeze([Object.freeze({
-    from: new Date((day - bar.currentWithinDays) * MILLISECONDS_PER_DAY).toISOString(),
+    from: new Date((day - bar.currentWithinDays) * MILLISECONDS_PER_DAY).toISOString().slice(0, 10),
     to: null,
+    gymDays: true,
   })]);
 }
 

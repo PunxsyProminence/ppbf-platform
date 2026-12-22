@@ -175,7 +175,7 @@ describe('stored reports through the engine', () => {
   });
 
   test('the live path enforces the ongoing double-coding share over the bar\'s own window: a pair below it stops counting', () => {
-    // The pair double-coded 1 session; coach-a coded 5 more alone (3 of the athlete\'s days plus 2 of the teammate\'s): 1 of 6 is under the approved share.
+    // The pair double-coded 1 session; coach-a coded 3 sessions alone for the athlete (emerging) and 2 for the teammate: 1 of 6 is under the approved share.
     const alone = ['2026-06-20', '2026-06-21'].map((day) => stored({
       athlete_id: TEAMMATE, session_key: `day:${day}`, observed_at: new Date(`${day}T22:00:00.000Z`),
     }));
