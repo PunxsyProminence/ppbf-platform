@@ -158,7 +158,25 @@ Each run command runs the parity suite first and refuses on a failure or uncommi
 Seeds, the split and the outcomes were fixed before the run in
 `results/item8a/PREREGISTRATION.md`; results and the report are beside it.
 
+## Item 8b: candidate NAP floor and trend ceiling, with D8's baseline variants
+
+`ppbf_sim/gap_trigger.py` gains a fourth baseline variant (`exclude_window_lag`), a trend, Rule 7's
+weekly load-jump gate, records judged from their first point (D26) and an unselected series judged
+at the same points (the gap without the selection); `ppbf_sim/run_b.py` judges each case once and
+keeps the two numbers a NAP floor and a trend ceiling act on, so every candidate is scored exactly
+without re-running (checked against the twin during every run); `ppbf_sim/report_8b.py` holds the
+pre-registered selection rule and writes the tables. Commands (never CI):
+
+```sh
+python -I research/sim/item8b.py explore --part plain --processes 12   # then --part rtm, --part d26
+python -I research/sim/item8b.py select
+python -I research/sim/item8b.py confirm --processes 12   # once, after selection.json is committed
+python -I research/sim/item8b.py report
+```
+
+Seeds, candidates and the decision rule were fixed before any run in
+`results/item8b/PREREGISTRATION_8b.md`. Selected values are proposals; none is ratified here.
+
 ## Still to come
 
-Item 8b and later: candidate v2 values for ruling C's NAP floor and trend ceiling (confirmed on
-the held-out seeds), and the other runs of item 8 (b to e), including Buhlmann k recovery.
+Later parts of item 8, including Buhlmann k recovery.

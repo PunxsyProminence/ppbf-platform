@@ -55,16 +55,22 @@ def _mean(values) -> float:
 def fires(trigger: str, window) -> bool:
     """Whether the rule fires on this window (oldest point first), by the rule's own twin."""
     length, firing = TRIGGERS[trigger]
-    older, newer = window[:length - firing], window[length - firing:]
+    return fires_halves(trigger, window[:length - firing], window[length - firing:])
+
+
+def fires_halves(trigger: str, older, newer) -> bool:
+    """The same test on the window's two sides; a side may be short when the record is (8b, D26)."""
+    older_avg = _mean(older) if older else None  # SQL avg over no rows is NULL
+    newer_avg = _mean(newer) if newer else None
     if trigger == "R1_readiness_falling":
         return _readiness_dropped({
-            "readiness_early_avg": _mean(older), "readiness_late_avg": _mean(newer),
+            "readiness_early_avg": older_avg, "readiness_late_avg": newer_avg,
             "readiness_early_count": len(older), "readiness_late_count": len(newer),
         })
     row = {
         "athlete_id": "synthetic",
-        "energy_recent_avg": _mean(newer), "energy_recent_count": len(newer),
-        "energy_prior_avg": _mean(older), "energy_prior_count": len(older),
+        "energy_recent_avg": newer_avg, "energy_recent_count": len(newer),
+        "energy_prior_avg": older_avg, "energy_prior_count": len(older),
         "soreness_recent_avg": None, "soreness_recent_count": 0,
         "soreness_prior_avg": None, "soreness_prior_count": 0,
     }
@@ -105,3 +111,68 @@ def gap_trigger_case(rng, trigger: str, phi: float, scale: str, effect: float, l
     first_after = fired_at + lag + 1
     after = [synth.to_scale(latent[i] + effect, scale) for i in range(first_after, first_after + after_points)]
     return baselines(values, fired_at, trigger, lag, baseline_points), after
+
+
+# ---- Item 8b (the functions above are 8a's and unchanged in behaviour) ----
+
+VARIANTS_B = (*VARIANTS, "exclude_window_lag")  # also drops the readings between the window and delivery
+
+
+def baselines_b(values, fired_at: int, trigger: str, lag: int, baseline_points: int) -> dict:
+    """8a's three baselines plus ``exclude_window_lag``; None where fewer than ``baseline_points`` remain (D26)."""
+    length, firing = TRIGGERS[trigger]
+    removed = {
+        "include": range(0),
+        "exclude_trigger": range(fired_at - firing + 1, fired_at + 1),
+        "exclude_window": range(fired_at - length + 1, fired_at + 1),
+        "exclude_window_lag": range(fired_at - length + 1, fired_at + lag + 1),
+    }
+    out = {}
+    for variant in VARIANTS_B:
+        kept = [i for i in range(fired_at + lag, -1, -1) if i not in removed[variant]][:baseline_points]
+        out[variant] = [values[i] for i in reversed(kept)] if len(kept) == baseline_points else None
+    return out
+
+
+def rtm_case_b(rng, trigger: str, phi: float, scale: str, trend: float, effect: float, lag: int, gate: float,
+               record: str, horizon: int, baseline_points: int = 5, after_points: int = 5, unselected: bool = False):
+    """One athlete for item 8b: None when the rule never fires in ``horizon`` monitored points.
+
+    ``trend``: latent SD per point toward better, zero at the first monitored point. ``gate``: Rule 7's
+    load-jump eligibility, each week (``POINTS_PER_WEEK`` points from the record's first) open with this
+    probability, drawn independently of the measure; 1.0 is 8a's always-open gate. ``record``: "long"
+    starts monitoring where every variant has its baseline (8a); "first_point" starts at the record's
+    first point the rule can read (2 older points), so a variant can be left unassessed (D26).
+    ``unselected``: also an independent series with no trigger, judged at the same points with the same
+    removals, so the gap is measured apart from the selection. Returns a dict with ``selected`` (and
+    ``unselected``) as (baselines, after), plus ``fired_at``.
+    """
+    length, firing = TRIGGERS[trigger]
+    start = length + baseline_points - 1 if record == "long" else firing + 1
+    total = start + horizon + lag + after_points
+
+    def series():
+        latent = synth.latent_ar1(rng, total, phi)
+        return latent, [synth.to_scale(latent[t] + trend * (t - start), scale) for t in range(total)]
+
+    latent, values = series()
+    open_weeks = [gate >= 1 or rng.random() < gate for _ in range(-(-total // POINTS_PER_WEEK))]
+    for fired_at in range(start, start + horizon):
+        if not open_weeks[fired_at // POINTS_PER_WEEK]:
+            continue
+        first = max(0, fired_at - length + 1)
+        split = max(first, fired_at - firing + 1)
+        if fires_halves(trigger, values[first:split], values[split:fired_at + 1]):
+            break
+    else:
+        return None
+    first_after = fired_at + lag + 1
+    after = [synth.to_scale(latent[t] + trend * (t - start) + effect, scale)
+             for t in range(first_after, first_after + after_points)]
+    out = {"fired_at": fired_at, "open_weeks": open_weeks,
+           "selected": (baselines_b(values, fired_at, trigger, lag, baseline_points), after)}
+    if unselected:
+        _, fresh = series()
+        out["unselected"] = (baselines_b(fresh, fired_at, trigger, lag, baseline_points),
+                             fresh[first_after:first_after + after_points])
+    return out
