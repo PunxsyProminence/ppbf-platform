@@ -195,8 +195,6 @@ language plpgsql
 as $knowledge_ladder_snapshots_guard$
 declare
   standing pilot.knowledge_ladder_snapshots%rowtype;
-  episode_lock bigint;
-  episode_locks bigint[];
 begin
   if tg_op = 'DELETE' then
     -- Only as the cascade of a parent row that is actually gone: the gym, the athlete, the intervention or its review.
@@ -230,30 +228,6 @@ begin
   -- always has the larger ladder_sequence. created_at is the clock time at that point, for display only.
   new.ladder_sequence := nextval(pg_get_serial_sequence('pilot.knowledge_ladder_snapshots', 'ladder_sequence'));
   new.created_at := clock_timestamp();
-  -- The admitted reports' episodes, locked exactly as a report or its revision locks its episode (behaviourObservations.ts
-  -- lockEpisode, and the learning loop's guard), one at a time in a fixed order after the subject lock: any new report in an
-  -- admitted episode (a revision, or another coach's report or tap of the same moment) waits for this insert to commit, and this
-  -- insert waits for an open one and then sees it. Only this subject's episodes (an episode is one athlete's and behaviour's; an id
-  -- of another is refused below without waiting for it), so the episodes two ladder transactions lock never overlap unless they
-  -- share the subject lock, which they meet first. The report path takes no lock this guard holds before its episode lock (only
-  -- FOR SHARE on marks and windows, which this guard never locks), and a report's transaction takes one episode, so neither order
-  -- can deadlock. A transaction that wrote a report and then a ladder row could, so a writer never does both in one; nor does a
-  -- transaction holding an episode then lock an athlete, bar, execution or review row more strongly than key-share. At most 256
-  -- episodes, an engineering cap on lock memory, not a bar: each lock takes a slot in the server's lock table, which every
-  -- connection shares (sized max_locks_per_transaction, 64 by default, times the connections). 256 is 4 connections' default
-  -- share; past it the insert is refused whole, and no report is dropped to fit.
-  select coalesce(array_agg(distinct hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)
-                            order by hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)), '{}')
-    into episode_locks
-    from pilot.behaviour_observations o
-   where o.organization_id = new.organization_id and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
-     and o.observation_id = any(new.admitted_observation_ids);
-  if cardinality(episode_locks) > 256 then
-    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_EPISODE_LOCK_CAP' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_episode_lock_cap';
-  end if;
-  foreach episode_lock in array episode_locks loop
-    perform pg_advisory_xact_lock(episode_lock);
-  end loop;
   if new.evidence_cutoff > now() then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_CUTOFF_IN_THE_FUTURE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_cutoff_not_future';
   end if;
@@ -277,6 +251,20 @@ begin
       raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_BAR_IN_FORCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_bar_in_force';
     end if;
   end if;
+  -- The admitted reports, this athlete's and behaviour's only, held FOR UPDATE to commit, one at a time in a fixed order after the
+  -- athlete and the bars. A revision's insert key-share-locks the report it replaces (its supersedes key), so it waits for this
+  -- insert, and this insert waits for an open revision and then sees it below (READ COMMITTED: each statement here reads afresh).
+  -- Row locks live on the rows, not in the server's shared lock table, so any number of reports costs no lock memory and no cap is
+  -- needed; the subject lock is the transaction's only advisory lock. A new report that is not a revision (another coach's report
+  -- or tap of the same moment) does not touch these rows and is not held back. Changes to the rows themselves wait for commit: an
+  -- observer's account going (its set-null) and the purge's de-identification. The purge touches only a deleted athlete's
+  -- reports, which no insert here can hold (the live-athlete check above comes first). An id of another subject is not locked
+  -- here and is refused below without waiting for it.
+  perform 1 from pilot.behaviour_observations o
+   where o.organization_id = new.organization_id and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
+     and o.observation_id = any(new.admitted_observation_ids)
+   order by o.observation_id
+     for update;
   -- Every admitted report is this gym's, about this athlete and behaviour, observed no later than the cutoff (admitObservations),
   -- and not one its observer has since revised (listBehaviourReadingsForEvaluation reads only the latest revision).
   if exists (select 1 from unnest(new.admitted_observation_ids) as admitted(observation_id)

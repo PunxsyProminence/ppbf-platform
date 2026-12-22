@@ -9,8 +9,8 @@
 // force, no newer fork) in one function; the database's own snapshot id, writing order (ladder_sequence) and clock time;
 // supersession, once both snapshots exist, of the same subject (a lesson by its intervention's lineage) by a current, later
 // snapshot, once, never in a loop, in a fixed order; writes only under READ COMMITTED; one subject per ladder transaction; an
-// admitted report's revision and a snapshot of it taking turns at the report's episode lock, only this subject's episodes and at
-// most 256 of them; the order of writing holding across connections; no row edited, deleted by hand or by an unrelated nested
+// admitted report's revision and a snapshot of it taking turns at the report's row (row locks, this subject's reports only, any
+// number of them, and the subject lock the only advisory lock); the order of writing holding across connections; no row edited, deleted by hand or by an unrelated nested
 // trigger, or truncated; rows going with the athlete, through the real retention purge too, and a replacement not deleted or
 // swapped under what it replaced; the checks' rows held while an insert is open; a re-run that converges; a first apply that meets
 // a conflicting lock leaving nothing behind; nothing destructive in the file; and the runner's readiness refusing objects it did
@@ -287,6 +287,10 @@ beforeAll(async () => {
       if (line.includes('EMBEDDED_PG_READY')) {
         clearTimeout(timeout);
         rl.close();
+        // Keep draining the server's stdout, where its log goes (closing readline pauses it). Unread, the pipe fills, the helper
+        // blocks writing to it, and Postgres then blocks writing its next log line: on Windows the contended first apply's error,
+        // which logs the whole migration, never came back (round 5).
+        serverProcess.stdout.resume();
         resolve();
       }
     });
@@ -859,8 +863,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       await addSnapshot(a, patternRow());
       expect(await refusal(supersede(a, o1, o2))).toEqual(one);
       await a.query('rollback');
-      // Only this subject's episodes are locked: an admitted id of another athlete's report, whose episode B holds open, is refused
-      // without waiting for it.
+      // Only this subject's reports are locked: an admitted id of another athlete's report, which B holds open, is refused without
+      // waiting for it.
       await b.query('begin');
       await addSnapshot(b, patternRow(other));
       expect(await refusal(addSnapshot(a, patternRow({ ids: [...OBS.mine, OBS.otherAthlete] })))).toEqual(ck('snapshots_admitted_evidence'));
@@ -887,33 +891,71 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
   });
 
-  test('a snapshot locks at most 256 episodes: past that it is refused whole, never cut to fit', async () => {
-    const client = await freshDatabase('kl_episode_cap');
+  test('the admitted reports are held by row locks: 20,000 of them, two snapshots, one advisory lock in all, no cap', async () => {
+    const client = await freshDatabase('kl_row_locks');
     try {
-      // 257 reports of this athlete and behaviour, each its own episode, before the cutoff.
-      const many = (await client.query<{ observation_id: string }>(
-        `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
-           polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
-         select $1, $2, $3, 'ep:' || gen_random_uuid(), 'day:2026-12-10', 'context:session', 'controlled', 'occurrence', 'athlete', 'stated', 'coach_tag',
-           'high', $4, 'coach', timestamptz '2026-12-10T17:00:00Z' + n * interval '1 second'
-           from generate_series(1, 257) as n
-         returning observation_id`, [ORG, ATHLETE, KEY, COACH],
-      )).rows.map((r) => r.observation_id);
-      // At the cap: written, holding the subject lock and one lock per episode.
+      // 20,000 reports of this athlete and behaviour, each its own episode, before the cutoff. Written in batches: the learning
+      // loop's guard takes each new report's episode lock, so one statement writing them all would fill the lock table itself.
+      const many: string[] = [];
+      for (let batch = 0; batch < 10; batch += 1) {
+        many.push(...(await client.query<{ observation_id: string }>(
+          `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+             polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
+           select $1, $2, $3, 'ep:' || gen_random_uuid(), 'day:2026-12-10', 'context:session', 'controlled', 'occurrence', 'athlete', 'stated', 'coach_tag',
+             'high', $4, 'coach', timestamptz '2026-12-01T00:00:00Z' + ($5 * 2000 + n) * interval '1 second'
+             from generate_series(1, 2000) as n
+           returning observation_id`, [ORG, ATHLETE, KEY, COACH, batch],
+        )).rows.map((r) => r.observation_id));
+      }
+      expect(new Set(many).size).toBe(20_000);
+      const advisory = async () => (await client.query<{ n: number }>(
+        "select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()",
+      )).rows[0].n;
+      // Two snapshots of the subject in one transaction, one admitting all 20,000: the subject lock is the only advisory lock.
       await client.query('begin');
-      await addSnapshot(client, patternRow({ ids: many.slice(0, 256) }));
-      expect((await client.query("select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()")).rows)
-        .toEqual([{ n: 257 }]);
+      await addSnapshot(client, patternRow({ ids: many }));
+      expect(await advisory()).toBe(1);
+      await addSnapshot(client, patternRow({ ids: [...OBS.mine, ...many.slice(0, 10)] }));
+      expect(await advisory()).toBe(1);
       await client.query('commit');
-      // One over: refused, and nothing written.
-      expect(await refusal(addSnapshot(client, patternRow({ ids: many })))).toEqual(ck('snapshots_episode_lock_cap'));
-      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 1 }]);
+      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 2 }]);
     } finally {
       await client.end();
     }
   });
 
-  test('a revision of an admitted report and a snapshot admitting it take turns at the report\'s episode lock', async () => {
+  test('an observer\'s account going waits for an open snapshot that admitted their report, then completes', async () => {
+    const writer = await freshDatabase('kl_set_null');
+    const other = await connect('kl_set_null');
+    const LEAVER = 'acct-ladder-leaver';
+    try {
+      await writer.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [LEAVER, ORG]);
+      await writer.query('insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)', [LEAVER, ORG, 'coach']);
+      const report = (await writer.query<{ observation_id: string }>(
+        `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+           polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
+         values ($1, $2, $3, $4, 'day:2026-12-10', 'context:session', 'controlled', 'occurrence', 'athlete', 'stated', 'coach_tag', 'high', $5, 'coach',
+           '2026-12-11T17:00:00Z')
+         returning observation_id`, [ORG, ATHLETE, KEY, `ep:${randomUUID()}`, LEAVER],
+      )).rows[0].observation_id;
+      await other.query('delete from pilot.organization_memberships where account_id = $1', [LEAVER]);
+      await writer.query('begin');
+      await addSnapshot(writer, patternRow({ ids: [...OBS.mine, report] }));
+      // The account's set-null on the report waits for the open insert (55P03 under a 300 ms lock_timeout) ...
+      await other.query("set lock_timeout = '300ms'");
+      expect((await refusal(other.query('delete from pilot.accounts where account_id = $1', [LEAVER])))?.code).toBe('55P03');
+      await writer.query('commit');
+      // ... and completes once it commits; the report stays admitted, without its observer.
+      await other.query('delete from pilot.accounts where account_id = $1', [LEAVER]);
+      expect((await other.query('select observer_account_id from pilot.behaviour_observations where observation_id = $1', [report])).rows)
+        .toEqual([{ observer_account_id: null }]);
+    } finally {
+      await other.end();
+      await writer.end();
+    }
+  });
+
+  test('a revision of an admitted report and a snapshot admitting it take turns at the report\'s row', async () => {
     const writer = await freshDatabase('kl_episode');
     const reviser = await connect('kl_episode');
     const watcher = await connect('kl_episode');
@@ -933,16 +975,19 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
            attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, observation_id
            from pilot.behaviour_observations where organization_id = $1 and observation_id = $2`, [ORG, OBS.mine[0]],
       );
-      // A snapshot insert that admitted the report holds its episode: the revision, by either path, waits for it.
+      // A snapshot insert that admitted the report holds its row FOR UPDATE: the revision, whose supersedes key key-share-locks that
+      // row, waits for it. The episode itself is free (no advisory lock but the subject's), so a new report of the moment that is not
+      // a revision, another coach's, is not held back.
       await writer.query('begin');
       await addSnapshot(writer, patternRow());
       await reviser.query("set lock_timeout = '300ms'");
       expect((await refusal(revise(reviser)))?.code).toBe('55P03');
       await reviser.query('begin');
-      expect((await refusal(lockEpisode(reviser)))?.code).toBe('55P03');
+      await lockEpisode(reviser);
       await reviser.query('rollback');
       await writer.query('commit');
-      // An open revision holding the episode: the snapshot insert waits, and once the revision commits it sees the report revised.
+      // An open revision (lockEpisode, then the insert): the snapshot insert waits, and once the revision commits it sees the
+      // report revised.
       await reviser.query("set lock_timeout = '30s'");
       await reviser.query('begin');
       await lockEpisode(reviser);
@@ -951,8 +996,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       const pending = refusal(addSnapshot(writer, patternRow()));
       let waiting = false;
       for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
-        const activity = await watcher.query<{ wait_event: string | null }>('select wait_event from pg_stat_activity where pid = $1', [writerPid]);
-        waiting = activity.rows[0]?.wait_event === 'advisory';
+        const activity = await watcher.query<{ wait_event_type: string | null }>('select wait_event_type from pg_stat_activity where pid = $1', [writerPid]);
+        waiting = activity.rows[0]?.wait_event_type === 'Lock';
         if (!waiting) await new Promise((resolve) => setTimeout(resolve, 50));
       }
       expect(waiting).toBe(true);
@@ -1118,11 +1163,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
   });
 
-  // On the Windows embedded build (16.16 and 18.4 alike) the migration's backend had not returned from this lock timeout after 5
-  // and 6 minutes, and the waiting session ignored pg_terminate_backend (OBSERVED locally, round 5). So the case runs where
-  // production does, on Linux (CI), and on Windows only when PPBF_PG_CONTENTION_TEST=1.
-  const onLinuxOrAsked = process.platform !== 'win32' || process.env.PPBF_PG_CONTENTION_TEST === '1' ? test : test.skip;
-  onLinuxOrAsked('a first apply that meets a conflicting lock gives up after 10 s, leaves nothing behind, and the re-run applies', async () => {
+  test('a first apply that meets a conflicting lock gives up after 10 s, leaves nothing behind, and the re-run applies', async () => {
     const client = await freshDatabase('kl_contended');
     const holder = await connect('kl_contended');
     const ladderObjects = async () => (await client.query<{ relations: number; functions: number; triggers: number }>(
