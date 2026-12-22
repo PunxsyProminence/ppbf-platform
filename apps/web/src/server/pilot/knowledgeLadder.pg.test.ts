@@ -999,9 +999,10 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       // 1. The snapshot loses. The purge has scrubbed the later report; the snapshot locks the earlier and waits for the later; the
       // purge then reaches the earlier. The snapshot's deadlock check runs first (the purge's is set far off), so it is the one
       // rolled back: whole, nothing written. The purge goes on and commits; the writer's retry of the whole transaction writes.
+      // The snapshot's check at 5 s, not 1 s, so a slow runner starting the purge's second wait late cannot flip the loser.
       const [lo1, hi1] = await naming('Rosa');
       await purge.query("set deadlock_timeout = '60s'");
-      await snap.query("set deadlock_timeout = '1s'");
+      await snap.query("set deadlock_timeout = '5s'");
       await purge.query('begin');
       expect((await scrub('Rosa', hi1)).rowCount).toBe(1);
       await snap.query('begin');

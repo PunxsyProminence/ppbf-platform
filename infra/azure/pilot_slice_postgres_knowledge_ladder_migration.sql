@@ -261,8 +261,10 @@ begin
   -- (its set-null on their reports) and the retention purge's name scrub, which rewrites the note of any report in the gym that
   -- names a purged person, live athletes' reports included, and holds them to the end of its one transaction
   -- (pilot-cleanup-deleted-data.mjs scrubGymNotes). So an insert can wait for a whole purge, and each can lock some of the other's
-  -- rows first: PostgreSQL then breaks the deadlock (40P01, after deadlock_timeout) and the loser rolls back whole, this insert or
-  -- the purge's savepoint for that person. The writer (item 14) retries the whole ladder transaction on 40P01 or 55P03.
+  -- rows first: PostgreSQL then breaks the deadlock (40P01, after deadlock_timeout) and the loser rolls back. This insert rolls back
+  -- whole. The purge, the only place an account is hard-deleted today (its purge_account step), rolls back to its savepoint for
+  -- that person and goes on; an account deletion run in a transaction of its own would roll back whole and is for its caller to
+  -- retry. The writer (item 14) retries the whole ladder transaction on 40P01 or 55P03.
   perform 1 from pilot.behaviour_observations o
    where o.organization_id = new.organization_id and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
      and o.observation_id = any(new.admitted_observation_ids)

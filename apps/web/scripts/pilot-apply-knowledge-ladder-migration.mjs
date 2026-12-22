@@ -136,9 +136,13 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // On the first apply each new foreign key takes a ShareRowExclusiveLock on the table it points at (organizations, athletes,
-    // behaviour_keys, learning_policies, intervention_executions, intervention_outcome_reviews), held to commit: their writes wait a
-    // moment. Rather than queue behind a long transaction, give up after 10 s and let the operator re-run. Nothing is half-applied.
+    // On the first apply the eight new foreign keys onto existing tables take a ShareRowExclusiveLock on the six tables they point
+    // at (organizations, athletes, behaviour_keys, learning_policies, intervention_executions, intervention_outcome_reviews; the
+    // second key onto organizations and onto learning_policies finds the lock already held), one table after another, each held to
+    // commit; writes to those tables wait meanwhile. lock_timeout counts each lock wait on its own, and a lock already taken stays
+    // held while the next is awaited, so a write can wait up to about six waits of 10 s (60 s) plus the DDL's own time, not 10 s.
+    // A single wait that reaches 10 s gives up rather than queue behind a long transaction: everything rolls back, nothing is
+    // half-applied, and the operator re-runs once the contention has cleared.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     // pg_get_constraintdef leaves out `pilot.` when pilot is on the search_path; read with only the catalog on it.
