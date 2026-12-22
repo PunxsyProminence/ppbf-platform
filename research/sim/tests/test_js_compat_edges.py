@@ -124,3 +124,48 @@ def test_js_number_and_parse_ms_edges():
     # ... and drops fraction digits after the third (1767225600123 for all three).
     for long_fraction in ("2026-01-01T00:00:00.1234Z", "2026-01-01T00:00:00.1239Z", "2026-01-01T00:00:00.123456789Z"):
         assert math.isnan(parse(long_fraction)), long_fraction
+
+
+# Round 2 (review of #2962). V8 values again read from Node 22.23.2 on 2026-12-21. Beyond this pinned
+# set, to_fixed was compared with Node for 0-20 digits on 752 values (0, -0, 1e-7 to 1e-20, 5e-324,
+# exact binary ties, random magnitudes 1e-22 to 1e20, random bit patterns): 15,792 comparisons, 0 mismatches.
+@pytest.mark.parametrize("value,digits,v8", [
+    (0.0, 7, "0.0000000"),  # str(Decimal) printed "0E-7"
+    (-0.0, 10, "0.0000000000"),  # printed "0E-10"
+    (1e-7, 7, "0.0000001"),  # printed "1E-7"
+    (-1e-7, 7, "-0.0000001"), (1e-7, 6, "0.000000"), (1e-10, 10, "0.0000000001"),
+    (1e-20, 20, "0.00000000000000000001"), (-1e-20, 20, "-0.00000000000000000001"), (1e-20, 19, "0.0000000000000000000"),
+    (5e-324, 20, "0.00000000000000000000"), (-5e-324, 20, "-0.00000000000000000000"), (0, 20, "0.00000000000000000000"),
+    (5e-8, 7, "0.0000000"), (9.5e-8, 7, "0.0000001"), (2.5e-7, 7, "0.0000002"), (4.5e-13, 12, "0.000000000000"),
+    (1e-15, 20, "0.00000000000000100000"), (0.1, 20, "0.10000000000000000555"), (123.456, 20, "123.45600000000000306954"),
+    (0.000001, 6, "0.000001"), (-5e-7, 6, "-0.000000"),
+])
+def test_to_fixed_never_prints_an_exponent_below_1e21(value, digits, v8):
+    assert js_compat.to_fixed(value, digits) == v8
+
+
+def test_parse_ms_reads_year_0000_as_v8_and_iso_from_ms_does_not_print_it():
+    parse = js_compat.parse_ms
+    assert parse("0000-01-01T00:00:00Z") == -62167219200000
+    assert parse("0000-02-29T00:00:00Z") == -62162121600000  # year 0000 is a leap year
+    assert parse("0000-12-31T23:59:59.999Z") == -62135596800001
+    assert parse("0000-01-01T00:00:00+05:30") == -62167239000000
+    assert parse("0000-03-01T12:00:00-23:59") == -62161905660000
+    assert parse("0001-01-01T00:00:00+05:00") == -62135614800000  # an instant in year 0000
+    assert math.isnan(parse("0000-02-30T00:00:00Z"))  # the day-past-month-end gap; V8: -62162035200000
+    # Gap, today's behaviour: V8 prints "0000-01-01T00:00:00.000Z" and, one millisecond earlier,
+    # "-000001-12-31T23:59:59.999Z"; the twin raises for both.
+    for ms in (-62167219200000, -62167219200001):
+        with pytest.raises(OverflowError):
+            js_compat.iso_from_ms(ms)
+
+
+def test_parse_ms_24_00_depends_on_the_python_version():
+    # V8 reads 2026-01-01T24:00:00Z as the next midnight, 1767312000000. Not skipped on any version:
+    # Python 3.14 reads it the same way, earlier versions refuse it, and each is asserted.
+    result = js_compat.parse_ms("2026-01-01T24:00:00Z")
+    if sys.version_info >= (3, 14):
+        assert result == 1767312000000
+    else:
+        assert math.isnan(result)
+    assert math.isnan(js_compat.parse_ms("2026-01-01T24:00:01Z"))  # V8 refuses this too

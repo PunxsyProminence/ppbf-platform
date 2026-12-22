@@ -20,6 +20,7 @@ _JS_WHITESPACE = (
     "\u2028\u2029\u202f\u205f\u3000\ufeff"
 )
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_DAYS_PER_400_YEARS = 146_097  # the Gregorian calendar repeats exactly every 400 years
 
 
 def js_number(value) -> float:
@@ -57,7 +58,9 @@ def parse_ms(value) -> float:
     """``Date.parse`` in whole milliseconds for a full ECMAScript date-time; NaN otherwise.
 
     Same limit as single_case: a date alone and other shapes JavaScript accepts read as NaN here.
-    Only the digits 0-9 count, as in V8.
+    Only the digits 0-9 count, as in V8. Year 0000 is read as V8 reads it
+    (``0000-01-01T00:00:00Z`` is -62167219200000): Python's dates start at year 1, so it is read
+    as year 0400 and moved back one whole 400-year calendar cycle (146097 days), which is exact.
 
     Gaps, pinned by a test (the twin refuses, V8 12.4 in Node 22 accepts):
     - a day past the end of its month, up to 31 (``2026-02-30``): V8 rolls into the next month;
@@ -67,12 +70,14 @@ def parse_ms(value) -> float:
     """
     if not isinstance(value, str) or not _ES_DATE_TIME.fullmatch(value):
         return math.nan
+    year_zero = value.startswith("0000")
     try:
-        moment = datetime.fromisoformat(value)
+        moment = datetime.fromisoformat("0400" + value[4:] if year_zero else value)
     except ValueError:
         return math.nan
     delta = moment - _EPOCH
-    return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
+    days = delta.days - (_DAYS_PER_400_YEARS if year_zero else 0)
+    return days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
 
 def js_round(value: float) -> float:
@@ -95,7 +100,8 @@ def iso_from_ms(ms) -> str:
     """``new Date(ms).toISOString()`` for a whole-millisecond instant in years 0001-9999.
 
     The year is padded to four digits by hand: ``%Y`` leaves it unpadded on some platforms.
-    Outside 0001-9999 this raises, where JavaScript prints a signed six-digit year.
+    Outside 0001-9999 this raises. JavaScript prints year 0000 as ``0000`` and a signed
+    six-digit year (``-000001``, ``+010000``) outside 0000-9999.
     """
     moment = _EPOCH + timedelta(milliseconds=int(ms))
     return f"{moment.year:04d}-{moment:%m-%dT%H:%M:%S}.{int(ms) % 1000:03d}Z"
@@ -141,4 +147,5 @@ def to_fixed(value, digits: int) -> str:
         number = 0.0  # drops the sign of -0
     quantum = Decimal(1).scaleb(-digits)
     # The default 28-digit context refuses long answers such as (1e20).toFixed(10).
-    return str(Decimal(number).quantize(quantum, rounding=ROUND_HALF_UP, context=Context(prec=400)))
+    quantized = Decimal(number).quantize(quantum, rounding=ROUND_HALF_UP, context=Context(prec=400))
+    return format(quantized, "f")  # str() prints zero and tiny values with an exponent ("0E-7")
