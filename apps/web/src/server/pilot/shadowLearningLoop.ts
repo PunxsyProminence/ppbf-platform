@@ -1052,12 +1052,14 @@ function outcomeToCategory(signal: OutcomeSignal): 'improved' | 'neutral' | 'deg
 /**
  * The outcome signals the app originates today (SHADOW D10 A): the feedback
  * route derives one of these from a thumbs up or down. The other five members
- * of OutcomeSignal are INACTIVE: no current code originates them. A value
- * already stored is still copied forward by the feedback route's approve and
- * retry paths and can be scored again. They are not removed, and the code above
- * that reads or scores them is unchanged, because stored rows may hold them
- * (before commit 6cc61a590, 2026-07-24, the route accepted a client-supplied
- * signal). Whether any row does is UNVERIFIED.
+ * of OutcomeSignal are INACTIVE: no current code originates them. Approving
+ * stored feedback that holds one still passes it here to be scored; an ordinary
+ * submit or retry cannot, because it overwrites a pending rating with the new
+ * thumbs signal and skips a resolved one. They are not removed, and the code
+ * above that reads or scores them is unchanged, because stored rows may hold
+ * them (before commit 6cc61a590, 2026-07-24, the route accepted a
+ * client-supplied signal and passed it straight to the learning loop). Whether
+ * any row does is UNVERIFIED.
  * Removing them needs a read-only production row count first and its own
  * reviewed change.
  *

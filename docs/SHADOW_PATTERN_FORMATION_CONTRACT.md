@@ -237,17 +237,21 @@ const outcomeSignal = body.helpful ? 'thumbs_up' : 'thumbs_down';
 The client sends a boolean; the server derives exactly two of the seven
 `OutcomeSignal` values. No current code originates `followed_advice`,
 `asked_followup`, `session_ended`, `ignored_advice` or `escalated_to_human`.
-A value already stored on a feedback row is still copied forward: the approve
-path (`feedback/route.ts:338-349`, whose query in `shadowFeedback.ts:359-362`
-accepts all seven) passes it back into the learning loop, and the submit and
-retry path (`:194`) passes on whatever the row holds, so it can be scored and
-stored again. Whether any row holds one is UNVERIFIED.
+Approval replay is the one path that can still process an inactive value: the
+review PATCH (`feedback/route.ts:338-349`, whose query in
+`shadowFeedback.ts:359-362` accepts all seven) passes an eligible row's stored
+signal back into the learning loop, where it can be scored and stored again. An
+ordinary POST submit or retry cannot: it overwrites a pending, editable rating's
+stored signal with the new thumbs signal before scoring
+(`shadowFeedback.ts:155-160`), and a resolved rating skips POST learning
+(`feedback/route.ts:181-183`). Whether any stored row holds an inactive value is
+UNVERIFIED.
 
 Consequences for new ratings, none of them visible from reading
 `shadowLearningLoop.ts` alone:
 
 - A new rating scores only **1.0 or 0.1**.
-- A new rating cannot land in the `retain` band (`0.4 <= score < 0.75`), so its library proposal is `promote` or `demote`.
+- A new rating cannot land in the `retain` band (`0.4 <= score < 0.75`). When a library proposal is generated (it needs metrics recorded and the `auto_library_updates` unlock), a new thumbs rating can produce only `promote` or `demote`.
 - `outcomeToCategory` does not yield `neutral` for a new rating, so `positiveOutcomeRate` (`shadowMetrics.ts:145`) from new ratings is a binary thumbs split, not a three-way effectiveness measure.
 - The `engaged_topic_*` confidence ternary yields **0.6**; a new rating does not take the 0.8 branch.
 - A new rating does not fire `asks_follow_up_questions`.
@@ -265,7 +269,8 @@ Nothing is removed and no score or stored row changes.*
 
 *History: before commit `6cc61a590` (2026-07-24) the feedback route accepted a
 client-supplied, unvalidated `outcome_signal` and passed it to the learning
-loop. That loop could write any value to
+loop. It did not write the value to
+`shadow_feedback.outcome_signal`. That loop could write any value to
 `shadow_learning_events.outcome_signal`. Only negative signals (`thumbs_down`,
 `escalated_to_human`, plus `ignored_advice` and `session_ended` when aggressive
 mode was unlocked) could also reach Library review flags and research
