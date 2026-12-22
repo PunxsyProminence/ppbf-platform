@@ -63,12 +63,16 @@ def _plain_tables(doc) -> list:
         ["phase", "scale", "Mann-Whitney+NAP", "dual criterion", "ruling C", "tests disagree", "baseline unstable"], rows))
     rows = []
     for (b, t) in phases:
-        naps = [tally["nap_min_when_significant"] for key, tally in plain.items()
-                if dict(key)["baseline"] == b and dict(key)["treatment"] == t and tally["nap_min_when_significant"] is not None]
-        rows.append([f"{b} v {t}", f"{min(naps):.4f}"])
-    lines.extend(["### Smallest NAP seen with exact p <= 0.05 (all cells of the phase)", "",
-                  "A NAP floor at or below this value never binds at that phase length.", ""]
-                 + _table(["phase", "min NAP"], rows))
+        row = [f"{b} v {t}"]
+        for scale in SCALES:
+            naps = [tally["nap_min_when_significant"] for key, tally in plain.items()
+                    if (dict(key)["baseline"], dict(key)["treatment"], dict(key)["scale"]) == (b, t, scale)
+                    and tally["nap_min_when_significant"] is not None]
+            row.append(f"{min(naps):.4f}")
+        rows.append(row)
+    lines.extend(["### Smallest NAP seen with exact p <= 0.05 (every phi, trend and effect of the phase and scale)", "",
+                  "A NAP floor at or below this value never bound in these cells.", ""]
+                 + _table(["phase", *SCALES], rows))
     return lines
 
 

@@ -1,0 +1,15 @@
+{
+ "item": "8a",
+ "pins": {"head":"d3340f0bfbcb509028d3e41c9ed2210d2df5c4a4","twin_single_case_last_commit":"7f2af5318bf448d6a3aff7704df2ebda0ad82f21","twin_single_case_blob":"cbcad7edc95e21cd930bfa270b4bc8993cad651c","parity_suite":"430 passed in 1.16s","machine":{"logical_cpus":12,"python":"3.14.6","platform":"Windows-11-10.0.26300-SP0","processor":"Intel64 Family 6 Model 165 Stepping 2, GenuineIntel"},"started_utc":"2026-12-22T17:08:04+00:00"},
+ "master_seed": 2026122200,
+ "logical_cpus": 12,
+ "phase": "5v5",
+ "results": [
+  {"scale":"continuous","processes":1,"evaluations":3000,"wall_seconds":1.066,"evaluations_per_second":2813.0,"microseconds_per_evaluation_per_process":355.5},
+  {"scale":"continuous","processes":6,"evaluations":18000,"wall_seconds":1.882,"evaluations_per_second":9566.0,"microseconds_per_evaluation_per_process":627.2},
+  {"scale":"continuous","processes":12,"evaluations":36000,"wall_seconds":2.917,"evaluations_per_second":12343.2,"microseconds_per_evaluation_per_process":972.2},
+  {"scale":"int_1_5","processes":1,"evaluations":3000,"wall_seconds":0.437,"evaluations_per_second":6872.4,"microseconds_per_evaluation_per_process":145.5},
+  {"scale":"int_1_5","processes":6,"evaluations":18000,"wall_seconds":0.744,"evaluations_per_second":24207.9,"microseconds_per_evaluation_per_process":247.9},
+  {"scale":"int_1_5","processes":12,"evaluations":36000,"wall_seconds":1.158,"evaluations_per_second":31089.4,"microseconds_per_evaluation_per_process":386.0}
+ ]
+}
