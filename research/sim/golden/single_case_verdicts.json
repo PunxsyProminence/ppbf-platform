@@ -287,6 +287,88 @@
       "expected": 0.03762903762903763
     },
     {
+      "id": "mwc-counterexample",
+      "fn": "exactConditionalMannWhitneyP",
+      "covers": "ties: untied null said 12/252, conditional p is 15/252 (reviewed counterexample)",
+      "input": {
+        "baseline": [
+          0.5,
+          0.5,
+          1,
+          0.5,
+          0.5
+        ],
+        "treatment": [
+          0.5,
+          0.5,
+          0,
+          0,
+          0
+        ],
+        "direction": "decrease"
+      },
+      "expected": 0.05952380952380952
+    },
+    {
+      "id": "mwc-all-tied",
+      "fn": "exactConditionalMannWhitneyP",
+      "covers": "every value tied: p is exactly 1",
+      "input": {
+        "baseline": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "treatment": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "direction": "decrease"
+      },
+      "expected": 1
+    },
+    {
+      "id": "mwc-no-ties",
+      "fn": "exactConditionalMannWhitneyP",
+      "covers": "no ties: equals the untied exact p",
+      "input": {
+        "baseline": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "treatment": [
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "direction": "increase"
+      },
+      "expected": 0.003968253968253968
+    },
+    {
+      "id": "mwc-empty",
+      "fn": "exactConditionalMannWhitneyP",
+      "covers": "empty phase is 1",
+      "input": {
+        "baseline": [],
+        "treatment": [
+          1,
+          2
+        ],
+        "direction": "decrease"
+      },
+      "expected": 1
+    },
+    {
       "id": "binom-all",
       "fn": "binomialUpperTail",
       "covers": "5 of 5",
@@ -648,7 +730,7 @@
           "totalPairs": 50
         },
         "tauU": 0.5,
-        "exactP": 0.03762903762903763,
+        "exactP": 0.03363303363303363,
         "verdict": "effect_supported",
         "reasons": [],
         "policyVersion": "golden-fixture"
@@ -657,7 +739,7 @@
     {
       "id": "scd-ties-floor",
       "fn": "assessSingleCaseDesign",
-      "covers": "tied pairs, floored U",
+      "covers": "tied pairs: conditional p with half-credit U",
       "input": {
         "baseline": [
           3,
@@ -693,6 +775,56 @@
         },
         "tauU": 0.5,
         "exactP": 0.2,
+        "verdict": "no_effect_detected",
+        "reasons": [
+          "SCD_NOT_SIGNIFICANT"
+        ],
+        "policyVersion": "golden-fixture"
+      }
+    },
+    {
+      "id": "scd-ties-counterexample",
+      "fn": "assessSingleCaseDesign",
+      "covers": "ties: conditional p 15/252 is above alpha, so no effect (the untied null said effect)",
+      "input": {
+        "baseline": [
+          0.5,
+          0.5,
+          1,
+          0.5,
+          0.5
+        ],
+        "treatment": [
+          0.5,
+          0.5,
+          0,
+          0,
+          0
+        ],
+        "direction": "decrease",
+        "policy": {
+          "policyVersion": "golden-fixture",
+          "ratifiedByAccountId": "fixture-account",
+          "ratifiedAt": "2026-01-01T00:00:00Z",
+          "minimumBaselineObservations": 3,
+          "minimumTreatmentObservations": 3,
+          "minimumNonoverlap": 0.8,
+          "maximumBaselineTrend": 0.5,
+          "significanceLevel": 0.05
+        }
+      },
+      "expected": {
+        "baselineSize": 5,
+        "treatmentSize": 5,
+        "baselineTrend": 0,
+        "baselineStable": true,
+        "nonoverlap": {
+          "nap": 0.84,
+          "improvedPairs": 21,
+          "totalPairs": 25
+        },
+        "tauU": 0.4857142857142857,
+        "exactP": 0.05952380952380952,
         "verdict": "no_effect_detected",
         "reasons": [
           "SCD_NOT_SIGNIFICANT"
@@ -786,7 +918,7 @@
           "totalPairs": 16
         },
         "tauU": -0.18181818181818182,
-        "exactP": 0.7571428571428571,
+        "exactP": 0.8,
         "verdict": "no_effect_detected",
         "reasons": [
           "SCD_NOT_SIGNIFICANT",
@@ -842,7 +974,7 @@
           "totalPairs": 50
         },
         "tauU": 0.5,
-        "exactP": 0.03762903762903763,
+        "exactP": 0.03363303363303363,
         "verdict": "no_effect_detected",
         "reasons": [
           "SCD_NONOVERLAP_BELOW_POLICY"
@@ -2068,7 +2200,7 @@
             "totalPairs": 30
           },
           "tauU": 0.4666666666666667,
-          "exactP": 0.06277056277056277,
+          "exactP": 0.04329004329004329,
           "verdict": "effect_supported",
           "reasons": [],
           "policyVersion": "golden-fixture"
@@ -2497,7 +2629,7 @@
             "totalPairs": 25
           },
           "tauU": -0.11428571428571428,
-          "exactP": 0.7261904761904762,
+          "exactP": 0.7976190476190477,
           "verdict": "no_effect_detected",
           "reasons": [
             "SCD_NOT_SIGNIFICANT",

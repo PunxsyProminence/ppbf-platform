@@ -9,6 +9,7 @@
 
 import {
   assessSingleCaseDesign,
+  exactConditionalMannWhitneyP,
   exactMannWhitneyP,
   kendallTau,
   nonoverlapOfAllPairs,
@@ -79,6 +80,98 @@ describe('exactMannWhitneyP', () => {
 
   test('an empty phase yields no significance', () => {
     expect(exactMannWhitneyP(0, 4, 0)).toBe(1);
+  });
+});
+
+/** Brute force: every assignment of the pooled values to the two phases. */
+function bruteForceConditionalP(
+  baseline: number[],
+  treatment: number[],
+  direction: 'decrease' | 'increase',
+): number {
+  const pooled = [...baseline, ...treatment];
+  const n = treatment.length;
+  const sign = direction === 'decrease' ? -1 : 1;
+  const uOf = (b: number[], t: number[]) => {
+    let u = 0;
+    for (const x of b) for (const y of t) u += sign * (y - x) > 0 ? 1 : sign * (y - x) === 0 ? 0.5 : 0;
+    return u;
+  };
+  const observed = uOf(baseline, treatment);
+  let total = 0;
+  let atLeast = 0;
+  for (let mask = 0; mask < (1 << pooled.length); mask += 1) {
+    let bits = 0;
+    for (let i = 0; i < pooled.length; i += 1) bits += (mask >> i) & 1;
+    if (bits !== n) continue;
+    const t: number[] = [];
+    const b: number[] = [];
+    pooled.forEach((v, i) => ((mask >> i) & 1 ? t : b).push(v));
+    total += 1;
+    if (uOf(b, t) >= observed) atLeast += 1;
+  }
+  return atLeast / total;
+}
+
+describe('exactConditionalMannWhitneyP (ties)', () => {
+  const baseline = [0.5, 0.5, 1, 0.5, 0.5];
+  const treatment = [0.5, 0.5, 0, 0, 0];
+
+  test('the reviewed counterexample: the untied null said 0.047619, the conditional p is 15/252', () => {
+    const pairs = nonoverlapOfAllPairs(baseline, treatment, 'decrease');
+    expect(pairs.improvedPairs).toBe(21);
+    expect(pairs.nap).toBeCloseTo(0.84, 12);
+    expect(exactMannWhitneyP(5, 5, 21)).toBeCloseTo(12 / 252, 12);
+    expect(exactConditionalMannWhitneyP(baseline, treatment, 'decrease')).toBeCloseTo(15 / 252, 12);
+    const result = assessSingleCaseDesign({ baseline, treatment, direction: 'decrease' }, policy);
+    expect(result.exactP).toBeCloseTo(0.059523809523809521, 12);
+    expect(result.verdict).toBe('no_effect_detected');
+    expect(result.reasons).toContain('SCD_NOT_SIGNIFICANT');
+  });
+
+  test('matches brute-force enumeration of every assignment, with ties', () => {
+    const cases: Array<[number[], number[], 'decrease' | 'increase']> = [
+      [baseline, treatment, 'decrease'],
+      [[1, 2, 2, 3], [2, 3, 3, 4, 4], 'increase'],
+      [[3, 3, 3], [3, 1, 1], 'decrease'],
+      [[0, 0, 1, 1, 2], [0, 1, 2, 2], 'increase'],
+      [[5, 4, 4, 5], [1, 4, 2, 1, 1, 4], 'decrease'],
+    ];
+    for (const [b, t, d] of cases) {
+      expect(exactConditionalMannWhitneyP(b, t, d)).toBeCloseTo(bruteForceConditionalP(b, t, d), 12);
+    }
+  });
+
+  test('all values tied: every assignment gives the same U, so p is exactly 1', () => {
+    expect(exactConditionalMannWhitneyP([2, 2, 2, 2], [2, 2, 2, 2, 2], 'decrease')).toBe(1);
+    expect(exactConditionalMannWhitneyP([2, 2, 2, 2], [2, 2, 2, 2, 2], 'increase')).toBe(1);
+  });
+
+  test('no ties: equals the untied exact result', () => {
+    const cases: Array<[number[], number[]]> = [
+      [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]],
+      [[6, 7, 8, 9, 10], [1, 2, 3, 4, 5]],
+      [[1, 6, 2, 7], [3, 8, 4, 9, 5]],
+      [[0.3, 0.1, 0.9], [0.2, 0.8, 0.4, 0.7, 0.6, 0.5]],
+    ];
+    for (const [b, t] of cases) {
+      const u = nonoverlapOfAllPairs(b, t, 'increase').improvedPairs;
+      expect(Number.isInteger(u)).toBe(true);
+      expect(exactConditionalMannWhitneyP(b, t, 'increase')).toBeCloseTo(exactMannWhitneyP(b.length, t.length, u), 12);
+    }
+  });
+
+  test('symmetry: negating every value and flipping the direction gives the same p', () => {
+    const negate = (xs: number[]) => xs.map((x) => -x);
+    expect(exactConditionalMannWhitneyP(negate(baseline), negate(treatment), 'increase'))
+      .toBeCloseTo(exactConditionalMannWhitneyP(baseline, treatment, 'decrease'), 12);
+    expect(exactConditionalMannWhitneyP([1, 2, 2, 3], [2, 3, 3, 4], 'increase'))
+      .toBeCloseTo(exactConditionalMannWhitneyP([-1, -2, -2, -3], [-2, -3, -3, -4], 'decrease'), 12);
+  });
+
+  test('an empty phase is p = 1', () => {
+    expect(exactConditionalMannWhitneyP([], [1, 2], 'decrease')).toBe(1);
+    expect(exactConditionalMannWhitneyP([1, 2], [], 'decrease')).toBe(1);
   });
 });
 

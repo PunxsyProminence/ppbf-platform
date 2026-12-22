@@ -28,6 +28,7 @@ import {
   assessSingleCaseDesign,
   binomialUpperTail,
   conservativeDualCriterion,
+  exactConditionalMannWhitneyP,
   exactMannWhitneyP,
   kendallTau,
   nonoverlapOfAllPairs,
@@ -93,6 +94,10 @@ const CASES: readonly GoldenCase[] = [
   { id: 'mw-5x5-zero', fn: 'exactMannWhitneyP', covers: 'U=0 is 1', input: { baselineSize: 5, treatmentSize: 5, improvedPairs: 0 } },
   { id: 'mw-4x6', fn: 'exactMannWhitneyP', covers: 'unequal phases with a half pair', input: { baselineSize: 4, treatmentSize: 6, improvedPairs: 20.5 } },
   { id: 'mw-5x10', fn: 'exactMannWhitneyP', covers: 'm=5, n=10, U=40', input: { baselineSize: 5, treatmentSize: 10, improvedPairs: 40 } },
+  { id: 'mwc-counterexample', fn: 'exactConditionalMannWhitneyP', covers: 'ties: untied null said 12/252, conditional p is 15/252 (reviewed counterexample)', input: series([0.5, 0.5, 1, 0.5, 0.5], [0.5, 0.5, 0, 0, 0], 'decrease') },
+  { id: 'mwc-all-tied', fn: 'exactConditionalMannWhitneyP', covers: 'every value tied: p is exactly 1', input: series([2, 2, 2, 2], [2, 2, 2, 2, 2], 'decrease') },
+  { id: 'mwc-no-ties', fn: 'exactConditionalMannWhitneyP', covers: 'no ties: equals the untied exact p', input: series([1, 2, 3, 4, 5], [6, 7, 8, 9, 10], 'increase') },
+  { id: 'mwc-empty', fn: 'exactConditionalMannWhitneyP', covers: 'empty phase is 1', input: series([], [1, 2], 'decrease') },
   { id: 'binom-all', fn: 'binomialUpperTail', covers: '5 of 5', input: { successes: 5, trials: 5 } },
   { id: 'binom-none', fn: 'binomialUpperTail', covers: '0 of 5 is 1', input: { successes: 0, trials: 5 } },
   { id: 'binom-4of5', fn: 'binomialUpperTail', covers: '4 of 5', input: { successes: 4, trials: 5 } },
@@ -106,7 +111,8 @@ const CASES: readonly GoldenCase[] = [
   { id: 'scd-effect', fn: 'assessSingleCaseDesign', covers: 'effect_supported', input: { ...series([5, 6, 5, 6, 5], [1, 2, 1, 2, 1], 'decrease'), policy: POLICY } },
   { id: 'scd-p-at-alpha', fn: 'assessSingleCaseDesign', covers: 'p exactly at alpha counts', input: { ...series([4, 5, 4], [1, 1, 1], 'decrease'), policy: POLICY } },
   { id: 'scd-nap-at-bar', fn: 'assessSingleCaseDesign', covers: 'NAP exactly at the bar counts', input: { ...series([5, 5, 5, 5, 5], [1, 1, 1, 1, 1, 1, 1, 1, 9, 9], 'decrease'), policy: POLICY } },
-  { id: 'scd-ties-floor', fn: 'assessSingleCaseDesign', covers: 'tied pairs, floored U', input: { ...series([3, 3, 3], [3, 1, 1], 'decrease'), policy: POLICY } },
+  { id: 'scd-ties-floor', fn: 'assessSingleCaseDesign', covers: 'tied pairs: conditional p with half-credit U', input: { ...series([3, 3, 3], [3, 1, 1], 'decrease'), policy: POLICY } },
+  { id: 'scd-ties-counterexample', fn: 'assessSingleCaseDesign', covers: 'ties: conditional p 15/252 is above alpha, so no effect (the untied null said effect)', input: { ...series([0.5, 0.5, 1, 0.5, 0.5], [0.5, 0.5, 0, 0, 0], 'decrease'), policy: POLICY } },
   { id: 'scd-increase', fn: 'assessSingleCaseDesign', covers: 'increase direction effect', input: { ...series([2, 3, 2, 3], [7, 8, 7, 8], 'increase'), policy: POLICY } },
   { id: 'scd-no-effect', fn: 'assessSingleCaseDesign', covers: 'SCD_NOT_SIGNIFICANT and SCD_NONOVERLAP_BELOW_POLICY', input: { ...series([3, 5, 4, 3], [4, 3, 5, 4], 'decrease'), policy: POLICY } },
   { id: 'scd-nap-below-bar', fn: 'assessSingleCaseDesign', covers: 'significant, but NAP below the bar: that reason alone', input: { ...series([5, 5, 5, 5, 5], [1, 1, 1, 1, 1, 1, 1, 1, 9, 9], 'decrease'), policy: { ...POLICY, minimumNonoverlap: 0.9 } } },
@@ -172,7 +178,7 @@ const INTENDED: Readonly<Record<string, string>> = {
   'scd-short-baseline': 'insufficient_evidence', 'scd-short-treatment': 'insufficient_evidence',
   'scd-unstable': 'baseline_unstable', 'scd-trend-at-bound': 'effect_supported', 'scd-effect': 'effect_supported',
   'scd-p-at-alpha': 'effect_supported', 'scd-nap-at-bar': 'effect_supported', 'scd-increase': 'effect_supported',
-  'scd-no-effect': 'no_effect_detected', 'scd-nap-below-bar': 'no_effect_detected',
+  'scd-no-effect': 'no_effect_detected', 'scd-ties-counterexample': 'no_effect_detected', 'scd-nap-below-bar': 'no_effect_detected',
   'cdc-p-at-alpha': 'effect', 'cdc-immediacy-equal': 'no_effect', 'cdc-baseline-below-immediacy': 'too_few_points',
   'cdc-after-below-afterpoints': 'too_few_points', 'cdc-square-rounding-1': 'no_effect', 'cdc-square-rounding-2': 'no_effect',
   'cdc-square-rounding-3': 'effect',
@@ -202,7 +208,8 @@ const PINNED: Readonly<Record<string, (e: Out) => unknown>> = {
   'scd-p-at-alpha': (e) => e.exactP === POLICY.significanceLevel,
   'scd-nap-at-bar': (e) => e.nonoverlap.nap === POLICY.minimumNonoverlap,
   'scd-nap-below-bar': (e) => e.exactP <= POLICY.significanceLevel && e.reasons.join() === 'SCD_NONOVERLAP_BELOW_POLICY',
-  'scd-ties-floor': (e) => e.nonoverlap.improvedPairs === 7.5 && e.exactP === exactMannWhitneyP(3, 3, 7),
+  'scd-ties-floor': (e) => e.nonoverlap.improvedPairs === 7.5,
+  'scd-ties-counterexample': (e) => e.nonoverlap.improvedPairs === 21 && Math.abs(e.exactP - 15 / 252) < 1e-15,
   'cdc-flat-screen-at-bound': (e) => e.baselineTrendNap === 0.5,
   'cdc-p-at-alpha': (e) => e.pValue === 0.03125,
   'cdc-immediacy-equal': (e) => e.immediacy === false && e.pointsBeyondBothLines === 5 && e.pValue <= RULE.alpha,
@@ -244,6 +251,7 @@ function run(fn: string, a: Args): unknown {
     case 'nonoverlapOfAllPairs': return nonoverlapOfAllPairs(s.baseline, s.treatment, s.direction);
     case 'tauU': return tauU(s.baseline, s.treatment, s.direction);
     case 'exactMannWhitneyP': return exactMannWhitneyP(a.baselineSize as number, a.treatmentSize as number, a.improvedPairs as number);
+    case 'exactConditionalMannWhitneyP': return exactConditionalMannWhitneyP(s.baseline, s.treatment, s.direction);
     case 'binomialUpperTail': return binomialUpperTail(a.successes as number, a.trials as number);
     case 'assessSingleCaseDesign': return assessSingleCaseDesign(s, a.policy as SingleCaseDesignPolicy);
     case 'conservativeDualCriterion': return conservativeDualCriterion(s.baseline, s.treatment, s.direction, a.rule as DualCriterionRule);

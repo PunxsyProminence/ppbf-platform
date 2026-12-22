@@ -68,14 +68,15 @@ describe('ruling C: both tests must agree', () => {
     // One after-point back above the shifted mean line: 4 of 5 beyond both
     // lines gives a binomial tail of 6/32 = 0.1875, so the dual criterion
     // says no. The exact test still passes: 22 of 25 pairs improved,
-    // P(U >= 22) = 7/252 = 0.0278, NAP 0.88.
+    // NAP 0.88. The series has ties, so the p-value is the exact conditional
+    // (permutation) one: 4/252 = 0.0159 (the untied null gave 7/252 = 0.0278).
     const treatment = [0, 0.25, 0, 0.25, 0.9];
     const result = assessRulingC({ baseline, treatment, direction: 'decrease' }, scd, cdc);
     expect(result.dualCriterion.pointsBeyondBothLines).toBe(4);
     expect(result.dualCriterion.pValue).toBe(6 / 32);
     expect(result.dualCriterion.verdict).toBe('no_effect');
     expect(result.singleCase.nonoverlap.nap).toBeCloseTo(0.88, 12);
-    expect(result.singleCase.exactP).toBeCloseTo(7 / 252, 12);
+    expect(result.singleCase.exactP).toBeCloseTo(4 / 252, 12);
     expect(result.singleCase.verdict).toBe('effect_supported');
     expect(result.verdict).toBe('no_effect_detected');
     expect(result.reasons).toEqual(['CDC_NO_EFFECT', 'SCD_TESTS_DISAGREE']);

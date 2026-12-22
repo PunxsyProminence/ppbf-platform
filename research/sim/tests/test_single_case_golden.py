@@ -40,6 +40,7 @@ TWINS = {
     "nonoverlapOfAllPairs": lambda a: sc.nonoverlap_of_all_pairs(*_series(a)),
     "tauU": lambda a: sc.tau_u(*_series(a)),
     "exactMannWhitneyP": lambda a: sc.exact_mann_whitney_p(a["baselineSize"], a["treatmentSize"], a["improvedPairs"]),
+    "exactConditionalMannWhitneyP": lambda a: sc.exact_conditional_mann_whitney_p(*_series(a)),
     "binomialUpperTail": lambda a: sc.binomial_upper_tail(a["successes"], a["trials"]),
     "assessSingleCaseDesign": lambda a: sc.assess_single_case_design(a, a["policy"]),
     "conservativeDualCriterion": lambda a: sc.conservative_dual_criterion(*_series(a), a["rule"]),
