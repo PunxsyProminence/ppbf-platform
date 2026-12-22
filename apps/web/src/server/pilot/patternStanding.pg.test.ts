@@ -197,12 +197,14 @@ beforeAll(async () => {
   for (const day of ['2026-06-01', '2026-06-01', '2026-06-05', '2026-06-05', '2026-06-10']) {
     await report({ athleteId: ATHLETE, coach: COACH_A, day });
   }
-  // The teammate: thirty episodes both coaches reported, in January (the pair's calibration record).
+  // The teammate: thirty episodes both coaches reported in ONE session inside the bar's 84 gym-day window
+  // before AS_OF: the pair's calibration record, and the double-coding the ongoing share (build item 31) needs
+  // (1 of the 4 sessions of the pair here, over the 20% bar).
   for (let i = 0; i < 30; i += 1) {
     const episodeId = `ep:${randomUUID()}`;
     const polarity = i < 20 ? 'occurrence' : 'counterexample';
-    await report({ athleteId: TEAMMATE, coach: COACH_A, day: '2026-01-10', episodeId, polarity });
-    await report({ athleteId: TEAMMATE, coach: COACH_B, day: '2026-01-10', episodeId, polarity });
+    await report({ athleteId: TEAMMATE, coach: COACH_A, day: '2026-06-12', episodeId, polarity });
+    await report({ athleteId: TEAMMATE, coach: COACH_B, day: '2026-06-12', episodeId, polarity });
   }
   // A coach's own revision: the read returns the revision, not the call it replaced. (Should the
   // coach's account go, both rows lose their observer and the engine could no longer tell.)
@@ -293,6 +295,18 @@ describe('the standing', () => {
     expect(both.evaluation?.tier).toBe('emerging');
     expect(both.evaluation?.counts.codedChances).toBe(5);
     expect(both.evaluation?.unverifiedObservationIds).toEqual([]);
+  });
+
+  test('with the pair double-coding under the approved share in the window, the paired coach\'s readings stop counting and are listed unverified (build item 31)', async () => {
+    // Nine more sessions only coach-a coded, inside the window: 1 shared session of 13 is under the approved 20%.
+    for (let i = 0; i < 9; i += 1) {
+      await report({ athleteId: TEAMMATE, coach: COACH_A, day: `2026-06-${String(13 + i).padStart(2, '0')}` });
+    }
+    const result = await standing.evaluatePatternStanding({ organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, asOf: AS_OF });
+    expect(result.evaluation?.tier).toBeNull();
+    expect(result.evaluation?.counts.codedChances).toBe(0);
+    expect(result.evaluation?.unverifiedObservationIds).toHaveLength(5);
+    expect(result.evaluation?.pairCalibrations[0].ongoing).toMatchObject({ current: false, reason: 'share_missed' });
   });
 
   test('the bars in force are this gym\'s alone', async () => {
