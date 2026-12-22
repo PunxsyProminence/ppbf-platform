@@ -76,6 +76,8 @@ function resolveSslConfig() {
 // half-migrated state. Exported so tests can exercise this exact
 // transactional behavior -- including an injected failing statement --
 // against a disposable database, without invoking the CLI entry point below.
+// applyVocabularyMigration (below) calls it once per transaction, so each of
+// the migration's two parts gets its own lock_timeout and its own rollback.
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   await client.query("set local lock_timeout = '10s'");
@@ -86,6 +88,109 @@ export async function applyMigrationTransaction(client, sql) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
   }
+}
+
+// The migration is two transactions (the SQL file's header says why: one
+// transaction held ACCESS EXCLUSIVE on pilot.audit_events for the whole
+// validation scan). This line in the file ends transaction 1 and starts
+// transaction 2. Matched as a whole line, and it must appear exactly once.
+export const TRANSACTION_2_MARKER = '-- ==== TRANSACTION 2: VALIDATE CONSTRAINT ====';
+
+export function splitMigrationSql(sql) {
+  const lines = sql.split('\n');
+  const at = lines.flatMap((line, index) => (line.trim() === TRANSACTION_2_MARKER ? [index] : []));
+  if (at.length !== 1) {
+    throw new Error(`AUDIT_EVENT_VOCABULARY_SQL_UNREADABLE: expected the line "${TRANSACTION_2_MARKER}" once, found ${at.length}`);
+  }
+  return {
+    replaceSql: lines.slice(0, at[0]).join('\n'),
+    validateSql: lines.slice(at[0] + 1).join('\n'),
+  };
+}
+
+// The string literals in a piece of SQL, unescaped and sorted. Applied to the
+// file's `event_type in (...)` list and to pg_get_constraintdef(), it compares
+// the values a check admits the way pilot-verify-schema.mjs does
+// (definitionLiterals), so "already done" here means what the deploy schema
+// check means by it.
+const literalsIn = (text) => [...text.matchAll(/'((?:[^']|'')*)'/g)]
+  .map((match) => match[1].replace(/''/g, "'"))
+  .sort();
+
+/** What transaction 1 writes: the values the check admits and the column comment. */
+export function intendedState(replaceSql) {
+  const code = replaceSql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+  const values = /event_type\s+in\s*\(([^)]*)\)/i.exec(code);
+  const comment = /comment\s+on\s+column\s+pilot\.audit_events\.event_type\s+is\s*'((?:[^']|'')*)'/i.exec(code);
+  if (!values || !comment) {
+    throw new Error('AUDIT_EVENT_VOCABULARY_SQL_UNREADABLE: no event_type list or no column comment in transaction 1');
+  }
+  return { values: literalsIn(values[1]), comment: comment[1].replace(/''/g, "'") };
+}
+
+// Catalog reads, plus one brief ACCESS SHARE on pilot.audit_events:
+// pg_get_constraintdef() opens the table to name its column, and releases the
+// lock as soon as it has (OBSERVED: nothing is held after the statement).
+// ACCESS SHARE is what any SELECT takes; it conflicts only with ACCESS
+// EXCLUSIVE, so it never blocks a read or a write. It can wait behind another
+// session's ACCESS EXCLUSIVE, hence the lock_timeout below.
+const STATE_QUERY = `
+  select c.convalidated as validated,
+         pg_get_constraintdef(c.oid) as definition,
+         col_description(c.conrelid, a.attnum) as comment
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'event_type'
+   where c.conrelid = to_regclass('pilot.audit_events')
+     and c.conname = 'audit_events_event_type_check'
+     and c.contype = 'c'
+`;
+
+export async function readVocabularyState(client) {
+  await client.query('BEGIN');
+  let row;
+  try {
+    await client.query("set local lock_timeout = '10s'");
+    row = (await client.query(STATE_QUERY)).rows[0];
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  }
+  if (!row) return null;
+  return { validated: row.validated, values: literalsIn(row.definition), comment: row.comment };
+}
+
+/**
+ * Which transactions still need to run: [] (done), ['validate'] (a run that
+ * stopped after transaction 1), or ['replace', 'validate'].
+ */
+export function remainingSteps(state, intended) {
+  const sameShape = state !== null
+    && JSON.stringify(state.values) === JSON.stringify(intended.values)
+    && state.comment === intended.comment;
+  if (sameShape && state.validated) return [];
+  if (sameShape) return ['validate'];
+  return ['replace', 'validate'];
+}
+
+/**
+ * The whole migration: transaction 1 (replace, NOT VALID) and transaction 2
+ * (validate), each committed on its own by applyMigrationTransaction, skipping
+ * what the catalog shows is already done. Ends by reading the catalog again and
+ * refusing unless the constraint is validated with the intended values and
+ * comment. Returns the steps it ran.
+ */
+export async function applyVocabularyMigration(client, sql) {
+  const { replaceSql, validateSql } = splitMigrationSql(sql);
+  const intended = intendedState(replaceSql);
+  const steps = remainingSteps(await readVocabularyState(client), intended);
+  if (steps.includes('replace')) await applyMigrationTransaction(client, replaceSql);
+  if (steps.includes('validate')) await applyMigrationTransaction(client, validateSql);
+  const left = remainingSteps(await readVocabularyState(client), intended);
+  if (left.length > 0) {
+    throw new Error(`AUDIT_EVENT_VOCABULARY_NOT_READY: still to do after the run: ${left.join(', ')}`);
+  }
+  return steps;
 }
 
 export async function run() {
@@ -103,13 +208,17 @@ export async function run() {
     ssl: resolveSslConfig(),
   });
 
+  let steps;
   await client.connect();
   try {
-    await applyMigrationTransaction(client, sql);
+    steps = await applyVocabularyMigration(client, sql);
   } finally {
     await client.end();
   }
 
+  console.log(steps.length === 0
+    ? 'NO-OP: audit_events_event_type_check is already validated with this vocabulary and comment; nothing was changed.'
+    : `Ran: ${steps.map((step) => (step === 'replace' ? 'transaction 1 (check replaced NOT VALID)' : 'transaction 2 (VALIDATE CONSTRAINT)')).join(', then ')}.`);
   console.log(`Applied audit event vocabulary migration: ${migrationPath}`);
   console.log('PILOT AUDIT EVENT VOCABULARY MIGRATION PASS');
 }
