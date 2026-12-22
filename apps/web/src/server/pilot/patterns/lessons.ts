@@ -32,9 +32,10 @@ import type {
 } from './types';
 import { buildSessionRateSeries } from './inference/drift';
 import {
-  assessSingleCaseDesign,
+  assessRulingC,
+  type DualCriterionRule,
   type ImprovementDirection,
-  type SingleCaseAssessment,
+  type RulingCAssessment,
   type SingleCaseDesignPolicy,
 } from './inference/singleCase';
 
@@ -340,7 +341,9 @@ export interface EvaluateAthleteLessonInput {
   readonly asOf: string;
 
   /**
-   * Optional single-case design comparison. Supply all three or none.
+   * Single-case design comparison (ruling C). Required for a lesson to be
+   * eligible: supply all four inputs, or the lesson is blocked with
+   * SCD_POLICY_MISSING.
    *
    * Counting post-intervention occurrences cannot distinguish an intervention
    * that worked from a kid who was already improving before anyone intervened.
@@ -348,6 +351,13 @@ export interface EvaluateAthleteLessonInput {
    */
   readonly preObservations?: readonly BehaviourObservation[];
   readonly singleCaseDesignPolicy?: SingleCaseDesignPolicy;
+  /**
+   * The conservative dual-criterion rule, injected from the ratified policy
+   * (ruling C needs both tests; D2 A: this engine holds no numbers of its
+   * own). Supplied with `singleCaseDesignPolicy`; when it is missing the
+   * comparison abstains and the lesson is blocked (SCD_POLICY_MISSING).
+   */
+  readonly dualCriterionRule?: DualCriterionRule;
   /**
    * Which way is better. Required alongside the policy rather than assumed:
    * every behaviour on this ladder happens to be a fault, but encoding that
@@ -629,19 +639,22 @@ export function evaluateValidatedAthleteLesson(
     policyVersion: policy.policyVersion,
   });
 
-  // ── single-case design (optional; additive blockers only) ────────────────
+  // ── single-case design (ruling C; required, fails closed) ────────────────
   //
-  // Same asymmetry as the pattern ladder: this can only ever add a blocker.
-  // A lesson the counting rules refused stays refused, and no p-value clears
-  // a human-review or authorization gate.
-  let singleCase: SingleCaseAssessment | null = null;
-  if (input.singleCaseDesignPolicy) {
-    if (!input.preObservations || !input.improvementDirection) {
-      throw new TypeError(
-        'SCD_POLICY_MISSING: a single-case design policy requires preObservations and improvementDirection. '
-        + 'A post-intervention series with no baseline is not a comparison.',
-      );
-    }
+  // Ruling C (OD-2026-12-20-001) and D2 A: a lesson worked only when BOTH
+  // tests say effect, so counting alone never makes one eligible. A missing
+  // single-case policy, dual-criterion rule or comparison input (baseline
+  // readings, improvement direction) abstains and blocks. This can only ever
+  // add a blocker, and no p-value clears a human-review or authorization gate.
+  let singleCase: RulingCAssessment | null = null;
+  if (
+    !input.singleCaseDesignPolicy
+    || !input.dualCriterionRule
+    || !input.preObservations
+    || !input.improvementDirection
+  ) {
+    blockers.push('SCD_POLICY_MISSING');
+  } else {
     if (preAdmission) {
       excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
@@ -665,9 +678,15 @@ export function evaluateValidatedAthleteLesson(
         const after = oneSide(postAdmission.admitted);
         const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
         const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
-        singleCase = assessSingleCaseDesign(
+        // Ruling C (OD-2026-12-20-001): the lesson's single-case result is
+        // both tests together, each one's result and reasons kept inside it.
+        // An abstention by either carries through to the verdict, and a
+        // split is no effect, never a regression: regression above comes
+        // only from readings actually observed (D26).
+        singleCase = assessRulingC(
           { baseline, treatment, direction: input.improvementDirection },
           input.singleCaseDesignPolicy,
+          input.dualCriterionRule,
         );
 
         if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');

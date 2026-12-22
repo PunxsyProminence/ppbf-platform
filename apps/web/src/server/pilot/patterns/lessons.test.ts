@@ -104,6 +104,11 @@ function evaluate(overrides: {
   });
 }
 
+// These suites test the counting rules. Ruling C makes the single-case
+// comparison required too (no comparison -> SCD_POLICY_MISSING), so "counting
+// passes" here means no blocker other than that one.
+const countingEligible = (result: { readonly blockers: readonly string[] }) => result.blockers.every((blocker) => blocker === 'SCD_POLICY_MISSING');
+
 describe('validated athlete lesson evaluation', () => {
   test('improvement only in the trained drill is training, not a lesson', () => {
     const result = evaluate({
@@ -129,8 +134,8 @@ describe('validated athlete lesson evaluation', () => {
       ],
     });
 
-    expect(result.blockers).toEqual([]);
-    expect(result.eligible).toBe(true);
+    expect(result.blockers).toEqual(['SCD_POLICY_MISSING']);
+    expect(countingEligible(result)).toBe(true);
     expect(result.transfer.distinctTaskContexts).toBe(2);
     expect(result.retention.count).toBeGreaterThanOrEqual(1);
     expect(result.retention.windowElapsed).toBe(true);
@@ -311,7 +316,7 @@ describe('validated athlete lesson evaluation', () => {
     expect(result.outcomeMatchState).toBeNull();
     expect(result.excluded).toEqual([{ kind: 'outcome', id: 'outcome-1', reason: 'OUTCOME_INTERVENTION_MISMATCH' }]);
     // Same post-evidence with the right outcome validates, so the outcome is what blocked it.
-    expect(evaluate({ postObservations: transfersAndRetains }).eligible).toBe(true);
+    expect(countingEligible(evaluate({ postObservations: transfersAndRetains }))).toBe(true);
   });
 
   test.each([

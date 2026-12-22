@@ -64,6 +64,11 @@ const evaluatePattern = (observations: BehaviourObservation[]) => evaluatePatter
   organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, observations, policy: patternPolicy, asOf: AS_OF,
 });
 
+// These suites test the counting rules. Ruling C makes the single-case
+// comparison required too (no comparison -> SCD_POLICY_MISSING), so "counting
+// passes" here means no blocker other than that one.
+const countingEligible = (result: { readonly blockers: readonly string[] }) => result.blockers.every((blocker) => blocker === 'SCD_POLICY_MISSING');
+
 describe('readings of one attempt are one episode', () => {
   test('two coaches scoring the same rep are one occurrence, and one rep is not a pattern', () => {
     const result = evaluatePattern([
@@ -286,8 +291,8 @@ describe('lessons', () => {
   // Control: the fixture itself.
   test('the fixture validates, so each case below isolates one refusal', () => {
     const result = evaluateLesson();
-    expect(result.blockers).toEqual([]);
-    expect(result.eligible).toBe(true);
+    expect(result.blockers).toEqual(['SCD_POLICY_MISSING']);
+    expect(countingEligible(result)).toBe(true);
   });
 
   test('a lesson drawn from a pattern nobody established says so by its own name', () => {
@@ -332,7 +337,7 @@ describe('lessons', () => {
       expect(result.blockers).toContain('OUTCOME_UNRESOLVED');
       expect(result.eligible).toBe(false);
     }
-    expect(evaluateLesson({ outcome: { ...outcome, hypothesisResult: 'supported', performanceResult: 'improved' } }).eligible)
+    expect(countingEligible(evaluateLesson({ outcome: { ...outcome, hypothesisResult: 'supported', performanceResult: 'improved' } })))
       .toBe(true);
   });
 
@@ -357,7 +362,7 @@ describe('lessons', () => {
     ]) {
       expect(evaluateLesson({ outcome: review }).blockers).toContain('OUTCOME_MISS');
     }
-    expect(evaluateLesson({ outcome: { ...outcome, performanceResult: 'mixed' } }).eligible).toBe(true);
+    expect(countingEligible(evaluateLesson({ outcome: { ...outcome, performanceResult: 'mixed' } }))).toBe(true);
   });
 
   test('retention counts from the lesson\'s end, and from its start only when it has no end', () => {
@@ -372,12 +377,12 @@ describe('lessons', () => {
       reading('r1', { sessionId: 'later-1', taskContextKey: 'task-sparring', taskConstraint: 'live', polarity: 'counterexample', observedAt: '2026-06-29T10:00:00.000Z' }),
       reading('r2', { sessionId: 'later-2', taskContextKey: 'task-sparring', taskConstraint: 'live', polarity: 'counterexample', observedAt: '2026-06-30T10:00:00.000Z' }),
     ];
-    expect(evaluateLesson({ intervention: ended, postObservations: later }).eligible).toBe(true);
+    expect(countingEligible(evaluateLesson({ intervention: ended, postObservations: later }))).toBe(true);
     // Still running at asOf: not yet testable, not failed.
     expect(evaluateLesson({ intervention: { ...intervention, endedAt: '2026-08-01T00:00:00.000Z' } }).blockers)
       .toContain('RETENTION_WINDOW_NOT_ELAPSED');
     // No end recorded, or one nobody can place: from the start, as before.
-    expect(evaluateLesson().eligible).toBe(true);
+    expect(countingEligible(evaluateLesson())).toBe(true);
     expect(summarizeRetentionEvidence({ ...intervention, endedAt: 'not a time' }, retained, lessonPolicy, AS_OF).count).toBe(2);
   });
 
@@ -402,7 +407,7 @@ describe('lessons', () => {
     expect(unrecorded.blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
     expect(unrecorded.eligible).toBe(false);
     // A recorded delivery validates (the fixture records one).
-    expect(evaluateLesson().eligible).toBe(true);
+    expect(countingEligible(evaluateLesson())).toBe(true);
     // No adherence at all, or a null one, is delivery nobody recorded: it blocks
     // exactly like "unknown" (M3; approved bar W6, requireDeliveryRecorded).
     // There used to be a "legacy path" that let an absent value validate.
