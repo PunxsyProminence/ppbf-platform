@@ -24,6 +24,8 @@
 //      the agreement read-out, which are not on it, refuse it. A full session
 //      that owes a PIN change is refused on the list, as requirePrincipal
 //      refused it there before.
+//   7. (PR #2968 round 4) A master SHADOW grant to the next labeller that
+//      overlaps a switch waits for it, then revokes the row it minted.
 //
 // Spins up the same disposable, local-only embedded Postgres the other .pg
 // suites use. It NEVER connects to production or staging.
@@ -92,7 +94,7 @@ import {
   POST as startModeRoute,
   PUT as switchRoute,
 } from '../../../app/api/pilot/teach-shadow/labelling-mode/route';
-import { resolveLabellingPrincipal, resolvePrincipal, switchLabeller } from './auth';
+import { resolveLabellingPrincipal, resolvePrincipal, setAccountMasterShadowAccess, switchLabeller } from './auth';
 import { withTransaction } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { labellerPinTargetKey, setOwnLabellerCredential } from './labellerCredentials';
@@ -834,18 +836,90 @@ describe('an end that races a switch', () => {
         await own.end();
       }
     });
+    // Whatever fails, the held switch is let go and both requests settle in
+    // finally, so no transaction stays open for the next test (PR #2968, round 5).
+    let put: ReturnType<typeof switchRoute> | undefined;
+    let end: ReturnType<typeof endModeRoute> | undefined;
     try {
-      const put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
-      await switchMinted;
-      const end = endModeRoute(request('DELETE', token));
+      put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      await Promise.race([switchMinted, put.then(() => undefined, () => undefined)]);
+      end = endModeRoute(request('DELETE', token));
       await untilABackendWaits();
       commit();
       expect((await put).status).toBe(200);
       expect((await end).status).toBe(200);
     } finally {
+      commit();
+      await Promise.allSettled([put, end].filter((pending) => pending !== undefined));
       mockTx.mockImplementation(original);
     }
     expect(await liveRowsOfMode(modeId)).toBe(0);
+  });
+});
+
+// Review of PR #2968, round 4: a master SHADOW grant ends every session of the
+// account it is given to. A switch that mints a row for that account takes the
+// account row FOR SHARE first, so the grant's update waits for the switch to
+// commit and its revoke then sees the new row. Each transaction runs on its
+// own connection, so the two really overlap.
+describe('a master SHADOW grant that races a switch', () => {
+  test('the grant for the next labeller waits on the switch, then revokes the row the switch minted for them', async () => {
+    const { token, modeId } = await startMode(COACH_A);
+    await forgetLimiter([stationKey(modeId), labellerPinTargetKey(ORG, COACH_B)]);
+    const mockTx = withTransaction as jest.Mock;
+    const original = mockTx.getMockImplementation()!;
+    let minted!: () => void;
+    const switchMinted = new Promise<void>((resolve) => { minted = resolve; });
+    let commit!: () => void;
+    const mayCommit = new Promise<void>((resolve) => { commit = resolve; });
+    mockTx.mockImplementation(async (fn: (c: unknown) => Promise<unknown>) => {
+      const own = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await own.connect();
+      try {
+        await own.query('BEGIN');
+        const result = await fn({
+          query: async (text: string, params?: unknown[]) => {
+            const out = await own.query(text, params);
+            if (text.includes('with ended as')) {
+              minted();
+              await mayCommit;
+            }
+            return out;
+          },
+        });
+        await own.query('COMMIT');
+        return result;
+      } catch (error) {
+        await own.query('ROLLBACK');
+        throw error;
+      } finally {
+        await own.end();
+      }
+    });
+    let nextToken = '';
+    // Whatever fails, the held switch is let go, both settle and the grant is
+    // taken back in finally, so nothing leaks into the next test (round 5).
+    let put: ReturnType<typeof switchRoute> | undefined;
+    let grant: Promise<unknown> | undefined;
+    try {
+      put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      await Promise.race([switchMinted, put.then(() => undefined, () => undefined)]);
+      grant = setAccountMasterShadowAccess(COACH_B, true);
+      await untilABackendWaits();
+      commit();
+      const response = await put;
+      expect(response.status).toBe(200);
+      nextToken = response.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '';
+      await grant;
+      expect((await row(nextToken)).revoked_at).not.toBeNull();
+      expect(await liveRowsOfMode(modeId)).toBe(0);
+      expect(await resolveLabellingPrincipal(request('GET', nextToken))).toBeNull();
+    } finally {
+      commit();
+      await Promise.allSettled([put, grant].filter((pending) => pending !== undefined));
+      mockTx.mockImplementation(original);
+      await setAccountMasterShadowAccess(COACH_B, false);
+    }
   });
 });
 

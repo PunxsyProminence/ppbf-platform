@@ -1,8 +1,19 @@
-jest.mock('./db', () => ({
-  query: jest.fn(),
-  queryOne: jest.fn(),
-  isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
-}));
+jest.mock('./db', () => {
+  // Microsoft sign-in's locking read and its insert run on the transaction's
+  // own client (PR #2968, rounds 5-6), recorded here apart from `query`, so a
+  // test can tell a transaction statement from a pool one. The locking read
+  // answers an active, undeleted account without master SHADOW by default.
+  const txQuery = jest.fn(async (text: string) => (/for share\s*$/.test(text)
+    ? { rows: [{ active_flag: true, account_deleted: false, has_master_shadow_access: false }], rowCount: 1 }
+    : { rows: [], rowCount: 1 }));
+  return {
+    query: jest.fn(),
+    queryOne: jest.fn(),
+    withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: txQuery })),
+    txQuery,
+    isLoopbackPostgresConnectionString: jest.requireActual('./db').isLoopbackPostgresConnectionString,
+  };
+});
 
 jest.mock('./security', () => ({
   createOpaqueToken: jest.fn(() => 'opaque-token'),
@@ -16,6 +27,7 @@ import { query, queryOne } from './db';
 
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
+const mockTxQuery = (jest.requireMock('./db') as { txQuery: jest.Mock }).txQuery;
 
 // A session or sign-in with no organization is refused. It used to be scoped
 // to the deployment's default organization instead -- an organization the
@@ -118,6 +130,7 @@ describe('Microsoft sign-in', () => {
 
     expect(result).toBeNull();
     expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockTxQuery).not.toHaveBeenCalled();
   });
 
   test('refuses a platform owner with no organization too', async () => {
@@ -131,16 +144,19 @@ describe('Microsoft sign-in', () => {
 
     expect(result).toBeNull();
     expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockTxQuery).not.toHaveBeenCalled();
   });
 
   test('control: an account with an organization signs in, scoped to that organization', async () => {
     mockQueryOne.mockResolvedValueOnce(microsoftAccountRow('org-1'));
-    mockQuery.mockResolvedValueOnce([]);
 
     const result = await loginWithMicrosoftEmail('coach@example.com');
 
     expect(result?.principal.organizationId).toBe('org-1');
-    expect(mockQuery.mock.calls[0][1][2]).toBe('org-1');
+    // On the transaction's own client: [0] the account row's share lock
+    // (PR #2968, rounds 5-6), [1] the insert.
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockTxQuery.mock.calls[1][1][2]).toBe('org-1');
   });
 });
 

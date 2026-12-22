@@ -190,6 +190,15 @@ interface FederatedAccountRow extends AccountDeletionFlag {
   microsoft_tid?: string | null;
 }
 
+// Taken on the account a new session row is written for (labelling start and
+// switch; Microsoft sign-in takes the same row lock with a read of its own), in
+// the same transaction and before that row is written. A master SHADOW grant's
+// UPDATE of the same account row conflicts with it, so the two serialize: a
+// grant that comes second waits for the new row to commit and then revokes it
+// with the rest; a grant that comes first commits before the new row is
+// written (review of PR #2968, rounds 4 to 6).
+const LOCK_ACCOUNT_SHARE_SQL = 'select 1 from pilot.accounts where account_id = $1 for share';
+
 async function revokeAllSessionsForAccountTx(client: PoolClient, accountId: string): Promise<void> {
   await client.query(
     'update pilot.session_tokens set revoked_at = now() where account_id = $1 and revoked_at is null',
@@ -558,11 +567,33 @@ export async function loginWithMicrosoftEmail(
 
   // sign_in_method 'microsoft' is what requireMicrosoftAuthenticatedPrincipal
   // checks; the account's auth_provider alone does not say how it signed in.
-  await query(
-    `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
-     values ($1, $2, $3, $4, 'microsoft')`,
-    [tokenHash, data.account_id, organizationId, expiresAt],
-  );
+  // Under the account-row lock, in one transaction with it, so a master SHADOW
+  // grant committing alongside cannot miss this row (PR #2968, round 5). The
+  // locking read re-reads what the first read decided on the account row, so a
+  // change committed while it waited is the one acted on: a deactivation or a
+  // deletion refuses as above, before anything is written, and the principal
+  // carries the master SHADOW flag this session starts with (round 6).
+  const issued = await withTransaction(async (client) => {
+    const locked = (await client.query<{ active_flag: boolean; account_deleted: boolean; has_master_shadow_access: boolean }>(
+      `select a.active_flag, ${accountDeletedSql('a')} as account_deleted, a.has_master_shadow_access
+         from pilot.accounts a
+        where a.account_id = $1
+          for share`,
+      [data.account_id],
+    )).rows[0];
+    if (!locked || isDeletedAccount(locked) || !locked.active_flag) {
+      return null;
+    }
+    await client.query(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
+       values ($1, $2, $3, $4, 'microsoft')`,
+      [tokenHash, data.account_id, organizationId, expiresAt],
+    );
+    return { hasMasterShadowAccess: locked.has_master_shadow_access };
+  });
+  if (!issued) {
+    return null;
+  }
 
   return {
     token,
@@ -573,7 +604,7 @@ export async function loginWithMicrosoftEmail(
       athleteId: data.athlete_id,
       sessionToken: token,
       authProvider: data.auth_provider,
-      hasMasterShadowAccess: data.has_master_shadow_access,
+      hasMasterShadowAccess: issued.hasMasterShadowAccess,
       // Microsoft accounts never hold a PIN, so they are never mid-bootstrap.
       mustChangePin: false,
       signInMethod: 'microsoft',
@@ -814,6 +845,7 @@ function labellingModeOf(principal: LabellingPrincipal): string {
 export async function startLabellingMode(principal: PilotPrincipal): Promise<LabellingSessionMint> {
   const token = createOpaqueToken();
   return withTransaction(async (client) => {
+    await client.query(LOCK_ACCOUNT_SHARE_SQL, [principal.accountId]);
     const revoked = await client.query(
       `update pilot.session_tokens set revoked_at = now()
         where token_hash = $1 and account_id = $2 and organization_id = $3
@@ -851,6 +883,7 @@ export async function switchLabeller(
   const { eligibleLabellerSql } = await import('./labellerCredentials');
   return withTransaction(async (client) => {
     await client.query(LOCK_MODE_SQL, [modeId]);
+    await client.query(LOCK_ACCOUNT_SHARE_SQL, [nextAccountId]);
     const minted = await client.query<{ labelling_mode_id: string; expires_at: Date; seconds_left: number }>(
       `with ended as (
          update pilot.session_tokens set revoked_at = now()
@@ -2004,30 +2037,50 @@ export async function transferOrganizationAdmin(
  * there is no legitimate reason for a child's or guardian's account to carry
  * a platform-wide cross-organization export privilege.
  *
- * No session revocation on revoke: resolvePrincipal reads
- * has_master_shadow_access live from the database on every request rather
- * than caching it on the session token, so a revoke here takes effect on the
- * very next request without needing to invalidate anything.
+ * resolvePrincipal reads has_master_shadow_access live on every request, so
+ * a revoke here takes effect on the very next request with no invalidation.
+ * A GRANT therefore ends every session the account already holds, labelling
+ * rows included, in the same transaction: a session never gains a privilege
+ * after it was issued (review of PR #2968, finding 1). The account signs in
+ * again to use the grant.
+ *
+ * Concurrency (rounds 4 and 5): the UPDATE below takes the account row's lock
+ * first. Every path that writes a session row for an account this grant can
+ * reach locks that row in the same transaction before writing: Microsoft
+ * sign-in (FOR SHARE, reading the flag it hands back under that lock),
+ * labelling start and switch (LOCK_ACCOUNT_SHARE_SQL), dev sign-in and parent
+ * password (FOR UPDATE), magic-link redemption (FOR NO KEY UPDATE). So
+ * each either commits before the revoke below runs, which then sees its row,
+ * or waits for the grant and writes after it. The PIN sign-in takes no such
+ * lock and needs none: off the offline local runtime it admits only athletes
+ * (credentialPolicy.ts pinLoginPermitted; the offline exception needs a
+ * loopback database, which staging and production are not), and this grant
+ * refuses athletes and parents.
  */
 export async function setAccountMasterShadowAccess(
   accountId: string,
   granted: boolean,
 ): Promise<{ accountId: string; role: PilotRole; organizationId: string | null; hasMasterShadowAccess: boolean }> {
-  const result = await queryOne<{
-    account_id: string;
-    role: PilotRole;
-    organization_id: string | null;
-    has_master_shadow_access: boolean;
-  }>(
-    `update pilot.accounts a
-     set has_master_shadow_access = $2,
-         updated_at = now()
-     where account_id = $1
-       and role not in ('athlete', 'parent')
-       and not ${accountDeletedSql('a')}
-     returning account_id, role, organization_id, has_master_shadow_access`,
-    [accountId, granted],
-  );
+  const result = await withTransaction(async (client) => {
+    const updated = await client.query<{
+      account_id: string;
+      role: PilotRole;
+      organization_id: string | null;
+      has_master_shadow_access: boolean;
+    }>(
+      `update pilot.accounts a
+       set has_master_shadow_access = $2,
+           updated_at = now()
+       where account_id = $1
+         and role not in ('athlete', 'parent')
+         and not ${accountDeletedSql('a')}
+       returning account_id, role, organization_id, has_master_shadow_access`,
+      [accountId, granted],
+    );
+    const row = updated.rows[0] ?? null;
+    if (row && granted) await revokeAllSessionsForAccountTx(client, row.account_id);
+    return row;
+  });
 
   if (!result) {
     // A deleted login holds no cross-organization privilege, granted or
