@@ -7,6 +7,13 @@ two-AI step; until then ruling C abstains. Numbers come from the JSON files in t
 `tables.md` is generated from them (`python -I research/sim/item8b.py report`). The plan,
 candidates, decision rule and seeds were fixed beforehand in `PREREGISTRATION_8b.md`.
 
+Round 2 (after the Claude and ChatGPT reviews of `d412318ded3285aebee5a2b42c8c22ab804b4440`):
+wording only. No result file, `selection.json`, hold-out or pre-registration changed, and nothing
+was re-run. The added figures are read from the committed JSON (the floor 0.92 and 0.96 rows, the
+worst corner and the next worst cell, the 17 pairs), or computed from the twin's own exact-test
+function (the 15,876 1-5 arrangements) and from the Wilson interval with a Bonferroni z. The spread
+probe is the review's, REPORTED.
+
 ## Pins and order of events (UTC, 2026-12-22)
 
 | step | commit | time | processes |
@@ -32,12 +39,25 @@ candidates, decision rule and seeds were fixed beforehand in `PREREGISTRATION_8b
 
 ## Headline
 
-1. **D8 can be resolved for the app-conforming scenario (Rule 7, energy on 1-5): `exclude_trigger`
-   with NAP floor 0.94, confirmed on the hold-out.** Removing the rule's firing-side readings,
-   and requiring NAP >= 0.94, keeps the false-"improved" rate at or below 5% in all 72 null
-   conditions (gate always or intermittent, phi 0-0.6, trend 0-0.05, lag 0-6). Exploration:
-   worst 4.47% (upper bound 4.89%). Hold-out: worst 4.66%, no cell above 5%, but that cell's upper
-   bound is 5.09%: it sits at the nominal alpha, not below it.
+1. **D8: a preferred, provisionally supported candidate for the app-conforming scenario (Rule 7,
+   energy on 1-5), `exclude_trigger` with NAP floor 0.94. It passed the pre-registered
+   confirmation, which uses point estimates. That is not demonstrated control of false positives
+   at the nominal alpha.**
+   - Removing the rule's firing-side readings and requiring NAP >= 0.94 keeps the point estimate
+     of the false-"improved" rate at or below 5% in all 72 null conditions (gate always or
+     intermittent, phi 0-0.6, trend 0-0.05, lag 0-6). Exploration worst 4.47% (upper bound
+     4.89%); hold-out worst 4.66%.
+   - The worst corner is gate 0.25, lag 3, trend 0.05, phi 0.6: 466 of 10,000 on the hold-out,
+     per-cell Wilson upper bound 5.09%, about 5.4% after a 72-cell Bonferroni adjustment (Wilson,
+     one-sided 0.05/72; the review's normal approximation gives 5.33%). The next worst hold-out
+     cell is 4.24%.
+   - The pick came from screening 320 variant-and-pair combinations, and per-cell intervals do not
+     adjust for that.
+   - The floor is a knife edge. 0.92 fails (exploration worst 5.99%; hold-out 5 cells above 5%,
+     worst 6.35%). 0.96 holds
+     with margin (exploration worst 3.73%; hold-out worst 3.58%, upper bound 3.96%) at 1 SD power
+     7.9% against 9.7%. **0.96 is offered to ratifiers as the option with margin**; it is not the
+     pre-registered pick, and its hold-out numbers are informational.
 2. **The cost is power.** A true 1 latent SD improvement is found 9.6% of the time (hold-out
    9.7%; 2.3-22.7% across conditions), a 0.5 SD one 3.9%. At OPEN the same variant finds 16.4%.
 3. **8a's leading candidate, `exclude_window`, fails once a trend exists.** For Rule 7 at lag 0
@@ -46,9 +66,13 @@ candidates, decision rule and seeds were fixed beforehand in `PREREGISTRATION_8b
    or 0.2 rescues it (best: 0.3, power 7.1%). The new `exclude_window_lag` never holds (best
    11.14%).
 4. **The plain-series values differ: floor 0.88, ceiling 0.2, confirmed.** They hold over all six
-   phase lengths at trend <= 0.05, but mostly by abstaining. The 0.2 ceiling calls 36-73% of null
-   series "baseline unstable" (mean 56%, against 13% at OPEN), and 1 SD power falls to 11.9%
-   (OPEN 26.3%).
+   phase lengths at trend <= 0.05, but mostly by abstaining.
+   - The 0.2 ceiling alone refuses 58 of the 120 orderings of a flat 5-point baseline without
+     ties (|S| >= 4, 48%).
+   - With the dual criterion's own trend screen, 49.7-55.7% of flat, trendless null series with 5
+     baseline points come back "baseline unstable".
+   - Over all plain null series it is 36-73% (mean 56%, against 13% at OPEN).
+   - 1 SD power falls to 11.9% (OPEN 26.3%).
 5. **Neither pair holds on the other's scope.** The gap pair fails 3 plain cells (worst 5.45%;
    hold-out 2, 5.03%). The plain pair fails the gap scope with every variant.
 6. **None of these values carries to other scales or to a trend of 0.1.** The gap pair fails Rule
@@ -59,31 +83,52 @@ candidates, decision rule and seeds were fixed beforehand in `PREREGISTRATION_8b
 
 | use | baseline variant | `minimumNonoverlap` (NAP floor) | `maximumBaselineTrend` (trend ceiling) | holds on | confirmed |
 |---|---|---|---|---|---|
-| gap outcomes, item 17 (Decision 1) | `exclude_trigger` | 0.94 | 0.9 | Rule 7 energy, 1-5, 5 v 5 | yes (worst 4.66%, upper 5.09%) |
+| gap outcomes, item 17 (Decision 1) | `exclude_trigger` | 0.94 | 0.9 | Rule 7 energy, 1-5, 5 v 5 | yes, by the pre-registered point-estimate criterion (worst 4.66%; upper bound 5.09%: one corner sits at alpha) |
+| gap outcomes, option with margin (not the pick) | `exclude_trigger` | 0.96 | 0.9 | same | held on exploration (worst 3.73%); hold-out worst 3.58%, upper bound 3.96%, informational; 1 SD power 7.9% |
 | plain series, the lesson bar's use (Decision 2) | - | 0.88 | 0.2 | 5v5 to 10v10, trend <= 0.05 | yes (worst 4.31%) |
 
-- At 5 baseline points a ceiling of 0.9 refuses only |tau| = 1, which OPEN also refuses: any
-  ceiling from 0.9 up to OPEN gives identical verdicts there. The binding value of the gap pair is
-  the floor, 0.94: at 5 v 5, at least 23.5 of 25 pairs improved.
+- At 5 v 5 a 0.94 floor needs at least 23.5 of 25 pairs improved.
+  - Without ties that is U >= 24, exact one-sided p 2/252 = 0.0079.
+  - On the 1-5 scale, every 5 v 5 arrangement with NAP >= 0.94 has exact p <= 0.016 (all 15,876
+    checked).
+  - So the Mann-Whitney half's alpha of 0.05 no longer binds there: the floor does.
+- At 5 baseline points a ceiling of 0.9 refuses only |tau| = 1 (S = +/-10: 2 of 120 orderings,
+  p = 0.017), which OPEN also refuses. Any ceiling from 0.9 up to OPEN gives identical verdicts
+  there. The Claude review notes this equals Tarlow's .05 Kendall pretest at n = 5 (REPORTED,
+  review of d412318d).
 - Per phase length (secondary, each confirmed): 5v5 0.94/0.4, 6v6 0.90/0.4, 8v8 0.92/0.4,
   10v10 0.86/0.2, 5v10 0.88/0.3 (hold-out upper bound 5.04%), 10v5 0.88/0.2.
-- **Post hoc, not pre-registered, not a proposal:** if one bar must serve both uses, 20 pairs held
-  on both exploration scopes (with `exclude_trigger` for gaps). The most powerful for gaps was
+- **Post hoc, not pre-registered, not a proposal:** if one bar must serve both uses, 17 pairs held
+  on both exploration scopes with `exclude_trigger` for gaps. Counting variant-and-pair
+  combinations there are 20, adding 2 with `exclude_window` and 1 with `include`. The most
+  powerful for gaps was
   0.94/0.4: gap power 8.1%, plain 10.6%. Its hold-out numbers are shown for information only
   (gap worst 4.11%, plain worst 4.39%) and are not a confirmation. A single bar would need its own
   pre-registered check on fresh seeds; holdout-8b is spent.
 
 ## D8: recommended baseline variant for item 17
 
-**`exclude_trigger`**, under the gap pair above, for Rule 7's energy decline on the 1-5 scale.
-The baseline is the last 5 energy readings before actual delivery, leaving out the readings on
-the rule's firing side (the last 7 days at the firing, 3 readings at 3 a week). Readings between
-the firing and delivery stay in. Fewer than 5 such readings means unassessed (D26). This is the
-only variant that held with a usable floor, and it beat `include` (5.6%) and `exclude_window`
-(7.1%) on power, the stated tie-breaker. It is a recommendation from this run, not an approved
-rule; item 17's adapter still abstains until a v2 bar is ratified (D2). Limits:
+**`exclude_trigger`**, under the gap pair above, for Rule 7's energy decline on the 1-5 scale: a
+preferred, provisionally supported candidate. It passed the pre-registered confirmation (point
+estimates); that is not demonstrated control of false positives at the nominal alpha (headline 1
+gives the worst corner, the 320 combinations screened and the knife-edge floor).
+
+- The baseline is the last 5 energy readings before actual delivery, leaving out the readings on
+  the rule's firing side (the last 7 days at the firing: 3 readings at 3 a week).
+- Readings between the firing and delivery stay in.
+- Fewer than 5 such readings means unassessed (D26).
+
+Three variants held on exploration; `include` and `exclude_window` did so only at floor 0.98.
+The pre-registered rule picked `exclude_trigger` on power, the stated tie-breaker: 9.6% against
+5.6% and 7.1%. It is a recommendation from this run, not an approved rule; item 17's adapter
+still abstains until a v2 bar is ratified (D2). Limits:
 
 - It holds only in the app-conforming scenario. Rule 1 (counterfactual) and other scales are not covered.
+- "App-conforming" covers the 1-5 scale's range, not athletes' real spread on it. Holding
+  depends on the assumed spread (1.0 scale point per latent SD). In the Claude review's scratch
+  probe, which was not pre-registered (REPORTED, review of d412318d), 0.7, 1.0 and 1.3 points per
+  SD gave 3.75%, 4.75% and 5.04% (upper bounds 4.19%, 5.24%, 5.54%). Recheck once real check-ins
+  exist.
 - Why it holds: the window's older side was selected for being HIGH (the rule fires on a fall
   from it), so the readings just before the firing side tend to be high. That pushes the false
   rate down (0.10-2.76% at lag 0, OPEN) and costs power. At lag 3, with autocorrelation 0.6 and
@@ -114,13 +159,17 @@ rule; item 17's adapter still abstains until a v2 bar is ratified (D2). Limits:
   Under the gap pair, `exclude_trigger` also holds in this run (worst 4.09% of judged; 1 SD found
   in 8.6% of fired athletes). `include` (7.87%) and `exclude_window` (8.85%) do not.
 - **The two tests still disagree more than the reason code shows** (plain, OPEN): exactly one test
-  finding an effect 796,371 times over all 864 cells, against 604,484 `SCD_TESTS_DISAGREE`. The
-  largest gap is 4,734 against 2,647 of 10,000 (10 v 10, phi 0.6, trend 0.1, continuous, no effect).
+  finding an effect 796,371 times over all 864 cells, against 604,484 `SCD_TESTS_DISAGREE`.
+  - The largest absolute gap is 4,734 against 2,647 of 10,000 (10 v 10, phi 0.6, trend 0.1,
+    continuous, no effect).
+  - The largest as a share of its cell is 1,087 against 504 of 2,000 (the same with a 1 SD effect).
 
 ## 8a wording, carried forward (not changed in 8a, so its reviewed head stayed its merged head)
 
-- 8a's "worst cell 884 against 235 of 2,000" is the cell with the **largest gap** between the two
-  counts, not the most cases where exactly one test found an effect.
+- 8a's "worst cell 884 against 235 of 2,000" is the cell with the **largest gap as a share of
+  the cell** (32 points). It is not the most cases where exactly one test found an effect.
+- By absolute count, the largest gap among 8a's own cells is 4,734 against 2,647 of 10,000, the
+  cell 8b reproduces above.
 - 8a's "removing the points the rule read takes out the selection" should read: removing them
   **removes the directly selected readings but does not necessarily eliminate selection bias**.
   8b shows both ways this happens: the readings left next to the removed ones carry the selection
@@ -139,7 +188,9 @@ rule; item 17's adapter still abstains until a v2 bar is ratified (D2). Limits:
   - effects are latent steps before rounding.
 - "Holds" at selection is strict (95% upper bound <= 5% in every null cell); confirmation is
   the point estimate <= 5% in every cell, as pre-registered. Two confirmed picks have a hold-out
-  upper bound just above 5% (Decision 1: 5.09%; 5v10: 5.04%).
+  upper bound just above 5% (Decision 1: 5.09%; 5v10: 5.04%). Per-cell intervals adjust neither
+  for the cells per scope (72 and 216) nor for the candidates screened (320 for gaps, 80 for
+  plain series).
 - holdout-8b is spent. Any new candidate, scale, rule or single combined bar needs new
   pre-registered seeds.
 - Power is low everywhere. Under the proposals, a gap outcome will rarely say "improved" even when
@@ -151,8 +202,11 @@ rule; item 17's adapter still abstains until a v2 bar is ratified (D2). Limits:
 
 ## Open points for Overwatch (not decided here)
 
-1. Ratification route for the two proposed pairs, or a pre-registered check of one combined bar
-   (post hoc candidate 0.94/0.4).
+1. Ratification route for the two proposed pairs (and the 0.96 floor offered with margin), or a
+   pre-registered check of one combined bar (post hoc candidate 0.94/0.4). D4(a) says suggestion
+   outcomes share verdict test C with the lesson bar. Whether that means the same floor and
+   ceiling values for gap outcomes and lessons is a ratification call; this run proposes two
+   different pairs.
 2. Whether Decision 2's ceiling 0.2 is acceptable when it abstains on about half of all plain
    series, or whether the lesson bar should be judged per phase (all six per-phase picks confirmed).
 3. Whether a 1-in-10 detection rate is acceptable for gap outcomes. Longer phases do not
