@@ -48,7 +48,7 @@ const KEY = pairKey('coach-a', 'coach-b');
 const PHASE_1: CalibrationPhase = { from: '2026-01-01T00:00:00.000Z', to: '2026-04-01T00:00:00.000Z' };
 const PHASE_2: CalibrationPhase = { from: '2026-04-01T00:00:00.000Z', to: null };
 
-const pairOf = (rows: BehaviourObservation[], phases: CalibrationPhase[] | null, bar = BAR) => {
+const pairOf = (rows: BehaviourObservation[], phases: readonly CalibrationPhase[] | null, bar = BAR) => {
   const calibrated = assessPairCalibration(rows, bar);
   return applyOngoingDoubleCoding(calibrated, rows, phases, bar, AS_OF).get(KEY)!;
 };
