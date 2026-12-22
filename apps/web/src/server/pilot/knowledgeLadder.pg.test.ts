@@ -5,20 +5,21 @@
 // exactly as assessRulingC combines the two tests; a tier only with a calibration bar and admitted reports; the bars in force, the live
 // athlete, the intervention of this athlete and behaviour, and admitted, unrevised reports of this subject no later than a cutoff
 // that is not in the future; until item 15 lands the v2 lesson bar, no lesson row with a label or a ruling C verdict other than an
-// abstention (D2, D5); a label
-// only on the execution in force with its active review; D23 (established, current, both bars in force, no newer fork) in one
-// function; the database's own snapshot id and clock time; supersession, once both snapshots exist, of the same subject (a lesson by
-// its intervention's lineage) by a current, later snapshot, once, never in a loop, in a fixed order; no row edited, deleted by hand or
-// by an unrelated nested trigger, or truncated (outside READ COMMITTED, never); rows going with the athlete and a replacement not
-// deleted or swapped under what it replaced; the checks' rows held while an insert is open; a re-run that converges; nothing
-// destructive in the file; and the runner's readiness refusing objects it did not produce. Spins up the disposable local embedded
-// Postgres the other migration suites use. It never connects to production or staging.
+// abstention (D2, D5); a label only on the execution in force with its active review; D23 (established, current, both bars in
+// force, no newer fork) in one function; the database's own snapshot id, writing order (ladder_sequence) and clock time;
+// supersession, once both snapshots exist, of the same subject (a lesson by its intervention's lineage) by a current, later
+// snapshot, once, never in a loop, in a fixed order; writes only under READ COMMITTED; an admitted report's revision and a snapshot
+// of it taking turns at the report's episode lock; no row edited, deleted by hand or by an unrelated nested trigger, or truncated;
+// rows going with the athlete, through the real retention purge too, and a replacement not deleted or swapped under what it
+// replaced; the checks' rows held while an insert is open; a re-run that converges; nothing destructive in the file; and the
+// runner's readiness refusing objects it did not produce. Spins up the disposable local embedded Postgres the other migration
+// suites use. It never connects to production or staging.
 //
 // The label rules (D23 at insert, the execution in force, the active review, a label's needs) are the ones item 15 will rely on once
 // it removes the lesson hold with the v2 bar; the cases that need a labelled row prove them in a disposable copy with the hold
 // removed (liftHold), and one case proves the hold itself on the schema as shipped.
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -39,6 +40,7 @@ const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedd
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-knowledge-ladder-migration.mjs');
 const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const CLEANUP_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/pilot-cleanup-deleted-data.mjs');
 const MIGRATION_FILE = 'pilot_slice_postgres_knowledge_ladder_migration.sql';
 const BASE_DB = 'kl_base';
 
@@ -218,6 +220,29 @@ async function refusal(promise: Promise<unknown>): Promise<{ code?: string; cons
     (error: { code?: string; constraint?: string }) => ({ code: error.code, constraint: error.constraint }),
   );
 }
+/** The retention purge script itself (scripts/pilot-cleanup-deleted-data.mjs), applied, against one test database; its JSON line. */
+function runCleanupScript(database: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [CLEANUP_SCRIPT_PATH], {
+      env: {
+        ...process.env,
+        AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(database),
+        PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+        PPBF_EXPECTED_POSTGRES_DATABASE: database,
+        PPBF_POSTGRES_DISABLE_SSL: 'true',
+        PPBF_RETENTION_STORAGE_ACCOUNT_URL: '',
+        PPBF_RETENTION_APPLY: 'true',
+      },
+    }, (_error, stdout, stderr) => {
+      const line = `${stdout}${stderr}`.split('\n').filter((entry) => entry.trim().startsWith('{"event":"retention.cleanup.')).pop();
+      if (!line) {
+        reject(new Error(`No JSON output. stdout=${stdout} stderr=${stderr}`));
+        return;
+      }
+      resolve(JSON.parse(line) as Record<string, unknown>);
+    });
+  });
+}
 const ck = (name: string) => ({ code: CHECK, constraint: `pilot_knowledge_ladder_${name}` });
 const HOLD = ck('snapshots_lesson_hold_check');
 
@@ -327,6 +352,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
         'organization_id', 'snapshot_id', 'athlete_id', 'behaviour_key', 'policy_kind', 'policy_id', 'policy_version', 'calibration_policy_id',
         'calibration_policy_version', 'evidence_cutoff', 'algorithm_version', 'admitted_observation_ids', 'tier', 'intervention_id', 'outcome_id',
         'pattern_snapshot_id', 'lesson_label', 'ruling_c_verdict', 'mann_whitney_nap_verdict', 'dual_criterion_verdict', 'evaluation', 'created_at',
+        'ladder_sequence',
       ]);
       expect(await columns('knowledge_ladder_supersessions')).toEqual(['organization_id', 'superseded_snapshot_id', 'superseding_snapshot_id', 'recorded_at']);
       // Split in round 2: lesson confirmations return with item 15.
@@ -671,26 +697,38 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
            and not exists (select 1 from pilot.knowledge_ladder_supersessions x where x.superseded_snapshot_id = s.snapshot_id)`, [ATHLETE, KEY],
       );
       expect(current.rows).toEqual([{ snapshot_id: fourth }]);
-      // Two snapshots written in one transaction: the clock time, taken under the subject lock, orders them as written (the delta
-      // review's C1: now() gave both the transaction's start).
+      // Two snapshots written in one transaction: ladder_sequence, drawn under the subject lock, orders them as written (the delta
+      // review's C1 and ChatGPT's round-4 finding 3: a clock time can tie or step back).
       await client.query('begin');
       const written = [await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow())];
       await client.query('commit');
-      const later = (await client.query<{ later: boolean }>(
-        `select b.created_at > a.created_at as later from pilot.knowledge_ladder_snapshots a, pilot.knowledge_ladder_snapshots b
-          where a.snapshot_id = $1 and b.snapshot_id = $2`, written,
+      const order = async (ids: string[]) => (await client.query<{ later: boolean }>(
+        `select b.ladder_sequence > a.ladder_sequence as later from pilot.knowledge_ladder_snapshots a, pilot.knowledge_ladder_snapshots b
+          where a.snapshot_id = $1 and b.snapshot_id = $2`, ids,
       )).rows;
-      expect(later).toEqual([{ later: true }]);
+      expect(await order(written)).toEqual([{ later: true }]);
       expect(await refusal(supersede(client, written[1], written[0]))).toEqual(ck('supersessions_current_later'));
       await supersede(client, written[0], written[1]);
-      // At an equal created_at (only reachable with the guard switched off, as an owner can), snapshot_id decides which is later.
+      // created_at is for display: with the guard switched off (as an owner can), two snapshots whose clock times run backwards are
+      // still ordered as written.
       await client.query('alter table pilot.knowledge_ladder_snapshots disable trigger trg_knowledge_ladder_snapshots_guard');
-      const instant = new Date(Date.now() - 60_000).toISOString();
-      const twins = [await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: instant })),
-        await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: instant }))].sort();
+      const backwards = [await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: new Date(Date.now() - 60_000).toISOString() })),
+        await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: new Date(Date.now() - 120_000).toISOString() }))];
       await client.query('alter table pilot.knowledge_ladder_snapshots enable trigger trg_knowledge_ladder_snapshots_guard');
-      expect(await refusal(supersede(client, twins[1], twins[0]))).toEqual(ck('supersessions_current_later'));
-      await supersede(client, twins[0], twins[1]);
+      expect(await order(backwards)).toEqual([{ later: true }]);
+      expect(await refusal(supersede(client, backwards[1], backwards[0]))).toEqual(ck('supersessions_current_later'));
+      await supersede(client, backwards[0], backwards[1]);
+      // The writer cannot set it: one it forces past the identity is drawn again under the lock.
+      const forced = (await client.query<{ ladder_sequence: string }>(
+        `insert into pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version,
+           calibration_policy_id, calibration_policy_version, evidence_cutoff, algorithm_version, admitted_observation_ids, tier, evaluation, ladder_sequence)
+         overriding system value
+         select organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version, calibration_policy_id, calibration_policy_version,
+           evidence_cutoff, algorithm_version, admitted_observation_ids, tier, evaluation, 1
+           from pilot.knowledge_ladder_snapshots where snapshot_id = $1
+         returning ladder_sequence`, [first],
+      )).rows[0].ladder_sequence;
+      expect(Number(forced)).toBeGreaterThan(1);
     } finally {
       await client.end();
     }
@@ -728,6 +766,123 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
         await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, athlete]);
       }
       expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 0 }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('rows are written only under READ COMMITTED: a stale read cannot replace what was replaced meanwhile', async () => {
+    const a = await freshDatabase('kl_isolation');
+    const b = await connect('kl_isolation');
+    try {
+      const chain = async () => [await addSnapshot(a, patternRow()), await addSnapshot(a, patternRow()), await addSnapshot(a, patternRow())];
+      // ChatGPT round 4, finding 1: A reads under REPEATABLE READ; B replaces S2 by S3 and commits; A then replaces S1 by S2.
+      const [s1, s2, s3] = await chain();
+      await a.query('begin isolation level repeatable read');
+      await a.query('select count(*) from pilot.knowledge_ladder_supersessions');
+      await supersede(b, s2, s3);
+      expect(await refusal(supersede(a, s1, s2))).toEqual(ck('supersessions_read_committed'));
+      await a.query('rollback');
+      // The same sequence under READ COMMITTED: the check after the subject lock sees S2 already replaced.
+      const [t1, t2, t3] = await chain();
+      await a.query('begin');
+      await a.query('select count(*) from pilot.knowledge_ladder_supersessions');
+      await supersede(b, t2, t3);
+      expect(await refusal(supersede(a, t1, t2))).toEqual(ck('supersessions_current_later'));
+      await a.query('rollback');
+      // A snapshot is not written outside READ COMMITTED either.
+      for (const level of ['repeatable read', 'serializable']) {
+        await a.query(`begin isolation level ${level}`);
+        expect({ level, ...(await refusal(addSnapshot(a, patternRow()))) }).toEqual({ level, ...ck('snapshots_read_committed') });
+        await a.query('rollback');
+      }
+      await a.query('begin isolation level serializable');
+      expect(await refusal(supersede(a, t1, t3))).toEqual(ck('supersessions_read_committed'));
+      await a.query('rollback');
+    } finally {
+      await b.end();
+      await a.end();
+    }
+  });
+
+  test('a revision of an admitted report and a snapshot admitting it take turns at the report\'s episode lock', async () => {
+    const writer = await freshDatabase('kl_episode');
+    const reviser = await connect('kl_episode');
+    const watcher = await connect('kl_episode');
+    try {
+      const episode = (await writer.query<{ episode_id: string }>(
+        'select episode_id from pilot.behaviour_observations where organization_id = $1 and observation_id = $2', [ORG, OBS.mine[0]],
+      )).rows[0].episode_id;
+      // behaviourObservations.ts lockEpisode, word for word, then the revision it guards (the observer's own, same episode).
+      const lockEpisode = (client: Client) => client.query(
+        `select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_observations|' || $1 || '|' || $2, 0))`, [ORG, episode],
+      );
+      const revise = (client: Client) => client.query(
+        `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+           polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at,
+           supersedes_observation_id)
+         select organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, 'counterexample', attribution_target,
+           attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, observation_id
+           from pilot.behaviour_observations where organization_id = $1 and observation_id = $2`, [ORG, OBS.mine[0]],
+      );
+      // A snapshot insert that admitted the report holds its episode: the revision, by either path, waits for it.
+      await writer.query('begin');
+      await addSnapshot(writer, patternRow());
+      await reviser.query("set lock_timeout = '300ms'");
+      expect((await refusal(revise(reviser)))?.code).toBe('55P03');
+      await reviser.query('begin');
+      expect((await refusal(lockEpisode(reviser)))?.code).toBe('55P03');
+      await reviser.query('rollback');
+      await writer.query('commit');
+      // An open revision holding the episode: the snapshot insert waits, and once the revision commits it sees the report revised.
+      await reviser.query("set lock_timeout = '30s'");
+      await reviser.query('begin');
+      await lockEpisode(reviser);
+      await revise(reviser);
+      const writerPid = (await writer.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const pending = refusal(addSnapshot(writer, patternRow()));
+      let waiting = false;
+      for (let attempt = 0; attempt < 100 && !waiting; attempt += 1) {
+        const activity = await watcher.query<{ wait_event: string | null }>('select wait_event from pg_stat_activity where pid = $1', [writerPid]);
+        waiting = activity.rows[0]?.wait_event === 'advisory';
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(waiting).toBe(true);
+      await reviser.query('commit');
+      expect(await pending).toEqual(ck('snapshots_admitted_evidence'));
+      await addSnapshot(writer, patternRow({ ids: [OBS.mine[1]] }));
+    } finally {
+      await watcher.end();
+      await reviser.end();
+      await writer.end();
+    }
+  });
+
+  test('the retention purge removes a deleted athlete\'s ladder, chains and lessons on a pattern included, and keeps the other athlete\'s', async () => {
+    const client = await freshDatabase('kl_purge');
+    try {
+      const [p1, p2, p3] = [await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow())];
+      await supersede(client, p1, p2);
+      await supersede(client, p2, p3);
+      const [l1, l2] = [await addSnapshot(client, unlabelled({ pattern: p3 })), await addSnapshot(client, unlabelled({ pattern: p3 }))];
+      await supersede(client, l1, l2);
+      const other = { athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] };
+      const [o1, o2] = [await addSnapshot(client, patternRow(other)), await addSnapshot(client, patternRow(other))];
+      await supersede(client, o1, o2);
+      const ol = await addSnapshot(client, unlabelled({ ...other, intervention: OTHER_EXEC, outcome: OTHER_REVIEW, pattern: o2 }));
+      await client.query(
+        `update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`,
+        [ORG, ATHLETE],
+      );
+      // The real script, as the retention workflow runs it: one transaction, committed.
+      const event = await runCleanupScript('kl_purge');
+      expect({ event: event.event, athletes: event.athletes, blocked: event.blocked }).toEqual({ event: 'retention.cleanup.completed', athletes: 1, blocked: 0 });
+      expect((await client.query('select count(*)::int as n from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE])).rows)
+        .toEqual([{ n: 0 }]);
+      expect((await client.query('select snapshot_id from pilot.knowledge_ladder_snapshots order by ladder_sequence')).rows.map((r: { snapshot_id: string }) => r.snapshot_id))
+        .toEqual([o1, o2, ol]);
+      expect((await client.query('select superseded_snapshot_id, superseding_snapshot_id from pilot.knowledge_ladder_supersessions')).rows)
+        .toEqual([{ superseded_snapshot_id: o1, superseding_snapshot_id: o2 }]);
     } finally {
       await client.end();
     }
@@ -808,7 +963,8 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       ['a gym key that does not cascade', swap(S, 'snapshots_organization_fk', 'foreign key (organization_id) references pilot.organizations (organization_id)'), /\bsnapshots_organization_fk_ready\b/],
       ['a replacement key that cascades', swap('pilot.knowledge_ladder_supersessions', 'supersessions_superseding_fk', 'foreign key (organization_id, superseding_snapshot_id) references pilot.knowledge_ladder_snapshots (organization_id, snapshot_id) on delete cascade'), /\bsupersessions_superseding_fk_ready\b/],
       ['a nullable algorithm version', `alter table ${S} alter column algorithm_version drop not null`, /\bsnapshots_columns_ready\b/],
-      ['a subject index without the time', 'drop index pilot.idx_knowledge_ladder_snapshots_subject; create index idx_knowledge_ladder_snapshots_subject on pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind)', /\bsnapshots_subject_index_ready\b/],
+      ['a subject index by display time', 'drop index pilot.idx_knowledge_ladder_snapshots_subject; create index idx_knowledge_ladder_snapshots_subject on pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, created_at desc)', /\bsnapshots_subject_index_ready\b/],
+      ['a writing order a writer can set', `alter table ${S} alter column ladder_sequence set generated by default`, /\bsnapshots_columns_ready\b/],
     ];
     for (const [label, statement, failure] of weakened) {
       const client = await freshDatabase('kl_ready');
@@ -825,6 +981,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     for (const [label, statement, failure] of [
       ['a supersession guard that no longer fires on delete', 'drop trigger trg_knowledge_ladder_supersessions_guard on pilot.knowledge_ladder_supersessions; create trigger trg_knowledge_ladder_supersessions_guard before insert or update on pilot.knowledge_ladder_supersessions for each row execute function pilot.knowledge_ladder_supersessions_guard()', /\bsupersessions_guard_ready\b/],
       ['no truncate guard on the snapshots', 'drop trigger trg_knowledge_ladder_snapshots_no_truncate on pilot.knowledge_ladder_snapshots', /\bsnapshots_truncate_guard_ready\b/],
+      ['no READ COMMITTED rule', 'drop function pilot.knowledge_ladder_read_committed(text)', /\bread_committed_ready\b/],
     ] as Array<[string, string, RegExp]>) {
       const client = await freshDatabase('kl_ready');
       try {

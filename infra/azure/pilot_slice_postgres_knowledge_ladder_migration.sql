@@ -12,7 +12,8 @@
 -- APPEND-ONLY by a guard trigger on each table: no row is edited, none is deleted except by the cascade of a parent row that is gone
 -- (the gym, the athlete, the intervention or its review; for a supersession, the replaced snapshot), and a table with rows is never
 -- truncated (outside READ COMMITTED, never). A correction is a new snapshot plus a supersession naming the one it replaces, both
--- already written; a snapshot is CURRENT while none names it. The database assigns every snapshot_id and created_at.
+-- already written; a snapshot is CURRENT while none names it. The database assigns every snapshot_id, ladder_sequence (the order
+-- of writing) and created_at (for display). Rows are written only under READ COMMITTED.
 -- STAFF ONLY, ids only. Rows are deleted with the athlete, not de-identified. Additive: if-not-exists, create-or-replace, triggers
 -- dropped and created by name, no begin or commit. Runner: pilot:apply-knowledge-ladder.
 
@@ -38,7 +39,8 @@ create table if not exists pilot.knowledge_ladder_snapshots (
   mann_whitney_nap_verdict text null,
   dual_criterion_verdict text null,
   evaluation jsonb not null,                -- the evaluator's result: ids and reason codes only (item 14's writer keeps it so)
-  created_at timestamptz not null default now(), -- the guard sets the clock time once it holds the subject lock
+  created_at timestamptz not null default now(), -- for display: the guard sets the clock time once it holds the subject lock
+  ladder_sequence bigint generated always as identity, -- the order of writing: the guard draws it under the subject lock
   constraint pilot_knowledge_ladder_snapshots_pkey primary key (organization_id, snapshot_id),
   constraint pilot_knowledge_ladder_snapshots_organization_fk foreign key (organization_id)
     references pilot.organizations(organization_id) on delete cascade,
@@ -98,7 +100,7 @@ create table if not exists pilot.knowledge_ladder_snapshots (
 -- A subject's snapshots newest first (the reader's and D23's lookup, the athlete cascade's); an intervention's, a review's and a
 -- pattern snapshot's lesson rows (each foreign key's delete check looks them up).
 create index if not exists idx_knowledge_ladder_snapshots_subject
-  on pilot.knowledge_ladder_snapshots(organization_id, athlete_id, behaviour_key, policy_kind, created_at desc);
+  on pilot.knowledge_ladder_snapshots(organization_id, athlete_id, behaviour_key, policy_kind, ladder_sequence desc);
 create index if not exists idx_knowledge_ladder_snapshots_intervention
   on pilot.knowledge_ladder_snapshots(organization_id, intervention_id) where intervention_id is not null;
 create index if not exists idx_knowledge_ladder_snapshots_outcome
@@ -135,9 +137,23 @@ as $knowledge_ladder_lock$
   select pg_advisory_xact_lock(hashtextextended('pilot.knowledge_ladder|' || organization_id || '|' || athlete_id || '|' || behaviour_key, 0));
 $knowledge_ladder_lock$;
 
+-- Every write to these tables reads what is current at that moment: under READ COMMITTED each statement after a lock sees every row
+-- committed before it. REPEATABLE READ and SERIALIZABLE keep reading the transaction's first snapshot, so a check made after the
+-- subject lock could miss a supersession or a revision committed meanwhile. There, every insert and truncate is refused.
+create or replace function pilot.knowledge_ladder_read_committed(refusal text)
+returns void
+language plpgsql
+as $knowledge_ladder_read_committed$
+begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'KNOWLEDGE_LADDER_NEEDS_READ_COMMITTED' using errcode = '23514', constraint = refusal;
+  end if;
+end;
+$knowledge_ladder_read_committed$;
+
 -- D23, in one place (item 15 reuses it at confirmation): the pattern snapshot exists in this gym, is `established`, is not replaced,
 -- its pattern bar and its calibration bar are both still in force, and no newer unreplaced pattern snapshot of the same athlete and
--- behaviour exists (a fork leaves the older one out of context). "Newer" is created_at, then snapshot_id.
+-- behaviour exists (a fork leaves the older one out of context). "Newer" is the later ladder_sequence (the order of writing).
 create or replace function pilot.knowledge_ladder_established_in_context(gym text, pattern_snapshot uuid)
 returns boolean
 language sql
@@ -154,7 +170,7 @@ as $knowledge_ladder_established_in_context$
                     where p.organization_id = s.organization_id and p.policy_id = s.calibration_policy_id and p.status = 'active')
        and not exists (select 1 from pilot.knowledge_ladder_snapshots o
                         where o.organization_id = s.organization_id and o.athlete_id = s.athlete_id and o.behaviour_key = s.behaviour_key
-                          and o.policy_kind = 'pattern_formation' and (o.created_at, o.snapshot_id) > (s.created_at, s.snapshot_id)
+                          and o.policy_kind = 'pattern_formation' and o.ladder_sequence > s.ladder_sequence
                           and not exists (select 1 from pilot.knowledge_ladder_supersessions y
                                            where y.organization_id = o.organization_id and y.superseded_snapshot_id = o.snapshot_id)));
 $knowledge_ladder_established_in_context$;
@@ -165,6 +181,7 @@ language plpgsql
 as $knowledge_ladder_snapshots_guard$
 declare
   standing pilot.knowledge_ladder_snapshots%rowtype;
+  episode_lock bigint;
 begin
   if tg_op = 'DELETE' then
     -- Only as the cascade of a parent row that is actually gone: the gym, the athlete, the intervention or its review.
@@ -182,19 +199,35 @@ begin
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_append_only';
   end if;
-  -- INSERT, under the database's id and time. The id is never the writer's (it reads it back with RETURNING), so a snapshot that a
-  -- cascade took away cannot come back under its id as another subject and inherit its supersession. A missing key is left to NOT
-  -- NULL, an unknown kind to its check. Every row the checks rely on is held FOR SHARE to commit, so a ratification, an athlete's
-  -- soft delete or an execution's correction waits for this insert.
+  -- INSERT, under READ COMMITTED, the database's id and its order. The id is never the writer's (it reads it back with RETURNING),
+  -- so a snapshot that a cascade took away cannot come back under its id as another subject and inherit its supersession. A missing
+  -- key is left to NOT NULL, an unknown kind to its check. Every row the checks rely on is held FOR SHARE to commit, so a
+  -- ratification, an athlete's soft delete or an execution's correction waits for this insert.
+  perform pilot.knowledge_ladder_read_committed('pilot_knowledge_ladder_snapshots_read_committed');
   new.snapshot_id := gen_random_uuid();
   if new.organization_id is null or new.athlete_id is null or new.behaviour_key is null or new.policy_id is null
      or new.policy_version is null or new.policy_kind is null or new.policy_kind not in ('pattern_formation', 'athlete_lesson') then
     return new;
   end if;
   perform pilot.knowledge_ladder_lock(new.organization_id, new.athlete_id, new.behaviour_key);
-  -- The clock time once the subject lock is held, not the transaction's start: a snapshot written after another of its subject
-  -- always carries the later time, even when its transaction began first.
+  -- The order of writing, drawn once the subject lock is held (the identity default was drawn before it, when an insert that
+  -- waited here could have taken an earlier number than the one it waited for): a snapshot written after another of its subject
+  -- always has the larger ladder_sequence. created_at is the clock time at that point, for display only.
+  new.ladder_sequence := nextval(pg_get_serial_sequence('pilot.knowledge_ladder_snapshots', 'ladder_sequence'));
   new.created_at := clock_timestamp();
+  -- The admitted reports' episodes, locked exactly as a report or its revision locks its episode (behaviourObservations.ts
+  -- lockEpisode, and the learning loop's guard), one at a time in a fixed order after the subject lock: a revision of an admitted
+  -- report waits for this insert, and this insert waits for an open revision and then sees it. The revision path takes no lock
+  -- this guard holds before its episode lock (only FOR SHARE on marks and windows, which this guard never locks), and two inserts
+  -- of one subject meet first at the subject lock, so neither order can deadlock. An episode is one athlete's and behaviour's.
+  for episode_lock in
+    select distinct hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)
+      from pilot.behaviour_observations o
+     where o.organization_id = new.organization_id and o.observation_id = any(new.admitted_observation_ids)
+     order by 1
+  loop
+    perform pg_advisory_xact_lock(episode_lock);
+  end loop;
   if new.evidence_cutoff > now() then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_CUTOFF_IN_THE_FUTURE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_cutoff_not_future';
   end if;
@@ -297,6 +330,8 @@ begin
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_append_only';
   end if;
+  -- INSERT, under READ COMMITTED: the checks below, made after the subject lock, then see every supersession committed before it.
+  perform pilot.knowledge_ladder_read_committed('pilot_knowledge_ladder_supersessions_read_committed');
   if new.organization_id is null or new.superseded_snapshot_id is null or new.superseding_snapshot_id is null then
     return new; -- a missing key is NOT NULL's to report
   end if;
@@ -324,8 +359,8 @@ begin
      or later_lineage is distinct from earlier_lineage then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_SAME_SUBJECT' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_same_subject';
   end if;
-  -- The replacement comes later (created_at, then snapshot_id) and is itself current, so no chain loops.
-  if (later.created_at, later.snapshot_id) <= (earlier.created_at, earlier.snapshot_id)
+  -- The replacement was written later (ladder_sequence) and is itself current, so no chain loops.
+  if later.ladder_sequence <= earlier.ladder_sequence
      or exists (select 1 from pilot.knowledge_ladder_supersessions x
                  where x.organization_id = new.organization_id and x.superseded_snapshot_id = new.superseding_snapshot_id) then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_BY_A_CURRENT_LATER_SNAPSHOT' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_current_later';
@@ -347,8 +382,8 @@ returns trigger
 language plpgsql
 as $knowledge_ladder_truncate_guard$
 begin
-  if current_setting('transaction_isolation') <> 'read committed'
-     or (tg_table_name = 'knowledge_ladder_snapshots' and exists (select 1 from pilot.knowledge_ladder_snapshots))
+  perform pilot.knowledge_ladder_read_committed('pilot_' || tg_table_name || '_no_truncate');
+  if (tg_table_name = 'knowledge_ladder_snapshots' and exists (select 1 from pilot.knowledge_ladder_snapshots))
      or (tg_table_name = 'knowledge_ladder_supersessions' and exists (select 1 from pilot.knowledge_ladder_supersessions)) then
     raise exception 'KNOWLEDGE_LADDER_IS_NOT_TRUNCATED' using errcode = '23514', constraint = 'pilot_' || tg_table_name || '_no_truncate';
   end if;
