@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 import { gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import { readCapForEntry } from './athleteContactCaps';
@@ -6,6 +8,8 @@ import { ConflictError } from './errors';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
 import {
   deriveFromInputs,
+  getClosedGapDays,
+  getOpenGapTypes,
   LOAD_SIGNAL_WINDOW_DAYS,
   readSuggestionInputs,
   ruleFromDetectedFrom,
@@ -181,6 +185,11 @@ export async function getSuggestionBoard(
  * The server's re-check at confirm (D7): the rule must still speak for this
  * athlete on the records as they are now. Warnings are not re-checked because
  * they never block.
+ *
+ * Runs inside the confirm's locked transaction and must use only `client`: a
+ * second pool connection here can deadlock the pool under many confirms. So
+ * the rule inputs are read before the transaction, and only what another
+ * confirm can change (open gap types, closed gap days) is read again.
  */
 export async function assertSuggestionStillConfirmable(input: {
   organizationId: string;
@@ -188,9 +197,14 @@ export async function assertSuggestionStillConfirmable(input: {
   detectedFrom: string;
   gapType: string;
   detectionData?: Record<string, unknown>;
-}): Promise<void> {
+  inputs: SuggestionInputs;
+}, client: PoolClient): Promise<void> {
   const rule = ruleFromDetectedFrom(input.detectedFrom);
-  const inputs = await readSuggestionInputs(input.organizationId, [input.athleteId]);
+  const inputs: SuggestionInputs = {
+    ...input.inputs,
+    openGaps: await getOpenGapTypes(input.organizationId, [input.athleteId], client),
+    closedGapDays: await getClosedGapDays(input.organizationId, [input.athleteId], client),
+  };
   const current = deriveFromInputs(input.organizationId, inputs);
   const holds = current.some((s) =>
     s.rule === rule

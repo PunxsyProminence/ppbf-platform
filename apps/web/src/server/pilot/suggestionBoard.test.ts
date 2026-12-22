@@ -193,10 +193,26 @@ describe('sortBoard tie-breaks', () => {
 });
 
 describe('assertSuggestionStillConfirmable', () => {
-  const check = (rule: string, gapType: string, detectionData?: Record<string, unknown>) =>
+  // The transaction's client: the only reads the re-check makes.
+  let openRows: { athlete_id: string; gap_type: string }[] = [];
+  const client = { query: jest.fn() };
+  // Set per test: the file's beforeEach resets every mock.
+  beforeEach(() => {
+    openRows = [];
+    client.query.mockImplementation(async (sql: string) => ({ rows: sql.includes("'identified'") ? openRows : [] }));
+  });
+  const check = async (rule: string, gapType: string, detectionData?: Record<string, unknown>) =>
     assertSuggestionStillConfirmable({
       organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${rule}`, gapType, detectionData,
-    });
+      inputs: await inputsRead(),
+    }, client as never);
+
+  it('uses the gaps on the transaction client, not the ones read before the lock', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
+    openRows = [{ athlete_id: 'a', gap_type: 'mental' }];
+    await expect(check('assignments_stalled', 'mental')).rejects.toMatchObject({ status: 409 });
+    expect(client.query).toHaveBeenCalledTimes(2);
+  });
 
   it('passes while the rule still speaks, without reading any gate', async () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));

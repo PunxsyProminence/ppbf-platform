@@ -36,7 +36,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from '../../../app/api/pilot/progression/gaps/route';
 import type { PilotPrincipal } from './auth';
-import { closePool } from './db';
+import { closePool, query } from './db';
 import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
 
@@ -235,3 +235,14 @@ it('a second confirm after the first is refused', async () => {
   expect(await confirm('ATH-SEQ')).toBe(409);
   expect(await filed('ATH-SEQ')).toBe(1);
 });
+
+// More confirms than the pool has connections (10): each must hold only its
+// transaction's one, or they all wait on each other forever.
+it('twelve simultaneous confirms for different athletes all file, and the pool still answers', async () => {
+  const athletes = Array.from({ length: 12 }, (_, n) => `ATH-MANY-${n}`);
+  for (const athleteId of athletes) await seedStalledAthlete(athleteId);
+
+  expect(await Promise.all(athletes.map(confirm))).toEqual(athletes.map(() => 201));
+  await expect(query<{ one: number }>('select 1 as one')).resolves.toEqual([{ one: 1 }]);
+  expect(await Promise.all(athletes.map(confirm))).toEqual(athletes.map(() => 409));
+}, 20_000);

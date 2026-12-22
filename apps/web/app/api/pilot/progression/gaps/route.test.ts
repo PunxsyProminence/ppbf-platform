@@ -20,6 +20,10 @@ jest.mock('@/src/server/pilot/db', () => ({
   withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: jest.fn() })),
 }));
 
+jest.mock('@/src/server/pilot/progressionSuggestions', () => {
+  const actual = jest.requireActual('@/src/server/pilot/progressionSuggestions');
+  return { ...actual, readSuggestionInputs: jest.fn(async () => ({})) };
+});
 jest.mock('@/src/server/pilot/suggestionBoard', () => ({ assertSuggestionStillConfirmable: jest.fn() }));
 
 const mockRecheck = assertSuggestionStillConfirmable as jest.Mock;
@@ -294,7 +298,10 @@ describe('POST /api/pilot/progression/gaps suggestion re-check', () => {
   it('files a suggestion that still holds', async () => {
     mockRecheck.mockResolvedValueOnce(undefined);
     expect((await post('deterministic_rule:assignments_stalled')).status).toBe(201);
-    expect(mockRecheck).toHaveBeenCalledWith(expect.objectContaining({ athleteId: 'ath-1', gapType: 'mental' }));
+    expect(mockRecheck).toHaveBeenCalledWith(
+      expect.objectContaining({ athleteId: 'ath-1', gapType: 'mental', inputs: {} }),
+      expect.anything(),
+    );
   });
 
   it('never re-checks a gap the coach files by hand', async () => {
