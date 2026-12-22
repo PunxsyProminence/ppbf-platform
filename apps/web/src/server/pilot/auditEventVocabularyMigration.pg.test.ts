@@ -613,8 +613,12 @@ describe('audit-event-vocabulary migration, one runner at a time (ChatGPT CHANGE
     expect(await waitUntilWaitingOnLock(observer, pidA)).toBe(true);
     expect(await runnerLockHolders(observer)).toEqual([pidA]);
 
-    // B starts now. Without the lock it would read the old state too and
-    // replace whatever A had validated.
+    // B starts now. Holding off on the runner lock, B reads nothing and
+    // queues for nothing on audit_events until A is done. Without the lock
+    // (checked once by taking it out of the runner), B's catalog read joins
+    // the table's lock queue behind A's transaction 1, and this test fails at
+    // the "not waiting on a lock" line; a B that had read before A queued
+    // would act on the old state and replace what A validates.
     const runB = runner.applyVocabularyMigration(runnerB, migrationSql, { waitMs: 120_000, retryMs: 50 });
     runB.catch(() => {});
     expect(await finishesWithin(runB, 1_500)).toBe('blocked');
