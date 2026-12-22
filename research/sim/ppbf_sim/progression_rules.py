@@ -51,6 +51,20 @@ def _fixed2(value) -> float:
     return float(to_fixed(value, 2))
 
 
+def _rest_note(reading) -> str:
+    count = int(reading["rest_weeks_marked"])
+    if count == 0:
+        return ""
+    note = f", includes {count} marked rest week{'' if count == 1 else 's'}"
+    return note + (", back from rest" if reading["back_from_rest"] else "")
+
+
+def _rest_evidence(reading) -> dict:
+    if reading["rest_weeks_marked"] == 0:
+        return {}
+    return {"rest_weeks_marked": reading["rest_weeks_marked"], "back_from_rest": 1 if reading["back_from_rest"] else 0}
+
+
 def _readiness_dropped(row) -> bool:
     return (
         row.get("readiness_early_avg") is not None
@@ -222,8 +236,8 @@ def derive_suggestions(arg) -> list:
             "gap_type": "endurance",
             "suggested_description": (
                 f"Training load jumped: {number_text(acute)} over the last 7 days against a usual week of {number_text(usual)} "
-                f"({ratio}x, averaged over {number_text(reading['prior_weeks_with_load'])} of the {LOAD_JUMP_PRIOR_WEEKS} weeks before; "
-                "session RPE x minutes, unvalidated). Worth a look."
+                f"({ratio}x, averaged over {number_text(reading['prior_weeks_with_load'])} of the {LOAD_JUMP_PRIOR_WEEKS} weeks before"
+                f"{_rest_note(reading)}; session RPE x minutes, unvalidated). Worth a look."
             ),
             "evidence": {
                 "acute_load": acute,
@@ -231,6 +245,7 @@ def derive_suggestions(arg) -> list:
                 "ratio": _fixed2(reading["ratio"]),
                 "ratio_shown": ratio,
                 "prior_weeks_with_load": reading["prior_weeks_with_load"],
+                **_rest_evidence(reading),
             },
         })
 
@@ -262,6 +277,7 @@ def _derive_load_up_wellness_down(rollup, load_jumps, wellness_declines, silence
             "usual_weekly_load": usual,
             "ratio": _fixed2(reading["ratio"]),
             "prior_weeks_with_load": reading["prior_weeks_with_load"],
+            **_rest_evidence(reading),
         }
         signals = []
         for decline in declines:
@@ -281,7 +297,7 @@ def _derive_load_up_wellness_down(rollup, load_jumps, wellness_declines, silence
             "rule": "load_up_wellness_down",
             "gap_type": "recovery",
             "suggested_description": (
-                f"Load up, wellness down: {number_text(acute)} this week vs a usual {number_text(usual)} ({to_fixed(reading['ratio'], 1)}x); "
+                f"Load up, wellness down: {number_text(acute)} this week vs a usual {number_text(usual)} ({to_fixed(reading['ratio'], 1)}x{_rest_note(reading)}); "
                 f"{'; '.join(signals)}. Session RPE x minutes, unvalidated. Consider whether a lighter week fits."
             ),
             "evidence": evidence,

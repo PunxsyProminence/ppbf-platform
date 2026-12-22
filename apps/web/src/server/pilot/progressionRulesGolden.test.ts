@@ -46,7 +46,8 @@ const days = (early: number, late: number, recorded = 5): Args => ({
   training_days_early: early, training_days_late: late, training_days_recorded_late: recorded,
 });
 const jump = (athlete_id: string, ratio: number, over: Args = {}) => ({
-  athlete_id, acute_load: 600, usual_weekly_load: 300, ratio, prior_weeks_with_load: 4, ...over,
+  athlete_id, acute_load: 600, usual_weekly_load: 300, ratio, prior_weeks_with_load: 4,
+  rest_weeks_marked: 0, back_from_rest: false, ...over,
 });
 const decline = (athlete_id: string, item: 'energy' | 'soreness', prior: number, recent: number) => ({
   athlete_id, item, direction: item === 'energy' ? 'higher_is_better' : 'higher_is_worse',
@@ -115,6 +116,8 @@ const CASES: readonly GoldenCase[] = [
   c('r6-exactly-two', 'a ratio of exactly 2.0 fires Rule 6', { rollup: [], loadJumps: [jump('a', 2)] }),
   c('r6-just-under', 'a ratio of 1.99 is silent', { rollup: [], loadJumps: [jump('a', 1.99)] }),
   c('r6-rounding', 'ratio 2.25 prints 2.3 (a tie JavaScript rounds up), loads round half up', { rollup: [], loadJumps: [jump('a', 2.25, { acute_load: 600.5, usual_weekly_load: 266.5 })] }),
+  c('r6-rest-weeks', 'marked rest weeks in the usual week are named, and "back from rest" when the last one is', { rollup: [], loadJumps: [jump('a', 2.5, { rest_weeks_marked: 2, back_from_rest: true })] }),
+  c('r7-rest-week', 'Rule 7 names one marked rest week that is not the week just before', { rollup: [], loadJumps: [jump('a', 2.5, { rest_weeks_marked: 1 })], wellnessDeclines: [decline('a', 'energy', 3.8, 2.6)] }),
   c('r6-open-endurance', 'an open endurance gap silences Rule 6', { rollup: [], loadJumps: [jump('a', 2.5)], openGapTypes: { a: ['endurance'] } }),
   c('r6-open-recovery', 'an open recovery gap silences Rule 6', { rollup: [], loadJumps: [jump('a', 2.5)], openGapTypes: { a: ['recovery'] } }),
   c('r6-closed-endurance-window', 'an endurance gap closed on the first day of the 35-day window silences it', { rollup: [], loadJumps: [jump('a', 2.5)], closedGapDays: { a: { endurance: '2026-11-16' } } }),
@@ -190,6 +193,8 @@ const PINNED: Readonly<Record<string, (e: Out) => unknown>> = {
   'r5-no-entered-day-uses-bout': (e) => e.length === 0,
   'r6-exactly-two': (e) => e.length === 1 && e[0].rule === 'load_jumped',
   'r6-just-under': (e) => e.length === 0,
+  'r6-rest-weeks': (e) => e[0].suggested_description.includes(', includes 2 marked rest weeks, back from rest;') && e[0].evidence.rest_weeks_marked === 2,
+  'r7-rest-week': (e) => e[0].rule === 'load_up_wellness_down' && e[0].suggested_description.includes('(2.5x, includes 1 marked rest week);') && e[0].evidence.back_from_rest === 0,
   'r6-rounding': (e) => e[0].evidence.ratio_shown === '2.3' && e[0].evidence.acute_load === 601 && e[0].evidence.usual_weekly_load === 267,
   'r6-open-endurance': (e) => e.length === 0,
   'r6-open-recovery': (e) => e.length === 0,

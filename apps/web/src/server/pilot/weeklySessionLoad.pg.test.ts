@@ -356,6 +356,8 @@ describe('weekly session load on real Postgres', () => {
         usual_weekly_load: 500,
         ratio: 2,
         prior_weeks_with_load: 3,
+        rest_weeks_marked: 0,
+        back_from_rest: false,
       },
     ]);
   });
@@ -500,7 +502,7 @@ describe('getWeeklyLoadCoverage on real rows (lane R6-b2)', () => {
     const rows = await getWeeklySessionLoads(ORG_ID, [ATHLETE_ID], GYM_NOON);
     const coverage = await getWeeklyLoadCoverage(ORG_ID, [ATHLETE_ID], GYM_NOON);
     expect(readLoadJumps(ORG_ID, rows, coverage)).toEqual([
-      { athlete_id: ATHLETE_ID, acute_load: 1000, usual_weekly_load: 500 / 3, ratio: 6, prior_weeks_with_load: 3 },
+      { athlete_id: ATHLETE_ID, acute_load: 1000, usual_weekly_load: 500 / 3, ratio: 6, prior_weeks_with_load: 3, rest_weeks_marked: 2, back_from_rest: true },
     ]);
   });
 });

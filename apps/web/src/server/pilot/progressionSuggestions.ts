@@ -363,8 +363,8 @@ export function deriveSuggestions(
       gap_type: 'endurance',
       suggested_description:
         `Training load jumped: ${acute} over the last 7 days against a usual week of ${usual} `
-        + `(${ratio}x, averaged over ${reading.prior_weeks_with_load} of the ${LOAD_JUMP_PRIOR_WEEKS} weeks before; `
-        + `session RPE x minutes, unvalidated). Worth a look.`,
+        + `(${ratio}x, averaged over ${reading.prior_weeks_with_load} of the ${LOAD_JUMP_PRIOR_WEEKS} weeks before`
+        + `${restNote(reading)}; session RPE x minutes, unvalidated). Worth a look.`,
       evidence: {
         acute_load: acute,
         usual_weekly_load: usual,
@@ -373,12 +373,30 @@ export function deriveSuggestions(
         // parent wording (familyGapDescription below) shows the same figure.
         ratio_shown: ratio,
         prior_weeks_with_load: reading.prior_weeks_with_load,
+        ...restEvidence(reading),
       },
     });
   }
 
   suggestions.push(...loadUpWellnessDown);
   return suggestions;
+}
+
+// Rest-week provenance for the coach (D21, 2026-12-22): a marked rest week is
+// a recorded 0 in the usual week, so a ratio over one says so. With none, the
+// coach text and evidence are exactly as before. REST_NOTE must match what
+// restNote writes: it is taken back out of adult family wording.
+const REST_NOTE = /, includes \d+ marked rest weeks?(, back from rest)?/;
+
+function restNote(reading: LoadJumpReading): string {
+  const count = reading.rest_weeks_marked;
+  if (count === 0) return '';
+  return `, includes ${countOf(count, 'marked rest week')}${reading.back_from_rest ? ', back from rest' : ''}`;
+}
+
+function restEvidence(reading: LoadJumpReading): Record<string, number> {
+  if (reading.rest_weeks_marked === 0) return {};
+  return { rest_weeks_marked: reading.rest_weeks_marked, back_from_rest: reading.back_from_rest ? 1 : 0 };
 }
 
 /** Rule 1's test, shared with Rule 7 so "readiness fell" means one thing. */
@@ -442,6 +460,7 @@ function deriveLoadUpWellnessDown(
       usual_weekly_load: usual,
       ratio: Number(reading.ratio.toFixed(2)),
       prior_weeks_with_load: reading.prior_weeks_with_load,
+      ...restEvidence(reading),
     };
     const signals: string[] = [];
     for (const decline of declines) {
@@ -464,7 +483,8 @@ function deriveLoadUpWellnessDown(
       rule: 'load_up_wellness_down',
       gap_type: 'recovery',
       suggested_description:
-        `Load up, wellness down: ${acute} this week vs a usual ${usual} (${reading.ratio.toFixed(1)}x); `
+        `Load up, wellness down: ${acute} this week vs a usual ${usual} `
+        + `(${reading.ratio.toFixed(1)}x${restNote(reading)}); `
         + `${signals.join('; ')}. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.`,
       evidence,
     });
@@ -758,9 +778,11 @@ export function familyGapDescription(gap: FamilyGapSource, reader: FamilyReader)
   if (reader.minor && (rule === 'load_jumped' || rule === 'load_up_wellness_down')) {
     return minorLoadSentence(rule, gap, reader);
   }
+  // Adults read a Rule 7 gap as stored; the coach-only rest note is left out.
+  if (rule === 'load_up_wellness_down') return gap.gap_description.replace(REST_NOTE, '');
   if (rule !== 'load_jumped') return gap.gap_description;
   const ratio = loadJumpRatioShown(gap.detection_data, gap.gap_description);
-  if (ratio === null) return gap.gap_description;
+  if (ratio === null) return gap.gap_description.replace(REST_NOTE, '');
   return `Your training this week was about ${ratio} times your usual week. Your coach is keeping an eye on it.`;
 }
 
