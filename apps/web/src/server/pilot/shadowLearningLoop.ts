@@ -1050,12 +1050,14 @@ function outcomeToCategory(signal: OutcomeSignal): 'improved' | 'neutral' | 'deg
 // ─── Active and inactive outcome signals ──────────────────────────────────
 
 /**
- * The outcome signals the app can create today (SHADOW D10 A). The feedback
- * route derives one of these from a thumbs up or down and nothing else writes
- * a signal. The other five members of OutcomeSignal are INACTIVE: no current
- * code produces them. They are not removed, and the code above that reads or
- * scores them is unchanged, because stored rows may still hold them (before
- * commit 6cc61a590, 2026-07-24, the route accepted a client-supplied signal).
+ * The outcome signals the app originates today (SHADOW D10 A): the feedback
+ * route derives one of these from a thumbs up or down. The other five members
+ * of OutcomeSignal are INACTIVE: no current code originates them. A value
+ * already stored is still copied forward by the feedback route's approve and
+ * retry paths and can be scored again. They are not removed, and the code above
+ * that reads or scores them is unchanged, because stored rows may hold them
+ * (before commit 6cc61a590, 2026-07-24, the route accepted a client-supplied
+ * signal). Whether any row does is UNVERIFIED.
  * Removing them needs a read-only production row count first and its own
  * reviewed change.
  *

@@ -185,9 +185,9 @@ Recorded, **not retuned**. Nothing in this branch changes any value below.
 | 4 | High-risk topic match adds **0.6** — alone enough to force Heavy Bag | `shadowClassifier.ts:34-42,72-74` | Comment states intent ("elevated to Heavy Bag baseline"); the value is chosen to exceed the 0.6 gate | **policy** (safety escalation) | None — this is a deliberate fail-safe, not a measurement. Worth re-expressing as an explicit boolean escalation rather than a magic number that happens to clear a threshold |
 | 5 | Role baseline adjustment: coach +0.15, admin/org_admin +0.1, platform_owner/staff +0.05, parent/board 0, athlete/volunteer −0.05 | `shadowClassifier.ts:79-92` | None found | **heuristic** | Per-role distribution of human-rated complexity |
 | 6 | Classification `confidence` = `max(1 − complexity, 0.8)` for Quick, `min(complexity, 1.0)` for Heavy, `0.5` at the boundary | `shadowClassifier.ts:196-206` | None found. This number is *reported to users* | **heuristic** | Calibration study: does reported confidence predict misroute rate? Until then it is a restatement of `complexity`, not a confidence |
-| 7 | Outcome→effectiveness map: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated 0.0 | `shadowLearningLoop.ts:578-589` | None found. No test asserts any value in this map | **heuristic** | See **D6** — five of the seven values are unreachable in production, so most of this map has never run |
-| 8 | Library proposal: effectiveness `>= 0.75` → promote, `< 0.4` → demote, else retain | `shadowLearningLoop.ts:388-393` | None found. **The code disagrees with the spec**: `SHADOW_ML_ARCHITECTURE_SPEC.md:455-458` specifies promote at `> 80` (0.80), demote at `< 30` (0.30), plus a 30–50 "add context markers" band the code has no equivalent for | **heuristic, spec-divergent** | Reconcile code and spec first — one of them is wrong and nobody has said which. Then measure human agree/override rate on proposals. See **D6**: the `retain` band is structurally unreachable |
-| 9 | Profile fact confidences: `engaged_topic_*` 0.8 (followed_advice) / 0.6, `prefers_deep_analysis` 0.75, `asks_follow_up_questions` 0.7 | `shadowLearningLoop.ts:345-374` | None found | **heuristic** | Written as truth into `remembered_facts` and never decayed (**D2**). In production the `engaged_topic_*` ternary **always** yields 0.6 and `asks_follow_up_questions` never fires (**D6**) |
+| 7 | Outcome→effectiveness map: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated 0.0 | `shadowLearningLoop.ts:578-589` | None found. No test asserts any value in this map | **heuristic** | See **D6** — five of the seven values cannot originate from a current feedback submission; a stored one could still be scored. Whether those five scores ever ran in production is UNVERIFIED |
+| 8 | Library proposal: effectiveness `>= 0.75` → promote, `< 0.4` → demote, else retain | `shadowLearningLoop.ts:388-393` | None found. **The code disagrees with the spec**: `SHADOW_ML_ARCHITECTURE_SPEC.md:455-458` specifies promote at `> 80` (0.80), demote at `< 30` (0.30), plus a 30–50 "add context markers" band the code has no equivalent for | **heuristic, spec-divergent** | Reconcile code and spec first — one of them is wrong and nobody has said which. Then measure human agree/override rate on proposals. See **D6**: a new rating cannot reach the `retain` band; a stored older signal could. Whether it ever ran is UNVERIFIED |
+| 9 | Profile fact confidences: `engaged_topic_*` 0.8 (followed_advice) / 0.6, `prefers_deep_analysis` 0.75, `asks_follow_up_questions` 0.7 | `shadowLearningLoop.ts:345-374` | None found | **heuristic** | Written as truth into `remembered_facts` and never decayed (**D2**). From a new rating the `engaged_topic_*` ternary yields 0.6 and `asks_follow_up_questions` does not fire; a stored older signal could take either branch. Past production behavior is UNVERIFIED (**D6**) |
 | 10 | Profile keeps the top **20** facts by confidence, pruning the rest | `shadowUserProfile.ts:93-96` | None found | **heuristic** | Prompt-budget measurement; also: pruning by confidence silently deletes low-confidence *disconfirming* facts |
 | 11 | Effectiveness category→score: improved 1, neutral 0.5, degraded 0, unknown **null** | `shadowMetrics.ts:42-47` | `unknown → null` is correct and deliberate (no fake zero) | **heuristic** (the 0.5) / **sound** (the null) | Same as #7 |
 | 12 | Evidence tier: `VERIFIED EVIDENCE` + `authority_tier <= 2` + boxing-specific → PROVEN; `<= 3` → EMERGING; contested/hypothesis/interpretation → EXPERIMENTAL | `shadowEvidenceTier.ts:64-104` | **Yes** — `EVIDENCE_TIER_SPEC.md`, and the comment records verification against the real 1,193-chunk corpus producing the spec's section 4 distribution (122/821/195/55 since 2026-09-29, graded on each claim's source-row tier as runtime is; it read 115/796/227/55 graded on the chunk-metadata copy before) | **policy, corpus-verified** | Best-evidenced rule in the SHADOW surface. Leave alone |
@@ -226,8 +226,8 @@ users see a number that measures nothing independent.
 follow-up question is at least as plausibly a sign the first answer was
 inadequate.
 
-**D6 — Most of the learning loop is unreachable, and that changes what the
-reachable part means.** The only writer of an outcome signal is
+**D6 — A new rating cannot reach most of the learning loop, and that changes
+what the reachable part means.** The only originator of a new outcome signal is
 `app/api/pilot/shadow/feedback/route.ts:152`:
 
 ```ts
@@ -235,34 +235,58 @@ const outcomeSignal = body.helpful ? 'thumbs_up' : 'thumbs_down';
 ```
 
 The client sends a boolean; the server derives exactly two of the seven
-`OutcomeSignal` values. `followed_advice`, `asked_followup`, `session_ended`,
-`ignored_advice` and `escalated_to_human` appear only in SQL `IN (...)` read
-filters (`shadowUnlocks.ts:178,197`, `shadowFeedback.ts:359-362`) — never as a
-value anything produces. Verified by tracing every non-test occurrence.
+`OutcomeSignal` values. No current code originates `followed_advice`,
+`asked_followup`, `session_ended`, `ignored_advice` or `escalated_to_human`.
+A value already stored on a feedback row is still copied forward: the approve
+path (`feedback/route.ts:338-349`, whose query in `shadowFeedback.ts:359-362`
+accepts all seven) passes it back into the learning loop, and the submit and
+retry path (`:194`) passes on whatever the row holds, so it can be scored and
+stored again. Whether any row holds one is UNVERIFIED.
 
-Consequences, none of them visible from reading `shadowLearningLoop.ts` alone:
+Consequences for new ratings, none of them visible from reading
+`shadowLearningLoop.ts` alone:
 
-- Effectiveness is only ever **1.0 or 0.1**. The intermediate scores have never run.
-- The `retain` band (`0.4 <= score < 0.75`) is **structurally unreachable** — every library proposal is `promote` or `demote`, so the "leave it alone" outcome cannot occur.
-- `outcomeToCategory` never yields `neutral`, so `positiveOutcomeRate` (`shadowMetrics.ts:145`) is a binary thumbs split, not a three-way effectiveness measure.
-- The `engaged_topic_*` confidence ternary always yields **0.6**; the 0.8 branch is dead.
-- `asks_follow_up_questions` never fires.
+- A new rating scores only **1.0 or 0.1**.
+- A new rating cannot land in the `retain` band (`0.4 <= score < 0.75`), so its library proposal is `promote` or `demote`.
+- `outcomeToCategory` does not yield `neutral` for a new rating, so `positiveOutcomeRate` (`shadowMetrics.ts:145`) from new ratings is a binary thumbs split, not a three-way effectiveness measure.
+- The `engaged_topic_*` confidence ternary yields **0.6**; a new rating does not take the 0.8 branch.
+- A new rating does not fire `asks_follow_up_questions`.
 
-The audited thresholds in rows 7–9 are therefore not merely uncalibrated — most
-of them have never executed. Calibrating them is meaningless until the feedback
-surface emits more than a boolean.
+Whether the other branches ever ran in production is UNVERIFIED. The audited
+thresholds in rows 7–9 are uncalibrated, and new ratings do not exercise most
+of them. Calibrating them is meaningless until the feedback surface emits more
+than a boolean.
 
 *Status 2026-12-22 (SHADOW D10 A, build item 22): `followed_advice`,
 `ignored_advice`, `asked_followup`, `session_ended` and `escalated_to_human` are
-documented as INACTIVE: no current code writes them
-(`ACTIVE_OUTCOME_SIGNALS` in `shadowLearningLoop.ts` lists the two that are
-written). Nothing is removed and no score or stored row changes. "Never a value
-anything produces" describes current code only: before commit `6cc61a590`
-(2026-07-24) the feedback route accepted a client-supplied `outcome_signal` and
-passed it to the learning loop, which could store it in Library review flags and
-research requirements. Whether any such row exists is UNVERIFIED. Removal needs
-a read-only production row count first and a separate reviewed change. A
-thumbs-up is never read as advice followed or advice that worked.*
+documented as INACTIVE: no current code originates them
+(`ACTIVE_OUTCOME_SIGNALS` in `shadowLearningLoop.ts` lists the two it does).
+Nothing is removed and no score or stored row changes.*
+
+*History: before commit `6cc61a590` (2026-07-24) the feedback route accepted a
+client-supplied, unvalidated `outcome_signal` and passed it to the learning
+loop. That loop could write any value to
+`shadow_learning_events.outcome_signal`. Only negative signals (`thumbs_down`,
+`escalated_to_human`, plus `ignored_advice` and `session_ended` when aggressive
+mode was unlocked) could also reach Library review flags and research
+requirements; `followed_advice` and `asked_followup` could reach only
+`shadow_learning_events` as raw values. Whether any such row exists, or that
+code ran in production, is UNVERIFIED.*
+
+*Later removal (not done): a read-only production row count first, then a
+separate reviewed change. The count covers `shadow_feedback.outcome_signal`,
+`shadow_learning_events.outcome_signal`, `outcome_signal` and
+`latest_outcome_signal` on `shadow_library_review_flags`, and on
+`shadow_research_requirements` `metadata.outcome`, `research_requirement` and
+`evidence_label`. A matching research row is not proof of feedback: the
+research-requirements route and `shadowResearch.ts` accept caller-supplied
+`metadata.outcome`, and creation accepts caller-supplied text. Later upserts can
+overwrite a flag's signal columns, so a zero there proves nothing.
+`shadow_recommendation_effectiveness` (scores and categories) and
+`shadow_user_profiles` (remembered facts such as `asks_follow_up_questions`,
+and their weights) can hold derived traces; removal does not modify them
+automatically. A thumbs-up is never read as advice followed or advice that
+worked.*
 
 **D7 — Three inconsistent definitions of "a positive outcome"** inside one
 file: `shadowLearningLoop.ts:172` (`thumbs_up`, `followed_advice`,
@@ -498,7 +522,7 @@ No audited constant is established as EV.
 | 2 | Evidence bundle total 3,600 characters (`shadowEvidence.ts:21`) | DC | moderate | derived: the bundle must hold every item's full excerpt (pinned by `shadowEvidence.test.ts`) |
 | 2 | Learning-loop literals 0.8 / 0.6 / 0.75 / 0.7 (`shadowLearningLoop.ts:785, 794, 803`); the file says at `:762` "THESE NUMBERS ARE NOT CONFIDENCES" | UH | moderate | must not promote knowledge or validate lessons; library changes already go to human review |
 | 2 | Effectiveness bands: promote at 0.75 or more, below 0.4 (`:836-838`) | UH | moderate | same |
-| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH | moderate | new submissions send only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so new feedback produces only 1.0 and 0.1. Stored feedback is read with all seven signals (`shadowFeedback.ts:359-362`), so the other scores can be reached from rows stored another way; whether any exist is UNVERIFIED. Repo reachability check done 2026-12-22 (D10 A): the other five have no current writer and are INACTIVE (see D6). Remove nothing until a read-only production row count, and then only in a separate reviewed PR |
+| 2 | Outcome-signal scores: thumbs_up 1.0, followed_advice 0.9, asked_followup 0.7, session_ended 0.5, ignored_advice 0.3, thumbs_down 0.1, escalated_to_human 0.0, default 0.5 (`:1031-1040`) | UH | moderate | new submissions send only thumbs_up or thumbs_down (`app/api/pilot/shadow/feedback/route.ts:152`), so new feedback produces only 1.0 and 0.1. Stored feedback is read with all seven signals (`shadowFeedback.ts:359-362`), so the other scores can be reached from rows stored another way; whether any exist is UNVERIFIED. Repo reachability check done 2026-12-22 (D10 A): no current code originates the other five, which are INACTIVE (see D6). Remove nothing until a read-only production row count, and then only in a separate reviewed PR |
 | 3 | `SESSION_RUN_IDLE_LIMIT_SECONDS` 3 h (`sessionScriptRuns.ts:178`) | OL | moderate | settling an idle run also closes its open sampled observation windows (`:171-177`), so it bounds what evidence is collected, not only resources |
 | 3 | `SWEEP_FAILURE_LOG_INTERVAL_MS` 60 s (`sessionScriptRuns.ts:344`) | OL | low | no other top-level numeric constants in `assessmentProtocols.ts` or `sessionScripts.ts`; inline literals not audited |
 | 4 | Film study live sampling: frame interval 2 s; at most 90 frames per job (`shadowFilmStudy.ts:28-29`) | OL / UH | yes | footage left out of the sample stays missing evidence, never evidence that something did not happen |

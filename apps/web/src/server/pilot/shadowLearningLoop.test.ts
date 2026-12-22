@@ -476,8 +476,8 @@ describe('decisionOutcomeEffectiveness (17F-F5)', () => {
   });
 });
 
-// D10: only these two signals have a writer. Making a third one active means a
-// new writer exists, and this pin is changed with it on purpose.
+// D10: pins the declared active list, so a change to it is deliberate. It does
+// not detect a new writer of a signal.
 describe('active outcome signals', () => {
   test('are exactly thumbs up and thumbs down', () => {
     expect([...ACTIVE_OUTCOME_SIGNALS]).toEqual(['thumbs_up', 'thumbs_down']);
