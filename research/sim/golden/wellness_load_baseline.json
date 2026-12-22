@@ -1845,6 +1845,91 @@
       ]
     },
     {
+      "id": "j-back-from-rest",
+      "fn": "readLoadJumps",
+      "covers": "the week just before this one is rest-marked: back from rest",
+      "input": {
+        "rows": [
+          {
+            "athlete_id": "a",
+            "week_index": 0,
+            "week_load": 600,
+            "session_count": 3,
+            "week_minutes": 180
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 2,
+            "week_load": 300,
+            "session_count": 3,
+            "week_minutes": 180
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 3,
+            "week_load": 300,
+            "session_count": 3,
+            "week_minutes": 180
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 4,
+            "week_load": 300,
+            "session_count": 3,
+            "week_minutes": 180
+          }
+        ],
+        "coverage": [
+          {
+            "athlete_id": "a",
+            "week_index": 0,
+            "attended": 4,
+            "rated": 4,
+            "marked_days": 0
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 1,
+            "attended": 0,
+            "rated": 0,
+            "marked_days": 4
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 2,
+            "attended": 4,
+            "rated": 4,
+            "marked_days": 0
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 3,
+            "attended": 4,
+            "rated": 4,
+            "marked_days": 0
+          },
+          {
+            "athlete_id": "a",
+            "week_index": 4,
+            "attended": 4,
+            "rated": 4,
+            "marked_days": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "athlete_id": "a",
+          "acute_load": 600,
+          "usual_weekly_load": 225,
+          "ratio": 2.6666666666666665,
+          "prior_weeks_with_load": 4,
+          "rest_weeks_marked": 1,
+          "back_from_rest": true
+        }
+      ]
+    },
+    {
       "id": "j-all-rest-priors",
       "fn": "readLoadJumps",
       "covers": "rest weeks only, no logged load before: silent",

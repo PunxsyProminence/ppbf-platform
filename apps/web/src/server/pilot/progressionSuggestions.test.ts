@@ -905,6 +905,16 @@ describe('rest-week note on Rules 6 and 7', () => {
 
   const MINOR_READER: FamilyReader = { minor: true, loadNumbers: null, weekEnding: null };
 
+  test('adult Rule 6 with no usable ratio reads the stored text without the note', () => {
+    const rest = { rest_weeks_marked: 2, back_from_rest: true };
+    const stored = card(false, rest).suggested_description;
+    expect(stored).toContain(', includes 2 marked rest weeks, back from rest');
+    expect(familyGapDescription(
+      { gap_description: stored, detected_from: 'deterministic_rule:load_jumped', detection_data: null },
+      ADULT_FAMILY_READER,
+    )).toBe(card(false, {}).suggested_description);
+  });
+
   test.each([false, true])('family wording is unchanged by the note (Rule 7: %s), adult and under-18', (rule7) => {
     const rested = { rest_weeks_marked: 2, back_from_rest: true };
     for (const reader of [ADULT_FAMILY_READER, MINOR_READER]) {
