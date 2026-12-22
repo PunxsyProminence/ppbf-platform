@@ -509,12 +509,27 @@ export interface OngoingDoubleCodingBar {
  * for a pair whose ongoing share is not met or could not be checked. `phases`
  * null, empty or unusable abstains for every pair.
  */
+const rangeWith = (range: [number, number] | null, at: number): [number, number] => (
+  range ? [Math.min(range[0], at), Math.max(range[1], at)] : [at, at]
+);
+
+/**
+ * `placementReadings` (optional): the readings that decide which phase a
+ * session is in. CONTRACT FOR THE LESSON PATH (deferred to the lesson-wiring
+ * item, OD-2026-12-20-003 round 5): lessons.ts decides the D25 straddle BEFORE
+ * admission, and admission can drop duplicate or superseded readings that
+ * would have shown a straddle (evidence.ts). So the lesson caller must pass
+ * the PRE-admission readings here; `readings` (the admitted ones, which the
+ * pattern path passes and which is the pattern path's behaviour, unchanged)
+ * still judge who double-coded. When omitted, `readings` place the sessions.
+ */
 export function applyOngoingDoubleCoding(
   pairs: ReadonlyMap<string, PairCalibration>,
   readings: readonly BehaviourObservation[],
   phases: readonly CalibrationPhase[] | null | undefined,
   bar: OngoingDoubleCodingBar,
   asOf: string,
+  placementReadings?: readonly BehaviourObservation[],
 ): ReadonlyMap<string, PairCalibration> {
   const asOfMs = Date.parse(asOf);
   const asOfDay = gymDayIso(asOf);
@@ -556,7 +571,7 @@ export function applyOngoingDoubleCoding(
     const at = Date.parse(reading.observedAt);
     if (!Number.isFinite(at) || at > asOfMs || reading.source.quality === 'failed') continue;
     const record = bySession.get(reading.sessionId) ?? { range: null, times: new Map(), attempts: new Map() };
-    record.range = record.range ? [Math.min(record.range[0], at), Math.max(record.range[1], at)] : [at, at];
+    if (!placementReadings) record.range = rangeWith(record.range, at);
     bySession.set(reading.sessionId, record);
     if (!reading.observerAccountId || reading.interpretation !== 'human_observed') continue;
     const range = record.times.get(reading.observerAccountId);
@@ -568,6 +583,15 @@ export function applyOngoingDoubleCoding(
       verdicts.set(reading.observerAccountId, earlier === undefined || earlier === reading.polarity ? reading.polarity : 'both');
       record.attempts.set(attempt, verdicts);
     }
+  }
+
+  // Session placement from the caller's own readings when given (see below).
+  for (const reading of placementReadings ?? []) {
+    const at = Date.parse(reading.observedAt);
+    if (!Number.isFinite(at) || at > asOfMs || reading.source.quality === 'failed') continue;
+    const record = bySession.get(reading.sessionId) ?? { range: null, times: new Map(), attempts: new Map() };
+    record.range = rangeWith(record.range, at);
+    bySession.set(reading.sessionId, record);
   }
 
   const result = new Map<string, PairCalibration>();
@@ -584,7 +608,8 @@ export function applyOngoingDoubleCoding(
         if (a === undefined && b === undefined) continue;
         // A session straddling a phase boundary (D25: the intervention start)
         // is in neither phase, decided on every coach's readings of it.
-        const [lo, hi] = record.range!;
+        if (!record.range) continue;
+        const [lo, hi] = record.range;
         const index = started.findIndex((span) => within(span, lo) && within(span, hi));
         if (index < 0) continue;
         tallies[index].either += 1;

@@ -120,13 +120,29 @@ describe('the ongoing double-coding share', () => {
       reading(`x-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `x-k${i}`), reading(`x-${i}`, 'coach-b', '2026-03-30T10:00:00.000Z', `x-k${i}`),
       reading(`x-${i}`, 'coach-c', '2026-04-02T10:00:00.000Z', `x-k${i}`),
     ]).flat();
-    // Pair-only reading would credit those 10 baseline sessions (shares [1, 1] either way); alone sessions would show the difference.
+    // 100 baseline sessions only coach-a coded, so the ten straddling sessions change the baseline share visibly.
     const alone10 = Array.from({ length: 100 }, (_, i) => reading(`y-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `y-k${i}`));
     const withoutC = [...base, ...straddled.filter((r) => r.observerAccountId !== 'coach-c'), ...alone10];
     const withC = [...base, ...straddled, ...alone10];
     expect(pairOf(withoutC, phases).ongoing!.shares[0]).toBeCloseTo(40 / 140);
     // With coach-c's later reading the ten sessions are in neither phase: baseline is 30 of 130.
     expect(pairOf(withC, phases).ongoing!.shares[0]).toBeCloseTo(30 / 130);
+  });
+
+  test('placementReadings (the lesson path\'s pre-admission readings) place a session by a reading admission would have dropped', () => {
+    const phases = lessonCalibrationPhases('2026-01-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z');
+    const base = [...both('b', 30, '2026-02-01T10:00:00.000Z'), ...both('t', 30, '2026-05-01T10:00:00.000Z')];
+    const pairRows = Array.from({ length: 10 }, (_, i) => [
+      reading(`d-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `d-k${i}`), reading(`d-${i}`, 'coach-b', '2026-03-30T10:00:00.000Z', `d-k${i}`),
+    ]).flat();
+    // A duplicate/superseded copy after the start that admission would drop.
+    const dropped = pairRows.slice(0, 20).filter((r) => r.observerAccountId === 'coach-a').map((r) => ({ ...r, observationId: `${r.observationId}-dup`, observedAt: '2026-04-02T10:00:00.000Z' }));
+    const alone = Array.from({ length: 100 }, (_, i) => reading(`z-${i}`, 'coach-a', '2026-03-30T10:00:00.000Z', `z-k${i}`));
+    const admitted = [...base, ...pairRows, ...alone];
+    const calibrated = new Map([[KEY, assessPairCalibration(admitted, BAR).get(KEY)!]]);
+    const baseline = (placement?: BehaviourObservation[]) => applyOngoingDoubleCoding(calibrated, admitted, phases, BAR, AS_OF, placement).get(KEY)!.ongoing!.shares[0];
+    expect(baseline()).toBeCloseTo(40 / 140);
+    expect(baseline([...admitted, ...dropped])).toBeCloseTo(30 / 130);
   });
 
   test("the window agrees with P4's gym-local day filter: 9 p.m. Eastern on the first day is in, the evening before is out", () => {
