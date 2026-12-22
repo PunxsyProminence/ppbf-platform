@@ -198,6 +198,8 @@ describe('the promoted denylists are pinned exactly', () => {
       // A coach's words on how a child responded to frustration (FRUST-1). Staff only.
       'pilot.frustration_responses',
       'pilot.intake_cases',
+      // A child's saved pattern and lesson evaluations and staff confirmations (SHADOW build item 13). Staff only.
+      'pilot.knowledge_ladder',
       'pilot.medical_intake',
       // Coach-set nutrition and recovery rule settings (NUTRI-2 N2-2a).
       'pilot.nutrition_recovery_alert_actions',
