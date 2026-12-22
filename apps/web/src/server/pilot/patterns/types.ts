@@ -622,7 +622,8 @@ export interface ValidatedAthleteLessonEvaluation {
    *
    * Typed loosely for the same layering reason as
    * `PatternCandidateEvaluation.inference`; the concrete shape is
-   * `SingleCaseAssessment`.
+   * `RulingCAssessment` (ruling C: Mann-Whitney + NAP and the conservative
+   * dual criterion, each result kept beside the combined verdict).
    */
   readonly singleCase: unknown | null;
 }

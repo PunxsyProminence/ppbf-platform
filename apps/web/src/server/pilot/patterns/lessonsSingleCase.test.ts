@@ -14,7 +14,7 @@
  */
 
 import { evaluateValidatedAthleteLesson, type AthleteLessonPolicy } from './lessons';
-import type { SingleCaseDesignPolicy } from './inference/singleCase';
+import type { DualCriterionRule, RulingCAssessment, SingleCaseDesignPolicy } from './inference/singleCase';
 import type {
   BehaviourObservation,
   InterventionOutcomeReview,
@@ -47,6 +47,16 @@ const scdPolicy: SingleCaseDesignPolicy = {
   minimumNonoverlap: 0.7,
   maximumBaselineTrend: 0.5,
   significanceLevel: 0.05,
+};
+
+// Test fixture, not ratified policy: the engine holds no numbers of its own (D2 A).
+const cdcRule: DualCriterionRule = {
+  baselinePoints: 5,
+  afterPoints: 5,
+  shiftSd: 0.25,
+  alpha: 0.05,
+  immediacyFirstPoints: 3,
+  baselineTrendScreenMaxNap: 0.85,
 };
 
 const intervention: PatternIntervention = {
@@ -144,7 +154,7 @@ function evaluate(preObservations?: readonly BehaviourObservation[]) {
     policy,
     asOf: AS_OF,
     ...(preObservations
-      ? { preObservations, singleCaseDesignPolicy: scdPolicy, improvementDirection: 'decrease' as const }
+      ? { preObservations, singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease' as const }
       : {}),
   });
 }
@@ -159,8 +169,11 @@ describe('single-case design inside the lesson gate', () => {
 
   test('a steady baseline supports the effect and the lesson still validates', () => {
     const result = evaluate(steadyBaseline);
-    const scd = result.singleCase as { verdict: string; nonoverlap: { nap: number }; exactP: number };
+    const ruling = result.singleCase as RulingCAssessment;
+    const scd = ruling.singleCase;
 
+    expect(ruling.verdict).toBe('effect_supported');
+    expect(ruling.dualCriterion.verdict).toBe('effect');
     expect(scd.verdict).toBe('effect_supported');
     expect(scd.nonoverlap.nap).toBe(1);
     expect(scd.exactP).toBeCloseTo(1 / 252, 12);
@@ -170,7 +183,8 @@ describe('single-case design inside the lesson gate', () => {
 
   test('an already-improving baseline blocks the same lesson', () => {
     const result = evaluate(improvingBaseline);
-    const scd = result.singleCase as { verdict: string; baselineTrend: number; nonoverlap: { nap: number } };
+    const ruling = result.singleCase as RulingCAssessment;
+    const scd = ruling.singleCase;
 
     // Nonoverlap is 0.9 -- comfortably past the 0.7 policy bar, and short of 1
     // only because the last pre-intervention session had already reached zero.
@@ -182,6 +196,10 @@ describe('single-case design inside the lesson gate', () => {
     // their way down before the cue existed.
     expect(scd.baselineTrend).toBe(-1);
     expect(scd.verdict).toBe('baseline_unstable');
+    // The dual criterion's own screen refuses the same baseline; both reasons are kept.
+    expect(ruling.dualCriterion.verdict).toBe('baseline_already_improving');
+    expect(ruling.verdict).toBe('baseline_unstable');
+    expect(ruling.reasons).toContain('CDC_BASELINE_ALREADY_IMPROVING');
     expect(result.blockers).toContain('SCD_BASELINE_UNSTABLE');
     expect(result.eligible).toBe(false);
   });
@@ -220,6 +238,7 @@ describe('single-case design inside the lesson gate', () => {
       asOf: AS_OF,
       preObservations: steadyBaseline,
       singleCaseDesignPolicy: scdPolicy,
+      dualCriterionRule: cdcRule,
       improvementDirection: 'decrease',
     });
 
@@ -287,6 +306,7 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
       asOf: AS_OF,
       preObservations,
       singleCaseDesignPolicy: scdPolicy,
+      dualCriterionRule: cdcRule,
       improvementDirection: 'decrease',
       ...overrides,
     });
@@ -317,7 +337,7 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
 
     expect(outsidePhase(result)).toEqual(['post-early']);
     expect({ ...result, excluded: [] }).toEqual({ ...clean, excluded: [] });
-    expect((result.singleCase as { verdict: string }).verdict).toBe('effect_supported');
+    expect((result.singleCase as RulingCAssessment).verdict).toBe('effect_supported');
   });
 
   test('a reading supplied in both lists counts in exactly one phase', () => {
@@ -609,5 +629,94 @@ describe('the intervention start divides the two phases, on both sides (M2)', ()
     expect(result.singleCase).toBeNull();
     expect(result.excluded).toContainEqual(expect.objectContaining({ kind: 'intervention', reason: 'INVALID_TIMESTAMP' }));
     expect(result.eligible).toBe(false);
+  });
+});
+
+describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', () => {
+  const run = (overrides: Partial<Parameters<typeof evaluateValidatedAthleteLesson>[0]> = {}) => evaluateValidatedAthleteLesson({
+    organizationId: ORG,
+    athleteId: ATHLETE,
+    behaviourKey: BEHAVIOUR,
+    patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention,
+    outcome,
+    postObservations,
+    policy,
+    asOf: AS_OF,
+    preObservations: steadyBaseline,
+    singleCaseDesignPolicy: scdPolicy,
+    dualCriterionRule: cdcRule,
+    improvementDirection: 'decrease',
+    ...overrides,
+  });
+  const ruling = (result: ReturnType<typeof run>) => result.singleCase as RulingCAssessment;
+
+  test('both tests agree on an effect: the lesson stands, both results kept', () => {
+    const result = run();
+    expect(ruling(result).verdict).toBe('effect_supported');
+    expect(ruling(result).singleCase.verdict).toBe('effect_supported');
+    expect(ruling(result).dualCriterion.verdict).toBe('effect');
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
+  });
+
+  test('only Mann-Whitney + NAP passes: no effect is claimed, both results and the split are kept', () => {
+    // 1/32 (the dual criterion's p) is above 0.02; 1/252 (the exact test's) is below 0.05.
+    const result = run({ dualCriterionRule: { ...cdcRule, alpha: 0.02 } });
+    expect(ruling(result).singleCase.verdict).toBe('effect_supported');
+    expect(ruling(result).dualCriterion.verdict).toBe('no_effect');
+    expect(ruling(result).verdict).toBe('no_effect_detected');
+    expect(ruling(result).reasons).toEqual(expect.arrayContaining(['CDC_NO_EFFECT', 'SCD_TESTS_DISAGREE']));
+    expect(result.blockers).toContain('SCD_NO_EFFECT_DETECTED');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('only the dual criterion passes: no effect is claimed, both results and the split are kept', () => {
+    const result = run({ singleCaseDesignPolicy: { ...scdPolicy, significanceLevel: 0.001 } });
+    expect(ruling(result).singleCase.verdict).toBe('no_effect_detected');
+    expect(ruling(result).dualCriterion.verdict).toBe('effect');
+    expect(ruling(result).verdict).toBe('no_effect_detected');
+    expect(ruling(result).reasons).toContain('SCD_TESTS_DISAGREE');
+    expect(result.blockers).toContain('SCD_NO_EFFECT_DETECTED');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('the dual criterion abstaining (too few points) carries through, with the other result kept', () => {
+    const result = run({ dualCriterionRule: { ...cdcRule, baselinePoints: 6 } });
+    expect(ruling(result).dualCriterion.verdict).toBe('too_few_points');
+    expect(ruling(result).singleCase.verdict).toBe('effect_supported');
+    expect(ruling(result).verdict).toBe('insufficient_evidence');
+    expect(ruling(result).reasons).toContain('CDC_TOO_FEW_POINTS');
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+  });
+
+  test('Mann-Whitney + NAP abstaining carries through, with the other result kept', () => {
+    const result = run({ singleCaseDesignPolicy: { ...scdPolicy, minimumBaselineObservations: 6 } });
+    expect(ruling(result).singleCase.verdict).toBe('insufficient_evidence');
+    expect(ruling(result).dualCriterion.verdict).toBe('effect');
+    expect(ruling(result).verdict).toBe('insufficient_evidence');
+    expect(result.blockers).toContain('SCD_PHASE_TOO_SHORT');
+  });
+
+  test('an inconclusive or split result is never reported as a regression (D26)', () => {
+    for (const result of [
+      run({ dualCriterionRule: { ...cdcRule, baselinePoints: 6 } }),
+      run({ dualCriterionRule: { ...cdcRule, alpha: 0.02 } }),
+      run({ singleCaseDesignPolicy: { ...scdPolicy, significanceLevel: 0.001 } }),
+    ]) {
+      expect(result.eligible).toBe(false);
+      expect(result.blockers).not.toContain('POST_INTERVENTION_REGRESSION');
+    }
+  });
+
+  test('a missing dual-criterion rule abstains: the lesson is blocked, not decided by one test', () => {
+    const result = run({ dualCriterionRule: undefined });
+    expect(result.singleCase).toBeNull();
+    expect(result.blockers).toContain('SCD_POLICY_MISSING');
+    expect(result.eligible).toBe(false);
+  });
+
+  test('a rule that cannot mean anything is refused, not half-applied', () => {
+    expect(() => run({ dualCriterionRule: { ...cdcRule, alpha: 0 } })).toThrow(/CDC_RULE_INVALID/);
   });
 });

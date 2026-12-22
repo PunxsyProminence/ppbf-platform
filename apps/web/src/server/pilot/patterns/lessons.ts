@@ -32,9 +32,10 @@ import type {
 } from './types';
 import { buildSessionRateSeries } from './inference/drift';
 import {
-  assessSingleCaseDesign,
+  assessRulingC,
+  type DualCriterionRule,
   type ImprovementDirection,
-  type SingleCaseAssessment,
+  type RulingCAssessment,
   type SingleCaseDesignPolicy,
 } from './inference/singleCase';
 
@@ -349,6 +350,13 @@ export interface EvaluateAthleteLessonInput {
   readonly preObservations?: readonly BehaviourObservation[];
   readonly singleCaseDesignPolicy?: SingleCaseDesignPolicy;
   /**
+   * The conservative dual-criterion rule, injected from the ratified policy
+   * (ruling C needs both tests; D2 A: this engine holds no numbers of its
+   * own). Supplied with `singleCaseDesignPolicy`; when it is missing the
+   * comparison abstains and the lesson is blocked (SCD_POLICY_MISSING).
+   */
+  readonly dualCriterionRule?: DualCriterionRule;
+  /**
    * Which way is better. Required alongside the policy rather than assumed:
    * every behaviour on this ladder happens to be a fault, but encoding that
    * assumption silently is how it survives the first exception.
@@ -634,7 +642,7 @@ export function evaluateValidatedAthleteLesson(
   // Same asymmetry as the pattern ladder: this can only ever add a blocker.
   // A lesson the counting rules refused stays refused, and no p-value clears
   // a human-review or authorization gate.
-  let singleCase: SingleCaseAssessment | null = null;
+  let singleCase: RulingCAssessment | null = null;
   if (input.singleCaseDesignPolicy) {
     if (!input.preObservations || !input.improvementDirection) {
       throw new TypeError(
@@ -646,7 +654,11 @@ export function evaluateValidatedAthleteLesson(
       excluded.push(...preAdmission.excluded.map(observationExclusion), ...phaseExcluded.splice(0));
 
       // No boundary, no comparison: singleCase stays null (see inPhase above).
-      if (Number.isFinite(boundaryMs)) {
+      // No dual-criterion rule, no ruling C: the comparison abstains and the
+      // lesson is blocked, never decided by one test alone (D2 A, fails closed).
+      if (!input.dualCriterionRule) {
+        blockers.push('SCD_POLICY_MISSING');
+      } else if (Number.isFinite(boundaryMs)) {
         // Straddling attempts (above) are in neither series, and neither is a
         // session under way when the intervention began (D25: decided by AI
         // on 2026-12-20 under Jason's overnight delegation, awaiting his
@@ -665,9 +677,15 @@ export function evaluateValidatedAthleteLesson(
         const after = oneSide(postAdmission.admitted);
         const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
         const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
-        singleCase = assessSingleCaseDesign(
+        // Ruling C (OD-2026-12-20-001): the lesson's single-case result is
+        // both tests together, each one's result and reasons kept inside it.
+        // An abstention by either carries through to the verdict, and a
+        // split is no effect, never a regression: regression above comes
+        // only from readings actually observed (D26).
+        singleCase = assessRulingC(
           { baseline, treatment, direction: input.improvementDirection },
           input.singleCaseDesignPolicy,
+          input.dualCriterionRule,
         );
 
         if (singleCase.verdict === 'insufficient_evidence') blockers.push('SCD_PHASE_TOO_SHORT');
