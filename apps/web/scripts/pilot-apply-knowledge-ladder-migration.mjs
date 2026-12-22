@@ -104,11 +104,24 @@ const INDEXES = [
   ['idx_knowledge_ladder_supersessions_superseding', `CREATE INDEX idx_knowledge_ladder_supersessions_superseding ON ${SUPERSESSIONS} USING btree (organization_id, superseding_snapshot_id)`],
 ];
 
+// The order of writing's sequence (the column's own) hands out one number at a time, in steps of one, never wrapping, and its next
+// number is above every number already written: a session caching several could write a newer snapshot under an older number than
+// another session's, and a sequence set back would reuse one, which D23's "newer" and the supersession order would misread.
+const LADDER_SEQUENCE_READY = `coalesce((
+      select s.seqincrement = 1 and s.seqcache = 1 and not s.seqcycle
+         and (select q.last_value + case when q.is_called then 1 else 0 end from pilot.knowledge_ladder_snapshots_ladder_sequence_seq q)
+             > coalesce((select max(l.ladder_sequence) from ${SNAPSHOTS} l), 0)
+        from pg_sequence s
+       where s.seqrelid = to_regclass(pg_get_serial_sequence('${SNAPSHOTS}', 'ladder_sequence'))
+         and s.seqrelid = to_regclass('pilot.knowledge_ladder_snapshots_ladder_sequence_seq')
+    ), false)`;
+
 // Readiness asserts the result, not the attempt. Each name says which object failed.
 const READINESS_QUERY = `
   select
     ${columnsReady(SNAPSHOTS, SNAPSHOT_COLUMNS)} as snapshots_columns_ready,
     ${columnsReady(SUPERSESSIONS, SUPERSESSION_COLUMNS)} as supersessions_columns_ready,
+    ${LADDER_SEQUENCE_READY} as ladder_sequence_ready,
     ${CONSTRAINTS.map(([table, name, type, definition]) => `${constraintReady(table, name, type, definition)} as ${name}_ready`).join(',\n    ')},
     ${INDEXES.map(([name, definition]) => `${indexReady(name, definition)} as ${name.replace('idx_knowledge_ladder_', '')}_index_ready`).join(',\n    ')},
     to_regprocedure('pilot.knowledge_ladder_lock(text, text, text)') is not null as lock_ready,

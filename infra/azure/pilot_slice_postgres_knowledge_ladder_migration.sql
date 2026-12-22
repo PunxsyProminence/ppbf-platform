@@ -13,7 +13,8 @@
 -- (the gym, the athlete, the intervention or its review; for a supersession, the replaced snapshot), and a table with rows is never
 -- truncated (outside READ COMMITTED, never). A correction is a new snapshot plus a supersession naming the one it replaces, both
 -- already written; a snapshot is CURRENT while none names it. The database assigns every snapshot_id, ladder_sequence (the order
--- of writing) and created_at (for display). Rows are written only under READ COMMITTED.
+-- of writing) and created_at (for display). Rows are written only under READ COMMITTED, and one transaction writes the rows of one
+-- subject (gym, athlete, behaviour) only.
 -- STAFF ONLY, ids only. Rows are deleted with the athlete, not de-identified. Additive: if-not-exists, create-or-replace, triggers
 -- dropped and created by name, no begin or commit. Runner: pilot:apply-knowledge-ladder.
 
@@ -40,7 +41,9 @@ create table if not exists pilot.knowledge_ladder_snapshots (
   dual_criterion_verdict text null,
   evaluation jsonb not null,                -- the evaluator's result: ids and reason codes only (item 14's writer keeps it so)
   created_at timestamptz not null default now(), -- for display: the guard sets the clock time once it holds the subject lock
-  ladder_sequence bigint generated always as identity, -- the order of writing: the guard draws it under the subject lock
+  -- The order of writing: the guard draws it under the subject lock, one number at a time (a session caching several could hand
+  -- out an older one after another session's newer), never wrapping. The runner's readiness checks the sequence stays so.
+  ladder_sequence bigint generated always as identity (increment by 1 cache 1 no cycle),
   constraint pilot_knowledge_ladder_snapshots_pkey primary key (organization_id, snapshot_id),
   constraint pilot_knowledge_ladder_snapshots_organization_fk foreign key (organization_id)
     references pilot.organizations(organization_id) on delete cascade,
@@ -129,12 +132,23 @@ create table if not exists pilot.knowledge_ladder_supersessions (
 create index if not exists idx_knowledge_ladder_supersessions_superseding
   on pilot.knowledge_ladder_supersessions(organization_id, superseding_snapshot_id);
 
--- One athlete's snapshots of one behaviour are written and replaced one at a time: nothing lands on one being replaced.
+-- One athlete's snapshots of one behaviour are written and replaced one at a time: nothing lands on one being replaced. ONE SUBJECT
+-- PER TRANSACTION: the first ladder write of a transaction records its subject (transaction-local, so it goes with the transaction,
+-- or with a savepoint rolled back, exactly as the lock does), and a write of another subject in it is refused. So no ladder
+-- transaction holds one subject's locks while it waits for another's, and two of them cannot wait on each other.
 create or replace function pilot.knowledge_ladder_lock(organization_id text, athlete_id text, behaviour_key text)
 returns void
-language sql
+language plpgsql
 as $knowledge_ladder_lock$
-  select pg_advisory_xact_lock(hashtextextended('pilot.knowledge_ladder|' || organization_id || '|' || athlete_id || '|' || behaviour_key, 0));
+declare
+  subject text := jsonb_build_array(organization_id, athlete_id, behaviour_key)::text;
+begin
+  if coalesce(current_setting('pilot.knowledge_ladder_subject', true), '') not in ('', subject) then
+    raise exception 'KNOWLEDGE_LADDER_ONE_SUBJECT_PER_TRANSACTION' using errcode = '23514', constraint = 'pilot_knowledge_ladder_one_subject_per_transaction';
+  end if;
+  perform set_config('pilot.knowledge_ladder_subject', subject, true);
+  perform pg_advisory_xact_lock(hashtextextended('pilot.knowledge_ladder|' || organization_id || '|' || athlete_id || '|' || behaviour_key, 0));
+end;
 $knowledge_ladder_lock$;
 
 -- Every write to these tables reads what is current at that moment: under READ COMMITTED each statement after a lock sees every row
@@ -182,6 +196,7 @@ as $knowledge_ladder_snapshots_guard$
 declare
   standing pilot.knowledge_ladder_snapshots%rowtype;
   episode_lock bigint;
+  episode_locks bigint[];
 begin
   if tg_op = 'DELETE' then
     -- Only as the cascade of a parent row that is actually gone: the gym, the athlete, the intervention or its review.
@@ -216,16 +231,27 @@ begin
   new.ladder_sequence := nextval(pg_get_serial_sequence('pilot.knowledge_ladder_snapshots', 'ladder_sequence'));
   new.created_at := clock_timestamp();
   -- The admitted reports' episodes, locked exactly as a report or its revision locks its episode (behaviourObservations.ts
-  -- lockEpisode, and the learning loop's guard), one at a time in a fixed order after the subject lock: a revision of an admitted
-  -- report waits for this insert, and this insert waits for an open revision and then sees it. The revision path takes no lock
-  -- this guard holds before its episode lock (only FOR SHARE on marks and windows, which this guard never locks), and two inserts
-  -- of one subject meet first at the subject lock, so neither order can deadlock. An episode is one athlete's and behaviour's.
-  for episode_lock in
-    select distinct hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)
-      from pilot.behaviour_observations o
-     where o.organization_id = new.organization_id and o.observation_id = any(new.admitted_observation_ids)
-     order by 1
-  loop
+  -- lockEpisode, and the learning loop's guard), one at a time in a fixed order after the subject lock: any new report in an
+  -- admitted episode (a revision, or another coach's report or tap of the same moment) waits for this insert to commit, and this
+  -- insert waits for an open one and then sees it. Only this subject's episodes (an episode is one athlete's and behaviour's; an id
+  -- of another is refused below without waiting for it), so the episodes two ladder transactions lock never overlap unless they
+  -- share the subject lock, which they meet first. The report path takes no lock this guard holds before its episode lock (only
+  -- FOR SHARE on marks and windows, which this guard never locks), and a report's transaction takes one episode, so neither order
+  -- can deadlock. A transaction that wrote a report and then a ladder row could, so a writer never does both in one; nor does a
+  -- transaction holding an episode then lock an athlete, bar, execution or review row more strongly than key-share. At most 256
+  -- episodes, an engineering cap on lock memory, not a bar: each lock takes a slot in the server's lock table, which every
+  -- connection shares (sized max_locks_per_transaction, 64 by default, times the connections). 256 is 4 connections' default
+  -- share; past it the insert is refused whole, and no report is dropped to fit.
+  select coalesce(array_agg(distinct hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)
+                            order by hashtextextended('pilot.behaviour_observations|' || o.organization_id || '|' || o.episode_id, 0)), '{}')
+    into episode_locks
+    from pilot.behaviour_observations o
+   where o.organization_id = new.organization_id and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
+     and o.observation_id = any(new.admitted_observation_ids);
+  if cardinality(episode_locks) > 256 then
+    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_EPISODE_LOCK_CAP' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_episode_lock_cap';
+  end if;
+  foreach episode_lock in array episode_locks loop
     perform pg_advisory_xact_lock(episode_lock);
   end loop;
   if new.evidence_cutoff > now() then

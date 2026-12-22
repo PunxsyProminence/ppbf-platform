@@ -8,12 +8,14 @@
 // abstention (D2, D5); a label only on the execution in force with its active review; D23 (established, current, both bars in
 // force, no newer fork) in one function; the database's own snapshot id, writing order (ladder_sequence) and clock time;
 // supersession, once both snapshots exist, of the same subject (a lesson by its intervention's lineage) by a current, later
-// snapshot, once, never in a loop, in a fixed order; writes only under READ COMMITTED; an admitted report's revision and a snapshot
-// of it taking turns at the report's episode lock; no row edited, deleted by hand or by an unrelated nested trigger, or truncated;
-// rows going with the athlete, through the real retention purge too, and a replacement not deleted or swapped under what it
-// replaced; the checks' rows held while an insert is open; a re-run that converges; nothing destructive in the file; and the
-// runner's readiness refusing objects it did not produce. Spins up the disposable local embedded Postgres the other migration
-// suites use. It never connects to production or staging.
+// snapshot, once, never in a loop, in a fixed order; writes only under READ COMMITTED; one subject per ladder transaction; an
+// admitted report's revision and a snapshot of it taking turns at the report's episode lock, only this subject's episodes and at
+// most 256 of them; the order of writing holding across connections; no row edited, deleted by hand or by an unrelated nested
+// trigger, or truncated; rows going with the athlete, through the real retention purge too, and a replacement not deleted or
+// swapped under what it replaced; the checks' rows held while an insert is open; a re-run that converges; a first apply that meets
+// a conflicting lock leaving nothing behind; nothing destructive in the file; and the runner's readiness refusing objects it did
+// not produce. Spins up the disposable local embedded Postgres the other migration suites use. It never connects to production or
+// staging.
 //
 // The label rules (D23 at insert, the execution in force, the active review, a label's needs) are the ones item 15 will rely on once
 // it removes the lesson hold with the v2 bar; the cases that need a labelled row prove them in a disposable copy with the hold
@@ -805,6 +807,112 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
   });
 
+  test('the order of writing holds across connections: one number at a time from one sequence (CACHE 1)', async () => {
+    // Two connections take turns writing one subject's snapshots; ladder_sequence must order them as written.
+    const asWritten = async (database: string) => {
+      const a = await connect(database);
+      const b = await connect(database);
+      try {
+        const written: string[] = [];
+        for (const client of [a, b, a, b]) written.push(await addSnapshot(client, patternRow()));
+        const ordered = (await a.query<{ snapshot_id: string }>(
+          'select snapshot_id from pilot.knowledge_ladder_snapshots where snapshot_id = any($1) order by ladder_sequence', [written],
+        )).rows.map((r) => r.snapshot_id);
+        return ordered.join() === written.join();
+      } finally {
+        await b.end();
+        await a.end();
+      }
+    };
+    await (await freshDatabase('kl_order')).end();
+    expect(await asWritten('kl_order')).toBe(true);
+    // ChatGPT round 5, finding 2, shown: with the sequence handing each connection ten numbers at once, the second connection's first
+    // snapshot is numbered after the first connection's second, so the order is lost. The runner's readiness refuses that sequence.
+    const cached = await freshDatabase('kl_order_cached');
+    await cached.query('alter table pilot.knowledge_ladder_snapshots alter column ladder_sequence set cache 10');
+    await cached.end();
+    expect(await asWritten('kl_order_cached')).toBe(false);
+  });
+
+  test('one subject per ladder transaction: writers of two subjects never wait on each other; one subject\'s rows still go together', async () => {
+    const a = await freshDatabase('kl_subject');
+    const b = await connect('kl_subject');
+    try {
+      const other = { athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] };
+      const [o1, o2] = [await addSnapshot(a, patternRow(other)), await addSnapshot(a, patternRow(other))];
+      const one = ck('one_subject_per_transaction');
+      // A wait here would end in 55P03; a refusal comes at once.
+      await a.query("set lock_timeout = '300ms'");
+      await b.query("set lock_timeout = '300ms'");
+      // ChatGPT round 5, finding 1: A holds one subject's locks and asks for another's while B holds that one and asks for A's. Now
+      // each second subject is refused before any of its locks is asked for.
+      await a.query('begin');
+      await addSnapshot(a, patternRow());
+      await b.query('begin');
+      await addSnapshot(b, patternRow(other));
+      expect(await refusal(addSnapshot(a, patternRow(other)))).toEqual(one);
+      expect(await refusal(addSnapshot(b, patternRow()))).toEqual(one);
+      await a.query('rollback');
+      await b.query('rollback');
+      // A supersession of another subject too.
+      await a.query('begin');
+      await addSnapshot(a, patternRow());
+      expect(await refusal(supersede(a, o1, o2))).toEqual(one);
+      await a.query('rollback');
+      // Only this subject's episodes are locked: an admitted id of another athlete's report, whose episode B holds open, is refused
+      // without waiting for it.
+      await b.query('begin');
+      await addSnapshot(b, patternRow(other));
+      expect(await refusal(addSnapshot(a, patternRow({ ids: [...OBS.mine, OBS.otherAthlete] })))).toEqual(ck('snapshots_admitted_evidence'));
+      await b.query('rollback');
+      // The subject goes with a savepoint rolled back, and so does its lock: B writes that subject without waiting, A another.
+      await a.query('begin');
+      await a.query('savepoint first');
+      await addSnapshot(a, patternRow());
+      await a.query('rollback to savepoint first');
+      await addSnapshot(b, patternRow());
+      await addSnapshot(a, patternRow(other));
+      await a.query('commit');
+      // One subject's rows together: two patterns, the replacement and a lesson on it, in one transaction.
+      await a.query('begin');
+      const [p1, p2] = [await addSnapshot(a, patternRow()), await addSnapshot(a, patternRow())];
+      await supersede(a, p1, p2);
+      const lesson = await addSnapshot(a, unlabelled({ pattern: p2 }));
+      await a.query('commit');
+      expect((await a.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots where snapshot_id = any($1)', [[p1, p2, lesson]])).rows)
+        .toEqual([{ n: 3 }]);
+    } finally {
+      await b.end();
+      await a.end();
+    }
+  });
+
+  test('a snapshot locks at most 256 episodes: past that it is refused whole, never cut to fit', async () => {
+    const client = await freshDatabase('kl_episode_cap');
+    try {
+      // 257 reports of this athlete and behaviour, each its own episode, before the cutoff.
+      const many = (await client.query<{ observation_id: string }>(
+        `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+           polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at)
+         select $1, $2, $3, 'ep:' || gen_random_uuid(), 'day:2026-12-10', 'context:session', 'controlled', 'occurrence', 'athlete', 'stated', 'coach_tag',
+           'high', $4, 'coach', timestamptz '2026-12-10T17:00:00Z' + n * interval '1 second'
+           from generate_series(1, 257) as n
+         returning observation_id`, [ORG, ATHLETE, KEY, COACH],
+      )).rows.map((r) => r.observation_id);
+      // At the cap: written, holding the subject lock and one lock per episode.
+      await client.query('begin');
+      await addSnapshot(client, patternRow({ ids: many.slice(0, 256) }));
+      expect((await client.query("select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()")).rows)
+        .toEqual([{ n: 257 }]);
+      await client.query('commit');
+      // One over: refused, and nothing written.
+      expect(await refusal(addSnapshot(client, patternRow({ ids: many })))).toEqual(ck('snapshots_episode_lock_cap'));
+      expect((await client.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows).toEqual([{ n: 1 }]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a revision of an admitted report and a snapshot admitting it take turns at the report\'s episode lock', async () => {
     const writer = await freshDatabase('kl_episode');
     const reviser = await connect('kl_episode');
@@ -965,6 +1073,9 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       ['a nullable algorithm version', `alter table ${S} alter column algorithm_version drop not null`, /\bsnapshots_columns_ready\b/],
       ['a subject index by display time', 'drop index pilot.idx_knowledge_ladder_snapshots_subject; create index idx_knowledge_ladder_snapshots_subject on pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, created_at desc)', /\bsnapshots_subject_index_ready\b/],
       ['a writing order a writer can set', `alter table ${S} alter column ladder_sequence set generated by default`, /\bsnapshots_columns_ready\b/],
+      ['a writing order drawn fifty numbers at a time', `alter table ${S} alter column ladder_sequence set cache 50`, /\bladder_sequence_ready\b/],
+      ['a writing order that wraps around', `alter table ${S} alter column ladder_sequence set cycle`, /\bladder_sequence_ready\b/],
+      ['a writing order that counts down', `alter table ${S} alter column ladder_sequence set increment by -1`, /\bladder_sequence_ready\b/],
     ];
     for (const [label, statement, failure] of weakened) {
       const client = await freshDatabase('kl_ready');
@@ -973,6 +1084,19 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
         const outcome = await applyRunner(client, migrationSql).then(() => 'accepted', (error: Error) => error.message);
         expect({ label, outcome }).toEqual({ label, outcome: expect.stringMatching(/^KNOWLEDGE_LADDER_NOT_READY: /) });
         expect({ label, outcome }).toEqual({ label, outcome: expect.stringMatching(failure) });
+      } finally {
+        await client.end();
+      }
+    }
+    // A writing order set back below the numbers already written (Claude's round-5 note: a restart reused 2), with rows to collide with.
+    {
+      const client = await freshDatabase('kl_ready');
+      try {
+        await addSnapshot(client, patternRow());
+        await addSnapshot(client, patternRow());
+        await client.query(`alter table ${S} alter column ladder_sequence restart with 1`);
+        const outcome = await applyRunner(client, migrationSql).then(() => 'accepted', (error: Error) => error.message);
+        expect(outcome).toMatch(/^KNOWLEDGE_LADDER_NOT_READY: .*\bladder_sequence_ready\b/);
       } finally {
         await client.end();
       }
@@ -991,6 +1115,48 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       } finally {
         await client.end();
       }
+    }
+  });
+
+  // On the Windows embedded build (16.16 and 18.4 alike) the migration's backend had not returned from this lock timeout after 5
+  // and 6 minutes, and the waiting session ignored pg_terminate_backend (OBSERVED locally, round 5). So the case runs where
+  // production does, on Linux (CI), and on Windows only when PPBF_PG_CONTENTION_TEST=1.
+  const onLinuxOrAsked = process.platform !== 'win32' || process.env.PPBF_PG_CONTENTION_TEST === '1' ? test : test.skip;
+  onLinuxOrAsked('a first apply that meets a conflicting lock gives up after 10 s, leaves nothing behind, and the re-run applies', async () => {
+    const client = await freshDatabase('kl_contended');
+    const holder = await connect('kl_contended');
+    const ladderObjects = async () => (await client.query<{ relations: number; functions: number; triggers: number }>(
+      `select (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                where n.nspname = 'pilot' and c.relname like '%knowledge_ladder%')::int as relations,
+              (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'pilot' and p.proname like 'knowledge_ladder%')::int as functions,
+              (select count(*) from pg_trigger where tgname like 'trg_knowledge_ladder%')::int as triggers`,
+    )).rows[0];
+    try {
+      // Tables (with their indexes and the identity sequence), functions and triggers as shipped; then this copy as it stood before
+      // the migration, with none of them.
+      const shipped = await ladderObjects();
+      expect(shipped.relations).toBeGreaterThan(2);
+      await client.query(`drop table pilot.knowledge_ladder_supersessions, pilot.knowledge_ladder_snapshots;
+        drop function pilot.knowledge_ladder_snapshots_guard(), pilot.knowledge_ladder_supersessions_guard(), pilot.knowledge_ladder_truncate_guard(),
+          pilot.knowledge_ladder_established_in_context(text, uuid), pilot.knowledge_ladder_read_committed(text), pilot.knowledge_ladder_lock(text, text, text)`);
+      const none = { relations: 0, functions: 0, triggers: 0 };
+      expect(await ladderObjects()).toEqual(none);
+      // A write to the athletes left open (the lock any athlete write holds to commit): the athlete key's lock waits for it.
+      await holder.query('begin');
+      await holder.query('lock table pilot.athletes in row exclusive mode');
+      const started = Date.now();
+      expect(await applyRunner(client, migrationSql).then(() => 'applied', (error: { code?: string }) => error.code)).toBe('55P03');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(9_000);
+      expect(await ladderObjects()).toEqual(none);
+      await holder.query('rollback');
+      // The re-run applies (its readiness passes inside the runner) and the ladder takes rows.
+      await applyRunner(client, migrationSql);
+      expect(await ladderObjects()).toEqual(shipped);
+      await addSnapshot(client, patternRow());
+    } finally {
+      await holder.end();
+      await client.end();
     }
   });
 });
