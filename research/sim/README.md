@@ -140,8 +140,25 @@ aggregates are not.
 - A `d ** 2` instead of `d * d` in `baseline.py` is not caught by these vectors
   (it differs only in rare last-bit cases; the twin keeps `d * d`).
 
-## Still to come (item 7b, later parts)
+## Item 8a: generator, CPU benchmark, run (a)
 
-The synthetic generator, a CPU benchmark with the current rules as
-the control, the simulation runs and a proposed versioned threshold set for
-ratification.
+`ppbf_sim/synth.py` makes seeded synthetic series (AR(1), trend, step effect, tied
+whole-number scales); `ppbf_sim/gap_trigger.py` fires Rules 1 and 7 on them with the rules'
+twins and builds D8's three baseline variants; `ppbf_sim/run_a.py` runs ruling C over the
+grids with `multiprocessing`. The run is a command, never CI (the tests use tiny grids):
+
+```sh
+python -I research/sim/item8a.py benchmark --processes 1,6,12
+python -I research/sim/item8a.py run-a --processes 12
+python -I research/sim/item8a.py confirm --processes 12
+python -I research/sim/item8a.py report
+```
+
+Each run command runs the parity suite first and refuses on a failure or uncommitted twins.
+Seeds, the split and the outcomes were fixed before the run in
+`results/item8a/PREREGISTRATION.md`; results and the report are beside it.
+
+## Still to come
+
+Item 8b and later: candidate v2 values for ruling C's NAP floor and trend ceiling (confirmed on
+the held-out seeds), and the other runs of item 8 (b to e), including Buhlmann k recovery.
