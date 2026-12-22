@@ -1,0 +1,167 @@
+import type { AthleteLessonBar, LessonLabel, PatternTier } from './learningPolicies';
+import { assertAthleteLessonPolicy, type AthleteLessonPolicy } from './patterns/lessons';
+import {
+  assertDualCriterionRule,
+  assertSingleCaseDesignPolicy,
+  type DualCriterionRule,
+  type SingleCaseDesignPolicy,
+  type SingleCaseVerdict,
+} from './patterns/inference/singleCase';
+import type { PatternEpistemicState } from './patterns/types';
+
+// SHADOW lesson converter (build item 12; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md).
+// Pure: no database, no clock, no caller. It turns a ratified lesson bar into the
+// objects the engine and test C read, or refuses and says why.
+//
+// D2 (OD-2026-12-20-004): the converter holds no number of its own. The six
+// engine fields no approved v1 number covers must arrive in the bar it is given;
+// a bar without them is refused, never filled. The design's section 3 values are
+// proposals and appear nowhere here.
+//
+// Stricter reading, flagged in the PR: the design derives two fields from v1
+// (retention window from delayedProbe.minimumHours, retention count from
+// labels.likely_worked.delayedProbe). Here every engine field must be stated
+// explicitly; the derivation is kept only as a consistency check.
+
+const HOURS_PER_DAY = 24;
+
+/** The engine fields the approved v1 bar has no number for (design section 3 and the two verdict fields). */
+export interface LessonEngineFields {
+  readonly minimumTransferContexts: number;
+  readonly retentionWindowDays: number;
+  readonly minimumRetentionObservations: number;
+  readonly acceptedMatchStates: AthleteLessonPolicy['acceptedMatchStates'];
+  readonly minimumNonoverlap: number;
+  readonly maximumBaselineTrend: number;
+}
+
+const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
+  'minimumTransferContexts', 'retentionWindowDays', 'minimumRetentionObservations',
+  'acceptedMatchStates', 'minimumNonoverlap', 'maximumBaselineTrend',
+];
+
+export interface RatifiedLessonBar {
+  readonly policyVersion: string;
+  readonly ratifiedByAccountId: string;
+  readonly ratifiedAt: string;
+  readonly bar: AthleteLessonBar;
+  /** Absent on v1; a v2 bar carries them. */
+  readonly engineFields?: Partial<LessonEngineFields> | null;
+}
+
+export interface ConvertedLessonPolicies {
+  /** Test C's two objects, for suggestions (D4 A): no transfer or retention rules. */
+  readonly suggestion: Readonly<{ verdictPolicy: SingleCaseDesignPolicy; dualCriterionRule: DualCriterionRule }>;
+  /** The behaviour-lesson path: test C's objects plus the engine's lesson policy. */
+  readonly behaviourLesson: Readonly<{
+    verdictPolicy: SingleCaseDesignPolicy;
+    dualCriterionRule: DualCriterionRule;
+    lessonPolicy: AthleteLessonPolicy;
+  }>;
+  /** D3: the existing label names with the bar's own conditions; read by the knowledge-ladder step, not the engine. */
+  readonly labels: AthleteLessonBar['labels'];
+}
+
+export type LessonBarConversion =
+  | { readonly state: 'converted'; readonly policies: ConvertedLessonPolicies }
+  | { readonly state: 'refused'; readonly reasons: readonly string[]; readonly missingFields: readonly string[] };
+
+function refuse(reasons: string[], missingFields: string[] = []): LessonBarConversion {
+  return Object.freeze({ state: 'refused' as const, reasons: Object.freeze(reasons), missingFields: Object.freeze(missingFields) });
+}
+
+/** Never throws: anything unusable is a refusal, so callers abstain. */
+export function convertLessonBar(input: RatifiedLessonBar | null | undefined): LessonBarConversion {
+  if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
+    return refuse(['NO_RATIFIED_BAR']);
+  }
+  const { bar } = input;
+  const given = (input.engineFields ?? {}) as Record<string, unknown>;
+  const missing = ENGINE_FIELD_NAMES.filter((name) => given[name] === undefined || given[name] === null);
+  if (missing.length > 0) {
+    return refuse([`ENGINE_FIELDS_MISSING: ${missing.join(', ')}`], [...missing]);
+  }
+  const fields = given as unknown as LessonEngineFields;
+  const reasons: string[] = [];
+
+  // The engine requires a recorded delivery unconditionally; a bar that waives it cannot be honoured.
+  if (bar.requireDeliveryRecorded !== true) reasons.push('DELIVERY_RECORD_CANNOT_BE_WAIVED');
+  const minimumHours = bar.delayedProbe?.minimumHours;
+  if (!Number.isInteger(minimumHours) || (minimumHours as number) % HOURS_PER_DAY !== 0) {
+    reasons.push('PROBE_HOURS_NOT_WHOLE_DAYS');
+  } else if ((minimumHours as number) / HOURS_PER_DAY !== fields.retentionWindowDays) {
+    reasons.push('RETENTION_WINDOW_DISAGREES_WITH_DELAYED_PROBE');
+  }
+  if (reasons.length > 0) return refuse(reasons);
+
+  const verdictPolicy: SingleCaseDesignPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumBaselineObservations: bar.baselinePoints,
+    minimumTreatmentObservations: bar.afterPoints,
+    minimumNonoverlap: fields.minimumNonoverlap,
+    maximumBaselineTrend: fields.maximumBaselineTrend,
+    significanceLevel: bar.effectRule?.alpha,
+  };
+  const dualCriterionRule: DualCriterionRule = {
+    baselinePoints: bar.baselinePoints,
+    afterPoints: bar.afterPoints,
+    shiftSd: bar.effectRule?.shiftSd,
+    alpha: bar.effectRule?.alpha,
+    immediacyFirstPoints: bar.effectRule?.immediacyFirstPoints,
+    baselineTrendScreenMaxNap: bar.baselineTrendScreenMaxNap,
+  };
+  const lessonPolicy: AthleteLessonPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumTransferContexts: fields.minimumTransferContexts,
+    retentionWindowDays: fields.retentionWindowDays,
+    minimumRetentionObservations: fields.minimumRetentionObservations,
+    requireHumanReviewedOutcome: true,
+    acceptedMatchStates: fields.acceptedMatchStates,
+  };
+  try {
+    assertSingleCaseDesignPolicy(verdictPolicy);
+    assertDualCriterionRule(dualCriterionRule);
+    assertAthleteLessonPolicy(lessonPolicy);
+  } catch (error) {
+    return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
+  }
+  return Object.freeze({
+    state: 'converted' as const,
+    policies: Object.freeze({
+      suggestion: Object.freeze({ verdictPolicy, dualCriterionRule }),
+      behaviourLesson: Object.freeze({ verdictPolicy, dualCriterionRule, lessonPolicy }),
+      labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
+    }),
+  });
+}
+
+/**
+ * D23: only the `established` tier, under the bar in force and from a current
+ * snapshot, is ESTABLISHED_IN_CONTEXT. `pattern`, `emerging`, no tier, no bar in
+ * force or a stale snapshot never are (null: not established).
+ */
+export function establishedInContextFor(input: {
+  readonly tier: PatternTier | null | undefined;
+  readonly barInForce: boolean;
+  readonly snapshotCurrent: boolean;
+}): Extract<PatternEpistemicState, 'ESTABLISHED_IN_CONTEXT'> | null {
+  return input.tier === 'established' && input.barInForce === true && input.snapshotCurrent === true
+    ? 'ESTABLISHED_IN_CONTEXT'
+    : null;
+}
+
+/**
+ * D26: a test that abstained, was inconclusive, or found the baseline unstable
+ * is never a regression. Only a conclusive "no effect" on the latest points is,
+ * and only when the bar counts a failing effect rule as regression.
+ */
+export function isEffectRuleRegression(
+  bar: Pick<AthleteLessonBar, 'regressionWhenEffectRuleFails'>,
+  verdict: SingleCaseVerdict | null | undefined,
+): boolean {
+  return bar.regressionWhenEffectRuleFails === true && verdict === 'no_effect_detected';
+}
