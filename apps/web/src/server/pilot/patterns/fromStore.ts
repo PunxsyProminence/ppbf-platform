@@ -32,8 +32,7 @@ import {
   type PatternFormationBar,
   type PolicyKind,
 } from '../learningPolicies';
-import type { CalibrationPhase } from './inference/reliability';
-import { evaluatePatternTiers, type PatternTierEvaluation } from './tiers';
+import { evaluatePatternTiers, patternWindowPhase, type PatternTierEvaluation } from './tiers';
 import type {
   AttributionCertainty,
   AttributionTarget,
@@ -154,8 +153,6 @@ export function evaluateStoredPatternStanding(input: {
   activePolicies: readonly LearningPolicyRow[];
   /** The gym's stored reports of this behaviour, every athlete (they judge the coach pairs). */
   gymReadings: readonly StoredBehaviourReading[];
-  /** The gym's phases for the ongoing double-coding share (build item 31); none: no pair is current. */
-  calibrationPhases?: readonly CalibrationPhase[] | null;
 }): StoredPatternStanding {
   const { notEvaluated, bars, bar, calibration } = standingBars(input.activePolicies);
   const outcome = (evaluation: PatternTierEvaluation | null) => Object.freeze({
@@ -180,7 +177,7 @@ export function evaluateStoredPatternStanding(input: {
     calibrationReadings: readings,
     bar,
     calibration,
-    calibrationPhases: input.calibrationPhases ?? null,
+    calibrationPhases: patternWindowPhase(bar, input.asOf),
     asOf: input.asOf,
   }));
 }

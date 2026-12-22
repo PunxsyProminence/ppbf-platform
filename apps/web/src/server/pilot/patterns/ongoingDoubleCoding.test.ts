@@ -8,8 +8,8 @@
  */
 
 import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from '../learningPolicyApprovedV1';
-import { applyOngoingDoubleCoding, assessPairCalibration, pairKey, type CalibrationPhase } from './inference/reliability';
-import { evaluatePatternTiers } from './tiers';
+import { applyOngoingDoubleCoding, assessPairCalibration, lessonCalibrationPhases, pairKey, type CalibrationPhase } from './inference/reliability';
+import { evaluatePatternTiers, patternWindowPhase } from './tiers';
 import type { BehaviourObservation } from './types';
 
 const ORG = 'org-1';
@@ -94,6 +94,26 @@ describe('the ongoing double-coding share', () => {
   });
 
   // Three coach-a-only sessions in phase 2; the pair also double-codes enough there.
+  test('with no phases passed, the one phase is the bar\'s own window (no length invented); null abstains', () => {
+    const inWindow = both('w', 10, '2026-06-10T10:00:00.000Z');
+    const calibrate = (rows: BehaviourObservation[], phases?: CalibrationPhase[] | null) => evaluatePatternTiers({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR,
+      observations: [], calibrationReadings: rows, bar: APPROVED_PATTERN_FORMATION_V1, calibration: BAR,
+      ...(phases === undefined ? {} : { calibrationPhases: phases }), asOf: AS_OF,
+    }).pairCalibrations[0];
+    expect(patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, AS_OF)).toHaveLength(1);
+    expect(calibrate([...both('w', 30, '2026-06-10T10:00:00.000Z')]).ongoing).toMatchObject({ current: true, reason: 'met' });
+    // Calibrated on old history, then nothing double-coded in the window: not current.
+    const stale = [...both('old', 30, '2026-01-10T10:00:00.000Z'), ...alone('new', 9, '2026-06-10T10:00:00.000Z')];
+    expect(calibrate(stale).ongoing).toMatchObject({ current: false, reason: 'share_missed' });
+    expect(calibrate([...inWindow], null).ongoing).toMatchObject({ reason: 'abstained' });
+  });
+
+  test('the lesson path\'s phases are baseline and treatment, split at the intervention start (D25)', () => {
+    const phases = lessonCalibrationPhases('2026-01-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z');
+    expect(phases).toEqual([PHASE_1, PHASE_2]);
+  });
+
   const evidence = (): BehaviourObservation[] => Array.from({ length: 3 }, (_, i) => reading(
     `ev-${i}`, 'coach-a', `2026-06-0${i + 1}T10:00:00.000Z`, `ev-k${i}`,
   ));

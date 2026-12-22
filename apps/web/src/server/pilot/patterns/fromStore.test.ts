@@ -72,11 +72,11 @@ function emerging(): StoredBehaviourReading[] {
   }));
 }
 
-/** Thirty episodes coach-a and coach-b both reported, on the teammate, in January: a calibrated pair. */
+/** Thirty episodes coach-a and coach-b both reported, on the teammate, inside the bar's current window: a calibrated pair. */
 function pairedHistory(shareEpisodes = true): StoredBehaviourReading[] {
   const rows: StoredBehaviourReading[] = [];
   for (let i = 0; i < 30; i += 1) {
-    const at = { athlete_id: TEAMMATE, session_key: 'day:2026-01-10', observed_at: new Date('2026-01-10T22:00:00.000Z'),
+    const at = { athlete_id: TEAMMATE, session_key: 'day:2026-06-12', observed_at: new Date('2026-06-12T22:00:00.000Z'),
       polarity: (i < 20 ? 'occurrence' : 'counterexample') as StoredBehaviourReading['polarity'] };
     const episode = `ep:${randomUUID()}`;
     rows.push(
@@ -89,8 +89,6 @@ function pairedHistory(shareEpisodes = true): StoredBehaviourReading[] {
 
 const standing = (gymReadings: StoredBehaviourReading[], activePolicies: LearningPolicyRow[]) => evaluateStoredPatternStanding({
   organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, asOf: AS_OF, activePolicies, gymReadings,
-  // One open phase for the record (the ongoing double-coding share needs phases; build item 31).
-  calibrationPhases: [{ from: '2026-01-01T00:00:00.000Z', to: null }],
 });
 const BOTH = () => [policy('pattern_formation'), policy('observer_calibration')];
 
@@ -174,6 +172,17 @@ describe('stored reports through the engine', () => {
     const result = standing([...emerging(), ...pairedHistory(false)], BOTH());
     expect(result.evaluation?.tier).toBeNull();
     expect(result.evaluation?.unverifiedObservationIds).toHaveLength(5);
+  });
+
+  test('the live path enforces the ongoing double-coding share over the bar\'s own window: a pair below it stops counting', () => {
+    // The pair double-coded 1 session; coach-a coded 5 more alone (3 of the athlete\'s days plus 2 of the teammate\'s): 1 of 6 is under the approved share.
+    const alone = ['2026-06-20', '2026-06-21'].map((day) => stored({
+      athlete_id: TEAMMATE, session_key: `day:${day}`, observed_at: new Date(`${day}T22:00:00.000Z`),
+    }));
+    const result = standing([...emerging(), ...pairedHistory(), ...alone], BOTH());
+    expect(result.evaluation?.pairCalibrations[0].ongoing).toMatchObject({ current: false, reason: 'share_missed' });
+    expect(result.evaluation?.counts.codedChances).toBe(0);
+    expect(result.evaluation?.unverifiedObservationIds.length).toBeGreaterThan(0);
   });
 
   test('only this athlete\'s reports are evaluated; the gym\'s others only calibrate; another behaviour\'s are not read', () => {

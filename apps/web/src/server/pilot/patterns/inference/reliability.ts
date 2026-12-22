@@ -487,7 +487,7 @@ export interface CalibrationPhase {
 export interface OngoingDoubleCoding {
   /** True when the share is met in every phase (or overall); false when missed or when it could not be checked. */
   readonly current: boolean;
-  /** 'abstained': no phases were passed, so nothing is claimed. */
+  /** 'abstained': no usable phases, or the pair coded nothing in any phase, so nothing is claimed and the pair is not current. */
   readonly reason: 'met' | 'share_missed' | 'abstained';
   /** The share in each phase that had sessions of the pair, in the phases' order; for 'overall', one pooled entry. */
   readonly shares: readonly number[];
@@ -555,11 +555,23 @@ export function applyOngoingDoubleCoding(
       const current = shares.length > 0 && shares.every((share) => share >= bar.ongoingDoubleCodedShare);
       ongoing = Object.freeze({
         current,
-        reason: current ? 'met' as const : 'share_missed' as const,
+        reason: shares.length === 0 ? 'abstained' as const : current ? 'met' as const : 'share_missed' as const,
         shares: Object.freeze(shares),
       });
     }
     result.set(key, Object.freeze({ ...pair, ongoing, calibrated: pair.calibrated && ongoing.current }));
   }
   return result;
+}
+
+/**
+ * The phase source for the LESSON path (no live caller uses calibration yet):
+ * baseline and treatment, split at the intervention start (D25). Pass the
+ * result as `calibrationPhases`. Baseline starts at `baselineFrom`.
+ */
+export function lessonCalibrationPhases(baselineFrom: string, interventionStart: string): readonly CalibrationPhase[] {
+  return Object.freeze([
+    Object.freeze({ from: baselineFrom, to: interventionStart }),
+    Object.freeze({ from: interventionStart, to: null }),
+  ]);
 }

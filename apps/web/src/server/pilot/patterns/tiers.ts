@@ -185,9 +185,12 @@ export interface EvaluatePatternTiersInput {
   'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments' | 'ongoingDoubleCodedShare' | 'ongoingDoubleCodedScope'> | null;
   /**
    * The gym's phases, for the approved ongoing double-coding share (R3, build
-   * item 31). The bar names "every phase" but not what one is, so the caller
-   * supplies them. None passed: the share cannot be checked, and no pair is
-   * current -- the readings stay visible, unverified, like an uncalibrated pair's.
+   * item 31). In the approved bar's source (WWC 2010 / Horner, report R3) a
+   * phase is a single-case design phase or condition. Pattern formation has no
+   * intervention, so it has ONE phase: the observation window this bar already
+   * evaluates (`patternWindowPhase`), which is what applies when this is left
+   * out. Lessons pass baseline and treatment (`lessonCalibrationPhases`).
+   * Passing null abstains: the share cannot be checked, no pair is current.
    */
   readonly calibrationPhases?: readonly CalibrationPhase[] | null;
   readonly asOf: string;
@@ -253,6 +256,20 @@ function admitCalibrationReadings(input: EvaluatePatternTiersInput): BehaviourOb
   return admitted;
 }
 
+/**
+ * The one phase of a pattern: the observation window the bar evaluates
+ * (`bar.currentWithinDays` gym days back from asOf, as P4 applies it). No
+ * length is invented. Null when asOf is not a valid instant.
+ */
+export function patternWindowPhase(bar: Pick<PatternFormationBar, 'currentWithinDays'>, asOf: string): readonly CalibrationPhase[] | null {
+  const day = gymDayNumber(asOf);
+  if (!Number.isFinite(day)) return null;
+  return Object.freeze([Object.freeze({
+    from: new Date((day - bar.currentWithinDays) * MILLISECONDS_PER_DAY).toISOString(),
+    to: null,
+  })]);
+}
+
 export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternTierEvaluation {
   const asOfDay = gymDayNumber(input.asOf);
   if (!Number.isFinite(asOfDay)) throw new TypeError('evaluatePatternTiers requires a valid asOf timestamp.');
@@ -266,11 +283,12 @@ export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternT
   // Calibration lapses without ongoing double-coding (R3): a pair whose share
   // of both-coded sessions is missed in any phase is not current.
   const calibrationReadings = calibration ? admitCalibrationReadings(input) : [];
+  const phases = input.calibrationPhases === undefined ? patternWindowPhase(input.bar, input.asOf) : input.calibrationPhases;
   const pairs = calibration
     ? applyOngoingDoubleCoding(
       assessPairCalibration(calibrationReadings, calibration),
       calibrationReadings,
-      input.calibrationPhases,
+      phases,
       calibration,
       input.asOf,
     )
