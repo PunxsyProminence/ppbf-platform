@@ -89,6 +89,8 @@ function pairedHistory(shareEpisodes = true): StoredBehaviourReading[] {
 
 const standing = (gymReadings: StoredBehaviourReading[], activePolicies: LearningPolicyRow[]) => evaluateStoredPatternStanding({
   organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, asOf: AS_OF, activePolicies, gymReadings,
+  // One open phase for the record (the ongoing double-coding share needs phases; build item 31).
+  calibrationPhases: [{ from: '2026-01-01T00:00:00.000Z', to: null }],
 });
 const BOTH = () => [policy('pattern_formation'), policy('observer_calibration')];
 

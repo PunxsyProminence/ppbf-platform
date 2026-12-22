@@ -19,7 +19,7 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from '../learningPolicyApprovedV1';
-import { assessPairCalibration, pairKey } from './inference/reliability';
+import { assessPairCalibration, pairKey, type CalibrationPhase } from './inference/reliability';
 import { evaluatePatternTiers } from './tiers';
 import type { BehaviourObservation } from './types';
 
@@ -53,7 +53,7 @@ function chance(day: number, overrides: Partial<BehaviourObservation> = {}): Beh
 const tiersOf = (
   observations: BehaviourObservation[],
   calibration = true,
-  options: { calibrationReadings?: BehaviourObservation[]; asOf?: string } = {},
+  options: { calibrationReadings?: BehaviourObservation[]; asOf?: string; calibrationPhases?: CalibrationPhase[] | null } = {},
 ) => evaluatePatternTiers({
   organizationId: ORG,
   athleteId: ATHLETE,
@@ -63,6 +63,8 @@ const tiersOf = (
   calibrationReadings: options.calibrationReadings ?? observations,
   bar: APPROVED_PATTERN_FORMATION_V1,
   calibration: calibration ? APPROVED_OBSERVER_CALIBRATION_V1 : null,
+  // One open phase for the whole record, unless a case says otherwise (build item 31).
+  calibrationPhases: options.calibrationPhases === undefined ? [{ from: '2026-01-01T00:00:00.000Z', to: null }] : options.calibrationPhases,
   asOf: options.asOf ?? AS_OF,
 });
 

@@ -344,6 +344,12 @@ export interface PairCalibration extends PairAgreement {
   readonly observers: readonly [string, string];
   readonly recent: PairAgreement;
   /**
+   * The approved ongoing double-coding share (R3), when it was checked
+   * (`applyOngoingDoubleCoding`): null when it was not asked. A pair whose
+   * share is not met in every phase stays listed here but is not calibrated.
+   */
+  readonly ongoing?: OngoingDoubleCoding | null;
+  /**
    * Enough judgments in the whole record, and the recent ones meet the
    * agreement and kappa bars. Too few judgments, or an undefined kappa, is not
    * calibrated.
@@ -451,6 +457,109 @@ export function assessPairCalibration(
         && recent.observedAgreement !== null && recent.observedAgreement >= bar.minimumAgreement
         && recent.kappa !== null && recent.kappa >= bar.minimumKappa,
     }));
+  }
+  return result;
+}
+
+// ── Ongoing double-coding (build item 31; approved bar R3) ──────────────────
+//
+// The approved bar says a calibrated pair keeps its calibration only while the
+// gym keeps double-coding: a share of the pair's sessions coded by both, "in
+// every phase" (ObserverCalibrationBar.ongoingDoubleCodedShare / Scope). The
+// bar fixes the share, not what a phase is, and nothing in the stored readings
+// names one. So no phase is invented here: the caller passes them
+// (`CalibrationPhase`), and with none passed the check abstains -- the pair is
+// not current, exactly like a pair never calibrated.
+//
+// MEASURE. Per phase, over the sessions of this behaviour (every athlete) in
+// which EITHER coach of the pair coded it: the share in which BOTH did. A
+// session's time is its earliest reading by the pair. A phase in which the
+// pair coded nothing has no share and does not fail the pair. Scope
+// 'overall' pools the phases into one share.
+
+export interface CalibrationPhase {
+  /** Inclusive start, an ISO instant. */
+  readonly from: string;
+  /** Exclusive end, an ISO instant; null while the phase is still running. */
+  readonly to: string | null;
+}
+
+export interface OngoingDoubleCoding {
+  /** True when the share is met in every phase (or overall); false when missed or when it could not be checked. */
+  readonly current: boolean;
+  /** 'abstained': no phases were passed, so nothing is claimed. */
+  readonly reason: 'met' | 'share_missed' | 'abstained';
+  /** The share in each phase that had sessions of the pair, in the phases' order; for 'overall', one pooled entry. */
+  readonly shares: readonly number[];
+}
+
+export interface OngoingDoubleCodingBar {
+  readonly ongoingDoubleCodedShare: number;
+  readonly ongoingDoubleCodedScope: 'every_phase' | 'overall';
+}
+
+/**
+ * Returns the pairs with `ongoing` filled in, and `calibrated` turned false
+ * for a pair whose ongoing share is not met or could not be checked. `phases`
+ * null, empty or unusable abstains for every pair.
+ */
+export function applyOngoingDoubleCoding(
+  pairs: ReadonlyMap<string, PairCalibration>,
+  readings: readonly BehaviourObservation[],
+  phases: readonly CalibrationPhase[] | null | undefined,
+  bar: OngoingDoubleCodingBar,
+  asOf: string,
+): ReadonlyMap<string, PairCalibration> {
+  const asOfMs = Date.parse(asOf);
+  const spans = (phases ?? []).map((phase) => ({
+    from: Date.parse(phase.from),
+    to: phase.to === null ? Number.POSITIVE_INFINITY : Date.parse(phase.to),
+  }));
+  const usable = spans.length > 0 && Number.isFinite(asOfMs)
+    && spans.every((span) => Number.isFinite(span.from) && span.to > span.from);
+  // A phase that has not started by asOf has nothing to judge yet.
+  const started = usable ? spans.filter((span) => span.from <= asOfMs) : [];
+
+  const bySession = new Map<string, Map<string, number>>();
+  for (const reading of readings) {
+    if (!reading.observerAccountId || reading.interpretation !== 'human_observed') continue;
+    const at = Date.parse(reading.observedAt);
+    if (!Number.isFinite(at)) continue;
+    const coaches = bySession.get(reading.sessionId) ?? new Map<string, number>();
+    coaches.set(reading.observerAccountId, Math.min(coaches.get(reading.observerAccountId) ?? Number.POSITIVE_INFINITY, at));
+    bySession.set(reading.sessionId, coaches);
+  }
+
+  const result = new Map<string, PairCalibration>();
+  for (const [key, pair] of pairs) {
+    let ongoing: OngoingDoubleCoding;
+    if (!usable) {
+      ongoing = Object.freeze({ current: false, reason: 'abstained' as const, shares: Object.freeze([]) });
+    } else {
+      const [first, second] = pair.observers;
+      const tallies = started.map(() => ({ either: 0, both: 0 }));
+      for (const coaches of bySession.values()) {
+        const a = coaches.get(first);
+        const b = coaches.get(second);
+        if (a === undefined && b === undefined) continue;
+        const at = Math.min(a ?? Number.POSITIVE_INFINITY, b ?? Number.POSITIVE_INFINITY);
+        const index = started.findIndex((span) => at >= span.from && at < span.to && at <= asOfMs);
+        if (index < 0) continue;
+        tallies[index].either += 1;
+        if (a !== undefined && b !== undefined) tallies[index].both += 1;
+      }
+      const judged = bar.ongoingDoubleCodedScope === 'overall'
+        ? [tallies.reduce((sum, t) => ({ either: sum.either + t.either, both: sum.both + t.both }), { either: 0, both: 0 })]
+        : tallies;
+      const shares = judged.filter((t) => t.either > 0).map((t) => t.both / t.either);
+      const current = shares.length > 0 && shares.every((share) => share >= bar.ongoingDoubleCodedShare);
+      ongoing = Object.freeze({
+        current,
+        reason: current ? 'met' as const : 'share_missed' as const,
+        shares: Object.freeze(shares),
+      });
+    }
+    result.set(key, Object.freeze({ ...pair, ongoing, calibrated: pair.calibrated && ongoing.current }));
   }
   return result;
 }

@@ -78,7 +78,13 @@ import type {
 } from '../learningPolicies';
 import { collapseToEpisodes, episodeKeyOf, type EpisodeCollapse } from './episodes';
 import { admitObservations, detectVideoContradiction, summarizeAttribution } from './evidence';
-import { assessPairCalibration, pairKey, type PairCalibration } from './inference/reliability';
+import {
+  applyOngoingDoubleCoding,
+  assessPairCalibration,
+  pairKey,
+  type CalibrationPhase,
+  type PairCalibration,
+} from './inference/reliability';
 import type { AttributionSummary, BehaviourObservation, PatternReasonCode } from './types';
 
 const TIERS: readonly PatternTier[] = ['emerging', 'pattern', 'established'];
@@ -175,7 +181,15 @@ export interface EvaluatePatternTiersInput {
   readonly calibrationReadings: readonly BehaviourObservation[];
   readonly bar: PatternFormationBar;
   /** The gym's ratified calibration bar. None ratified: no pair is calibrated (3A). */
-  readonly calibration: Pick<ObserverCalibrationBar, 'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments'> | null;
+  readonly calibration: Pick<ObserverCalibrationBar,
+  'minimumAgreement' | 'minimumKappa' | 'minimumPairedJudgments' | 'ongoingDoubleCodedShare' | 'ongoingDoubleCodedScope'> | null;
+  /**
+   * The gym's phases, for the approved ongoing double-coding share (R3, build
+   * item 31). The bar names "every phase" but not what one is, so the caller
+   * supplies them. None passed: the share cannot be checked, and no pair is
+   * current -- the readings stay visible, unverified, like an uncalibrated pair's.
+   */
+  readonly calibrationPhases?: readonly CalibrationPhase[] | null;
   readonly asOf: string;
 }
 
@@ -249,8 +263,17 @@ export function evaluatePatternTiers(input: EvaluatePatternTiersInput): PatternT
   // every athlete and not only the current window: agreement earned last
   // season, or on another athlete, still counts.
   const calibration = input.calibration ?? null;
+  // Calibration lapses without ongoing double-coding (R3): a pair whose share
+  // of both-coded sessions is missed in any phase is not current.
+  const calibrationReadings = calibration ? admitCalibrationReadings(input) : [];
   const pairs = calibration
-    ? assessPairCalibration(admitCalibrationReadings(input), calibration)
+    ? applyOngoingDoubleCoding(
+      assessPairCalibration(calibrationReadings, calibration),
+      calibrationReadings,
+      input.calibrationPhases,
+      calibration,
+      input.asOf,
+    )
     : new Map<string, PairCalibration>();
 
   // P4 currency: older evidence is history, not the athlete now.
