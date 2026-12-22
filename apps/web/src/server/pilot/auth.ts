@@ -798,6 +798,14 @@ export interface LabellingSessionMint {
 // the other has written but not yet committed (review A1).
 const LOCK_MODE_SQL = "select pg_advisory_xact_lock(hashtext('pilot.labelling_mode|' || $1))";
 
+// Taken on the account a new session row is derived for (labelling start and
+// switch), before that row is written. A master SHADOW grant's UPDATE of the
+// same account row conflicts with it, so the two serialize: a grant that comes
+// second waits for the new row to commit and then revokes it with the rest; a
+// grant that comes first commits before the derivation reads its source row
+// (review of PR #2968, round 4). Plain sign-ins are outside this.
+const LOCK_ACCOUNT_SHARE_SQL = 'select 1 from pilot.accounts where account_id = $1 for share';
+
 function labellingModeOf(principal: LabellingPrincipal): string {
   if (!principal.labellingModeId) {
     throw new Error('Forbidden: this is not a labelling session');
@@ -814,6 +822,7 @@ function labellingModeOf(principal: LabellingPrincipal): string {
 export async function startLabellingMode(principal: PilotPrincipal): Promise<LabellingSessionMint> {
   const token = createOpaqueToken();
   return withTransaction(async (client) => {
+    await client.query(LOCK_ACCOUNT_SHARE_SQL, [principal.accountId]);
     const revoked = await client.query(
       `update pilot.session_tokens set revoked_at = now()
         where token_hash = $1 and account_id = $2 and organization_id = $3
@@ -851,6 +860,7 @@ export async function switchLabeller(
   const { eligibleLabellerSql } = await import('./labellerCredentials');
   return withTransaction(async (client) => {
     await client.query(LOCK_MODE_SQL, [modeId]);
+    await client.query(LOCK_ACCOUNT_SHARE_SQL, [nextAccountId]);
     const minted = await client.query<{ labelling_mode_id: string; expires_at: Date; seconds_left: number }>(
       `with ended as (
          update pilot.session_tokens set revoked_at = now()
@@ -2010,6 +2020,14 @@ export async function transferOrganizationAdmin(
  * rows included, in the same transaction: a session never gains a privilege
  * after it was issued (review of PR #2968, finding 1). The account signs in
  * again to use the grant.
+ *
+ * Concurrency (round 4): the UPDATE below takes the account row's lock first.
+ * Sign-in paths that lock that row in their own transaction (dev sign-in,
+ * magic-link redemption, parent password) and the labelling start and switch
+ * (LOCK_ACCOUNT_SHARE_SQL) therefore either finish before the revoke runs,
+ * which then sees their row, or wait for the grant and run after it. The PIN
+ * and Microsoft sign-ins take no such lock: one committing alongside a grant
+ * can keep its new session, which then holds only the privilege just granted.
  */
 export async function setAccountMasterShadowAccess(
   accountId: string,

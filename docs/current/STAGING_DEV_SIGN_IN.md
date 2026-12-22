@@ -78,25 +78,25 @@ update pilot.session_tokens
              and labelling_mode_id is not null));
 ```
 
-  4. Prove none is left. This must return `0`:
+  4. Prove none is left, with exactly step 3's predicates (the same `door_accounts` list and the same `where`), counting what step 3 would still revoke. This must return `0`:
 
 ```sql
-with issued as (
-  select st.account_id, st.token_hash
-    from pilot.audit_events ae
-    join pilot.session_tokens st
-      on left(st.token_hash, 16) = ae.details->>'session_token_hash_prefix'
-   where ae.event_type = 'dev_signin' and ae.details->>'outcome' = 'issued'
+with door_accounts as (
+  select distinct entity_id as account_id
+    from pilot.audit_events
+   where event_type = 'dev_signin' and details->>'outcome' = 'issued'
 )
 select count(*)::int as live
-  from pilot.session_tokens st
- where st.revoked_at is null and st.expires_at > now()
-   and (st.token_hash in (select token_hash from issued)
-        or st.labelling_mode_id in (
+  from pilot.session_tokens
+ where revoked_at is null
+   and (account_id in (select account_id from door_accounts)
+        or labelling_mode_id in (
           select labelling_mode_id from pilot.session_tokens
-           where account_id in (select account_id from issued)
+           where account_id in (select account_id from door_accounts)
              and labelling_mode_id is not null));
 ```
+
+  If it is not `0`, a revision still holding the variables may have issued a session after step 3: confirm step 2 again (no active revision holds a `PPBF_DEV_SIGNIN_` variable), then repeat step 3 and this check until it reads `0`.
 
   To find one issued session from its audit row: `select account_id, expires_at, revoked_at from pilot.session_tokens where left(token_hash, 16) = '<session_token_hash_prefix>'`.
 - To remove it for good: delete `apps/web/app/api/pilot/auth/dev-sign-in/`, `apps/web/src/server/pilot/devSignIn.ts`, `devSignIn.test.ts`, this file, its row in `apiRouteInventory.json` and its entry in `routeGateDeclaration.convention.test.ts`. Keep `dev_signin` in the audit vocabulary so the history stays readable.

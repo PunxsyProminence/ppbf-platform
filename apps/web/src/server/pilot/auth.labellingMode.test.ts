@@ -214,6 +214,14 @@ function labellingPrincipal(): LabellingPrincipal {
   };
 }
 
+/**
+ * Review of PR #2968, round 4: taken on the account a new row is derived for,
+ * before it is written, so a master SHADOW grant (which updates that account
+ * row) and the derivation serialize. labellingMode.pg.test.ts and
+ * devSignIn.pg.test.ts prove the ordering against real Postgres.
+ */
+const ACCOUNT_SHARE_LOCK = 'select 1 from pilot.accounts where account_id = $1 for share';
+
 /** Every statement the transaction ran, in order, as [sql, params]. */
 function statements(): Array<[string, unknown[]]> {
   return txClient.query.mock.calls as Array<[string, unknown[]]>;
@@ -225,8 +233,9 @@ describe('the three writes each run in one transaction, and never outside it', (
     expect(LABELLING_MODE_SECONDS).toBe(3600);
   });
 
-  test('start revokes the caller\'s own full token, then mints a labelling row with an explicit end', async () => {
+  test('start locks the account, revokes the caller\'s own full token, then mints a labelling row with an explicit end', async () => {
     txClient.query
+      .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS }], rowCount: 1 });
     const full = { ...labellingPrincipal(), sessionToken: 'full-token', signInMethod: 'magic_link' as const };
@@ -234,7 +243,9 @@ describe('the three writes each run in one transaction, and never outside it', (
 
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
     expect(mockQuery).not.toHaveBeenCalled();
-    const [[revoke, revokeParams], [mint, mintParams]] = statements();
+    const [[accountLock, accountLockParams], [revoke, revokeParams], [mint, mintParams]] = statements();
+    expect(accountLock).toBe(ACCOUNT_SHARE_LOCK);
+    expect(accountLockParams).toEqual(['coach-a']);
     expect(revoke).toContain('set revoked_at = now()');
     expect(revoke).toContain("sign_in_method is distinct from 'labelling_pin'");
     expect(revokeParams).toEqual([hashToken('full-token'), 'coach-a', 'org-1']);
@@ -247,9 +258,11 @@ describe('the three writes each run in one transaction, and never outside it', (
   });
 
   test('start mints nothing when the caller\'s token was not live to revoke', async () => {
-    txClient.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    txClient.query
+      .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(startLabellingMode(labellingPrincipal())).rejects.toThrow(/^Unauthorized/);
-    expect(statements()).toHaveLength(1);
+    expect(statements()).toHaveLength(2);
   });
 
   // One statement revokes the live row and mints the next one from it, so the
@@ -258,16 +271,20 @@ describe('the three writes each run in one transaction, and never outside it', (
   test('switch revokes the live, unexpired row of this mode and mints the next labeller from that row, in one statement', async () => {
     txClient.query
       .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS, seconds_left: 1234 }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ role: 'organization_admin' }], rowCount: 1 });
     const minted = await switchLabeller(labellingPrincipal(), 'admin-b');
 
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
     expect(mockQuery).not.toHaveBeenCalled();
-    const [[lock, lockParams], [swap, swapParams], [member, memberParams]] = statements();
+    const [[lock, lockParams], [accountLock, accountLockParams], [swap, swapParams], [member, memberParams]] = statements();
     // The mode's lock, the one an end takes too (review of 4a-1, A1).
     expect(lock).toContain('pg_advisory_xact_lock');
     expect(lockParams).toEqual([MODE_ID]);
+    // Then the next labeller's account, before the row minted for it.
+    expect(accountLock).toBe(ACCOUNT_SHARE_LOCK);
+    expect(accountLockParams).toEqual(['admin-b']);
     expect(swap).toContain('set revoked_at = now()');
     expect(swap).toContain('revoked_at is null');
     expect(swap).toContain('expires_at > clock_timestamp()');
@@ -287,14 +304,16 @@ describe('the three writes each run in one transaction, and never outside it', (
   test('switch mints nothing for a mode that has ended or expired', async () => {
     txClient.query
       .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(switchLabeller(labellingPrincipal(), 'admin-b')).rejects.toThrow(/^Unauthorized/);
-    expect(statements()).toHaveLength(2);
+    expect(statements()).toHaveLength(3);
   });
 
   test('switch is undone when the picked labeller holds no labelling membership here', async () => {
     txClient.query
       .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{}], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS, seconds_left: 1 }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(switchLabeller(labellingPrincipal(), 'parent-b')).rejects.toThrow(/^Forbidden/);

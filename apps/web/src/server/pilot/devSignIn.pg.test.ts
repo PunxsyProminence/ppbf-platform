@@ -13,15 +13,18 @@
 //      event_type check (the vocabulary migration admits 'dev_signin').
 //   2. A master SHADOW grant after a dev sign-in ends that session at once; a
 //      different account's session lives on; the door then refuses the account.
+//      Round 4: a grant and a labelling start that overlap, on two connections,
+//      in either order, leave no live labelling row behind.
 //   3. A dev session ends 60 minutes before the door, so a labelling mode
 //      started from it (60 minutes, H7, unchanged) ends by the door's expiry,
 //      and none can start once the dev session has ended; a labelling mode
 //      from an ordinary 24-hour session also lasts exactly 60 minutes.
 //   4. The close-now SQL in docs/current/STAGING_DEV_SIGN_IN.md, read from the
-//      doc itself, revokes every session the door ever issued (an account
-//      taken off the allowlist while the door was open included) and the
-//      labelling modes started from them, leaves other sessions alone, and its
-//      proof query then reads 0.
+//      doc itself, revokes every session of every account the door ever
+//      issued one to (an account taken off the allowlist while the door was
+//      open included) and the labelling modes started from them, leaves other
+//      sessions alone, and its proof query, built on the very same predicates,
+//      then reads 0.
 //
 // The staging connection string below is a fixture for the fence only: db.ts
 // is mocked, so nothing connects to it. Spins up the same disposable,
@@ -70,6 +73,7 @@ jest.mock('./db', () => ({
 import { POST as devSignInPost } from '../../../app/api/pilot/auth/dev-sign-in/route';
 import { POST as startModeRoute } from '../../../app/api/pilot/teach-shadow/labelling-mode/route';
 import { resolveLabellingPrincipal, resolvePrincipal, setAccountMasterShadowAccess } from './auth';
+import { withTransaction } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { clearRateLimit, getClientIp } from './rateLimit';
 import { createOpaqueToken, hashToken } from './security';
@@ -187,6 +191,57 @@ async function sessionRow(token: string) {
     [hashToken(token)],
   );
   return rows[0] ?? null;
+}
+
+/**
+ * Runs every withTransaction call on its own connection, so two transactions
+ * really overlap, and holds the first one that runs a statement matching
+ * `pauseAfter` open right after that statement until `release` is called.
+ */
+function ownConnectionTransactions(pauseAfter: (text: string) => boolean) {
+  const mockTx = withTransaction as jest.Mock;
+  const original = mockTx.getMockImplementation()!;
+  let reached!: () => void;
+  const paused = new Promise<void>((resolve) => { reached = resolve; });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let held = false;
+  mockTx.mockImplementation(async (fn: (c: unknown) => Promise<unknown>) => {
+    const own = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await own.connect();
+    try {
+      await own.query('BEGIN');
+      const result = await fn({
+        query: async (text: string, params?: unknown[]) => {
+          const out = await own.query(text, params);
+          if (!held && pauseAfter(text)) {
+            held = true;
+            reached();
+            await released;
+          }
+          return out;
+        },
+      });
+      await own.query('COMMIT');
+      return result;
+    } catch (error) {
+      await own.query('ROLLBACK');
+      throw error;
+    } finally {
+      await own.end();
+    }
+  });
+  return { paused, release, restore: () => mockTx.mockImplementation(original) };
+}
+
+/** Waits until some backend is blocked on a lock (pg_locks), or fails after five seconds. */
+async function untilABackendWaits(): Promise<void> {
+  for (let tries = 0; tries < 250; tries += 1) {
+    const { rows } = await client.query('select count(*)::int as n from pg_locks where not granted');
+    if (rows[0].n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('no backend ever waited on a lock');
 }
 
 /** The fenced sql block of the doc that contains `marker`, exactly as the doc gives it. */
@@ -321,6 +376,61 @@ describe('finding 1: a master SHADOW grant after a dev sign-in', () => {
   });
 });
 
+// Review of PR #2968, round 4 (ChatGPT CHANGES fbe3ee6a, 1): each transaction
+// on its own connection, so the grant and the labelling start really overlap.
+describe('round 4: a grant and a labelling start that overlap', () => {
+  test('labelling start first: the grant waits on the account lock, then revokes the row the start committed', async () => {
+    const { token } = await signIn(COACH);
+    const tx = ownConnectionTransactions((text) => text.includes('insert into pilot.session_tokens') && text.includes("'labelling_pin'"));
+    let labellingToken = '';
+    try {
+      const start = startModeRoute(withToken(MODE_URL, 'POST', token));
+      await tx.paused; // the labelling row is written, not committed
+      const grant = setAccountMasterShadowAccess(COACH, true);
+      await untilABackendWaits();
+      tx.release();
+      const started = await start;
+      expect(started.status).toBe(200);
+      labellingToken = started.cookies.get(PILOT_SESSION_COOKIE)?.value ?? '';
+      await grant;
+    } finally {
+      tx.restore();
+    }
+    const { rows } = await client.query(
+      'select revoked_at from pilot.session_tokens where token_hash = $1',
+      [`labelling:${hashToken(labellingToken)}`],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].revoked_at).not.toBeNull();
+    expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', labellingToken))).toBeNull();
+    await setAccountMasterShadowAccess(COACH, false);
+  });
+
+  // The reverse order holds without the account lock too: the start's own
+  // revoke of the full session waits on the row the grant revoked.
+  test('grant first: the labelling start waits for the grant, then finds its session revoked and mints nothing', async () => {
+    const { token } = await signIn(COACH);
+    const before = (await client.query('select count(*)::int as n from pilot.session_tokens where labelling_mode_id is not null')).rows[0].n;
+    const tx = ownConnectionTransactions((text) => text.startsWith('update pilot.session_tokens set revoked_at = now() where account_id = $1'));
+    let status = 0;
+    try {
+      const grant = setAccountMasterShadowAccess(COACH, true);
+      await tx.paused; // the grant has revoked, not committed
+      const start = startModeRoute(withToken(MODE_URL, 'POST', token));
+      await untilABackendWaits();
+      tx.release();
+      await grant;
+      status = (await start).status;
+    } finally {
+      tx.restore();
+    }
+    expect(status).toBe(401);
+    expect((await client.query('select count(*)::int as n from pilot.session_tokens where labelling_mode_id is not null')).rows[0].n).toBe(before);
+    expect(await resolvePrincipal(withToken(MODE_URL, 'GET', token))).toBeNull();
+    await setAccountMasterShadowAccess(COACH, false);
+  });
+});
+
 describe('finding 3: a labelling mode from a dev session ends by the door, and still lasts 60 minutes (H7)', () => {
   test('started from a dev session, it lasts exactly 60 minutes and ends by the door\'s expiry', async () => {
     const { token } = await signIn(COACH);
@@ -348,10 +458,18 @@ describe('finding 3: a labelling mode from a dev session ends by the door, and s
 
 describe('finding 2: the documented close-now SQL', () => {
   test('revokes every session the door ever issued and the labelling modes from them, and nothing else; the proof then reads 0', async () => {
-    const proof = await docSql('with issued as');
-    const revoke = await docSql('with door_accounts as');
+    const revoke = await docSql('update pilot.session_tokens');
+    const proof = await docSql('as live');
+    // Round 4 (ChatGPT CHANGES fbe3ee6a, 2): the proof counts exactly what the
+    // revocation targets, the same account list and the same where clause.
+    const cte = (sql: string) => sql.slice(0, sql.indexOf('\n)\n') + 3);
+    const where = (sql: string) => sql.slice(sql.indexOf(' where revoked_at is null'));
+    expect(cte(proof)).toBe(cte(revoke));
+    expect(where(proof).replace(/;\s*$/, '')).toBe(where(revoke).replace(/;\s*$/, ''));
 
     const coach = await signIn(COACH);
+    // A door account's session from an ordinary sign-in is revoked too, and counted.
+    const coachOrdinary = await ordinarySession(COACH_2);
     const coachMode = await startLabelling((await signIn(COACH)).token);
     // An account taken off the allowlist while the door was open keeps its session.
     const coach2 = await signIn(COACH_2);
@@ -364,7 +482,7 @@ describe('finding 2: the documented close-now SQL', () => {
     await client.query(revoke);
     expect((await client.query(proof)).rows[0].live).toBe(0);
 
-    for (const token of [coach.token, coach2.token]) {
+    for (const token of [coach.token, coach2.token, coachOrdinary]) {
       expect(await resolvePrincipal(withToken(MODE_URL, 'GET', token))).toBeNull();
     }
     expect(await resolveLabellingPrincipal(withToken(MODE_URL, 'GET', coachMode.token))).toBeNull();
