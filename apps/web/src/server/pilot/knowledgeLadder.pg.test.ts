@@ -955,6 +955,97 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
   });
 
+  test('the purge\'s name scrub and a snapshot can deadlock: PostgreSQL breaks it (40P01), the loser rolls back whole, a retry writes', async () => {
+    const snap = await freshDatabase('kl_purge_deadlock');
+    const purge = await connect('kl_purge_deadlock');
+    const watcher = await connect('kl_purge_deadlock');
+    try {
+      // Two live reports naming a person the purge removes (another child's report naming a drill partner), in the order the
+      // snapshot locks them.
+      const naming = async (name: string) => {
+        for (let i = 0; i < 2; i += 1) {
+          await snap.query(
+            `insert into pilot.behaviour_observations (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+               polarity, attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, note)
+             values ($1, $2, $3, $4, 'day:2026-12-10', 'context:session', 'controlled', 'occurrence', 'athlete', 'stated', 'coach_tag', 'high', $5, 'coach',
+               '2026-12-11T17:00:00Z', $6)`, [ORG, ATHLETE, KEY, `ep:${randomUUID()}`, COACH, `paired with ${name}`],
+          );
+        }
+        return (await snap.query<{ observation_id: string }>(
+          'select observation_id from pilot.behaviour_observations where organization_id = $1 and note ~* $2 order by observation_id', [ORG, name],
+        )).rows.map((r) => r.observation_id);
+      };
+      // scrubGymNotes' statement for one report, under its pattern (pilot-cleanup-deleted-data.mjs withNameScrubPattern).
+      const scrub = async (name: string, id: string) => {
+        await purge.query(`select set_config('pilot.name_scrub_pattern', $1, true)`, [name]);
+        return purge.query(
+          `update pilot.behaviour_observations set note = left(regexp_replace(note, $2, '[name]', 'gi'), 2000)
+            where organization_id = $1 and observation_id = $3 and note ~* $2`, [ORG, name, id],
+        );
+      };
+      const pidOf = async (client: Client) => (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const waitsOnALock = async (pid: number) => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const activity = await watcher.query<{ wait_event_type: string | null }>('select wait_event_type from pg_stat_activity where pid = $1', [pid]);
+          if (activity.rows[0]?.wait_event_type === 'Lock') return true;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        return false;
+      };
+      const snapshots = async () => (await watcher.query<{ n: number }>('select count(*)::int as n from pilot.knowledge_ladder_snapshots')).rows[0].n;
+      const snapPid = await pidOf(snap);
+      const purgePid = await pidOf(purge);
+
+      // 1. The snapshot loses. The purge has scrubbed the later report; the snapshot locks the earlier and waits for the later; the
+      // purge then reaches the earlier. The snapshot's deadlock check runs first (the purge's is set far off), so it is the one
+      // rolled back: whole, nothing written. The purge goes on and commits; the writer's retry of the whole transaction writes.
+      const [lo1, hi1] = await naming('Rosa');
+      await purge.query("set deadlock_timeout = '60s'");
+      await snap.query("set deadlock_timeout = '1s'");
+      await purge.query('begin');
+      expect((await scrub('Rosa', hi1)).rowCount).toBe(1);
+      await snap.query('begin');
+      const lost = refusal(addSnapshot(snap, patternRow({ ids: [...OBS.mine, lo1, hi1] })));
+      expect(await waitsOnALock(snapPid)).toBe(true);
+      const purgeGoesOn = scrub('Rosa', lo1);
+      expect((await lost)?.code).toBe('40P01');
+      await snap.query('rollback');
+      expect((await purgeGoesOn).rowCount).toBe(1);
+      await purge.query('commit');
+      expect(await snapshots()).toBe(0);
+      await snap.query('begin');
+      await addSnapshot(snap, patternRow({ ids: [...OBS.mine, lo1, hi1] }));
+      await snap.query('commit');
+      expect(await snapshots()).toBe(1);
+
+      // 2. The purge loses, inside its savepoint for the person (as at pilot-cleanup-deleted-data.mjs rollback to savepoint
+      // purge_athlete): it rolls back to the savepoint, which frees the report it held, and the snapshot then writes.
+      const [lo2, hi2] = await naming('Tomas');
+      await purge.query("set deadlock_timeout = '1s'");
+      await snap.query("set deadlock_timeout = '60s'");
+      await purge.query('begin');
+      await purge.query('savepoint purge_athlete');
+      expect((await scrub('Tomas', hi2)).rowCount).toBe(1);
+      await snap.query('begin');
+      const waits = addSnapshot(snap, patternRow({ ids: [...OBS.mine, lo2, hi2] }));
+      expect(await waitsOnALock(snapPid)).toBe(true);
+      const purgeLoses = refusal(scrub('Tomas', lo2));
+      expect(await waitsOnALock(purgePid)).toBe(true);
+      expect((await purgeLoses)?.code).toBe('40P01');
+      await purge.query('rollback to savepoint purge_athlete');
+      await waits;
+      await snap.query('commit');
+      await purge.query('commit');
+      expect(await snapshots()).toBe(2);
+      expect((await watcher.query<{ n: number }>("select count(*)::int as n from pilot.behaviour_observations where note ~* 'Tomas'")).rows)
+        .toEqual([{ n: 2 }]);
+    } finally {
+      await watcher.end();
+      await purge.end();
+      await snap.end();
+    }
+  });
+
   test('a revision of an admitted report and a snapshot admitting it take turns at the report\'s row', async () => {
     const writer = await freshDatabase('kl_episode');
     const reviser = await connect('kl_episode');
