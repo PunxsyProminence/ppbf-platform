@@ -1,0 +1,193 @@
+{
+ "exploration_heads": {
+  "plain": "cd4d81177337dd9f664b6094c1c2610fdf840291",
+  "rtm": "cd4d81177337dd9f664b6094c1c2610fdf840291",
+  "d26": "cd4d81177337dd9f664b6094c1c2610fdf840291"
+ },
+ "item": "8b",
+ "alpha": 0.05,
+ "power_effect": 1.0,
+ "floors": [
+  0.8,
+  0.82,
+  0.84,
+  0.86,
+  0.88,
+  0.9,
+  0.92,
+  0.94,
+  0.96,
+  0.98
+ ],
+ "ceilings": [
+  0.9,
+  0.8,
+  0.7,
+  0.6,
+  0.5,
+  0.4,
+  0.3,
+  0.2
+ ],
+ "decision_1_gap": {
+  "variant": "exclude_trigger",
+  "floor": 0.94,
+  "ceiling": 0.9,
+  "holds": true,
+  "worst_point": 0.0447,
+  "worst_upper": 0.04892798520204003,
+  "null_cells": 72,
+  "cells_above_alpha": 0,
+  "cells_whole_ci_above_alpha": 0,
+  "power": 0.09641666666666666,
+  "holders": 30
+ },
+ "per_variant_gap": {
+  "include": {
+   "variant": "include",
+   "floor": 0.98,
+   "ceiling": 0.2,
+   "holds": true,
+   "worst_point": 0.0451,
+   "worst_upper": 0.04934503506871614,
+   "null_cells": 72,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.05592361111111112,
+   "holders": 1
+  },
+  "exclude_trigger": {
+   "variant": "exclude_trigger",
+   "floor": 0.94,
+   "ceiling": 0.9,
+   "holds": true,
+   "worst_point": 0.0447,
+   "worst_upper": 0.04892798520204003,
+   "null_cells": 72,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.09641666666666666,
+   "holders": 27
+  },
+  "exclude_window": {
+   "variant": "exclude_window",
+   "floor": 0.98,
+   "ceiling": 0.3,
+   "holds": true,
+   "worst_point": 0.0401,
+   "worst_upper": 0.04412524337818417,
+   "null_cells": 72,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.07084027777777778,
+   "holders": 2
+  },
+  "exclude_window_lag": {
+   "variant": "exclude_window_lag",
+   "floor": 0.98,
+   "ceiling": 0.2,
+   "holds": false,
+   "worst_point": 0.1114,
+   "worst_upper": 0.11771641571619591,
+   "null_cells": 72,
+   "cells_above_alpha": 10,
+   "cells_whole_ci_above_alpha": 10,
+   "power": 0.09902083333333334,
+   "holders": 0,
+   "closest_only": true
+  }
+ },
+ "decision_2_plain": {
+  "variant": null,
+  "floor": 0.88,
+  "ceiling": 0.2,
+  "holds": true,
+  "worst_point": 0.0455,
+  "worst_upper": 0.04976199750440284,
+  "null_cells": 216,
+  "cells_above_alpha": 0,
+  "cells_whole_ci_above_alpha": 0,
+  "power": 0.11925462962962963,
+  "holders": 18
+ },
+ "per_phase_plain": {
+  "5v5": {
+   "variant": null,
+   "floor": 0.94,
+   "ceiling": 0.4,
+   "holds": true,
+   "worst_point": 0.0456,
+   "worst_upper": 0.04986622458093264,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.12565277777777778,
+   "holders": 19
+  },
+  "5v10": {
+   "variant": null,
+   "floor": 0.88,
+   "ceiling": 0.3,
+   "holds": true,
+   "worst_point": 0.0421,
+   "worst_upper": 0.04621495027358863,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.12280555555555556,
+   "holders": 31
+  },
+  "6v6": {
+   "variant": null,
+   "floor": 0.9,
+   "ceiling": 0.4,
+   "holds": true,
+   "worst_point": 0.0455,
+   "worst_upper": 0.04976199750440284,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.1319861111111111,
+   "holders": 35
+  },
+  "8v8": {
+   "variant": null,
+   "floor": 0.92,
+   "ceiling": 0.4,
+   "holds": true,
+   "worst_point": 0.0438,
+   "worst_upper": 0.04798929750063233,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.1272361111111111,
+   "holders": 30
+  },
+  "10v5": {
+   "variant": null,
+   "floor": 0.88,
+   "ceiling": 0.2,
+   "holds": true,
+   "worst_point": 0.044,
+   "worst_upper": 0.04819793417750757,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.13884722222222223,
+   "holders": 23
+  },
+  "10v10": {
+   "variant": null,
+   "floor": 0.86,
+   "ceiling": 0.2,
+   "holds": true,
+   "worst_point": 0.0454,
+   "worst_upper": 0.04965776503191237,
+   "null_cells": 36,
+   "cells_above_alpha": 0,
+   "cells_whole_ci_above_alpha": 0,
+   "power": 0.14261111111111113,
+   "holders": 36
+  }
+ }
+}
