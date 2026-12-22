@@ -146,7 +146,7 @@ async function readWarnings(
       (reading) => {
         if (!reading.athlete_is_minor) return;
         const missing = MINOR_LIMIT_TYPES.filter((type) => reading.limits[type] === null).map((type) => LIMIT_WORDS[type]);
-        if (missing.length > 0) active.push(`No coach-set limit recorded for ${missing.join(', ')}. Ask the coach.`);
+        if (missing.length > 0) active.push(`No coach-set limit recorded for ${missing.join(', ')}. Set it on the Sparring and Limits page.`);
       },
       () => couldNot('Coach-set minor limits'),
     ),

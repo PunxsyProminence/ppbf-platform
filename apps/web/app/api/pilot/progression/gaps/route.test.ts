@@ -16,6 +16,8 @@ jest.mock('@/src/server/pilot/http', () => {
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
+  // The suggestion confirm runs in a transaction; the client only takes the lock here.
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => fn({ query: jest.fn() })),
 }));
 
 jest.mock('@/src/server/pilot/suggestionBoard', () => ({ assertSuggestionStillConfirmable: jest.fn() }));

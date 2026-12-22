@@ -1302,7 +1302,7 @@ export default function CoachProgressionIntelligencePage() {
                       )}
                       <li className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
                         <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                          <span className="badge badge--monitor"><i aria-hidden="true">◉</i>{blocked ? 'blocked' : 'suggested'}</span>
+                          <span className="badge badge--monitor"><i aria-hidden="true">◉</i>{blocked ? 'waiting on data' : 'suggested'}</span>
                           <span className="t-body font-semibold">{item.full_name}</span>
                           <span className="t-label">
                             {blocked ? 'Training load check' : SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}

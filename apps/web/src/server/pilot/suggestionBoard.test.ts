@@ -3,6 +3,7 @@
  * only warns, the order, the Waiting-on-data cards and the confirm re-check.
  * The rules themselves run for real; the reads and gate reads are mocked.
  */
+import { gymDayIso } from '../../lib/gymTime';
 import { readCapForEntry } from './athleteContactCaps';
 import { readAthleteMinorLimits } from './athleteMinorLimits';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
@@ -31,7 +32,11 @@ const capRead = readCapForEntry as jest.Mock;
 const limitsRead = readAthleteMinorLimits as jest.Mock;
 
 const actor = { accountId: 'acct-1', role: 'coach', organizationId: 'org-1' } as never;
-const adult = { athlete_is_minor: false, limits: {}, history: [] };
+const adult = {
+  athlete_is_minor: false,
+  limits: { heat_exposure_minutes_per_session: null, weight_cut_max_percent_body_weight: null, supervision: null },
+  history: [],
+};
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -91,7 +96,9 @@ describe('getSuggestionBoard', () => {
   it('shows a load comparison that is waiting on ratings as blocked, with what is missing and no number', async () => {
     inputsRead.mockResolvedValue(waitingInputs());
     const [card] = await getSuggestionBoard(actor, ['w']);
-    expect(card).toMatchObject({ athlete_id: 'w', rule: 'load_jumped', evidence: {}, tier: 3 });
+    expect(card).toMatchObject({ athlete_id: 'w', rule: 'load_jumped', tier: 3 });
+    expect(card.evidence).toEqual({});
+    expect(card.warnings).toEqual([]);
     expect(card.blocked).toHaveLength(2);
     expect(card.suggested_description).not.toMatch(/\d/);
   });
@@ -99,6 +106,25 @@ describe('getSuggestionBoard', () => {
   it.each(['endurance', 'recovery'])('keeps the waiting card silent under an open %s gap', async (gapType) => {
     inputsRead.mockResolvedValue({ ...waitingInputs(), openGaps: new Map([['w', new Set([gapType])]]) });
     expect(await getSuggestionBoard(actor, ['w'])).toEqual([]);
+  });
+
+  it.each(['endurance', 'recovery'])('keeps the waiting card silent after a %s gap closed inside the window', async (gapType) => {
+    inputsRead.mockResolvedValue({
+      ...waitingInputs(), closedGapDays: new Map([['w', new Map([[gapType, gymDayIso()!]])]]),
+    });
+    expect(await getSuggestionBoard(actor, ['w'])).toEqual([]);
+  });
+
+  it('keeps the waiting card silent when another endurance suggestion is on the board for the athlete', async () => {
+    inputsRead.mockResolvedValue({
+      ...waitingInputs(),
+      rollup: [{
+        athlete_id: 'w', readiness_early_avg: 4, readiness_late_avg: 2, readiness_early_count: 3, readiness_late_count: 3,
+        training_days_early: 0, training_days_late: 0, training_days_recorded_late: 0,
+      }] as never,
+    });
+    const board = await getSuggestionBoard(actor, ['w']);
+    expect(board.map((card) => card.rule)).toEqual(['readiness_falling']);
   });
 
   it('warns for a hold, restriction, contact cap and missing minor limits, and blocks none of them', async () => {

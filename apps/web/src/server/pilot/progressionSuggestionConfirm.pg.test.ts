@@ -1,0 +1,237 @@
+/**
+ * Build item 18 (D7), against real PostgreSQL: two simultaneous confirms of one
+ * suggestion file one gap. The real POST route, re-check, lock and insert run
+ * on the real connection pool; only the sign-in is stubbed.
+ *
+ * Disposable, local-only embedded Postgres. It NEVER connects to production or
+ * staging.
+ */
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+/* ts-jest compiles a plain `await import()` down to require(), which cannot
+   load an ES module here. Building it through Function keeps a real dynamic
+   import in the emitted code, honored under --experimental-vm-modules. */
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+
+jest.mock('./http', () => {
+  const actual = jest.requireActual('./http');
+  return { ...actual, requirePrincipal: jest.fn() };
+});
+
+import { NextRequest } from 'next/server';
+
+import { POST } from '../../../app/api/pilot/progression/gaps/route';
+import type { PilotPrincipal } from './auth';
+import { closePool } from './db';
+import { requirePrincipal } from './http';
+import { assignDrill } from './progression';
+
+jest.setTimeout(180_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-suggestion-confirm-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const DATABASE_NAME = 'ppbf_test_suggestion_confirm';
+
+const ORG_ID = 'org-confirm';
+const COACH_ID = 'acct-confirm-coach';
+const DRILL_ID = 'drill-confirm';
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+let seededClient: Client;
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
+      }
+    });
+  });
+}
+
+async function seededDatabase(): Promise<Client> {
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${DATABASE_NAME}`);
+  await admin.query(`create database ${DATABASE_NAME}`);
+  await admin.end();
+
+  const client = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+  await client.connect();
+  await applyFullSchema(client, { infraDir: INFRA_DIR });
+  await client.query(
+    `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+    [ORG_ID],
+  );
+  await client.query(
+    `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider)
+     values ($1, $1 || '@ppbf.test', 'coach', $2, 'microsoft')`,
+    [COACH_ID, ORG_ID],
+  );
+  await client.query(
+    `insert into pilot.drills (organization_id, drill_id, name, category, focus, difficulty, active, cues)
+     values ($1, $2, 'Guard', 'defense', 'Mirror work', 'intermediate', true, '{"Fixture cue"}')`,
+    [ORG_ID, DRILL_ID],
+  );
+  return client;
+}
+
+/** An athlete with one overdue assignment, so Rule 3 suggests a follow-through gap. */
+async function seedStalledAthlete(athleteId: string): Promise<void> {
+  await seededClient.query(
+    `insert into pilot.athletes
+       (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+        active_flag, coach_id, created_at, updated_at)
+     values ($1, $2, 'Confirm Athlete', '2000-05-06', 'fly', 'active', 'contact', true, $3, now(), now())`,
+    [ORG_ID, athleteId, COACH_ID],
+  );
+  await seededClient.query(
+    `insert into pilot.progression_gaps
+       (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+     values ($1, $2, $3, $4, 'technique', 'Drops the right hand', 'coach_observation')`,
+    [`gap-${athleteId}`, ORG_ID, athleteId, COACH_ID],
+  );
+  await assignDrill({
+    organizationId: ORG_ID, gapId: `gap-${athleteId}`, athleteId, assignedByAccountId: COACH_ID,
+    drillId: DRILL_ID, repCount: 30, durationMinutes: 15, dueDate: '2026-10-01',
+  });
+}
+
+async function confirm(athleteId: string): Promise<number> {
+  const response = await POST(new NextRequest('http://localhost/api/pilot/progression/gaps', {
+    method: 'POST',
+    body: JSON.stringify({
+      athlete_id: athleteId,
+      gap_type: 'mental',
+      gap_description: '1 drill assignment past due.',
+      detected_from: 'deterministic_rule:assignments_stalled',
+    }),
+  }));
+  return response.status;
+}
+
+async function filed(athleteId: string): Promise<number> {
+  const { rows } = await seededClient.query<{ count: number }>(
+    `select count(*)::int as count from pilot.progression_gaps
+      where organization_id = $1 and athlete_id = $2 and detected_from = 'deterministic_rule:assignments_stalled'`,
+    [ORG_ID, athleteId],
+  );
+  return rows[0].count;
+}
+
+beforeEach(() => {
+  (requirePrincipal as jest.Mock).mockResolvedValue({
+    accountId: COACH_ID, role: 'coach', organizationId: ORG_ID, athleteId: undefined,
+    sessionToken: 'token', authProvider: 'ppbf_local',
+  } as PilotPrincipal);
+});
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 120_000);
+
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+
+  const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  applyFullSchema = helper.applyFullSchema as typeof applyFullSchema;
+
+  seededClient = await seededDatabase();
+
+  // The real pool, not a one-connection mock: the race needs two connections.
+  process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(DATABASE_NAME);
+  process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+});
+
+afterAll(async () => {
+  await closePool();
+  await seededClient?.end().catch(() => {});
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+it('two simultaneous confirms file one gap: one 201, one 409', async () => {
+  // Several athletes, because one lucky interleaving would prove nothing.
+  for (let n = 1; n <= 5; n += 1) {
+    const athleteId = `ATH-RACE-${n}`;
+    await seedStalledAthlete(athleteId);
+    const statuses = await Promise.all([confirm(athleteId), confirm(athleteId)]);
+    expect(statuses.sort()).toEqual([201, 409]);
+    expect(await filed(athleteId)).toBe(1);
+  }
+});
+
+it('a second confirm after the first is refused', async () => {
+  await seedStalledAthlete('ATH-SEQ');
+  expect(await confirm('ATH-SEQ')).toBe(201);
+  expect(await confirm('ATH-SEQ')).toBe(409);
+  expect(await filed('ATH-SEQ')).toBe(1);
+});
