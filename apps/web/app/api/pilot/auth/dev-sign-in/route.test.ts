@@ -49,7 +49,8 @@ const STAGING_ENV = {
   PPBF_DEV_SIGNIN_SECRET: SECRET,
   // A week ahead: inside the 31-day limit, and later than a normal 24-hour session.
   PPBF_DEV_SIGNIN_EXPIRES_AT: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-  PPBF_DEV_SIGNIN_ACCOUNT_IDS: 'zz_test_athlete,zz_test_admin,zz_test_owner,zz_test_local_coach',
+  PPBF_DEV_SIGNIN_ACCOUNT_IDS: 'zz_test_athlete,zz_test_admin,zz_test_owner,zz_test_local_coach,zz_test_master_coach',
+  PPBF_DEV_SIGNIN_ORGANIZATION_IDS: undefined as string | undefined,
 };
 const PRODUCTION_LIKE = {
   ...STAGING_ENV,
@@ -65,24 +66,29 @@ interface AccountFixture {
   auth_provider: string;
   active_flag: boolean;
   account_deleted: boolean;
+  has_master_shadow_access: boolean;
   membership_role: string | null;
 }
 const ACCOUNTS: Record<string, AccountFixture> = {
   zz_test_athlete: {
     account_id: 'zz_test_athlete', role: 'athlete', organization_id: 'org-test', is_platform_owner: false,
-    auth_provider: 'ppbf_local', active_flag: true, account_deleted: false, membership_role: 'athlete',
+    auth_provider: 'ppbf_local', active_flag: true, account_deleted: false, has_master_shadow_access: false, membership_role: 'athlete',
   },
   zz_test_admin: {
     account_id: 'zz_test_admin', role: 'organization_admin', organization_id: 'org-test', is_platform_owner: false,
-    auth_provider: 'microsoft', active_flag: true, account_deleted: false, membership_role: 'organization_admin',
+    auth_provider: 'microsoft', active_flag: true, account_deleted: false, has_master_shadow_access: false, membership_role: 'organization_admin',
   },
   zz_test_owner: {
     account_id: 'zz_test_owner', role: 'platform_owner', organization_id: 'org-test', is_platform_owner: true,
-    auth_provider: 'microsoft', active_flag: true, account_deleted: false, membership_role: 'platform_owner',
+    auth_provider: 'microsoft', active_flag: true, account_deleted: false, has_master_shadow_access: false, membership_role: 'platform_owner',
   },
   zz_test_local_coach: {
     account_id: 'zz_test_local_coach', role: 'coach', organization_id: 'org-test', is_platform_owner: false,
-    auth_provider: 'ppbf_local', active_flag: true, account_deleted: false, membership_role: 'coach',
+    auth_provider: 'ppbf_local', active_flag: true, account_deleted: false, has_master_shadow_access: false, membership_role: 'coach',
+  },
+  zz_test_master_coach: {
+    account_id: 'zz_test_master_coach', role: 'coach', organization_id: 'org-test', is_platform_owner: false,
+    auth_provider: 'microsoft', active_flag: true, account_deleted: false, has_master_shadow_access: true, membership_role: 'coach',
   },
 };
 
@@ -168,18 +174,23 @@ describe('production is refused even with every door variable copied onto it', (
   });
 });
 
-describe('every refusal on staging is a bare 404 with no session, and is audited with its reason', () => {
+describe('a closed door on staging is refused like production: 404, and nothing read or written', () => {
   test.each([
-    ['disabled', { PPBF_DEV_SIGNIN_ENABLED: undefined }, 'disabled'],
-    ['expired', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2020-01-01T00:00:00Z' }, 'expired'],
-    ['expiry missing', { PPBF_DEV_SIGNIN_EXPIRES_AT: undefined }, 'expiry_unset'],
-    ['secret unset on the server', { PPBF_DEV_SIGNIN_SECRET: undefined }, 'secret_unset'],
-  ])('%s', async (_label, change, reason) => {
+    ['disabled', { PPBF_DEV_SIGNIN_ENABLED: undefined }],
+    ['expired', { PPBF_DEV_SIGNIN_EXPIRES_AT: '2020-01-01T00:00:00Z' }],
+    ['expiry missing', { PPBF_DEV_SIGNIN_EXPIRES_AT: undefined }],
+    ['secret unset on the server', { PPBF_DEV_SIGNIN_SECRET: undefined }],
+    ['account allowlist unset', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: undefined }],
+  ])('%s', async (_label, change) => {
     setEnv(change);
     await expectRefused(await post('zz_test_athlete'));
-    expect(auditedReasons()).toEqual([reason]);
+    expect(rateLimit.reserveAttempts).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
   });
+});
+
+describe('every refusal behind an open door is a bare 404 with no session, and is audited with its reason', () => {
 
   test.each([
     ['missing secret header', null],
@@ -191,19 +202,18 @@ describe('every refusal on staging is a bare 404 with no session, and is audited
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  test('rate limited: refused before any other gate; logged, not audited, so the limiter bounds audit rows', async () => {
+  test('rate limited: refused before the secret is compared; logged, not audited, so the per-IP limit bounds audit rows', async () => {
     rateLimit.reserveAttempts.mockResolvedValueOnce({ isLimited: true, key: IP_KEY, durable: false, delayMs: 1000 });
     await expectRefused(await post('zz_test_athlete'));
     expect(audit).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
   });
 
-  test('a closed door still counts the attempt, so its refusals are bounded too', async () => {
-    setEnv({ PPBF_DEV_SIGNIN_ENABLED: 'false' });
-    for (let i = 0; i < 8; i += 1) await post('zz_test_athlete');
+  test('a burst of wrong secrets from one IP writes at most a few audit rows', async () => {
+    for (let i = 0; i < 8; i += 1) await post('zz_test_athlete', 'a-guess-that-is-not-the-secret');
     expect(auditedReasons().length).toBeGreaterThan(0);
     expect(auditedReasons().length).toBeLessThan(8);
-    expect(auditedReasons().every((reason) => reason === 'disabled')).toBe(true);
+    expect(auditedReasons().every((reason) => reason === 'bad_secret')).toBe(true);
   });
 
   test('an account that is not on the test allowlist', async () => {
@@ -221,6 +231,17 @@ describe('every refusal on staging is a bare 404 with no session, and is audited
   test('a platform owner, even when allowlisted', async () => {
     await expectRefused(await post('zz_test_owner'));
     expect(auditedReasons()).toEqual(['platform_admin']);
+  });
+
+  test('an account with master SHADOW access, even when allowlisted', async () => {
+    await expectRefused(await post('zz_test_master_coach'));
+    expect(auditedReasons()).toEqual(['master_shadow_access']);
+  });
+
+  test('an account whose gym is not on PPBF_DEV_SIGNIN_ORGANIZATION_IDS, when that is set', async () => {
+    setEnv({ PPBF_DEV_SIGNIN_ORGANIZATION_IDS: 'org-other' });
+    await expectRefused(await post('zz_test_athlete'));
+    expect(auditedReasons()).toEqual(['organization_not_allowlisted']);
   });
 
   test('a local coach (its own sign-in could not mint this session)', async () => {
@@ -269,9 +290,17 @@ describe('success issues the normal session for an allowlisted test account', ()
       actor_account_id: 'zz_test_athlete',
       organization_id: 'org-test',
       entity_id: 'zz_test_athlete',
-      details: { outcome: 'issued', sign_in_method: 'pin' },
+      details: { outcome: 'issued', sign_in_method: 'pin', session_token_hash_prefix: hashToken(cookie!.value).slice(0, 16) },
     });
+    // A prefix, not the hash: enough to find the row, nothing to present.
+    expect(JSON.stringify(event)).not.toContain(hashToken(cookie!.value));
+    expect(JSON.stringify(event)).not.toContain(cookie!.value);
     expect(rateLimit.clearDurableRateLimit).toHaveBeenCalledWith(IP_KEY);
+  });
+
+  test('an account in a gym named on PPBF_DEV_SIGNIN_ORGANIZATION_IDS is admitted', async () => {
+    setEnv({ PPBF_DEV_SIGNIN_ORGANIZATION_IDS: 'org-other, org-test' });
+    expect((await post('zz_test_athlete')).status).toBe(200);
   });
 
   test('a test gym admin gets a microsoft session', async () => {

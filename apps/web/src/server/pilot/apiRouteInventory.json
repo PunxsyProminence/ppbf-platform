@@ -3451,7 +3451,7 @@
     "id": "app/api/pilot/auth/dev-sign-in/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/auth/dev-sign-in",
-    "gate": "none (session); STAGING ONLY: CONTAINER_APP_NAME app-ppbf-staging + staging database connection, PPBF_DEV_SIGNIN_ENABLED, unexpired PPBF_DEV_SIGNIN_EXPIRES_AT, PPBF_DEV_SIGNIN_SECRET header (constant time), account in PPBF_DEV_SIGNIN_ACCOUNT_IDS; durable+volatile per-IP limit",
+    "gate": "none (session); STAGING ONLY: CONTAINER_APP_NAME app-ppbf-staging + staging database connection (pg's parser, no target query parameters), PPBF_DEV_SIGNIN_ENABLED, unexpired PPBF_DEV_SIGNIN_EXPIRES_AT, then a durable+volatile per-IP limit, PPBF_DEV_SIGNIN_SECRET header (constant time), account in PPBF_DEV_SIGNIN_ACCOUNT_IDS (and gym in PPBF_DEV_SIGNIN_ORGANIZATION_IDS when set)",
     "rolesAdmitted": [],
     "athleteData": false,
     "writes": true,
@@ -3459,7 +3459,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Owner request 2026-12-22, to be removed (docs/current/STAGING_DEV_SIGN_IN.md). devSignIn.ts readDevSignInConfig refuses any runtime not identified as staging before reading or writing anything; mintDevSession refuses platform owners and accounts whose own sign-in could not mint the same sign_in_method, and writes the session and its 'dev_signin' audit row in one transaction. Every refusal is a bare 404. Returns account/role/org ids and sets the normal session cookie.",
+    "notes": "Owner request 2026-12-22, to be removed (docs/current/STAGING_DEV_SIGN_IN.md). devSignIn.ts readDevSignInConfig refuses any runtime not identified as staging, and a closed door, before reading or writing anything; mintDevSession refuses platform owners, master SHADOW access and accounts whose own sign-in could not mint the same sign_in_method, and writes the session and its 'dev_signin' audit row in one transaction. Every refusal is a bare 404. Returns account/role/org ids and sets the normal session cookie.",
     "mechanical": {
       "sessionGates": [],
       "authorizationGates": [],

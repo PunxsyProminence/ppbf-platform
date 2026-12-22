@@ -122,10 +122,12 @@ const NO_SESSION_GATE_ALLOWLIST = new Map<string, string>([
       + 'docs/current/STAGING_DEV_SIGN_IN.md). It mints a session, so it cannot '
       + 'require one. devSignIn.ts refuses with a bare 404 unless the runtime is '
       + 'staging by two facts production cannot have (CONTAINER_APP_NAME and the '
-      + 'staging database connection), the enable flag is set, the expiry has '
-      + 'not passed, the secret header matches in constant time behind a per-IP '
-      + 'budget counted first, and the account is allowlisted and not a platform '
-      + 'owner. Every use is audited as dev_signin.',
+      + 'staging database connection, read with pg\'s own parser), the enable '
+      + 'flag is set, the expiry has not passed, the secret header matches in '
+      + 'constant time behind a per-IP budget counted first, and the account is '
+      + 'allowlisted (its gym too, when that list is set), not a platform owner '
+      + 'and without master SHADOW access. Every use past the closed-door and '
+      + 'rate-limit checks is audited as dev_signin.',
   ],
   [
     'app/api/pilot/auth/login/route.ts#POST',

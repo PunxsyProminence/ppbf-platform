@@ -30,6 +30,35 @@ describe('staging is identified by the container app name AND the staging databa
   });
 
   test.each([
+    ['an upper-case host (the same server: DNS ignores case)', 'postgresql://u:p@PPBF-PG-STAGING-AB12CD.POSTGRES.DATABASE.AZURE.COM/ppbf_staging'],
+    ['ordinary query parameters', 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com:5432/ppbf_staging?sslmode=require&application_name=web'],
+  ])('%s passes', (_label, connection) => {
+    expect(isStagingRuntime({ ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: connection })).toBe(true);
+  });
+
+  // pg reads the target with pg-connection-string, where ?host= and ?port=
+  // override the URL. Each of these named staging in the URL and connected,
+  // or could connect, somewhere else (review round 2 on #2968).
+  const STAGING_URL = 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com:5432/ppbf_staging';
+  test.each([
+    ['?host= naming production', `${STAGING_URL}?sslmode=require&host=ppbf-pg-195892.postgres.database.azure.com`],
+    ['?host= naming staging itself', `${STAGING_URL}?host=ppbf-pg-staging-ab12cd.postgres.database.azure.com`],
+    ['?HOST= in capitals', `${STAGING_URL}?HOST=ppbf-pg-195892.postgres.database.azure.com`],
+    ['?host= percent-encoded in the name', `${STAGING_URL}?h%6Fst=ppbf-pg-195892.postgres.database.azure.com`],
+    ['?hostaddr=', `${STAGING_URL}?hostaddr=10.0.0.5`],
+    ['?port=', `${STAGING_URL}?port=6432`],
+    ['?database=', `${STAGING_URL}?database=postgres`],
+    ['?dbname=', `${STAGING_URL}?dbname=postgres`],
+    ['a doubled slash before the database (pg reads /ppbf_staging)', 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com//ppbf_staging'],
+    ['a leading space (pg reads the host as base)', ` ${STAGING_URL}`],
+    ['a trailing space (pg keeps it in the database name)', `${STAGING_URL} `],
+    ['a trailing dot on the host', 'postgresql://u:p@ppbf-pg-staging-ab12cd.postgres.database.azure.com./ppbf_staging'],
+    ['a unix socket path', '/var/run/postgresql ppbf_staging'],
+  ])('%s is refused', (_label, connection) => {
+    expect(isStagingRuntime({ ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: connection })).toBe(false);
+  });
+
+  test.each([
     ['production, with every door variable copied onto it', { ...STAGING, CONTAINER_APP_NAME: 'app-ppbf-production', AZURE_POSTGRES_CONNECTION_STRING: PRODUCTION_DB }],
     ['the production app name over the staging database', { ...STAGING, CONTAINER_APP_NAME: 'app-ppbf-production' }],
     ['the staging app name over the production database', { ...STAGING, AZURE_POSTGRES_CONNECTION_STRING: PRODUCTION_DB }],
@@ -57,7 +86,13 @@ describe('the door variables on staging', () => {
     if (read.ok) {
       expect([...read.config.accountIds]).toEqual(['zz_test_athlete', 'zz_test_coach']);
       expect(read.config.expiresAt.toISOString()).toBe('2026-12-29T12:00:00.000Z');
+      expect(read.config.organizationIds).toBeNull();
     }
+  });
+
+  test('the optional organization allowlist is read when set', () => {
+    const read = readDevSignInConfig({ ...STAGING, PPBF_DEV_SIGNIN_ORGANIZATION_IDS: 'org-test, org-two' }, NOW);
+    expect(read.ok && [...(read.config.organizationIds ?? [])]).toEqual(['org-test', 'org-two']);
   });
 
   test.each([
@@ -75,6 +110,7 @@ describe('the door variables on staging', () => {
     ['secret 31 bytes', { PPBF_DEV_SIGNIN_SECRET: 'x'.repeat(31) }, 'secret_unset'],
     ['allowlist missing', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: undefined }, 'allowlist_unset'],
     ['allowlist only commas', { PPBF_DEV_SIGNIN_ACCOUNT_IDS: ' , ,' }, 'allowlist_unset'],
+    ['organization allowlist set to only commas', { PPBF_DEV_SIGNIN_ORGANIZATION_IDS: ' ,' }, 'allowlist_unset'],
   ])('%s', (_label, change, reason) => {
     expect(reasonFor({ ...STAGING, ...change })).toBe(reason);
   });

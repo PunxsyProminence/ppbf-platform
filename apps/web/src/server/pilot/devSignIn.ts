@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
+import { parse as parseConnectionString } from 'pg-connection-string';
+
 import { homeMembershipRoleSql, sessionCredentialFits, type SignInMethod } from './auth';
 import { writePilotAuditEvent } from './audit';
 import type { AuthProvider } from './authProviders';
@@ -31,15 +33,17 @@ import { computeSessionExpiry } from './sessionPolicy';
  *   2. The database this process connects to is the staging one: database
  *      ppbf_staging on a ppbf-pg-staging-* server (docs/current/
  *      PRODUCTION_STATE.json; production is postgres on ppbf-pg-195892). The
- *      connection string is the pool's own (db.ts), so this is what the
- *      session would be written to, not what the process calls itself
- *      (the same reasoning as credentialPolicy.ts pinLoginPermitted).
+ *      connection string is the pool's own (db.ts), read with pg's own parser,
+ *      so this is what the session would be written to, not what the process
+ *      calls itself (the same reasoning as credentialPolicy.ts
+ *      pinLoginPermitted).
  * Copying the PPBF_DEV_SIGNIN_* variables onto production changes neither.
  *
  * NO REPO-WIDE TEST-ACCOUNT MARKER EXISTS (the cleanup tool's TEST_ID_PATTERNS
  * cover only switched-off logins, and gate_ fixtures only the deploy gate), so
- * the accounts are named in PPBF_DEV_SIGNIN_ACCOUNT_IDS. A platform owner is
- * refused even when named.
+ * the accounts are named in PPBF_DEV_SIGNIN_ACCOUNT_IDS, and optionally their
+ * gyms in PPBF_DEV_SIGNIN_ORGANIZATION_IDS. A platform owner, or an account
+ * with master SHADOW access, is refused even when named.
  */
 
 export const DEV_SIGNIN_SECRET_HEADER = 'x-ppbf-dev-signin-secret';
@@ -51,12 +55,21 @@ export const MIN_SECRET_BYTES = 32;
 export const MAX_EXPIRY_AHEAD_MS = 31 * 24 * 60 * 60 * 1000;
 /** ISO 8601 with a time and an explicit zone: a date alone or a zoneless time is ambiguous. */
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
+/**
+ * Query parameters that would name a target other than the URL's own: pg lets
+ * ?host= and ?port= override the URL (pg-connection-string parse), and libpq
+ * reads ?hostaddr=. Refused whatever their value or case, as
+ * scripts/lib/postgres-write-target.mjs does (Q5 A on #2398); database and
+ * dbname with them, though pg reads the path today.
+ */
+const TARGET_QUERY_PARAMETERS = new Set(['host', 'hostaddr', 'port', 'database', 'dbname']);
 
 export type DevSignInRefusal =
   | 'not_staging' | 'disabled' | 'expiry_unset' | 'expired' | 'expiry_too_far' | 'secret_unset'
   | 'allowlist_unset' | 'rate_limited' | 'bad_secret' | 'no_account_id' | 'not_allowlisted'
   | 'unknown_or_inactive_account' | 'deleted_account' | 'platform_admin' | 'no_organization'
-  | 'organization_not_active' | 'no_membership' | 'credential_mismatch';
+  | 'organization_not_active' | 'organization_not_allowlisted' | 'master_shadow_access' | 'no_membership'
+  | 'credential_mismatch';
 
 type Env = Record<string, string | undefined>;
 
@@ -64,17 +77,33 @@ export interface DevSignInConfig {
   secret: string;
   expiresAt: Date;
   accountIds: ReadonlySet<string>;
+  /** Null when PPBF_DEV_SIGNIN_ORGANIZATION_IDS is unset: no gym limit beyond the accounts'. */
+  organizationIds: ReadonlySet<string> | null;
+}
+
+function idList(value: string | undefined): Set<string> {
+  return new Set((value ?? '').split(',').map((id) => id.trim()).filter(Boolean));
 }
 
 /** Fact 1 and fact 2 above. Reads the environment only; touches no database. */
 export function isStagingRuntime(env: Env): boolean {
   if (env.CONTAINER_APP_NAME !== STAGING_CONTAINER_APP_NAME) return false;
+  const connectionString = env.AZURE_POSTGRES_CONNECTION_STRING ?? '';
   try {
-    // Parsed as the release workflows parse it: URL, lowercased host, decoded path.
-    const url = new URL(env.AZURE_POSTGRES_CONNECTION_STRING ?? '');
-    if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return false;
-    const database = decodeURIComponent(url.pathname.replace(/^\/+/, ''));
-    return STAGING_DATABASE_HOST.test(url.hostname.toLowerCase()) && database === STAGING_DATABASE_NAME;
+    const queryStart = connectionString.indexOf('?');
+    if (queryStart >= 0) {
+      const query = new URLSearchParams(connectionString.slice(queryStart + 1).split('#')[0]);
+      for (const name of query.keys()) {
+        if (TARGET_QUERY_PARAMETERS.has(name.trim().toLowerCase())) return false;
+      }
+    }
+    // pg's own parser (pg/lib/connection-parameters.js), so the host and
+    // database compared are the ones the pool connects to: a leading space,
+    // a doubled slash or a trailing dot reads differently there than in URL.
+    const target = parseConnectionString(connectionString);
+    return typeof target.host === 'string'
+      && STAGING_DATABASE_HOST.test(target.host.toLowerCase())
+      && target.database === STAGING_DATABASE_NAME;
   } catch {
     return false;
   }
@@ -98,10 +127,13 @@ export function readDevSignInConfig(
   const secret = env.PPBF_DEV_SIGNIN_SECRET?.trim() ?? '';
   if (Buffer.byteLength(secret, 'utf8') < MIN_SECRET_BYTES) return refuse('secret_unset');
 
-  const accountIds = new Set((env.PPBF_DEV_SIGNIN_ACCOUNT_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean));
+  const accountIds = idList(env.PPBF_DEV_SIGNIN_ACCOUNT_IDS);
   if (accountIds.size === 0) return refuse('allowlist_unset');
+  // Optional; set to anything (even only commas) it must name a gym.
+  const organizationIds = env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS?.trim() ? idList(env.PPBF_DEV_SIGNIN_ORGANIZATION_IDS) : null;
+  if (organizationIds?.size === 0) return refuse('allowlist_unset');
 
-  return { ok: true, config: { secret, expiresAt, accountIds } };
+  return { ok: true, config: { secret, expiresAt, accountIds, organizationIds } };
 }
 
 /** Constant time whatever the lengths: both sides are hashed to 32 bytes first. */
@@ -146,6 +178,7 @@ interface LockedAccountRow extends AccountDeletionFlag {
   is_platform_owner: boolean;
   auth_provider: AuthProvider;
   active_flag: boolean;
+  has_master_shadow_access: boolean;
   membership_role: PilotRole | null;
 }
 
@@ -166,10 +199,14 @@ export type DevMintResult =
  * suspension either waits for this session (and then revokes it) or is seen
  * here. If the audit row cannot be written, no session exists.
  */
-export async function mintDevSession(accountId: string, notAfter: Date): Promise<DevMintResult> {
+export async function mintDevSession(
+  accountId: string,
+  door: Pick<DevSignInConfig, 'expiresAt' | 'organizationIds'>,
+): Promise<DevMintResult> {
   return withTransaction(async (client) => {
     const account = (await client.query<LockedAccountRow>(
       `select a.account_id, a.role, a.organization_id, a.is_platform_owner, a.auth_provider, a.active_flag,
+              a.has_master_shadow_access,
               ${accountDeletedSql('a')} as account_deleted,
               ${homeMembershipRoleSql('a')} as membership_role
          from pilot.accounts a
@@ -183,10 +220,13 @@ export async function mintDevSession(accountId: string, notAfter: Date): Promise
     if (account.is_platform_owner || account.role === 'platform_owner' || account.membership_role === 'platform_owner') {
       return refuse('platform_admin');
     }
+    // Master SHADOW access reaches across gyms' SHADOW data: not for a test door.
+    if (account.has_master_shadow_access) return refuse('master_shadow_access');
     if (isDeletedAccount(account)) return refuse('deleted_account');
     if (!account.active_flag) return refuse('unknown_or_inactive_account');
     const organizationId = account.organization_id;
     if (!organizationId) return refuse('no_organization');
+    if (door.organizationIds && !door.organizationIds.has(organizationId)) return refuse('organization_not_allowlisted');
     const organization = (await client.query<{ status: string | null }>(
       'select o.status from pilot.organizations o where o.organization_id = $1 for share',
       [organizationId],
@@ -204,12 +244,15 @@ export async function mintDevSession(accountId: string, notAfter: Date): Promise
 
     const token = createOpaqueToken();
     const normal = computeSessionExpiry();
-    // A dev session also ends when the door does.
-    const expiresAt = normal.getTime() < notAfter.getTime() ? normal : notAfter;
+    // A dev session also ends when the door does. Labelling mode started from
+    // one mints its own 60-minute row (auth.ts startLabellingMode), which can
+    // outlast the door by up to an hour; the docs' close-now step revokes it.
+    const expiresAt = normal.getTime() < door.expiresAt.getTime() ? normal : door.expiresAt;
+    const tokenHash = hashToken(token);
     await client.query(
       `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
        values ($1, $2, $3, $4, $5)`,
-      [hashToken(token), account.account_id, organizationId, expiresAt, signInMethod],
+      [tokenHash, account.account_id, organizationId, expiresAt, signInMethod],
     );
     await writePilotAuditEvent({
       event_type: 'dev_signin',
@@ -218,7 +261,13 @@ export async function mintDevSession(accountId: string, notAfter: Date): Promise
       organization_id: organizationId,
       entity_type: 'account',
       entity_id: account.account_id,
-      details: { outcome: 'issued', sign_in_method: signInMethod, session_expires_at: expiresAt.toISOString() },
+      details: {
+        outcome: 'issued',
+        sign_in_method: signInMethod,
+        session_expires_at: expiresAt.toISOString(),
+        // Finds the row (token_hash like '<prefix>%') without storing a credential.
+        session_token_hash_prefix: tokenHash.slice(0, 16),
+      },
     }, client);
 
     return {

@@ -54,18 +54,22 @@ function notFound(): NextResponse {
  * STAGING-ONLY development sign-in for allowlisted test accounts
  * (devSignIn.ts; docs/current/STAGING_DEV_SIGN_IN.md). Linked from no page.
  *
- * Every refusal is the same bare 404. Off staging the route returns before
- * anything is read or written: no rate-limit bucket, no audit row, so a
- * production database never receives a row from this route. On staging every
- * attempt is first counted per IP, before any other gate and before the
- * secret is compared (the bootstrap route's order); a success clears the
- * bucket. Every outcome past the limiter is audited as event 'dev_signin'. A
- * limited attempt is logged, not audited, so the limiter also bounds the
- * audit rows a stranger can cause.
+ * Every refusal is the same bare 404. Off staging, or with the door closed
+ * (disabled, expiry unset or past, secret or allowlist unset), the route
+ * returns before anything is read or written: no rate-limit bucket, no audit
+ * row, so a production database never receives a row from this route and a
+ * closed door costs nothing. With the door open, every attempt is first
+ * counted per IP, before the secret is compared (the bootstrap route's
+ * order); a success clears the bucket. Every outcome from the secret check on
+ * is audited as event 'dev_signin'. A limited attempt is logged, not audited,
+ * so the per-IP limit also bounds the audit rows a stranger can cause.
  */
 export async function POST(request: NextRequest) {
   const gate = readDevSignInConfig(process.env, new Date());
-  if (!gate.ok && gate.reason === 'not_staging') return notFound();
+  if (!gate.ok) {
+    console.warn('pilot-dev-signin refused', { reason: gate.reason });
+    return notFound();
+  }
 
   try {
     const ipKey = `dev_signin_ip:${getClientIp(request)}`;
@@ -73,7 +77,6 @@ export async function POST(request: NextRequest) {
       console.warn('pilot-dev-signin refused', { reason: 'rate_limited' });
       return notFound();
     }
-    if (!gate.ok) return await refuse(gate.reason, null);
     if (!devSignInSecretMatches(request.headers.get(DEV_SIGNIN_SECRET_HEADER), gate.config.secret)) {
       return await refuse('bad_secret', null);
     }
@@ -84,7 +87,7 @@ export async function POST(request: NextRequest) {
     if (!accountId || accountId.length > MAX_ACCOUNT_ID_LENGTH) return await refuse('no_account_id', accountId || null);
     if (!gate.config.accountIds.has(accountId)) return await refuse('not_allowlisted', accountId);
 
-    const minted = await mintDevSession(accountId, gate.config.expiresAt);
+    const minted = await mintDevSession(accountId, gate.config);
     if (!minted.ok) return await refuse(minted.reason, accountId);
 
     await clearDurableRateLimit(ipKey);
