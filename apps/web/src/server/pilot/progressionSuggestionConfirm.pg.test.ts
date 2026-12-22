@@ -151,7 +151,7 @@ async function filed(athleteId: string): Promise<number> {
 
 beforeEach(() => {
   (requirePrincipal as jest.Mock).mockResolvedValue({
-    accountId: COACH_ID, role: 'coach', organizationId: ORG_ID, athleteId: undefined,
+    accountId: COACH_ID, role: 'coach', organizationId: ORG_ID, athleteId: null,
     sessionToken: 'token', authProvider: 'ppbf_local',
   } as PilotPrincipal);
 });
