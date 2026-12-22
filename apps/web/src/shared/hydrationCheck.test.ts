@@ -42,6 +42,18 @@ describe('a refractometer reading', () => {
     expect(result.line).toBe(`Refractometer reading ${gravity.toFixed(3)}: not below 1.020; a retest counts after 48 hours.`);
   });
 
+  it('is judged on the same 3-decimal value it shows: 1.0195 and 1.0199 read 1.020 and do not meet it; 1.0194 reads 1.019 and does', () => {
+    for (const gravity of [1.0195, 1.0199]) {
+      const result = checkHydrationReading(refractometer(gravity));
+      expect({ gravity, outcome: result.outcome, specificGravity: result.specificGravity, line: result.line }).toEqual({
+        gravity, outcome: 'at_or_above_cutoff', specificGravity: 1.02, line: 'Refractometer reading 1.020: not below 1.020; a retest counts after 48 hours.',
+      });
+      // The same rounding decides whether an earlier reading starts a wait.
+      expect(checkHydrationReading(refractometer(1.01, hoursAfter(1)), [refractometer(gravity)])).toMatchObject({ outcome: 'retest_too_soon' });
+    }
+    expect(checkHydrationReading(refractometer(1.0194))).toMatchObject({ outcome: 'below_cutoff', specificGravity: 1.019, line: 'Refractometer reading 1.019: below 1.020, meets this step.' });
+  });
+
   it('taken less than 48 hours after one at or above 1.020 does not count, however low it reads', () => {
     const failed = refractometer(1.024);
     for (const hours of [0, 1, 24, 47.99]) {
@@ -66,12 +78,43 @@ describe('a refractometer reading', () => {
     expect(checkHydrationReading(refractometer(1.01, hoursAfter(20)), [refractometer(1.012)])).toMatchObject({ outcome: 'below_cutoff' });
   });
 
+  it('with two failures inside the wait, a retest counts after the later one\'s wait, in either order', () => {
+    const failures = [refractometer(1.022, hoursAfter(10)), refractometer(1.025, hoursAfter(30))];
+    for (const earlier of [failures, [...failures].reverse()]) {
+      expect(checkHydrationReading(refractometer(1.01, hoursAfter(40)), earlier)).toMatchObject({ outcome: 'retest_too_soon', retestNotBefore: hoursAfter(78) });
+    }
+  });
+
+  it('a reading at or above 1.020 inside a wait starts its own: 1.025 at 0 h, then 1.030 at 24 h, so a retest counts at 72 h', () => {
+    const first = refractometer(1.025);
+    const second = checkHydrationReading(refractometer(1.03, hoursAfter(24)), [first]);
+    expect(second).toMatchObject({ outcome: 'retest_too_soon', meetsCriterion: false, retestNotBefore: hoursAfter(72) });
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(50)), [first, refractometer(1.03, hoursAfter(24))])).toMatchObject({ outcome: 'retest_too_soon', retestNotBefore: hoursAfter(72) });
+    expect(checkHydrationReading(refractometer(1.01, hoursAfter(72)), [first, refractometer(1.03, hoursAfter(24))])).toMatchObject({ outcome: 'below_cutoff' });
+  });
+
+  it('skips a copy of itself in `earlier` (same method, instant and value), but not another reading at the same instant', () => {
+    const reading = refractometer(1.025);
+    for (const copy of [{ ...reading }, { ...reading, testedAt: '2026-12-01T15:00:00.000+00:00' }, { ...reading, specificGravity: 1.0250001 }]) {
+      const result = checkHydrationReading(reading, [copy]);
+      expect(result).toMatchObject({ outcome: 'at_or_above_cutoff', retestNotBefore: hoursAfter(48) });
+      expect(result.line).toBe('Refractometer reading 1.025: not below 1.020; a retest counts after 48 hours.');
+    }
+    expect(checkHydrationReading(refractometer(1.01), [refractometer(1.025)])).toMatchObject({ outcome: 'retest_too_soon', meetsCriterion: false });
+  });
+
   it('fails closed: no number, a number below water, not a number, or a time with no zone does not meet it', () => {
     for (const reading of [refractometer(null), refractometer(Number.NaN), refractometer(Number.POSITIVE_INFINITY), refractometer(0.99), refractometer(1.01, '2026-12-01T15:00:00'), refractometer(1.01, 'yesterday')]) {
       expect(checkHydrationReading(reading)).toMatchObject({ outcome: 'unreadable', meetsCriterion: false });
     }
-    // A failure whose time cannot be read leaves the wait unknown, so a later low reading does not count.
-    expect(checkHydrationReading(refractometer(1.005, hoursAfter(100)), [refractometer(1.03, 'not a time')])).toMatchObject({ outcome: 'retest_too_soon', meetsCriterion: false, retestNotBefore: null });
+    // A failure whose time cannot be read leaves the wait unknown, so a later low reading does not count, and the line says why.
+    const unknown = checkHydrationReading(refractometer(1.005, hoursAfter(100)), [refractometer(1.03, 'not a time')]);
+    expect(unknown).toMatchObject({ outcome: 'retest_too_soon', meetsCriterion: false, retestNotBefore: null });
+    expect(unknown.line).toBe('Refractometer reading 1.005: an earlier reading at 1.020 or above has no readable time, so the wait cannot be checked; this reading does not count for this step.');
+    // With a known failure inside the wait as well, the line names the wait, and when a retest counts is still unknown.
+    const both = checkHydrationReading(refractometer(1.005, hoursAfter(1)), [refractometer(1.03, 'not a time'), refractometer(1.024)]);
+    expect(both).toMatchObject({ outcome: 'retest_too_soon', retestNotBefore: null });
+    expect(both.line).toBe('Refractometer reading 1.005: taken within 48 hours of a reading at 1.020 or above, so it does not count for this step.');
   });
 });
 

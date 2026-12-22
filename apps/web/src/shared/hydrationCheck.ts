@@ -4,7 +4,8 @@
  *
  * What D20 decided, and how this file holds it:
  * - A reading meets the criterion only when it is a REFRACTOMETER reading of urine specific gravity BELOW 1.020 (NATA 2011, S7). 1.020 itself
- *   does not. The numbers are read from HYDRATION_TEST_YOUTH in nutritionRecoverySources.ts, never restated here.
+ *   does not. The numbers are read from HYDRATION_TEST_YOUTH in nutritionRecoverySources.ts, never restated here. A reading is rounded to
+ *   3 decimals (half up) before it is judged, so the number shown is the number judged: 1.0195 reads 1.020 and does not meet it.
  * - After a refractometer reading at 1.020 or above, a retest waits 48 hours (MSHSAA 2025-26, S9). A reading taken sooner does not meet the
  *   criterion, whatever it reads.
  * - Every result keeps the method, the time the sample was tested and the source-policy version it was judged under.
@@ -83,6 +84,7 @@ export interface HydrationCheckResult {
   readonly method: HydrationMethod;
   readonly methodLabel: string;
   readonly lowerConfidence: boolean;
+  /** The reading rounded to 3 decimals: the value judged, shown and stored (M7 plans numeric(5,3)). As given when it is not a usable number. */
   readonly specificGravity: number | null;
   readonly testedAt: string;
   readonly policyVersion: string;
@@ -101,28 +103,44 @@ function instant(text: string): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-/** Water reads 1.000, so a urine reading below it is a slip, not a reading; it fails closed. */
-function usable(gravity: number | null): gravity is number {
-  return typeof gravity === 'number' && Number.isFinite(gravity) && gravity >= 1;
+/**
+ * The reading in thousandths, rounded half up (1.0195 -> 1020), so the verdict, the line and a 3-decimal store all hold the same value.
+ * null when it is not a usable number. Water reads 1.000, so a urine reading below it is a slip, not a reading; it fails closed.
+ */
+function thousandths(gravity: number | null): number | null {
+  if (typeof gravity !== 'number' || !Number.isFinite(gravity)) return null;
+  const value = Math.round(Number((gravity * 1000).toFixed(6)));
+  return value >= 1000 ? value : null;
 }
 
-const cutoffText = () => HYDRATION_CRITERION.specificGravityBelow.toFixed(3);
+const asText = (value: number) => (value / 1000).toFixed(3);
+
+/** Another copy of the same reading (same method, instant and 3-decimal value), as a database read can return it. */
+function sameReading(a: HydrationReading, b: HydrationReading): boolean {
+  if (a === b) return true;
+  if (a.method !== b.method || thousandths(a.specificGravity) !== thousandths(b.specificGravity)) return false;
+  const atA = instant(a.testedAt);
+  return atA === null ? a.testedAt === b.testedAt : atA === instant(b.testedAt);
+}
 
 /**
- * Judge one reading against the criterion. `earlier` is the athlete's other readings (any order, any method); only a refractometer reading at or
- * above the cutoff, tested within the wait before this one, affects it. Fails closed: anything it cannot read does not meet the criterion.
+ * Judge one reading against the criterion. `earlier` is the athlete's other readings, in any order and of any method, and should not include
+ * the reading itself (a copy of it, by method, time and value, is skipped). Only a refractometer reading at or above the cutoff, tested within the
+ * wait before this one, affects it. Fails closed: anything it cannot read does not meet the criterion.
  */
 export function checkHydrationReading(reading: HydrationReading, earlier: readonly HydrationReading[] = []): HydrationCheckResult {
   const { specificGravityBelow, retestHours, acceptedMethod } = HYDRATION_CRITERION;
+  const cutoff = Math.round(specificGravityBelow * 1000);
   const methodLabel = HYDRATION_METHOD_LABELS[reading.method] ?? 'Unknown method';
   const lowerConfidence = LOWER_CONFIDENCE.has(reading.method);
-  const shown = usable(reading.specificGravity) ? ` ${reading.specificGravity.toFixed(3)}` : '';
+  const value = thousandths(reading.specificGravity);
+  const shown = value === null ? '' : ` ${asText(value)}`;
   const base = {
-    method: reading.method, methodLabel, lowerConfidence, specificGravity: reading.specificGravity, testedAt: reading.testedAt,
-    policyVersion: HYDRATION_CHECK_POLICY_VERSION,
+    method: reading.method, methodLabel, lowerConfidence, specificGravity: value === null ? reading.specificGravity : value / 1000,
+    testedAt: reading.testedAt, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
   };
-  const result = (outcome: HydrationOutcome, retestNotBefore: string | null, line: string): HydrationCheckResult => (
-    { ...base, outcome, meetsCriterion: outcome === 'below_cutoff', retestNotBefore, line }
+  const result = (outcome: HydrationOutcome, retestNotBefore: number | null, line: string): HydrationCheckResult => (
+    { ...base, outcome, meetsCriterion: outcome === 'below_cutoff', retestNotBefore: retestNotBefore === null ? null : new Date(retestNotBefore).toISOString(), line }
   );
 
   if (reading.method !== acceptedMethod) {
@@ -131,7 +149,7 @@ export function checkHydrationReading(reading: HydrationReading, earlier: readon
   }
 
   const at = instant(reading.testedAt);
-  if (!usable(reading.specificGravity) || at === null) {
+  if (value === null || at === null) {
     return result('unreadable', null, `${methodLabel} reading with no usable number or time: does not meet this step.`);
   }
 
@@ -139,24 +157,27 @@ export function checkHydrationReading(reading: HydrationReading, earlier: readon
   let waitEnds: number | null = null;
   let unknownWait = false;
   for (const other of earlier) {
-    if (other === reading || other.method !== acceptedMethod) continue;
-    if (!usable(other.specificGravity) || other.specificGravity < specificGravityBelow) continue;
+    if (other.method !== acceptedMethod || sameReading(other, reading)) continue;
+    const otherValue = thousandths(other.specificGravity);
+    if (otherValue === null || otherValue < cutoff) continue;
     const otherAt = instant(other.testedAt);
     if (otherAt === null) { unknownWait = true; continue; }
-    if (otherAt <= at && at - otherAt < waitMs) waitEnds = Math.max(waitEnds ?? 0, otherAt + waitMs);
+    if (otherAt <= at && at - otherAt < waitMs) waitEnds = waitEnds === null ? otherAt + waitMs : Math.max(waitEnds, otherAt + waitMs);
   }
   if (waitEnds !== null || unknownWait) {
-    return result(
-      'retest_too_soon', waitEnds === null ? null : new Date(waitEnds).toISOString(),
-      `${methodLabel} reading${shown}: taken within ${retestHours} hours of a reading at ${cutoffText()} or above, so it does not count for this step.`,
-    );
+    // A reading at or above the cutoff inside a wait starts its own wait too, so a retest counts only after the later of the two.
+    const retest = unknownWait ? null : Math.max(waitEnds as number, value >= cutoff ? at + waitMs : 0);
+    const line = waitEnds !== null
+      ? `${methodLabel} reading${shown}: taken within ${retestHours} hours of a reading at ${asText(cutoff)} or above, so it does not count for this step.`
+      : `${methodLabel} reading${shown}: an earlier reading at ${asText(cutoff)} or above has no readable time, so the wait cannot be checked; this reading does not count for this step.`;
+    return result('retest_too_soon', retest, line);
   }
 
-  if (reading.specificGravity < specificGravityBelow) {
-    return result('below_cutoff', null, `${methodLabel} reading${shown}: below ${cutoffText()}, meets this step.`);
+  if (value < cutoff) {
+    return result('below_cutoff', null, `${methodLabel} reading${shown}: below ${asText(cutoff)}, meets this step.`);
   }
   return result(
-    'at_or_above_cutoff', new Date(at + waitMs).toISOString(),
-    `${methodLabel} reading${shown}: not below ${cutoffText()}; a retest counts after ${retestHours} hours.`,
+    'at_or_above_cutoff', at + waitMs,
+    `${methodLabel} reading${shown}: not below ${asText(cutoff)}; a retest counts after ${retestHours} hours.`,
   );
 }
