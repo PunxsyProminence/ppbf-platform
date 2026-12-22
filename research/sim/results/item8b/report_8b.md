@@ -14,6 +14,10 @@ worst corner and the next worst cell, the 17 pairs), or computed from the twin's
 function (the 15,876 1-5 arrangements) and from the Wilson interval with a Bonferroni z. The spread
 probe is the review's, REPORTED.
 
+Round 3 (after the reviews of `2135c84c4122328025c9a9ced44e2fe411c3f9c9`): each plain-series
+abstention figure names its exact cell set, recomputed from `exploration_plain.json`. Wording
+only; nothing re-run.
+
 ## Pins and order of events (UTC, 2026-12-22)
 
 | step | commit | time | processes |
@@ -69,9 +73,15 @@ probe is the review's, REPORTED.
    phase lengths at trend <= 0.05, but mostly by abstaining.
    - The 0.2 ceiling alone refuses 58 of the 120 orderings of a flat 5-point baseline without
      ties (|S| >= 4, 48%).
-   - With the dual criterion's own trend screen, 49.7-55.7% of flat, trendless null series with 5
-     baseline points come back "baseline unstable".
-   - Over all plain null series it is 36-73% (mean 56%, against 13% at OPEN).
+   - Share of null series called "baseline unstable" (the ceiling plus the dual criterion's own
+     trend screen) under 0.88 / 0.2, from `exploration_plain.json`, by exact cell set:
+     - 5 v 5, trend 0, phi 0, the three scales (3 cells): 49.7-55.7%;
+     - every trendless cell with five baseline points (5 v 5 and 5 v 10, trend 0, phi 0-0.6, three
+       scales; 24 cells): 48.7-67.5%, mean 59.2%. At phi 0 only (6 cells): 48.7-57.0%;
+     - the 216 pre-registered decision-scope null cells (six phases, trend 0, 0.02, 0.05, phi 0-0.6,
+       three scales): 36.3-73.4%, mean 56.2%, against 3.7-24.3%, mean 13.0%, at OPEN;
+     - all 288 plain null cells (adding trend 0.1): 36.3-75.6%, mean 57.3% (OPEN 3.7-31.5%, mean
+       14.7%).
    - 1 SD power falls to 11.9% (OPEN 26.3%).
 5. **Neither pair holds on the other's scope.** The gap pair fails 3 plain cells (worst 5.45%;
    hold-out 2, 5.03%). The plain pair fails the gap scope with every variant.
@@ -207,8 +217,8 @@ still abstains until a v2 bar is ratified (D2). Limits:
    outcomes share verdict test C with the lesson bar. Whether that means the same floor and
    ceiling values for gap outcomes and lessons is a ratification call; this run proposes two
    different pairs.
-2. Whether Decision 2's ceiling 0.2 is acceptable when it abstains on about half of all plain
-   series, or whether the lesson bar should be judged per phase (all six per-phase picks confirmed).
+2. Whether Decision 2's ceiling 0.2 is acceptable when it abstains on a mean 56.2% of the
+   decision-scope null series (216 cells), or whether the lesson bar should be judged per phase (all six per-phase picks confirmed).
 3. Whether a 1-in-10 detection rate is acceptable for gap outcomes. Longer phases do not
    obviously help once the values are tightened to hold: the plain per-phase picks find a 1 SD
    step 12.3-14.3% of the time from 5 v 5 to 10 v 10. Under D8 the gap judgment stays at 5 v 5.
