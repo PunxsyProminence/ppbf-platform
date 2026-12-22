@@ -14,7 +14,7 @@ import {
 
 // The pure rules (NUTRI-2 N2-8a part 1; plan 2.2 to 2.4; App Overwatch's rulings of 2026-12-19).
 const NONE: RuleFacts = {
-  fatigue: [], soreness: [], energy: [], sessionQuality: [], sleepHours: [], sleepTargetLow: null, intakeKcal: [], kcalTarget: null, intakeProteinG: [], proteinTargetG: null,
+  fatigue: [], soreness: [], energy: [], sessionQuality: [], sleepHours: [], sleepTargetLow: null, intakeKcal: [], kcalTarget: null, kcalTargetMax: null, intakeProteinG: [], proteinTargetG: null, proteinTargetMaxG: null,
   weeklyLossPercent: null, planCeilingPercent: null, planActive: null, planTargetKg: null, planMinimumKg: null, dosesOutsideRange: null,
 };
 const facts = (over: Partial<RuleFacts> = {}): RuleFacts => ({ ...NONE, ...over });
@@ -120,6 +120,50 @@ describe('the day-count rules', () => {
     expect(state('intake_kcal_below_target', setting, facts({ kcalTarget: 2500, intakeKcal: [] }))).toBe('not_enough_data');
     expect(state('intake_kcal_below_target', setting, facts({ kcalTarget: 2500, intakeKcal: [2500, 2500, 2500, 2500, 2500, 2500, 2500] }))).toBe('inside'); // at the target is not below it
     expect(evaluateRule('intake_protein_below_target', on({ min_days: 1 }), facts({ proteinTargetG: 150, intakeProteinG: [100] }))).toMatchObject({ state: 'outside', observed: 1, limit: 150 });
+  });
+});
+
+describe('the overage rules: only above a valid top of the coach\'s own range (build item 25, D16)', () => {
+  const setting = on({ min_days: 3 });
+  const RULES = [
+    ['intake_kcal_above_target', 'intakeKcal', 'kcalTarget', 'kcalTargetMax'],
+    ['intake_protein_above_target', 'intakeProteinG', 'proteinTargetG', 'proteinTargetMaxG'],
+  ] as const;
+
+  it.each(RULES)('%s: days above the top reach the coach\'s day count; exactly at the top is not above it', (key, series, low, top) => {
+    const range = { [low]: 100, [top]: 200 };
+    expect(evaluateRule(key, setting, facts({ ...range, [series]: [201, 250, 300, 150, null, null, null] }))).toMatchObject({ state: 'outside', observed: 3, limit: 200 });
+    expect(state(key, setting, facts({ ...range, [series]: [200, 200, 200, 200, 200, 200, 200] }))).toBe('inside');
+    expect(state(key, setting, facts({ ...range, [series]: [201, 201, 150, 150, 150, 150, 150] }))).toBe('inside');
+    // Unlogged days are unknown, not clear.
+    expect(state(key, setting, facts({ ...range, [series]: [201, 201, 150, 150, 150, 150, null] }))).toBe('not_enough_data');
+    expect(state(key, setting, facts({ ...range, [series]: [] }))).toBe('not_enough_data');
+    // Below the range is the other rule's business.
+    expect(state(key, setting, facts({ ...range, [series]: [1, 1, 1, 1, 1, 1, 1] }))).toBe('inside');
+    // A top alone ("up to 200") is a valid top, and equal ends are one number.
+    expect(state(key, setting, facts({ [low]: null, [top]: 200, [series]: [201, 201, 201] }))).toBe('outside');
+    expect(state(key, setting, facts({ [low]: 200, [top]: 200, [series]: [201, 201, 201] }))).toBe('outside');
+  });
+
+  it.each(RULES)('%s: no range, no top, a reversed range or an unusable top is unknown, never an alert and never clear', (key, series, low, top) => {
+    const high = [9999, 9999, 9999, 9999, 9999, 9999, 9999];
+    for (const range of [{}, { [low]: 100 }, { [low]: 300, [top]: 200 }, { [top]: Number.NaN }]) {
+      expect({ range, result: evaluateRule(key, setting, facts({ ...range, [series]: high })) }).toEqual({ range, result: expect.objectContaining({ state: 'not_enough_data', observed: null, limit: null }) });
+    }
+  });
+
+  it('a cited range is information: protein far above every cited number is no alert without a coach\'s top, nor inside the coach\'s range', () => {
+    const grams = [400, 400, 400, 400, 400, 400, 400]; // 5 g/kg for 80 kg; the pinned general reference ends at 2
+    expect(state('intake_protein_above_target', setting, facts({ proteinTargetG: 100, intakeProteinG: grams }))).toBe('not_enough_data');
+    expect(state('intake_protein_above_target', setting, facts({ proteinTargetG: 100, proteinTargetMaxG: 450, intakeProteinG: grams }))).toBe('inside');
+  });
+
+  it('the label says which side of the range, with no number and no word about the body', () => {
+    const label = labelFor(evaluateRules({ intake_kcal_above_target: setting, intake_protein_above_target: setting }, facts({
+      kcalTarget: 2000, kcalTargetMax: 2500, intakeKcal: [3000, 3000, 3000], proteinTargetG: 100, proteinTargetMaxG: 150, intakeProteinG: [200, 200, 200],
+    })));
+    expect(label.text).toBe('Check first: calories above the coach\'s range, protein above the coach\'s range');
+    expect(label.text).not.toMatch(/\d|fat|muscle|fluid|growth/i);
   });
 });
 

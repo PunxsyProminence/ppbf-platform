@@ -114,6 +114,18 @@ test('a linked parent reads their child\'s weight and flag', async () => {
   expect(payload.body_mass).toMatchObject({ latest: { kilograms: 56.4 }, flagged: true });
 });
 
+test('the parent\'s answer has no gain-side sentence: that is the coach\'s only (build item 25, D17)', async () => {
+  mockQuery.mockImplementation(async () => [
+    { observation_id: 'a', numeric_value: 80, unit: 'kilograms', observed_at: new Date(NOW.getTime() - 6 * DAY) },
+    { observation_id: 'b', numeric_value: 70, unit: 'kilograms', observed_at: new Date(NOW.getTime() - 3 * DAY) },
+    { observation_id: 'c', numeric_value: 75, unit: 'kilograms', observed_at: new Date(NOW.getTime()) },
+  ]);
+  const { payload } = await readAs({}, 'ath-child');
+  expect(payload.body_mass).toMatchObject({ flagged: true, flag_text: expect.stringMatching(/^Weight down 12\.5%/) });
+  expect(payload.body_mass).not.toHaveProperty('gain_flag_text');
+  expect(JSON.stringify(payload)).not.toContain('Weight up');
+});
+
 test('a guardian link that outlived the child turning 18 shows nothing: adults have no parent surface', async () => {
   const { status, payload } = await readAs({}, 'ath-grown');
   expect(status).toBe(200);

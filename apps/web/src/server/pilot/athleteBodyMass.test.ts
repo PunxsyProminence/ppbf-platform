@@ -3,6 +3,7 @@ import {
   bodyMassInputError,
   recordCheckInBodyMass,
   summarizeBodyMass,
+  summarizeBodyMassForCoach,
   toKilograms,
 } from './athleteBodyMass';
 import { query } from './db';
@@ -74,6 +75,55 @@ describe('recordCheckInBodyMass', () => {
       observedAt: '2026-10-04T17:00:00.000Z',
       createdByAccountId: 'acct-1',
     }));
+  });
+});
+
+describe('summarizeBodyMassForCoach: the gain side checked on its own (build item 25, D17)', () => {
+  const rows = (...points: Array<[number, number]>) => mockQuery.mockResolvedValue(points.map(([daysAgo, kilograms], index) => ({
+    observation_id: `obs-${index}`, numeric_value: kilograms, unit: 'kilograms', observed_at: new Date(NOW.getTime() - daysAgo * 24 * 60 * 60 * 1_000),
+  })));
+  const read = () => summarizeBodyMassForCoach('org-1', 'ath-1', NOW);
+
+  test('a larger loss no longer hides a gain: both sentences, and everything the other readers get is unchanged', async () => {
+    rows([6, 80], [3, 70], [0, 75]);
+    const coach = await read();
+    expect(coach.flag_text).toBe('Weight down 12.5% in 3 days (176.4 lb → 154.3 lb). Check in with the athlete.');
+    expect(coach.gain_flag_text).toBe('Weight up 7.1% in 3 days (154.3 lb → 165.3 lb). Check in with the athlete.');
+    const { gain_flag_text: _gain, ...rest } = coach;
+    expect(_gain).not.toMatch(/fat|muscle|fluid|growth/i);
+    expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW));
+  });
+
+  test('the threshold is the existing one: exactly 5% up is no gain flag, 5.04% is', async () => {
+    rows([6, 120], [3, 100], [0, 105]);
+    expect(await read()).toMatchObject({ flagged: true, gain_flag_text: null, threshold_percent: 5, window_days: 7 });
+    rows([6, 120], [3, 100], [0, 105.04]);
+    expect((await read()).gain_flag_text).toMatch(/^Weight up 5\.0%/);
+  });
+
+  test('the window is the existing one: a gain from over seven days back is not counted', async () => {
+    rows([7.1, 70], [3, 85], [0, 76]);
+    expect(await read()).toMatchObject({ flag_text: expect.stringMatching(/^Weight down 10\.6%/), gain_flag_text: null });
+  });
+
+  test('a gain that is the larger change gives the same sentence twice, so a screen shows one', async () => {
+    rows([7, 70], [3, 68], [0, 75]);
+    const coach = await read();
+    expect(coach.flag_text).toMatch(/^Weight up 10\.3%/);
+    expect(coach.gain_flag_text).toBe(coach.flag_text);
+    // Equal changes: both picks take the seven-day comparison.
+    rows([7, 70], [6, 70], [0, 77]);
+    const tied = await read();
+    expect(tied.gain_flag_text).toBe(tied.flag_text);
+  });
+
+  test('only losses, or one weigh-in, or none: no gain sentence', async () => {
+    rows([6, 80], [0, 70]);
+    expect(await read()).toMatchObject({ flagged: true, gain_flag_text: null });
+    rows([0, 70]);
+    expect((await read()).gain_flag_text).toBeNull();
+    rows();
+    expect((await read()).gain_flag_text).toBeNull();
   });
 });
 

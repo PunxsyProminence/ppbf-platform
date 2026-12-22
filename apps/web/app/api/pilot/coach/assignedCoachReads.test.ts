@@ -10,7 +10,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import { getTodayCheckIn, listRecentCheckIns } from '@/src/server/pilot/athleteCheckIns';
 import { listAthleteCompetitionHistory } from '@/src/server/pilot/externalCompetition';
 import { getTodaySessionNote } from '@/src/server/pilot/sessionNotes';
-import { summarizeBodyMass } from '@/src/server/pilot/athleteBodyMass';
+import { summarizeBodyMassForCoach } from '@/src/server/pilot/athleteBodyMass';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 /**
@@ -54,7 +54,7 @@ jest.mock('@/src/server/pilot/athleteBodyMass', () => {
     ...actual,
     // Adult athlete: past the youth rule, so only the ruling-2 gate can refuse.
     bodyMassVisibleTo: jest.fn(async () => true),
-    summarizeBodyMass: jest.fn(async () => ({ latest: null, correctable_entries: [] })),
+    summarizeBodyMassForCoach: jest.fn(async () => ({ latest: null, correctable_entries: [] })),
   };
 });
 
@@ -107,7 +107,7 @@ const ROUTES = [
   { name: 'athlete-sleep-trend', handler: getSleepTrend, reader: listRecentCheckIns },
   { name: 'athlete-competition-history', handler: getCompetitionHistory, reader: listAthleteCompetitionHistory },
   { name: 'athlete-session-note', handler: getSessionNote, reader: getTodaySessionNote },
-  { name: 'athlete-body-mass', handler: getBodyMass, reader: summarizeBodyMass },
+  { name: 'athlete-body-mass', handler: getBodyMass, reader: summarizeBodyMassForCoach },
 ] as const;
 
 async function readAs(route: (typeof ROUTES)[number], caller: Partial<PilotPrincipal>, athleteId = 'ath-marisol') {

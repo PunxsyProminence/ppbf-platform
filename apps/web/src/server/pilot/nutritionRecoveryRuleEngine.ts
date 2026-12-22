@@ -24,6 +24,9 @@ import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
  * warns, plan 2.4). intake_*_below_target: the logged amount below the target on at least min_days days of the last 7 (plan 2.1). A day with no log is not "below": but
  * if the unlogged days could still bring the count to min_days, the answer is not_enough_data, not inside.
  *
+ * intake_*_above_target (build item 25, D16): the same count, of days ABOVE THE TOP of the coach's own range. The top is the only limit: a cited range or a published
+ * distribution range is information for the coach and never a limit here. No top set, or a range whose low end is above its top, is not_enough_data, never an alert.
+ *
  * FACT RULES (need nothing, run on facts; missing facts are not_enough_data): body_mass_descent_above_plan (weekly loss above the plan's ceiling),
  * body_mass_unplanned_loss (weekly loss above the Long Road's about 1% with no active plan; with an active plan the rule does not apply and reads inside),
  * plan_target_below_minimum_weight (both read inside when the athlete is KNOWN to have no plan, planActive === false; unknown stays not enough data),
@@ -61,8 +64,12 @@ export interface RuleFacts {
   readonly sleepTargetLow: number | null;
   readonly intakeKcal: DaySeries;
   readonly kcalTarget: number | null;
+  /** The top of the coach's energy range, as stored; null = no top set. */
+  readonly kcalTargetMax: number | null;
   readonly intakeProteinG: DaySeries;
   readonly proteinTargetG: number | null;
+  /** The top of the coach's protein range in grams a day; null = no top set, or no body mass to work it out from. */
+  readonly proteinTargetMaxG: number | null;
   /** Body mass falling, as a positive percent per week; null = not enough weigh-ins. */
   readonly weeklyLossPercent: number | null;
   /** The plan's weekly ceiling in percent per week; null = no plan. */
@@ -93,6 +100,8 @@ export interface RuleResult {
 export const RULE_INPUT_NAMES: Readonly<Record<RuleKey, string>> = {
   intake_kcal_below_target: 'calories',
   intake_protein_below_target: 'protein',
+  intake_kcal_above_target: 'calories above the coach\'s range',
+  intake_protein_above_target: 'protein above the coach\'s range',
   body_mass_descent_above_plan: 'weight coming off faster than planned',
   body_mass_unplanned_loss: 'weight coming off with no plan',
   plan_target_below_minimum_weight: 'plan target below the minimum weight',
@@ -146,6 +155,10 @@ function isSetUp(key: RuleKey, setting: EffectiveRuleSetting | undefined): boole
   return true;
 }
 
+/** The top of a coach's range when it can be compared with, else null: there must be a top, and a low end (if set) must not be above it. */
+const validTop = (low: number | null, top: number | null): number | null =>
+  (top !== null && Number.isFinite(top) && (low === null || low <= top) ? top : null);
+
 const UNPLANNED_LOSS_PERCENT = (nutritionValue('UNPLANNED_LOSS')?.value as { percentBodyMassPerWeek: number } | null | undefined)?.percentBodyMassPerWeek;
 
 /** One rule's result. Pure. */
@@ -182,6 +195,16 @@ export function evaluateRule(key: RuleKey, setting: EffectiveRuleSetting | undef
       const unlogged = RULE_WINDOW_DAYS - logged.length;
       // Unlogged days are unknown, not clear: if they could still reach the count, say so.
       return result(key, setting, below + unlogged >= minDays ? 'not_enough_data' : 'inside', below, target);
+    }
+    case 'intake_kcal_above_target':
+    case 'intake_protein_above_target': {
+      const kcal = key === 'intake_kcal_above_target';
+      const logged = answered(kcal ? facts.intakeKcal : facts.intakeProteinG);
+      const top = kcal ? validTop(facts.kcalTarget, facts.kcalTargetMax) : validTop(facts.proteinTargetG, facts.proteinTargetMaxG);
+      if (top === null || logged.length === 0) return result(key, setting, 'not_enough_data', null, top);
+      const above = logged.filter((value) => value > top).length;
+      if (above >= minDays) return result(key, setting, 'outside', above, top);
+      return result(key, setting, above + (RULE_WINDOW_DAYS - logged.length) >= minDays ? 'not_enough_data' : 'inside', above, top);
     }
     case 'body_mass_descent_above_plan':
       // No plan is a KNOWN fact (read from a query that succeeded): nothing to be above, so inside. An unknown plan status (null) stays not enough data.

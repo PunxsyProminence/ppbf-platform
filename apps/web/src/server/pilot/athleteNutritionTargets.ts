@@ -433,8 +433,12 @@ export async function readNutritionPlan(actor: ActorIdentity, athleteId: string,
 export interface RuleTargetFacts {
   /** The LOWER end of the energy target in kcal a day ("below target" means below it); null = none set. */
   readonly energyKcalMin: number | null;
+  /** The TOP of the energy target, as stored; null = no top set (a low end alone is allowed). */
+  readonly energyKcalMax: number | null;
   /** The lower end of the protein target in grams per kg a day; null = none set. */
   readonly proteinGPerKgMin: number | null;
+  /** The top of the protein target in grams per kg a day; null = no top set. */
+  readonly proteinGPerKgMax: number | null;
   /** The athlete's newest sleep-target row (a cleared row included: the caller treats both-null as none), or null. */
   readonly sleepTarget: SleepTargetRow | null;
 }
@@ -446,7 +450,7 @@ export interface RuleTargetFacts {
  */
 export async function readRuleTargetFacts(organizationId: string, athleteIds: readonly string[]): Promise<Map<string, RuleTargetFacts>> {
   const facts = new Map<string, RuleTargetFacts>();
-  for (const id of athleteIds) facts.set(id, { energyKcalMin: null, proteinGPerKgMin: null, sleepTarget: null });
+  for (const id of athleteIds) facts.set(id, { energyKcalMin: null, energyKcalMax: null, proteinGPerKgMin: null, proteinGPerKgMax: null, sleepTarget: null });
   if (athleteIds.length === 0) return facts;
   const [targets, sleep] = await Promise.all([
     query<NutritionTargetRow & { athlete_id: string }>(
@@ -462,12 +466,18 @@ export async function readRuleTargetFacts(organizationId: string, athleteIds: re
       [organizationId, athleteIds],
     ),
   ]);
-  const mutable = facts as Map<string, { energyKcalMin: number | null; proteinGPerKgMin: number | null; sleepTarget: SleepTargetRow | null }>;
+  const mutable = facts as Map<string, { -readonly [Field in keyof RuleTargetFacts]: RuleTargetFacts[Field] }>;
   for (const row of targets) {
     const entry = mutable.get(row.athlete_id);
     if (!entry || !isTargetSet(row)) continue;
-    if (row.kind === 'energy_kcal_day') entry.energyKcalMin = row.value_min;
-    if (row.kind === 'protein_g_kg_day') entry.proteinGPerKgMin = row.value_min;
+    if (row.kind === 'energy_kcal_day') {
+      entry.energyKcalMin = row.value_min;
+      entry.energyKcalMax = row.value_max;
+    }
+    if (row.kind === 'protein_g_kg_day') {
+      entry.proteinGPerKgMin = row.value_min;
+      entry.proteinGPerKgMax = row.value_max;
+    }
   }
   for (const row of sleep) {
     const entry = mutable.get(row.athlete_id);

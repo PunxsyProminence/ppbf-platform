@@ -337,8 +337,8 @@ describe('loadRecoveryInputs', () => {
     await target(client, A, 'energy_kcal_day', null, null); // the newest row clears it
     await target(client, A, 'energy_kcal_day', 2500, 2900);
     const read = await loadRecoveryInputs(ORG, [A, B], NOW);
-    expect(read.get(A)!.facts.kcalTarget).toBe(2500);
-    expect(read.get(B)!.facts.kcalTarget).toBeNull();
+    expect(read.get(A)!.facts).toMatchObject({ kcalTarget: 2500, kcalTargetMax: 2900 });
+    expect(read.get(B)!.facts).toMatchObject({ kcalTarget: null, kcalTargetMax: null });
     // Adult default 8 h; the minor (born 2012) is 14: the 13 to 17 default is 8 too, until a coach sets a band.
     expect(read.get(A)!.facts.sleepTargetLow).toBe(8);
     await sleepTarget(client, B, 9, 11);
@@ -350,12 +350,15 @@ describe('loadRecoveryInputs', () => {
   test('body mass: the loss from the unrounded weigh-ins, and the protein target needs a weigh-in inside the window', async () => {
     const client = await useFreshDatabase('rl_mass');
     await target(client, A, 'protein_g_kg_day', 1.5, 2);
-    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts).toMatchObject({ weeklyLossPercent: null, proteinTargetG: null });
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts).toMatchObject({ weeklyLossPercent: null, proteinTargetG: null, proteinTargetMaxG: null });
     await weighIn(client, A, 7, 80);
     await weighIn(client, A, 0, 78);
     const facts = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts;
     expect(facts.weeklyLossPercent).toBeCloseTo(2.5, 6);
     expect(facts.proteinTargetG).toBeCloseTo(117, 6); // 1.5 g/kg x the latest 78 kg
+    expect(facts.proteinTargetMaxG).toBeCloseTo(156, 6); // the top, 2 g/kg x 78 kg
+    await target(client, A, 'protein_g_kg_day', 1.5, null); // a low end alone: no top
+    expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.proteinTargetMaxG).toBeNull();
     // The plan facts are unknown until N2-9a.
     expect(facts).toMatchObject({ planActive: null, planCeilingPercent: null, planTargetKg: null, planMinimumKg: null });
   });

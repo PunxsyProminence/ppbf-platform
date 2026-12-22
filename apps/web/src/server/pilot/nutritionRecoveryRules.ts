@@ -66,7 +66,7 @@ const EMPTY_DAYS: DaySeries = [null, null, null, null, null, null, null];
 /** Every fact unknown: the facts of an athlete nothing was read for. */
 const NOTHING_KNOWN: RuleFacts = {
   fatigue: EMPTY_DAYS, soreness: EMPTY_DAYS, energy: EMPTY_DAYS, sessionQuality: EMPTY_DAYS, sleepHours: EMPTY_DAYS, sleepTargetLow: null,
-  intakeKcal: EMPTY_DAYS, kcalTarget: null, intakeProteinG: EMPTY_DAYS, proteinTargetG: null, weeklyLossPercent: null, ...PLAN_FACTS_UNKNOWN, dosesOutsideRange: null,
+  intakeKcal: EMPTY_DAYS, kcalTarget: null, kcalTargetMax: null, intakeProteinG: EMPTY_DAYS, proteinTargetG: null, proteinTargetMaxG: null, weeklyLossPercent: null, ...PLAN_FACTS_UNKNOWN, dosesOutsideRange: null,
 };
 
 const seriesOf = (days: readonly string[], byDay: ReadonlyMap<string, number>): DaySeries => days.map((day) => byDay.get(day) ?? null);
@@ -220,8 +220,10 @@ export async function loadRecoveryInputs(
       sleepTargetLow: target && athletes && dobById.has(id) ? sleepTargetLowFrom({ dob, override: target.sleepTarget, now }) : null,
       intakeKcal: seriesOf(days, kcalByDay),
       kcalTarget: target?.energyKcalMin ?? null,
+      kcalTargetMax: target?.energyKcalMax ?? null,
       intakeProteinG: seriesOf(days, proteinByDay),
       proteinTargetG: target?.proteinGPerKgMin != null && bodyMassKg !== null ? target.proteinGPerKgMin * bodyMassKg : null,
+      proteinTargetMaxG: target?.proteinGPerKgMax != null && bodyMassKg !== null ? target.proteinGPerKgMax * bodyMassKg : null,
       weeklyLossPercent: mass ? weeklyLossPercentFrom(mass.change) : null,
       ...PLAN_FACTS_UNKNOWN,
       dosesOutsideRange: dosesOutsideRangeFrom(doseChecks),

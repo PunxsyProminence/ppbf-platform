@@ -459,3 +459,26 @@ test('it proposes and calculates nothing: no equation helper, no suggested numbe
   expect(view.container.textContent).not.toMatch(/equation|suggest|recommend|calculate|body mass|weight class|kg of|bmr|rmr|mifflin|cunningham|athlete logged|above|below|on track/i);
   expect(view.container.querySelectorAll('input[value]:not([value=""]):not([type="date"])')).toHaveLength(0);
 });
+
+test('beside each target, for information: energy reads "No published ceiling"; a cited range names its source and the age group, and a minor is never shown the adult number (D16)', async () => {
+  const cited = (kind: string) => screen.queryByTestId(`coach-target-cited-${kind}`)?.textContent ?? null;
+  serve(plan());
+  const adult = await show();
+  expect(cited('energy_kcal_day')).toBe('No published ceiling');
+  expect(cited('protein_g_kg_day')).toBe('For information, adults: 1.4–2 g/kg a day (ISSN position stand on protein and exercise)');
+  // No cited adult range is held for these two outside a weight cut, and none for fluid.
+  for (const kind of ['carbohydrate_g_kg_day', 'fat_g_kg_day', 'fluid_ml_day']) expect({ kind, line: cited(kind) }).toEqual({ kind, line: null });
+  adult.unmount();
+  serve(plan({ athlete_is_minor: true }));
+  const minor = await show();
+  const AAP = '(AAP clinical report on healthy weight-control practices in young athletes)';
+  expect(cited('energy_kcal_day')).toBe('No published ceiling');
+  expect(cited('protein_g_kg_day')).toBe(`For information, under 18: 0.85–1.7 g/kg a day ${AAP}`);
+  expect(cited('carbohydrate_g_kg_day')).toBe(`For information, under 18: 6–10 g/kg a day ${AAP}`);
+  expect(cited('fat_g_kg_day')).toBe(`For information, under 18: 1 g/kg a day ${AAP}`);
+  expect(cited('fluid_ml_day')).toBeNull();
+  minor.unmount();
+  serve(plan({ athlete_is_minor: undefined }));
+  await show();
+  expect(cited('protein_g_kg_day')).toBeNull();
+});

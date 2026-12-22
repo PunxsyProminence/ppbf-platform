@@ -34,6 +34,12 @@ import { isMinor } from './wallDisplay';
 // seven days up to the latest one differ. The sentence names the larger.
 // It is a prompt for the coach to talk to the athlete; nothing acts on it.
 //
+// THE GAIN SIDE, FOR COACHES (build item 25, D17). The sentence names only the
+// larger change, so a loss could hide a gain over the same 5% in the same seven
+// days. summarizeBodyMassForCoach adds the sentence for the largest gain,
+// checked on its own with the same threshold, window and weigh-ins. Only the
+// coach route reads it; parents and the athlete read summarizeBodyMass.
+//
 // SEVEN DAYS IS 168 HOURS (WEIGH-1, 19A-F6). Two weigh-ins are compared only
 // when the later one is at most 7 x 24 hours after the earlier one, in both
 // checks. Before this, check (1) took the weigh-in closest to seven days back
@@ -171,6 +177,12 @@ export interface BodyMassSummary {
   window_days: number;
 }
 
+export interface CoachBodyMassSummary extends BodyMassSummary {
+  /** The flag sentence for the largest GAIN over the threshold, or null. The
+   *  same text as flag_text when that gain is also the larger change. */
+  gain_flag_text: string | null;
+}
+
 interface BodyWeightRow {
   observation_id: string;
   numeric_value: string | number | null;
@@ -247,6 +259,24 @@ export async function summarizeBodyMass(
   athleteId: string,
   now: Date = new Date(),
 ): Promise<BodyMassSummary> {
+  return (await readBodyMass(organizationId, athleteId, now)).summary;
+}
+
+/** The same summary plus the gain side checked on its own (D17). Coach route only. */
+export async function summarizeBodyMassForCoach(
+  organizationId: string,
+  athleteId: string,
+  now: Date = new Date(),
+): Promise<CoachBodyMassSummary> {
+  const { summary, gainFlagText } = await readBodyMass(organizationId, athleteId, now);
+  return { ...summary, gain_flag_text: gainFlagText };
+}
+
+async function readBodyMass(
+  organizationId: string,
+  athleteId: string,
+  now: Date,
+): Promise<{ summary: BodyMassSummary; gainFlagText: string | null }> {
   const rows = await query<BodyWeightRow>(
     `select o.observation_id, o.numeric_value, o.unit, o.observed_at
      from pilot.shadow_formula_observations o
@@ -301,7 +331,7 @@ export async function summarizeBodyMass(
     window_days: BODY_MASS_WINDOW_DAYS,
   };
   const current = weighIns[weighIns.length - 1];
-  if (!current) return empty;
+  if (!current) return { summary: empty, gainFlagText: null };
 
   const latest = {
     observation_id: current.observationId,
@@ -339,25 +369,34 @@ export async function summarizeBodyMass(
   //    seven days up to the latest one, so a cut between irregular check-ins
   //    (Monday to Friday, with nothing the week before) is not missed.
   let largest: ReturnType<typeof describeChange> | null = null;
+  let largestGain: ReturnType<typeof describeChange> | null = null;
   const windowed = weighIns.filter((row) => Date.parse(row.observedAt) >= target);
   for (let a = 0; a < windowed.length; a += 1) {
     for (let b = a + 1; b < windowed.length; b += 1) {
       const candidate = describeChange(windowed[a], windowed[b], windowed[b].value! - windowed[a].value!);
       if (!largest || Math.abs(candidate.ratio) > Math.abs(largest.ratio)) largest = candidate;
+      if (candidate.ratio > (largestGain?.ratio ?? 0)) largestGain = candidate;
     }
   }
 
-  const over = [sevenDay, largest]
+  const overThreshold = (items: ReadonlyArray<ReturnType<typeof describeChange> | null>) => items
     .filter((item): item is NonNullable<typeof item> => item !== null
       && Math.abs(item.ratio) * 100 > BODY_MASS_FLAG_PERCENT)
     .sort((x, y) => Math.abs(y.ratio) - Math.abs(x.ratio));
+  const over = overThreshold([sevenDay, largest]);
+  // The gain side on its own (D17), picked the same way, so a gain that is
+  // also the larger change gives the same sentence.
+  const gains = overThreshold([sevenDay && sevenDay.ratio > 0 ? sevenDay : null, largestGain]);
   return {
-    ...empty,
-    latest,
-    change: sevenDay?.change ?? null,
-    largest_change_in_window: largest?.change ?? null,
-    flagged: over.length > 0,
-    flag_text: over.length > 0 ? flagText(over[0].change) : null,
+    summary: {
+      ...empty,
+      latest,
+      change: sevenDay?.change ?? null,
+      largest_change_in_window: largest?.change ?? null,
+      flagged: over.length > 0,
+      flag_text: over.length > 0 ? flagText(over[0].change) : null,
+    },
+    gainFlagText: gains.length > 0 ? flagText(gains[0].change) : null,
   };
 }
 

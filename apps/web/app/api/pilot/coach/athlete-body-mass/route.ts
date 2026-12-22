@@ -6,7 +6,7 @@ import {
   bodyMassVisibleTo,
   canCorrectBodyMass,
   correctBodyMass,
-  summarizeBodyMass,
+  summarizeBodyMassForCoach,
   toKilograms,
   type BodyMassUnit,
 } from '@/src/server/pilot/athleteBodyMass';
@@ -33,7 +33,8 @@ export const runtime = 'nodejs';
 // weight exists.
 //
 // The flag inside the summary is a fixed rule (>5% of body mass in 7 days, up
-// or down), not a score, and nothing acts on it. Read only; the organization
+// or down), not a score, and nothing acts on it. `gain_flag_text` is the same
+// rule for the gain side alone, so a larger loss cannot hide a gain (D17). Read only; the organization
 // is the session's, never the request's.
 
 const BODY_MASS_READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest) {
 // correct it. Only readers past the gates above reach this, and the list
 // comes from the same scoped read as `latest`, so no one new sees a weight.
 async function readable(principal: PilotPrincipal, athleteId: string) {
-  const summary = await summarizeBodyMass(principal.organizationId, athleteId);
+  const summary = await summarizeBodyMassForCoach(principal.organizationId, athleteId);
   if (!summary.latest && summary.correctable_entries.length === 0) return { body_mass: null, can_correct: false };
   const canCorrect = summary.correctable_entries.length > 0
     && (await canCorrectBodyMass(principal, athleteId));

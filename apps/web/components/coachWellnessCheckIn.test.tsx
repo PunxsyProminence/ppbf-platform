@@ -1249,6 +1249,26 @@ describe('body mass rides beside the check-in from its own route (elite-boxing i
     expect(within(block).getByRole('status').textContent).toBe(FLAG);
   });
 
+  it('a gain a larger loss would hide has its own line; the same sentence is never shown twice (build item 25, D17)', async () => {
+    const GAIN = 'Weight up 7.1% in 3 days (154.3 lb → 165.3 lb). Check in with the athlete.';
+    const withGain = (gain: string) => ({ body_mass: { ...summary(FLAG).body_mass, gain_flag_text: gain } });
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: () => jsonResponse(withGain(GAIN)),
+    });
+    await pickAthlete('Jordan P.');
+    const block = await within(panel()).findByTestId('coach-body-mass');
+    expect(within(block).getAllByRole('status').map((line) => line.textContent)).toEqual([FLAG, GAIN]);
+  });
+
+  it('a gain that is itself the larger change is one line', async () => {
+    await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
+      bodyMass: () => jsonResponse({ body_mass: { ...summary(FLAG).body_mass, gain_flag_text: FLAG } }),
+    });
+    await pickAthlete('Jordan P.');
+    const block = await within(panel()).findByTestId('coach-body-mass');
+    expect(within(block).getAllByRole('status')).toHaveLength(1);
+  });
+
   it('no flag sentence, no flag line', async () => {
     await renderWorkspace(() => jsonResponse({ today: checkInRow('ath_1') }), NO_SESSION_TODAY_ROUTE, {
       bodyMass: () => jsonResponse(summary(null)),
