@@ -1,19 +1,21 @@
 -- SHADOW knowledge ladder storage (build item 13, migration only): the saved evaluations behind the knowledge projection's Pattern,
--- Finding and Validated Lesson columns (shadowReadModels.ts getShadowKnowledgeProjection), which later evaluation replaced which, and a
--- staff confirmation of a lesson. Nothing reads or writes them yet: writer item 14, confirmation action item 15, reader item 16.
+-- Finding and Validated Lesson columns (shadowReadModels.ts getShadowKnowledgeProjection), and which later evaluation replaced which.
+-- Nothing reads or writes them yet: writer item 14, reader item 16. Staff lesson confirmations return with item 15 (App Overwatch
+-- split, round 2 of #2967), which will reuse pilot.knowledge_ladder_established_in_context.
 -- RULINGS (OD-2026-12-20-004, AI calls under OD-2026-12-20-003): D1 the stored-bar tier path (patterns/fromStore.ts -> tiers.ts) is
--- the system of record; D3 lessons reuse the existing labels and intervention and outcome ids (execution_id, review_id), and the
--- confirmation table holds only the confirmation; D23 only `established`, under the bar in force and from a current snapshot, is
--- established in context for a lesson; D5 the lesson bar is unratified, so no lesson row can be written until one is in force;
--- OD-2026-12-20-001 (ruling C) a lesson worked only when the dual criterion and the Mann-Whitney + NAP test both find an effect.
--- NO NEW WORDS: each checked list is an existing one (learningPolicies.ts, patterns/inference/singleCase.ts, behaviour_observations).
--- APPEND-ONLY by a guard trigger on each table, as on behaviour_observations: no row is edited or deleted by hand. A correction is a
--- new snapshot plus a supersession naming the one it replaces; a snapshot is CURRENT while none names it as replaced. Rows go only
--- with the athlete, the gym or the intervention; a confirmer's account going sets their id to null. STAFF ONLY: ids, no names or text.
--- Additive: if-not-exists, create-or-replace, triggers dropped and created by name, no begin or commit. Runner: pilot:apply-knowledge-ladder.
+-- the system of record; D3 lessons reuse the existing labels and intervention and outcome ids (execution_id, review_id); D23 only
+-- `established`, under the bars in force and from a current snapshot, is established in context for a lesson; D5 a snapshot needs a
+-- bar of its own kind in force, so while the lesson bar is unratified no lesson row can be written; OD-2026-12-20-001 (ruling C) a
+-- lesson worked only when the dual criterion and the Mann-Whitney + NAP test both find an effect.
+-- NO NEW WORDS OR NUMBERS: each checked list is an existing one (learningPolicies.ts, patterns/inference/singleCase.ts).
+-- APPEND-ONLY by a guard trigger on each table: no row is edited, none is deleted except by the cascade of a parent row that is gone
+-- (the gym, the athlete, the intervention or its review; for a supersession, the replaced snapshot), and a table with rows is never
+-- truncated. A correction is a new snapshot plus a supersession naming the one it replaces; a snapshot is CURRENT while none names it.
+-- STAFF ONLY, ids only. Rows are deleted with the athlete, not de-identified. Additive: if-not-exists, create-or-replace, triggers
+-- dropped and created by name, no begin or commit. Runner: pilot:apply-knowledge-ladder.
 
 create table if not exists pilot.knowledge_ladder_snapshots (
-  organization_id text not null references pilot.organizations(organization_id) on delete cascade,
+  organization_id text not null,
   snapshot_id uuid not null default gen_random_uuid(),
   athlete_id text not null,
   behaviour_key text not null,
@@ -24,7 +26,7 @@ create table if not exists pilot.knowledge_ladder_snapshots (
   calibration_policy_version integer null,
   evidence_cutoff timestamptz not null,     -- the evaluation's asOf: no evidence after it was read
   algorithm_version text not null,
-  admitted_observation_ids uuid[] not null, -- the behaviour reports the evaluator admitted (behaviour_observations.observation_id)
+  admitted_observation_ids uuid[] not null, -- this athlete's reports of this behaviour the evaluator admitted (behaviour_observations)
   tier text null,                           -- a pattern: the highest tier met, or null
   intervention_id text null,                -- a lesson: intervention_executions.execution_id
   outcome_id text null,                     -- a lesson: intervention_outcome_reviews.review_id
@@ -33,9 +35,11 @@ create table if not exists pilot.knowledge_ladder_snapshots (
   ruling_c_verdict text null,               -- a lesson: ruling C's combined verdict and each test's own
   mann_whitney_nap_verdict text null,
   dual_criterion_verdict text null,
-  evaluation jsonb not null,                -- the evaluator's whole result as returned: counts, reasons, both tests' numbers
+  evaluation jsonb not null,                -- the evaluator's result: ids and reason codes only (item 14's writer keeps it so)
   created_at timestamptz not null default now(),
   constraint pilot_knowledge_ladder_snapshots_pkey primary key (organization_id, snapshot_id),
+  constraint pilot_knowledge_ladder_snapshots_organization_fk foreign key (organization_id)
+    references pilot.organizations(organization_id) on delete cascade,
   constraint pilot_knowledge_ladder_snapshots_athlete_fk foreign key (organization_id, athlete_id)
     references pilot.athletes(organization_id, athlete_id) on delete cascade,
   constraint pilot_knowledge_ladder_snapshots_key_fk foreign key (organization_id, behaviour_key)
@@ -66,61 +70,81 @@ create table if not exists pilot.knowledge_ladder_snapshots (
              else tier is null and intervention_id is not null and (ruling_c_verdict is null) = (mann_whitney_nap_verdict is null)
                and (ruling_c_verdict is null) = (dual_criterion_verdict is null)
            end),
-  -- Ruling C: an effect only when both tests find one; a label only on an effect, standing on a pattern snapshot (the guard holds D23).
+  -- Ruling C exactly as assessRulingC combines the two (singleCase.ts): either abstaining first, then an unusable baseline, then an
+  -- effect only when both find one, else none. A label only on that effect, standing on a pattern snapshot, with a reviewed outcome.
   constraint pilot_knowledge_ladder_snapshots_ruling_c_check
-    check ((ruling_c_verdict = 'effect_supported') = (mann_whitney_nap_verdict = 'effect_supported' and dual_criterion_verdict = 'effect')
-           and (lesson_label is null or (coalesce(ruling_c_verdict, '') = 'effect_supported' and pattern_snapshot_id is not null))),
+    check (ruling_c_verdict = case
+             when mann_whitney_nap_verdict = 'insufficient_evidence' or dual_criterion_verdict = 'too_few_points' then 'insufficient_evidence'
+             when mann_whitney_nap_verdict = 'baseline_unstable' or dual_criterion_verdict = 'baseline_already_improving' then 'baseline_unstable'
+             when mann_whitney_nap_verdict = 'effect_supported' and dual_criterion_verdict = 'effect' then 'effect_supported'
+             else 'no_effect_detected' end
+           and (lesson_label is null or (coalesce(ruling_c_verdict, '') = 'effect_supported' and pattern_snapshot_id is not null
+                                         and outcome_id is not null))),
+  -- tiers.ts: with no calibration bar nothing counts, and a tier counts admitted reports; so a tier needs both.
+  constraint pilot_knowledge_ladder_snapshots_tier_evidence_check
+    check (tier is null or (calibration_policy_id is not null and cardinality(admitted_observation_ids) > 0)),
   constraint pilot_knowledge_ladder_snapshots_record_check
     check (array_position(admitted_observation_ids, null) is null and algorithm_version ~ '^[^[:space:]]+$'
            and jsonb_typeof(evaluation) = 'object' and (calibration_policy_id is null) = (calibration_policy_version is null))
 );
 
--- A subject's snapshots newest first (the reader's lookup, the athlete cascade's); an intervention's lesson rows (its cascade's).
+-- A subject's snapshots newest first (the reader's and D23's lookup, the athlete cascade's); an intervention's lesson rows.
 create index if not exists idx_knowledge_ladder_snapshots_subject
   on pilot.knowledge_ladder_snapshots(organization_id, athlete_id, behaviour_key, policy_kind, created_at desc);
 create index if not exists idx_knowledge_ladder_snapshots_intervention
   on pilot.knowledge_ladder_snapshots(organization_id, intervention_id) where intervention_id is not null;
 
--- One row per replaced snapshot, so each is replaced at most once; one new snapshot may replace several, which closes a fork.
+-- One row per replaced snapshot, so each is replaced at most once; one new snapshot may replace several, which closes a fork. The
+-- replacing side does not cascade: a replacement cannot be deleted while what it replaced still stands. Its check runs at commit,
+-- because an athlete's cascade may delete the replacement before what it replaced, and an immediate check would refuse that delete.
 create table if not exists pilot.knowledge_ladder_supersessions (
-  organization_id text not null references pilot.organizations(organization_id) on delete cascade,
+  organization_id text not null,
   superseded_snapshot_id uuid not null,
   superseding_snapshot_id uuid not null,
   recorded_at timestamptz not null default now(),
   constraint pilot_knowledge_ladder_supersessions_pkey primary key (organization_id, superseded_snapshot_id),
+  constraint pilot_knowledge_ladder_supersessions_organization_fk foreign key (organization_id)
+    references pilot.organizations(organization_id) on delete cascade,
   constraint pilot_knowledge_ladder_supersessions_superseded_fk foreign key (organization_id, superseded_snapshot_id)
     references pilot.knowledge_ladder_snapshots(organization_id, snapshot_id) on delete cascade,
   constraint pilot_knowledge_ladder_supersessions_superseding_fk foreign key (organization_id, superseding_snapshot_id)
-    references pilot.knowledge_ladder_snapshots(organization_id, snapshot_id) on delete cascade,
+    references pilot.knowledge_ladder_snapshots(organization_id, snapshot_id) on delete no action deferrable initially deferred,
   constraint pilot_knowledge_ladder_supersessions_not_self_check check (superseded_snapshot_id <> superseding_snapshot_id)
 );
 create index if not exists idx_knowledge_ladder_supersessions_superseding
   on pilot.knowledge_ladder_supersessions(organization_id, superseding_snapshot_id);
 
--- D3: the confirmation and nothing else; the label, intervention and outcome are the confirmed snapshot's.
-create table if not exists pilot.knowledge_ladder_lesson_confirmations (
-  organization_id text not null references pilot.organizations(organization_id) on delete cascade,
-  confirmation_id uuid not null default gen_random_uuid(),
-  snapshot_id uuid not null,
-  confirmed_by_account_id text null,
-  confirmed_by_role text not null,
-  confirmed_at timestamptz not null default now(),
-  constraint pilot_knowledge_ladder_confirmations_pkey primary key (organization_id, confirmation_id),
-  constraint pilot_knowledge_ladder_confirmations_snapshot_fk foreign key (organization_id, snapshot_id)
-    references pilot.knowledge_ladder_snapshots(organization_id, snapshot_id) on delete cascade,
-  constraint pilot_knowledge_ladder_confirmations_confirmer_fk foreign key (confirmed_by_account_id)
-    references pilot.accounts(account_id) on delete set null,
-  constraint pilot_knowledge_ladder_confirmations_once_key unique (organization_id, snapshot_id, confirmed_by_account_id),
-  constraint pilot_knowledge_ladder_confirmations_role_check check (confirmed_by_role in ('coach', 'organization_admin', 'admin'))
-);
-
--- One athlete's snapshots of one behaviour are written, replaced and confirmed one at a time: nothing lands on one being replaced.
+-- One athlete's snapshots of one behaviour are written and replaced one at a time: nothing lands on one being replaced.
 create or replace function pilot.knowledge_ladder_lock(organization_id text, athlete_id text, behaviour_key text)
 returns void
 language sql
 as $knowledge_ladder_lock$
   select pg_advisory_xact_lock(hashtextextended('pilot.knowledge_ladder|' || organization_id || '|' || athlete_id || '|' || behaviour_key, 0));
 $knowledge_ladder_lock$;
+
+-- D23, in one place (item 15 reuses it at confirmation): the pattern snapshot exists in this gym, is `established`, is not replaced,
+-- its pattern bar and its calibration bar are both still in force, and no newer unreplaced pattern snapshot of the same athlete and
+-- behaviour exists (a fork leaves the older one out of context). "Newer" is created_at, then snapshot_id.
+create or replace function pilot.knowledge_ladder_established_in_context(gym text, pattern_snapshot uuid)
+returns boolean
+language sql
+stable
+as $knowledge_ladder_established_in_context$
+  select exists (
+    select 1 from pilot.knowledge_ladder_snapshots s
+     where s.organization_id = $1 and s.snapshot_id = $2 and s.policy_kind = 'pattern_formation' and s.tier = 'established'
+       and not exists (select 1 from pilot.knowledge_ladder_supersessions x
+                        where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)
+       and exists (select 1 from pilot.learning_policies p
+                    where p.organization_id = s.organization_id and p.policy_id = s.policy_id and p.status = 'active')
+       and exists (select 1 from pilot.learning_policies p
+                    where p.organization_id = s.organization_id and p.policy_id = s.calibration_policy_id and p.status = 'active')
+       and not exists (select 1 from pilot.knowledge_ladder_snapshots o
+                        where o.organization_id = s.organization_id and o.athlete_id = s.athlete_id and o.behaviour_key = s.behaviour_key
+                          and o.policy_kind = 'pattern_formation' and (o.created_at, o.snapshot_id) > (s.created_at, s.snapshot_id)
+                          and not exists (select 1 from pilot.knowledge_ladder_supersessions y
+                                           where y.organization_id = o.organization_id and y.superseded_snapshot_id = o.snapshot_id)));
+$knowledge_ladder_established_in_context$;
 
 create or replace function pilot.knowledge_ladder_snapshots_guard()
 returns trigger
@@ -130,62 +154,93 @@ declare
   standing pilot.knowledge_ladder_snapshots%rowtype;
 begin
   if tg_op = 'DELETE' then
-    -- Only as a consequence: the athlete's, the gym's or the intervention's delete.
-    if pg_trigger_depth() = 1 then
-      raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_DELETED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_no_delete';
+    -- Only as the cascade of a parent row that is actually gone: the gym, the athlete, the intervention or its review.
+    if pg_trigger_depth() > 1 and (
+         not exists (select 1 from pilot.organizations o where o.organization_id = old.organization_id)
+         or not exists (select 1 from pilot.athletes a where a.organization_id = old.organization_id and a.athlete_id = old.athlete_id)
+         or (old.intervention_id is not null and not exists (select 1 from pilot.intervention_executions e
+              where e.organization_id = old.organization_id and e.execution_id = old.intervention_id))
+         or (old.outcome_id is not null and not exists (select 1 from pilot.intervention_outcome_reviews r
+              where r.organization_id = old.organization_id and r.review_id = old.outcome_id))) then
+      return old;
     end if;
-    return old;
+    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_DELETED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_no_delete';
   end if;
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_append_only';
   end if;
-  -- INSERT, at the database's time. A missing key is left to NOT NULL, an unknown kind to its check.
+  -- INSERT, at the database's time. A missing key is left to NOT NULL, an unknown kind to its check. Every row the checks rely on is
+  -- held FOR SHARE to commit, so a ratification, an athlete's soft delete or an execution's correction waits for this insert.
   new.created_at := now();
   if new.organization_id is null or new.athlete_id is null or new.behaviour_key is null or new.policy_id is null
      or new.policy_version is null or new.policy_kind is null or new.policy_kind not in ('pattern_formation', 'athlete_lesson') then
     return new;
   end if;
-  if not exists (select 1 from pilot.athletes a
-                  where a.organization_id = new.organization_id and a.athlete_id = new.athlete_id and a.deleted_at is null) then
+  perform pilot.knowledge_ladder_lock(new.organization_id, new.athlete_id, new.behaviour_key);
+  if new.evidence_cutoff > now() then
+    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_CUTOFF_IN_THE_FUTURE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_cutoff_not_future';
+  end if;
+  perform 1 from pilot.athletes a
+   where a.organization_id = new.organization_id and a.athlete_id = new.athlete_id and a.deleted_at is null for share;
+  if not found then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_live_athlete';
   end if;
   -- This gym's bar of the row's own kind, at the version named, in force now; the same of a named calibration bar.
-  if not exists (select 1 from pilot.learning_policies p
-                  where p.organization_id = new.organization_id and p.policy_id = new.policy_id and p.policy_kind = new.policy_kind
-                    and p.version = new.policy_version and p.status = 'active')
-     or (new.calibration_policy_id is not null and new.calibration_policy_version is not null
-         and not exists (select 1 from pilot.learning_policies p
-                          where p.organization_id = new.organization_id and p.policy_id = new.calibration_policy_id
-                            and p.policy_kind = 'observer_calibration' and p.version = new.calibration_policy_version
-                            and p.status = 'active')) then
+  perform 1 from pilot.learning_policies p
+   where p.organization_id = new.organization_id and p.policy_id = new.policy_id and p.policy_kind = new.policy_kind
+     and p.version = new.policy_version and p.status = 'active' for share;
+  if not found then
     raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_BAR_IN_FORCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_bar_in_force';
   end if;
-  -- A lesson's intervention is this athlete's, and its outcome review is of that intervention.
-  if (new.intervention_id is not null
-      and not exists (select 1 from pilot.intervention_executions e
-                       where e.organization_id = new.organization_id and e.execution_id = new.intervention_id
-                         and e.athlete_id = new.athlete_id))
-     or (new.outcome_id is not null and new.intervention_id is not null
-         and not exists (select 1 from pilot.intervention_outcome_reviews r
-                          where r.organization_id = new.organization_id and r.review_id = new.outcome_id
-                            and r.execution_id = new.intervention_id)) then
-    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_OWN_INTERVENTION' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_own_intervention';
+  if new.calibration_policy_id is not null and new.calibration_policy_version is not null then
+    perform 1 from pilot.learning_policies p
+     where p.organization_id = new.organization_id and p.policy_id = new.calibration_policy_id and p.policy_kind = 'observer_calibration'
+       and p.version = new.calibration_policy_version and p.status = 'active' for share;
+    if not found then
+      raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_BAR_IN_FORCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_bar_in_force';
+    end if;
   end if;
-  -- A lesson stands on this athlete's pattern of this behaviour; D23: a label only on a current `established` one, its bar in force.
+  -- Every admitted report is this gym's, about this athlete and behaviour, observed no later than the cutoff (admitObservations).
+  if exists (select 1 from unnest(new.admitted_observation_ids) as admitted(observation_id)
+              where admitted.observation_id is not null and not exists (select 1 from pilot.behaviour_observations o
+                                 where o.organization_id = new.organization_id and o.observation_id = admitted.observation_id
+                                   and o.athlete_id = new.athlete_id and o.behaviour_key = new.behaviour_key
+                                   and o.observed_at <= new.evidence_cutoff)) then
+    raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_ADMITTED_EVIDENCE' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_admitted_evidence';
+  end if;
+  -- A lesson's intervention is this athlete's and targets this behaviour (lessons.ts admitIntervention), and its outcome review is
+  -- of that intervention. A label stands only on the execution in force and the active review.
+  if new.intervention_id is not null then
+    perform 1 from pilot.intervention_executions e
+      join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
+     where e.organization_id = new.organization_id and e.execution_id = new.intervention_id and e.athlete_id = new.athlete_id
+       and p.behaviour_key = new.behaviour_key and (new.lesson_label is null or e.status <> 'superseded') for share of e;
+    if not found then
+      raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_OWN_INTERVENTION' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_own_intervention';
+    end if;
+    if new.outcome_id is not null then
+      perform 1 from pilot.intervention_outcome_reviews r
+       where r.organization_id = new.organization_id and r.review_id = new.outcome_id and r.execution_id = new.intervention_id
+         and (new.lesson_label is null or r.status = 'active') for share;
+      if not found then
+        raise exception 'KNOWLEDGE_LADDER_SNAPSHOT_OWN_INTERVENTION' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_own_intervention';
+      end if;
+    end if;
+  end if;
+  -- A lesson stands on this athlete's pattern of this behaviour; a label only where D23 holds.
   if new.pattern_snapshot_id is not null then
-    perform pilot.knowledge_ladder_lock(new.organization_id, new.athlete_id, new.behaviour_key);
     select * into standing from pilot.knowledge_ladder_snapshots s
      where s.organization_id = new.organization_id and s.snapshot_id = new.pattern_snapshot_id;
-    if not found or standing.policy_kind <> 'pattern_formation'
+    if standing.snapshot_id is not null and new.lesson_label is not null then
+      perform 1 from pilot.learning_policies p
+       where p.organization_id = standing.organization_id and p.policy_id in (standing.policy_id, standing.calibration_policy_id) for share;
+    end if;
+    if standing.snapshot_id is null or standing.policy_kind <> 'pattern_formation'
        or standing.athlete_id <> new.athlete_id or standing.behaviour_key <> new.behaviour_key
        or (new.lesson_label is not null
-           and (standing.tier is distinct from 'established'
-                or exists (select 1 from pilot.knowledge_ladder_supersessions x
-                            where x.organization_id = standing.organization_id and x.superseded_snapshot_id = standing.snapshot_id)
-                or not exists (select 1 from pilot.learning_policies p
-                                where p.organization_id = standing.organization_id and p.policy_id = standing.policy_id
-                                  and p.status = 'active'))) then
-      raise exception 'KNOWLEDGE_LADDER_LESSON_STANDS_ON_AN_ESTABLISHED_PATTERN' using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_established_in_context';
+           and not pilot.knowledge_ladder_established_in_context(new.organization_id, new.pattern_snapshot_id)) then
+      raise exception 'KNOWLEDGE_LADDER_LESSON_STANDS_ON_AN_ESTABLISHED_PATTERN'
+        using errcode = '23514', constraint = 'pilot_knowledge_ladder_snapshots_established_in_context';
     end if;
   end if;
   return new;
@@ -204,12 +259,18 @@ as $knowledge_ladder_supersessions_guard$
 declare
   earlier pilot.knowledge_ladder_snapshots%rowtype;
   later pilot.knowledge_ladder_snapshots%rowtype;
+  earlier_lineage text;
+  later_lineage text;
 begin
   if tg_op = 'DELETE' then
-    if pg_trigger_depth() = 1 then
-      raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_DELETED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_no_delete';
+    -- Only as the cascade of the gym or of the replaced snapshot, once it is actually gone.
+    if pg_trigger_depth() > 1 and (
+         not exists (select 1 from pilot.organizations o where o.organization_id = old.organization_id)
+         or not exists (select 1 from pilot.knowledge_ladder_snapshots s
+                         where s.organization_id = old.organization_id and s.snapshot_id = old.superseded_snapshot_id)) then
+      return old;
     end if;
-    return old;
+    raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_DELETED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_no_delete';
   end if;
   if tg_op = 'UPDATE' then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_append_only';
@@ -223,13 +284,18 @@ begin
     return new; -- a snapshot that does not exist is the foreign key's to report
   end if;
   perform pilot.knowledge_ladder_lock(earlier.organization_id, earlier.athlete_id, earlier.behaviour_key);
-  -- The same subject: athlete, behaviour, kind and, for a lesson, intervention.
-  if (later.athlete_id, later.behaviour_key, later.policy_kind, later.intervention_id)
-     is distinct from (earlier.athlete_id, earlier.behaviour_key, earlier.policy_kind, earlier.intervention_id) then
+  -- The same subject: athlete, behaviour, kind and, for a lesson, the intervention's lineage, so a re-evaluation on a corrected
+  -- execution (interventionExecutions.ts: a new execution_id in the same lineage) replaces the old lesson.
+  select e.lineage_id into earlier_lineage from pilot.intervention_executions e
+   where e.organization_id = earlier.organization_id and e.execution_id = earlier.intervention_id;
+  select e.lineage_id into later_lineage from pilot.intervention_executions e
+   where e.organization_id = later.organization_id and e.execution_id = later.intervention_id;
+  if (later.athlete_id, later.behaviour_key, later.policy_kind) is distinct from (earlier.athlete_id, earlier.behaviour_key, earlier.policy_kind)
+     or later_lineage is distinct from earlier_lineage then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_SAME_SUBJECT' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_same_subject';
   end if;
-  -- The replacement was written no earlier and is itself current, so no chain loops.
-  if later.created_at < earlier.created_at
+  -- The replacement comes later (created_at, then snapshot_id) and is itself current, so no chain loops.
+  if (later.created_at, later.snapshot_id) <= (earlier.created_at, earlier.snapshot_id)
      or exists (select 1 from pilot.knowledge_ladder_supersessions x
                  where x.organization_id = new.organization_id and x.superseded_snapshot_id = new.superseding_snapshot_id) then
     raise exception 'KNOWLEDGE_LADDER_SUPERSESSION_BY_A_CURRENT_LATER_SNAPSHOT' using errcode = '23514', constraint = 'pilot_knowledge_ladder_supersessions_current_later';
@@ -243,54 +309,26 @@ create trigger trg_knowledge_ladder_supersessions_guard
   before insert or update or delete on pilot.knowledge_ladder_supersessions
   for each row execute function pilot.knowledge_ladder_supersessions_guard();
 
-create or replace function pilot.knowledge_ladder_lesson_confirmations_guard()
+-- TRUNCATE fires no row trigger. A table with rows is never truncated; an empty one loses nothing (test harnesses cascade-truncate
+-- pilot.organizations, which reaches these tables).
+create or replace function pilot.knowledge_ladder_truncate_guard()
 returns trigger
 language plpgsql
-as $knowledge_ladder_lesson_confirmations_guard$
-declare
-  lesson pilot.knowledge_ladder_snapshots%rowtype;
+as $knowledge_ladder_truncate_guard$
 begin
-  if tg_op = 'DELETE' then
-    if pg_trigger_depth() = 1 then
-      raise exception 'KNOWLEDGE_LADDER_CONFIRMATION_IS_NOT_DELETED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_confirmations_no_delete';
-    end if;
-    return old;
+  if (tg_table_name = 'knowledge_ladder_snapshots' and exists (select 1 from pilot.knowledge_ladder_snapshots))
+     or (tg_table_name = 'knowledge_ladder_supersessions' and exists (select 1 from pilot.knowledge_ladder_supersessions)) then
+    raise exception 'KNOWLEDGE_LADDER_IS_NOT_TRUNCATED' using errcode = '23514', constraint = 'pilot_' || tg_table_name || '_no_truncate';
   end if;
-  if tg_op = 'UPDATE' then
-    -- The one update: the confirmer's account going, by the foreign key's own set-null (deeper than 1); nothing else moves.
-    if pg_trigger_depth() > 1 and new.confirmed_by_account_id is null
-       and to_jsonb(new) - 'confirmed_by_account_id' = to_jsonb(old) - 'confirmed_by_account_id' then
-      return new;
-    end if;
-    raise exception 'KNOWLEDGE_LADDER_CONFIRMATION_IS_NOT_CHANGED' using errcode = '23514', constraint = 'pilot_knowledge_ladder_confirmations_append_only';
-  end if;
-  new.confirmed_at := now();
-  select * into lesson from pilot.knowledge_ladder_snapshots s
-   where s.organization_id = new.organization_id and s.snapshot_id = new.snapshot_id;
-  if lesson.snapshot_id is null then
-    return new;
-  end if;
-  perform pilot.knowledge_ladder_lock(lesson.organization_id, lesson.athlete_id, lesson.behaviour_key);
-  -- Only a lesson that reached a label, of a live athlete, while it is current.
-  if lesson.policy_kind <> 'athlete_lesson' or lesson.lesson_label is null
-     or not exists (select 1 from pilot.athletes a
-                     where a.organization_id = lesson.organization_id and a.athlete_id = lesson.athlete_id and a.deleted_at is null)
-     or exists (select 1 from pilot.knowledge_ladder_supersessions x
-                 where x.organization_id = lesson.organization_id and x.superseded_snapshot_id = lesson.snapshot_id) then
-    raise exception 'KNOWLEDGE_LADDER_CONFIRMS_A_CURRENT_LABELLED_LESSON' using errcode = '23514', constraint = 'pilot_knowledge_ladder_confirmations_current_lesson';
-  end if;
-  -- By active staff of this gym, in the role it records (a role outside the staff list is its check's to report).
-  if new.confirmed_by_role in ('coach', 'organization_admin', 'admin') and (new.confirmed_by_account_id is null or not exists (
-    select 1 from pilot.organization_memberships om join pilot.accounts acc on acc.account_id = om.account_id
-     where om.account_id = new.confirmed_by_account_id and om.organization_id = new.organization_id and om.active_flag
-       and om.role = new.confirmed_by_role and acc.active_flag and acc.deleted_at is null)) then
-    raise exception 'KNOWLEDGE_LADDER_CONFIRMER_OF_THIS_GYM' using errcode = '23514', constraint = 'pilot_knowledge_ladder_confirmations_confirmer_of_this_gym';
-  end if;
-  return new;
+  return null;
 end;
-$knowledge_ladder_lesson_confirmations_guard$;
+$knowledge_ladder_truncate_guard$;
 
-drop trigger if exists trg_knowledge_ladder_lesson_confirmations_guard on pilot.knowledge_ladder_lesson_confirmations;
-create trigger trg_knowledge_ladder_lesson_confirmations_guard
-  before insert or update or delete on pilot.knowledge_ladder_lesson_confirmations
-  for each row execute function pilot.knowledge_ladder_lesson_confirmations_guard();
+drop trigger if exists trg_knowledge_ladder_snapshots_no_truncate on pilot.knowledge_ladder_snapshots;
+create trigger trg_knowledge_ladder_snapshots_no_truncate
+  before truncate on pilot.knowledge_ladder_snapshots
+  for each statement execute function pilot.knowledge_ladder_truncate_guard();
+drop trigger if exists trg_knowledge_ladder_supersessions_no_truncate on pilot.knowledge_ladder_supersessions;
+create trigger trg_knowledge_ladder_supersessions_no_truncate
+  before truncate on pilot.knowledge_ladder_supersessions
+  for each statement execute function pilot.knowledge_ladder_truncate_guard();
