@@ -445,6 +445,13 @@ interface Recommendation {
 
 #### 2.4.2 Outcome Signal Collection
 
+**Only `thumbs_up` and `thumbs_down` are active.** `followed_advice` and
+`escalated_to_human` below, and `ignored_advice`, `asked_followup` and
+`session_ended` in the code's `OutcomeSignal` type, are inactive: no current
+code originates them (SHADOW D10 A). Approving stored feedback that already
+holds one would still copy it forward and score it. A thumbs-up is not evidence that advice was followed
+or that it worked.
+
 ```typescript
 interface OutcomeSignal {
   recommendationId: string;
@@ -747,12 +754,13 @@ interface AuditEntry {
 
 ```typescript
 {
-  messageId: string;
-  recommendationId?: string;
+  message_id: string;
+  recommendation_ref?: string;  // accepted in the body type, not used
   helpful: boolean;
   rating?: 1-5;
   comment?: string;
-  outcomeSignal: 'thumbs_up' | 'thumbs_down' | 'followed_advice' | 'escalated_to_human';
+  // No outcome signal field. The server derives it only from `helpful`
+  // (true: thumbs_up, false: thumbs_down).
 }
 
 // Response (200 OK)
