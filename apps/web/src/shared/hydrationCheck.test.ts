@@ -128,7 +128,7 @@ describe('a refractometer reading', () => {
 
   it.each([
     ['30 February', '2026-02-30T10:00:00Z'], ['31 April', '2026-04-31T10:00:00Z'], ['month 13', '2026-13-01T10:00:00Z'], ['month 0', '2026-00-10T10:00:00Z'],
-    ['day 0', '2026-03-00T10:00:00Z'], ['hour 25', '2026-12-01T25:00:00Z'], ['minute 60', '2026-12-01T10:60:00Z'], ['second 60', '2026-12-01T10:00:60Z'],
+    ['day 0', '2026-03-00T10:00:00Z'], ['hour 24 (Date.parse rolls it to the next day)', '2026-12-01T24:00:00Z'], ['hour 25', '2026-12-01T25:00:00Z'], ['minute 60', '2026-12-01T10:60:00Z'], ['second 60', '2026-12-01T10:00:60Z'],
     ['29 February in 2026 (not a leap year)', '2026-02-29T10:00:00Z'], ['29 February in 2100 (not a leap year)', '2100-02-29T10:00:00Z'], ['zone +25:00', '2026-12-01T10:00:00+25:00'],
   ])('an impossible time (%s) is unreadable, never rolled forward', (_name, testedAt) => {
     expect(checkHydrationReading(refractometer(1.01, testedAt))).toMatchObject({ outcome: 'unreadable', meetsCriterion: false });
@@ -140,8 +140,8 @@ describe('a refractometer reading', () => {
   });
 
   it('an earlier failure with an impossible date is an unreadable time (the wait cannot be checked), never a reading in the future', () => {
-    // Date.parse would roll 30 February 2026 to 2 March and 31 April to 1 May, after these readings, and the failure would be ignored.
-    for (const [failedAt, readAt] of [['2026-02-30T10:00:00Z', '2026-03-01T12:00:00Z'], ['2026-04-31T10:00:00Z', '2026-04-30T23:00:00Z'], ['2026-02-29T10:00:00Z', '2026-02-28T23:00:00Z']]) {
+    // Date.parse would roll 30 February 2026 to 2 March, 31 April to 1 May and 24:00 to the next day, after these readings, and the failure would be ignored.
+    for (const [failedAt, readAt] of [['2026-02-30T10:00:00Z', '2026-03-01T12:00:00Z'], ['2026-04-31T10:00:00Z', '2026-04-30T23:00:00Z'], ['2026-02-29T10:00:00Z', '2026-02-28T23:00:00Z'], ['2026-12-01T24:00:00Z', '2026-12-01T23:30:00Z']]) {
       const result = checkHydrationReading(refractometer(1.01, readAt), [refractometer(1.03, failedAt)]);
       expect({ failedAt, outcome: result.outcome, meets: result.meetsCriterion, retestNotBefore: result.retestNotBefore }).toEqual({ failedAt, outcome: 'retest_too_soon', meets: false, retestNotBefore: null });
       expect(result.line).toBe('Refractometer reading 1.010: an earlier reading at 1.020 or above has no readable time, so the wait cannot be checked; this reading does not count for this step.');
