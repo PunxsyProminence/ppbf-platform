@@ -58,9 +58,15 @@ def new_tally() -> dict:
     return tally
 
 
-def add_case(tally: dict, baseline, treatment) -> None:
-    result = single_case.assess_ruling_c(
+def assess(baseline, treatment) -> dict:
+    """Ruling C by its twin under the control, direction "higher is better"."""
+    return single_case.assess_ruling_c(
         {"baseline": baseline, "treatment": treatment, "direction": "increase"}, CONTROL_POLICY, CONTROL_RULE)
+
+
+def add_case(tally: dict, baseline, treatment, result=None) -> dict:
+    """Tally one case; ``result`` lets a caller pass a verdict it already has (item 8b caches them)."""
+    result = result or assess(baseline, treatment)
     scd, cdc = result["singleCase"], result["dualCriterion"]
     tally["cases"] += 1
     tally[result["verdict"]] += 1
@@ -72,6 +78,7 @@ def add_case(tally: dict, baseline, treatment) -> None:
         tally["scd_significant"] += 1
         nap, low = scd["nonoverlap"]["nap"], tally["nap_min_when_significant"]
         tally["nap_min_when_significant"] = nap if low is None else min(low, nap)
+    return result
 
 
 def merge(into: dict, other: dict) -> None:
