@@ -80,8 +80,9 @@ const CONSTRAINTS = [
     + " OR (dual_criterion_verdict = 'baseline_already_improving'::text)) THEN 'baseline_unstable'::text WHEN ((mann_whitney_nap_verdict = 'effect_supported'::text)"
     + " AND (dual_criterion_verdict = 'effect'::text)) THEN 'effect_supported'::text ELSE 'no_effect_detected'::text END) AND ((lesson_label IS NULL) OR"
     + " ((COALESCE(ruling_c_verdict, ''::text) = 'effect_supported'::text) AND (pattern_snapshot_id IS NOT NULL) AND (outcome_id IS NOT NULL)))))"],
-  // D2 and D5 until item 15 lands the v2 lesson bar: no lesson row carries a label or ruling C's effect.
-  [SNAPSHOTS, 'snapshots_lesson_hold_check', 'c', "CHECK (((lesson_label IS NULL) AND (ruling_c_verdict IS DISTINCT FROM 'effect_supported'::text)))"],
+  // D2 and D5 until item 15 lands the v2 lesson bar: no label, and ruling C's verdict is none or an abstention.
+  [SNAPSHOTS, 'snapshots_lesson_hold_check', 'c', "CHECK (((lesson_label IS NULL) AND ((ruling_c_verdict IS NULL)"
+    + " OR (ruling_c_verdict = ANY (ARRAY['insufficient_evidence'::text, 'baseline_unstable'::text])))))"],
   [SNAPSHOTS, 'snapshots_tier_evidence_check', 'c',
     'CHECK (((tier IS NULL) OR ((calibration_policy_id IS NOT NULL) AND (cardinality(admitted_observation_ids) > 0))))'],
   [SNAPSHOTS, 'snapshots_record_check', 'c', "CHECK (((array_position(admitted_observation_ids, NULL::uuid) IS NULL) AND (algorithm_version ~"

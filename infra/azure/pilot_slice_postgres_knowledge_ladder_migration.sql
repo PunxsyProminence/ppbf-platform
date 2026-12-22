@@ -6,8 +6,8 @@
 -- the system of record; D3 lessons reuse the existing labels and intervention and outcome ids (execution_id, review_id); D23 only
 -- `established`, under the bars in force and from a current snapshot, is established in context for a lesson; D5 a snapshot needs a
 -- bar of its own kind in force; D2 verdict test C abstains until the v2 lesson bar is approved and ratified, so until item 15 lands
--- it no lesson row carries a label or ruling C's effect (the lesson hold check); OD-2026-12-20-001 (ruling C) a lesson worked only
--- when the dual criterion and the Mann-Whitney + NAP test both find an effect.
+-- it no lesson row carries a label or a ruling C verdict other than an abstention (the lesson hold check); OD-2026-12-20-001
+-- (ruling C) a lesson worked only when the dual criterion and the Mann-Whitney + NAP test both find an effect.
 -- NO NEW WORDS OR NUMBERS: each checked list is an existing one (learningPolicies.ts, patterns/inference/singleCase.ts).
 -- APPEND-ONLY by a guard trigger on each table: no row is edited, none is deleted except by the cascade of a parent row that is gone
 -- (the gym, the athlete, the intervention or its review; for a supersession, the replaced snapshot), and a table with rows is never
@@ -82,10 +82,11 @@ create table if not exists pilot.knowledge_ladder_snapshots (
              else 'no_effect_detected' end
            and (lesson_label is null or (coalesce(ruling_c_verdict, '') = 'effect_supported' and pattern_snapshot_id is not null
                                          and outcome_id is not null))),
-  -- D2 and D5, executable: verdict test C abstains until the v2 lesson bar is approved and ratified, so until then no lesson row
-  -- carries a label or ruling C's effect. Item 15 removes this check when it lands the v2 bar (the label rules above then apply).
+  -- D2 and D5, executable: verdict test C abstains until the v2 lesson bar is approved and ratified, so until then a lesson row
+  -- carries no label and ruling C's verdict is none or an abstention (singleCase.ts: insufficient_evidence or baseline_unstable).
+  -- Item 15 removes this check when it lands the v2 bar (the label rules above then apply).
   constraint pilot_knowledge_ladder_snapshots_lesson_hold_check
-    check (lesson_label is null and ruling_c_verdict is distinct from 'effect_supported'),
+    check (lesson_label is null and (ruling_c_verdict is null or ruling_c_verdict in ('insufficient_evidence', 'baseline_unstable'))),
   -- tiers.ts: with no calibration bar nothing counts, and a tier counts admitted reports; so a tier needs both.
   constraint pilot_knowledge_ladder_snapshots_tier_evidence_check
     check (tier is null or (calibration_policy_id is not null and cardinality(admitted_observation_ids) > 0)),

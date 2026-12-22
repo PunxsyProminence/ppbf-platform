@@ -4,7 +4,8 @@
 // What needs a real database to prove: the two tables and their columns; only the existing words; a row's shape by kind; ruling C
 // exactly as assessRulingC combines the two tests; a tier only with a calibration bar and admitted reports; the bars in force, the live
 // athlete, the intervention of this athlete and behaviour, and admitted, unrevised reports of this subject no later than a cutoff
-// that is not in the future; until item 15 lands the v2 lesson bar, no lesson row with a label or ruling C's effect (D2, D5); a label
+// that is not in the future; until item 15 lands the v2 lesson bar, no lesson row with a label or a ruling C verdict other than an
+// abstention (D2, D5); a label
 // only on the execution in force with its active review; D23 (established, current, both bars in force, no newer fork) in one
 // function; the database's own snapshot id and clock time; supersession, once both snapshots exist, of the same subject (a lesson by
 // its intervention's lineage) by a current, later snapshot, once, never in a loop, in a fixed order; no row edited, deleted by hand or
@@ -345,7 +346,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       .filter((table) => !table.startsWith('pilot.knowledge_ladder_'))).toEqual([]);
   });
 
-  test('until item 15 lands the v2 lesson bar, no lesson row carries a label or ruling C\'s effect (D2, D5)', async () => {
+  test('until item 15 lands the v2 lesson bar, a lesson row carries no label and ruling C abstains or is absent (D2, D5)', async () => {
     const client = await freshDatabase('kl_hold');
     try {
       const established = await addSnapshot(client, patternRow());
@@ -354,16 +355,22 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       for (const label of ['improved_after', 'likely_worked', 'worked_replicated']) {
         expect({ label, ...(await refusal(addSnapshot(client, lessonRow(established, { label })))) }).toEqual({ label, ...HOLD });
       }
-      // Ruling C's effect without a label is an effect claim too.
-      expect(await refusal(addSnapshot(client, unlabelled({ verdicts: EFFECT })))).toEqual(HOLD);
-      expect(await refusal(addSnapshot(client, unlabelled({ pattern: established, verdicts: EFFECT })))).toEqual(HOLD);
-      // Every other combination, and the record that an intervention was evaluated, is kept.
-      for (const verdicts of [['insufficient_evidence', 'insufficient_evidence', 'effect'], ['baseline_unstable', 'effect_supported', 'baseline_already_improving'],
-        ['no_effect_detected', 'effect_supported', 'no_effect'], ['no_effect_detected', 'no_effect_detected', 'effect']] as Verdicts[]) {
+      // Without a label, ruling C may not say effect_supported or no_effect_detected: verdict test C abstains until v2 (D2).
+      for (const verdicts of [EFFECT, ['no_effect_detected', 'effect_supported', 'no_effect'], ['no_effect_detected', 'no_effect_detected', 'effect'],
+        ['no_effect_detected', 'no_effect_detected', 'no_effect']] as Verdicts[]) {
+        for (const pattern of [null, established]) {
+          expect({ verdicts, pattern, ...(await refusal(addSnapshot(client, unlabelled({ pattern, verdicts })))) }).toEqual({ verdicts, pattern, ...HOLD });
+        }
+      }
+      // The abstentions singleCase.ts defines (insufficient_evidence, baseline_unstable), and no verdict at all, are kept.
+      for (const verdicts of [['insufficient_evidence', 'insufficient_evidence', 'effect'], ['insufficient_evidence', 'effect_supported', 'too_few_points'],
+        ['baseline_unstable', 'baseline_unstable', 'effect'], ['baseline_unstable', 'effect_supported', 'baseline_already_improving']] as Verdicts[]) {
         await addSnapshot(client, unlabelled({ pattern: established, verdicts }));
       }
       await addSnapshot(client, unlabelled());
-      expect((await client.query("select count(*)::int as n from pilot.knowledge_ladder_snapshots where policy_kind = 'athlete_lesson'")).rows).toEqual([{ n: 5 }]);
+      expect((await client.query(
+        "select ruling_c_verdict, count(*)::int as n from pilot.knowledge_ladder_snapshots where policy_kind = 'athlete_lesson' group by 1 order by 1",
+      )).rows).toEqual([{ ruling_c_verdict: 'baseline_unstable', n: 2 }, { ruling_c_verdict: 'insufficient_evidence', n: 2 }, { ruling_c_verdict: null, n: 1 }]);
     } finally {
       await client.end();
     }
@@ -795,7 +802,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       ['a kind check that admits the calibration bar', swap(S, 'snapshots_kind_check', "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'observer_calibration'))"), /\bsnapshots_kind_check_ready\b/],
       ['a ruling C check with no label rule', swap(S, 'snapshots_ruling_c_check', "check (ruling_c_verdict is not null or ruling_c_verdict is null)"), /\bsnapshots_ruling_c_check_ready\b/],
       ['a tier check that needs no calibration', swap(S, 'snapshots_tier_evidence_check', 'check (tier is null or cardinality(admitted_observation_ids) > 0)'), /\bsnapshots_tier_evidence_check_ready\b/],
-      ['a lesson hold that lets ruling C\'s effect through', swap(S, 'snapshots_lesson_hold_check', 'check (lesson_label is null)'), /\bsnapshots_lesson_hold_check_ready\b/],
+      ['a lesson hold that lets no_effect_detected through', swap(S, 'snapshots_lesson_hold_check', "check (lesson_label is null and ruling_c_verdict is distinct from 'effect_supported')"), /\bsnapshots_lesson_hold_check_ready\b/],
       ['a pattern-snapshot index over every row', 'drop index pilot.idx_knowledge_ladder_snapshots_pattern; create index idx_knowledge_ladder_snapshots_pattern on pilot.knowledge_ladder_snapshots (organization_id, pattern_snapshot_id)', /\bsnapshots_pattern_index_ready\b/],
       ['an athlete key that does not cascade', swap(S, 'snapshots_athlete_fk', 'foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id)'), /\bsnapshots_athlete_fk_ready\b/],
       ['a gym key that does not cascade', swap(S, 'snapshots_organization_fk', 'foreign key (organization_id) references pilot.organizations (organization_id)'), /\bsnapshots_organization_fk_ready\b/],
