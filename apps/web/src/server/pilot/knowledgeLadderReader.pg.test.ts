@@ -334,6 +334,27 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     expect(jest.mocked(query).mock.calls.map((call) => call[1])).toEqual([[ORG, 501]]);
   });
 
+  // Round 1, F1 of both reviews (#2986 comments 8009842526, 8010023832): the 500 cap and the newest-first order on real rows.
+  test('the cap: 0, 500 and 501 rows, newest first; a deleted athlete\'s rows do not use it up', async () => {
+    const client = await freshDatabase('klr_cap');
+    expect(await readKnowledgeLadderStates(asCoach)).toEqual({ items: [], truncated: false });
+    // Three rows of an athlete who is then soft-deleted: they stay in the table but must not count against the cap.
+    for (let i = 0; i < 3; i += 1) await addSnapshot(client, patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete], tier: 'emerging' }));
+    await client.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, OTHER_ATHLETE]);
+    const written: string[] = [];
+    for (let i = 0; i < 500; i += 1) written.push(await addSnapshot(client, patternRow({ tier: i % 2 ? 'established' : 'emerging' })));
+    const at500 = await readKnowledgeLadderStates(asCoach);
+    expect({ n: at500.items.length, truncated: at500.truncated }).toEqual({ n: 500, truncated: false });
+    expect(at500.items.map((item) => item.snapshot_id)).toEqual([...written].reverse());
+    written.push(await addSnapshot(client, patternRow()));
+    const at501 = await readKnowledgeLadderStates(asCoach);
+    expect({ n: at501.items.length, truncated: at501.truncated }).toEqual({ n: 500, truncated: true });
+    expect(at501.items.map((item) => item.snapshot_id)).toEqual([...written].reverse().slice(0, 500));
+    expect(at501.items.some((item) => item.snapshot_id === written[0])).toBe(false);
+    // Only the newest, unreplaced, established row counts; every older one is the older side of a fork.
+    expect(at501.items.filter((item) => item.counted).map((item) => item.snapshot_id)).toEqual([written[500]]);
+  });
+
   test('staff only: every other role is refused before anything is read', async () => {
     const client = await freshDatabase('klr_staff');
     await addSnapshot(client, patternRow());
