@@ -13,6 +13,8 @@ import {
   KNOWLEDGE_LADDER_WRITER_ENV,
   ladderEvaluation,
   lastClosedReviewPoint,
+  PATTERN_ALGORITHM_VERSION,
+  PATTERN_ENGINE_FINGERPRINTS,
   PATTERN_ENGINE_VERSION,
   writePatternSnapshots,
   type LadderSnapshotRow,
@@ -50,8 +52,10 @@ const engine = {
   humanReviewRequired: true,
 } as unknown as PatternTierEvaluation;
 
+// The snapshot's admitted reports: every listed id must be one of them.
+const ADMITTED = [ID, OTHER_ID];
 const good = () => JSON.parse(JSON.stringify(ladderEvaluation(engine))) as Record<string, unknown>;
-const refused = (value: unknown) => expect(() => assertLadderEvaluation(value)).toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+const refused = (value: unknown) => expect(() => assertLadderEvaluation(value, ADMITTED)).toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
 
 describe('evaluation holds ids, reason codes and yes/no flags only', () => {
   test('the snapshot keeps the codes, flags and listed ids, and nothing else of the engine\'s answer', () => {
@@ -65,7 +69,7 @@ describe('evaluation holds ids, reason codes and yes/no flags only', () => {
       heldForRulingConflictObservationIds: [],
       unverifiedObservationIds: [OTHER_ID],
     });
-    expect(() => assertLadderEvaluation(payload)).not.toThrow();
+    expect(() => assertLadderEvaluation(payload, ADMITTED)).not.toThrow();
     const text = JSON.stringify(payload);
     for (const absent of ['Coach.Name@example.org', 'acct-b', 'counts', 'share', 'pairCalibrations', 'attribution', 'org-1', 'ath-1', 'bk_a']) {
       expect(text).not.toContain(absent);
@@ -109,13 +113,22 @@ describe('evaluation holds ids, reason codes and yes/no flags only', () => {
     refused(JSON.stringify(good()));
     refused(Object.assign(Object.create({ inherited: true }), good()));
   });
+
+  test('every listed id is one of the snapshot\'s admitted reports, in a dense list', () => {
+    // Another report, another gym's or athlete's, or a UUID-shaped account id: well formed, not admitted.
+    refused({ ...good(), disputedObservationIds: ['11111111-2222-4333-8444-555555555555'] });
+    refused({ ...good(), unverifiedObservationIds: ['c0ffee00-0000-4000-8000-000000000001'] });
+    expect(() => assertLadderEvaluation(good(), [ID])).toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+    refused({ ...good(), disputedObservationIds: [ID, , OTHER_ID] });
+    refused({ ...good(), withheld: Object.assign(['VIDEO_CONTRADICTS_OBSERVER'], { note: 'Jane Doe' }) });
+  });
 });
 
 describe('the writer refuses every lesson row until item 15 (D2, D5)', () => {
   const pattern: LadderSnapshotRow = {
     organizationId: 'org-1', athleteId: 'ath-1', behaviourKey: 'bk_a', policyKind: 'pattern_formation', policyId: ID, policyVersion: 1,
     calibrationPolicyId: null, calibrationPolicyVersion: null, evidenceCutoff: '2026-07-01T00:00:00.000999Z', algorithmVersion: 'tiers@unreleased',
-    admittedObservationIds: [], tier: null, lesson: null, evaluation: ladderEvaluation(engine),
+    admittedObservationIds: ADMITTED, tier: null, lesson: null, evaluation: ladderEvaluation(engine),
   };
   const abstaining = { rulingC: 'insufficient_evidence', mannWhitneyNap: 'effect_supported', dualCriterion: 'too_few_points' };
 
@@ -137,6 +150,29 @@ describe('the writer refuses every lesson row until item 15 (D2, D5)', () => {
       .rejects.toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
     expect(client.query).not.toHaveBeenCalled();
   });
+
+  test('what is checked is what is stored: a toJSON or a hole cannot slip past the check', async () => {
+    const smuggled = [
+      // An id list whose JSON is free text.
+      { ...good(), disputedObservationIds: Object.assign([ID], { toJSON: () => ['Jane Doe, age 12, see note'] }) },
+      // A whole payload whose JSON is a label word.
+      { ...good(), toJSON: () => ({ ...good(), withheld: ['likely_worked'] }) },
+      // A hole, stored as null.
+      { ...good(), unverifiedObservationIds: [OTHER_ID, , ID] },
+      // Nothing to store.
+      undefined,
+    ];
+    for (const evaluation of smuggled) {
+      const client = { query: jest.fn() };
+      await expect(insertLadderSnapshot(client, { ...pattern, evaluation })).rejects.toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+      expect(client.query).not.toHaveBeenCalled();
+    }
+    const query = jest.fn(async () => ({ rows: [{ snapshot_id: 'snap-1' }] }));
+    await expect(insertLadderSnapshot({ query } as unknown as Parameters<typeof insertLadderSnapshot>[0], pattern)).resolves.toBe('snap-1');
+    const stored = (query.mock.calls[0] as unknown as [string, unknown[]])[1][19];
+    expect(typeof stored).toBe('string');
+    expect(JSON.parse(stored as string)).toEqual(good());
+  });
 });
 
 describe('the switch is off by default', () => {
@@ -156,27 +192,96 @@ describe('the switch is off by default', () => {
 });
 
 describe('the engine version saved in algorithm_version', () => {
-  // Every snapshot names the engine that computed it. A change to patterns/fromStore.ts or any file under patterns/ it imports
-  // changes this hash, and fails here until PATTERN_ENGINE_VERSION is bumped and both lines below are updated together.
-  const ENGINE = { version: 'tiers@1', hash: 'd302563d228b191306da4de1f8fc0a4198a82392aa33ea1a97d29e0d80c9cbac' };
+  // Every snapshot names the engine that computed it. HISTORY is append-only: never edit an entry. A changed engine is a new
+  // version, added here and to PATTERN_ENGINE_FINGERPRINTS together.
+  const HISTORY: Record<string, string> = {
+    'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
+  };
 
-  test('pins the tier engine\'s files', () => {
-    const dir = path.join(__dirname, 'patterns');
-    const seen = new Set<string>();
+  const WEB = path.resolve(__dirname, '../../..');
+  type Reader = (file: string) => string;
+  const fromDisk: Reader = (file) => fs.readFileSync(path.join(WEB, file), 'utf8').replace(/\r\n/g, '\n');
+  // A top-level declaration's source, from `from` to the closing brace that ends the declaration starting at `through`.
+  const region = (text: string, from: string, through = from) => {
+    const start = text.indexOf(from);
+    const at = text.indexOf(through, start);
+    const end = text.indexOf('\n}\n', at);
+    if (start < 0 || at < 0 || end < 0 || text.indexOf(from, start + 1) >= 0) throw new Error(`engine source not found once: ${from}`);
+    return text.slice(start, end + 3);
+  };
+  // Outside patterns/: what the engine imports (checked below to be all it imports), and the evidence read that feeds it.
+  const OUTSIDE: Record<string, (text: string) => string> = {
+    'src/lib/gymTime.ts': (text) => text,
+    'src/server/pilot/learningPolicies.ts': (text) => region(text, '\nfunction fail(', 'export function barFor('),
+    'src/server/pilot/behaviourObservations.ts': (text) => [
+      region(text, 'export function windowEpisodeId('),
+      region(text, 'async function openWindowEpisodes('),
+      region(text, 'export async function listBehaviourReadingsForEvaluation('),
+    ].join('\n'),
+  };
+  const PATTERNS = 'src/server/pilot/patterns/';
+
+  function engine(read: Reader = fromDisk) {
+    const files = new Set<string>();
+    const imported = new Set<string>();
     const visit = (file: string) => {
-      if (seen.has(file)) return;
-      seen.add(file);
-      for (const [, spec] of fs.readFileSync(file, 'utf8').matchAll(/from '(\.[^']*)'/g)) {
-        const target = path.resolve(path.dirname(file), `${spec}.ts`);
-        if (target.startsWith(dir + path.sep) && fs.existsSync(target)) visit(target);
+      if (files.has(file)) return;
+      files.add(file);
+      const text = read(file);
+      const resolve = (spec: string) => path.posix.normalize(path.posix.join(path.posix.dirname(file), `${spec}.ts`));
+      for (const [, spec] of text.matchAll(/from '(\.[^']*)'/g)) {
+        if (resolve(spec).startsWith(PATTERNS)) visit(resolve(spec));
+      }
+      // Value imports leaving patterns/ (type-only ones change no behaviour).
+      for (const [, spec] of text.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?\bfrom '(\.[^']*)';/gm)) {
+        if (!resolve(spec).startsWith(PATTERNS)) imported.add(resolve(spec));
       }
     };
-    visit(path.join(dir, 'fromStore.ts'));
-    const files = [...seen].map((file) => path.relative(dir, file).split(path.sep).join('/')).sort();
+    visit(`${PATTERNS}fromStore.ts`);
     const hash = createHash('sha256');
-    for (const file of files) hash.update(`${file}\0${fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')}\0`);
-    expect(files).toEqual(['episodes.ts', 'evidence.ts', 'fromStore.ts', 'inference/reliability.ts', 'tiers.ts', 'types.ts']);
-    expect({ version: PATTERN_ENGINE_VERSION, hash: hash.digest('hex') }).toEqual(ENGINE);
+    for (const file of [...files].sort()) hash.update(`${file}\0${read(file)}\0`);
+    for (const [file, part] of Object.entries(OUTSIDE)) hash.update(`${file}\0${part(read(file))}\0`);
+    return { files: [...files].sort(), imported: [...imported].sort(), fingerprint: hash.digest('hex') };
+  }
+  const refusedVersion = (fingerprint: string) => fingerprint !== PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION];
+  const changed = (file: string, edit: (text: string) => string): Reader => (name) => (name === file ? edit(fromDisk(name)) : fromDisk(name));
+
+  test('the fingerprint covers the patterns/ files fromStore.ts reaches and every value import leaving them', () => {
+    const { files, imported } = engine();
+    expect(files).toEqual(['episodes.ts', 'evidence.ts', 'fromStore.ts', 'inference/reliability.ts', 'tiers.ts', 'types.ts'].map((f) => PATTERNS + f));
+    // A new dependency outside patterns/ fails here until it is added to OUTSIDE.
+    expect(imported).toEqual(['src/lib/gymTime.ts', 'src/server/pilot/learningPolicies.ts']);
+    for (const file of imported) expect(Object.keys(OUTSIDE)).toContain(file);
+  });
+
+  test('the current version names the current fingerprint, and the saved version carries it', () => {
+    const { fingerprint } = engine();
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@1', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@1+${fingerprint.slice(0, 12)}`);
+    expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
+  });
+
+  test('history is append-only: no version\'s hash changes, the newest is current, no two share a hash', () => {
+    expect(PATTERN_ENGINE_FINGERPRINTS).toEqual(HISTORY);
+    expect(Object.isFrozen(PATTERN_ENGINE_FINGERPRINTS)).toBe(true);
+    expect(Object.keys(PATTERN_ENGINE_FINGERPRINTS).at(-1)).toBe(PATTERN_ENGINE_VERSION);
+    expect(new Set(Object.values(HISTORY)).size).toBe(Object.keys(HISTORY).length);
+  });
+
+  test.each([
+    ['tiers.ts', `${PATTERNS}tiers.ts`, (text: string) => `${text}\n// changed`],
+    ['gymTime.ts', 'src/lib/gymTime.ts', (text: string) => `${text}\n// changed`],
+    ['barFor', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('return raw as LearningBar;', 'return (raw) as LearningBar;')],
+    ['the evidence read', 'src/server/pilot/behaviourObservations.ts',
+      (text: string) => text.replace('order by o.observed_at, o.observation_id', 'order by o.observed_at desc, o.observation_id')],
+  ])('a change to %s without a new version is refused', (_name, file, edit) => {
+    expect(refusedVersion(engine().fingerprint)).toBe(false);
+    expect(fromDisk(file)).not.toBe(edit(fromDisk(file)));
+    expect(refusedVersion(engine(changed(file, edit)).fingerprint)).toBe(true);
+  });
+
+  test('a change outside what the engine runs does not move the fingerprint', () => {
+    expect(engine(changed('src/server/pilot/learningPolicies.ts', (text) => `${text}\n// changed`)).fingerprint).toBe(engine().fingerprint);
   });
 });
 

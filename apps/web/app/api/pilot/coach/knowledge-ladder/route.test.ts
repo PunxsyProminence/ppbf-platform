@@ -132,3 +132,16 @@ test('a busy subject answers 409 with the writer\'s code', async () => {
   expect(response.status).toBe(409);
   expect((await response.json()).code).toBe('KNOWLEDGE_LADDER_BUSY');
 });
+
+test('some behaviours saved and one busy: a 200 naming each behaviour\'s outcome, the busy one included', async () => {
+  mockWrite.mockResolvedValue({
+    notEvaluated: null,
+    writes: [{ behaviourKey: 'bk_a', outcome: 'written', superseded: 0 }, { behaviourKey: 'bk_b', outcome: 'busy', superseded: 0 }],
+  });
+  const response = await post({ athleteId: 'ath-1' });
+  expect(response.status).toBe(200);
+  expect((await response.json()).writes).toEqual([
+    { behaviourKey: 'bk_a', outcome: 'written', superseded: 0 },
+    { behaviourKey: 'bk_b', outcome: 'busy', superseded: 0 },
+  ]);
+});
