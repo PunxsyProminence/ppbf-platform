@@ -122,6 +122,14 @@ of a mixed board. Written by `apps/web/src/server/pilot/progressionRulesGolden.t
 readings Rules 6 and 7 consume are covered by the part 1 file; the queries that fetch the
 aggregates are not.
 
+## Golden vectors, fifth file (item 17)
+
+`golden/gap_outcome_baselines.json` holds the baseline and after points the app's gap
+outcome adapter (`gapOutcome.ts`, D8) picks for Rule 7 on made-up 3-a-week series, checked against
+`baselines_b`'s `exclude_trigger` variant. Written by
+`apps/web/src/server/pilot/gapOutcome.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alone.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
