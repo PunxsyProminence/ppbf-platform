@@ -6,8 +6,8 @@
 // failed request has no visible symptom of its own: the screen keeps showing the
 // edit that was never stored. These cover the two ways that goes wrong.
 
-import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AdminCapabilitiesPage from './page';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -112,8 +112,6 @@ describe('the platform owner', () => {
 
     await waitFor(() => expect(callsTo(fetchMock, '/api/pilot/admin/capabilities', 'GET')).toHaveLength(1));
     await waitFor(() => expect(callsTo(fetchMock, '/api/pilot/admin/gym-capabilities', 'GET')).toHaveLength(1));
-    // The save path the platform owner lost is still the gym admin's.
-    await waitFor(() => expect(callsTo(fetchMock, '/api/pilot/admin/capabilities', 'POST')).toHaveLength(1));
     expect(screen.getByRole('heading', { name: 'Capabilities' })).toBeTruthy();
     expect(screen.queryByText('Capabilities are set per gym')).toBeNull();
   });
@@ -213,7 +211,7 @@ it('a stale save cannot outrun a newer one or speak over its banner', async () =
         postCount += 1;
         postBodies.push(String(init?.body));
         if (postCount === 1) {
-          // The hydration echo, held open so the clicks below land while a
+          // The first click's save, held open so the clicks below land while a
           // request is genuinely in flight.
           return new Promise<Response>((resolve) => {
             releaseFirstPost = resolve;
@@ -230,38 +228,35 @@ it('a stale save cannot outrun a newer one or speak over its banner', async () =
   });
 
   await renderPage(fetchMock);
+
+  const [first, second, third] = await screen.findAllByRole('button', { name: 'Not Marked' });
+  fireEvent.click(first);
   await waitFor(() => expect(postCount).toBe(1));
 
   // Two clicks while the first POST is still out: both must wait, and only
   // the NEWEST combined snapshot may be sent when the lane frees up.
-  const [first, second] = await screen.findAllByRole('button', { name: 'Not Marked' });
-  fireEvent.click(first);
   fireEvent.click(second);
+  fireEvent.click(third);
   expect(postCount).toBe(1);
 
-  // The stale echo now succeeds -- its outcome is superseded, so it must not
+  // The stale save now succeeds -- its outcome is superseded, so it must not
   // clear or set anything; the queued newest snapshot goes out and is refused.
   releaseFirstPost(jsonResponse({ ok: true }));
 
   await screen.findByText(/Forbidden: role not allowed\. This change is not saved and will be lost on reload/);
   expect(postCount).toBe(2);
   const finalBody = JSON.parse(postBodies[1]) as { capabilityAccess: Record<string, boolean> };
-  // Both clicks are in the one snapshot that went out, not one each in two.
-  expect(Object.values(finalBody.capabilityAccess).filter((allowed) => allowed === true)).toHaveLength(2);
+  // All three clicks are in the one snapshot that went out, not one each in two.
+  expect(Object.values(finalBody.capabilityAccess).filter((allowed) => allowed === true)).toHaveLength(3);
 });
 
 it('a network error reports an unconfirmed save, never a definite loss', async () => {
   // A thrown fetch has no response: the server may have committed the write
   // before the connection died. The banner may only claim what is known.
-  let posted = 0;
   const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
     if (String(url).includes('/api/pilot/admin/gym-capabilities')) {
       if ((init?.method ?? 'GET') === 'POST') {
-        posted += 1;
-        if (posted > 1) {
-          throw new Error('Network request failed');
-        }
-        return jsonResponse({ ok: true });
+        throw new Error('Network request failed');
       }
       return jsonResponse({ capabilityAccess: {} });
     }
@@ -272,7 +267,6 @@ it('a network error reports an unconfirmed save, never a definite loss', async (
   });
 
   await renderPage(fetchMock);
-  await waitFor(() => expect(posted).toBe(1));
 
   fireEvent.click((await screen.findAllByRole('button', { name: 'Not Marked' }))[0]);
 
@@ -313,8 +307,384 @@ it('reports a capability save that the server refused', async () => {
   });
 
   await renderPage(fetchMock);
+  await editFirstCapability();
 
   await screen.findByText(/Capability registry could not be saved\. This change is not saved/);
+});
+
+/** One real edit to the registry: archive the first row in the library. */
+async function editFirstCapability() {
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+  // The stored (or template) rows are on screen once the load has settled.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  fireEvent.click((await screen.findAllByRole('button', { name: /^ARCHIVE$/ }))[0]);
+}
+
+/*
+ * Opening the page used to POST both records back as soon as they loaded: a
+ * view was a write, and a tab left open overwrote another admin's settings.
+ */
+describe('only a change is saved', () => {
+  const stored = {
+    id: 1,
+    capabilityId: 'CAP-001',
+    name: 'Safety Gate',
+    group: 'Safety',
+    status: 'ACTIVE',
+    assignedRoles: ['coach'],
+  };
+  const posts = (fetchMock: jest.Mock, path: string) => callsTo(fetchMock, path, 'POST');
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const serve = (capabilities: unknown[], capabilityAccess: Record<string, boolean>) =>
+    jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return jsonResponse({ ok: true });
+      if (String(url).includes('/api/pilot/admin/gym-capabilities')) return jsonResponse({ capabilityAccess });
+      return jsonResponse({ ok: true, capabilities });
+    });
+
+  it.each([
+    ['a stored registry', [stored], { 'CAP-001': true }],
+    ['a gym with nothing stored', [], {}],
+  ])('opening the page over %s makes no POST', async (_name, capabilities, access) => {
+    const fetchMock = serve(capabilities, access as Record<string, boolean>);
+
+    await renderPage(fetchMock);
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+    await settle();
+
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toHaveLength(0);
+  });
+
+  it('saves an edit, and saves again when it is put back', async () => {
+    const fetchMock = serve([stored], {});
+    await renderPage(fetchMock);
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Not Marked' }))[0]);
+    await settle();
+    expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(1);
+
+    // The server now holds the edit, so putting it back is a change too.
+    fireEvent.click(screen.getByRole('button', { name: 'Marked' }));
+    await settle();
+    expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(2);
+    // Each record has its own lane: the registry was not touched.
+    expect(posts(fetchMock, '/api/pilot/admin/capabilities')).toHaveLength(0);
+  });
+
+  it('after a failed save, putting the loaded value back is still sent', async () => {
+    // A failed answer does not prove nothing was stored.
+    let sent = 0;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent += 1;
+        return sent === 1 ? jsonResponse({ error: 'Server error' }, false, 502) : jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/admin/gym-capabilities')) {
+        return jsonResponse({ capabilityAccess: { 'CAP-001': true } });
+      }
+      return jsonResponse({ ok: true, capabilities: [stored] });
+    });
+    await renderPage(fetchMock);
+
+    const [button] = await screen.findAllByRole('button', { name: 'Marked' });
+    fireEvent.click(button);
+    await screen.findByText(/Server error\. This change is not saved/);
+    fireEvent.click(button);
+    await settle();
+
+    expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(2);
+    expect(screen.queryByText(/This change is not saved/)).toBeNull();
+  });
+
+  it('sends the newest value again when the save carrying that same value fails', async () => {
+    let release: (response: Response) => void = () => undefined;
+    let sent = 0;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        sent += 1;
+        if (sent === 1) {
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/admin/gym-capabilities')) return jsonResponse({ capabilityAccess: {} });
+      return jsonResponse({ ok: true, capabilities: [stored] });
+    });
+    await renderPage(fetchMock);
+
+    const [button] = await screen.findAllByRole('button', { name: 'Not Marked' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    release(jsonResponse({ error: 'Server error' }, false, 502));
+    await settle();
+
+    expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(2);
+  });
+
+  it('sends the loaded value again when an edit is undone after its save went out', async () => {
+    const fetchMock = serve([stored], {});
+    await renderPage(fetchMock);
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+    await screen.findAllByText('Safety Gate');
+
+    // Select all, set blocked, undo: the registry is the loaded one again, but
+    // the BLOCKED save already went, so the loaded value must follow it.
+    fireEvent.click(screen.getByRole('checkbox', { name: /select all .* shown/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^SET BLOCKED$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^UNDO$/ }));
+    await settle();
+
+    const sent = posts(fetchMock, '/api/pilot/admin/capabilities').map(
+      ([, init]) => (JSON.parse(String((init as RequestInit).body)) as { capabilities: Array<{ status: string }> }).capabilities[0].status,
+    );
+    expect(sent).toEqual(['BLOCKED', 'ACTIVE']);
+  });
+
+  it('sends nothing for a queued change that matches what the save in flight stored', async () => {
+    let release: (response: Response) => void = () => undefined;
+    let held = false;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        if (!held) {
+          held = true;
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return jsonResponse({ ok: true });
+      }
+      if (String(url).includes('/api/pilot/admin/gym-capabilities')) return jsonResponse({ capabilityAccess: {} });
+      return jsonResponse({ ok: true, capabilities: [stored] });
+    });
+    await renderPage(fetchMock);
+
+    const [button] = await screen.findAllByRole('button', { name: 'Not Marked' });
+    fireEvent.click(button);
+    // Off and on again while that save is out: the newest equals what it carries.
+    fireEvent.click(button);
+    fireEvent.click(button);
+    release(jsonResponse({ ok: true }));
+    await settle();
+
+    expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(1);
+  });
+});
+
+/* A load React has torn down, the edits it must not swallow, and a registry
+   saved empty. */
+const REGISTRY = '/api/pilot/admin/capabilities';
+const GYM = '/api/pilot/admin/gym-capabilities';
+const row = (name: string) => ({ id: 1, capabilityId: 'CAP-001', name, group: 'Safety', status: 'ACTIVE', assignedRoles: ['coach'] });
+const flush = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+const writes = (fetchMock: jest.Mock) =>
+  fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+
+/** A fetch whose GETs are held until the test answers each one, in any order. */
+function heldFetch() {
+  const held: Record<string, Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }>> = {
+    [REGISTRY]: [],
+    [GYM]: [],
+  };
+  const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url).includes(GYM) ? GYM : String(url).includes(REGISTRY) ? REGISTRY : null;
+    if (path === null || init?.method === 'POST') return jsonResponse({ ok: true });
+    return new Promise<Response>((resolve, reject) => {
+      held[path].push({ resolve, reject });
+    });
+  });
+  return { fetchMock, held };
+}
+
+const registryBody = (name: string) => jsonResponse({ ok: true, stored: true, capabilities: [row(name)] });
+const gymBody = (marked: boolean) => jsonResponse({ capabilityAccess: { 'CAP-001': marked } });
+
+describe('a load React has torn down sets nothing', () => {
+  async function renderStrict() {
+    const { fetchMock, held } = heldFetch();
+    mockUsePilotSession.mockReturnValue(session('organization_admin'));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <StrictMode>
+        <AdminCapabilitiesPage />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(held[REGISTRY]).toHaveLength(2));
+    await waitFor(() => expect(held[GYM]).toHaveLength(2));
+    return { fetchMock, held };
+  }
+
+  it.each([
+    ['the torn-down answer first', [0, 1]],
+    ['the torn-down answer last', [1, 0]],
+  ])('keeps only the live load and POSTs nothing, %s', async (_name, order) => {
+    const { fetchMock, held } = await renderStrict();
+    for (const index of order) {
+      held[REGISTRY][index].resolve(registryBody(index === 0 ? 'Torn Down Read' : 'Live Read'));
+      held[GYM][index].resolve(gymBody(index === 0));
+      await flush();
+    }
+
+    expect(screen.queryByText(/Torn Down Read/)).toBeNull();
+    expect(screen.getAllByText(/Live Read/).length).toBeGreaterThan(0);
+    // The live gym read says not marked; the torn-down one said marked.
+    expect(screen.getByRole('button', { name: 'Not Marked' })).toBeTruthy();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it.each([
+    ['refused', (load: { resolve: (response: Response) => void }) => load.resolve(jsonResponse({ error: 'Stale refusal' }, false, 500))],
+    ['dropped', (load: { reject: (error: Error) => void }) => load.reject(new Error('Stale refusal'))],
+  ])('says nothing when the torn-down load is %s', async (_name, fail) => {
+    const { held } = await renderStrict();
+    held[REGISTRY][1].resolve(registryBody('Live Read'));
+    held[GYM][1].resolve(gymBody(false));
+    await flush();
+    fail(held[REGISTRY][0]);
+    fail(held[GYM][0]);
+    await flush();
+
+    expect(screen.queryByText(/Stale refusal/)).toBeNull();
+  });
+});
+
+describe('the registry cannot be edited before it is read', () => {
+  /** Every control that picks or changes a registry row, across the tabs. */
+  function registryControls() {
+    const found: HTMLElement[][] = [];
+    found.push(screen.getAllByRole('button', { name: /^(On|Off)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+    found.push(screen.getAllByRole('checkbox', { name: /select/i }));
+    found.push(screen.getAllByRole('button', { name: /^(EDIT|ARCHIVE)$/ }));
+    if (screen.queryAllByRole('button', { name: /^DELETE$/ }).length === 0) {
+      fireEvent.click(screen.getAllByRole('button', { name: /^ASSIGN$/ })[0]);
+    }
+    found.push(screen.getAllByRole('button', { name: /^(SET DRAFT|SET ACTIVE|SET BLOCKED|DELETE)$/ }));
+    found.push(screen.getAllByRole('button', { name: /^(✓|—) / }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assignment Board' }));
+    found.push(within(screen.getByRole('table')).getAllByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Builder' }));
+    found.push([screen.getByRole('button', { name: 'SAVE CAPABILITY' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    return found.flat() as Array<HTMLButtonElement | HTMLInputElement>;
+  }
+
+  it('holds every edit control while the read is out, then opens them', async () => {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the capability registry/);
+    expect(registryControls().filter((control) => !control.disabled)).toEqual([]);
+
+    held[REGISTRY][0].resolve(registryBody('Stored Gate'));
+    await flush();
+
+    expect(screen.queryByText(/Loading the capability registry/)).toBeNull();
+    expect(registryControls().filter((control) => control.disabled)).toEqual([]);
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('keeps them held when the read is refused', async () => {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+    held[REGISTRY][0].resolve(jsonResponse({ error: 'Server error' }, false, 500));
+
+    await screen.findByText(/Server error\. .* editing is off until the registry loads/);
+    expect(screen.queryByText(/Loading the capability registry/)).toBeNull();
+    expect(registryControls().filter((control) => !control.disabled)).toEqual([]);
+  });
+});
+
+/* The switch rows come from the registry, so a gym mark made against the
+   placeholder would be saved under an ID the stored registry may not have. */
+describe('gym access switches wait for both reads', () => {
+  const switches = () => screen.getAllByRole('button', { name: 'Not Marked' }) as HTMLButtonElement[];
+  const tryOne = async () => {
+    fireEvent.click(switches()[0]);
+    await flush();
+  };
+  async function gymReadFirst() {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+    held[GYM][0].resolve(jsonResponse({ capabilityAccess: {} }));
+    await flush();
+    return { fetchMock, held };
+  }
+
+  it('stay off while the registry read is out', async () => {
+    const { fetchMock } = await gymReadFirst();
+
+    expect(switches().every((button) => button.disabled)).toBe(true);
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the capability registry/);
+    await tryOne();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('stay off when the registry read is refused', async () => {
+    const { fetchMock, held } = await gymReadFirst();
+    held[REGISTRY][0].resolve(jsonResponse({ error: 'Server error' }, false, 500));
+
+    await screen.findByText(/editing is off until the registry loads/);
+    expect(switches().every((button) => button.disabled)).toBe(true);
+    await tryOne();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('work and save once both reads succeed', async () => {
+    const { fetchMock, held } = await gymReadFirst();
+    held[REGISTRY][0].resolve(registryBody('Stored Gate'));
+    await flush();
+
+    expect(switches().some((button) => button.disabled)).toBe(false);
+    await tryOne();
+    expect(writes(fetchMock).map(([url]) => String(url))).toEqual([expect.stringContaining(GYM)]);
+  });
+});
+
+it('a registry emptied by the admin stays empty on reopening, and one new row is all that is saved', async () => {
+  let stored: unknown[] | null = [row('Safety Gate')];
+  const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes(GYM)) return jsonResponse({ capabilityAccess: {} });
+    if (init?.method === 'POST') {
+      stored = (JSON.parse(String(init.body)) as { capabilities: unknown[] }).capabilities;
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ ok: true, stored: stored !== null, capabilities: stored ?? [] });
+  });
+
+  await renderPage(fetchMock);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /select all .* shown/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^DELETE 1 CAPABILITY$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /YES, DELETE/ }));
+  await flush();
+  expect(stored).toEqual([]);
+
+  cleanup();
+  await renderPage(fetchMock);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+  expect(screen.getByText('The library is empty')).toBeTruthy();
+  expect(writes(fetchMock)).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Builder' }));
+  fireEvent.change(screen.getByLabelText('Capability Name'), { target: { value: 'Only One' } });
+  fireEvent.click(screen.getByRole('button', { name: 'SAVE CAPABILITY' }));
+  await flush();
+
+  expect((stored as unknown as Array<{ name: string }>).map((item) => item.name)).toEqual(['Only One']);
 });
 
 // The console used to merge its seed blueprints into whatever the registry
@@ -342,6 +712,7 @@ it('does not resurrect capabilities an administrator archived', async () => {
   });
 
   await renderPage(fetchMock);
+  await editFirstCapability();
 
   await waitFor(() => expect(callsTo(fetchMock, '/api/pilot/admin/capabilities', 'POST')).toHaveLength(1));
 
