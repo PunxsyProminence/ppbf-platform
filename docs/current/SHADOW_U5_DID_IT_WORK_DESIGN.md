@@ -32,10 +32,15 @@ On `/coach/progression-intelligence`, inside each gap's card in "Progression Gap
 - The screen cannot work out which gaps are rule gaps: `GET gaps` strips `detected_from` for staff too (`gaps/route.ts:44`). The new route returns items for rule gaps only. A card with no item shows nothing.
 - The read runs when an athlete is loaded, under the page's existing stale-athlete guard, and again after a gap is confirmed or a start-day write gets a definite answer. Loading and failure show once, at the top of the "Progression Gaps" section, not per card.
 - **A start-day change invalidates the result on screen.** The moment a save or clear begins, that gap's summary, checks and readings are removed and it shows "Reading...". Its start-day controls are disabled until the change is settled. A lost response does **not** settle it: the write may still be running, and a read made now can return the old day and the old verdict before it commits. So:
-  1. With no answer, the client sends the **same** request again (same `request_id`, expected version and day) until it gets a definite answer: applied, already applied, or conflict. The verdict stays hidden. (A refusal that answers the **first** send is also definite. On a re-send, a refusal, a sign-in failure or a server error is not.)
+  1. With no answer, the client sends the **same** request again (same `request_id`, expected version and day) until it gets a definite answer: applied, already applied, or conflict. The verdict stays hidden. A timeout, a dropped connection or any 5xx, on the first send as on any other, is **no answer**: a gateway can time out before the server commits.
+  A refusal (4xx other than 409) is also definite only when it answers the first send, **no re-send has been sent yet**, and it is one the write route returns only when nothing was applied (validation, access, ownership or eligibility). Once a re-send is out, only applied, already applied or conflict settle the change.
   2. Then it reads again. Only a read that started after the answer, and whose `start_day_version` for the gap is at least the acknowledged version, restores the result. A read with a lower version is discarded and the verdict stays hidden. Only the newest read of an athlete is applied.
   3. The retries and re-reads are bounded (the builder sets the bound and tests it). Past the bound, the gap shows "Couldn't confirm the change. Reload to check." and no verdict.
-- A reload forgets the pending request. A write that commits after the reloaded page's read is seen at the next read, as another coach's change would be.
+- **The pending change survives a reload, navigation and an athlete switch.** Before the first send, the client writes a record to `sessionStorage`, scoped to the signed-in account (`account_id` from `POST /api/pilot/auth/session`) and the athlete: `request_id`, `gap_id`, expected version, the intended value (a date, or clear) and the time sent. No names, notes, readings or results. If the record cannot be written, nothing is sent and the control says "This browser could not keep the change safely. Nothing was sent."
+  - **No verdict is shown for an athlete until the account is known and that athlete's records have been read.**
+  - On load, on coming back to the page, or on switching back to the athlete, a record with no definite answer is **resumed**: the same request is sent again (it counts as a re-send), the gap's verdict stays hidden and its start-day controls stay disabled until it settles and a read at or above the acknowledged version arrives.
+  - The record is cleared when the change settles (a definite answer), on sign-out (every finished session boundary, as draft #2981 records it), or when the signed-in account is not the record's account. Nothing else clears it: not time, and not the retry bound. A change that never settles keeps its verdict hidden in that tab until sign-out or the tab closes.
+  - Limit: the record is this tab's. Another tab, device or coach reading before the commit sees the day as stored at that moment, and the new one at its next read.
 - One summary line is always visible on a rule gap. A button, **"Show the readings check"** / **"Hide the readings check"**, opens the detail.
 - It never changes the gap's status, the "Mark done" / "Defer" / "Reopen" controls, the order of the gaps, or any count. No page-level tally of results ("3 of 5 improved") is shown: with this much missed, a tally would read as a success rate.
 
@@ -176,7 +181,7 @@ No stored field holds it today, and without it every energy gap would read `EVAL
 - **Validation:** a real calendar day; not after the gym's today; not before the gap's evaluation day.
 - **Atomic:** the day, the new version, the `request_id` and the audit row (actor, gap, old day, new day, request id; set, change or clear) commit in one transaction, or none of them does.
 - **The control** (ships with the screen, step 5): inside the section on a gap whose item has `can_record_start_day`. Elsewhere it is not offered. A coach can correct or clear the day.
-- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}." (with " (changed)" after the date once a recorded day has been changed or cleared), refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", conflict (409) "The start day was changed since this page read it. Check it and save again.", unsettled "Couldn't confirm the change. Reload to check."
+- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}." (with " (changed)" after the date once a recorded day has been changed or cleared), cleared "Start day removed.", refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", conflict (409) "The start day was changed since this page read it. Check it and save again.", unsettled "Couldn't confirm the change. Reload to check.", not stored "This browser could not keep the change safely. Nothing was sent."
 
 ## 8. Accessibility (the app's existing conventions)
 
@@ -207,8 +212,12 @@ Acceptance criteria for the build:
 9. A re-send with the same `request_id` after the commit answers `already_applied`, with no second write, version step or audit row, including after a later write. Two concurrent sends of one id write once.
 10. A stale `expected_start_day_version` answers 409 with the current state and writes nothing.
 11. Past the retry bound: "Couldn't confirm the change. Reload to check." and no verdict.
-12. The criteria of section 8.
-13. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
+12. Reload: the retries are exhausted, the page reloads, a read returns the old version, then the original write commits. No old verdict shows at any point; the same `request_id` is resumed and the result returns only from a later read. Covered for a correction and for a clear.
+13. A first-send refusal delayed until a re-send is in flight does not settle the change.
+14. A timeout and a 5xx on the first send leave the verdict hidden and are re-sent.
+15. Switching athletes and back keeps the change pending. The record holds only the fields listed; sign-out and a different account clear it; a failed storage write sends nothing.
+16. The criteria of section 8.
+17. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
 
 ## 10. Build order
 
