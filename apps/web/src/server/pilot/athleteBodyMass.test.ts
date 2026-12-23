@@ -131,6 +131,10 @@ describe('summarizeBodyMassForCoach: the gain side checked on its own (build ite
     // Of two gains over 5% (the seven-day 40.1 to 42.2 kg, 5.2%, and 40 to 42.2 kg, 5.5%), the larger is named; an exact tie keeps the seven-day one (tested below).
     rows([6, 40.1], [5, 42.105000000000004], [3, 40], [0, 42.2]);
     expect((await read()).gain_flag_text).toBe('Weight up 5.5% in 3 days (88.2 lb → 93 lb). Check in with the athlete.');
+    // Two gains just over 5% that floating point ranks the wrong way round: 40.1 to 42.105000000000004 kg reads larger, 60.7 to 63.73500000000001 kg is larger.
+    expect((42.105000000000004 - 40.1) / 40.1).toBeGreaterThan((63.73500000000001 - 60.7) / 60.7);
+    rows([6, 60.7], [5, 63.73500000000001], [3, 40.1], [0, 42.105000000000004]);
+    expect((await read()).gain_flag_text).toBe('Weight up 5.0% in 1 day (133.8 lb → 140.5 lb). Check in with the athlete.');
   });
 
   test('the window is the existing one: a gain from over seven days back is not counted', async () => {

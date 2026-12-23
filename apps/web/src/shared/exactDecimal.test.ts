@@ -123,6 +123,7 @@ describe('compareRises', () => {
     expect((44.52 - 42.4) / 42.4).toBeGreaterThan((42.105000000000004 - 40.1) / 40.1); // the floating-point order
     expect(compareRises(42.4, 44.52, 40.1, 42.105000000000004)).toBe(-1); // exactly 5% against just over 5%
     expect(compareRises(40.1, 42.105000000000004, 42.4, 44.52)).toBe(1);
+    expect(compareRises(40.1, 42.105000000000004, 60.7, 63.73500000000001)).toBe(-1); // both just over 5%; floating point orders them the other way too
     expect(compareRises(100, 110, 50, 55)).toBe(0); // both exactly 10%
     expect(compareRises(80, 70, 100, 101)).toBe(-1); // a loss is below any rise
   });
