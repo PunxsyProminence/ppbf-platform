@@ -17,8 +17,11 @@ import BoardRoleGate, { useBoardSession } from './BoardRoleGate';
 
 const replace = jest.fn();
 
+// One router across renders, as Next's is: the gate re-runs when it changes.
+const mockRouter = { replace: (path: string) => replace(path) };
+
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: (path: string) => replace(path) }),
+  useRouter: () => mockRouter,
 }));
 
 function SeatProbe() {
@@ -119,10 +122,7 @@ test('an answer begun before another sign-in is asked again, not written over it
   const answer = (role: string) => ({ ok: true, status: 200, json: async () => ({ authenticated: true, role, auth_provider: 'microsoft' }) });
   const fetchMock = jest.fn()
     .mockReturnValueOnce(new Promise((resolve) => { release = () => resolve(answer('board')); }))
-    .mockResolvedValueOnce(answer('platform_owner'))
-    // This file's router is new on every render, so the gate asks again after
-    // it settles; those asks hang, leaving what the first pass wrote.
-    .mockReturnValue(new Promise(() => {}));
+    .mockResolvedValue(answer('platform_owner'));
   global.fetch = fetchMock as unknown as typeof fetch;
 
   render(<BoardRoleGate><SeatProbe /></BoardRoleGate>);
@@ -131,4 +131,5 @@ test('an answer begun before another sign-in is asked again, not written over it
   release();
 
   await waitFor(() => expect(screen.getByText('role:platform_owner seats:none')).toBeDefined());
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

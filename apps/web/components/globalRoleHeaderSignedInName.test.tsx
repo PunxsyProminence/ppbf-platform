@@ -175,6 +175,8 @@ describe('another account signs in behind this tab', () => {
 // can be recorded.
 describe('arriving from the Microsoft sign-in', () => {
   const STAMP = 'ppbf.device.gymTabletSignedOutAt';
+  // Earlier tests in this file leave their own boundaries behind.
+  beforeEach(() => window.localStorage.clear());
   afterEach(() => {
     window.history.replaceState(null, '', '/');
     window.localStorage.clear();

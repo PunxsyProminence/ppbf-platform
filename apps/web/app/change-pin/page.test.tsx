@@ -242,6 +242,8 @@ describe('/change-pin Logout says when it did not sign out', () => {
   /* The PIN-change flow posts no logout (the change-pin route ends every
      session itself) and keeps its order: the done screen, then /login. */
   test('a saved PIN still shows the done screen, then goes to /login, without a logout request', async () => {
+    // The sign-outs above leave their own boundary behind.
+    window.localStorage.clear();
     jest.useFakeTimers();
     try {
       render(<ChangePinPage />);

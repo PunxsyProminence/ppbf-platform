@@ -26,8 +26,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await closePool();
+  // Sockets first: a pool still opening a connection would never finish ending.
   for (const socket of sockets) socket.destroy();
+  await closePool();
   await new Promise((resolve) => silent.close(resolve));
 });
 
