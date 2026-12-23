@@ -1,6 +1,14 @@
 // withDeadlineTransaction: what becomes of the connection. The same limits on a
 // real pool are proved in sessionDisplayName.pg.test.ts.
-import { closePool, withDeadlineTransaction } from './db';
+import { Pool } from 'pg';
+
+import {
+  DEADLINE_POOL_CONNECT_TIMEOUT_MS,
+  DEADLINE_POOL_MAX,
+  closePool,
+  withDeadlineTransaction,
+  withPoolClient,
+} from './db';
 
 const mockConnect = jest.fn();
 
@@ -20,6 +28,8 @@ function fakeClient(fail: string[] = []) {
 }
 
 const said = (client: ReturnType<typeof fakeClient>) => client.query.mock.calls.map((call) => call[0]);
+// What a 1000ms transaction says before the caller's work.
+const OPENING = ['BEGIN READ ONLY', "set local statement_timeout = '1000ms'", "set local lock_timeout = '1000ms'"];
 
 beforeAll(() => {
   process.env.AZURE_POSTGRES_CONNECTION_STRING = 'postgres://user:password@localhost:5432/none';
@@ -36,7 +46,7 @@ test('success commits and returns the connection', async () => {
   mockConnect.mockResolvedValue(client);
 
   await expect(withDeadlineTransaction(1000, async () => 'done')).resolves.toBe('done');
-  expect(said(client)).toEqual(['BEGIN', 'COMMIT']);
+  expect(said(client)).toEqual([...OPENING, 'COMMIT']);
   expect(client.release.mock.calls).toEqual([[false]]);
 });
 
@@ -45,7 +55,7 @@ test('an ordinary failure rolls back and returns the connection', async () => {
   mockConnect.mockResolvedValue(client);
 
   await expect(withDeadlineTransaction(1000, (held) => held.query('select slow'))).rejects.toThrow('failed: select slow');
-  expect(said(client)).toEqual(['BEGIN', 'select slow', 'ROLLBACK']);
+  expect(said(client)).toEqual([...OPENING, 'select slow', 'ROLLBACK']);
   expect(client.release.mock.calls).toEqual([[false]]);
 });
 
@@ -91,5 +101,28 @@ test('a connection held at the deadline is discarded, once, and nothing more is 
   await jest.advanceTimersByTimeAsync(0);
 
   expect(client.release.mock.calls).toEqual([[true]]);
-  expect(said(client)).toEqual(['BEGIN']);
+  expect(said(client)).toEqual(OPENING);
+});
+
+test('a caller may ask for shorter limits than its deadline, never longer ones', async () => {
+  const client = fakeClient();
+  mockConnect.mockResolvedValue(client);
+
+  await withDeadlineTransaction(1000, async () => null, { statementTimeoutMs: 60_000, lockTimeoutMs: 500 });
+
+  expect(said(client).slice(1, 3)).toEqual(["set local statement_timeout = '1000ms'", "set local lock_timeout = '500ms'"]);
+});
+
+test('its connections come from a small pool whose requests expire; no other caller\'s pool is changed', async () => {
+  const made = jest.mocked(Pool);
+  made.mockClear();
+  mockConnect.mockResolvedValue(fakeClient());
+
+  await withDeadlineTransaction(1000, async () => null);
+  await withPoolClient(async () => null);
+
+  expect(made.mock.calls.map((call) => [call[0]?.max, call[0]?.connectionTimeoutMillis])).toEqual([
+    [DEADLINE_POOL_MAX, DEADLINE_POOL_CONNECT_TIMEOUT_MS],
+    [10, undefined],
+  ]);
 });

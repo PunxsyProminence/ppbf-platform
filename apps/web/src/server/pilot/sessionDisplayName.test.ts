@@ -27,7 +27,7 @@ function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
 const NOTHING = { athlete_name: null, parent_name: null, staff_name: null, login_email: null };
 
 function answer(row: Record<string, string | null>) {
-  clientQuery.mockImplementation(async (sql: string) => ({ rows: sql.startsWith('set local') ? [] : [row] }));
+  clientQuery.mockImplementation(async () => ({ rows: [row] }));
 }
 
 beforeEach(() => {
@@ -74,16 +74,12 @@ test('the lock and statement waits are bounded before the read', async () => {
 
   await readSessionDisplayName(principal());
 
-  expect(clientQuery.mock.calls.slice(0, 2).map((call) => call[0])).toEqual([
-    "set local lock_timeout = '500ms'",
-    "set local statement_timeout = '1000ms'",
-  ]);
+  expect(mockTransaction.mock.calls[0][2]).toEqual({ lockTimeoutMs: 500, statementTimeoutMs: 1000 });
 });
 
 test.each(['55P03', '57014'])('a database timeout (%s) gives the role alone and logs no account', async (code) => {
   const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
-  clientQuery.mockImplementation(async (sql: string) => {
-    if (sql.startsWith('set local')) return { rows: [] };
+  clientQuery.mockImplementation(async () => {
     throw Object.assign(new Error('canceled for account-1'), { code });
   });
 

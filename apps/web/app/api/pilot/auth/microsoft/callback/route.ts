@@ -5,6 +5,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { listSeatsForAccount, resolveLandingSeat } from '@/src/server/pilot/boardSeats';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
 import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
+import { SIGNED_IN_HASH } from '@/src/shared/signedInHash';
 import { loginWithMicrosoftEmail } from '@/src/server/pilot/auth';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
 import {
@@ -218,6 +219,7 @@ export async function GET(request: NextRequest) {
       throw new Error('Forbidden: unsupported authenticated role');
     }
     const destination = new URL(destinationPath, publicOrigin);
+    destination.hash = SIGNED_IN_HASH;
     const response = NextResponse.redirect(destination);
     response.headers.set('Cache-Control', 'no-store');
     const secure = shouldUseSecureCookie({

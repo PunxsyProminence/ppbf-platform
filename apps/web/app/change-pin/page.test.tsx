@@ -253,6 +253,8 @@ describe('/change-pin Logout says when it did not sign out', () => {
       });
 
       expect(screen.getByRole('heading', { level: 1, name: 'PIN updated' })).toBeTruthy();
+      // The server ended the session: a boundary for every tab.
+      expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
       expect(push).not.toHaveBeenCalled();
       act(() => { jest.advanceTimersByTime(1800); });
       expect(push).toHaveBeenCalledWith('/login');

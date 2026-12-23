@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import { requiresDocumentLoad } from '@/components/cameraDocuments';
 import { clearRoleSession } from '@/components/roleSession';
 import { CONTROL_EXIT } from '@/components/sessionBarControls';
+import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
 import { DEFAULT_PIN_LENGTH, PIN_RULE_SUMMARY } from '@/src/server/pilot/pinPolicy';
 
@@ -86,6 +87,7 @@ export default function ChangePinPage() {
 
       // The server revoked every session for this account, including this
       // one, so there is nothing to navigate to while signed in.
+      markSessionBoundary();
       setDone(true);
       setTimeout(() => router.push('/login'), 1800);
     } catch (submitError) {

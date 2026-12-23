@@ -11,6 +11,8 @@
 import type { ReactNode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 
+import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+
 import BoardRoleGate, { useBoardSession } from './BoardRoleGate';
 
 const replace = jest.fn();
@@ -110,4 +112,23 @@ test('a server failure offers a retry instead of clearing the session', async ()
 
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined();
   expect(replace).not.toHaveBeenCalled();
+});
+
+test('an answer begun before another sign-in is asked again, not written over it', async () => {
+  let release!: () => void;
+  const answer = (role: string) => ({ ok: true, status: 200, json: async () => ({ authenticated: true, role, auth_provider: 'microsoft' }) });
+  const fetchMock = jest.fn()
+    .mockReturnValueOnce(new Promise((resolve) => { release = () => resolve(answer('board')); }))
+    .mockResolvedValueOnce(answer('platform_owner'))
+    // This file's router is new on every render, so the gate asks again after
+    // it settles; those asks hang, leaving what the first pass wrote.
+    .mockReturnValue(new Promise(() => {}));
+  global.fetch = fetchMock as unknown as typeof fetch;
+
+  render(<BoardRoleGate><SeatProbe /></BoardRoleGate>);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  markSessionBoundary();
+  release();
+
+  await waitFor(() => expect(screen.getByText('role:platform_owner seats:none')).toBeDefined());
 });

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 
 import {
   clearRoleSession,
+  askCurrentSession,
   persistAuthoritativeRoleSession,
   resolveAuthoritativeRoleSession,
   type AuthoritativePilotSessionPayload,
@@ -43,14 +44,25 @@ export default function BoardRoleGate({
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/auth/session`, {
-          method: 'POST',
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
+        const answer = await askCurrentSession(async () => {
+          const response = await fetch(`${apiBase()}/api/pilot/auth/session`, {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          const payload = response.ok
+            ? await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null
+            : null;
+          return { response, payload };
         });
 
         if (controller.signal.aborted) return;
+        if (!answer) {
+          setGate({ status: 'retryable' });
+          return;
+        }
+        const { response, payload } = answer;
 
         if (!response.ok) {
           if (response.status >= 500) {
@@ -61,9 +73,6 @@ export default function BoardRoleGate({
           router.replace('/login');
           return;
         }
-
-        const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
-        if (controller.signal.aborted) return;
 
         const resolution = resolveAuthoritativeRoleSession(payload);
         if (!resolution.ok) {

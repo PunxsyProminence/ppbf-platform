@@ -77,10 +77,10 @@ export function subscribeGymTabletMark(listener: () => void): () => void {
  * not sign out someone working in another.
  *
  * Cleared only at a session boundary (markSessionBoundary below): a confirmed
- * idle sign-out (TabletIdleSignOut), the server ANSWERING that nobody is
- * signed in (GlobalRoleHeader's self-heal, SignInPanel's check on /login,
- * where every sign-in starts), and a fresh sign-in (SignInPanel, the athlete
- * sign-in page, the sign-in link page). Never by a plain cache clear,
+ * sign-out (signOut.ts, logout-all, a PIN change), the server ANSWERING that
+ * nobody is signed in (GlobalRoleHeader's self-heal, SignInPanel's check on
+ * /login), and a fresh sign-in (SignInPanel, the athlete sign-in page, the
+ * sign-in link page, activation, the arrival from Microsoft). Never by a plain cache clear,
  * which can happen while the session is alive (AS2-b review A). If one is
  * ever left behind stale (a sign-in path not listed), the cost is that
  * sign-in being signed out at once; signing in again starts clean.
@@ -149,8 +149,33 @@ export function writeGymTabletSignedOutAt(at: number): void {
  * tab -- their other tabs must not survive into the next person's session).
  */
 export function markSessionBoundary(): void {
+  bumpSessionGeneration();
   clearGymTabletLastUse();
   writeGymTabletSignedOutAt(Date.now());
+}
+
+/*
+ * THE SESSION GENERATION: which side of the latest sign-in or sign-out a
+ * session answer was asked on (roleSession.ts, askCurrentSession). This tab's
+ * own count, plus the stored boundary stamp, read directly so another tab's
+ * boundary counts before its storage event arrives. Where localStorage is
+ * blocked the stored half stays empty: another tab's boundary is not seen
+ * here, and this tab is corrected by its next session check.
+ */
+let boundariesHere = 0;
+
+export function bumpSessionGeneration(): void {
+  boundariesHere += 1;
+}
+
+export function sessionGeneration(): string {
+  let stored = '';
+  try {
+    stored = storage()?.getItem(SIGNED_OUT_KEY) ?? '';
+  } catch {
+    // Blocked: this tab's count alone.
+  }
+  return `${boundariesHere}:${stored}`;
 }
 
 /**

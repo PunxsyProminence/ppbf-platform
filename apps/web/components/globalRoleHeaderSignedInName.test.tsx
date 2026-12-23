@@ -170,3 +170,30 @@ describe('another account signs in behind this tab', () => {
     expect(shownName()?.textContent).toBe('Signed in as Test Person A');
   });
 });
+
+// Microsoft signs in by redirect, so the arrival is the only place its boundary
+// can be recorded.
+describe('arriving from the Microsoft sign-in', () => {
+  const STAMP = 'ppbf.device.gymTabletSignedOutAt';
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+    window.localStorage.clear();
+  });
+
+  it('records a session boundary, so tabs holding the last person ask again, and tidies the address', () => {
+    window.history.replaceState(null, '', '/coach?view=today#signed-in');
+    signInFrom('coach', 'Test Coach');
+
+    expect(window.localStorage.getItem(STAMP)).not.toBeNull();
+    expect(window.location.hash).toBe('');
+    expect(window.location.pathname + window.location.search).toBe('/coach?view=today');
+  });
+
+  it('records nothing on an ordinary arrival', () => {
+    window.history.replaceState(null, '', '/coach#notes');
+    signInFrom('coach', 'Test Coach');
+
+    expect(window.localStorage.getItem(STAMP)).toBeNull();
+    expect(window.location.hash).toBe('#notes');
+  });
+});

@@ -77,6 +77,7 @@ test('posts to logout-all with the cookie and NO body, clears the client session
   expect(call[1].credentials).toBe('include');
   expect(call[1].body).toBeUndefined();
   expect(clearRoleSession).toHaveBeenCalledTimes(1);
+  expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
 });
 
 test('a refused call keeps the person signed in here and says so, in the server\'s words', async () => {

@@ -23,7 +23,7 @@ interface OwnNameRow {
 /*
  * The session check runs on every gated screen, so the name may cost it very
  * little. Same `set local` pattern as appNotes.ts (which allows 2s and 5s for a
- * write); shorter here, because this is four single-person lookups and nobody
+ * write; db.ts, withDeadlineTransaction, sets them); shorter here, because this is four single-person lookups and nobody
  * should wait on a label. The deadline also covers what the two settings do
  * not: waiting for a pooled connection (db.ts, withDeadlineTransaction).
  */
@@ -62,8 +62,6 @@ export async function readSessionDisplayName(principal: PilotPrincipal): Promise
 
 function readOwnNameRow(principal: PilotPrincipal): Promise<OwnNameRow | null> {
   return withDeadlineTransaction(OWN_NAME_DEADLINE_MS, async (client) => {
-    await client.query(`set local lock_timeout = '${LOCK_TIMEOUT_MS}ms'`);
-    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT_MS}ms'`);
     // Athlete: only through the account's own binding (pilot.accounts
     // athlete_id in its own gym, as auth.ts reads it), so a session scoped to
     // another gym with the same athlete id names nobody. Guardian with several
@@ -90,7 +88,7 @@ function readOwnNameRow(principal: PilotPrincipal): Promise<OwnNameRow | null> {
       ],
     );
     return result.rows[0] ?? null;
-  });
+  }, { lockTimeoutMs: LOCK_TIMEOUT_MS, statementTimeoutMs: STATEMENT_TIMEOUT_MS });
 }
 
 /** The first that is a name: not blank, not email-shaped, not the account id. */

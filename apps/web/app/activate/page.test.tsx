@@ -28,6 +28,8 @@ test('posts the one-time code with the athlete-chosen PIN and never puts the cod
   expect(requests[0]).toEqual({ url: '/api/pilot/auth/activate', body: { code: 'ABCD-2345-EFGH', pin: '482913' } });
   expect(requests[0].url).not.toContain('ABCD');
   expect(await screen.findByText(/ath-login/i)).toBeTruthy();
+  // Signed in by activating: a session boundary for every tab.
+  expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
 });
 
 /* A REJECTED PIN IS FIXED WHERE THE ATHLETE IS STANDING.

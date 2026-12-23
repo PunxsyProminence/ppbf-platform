@@ -4,6 +4,7 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
+import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 import { apiBase } from '@/lib/apiBase';
 import { useFocusOnStepChange } from '@/src/lib/useFocusOnStepChange';
 import { DEFAULT_PIN_LENGTH, PIN_RULE_SUMMARY } from '@/src/server/pilot/pinPolicy';
@@ -165,6 +166,8 @@ function ActivatePageContent() {
       setStage('done');
 
       if (payload.signed_in) {
+        // A fresh sign-in on this device: older tabs ask again who it is.
+        markSessionBoundary();
         router.refresh();
       }
     } catch (submitError) {

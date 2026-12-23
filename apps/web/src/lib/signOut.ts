@@ -1,5 +1,7 @@
 import { apiBase } from '@/lib/apiBase';
 
+import { markSessionBoundary } from './gymTabletMark';
+
 /**
  * Sign-outs this page sent that have not answered yet (SIGNOUT-3). Their
  * answer clears the session cookie whenever it arrives, and a sign-in's answer
@@ -27,7 +29,13 @@ export function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> 
   const ended = sendSignOut(fetcher);
   unanswered.add(ended);
   void ended.finally(() => unanswered.delete(ended));
-  return ended;
+  // The one place every sign-out of this session passes (the bar, the search
+  // palette, change-pin, /login?logout=true, the gym tablet's): done means
+  // every tab's idea of who is signed in is out of date.
+  return ended.then((done) => {
+    if (done) markSessionBoundary();
+    return done;
+  });
 }
 
 /**

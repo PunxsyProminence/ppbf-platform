@@ -278,30 +278,57 @@ test('board, platform owner and an unknown account: a name from their own login,
   await expect(nameFor('acct-unknown', 'coach')).resolves.toBeNull();
 });
 
-test('an exhausted pool costs the name at the deadline, and connections are there afterwards', async () => {
-  const { query, withPoolClient } = await import('./db');
-  let free!: () => void;
-  const hold = new Promise<void>((resolve) => { free = resolve; });
-  const holders = Array.from({ length: 10 }, () => withPoolClient(() => hold));
+test('when its pool is busy the name is given up, and the request leaves the queue', async () => {
+  const { DEADLINE_POOL_MAX, getDeadlinePool } = await import('./db');
+  const holders = await Promise.all(Array.from({ length: DEADLINE_POOL_MAX }, () => getDeadlinePool().connect()));
   const started = Date.now();
   try {
     await expect(readSessionDisplayName({
       accountId: 'acct-guardian', role: 'parent', organizationId: GYM_A, athleteId: null,
       sessionToken: 'opaque-token', authProvider: 'microsoft',
     })).resolves.toBeNull();
-    expect(Date.now() - started).toBeLessThan(2500);
+    // Refused by the pool's own bound, inside the caller's deadline, and gone
+    // from the queue while every connection is still held.
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(getDeadlinePool().waitingCount).toBe(0);
+    expect(getDeadlinePool().totalCount).toBe(DEADLINE_POOL_MAX);
+  } finally {
+    holders.forEach((holder) => holder.release());
+  }
+  logged.mockClear();
+  await expect(nameFor('acct-guardian', 'parent')).resolves.toBe('Zed First Record');
+});
+
+test('the name does not wait behind the pool every other request uses', async () => {
+  const { withPoolClient } = await import('./db');
+  let free!: () => void;
+  const hold = new Promise<void>((resolve) => { free = resolve; });
+  const holders = Array.from({ length: 10 }, () => withPoolClient(() => hold));
+  try {
+    await expect(nameFor('acct-guardian', 'parent')).resolves.toBe('Zed First Record');
   } finally {
     free();
     await Promise.all(holders);
   }
-  logged.mockClear();
+});
 
-  await expect(Promise.all(Array.from({ length: 10 }, () => query('select 1 as one')))).resolves.toHaveLength(10);
-  const busy = await client.query(
+test('work left at the deadline is stopped on the server too, without the caller asking', async () => {
+  const { withDeadlineTransaction } = await import('./db');
+
+  await expect(withDeadlineTransaction(300, (held) => held.query('select pg_sleep(20)'))).rejects.toThrow();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+
+  const running = await client.query(
     `select 1 from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle'`,
   );
-  expect(busy.rows).toHaveLength(0);
-  await expect(nameFor('acct-guardian', 'parent')).resolves.toBe('Zed First Record');
+  expect(running.rows).toHaveLength(0);
+});
+
+test('the transaction refuses a write', async () => {
+  const { withDeadlineTransaction } = await import('./db');
+
+  await expect(withDeadlineTransaction(1000, (held) => held.query('delete from pilot.parents')))
+    .rejects.toMatchObject({ code: '25006' });
 });
 
 test('a locked table costs the name within the bound, and the session check goes on', async () => {

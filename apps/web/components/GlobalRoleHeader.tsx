@@ -12,6 +12,7 @@ import {
 } from "./roleSession";
 import { apiBase } from '@/lib/apiBase';
 import { roleWords } from '@/src/shared/roleWords';
+import { SIGNED_IN_HASH } from '@/src/shared/signedInHash';
 import { isRefusalSurface } from "./buildingMap";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
@@ -100,6 +101,14 @@ export default function GlobalRoleHeader() {
     if (session === null) setStretch(stretch + 1);
   }
   const signOutState = signOutAttempt && signOutAttempt.stretch === stretch ? signOutAttempt.state : "idle";
+
+  /* A MICROSOFT SIGN-IN ARRIVES HERE (signedInHash.ts). Before the checks
+     below, so what they ask is asked after the boundary. */
+  useEffect(() => {
+    if (window.location.hash !== SIGNED_IN_HASH) return;
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    markSessionBoundary();
+  }, []);
 
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level

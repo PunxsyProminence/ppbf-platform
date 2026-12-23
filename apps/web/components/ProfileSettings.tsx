@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import EmailAlertSwitch, { type EmailAlertSwitchStyles } from './EmailAlertSwitch';
 import FightCard from './FightCard';
 import PushAlertSwitch from './PushAlertSwitch';
+import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 import { requiresDocumentLoad } from './cameraDocuments';
 import { clearRoleSession } from './roleSession';
 import {
@@ -219,6 +220,7 @@ export default function ProfileSettings() {
      Not the People page's "Sign Out Everywhere": that is an admin acting on
      somebody else's account. This acts on your own, so it is worded as yours. */
   const leaveSignedOut = useCallback(() => {
+    markSessionBoundary();
     clearRoleSession();
     if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
     else router.replace('/login');

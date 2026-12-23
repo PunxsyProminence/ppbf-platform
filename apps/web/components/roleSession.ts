@@ -3,6 +3,7 @@ import { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRole
 import type { BoardSeatSlug } from '@/app/board/boardWorkspaceConfig';
 import { forgetChosenChild } from '@/src/lib/chosenChild';
 import { forgetOpenWorkCards } from '@/src/lib/openWorkCards';
+import { bumpSessionGeneration, sessionGeneration } from '@/src/lib/gymTabletMark';
 
 export { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRoleRouting';
 
@@ -215,6 +216,8 @@ function dropExpiredRoleCache() {
 }
 
 export function clearRoleSession() {
+  // An answer asked for before this must not put the person back.
+  bumpSessionGeneration();
   cachedRoleSessionValue = null;
   purgeLegacyRoleSessionStorage();
   // Signing out, or the server refusing the session: a guardian's chosen
@@ -355,6 +358,23 @@ export function persistAuthoritativeRoleSession(session: RoleSession): RoleSessi
   return createPersistentRoleSession(session.role, session.boardSeat, session.displayName);
 }
 
+const SESSION_ASK_ATTEMPTS = 3;
+
+/**
+ * Asks who is signed in, and hands back only an answer asked for since the
+ * latest sign-in or sign-out. An older one, however late it lands, is asked
+ * again, so it can never be written over the person signed in now. Null when
+ * boundaries keep arriving. Every writer of the role cache asks through this.
+ */
+export async function askCurrentSession<T>(ask: () => Promise<T>): Promise<T | null> {
+  for (let attempt = 0; attempt < SESSION_ASK_ATTEMPTS; attempt += 1) {
+    const askedIn = sessionGeneration();
+    const answer = await ask();
+    if (sessionGeneration() === askedIn) return answer;
+  }
+  return null;
+}
+
 export async function loadAuthoritativeRoleSession(
   url: string,
   options: {
@@ -365,12 +385,21 @@ export async function loadAuthoritativeRoleSession(
 ): Promise<AuthoritativeRoleSessionResolution> {
   const fetcher = options.fetcher ?? fetch;
   const method = options.method ?? 'POST';
-  const response = await fetcher(url, {
-    method,
-    credentials: 'include',
-    cache: 'no-store',
-    signal: options.signal,
+  const answer = await askCurrentSession(async () => {
+    const response = await fetcher(url, {
+      method,
+      credentials: 'include',
+      cache: 'no-store',
+      signal: options.signal,
+    });
+    const payload = response.ok
+      ? await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null
+      : null;
+    return { response, payload };
   });
+  // Nothing current to say: retryable, and nobody's cache is touched for it.
+  if (!answer) return { ok: false, reason: 'server_error' };
+  const { response, payload } = answer;
 
   if (!response.ok) {
     return {
@@ -380,7 +409,6 @@ export async function loadAuthoritativeRoleSession(
     };
   }
 
-  const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
   return resolveAuthoritativeRoleSession(payload);
 }
 

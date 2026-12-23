@@ -83,3 +83,36 @@ describe('SIGNOUT-3: signOutsAnswered', () => {
     });
   });
 });
+
+describe('a sign-out that is done is a session boundary', () => {
+  const STAMP = 'ppbf.device.gymTabletSignedOutAt';
+  const stored = new Map<string, string>();
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  beforeAll(() => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+          removeItem: (key: string) => stored.delete(key),
+        },
+      },
+    });
+  });
+  afterAll(() => {
+    if (realWindow) Object.defineProperty(globalThis, 'window', realWindow);
+    else delete (globalThis as { window?: unknown }).window;
+  });
+  beforeEach(() => stored.clear());
+
+  test.each([200, 401])('%i marks it', async (status) => {
+    await endThisSession((async () => ({ ok: status === 200, status })) as unknown as typeof fetch);
+    expect(stored.has(STAMP)).toBe(true);
+  });
+
+  test('a refused sign-out marks nothing', async () => {
+    await endThisSession((async () => ({ ok: false, status: 500 })) as unknown as typeof fetch);
+    expect(stored.has(STAMP)).toBe(false);
+  });
+});

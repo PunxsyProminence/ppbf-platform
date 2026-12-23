@@ -103,23 +103,28 @@ export function sanitizedPoolErrorLog(error: unknown): { event: string; code?: s
   };
 }
 
+function createPool(options: { max: number; connectionTimeoutMillis?: number }): Pool {
+  const connectionString = getAzurePostgresConnectionString();
+  const created = new Pool({
+    connectionString,
+    ssl: resolveSslConfig({ connectionString }),
+    ...options,
+  });
+  // pg's Pool re-emits errors from idle clients (e.g. the server closing a
+  // connection, a network blip). Without a listener here, that becomes an
+  // unhandled 'error' event and crashes the entire process -- registering
+  // one just logs a sanitized summary, since query()/withTransaction()
+  // already surface the failure to whichever caller was using that
+  // connection.
+  created.on('error', (error) => {
+    console.error(sanitizedPoolErrorLog(error));
+  });
+  return created;
+}
+
 function getPool(): Pool {
   if (!pool) {
-    const connectionString = getAzurePostgresConnectionString();
-    pool = new Pool({
-      connectionString,
-      ssl: resolveSslConfig({ connectionString }),
-      max: 10,
-    });
-    // pg's Pool re-emits errors from idle clients (e.g. the server closing a
-    // connection, a network blip). Without a listener here, that becomes an
-    // unhandled 'error' event and crashes the entire process -- registering
-    // one just logs a sanitized summary, since query()/withTransaction()
-    // already surface the failure to whichever caller was using that
-    // connection.
-    pool.on('error', (error) => {
-      console.error(sanitizedPoolErrorLog(error));
-    });
+    pool = createPool({ max: 10 });
   }
 
   return pool;
@@ -179,11 +184,10 @@ export async function queryOne<T extends QueryResultRow>(text: string, params: u
 // tests that stand up a disposable database shut it down cleanly instead of
 // leaving an idle connection open when the test database itself goes away.
 export async function closePool(): Promise<void> {
-  if (pool) {
-    const current = pool;
-    pool = null;
-    await current.end();
-  }
+  const open = [pool, deadlinePool];
+  pool = null;
+  deadlinePool = null;
+  await Promise.all(open.map((current) => current?.end()));
 }
 
 // Borrows one pooled connection WITHOUT wrapping it in a transaction, and
@@ -227,17 +231,46 @@ export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>)
   }
 }
 
-/**
- * A transaction that costs its caller at most `deadlineMs`, the wait for a
- * pooled connection included. For work a caller would rather go without than
- * wait for (the name on the session bar).
- *
- * Giving up does not leave work behind: a connection that arrives late is put
- * straight back with no BEGIN; one held at the deadline, or whose ROLLBACK
- * fails, is discarded rather than returned to the pool.
+/*
+ * THE POOL BEHIND withDeadlineTransaction, AND NOTHING ELSE. The shared pool
+ * sets no connectionTimeoutMillis, so a request for one of its connections
+ * waits in the queue however long it takes, and a connect that stalls holds a
+ * slot. pg-pool 3.14 (index.js, `connect` and `newClient`) does both bounds
+ * when the option is set: a queued request is removed from `_pendingQueue` and
+ * refused, and a connection still being opened has its socket destroyed. The
+ * option is per pool, so it lives on a small pool of its own and no other
+ * caller's behaviour changes.
  */
-export async function withDeadlineTransaction<T>(deadlineMs: number, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export const DEADLINE_POOL_MAX = 2;
+export const DEADLINE_POOL_CONNECT_TIMEOUT_MS = 1000;
+let deadlinePool: Pool | null = null;
+
+export function getDeadlinePool(): Pool {
+  if (!deadlinePool) {
+    deadlinePool = createPool({ max: DEADLINE_POOL_MAX, connectionTimeoutMillis: DEADLINE_POOL_CONNECT_TIMEOUT_MS });
+  }
+  return deadlinePool;
+}
+
+/**
+ * A READ-ONLY transaction that costs its caller at most `deadlineMs`, for a
+ * read a caller would rather go without than wait for (the name on the session
+ * bar). The database refuses a write in it.
+ *
+ * Giving up leaves no work behind. It asks its own small pool, whose requests
+ * expire. A connection that still arrives late is put straight back with no
+ * BEGIN; one held at the deadline, or whose ROLLBACK fails, is discarded. A
+ * discarded connection does not stop its statement on the server, so the
+ * statement and lock timeouts are set here, never left to the caller, who may
+ * only ask for shorter ones.
+ */
+export async function withDeadlineTransaction<T>(
+  deadlineMs: number,
+  fn: (client: PoolClient) => Promise<T>,
+  limits: { statementTimeoutMs?: number; lockTimeoutMs?: number } = {},
+): Promise<T> {
   refuseInsideReadOnClient();
+  const bounded = (ms: number | undefined) => Math.max(1, Math.floor(Math.min(ms ?? deadlineMs, deadlineMs)));
   let expired = false;
   let held: PoolClient | null = null;
   const release = (discard: boolean) => {
@@ -246,7 +279,7 @@ export async function withDeadlineTransaction<T>(deadlineMs: number, fn: (client
     client?.release(discard);
   };
   const work = async (): Promise<T> => {
-    const client = await getPool().connect();
+    const client = await getDeadlinePool().connect();
     if (expired) {
       client.release();
       throw new Error('DATABASE_DEADLINE');
@@ -254,7 +287,9 @@ export async function withDeadlineTransaction<T>(deadlineMs: number, fn: (client
     held = client;
     let discard = true;
     try {
-      await client.query('BEGIN');
+      await client.query('BEGIN READ ONLY');
+      await client.query(`set local statement_timeout = '${bounded(limits.statementTimeoutMs)}ms'`);
+      await client.query(`set local lock_timeout = '${bounded(limits.lockTimeoutMs)}ms'`);
       const result = await fn(client);
       await client.query('COMMIT');
       discard = false;
