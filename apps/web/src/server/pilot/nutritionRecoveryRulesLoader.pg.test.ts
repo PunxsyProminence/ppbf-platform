@@ -510,6 +510,38 @@ describe('loadRecoveryInputs', () => {
     expect(labelFor(evaluateRules({}, none.get(A)!.facts)).text).toBe('Not set up');
   });
 
+  test('end to end with the engine, the protein range exactly (PR #2977 round 2, F1): 71.4 g at a 1.4 g/kg x 51 kg top is not above it, 71.5 g is; equal ends stay one number', async () => {
+    const client = await useFreshDatabase('rl_top_exact');
+    expect(1.4 * 51).toBe(71.39999999999999); // the errors this guards against
+    expect(1.1 * 50).toBe(55.00000000000001);
+    const C = 'ath-rl-c';
+    await addAthlete(client, ORG, C, '1995-06-01');
+    await gymRule(client, 'intake_protein_above_target', true, null, 3);
+    await gymRule(client, 'intake_protein_below_target', true, null, 3);
+    // A logs exactly the top every day; B, with the same range and weight, 0.1 g over it; C has a one-number range (1.1 to 1.1 g/kg at 50 kg) and logs exactly it.
+    for (const [athlete, low, top, kg, grams] of [[A, 1.2, 1.4, 51, 71.4], [B, 1.2, 1.4, 51, 71.5], [C, 1.1, 1.1, 50, 55]] as const) {
+      await target(client, athlete, 'protein_g_kg_day', low, top);
+      await weighIn(client, athlete, 1, kg);
+      for (const back of [0, 1, 2, 3, 4, 5, 6]) {
+        await client.query(
+          `insert into pilot.athlete_intake_amounts (organization_id, amount_id, athlete_id, logged_on, energy_kcal, protein_g, created_by_account_id, created_at)
+           values ($1, $2, $3, $4, null, $5, 'acct', now())`,
+          [ORG, id('ia'), athlete, day(back), grams],
+        );
+      }
+    }
+    const read = await loadRecoveryInputs(ORG, [A, B, C], NOW);
+    const results = (athlete: string) => evaluateRules(read.get(athlete)!.settings!, read.get(athlete)!.facts);
+    const rule = (athlete: string, key: string) => results(athlete).find((entry) => entry.key === key);
+    expect(read.get(A)!.facts).toMatchObject({ proteinTargetG: 61.2, proteinTargetMaxG: 71.4, intakeProteinG: [71.4, 71.4, 71.4, 71.4, 71.4, 71.4, 71.4] });
+    expect(rule(A, 'intake_protein_above_target')).toMatchObject({ state: 'inside', observed: 0, limit: 71.4 });
+    expect(labelFor(results(A)).text).toBe('Ready');
+    expect(rule(B, 'intake_protein_above_target')).toMatchObject({ state: 'outside', observed: 7, limit: 71.4 });
+    expect(read.get(C)!.facts).toMatchObject({ proteinTargetG: 55, proteinTargetMaxG: 55 });
+    expect(rule(C, 'intake_protein_above_target')).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
+    expect(rule(C, 'intake_protein_below_target')).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
+  });
+
   test('the check-in reader names exactly the columns it needs and never select *', () => {
     const fs = jest.requireActual('node:fs') as typeof import('node:fs');
     const source = fs.readFileSync(path.resolve(__dirname, './nutritionRecoveryRules.ts'), 'utf8');

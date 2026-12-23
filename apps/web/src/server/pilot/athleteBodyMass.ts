@@ -1,3 +1,5 @@
+import { risesByMoreThanPercent } from '@/src/shared/exactDecimal';
+
 import { assertActorCanAccessAthlete, type ActorIdentity } from './access';
 import { type PilotAuditEvent, writePilotAuditEvent } from './audit';
 import { queryOne, query } from './db';
@@ -37,8 +39,9 @@ import { isMinor } from './wallDisplay';
 // THE GAIN SIDE, FOR COACHES (build item 25, D17). The sentence names only the
 // larger change, so a loss could hide a gain over the same 5% in the same seven
 // days. summarizeBodyMassForCoach adds the sentence for the largest gain,
-// checked on its own with the same threshold, window and weigh-ins. Only the
-// coach route reads it; parents and the athlete read summarizeBodyMass.
+// checked on its own with the same threshold, window and weigh-ins, its 5%
+// test worked in exact decimals (exactly 5% is not over). Only the coach
+// route reads it; parents and the athlete read summarizeBodyMass.
 //
 // SEVEN DAYS IS 168 HOURS (WEIGH-1, 19A-F6). Two weigh-ins are compared only
 // when the later one is at most 7 x 24 hours after the earlier one, in both
@@ -179,7 +182,9 @@ export interface BodyMassSummary {
 
 export interface CoachBodyMassSummary extends BodyMassSummary {
   /** The flag sentence for the largest GAIN over the threshold, or null. The
-   *  same text as flag_text when that gain is also the larger change. */
+   *  same text as flag_text when that gain is also the larger change. Its
+   *  threshold test is exact (a gain of exactly 5% is not over), where
+   *  flag_text's is not yet: see readBodyMass. */
   gain_flag_text: string | null;
 }
 
@@ -385,8 +390,14 @@ async function readBodyMass(
     .sort((x, y) => Math.abs(y.ratio) - Math.abs(x.ratio));
   const over = overThreshold([sevenDay, largest]);
   // The gain side on its own (D17), picked the same way, so a gain that is
-  // also the larger change gives the same sentence.
-  const gains = overThreshold([sevenDay && sevenDay.ratio > 0 ? sevenDay : null, largestGain]);
+  // also the larger change gives the same sentence. Its 5% test is worked in
+  // exact decimals of the stored weights (PR #2977 round 2, F2): 52 to 54.6 kg
+  // is exactly 5%, which binary floating point reads as 5.000000000000003%.
+  // Same threshold, same window; the check above is left as it was.
+  const gains = [sevenDay, largestGain]
+    .filter((item): item is NonNullable<typeof item> => item !== null && item.ratio > 0
+      && risesByMoreThanPercent(item.change.prior_kilograms, item.change.later_kilograms, BODY_MASS_FLAG_PERCENT) === true)
+    .sort((x, y) => y.ratio - x.ratio);
   return {
     summary: {
       ...empty,

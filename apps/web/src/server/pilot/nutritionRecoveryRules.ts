@@ -1,4 +1,5 @@
 import { gymDayIso } from '@/src/lib/gymTime';
+import { exactProduct } from '@/src/shared/exactDecimal';
 import { RULE_WINDOW_DAYS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
 
 import { BODY_MASS_WINDOW_DAYS, summarizeBodyMass } from './athleteBodyMass';
@@ -222,8 +223,10 @@ export async function loadRecoveryInputs(
       kcalTarget: target?.energyKcalMin ?? null,
       kcalTargetMax: target?.energyKcalMax ?? null,
       intakeProteinG: seriesOf(days, proteinByDay),
-      proteinTargetG: target?.proteinGPerKgMin != null && bodyMassKg !== null ? target.proteinGPerKgMin * bodyMassKg : null,
-      proteinTargetMaxG: target?.proteinGPerKgMax != null && bodyMassKg !== null ? target.proteinGPerKgMax * bodyMassKg : null,
+      // Both ends in exact decimals (PR #2977 round 2, F1): 1.4 g/kg x 51 kg in binary floating point is 71.39999999999999, so a logged 71.4 g read as above the top,
+      // and 1.1 x 50 is 55.00000000000001, so a logged 55 g read as below the low end. Worked the same way, two equal ends stay one number (not a reversed range).
+      proteinTargetG: target?.proteinGPerKgMin != null && bodyMassKg !== null ? exactProduct(target.proteinGPerKgMin, bodyMassKg) : null,
+      proteinTargetMaxG: target?.proteinGPerKgMax != null && bodyMassKg !== null ? exactProduct(target.proteinGPerKgMax, bodyMassKg) : null,
       weeklyLossPercent: mass ? weeklyLossPercentFrom(mass.change) : null,
       ...PLAN_FACTS_UNKNOWN,
       dosesOutsideRange: dosesOutsideRangeFrom(doseChecks),

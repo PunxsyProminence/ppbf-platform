@@ -101,6 +101,25 @@ describe('summarizeBodyMassForCoach: the gain side checked on its own (build ite
     expect((await read()).gain_flag_text).toMatch(/^Weight up 5\.0%/);
   });
 
+  test('the 5% gain test is exact at the stored weights, with a larger loss present (PR #2977 round 2, F2): just below, exactly at and just above', async () => {
+    // 60 to 52 kg is down 13.3%, the larger change, so flag_text names it every time. 52 to 54.6 kg is up exactly 5%, which binary floating point reads as
+    // 5.000000000000003%: not over. 0.01 kg either side is the smallest step a check-in stores (toKilograms keeps 2 decimals).
+    const loss = 'Weight down 13.3% in 3 days (132.3 lb → 114.6 lb). Check in with the athlete.';
+    expect(((54.6 - 52) / 52) * 100).toBeGreaterThan(5); // the float error this guards against
+    for (const [later, gain] of [[54.59, null], [54.6, null], [54.61, /^Weight up 5\.0% in 3 days \(114\.6 lb → 120\.4 lb\)/]] as const) {
+      rows([6, 60], [3, 52], [0, later]);
+      const { gain_flag_text: gainText, ...rest } = await read();
+      expect({ later, flag_text: rest.flag_text }).toEqual({ later, flag_text: loss });
+      if (gain === null) expect({ later, gainText }).toEqual({ later, gainText: null });
+      else expect(gainText).toMatch(gain);
+      // Parents and the athlete read the same summary as before.
+      expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW));
+    }
+    // The same, read the way PostgreSQL hands a numeric column back: as text.
+    mockQuery.mockResolvedValue(([['p', '60.00', 6], ['q', '52.00', 3], ['r', '54.60', 0]] as const).map(([id, text, daysAgo]) => ({ ...row(id, 0, daysAgo * DAY), numeric_value: text })));
+    expect(await read()).toMatchObject({ flag_text: loss, gain_flag_text: null });
+  });
+
   test('the window is the existing one: a gain from over seven days back is not counted', async () => {
     rows([7.1, 70], [3, 85], [0, 76]);
     expect(await read()).toMatchObject({ flag_text: expect.stringMatching(/^Weight down 10\.6%/), gain_flag_text: null });
