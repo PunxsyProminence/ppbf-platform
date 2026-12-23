@@ -555,5 +555,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // states run-state adds; its SQL refuses to run without the tables.
     expect(at('session-run-blocks-done')).toBeGreaterThan(at('session-scripts'));
     expect(at('session-run-blocks-done')).toBeGreaterThan(at('session-run-state'));
+    // learning-policy-gap-outcome-verdict-kind replaces the kind check on
+    // pilot.learning_policies, which learning-loop creates; its SQL refuses to
+    // run without the table.
+    expect(at('learning-policy-gap-outcome-verdict-kind')).toBeGreaterThan(at('learning-loop'));
   });
 });
