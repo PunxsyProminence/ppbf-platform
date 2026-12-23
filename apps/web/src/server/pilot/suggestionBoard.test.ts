@@ -208,6 +208,12 @@ describe('getSuggestionBoard', () => {
     expect(await ruleSevenDay({ rollup: [drop] as never, wellnessWindows: [steady] })).toBe('2026-12-10');
   });
 
+  it('ignores a newer readiness date on a wellness-only Rule 7 card', async () => {
+    const level = { ...drop, readiness_late_avg: 4, readiness_newest_day: '2026-12-21' };
+    const tired = { ...declined, energy_newest_day: '2026-12-12' };
+    expect(await ruleSevenDay({ rollup: [level] as never, wellnessWindows: [tired] })).toBe('2026-12-12');
+  });
+
   it('counts only the wellness item that fell, beside the readiness drop', async () => {
     const tired = { ...declined, energy_newest_day: '2026-12-12', soreness_newest_day: '2026-12-21' };
     expect(await ruleSevenDay({ rollup: [drop] as never, wellnessWindows: [tired] })).toBe('2026-12-12');

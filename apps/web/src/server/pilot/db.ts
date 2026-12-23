@@ -151,6 +151,12 @@ export async function readOnClient<T>(client: PoolClient, fn: () => Promise<T>):
   }
 }
 
+// A second connection taken inside a readOnClient scope would run its query()
+// calls on the outer client, and can deadlock the pool. Refused outright.
+function refuseInsideReadOnClient(): void {
+  if (readsOn.getStore()) throw new Error('CONNECTION_INSIDE_READ_ON_CLIENT');
+}
+
 export async function query<T extends QueryResultRow>(text: string, params: unknown[] = []): Promise<T[]> {
   const onClient = readsOn.getStore();
   if (onClient) return await onClient(text, params) as T[];
@@ -187,6 +193,7 @@ export async function closePool(): Promise<void> {
 // all-or-nothing; this exists so such callers do not have to open a fresh
 // pg Client and pay a TCP+TLS handshake per call.
 export async function withPoolClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  refuseInsideReadOnClient();
   const client = await getPool().connect();
   try {
     return await fn(client);
@@ -200,6 +207,7 @@ export async function withPoolClient<T>(fn: (client: PoolClient) => Promise<T>):
 // that pair a sensitive mutation with a dependent side effect (e.g. changing
 // a credential and revoking sessions) can never commit only one half.
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  refuseInsideReadOnClient();
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');

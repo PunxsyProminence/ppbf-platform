@@ -2,7 +2,7 @@
  * readOnClient: the re-read inside a transaction stays on its one connection,
  * one query at a time, and leaves nothing running when it returns.
  */
-import { query, queryOne, readOnClient } from './db';
+import { query, queryOne, readOnClient, withPoolClient, withTransaction } from './db';
 
 function fakeClient() {
   const log: string[] = [];
@@ -40,4 +40,15 @@ it('waits for what was already asked, and refuses anything asked after it has fa
   await new Promise((resolve) => setTimeout(resolve, 60));
   await expect(late).resolves.toBe('READ_ON_CLIENT_CLOSED');
   expect(client.query).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['withTransaction', withTransaction],
+  ['withPoolClient', withPoolClient],
+])('refuses %s inside the scope, before taking a connection', async (_name, take) => {
+  const client = fakeClient();
+  const inside = jest.fn(async () => undefined);
+  await expect(readOnClient(client as never, () => take(inside))).rejects.toThrow('CONNECTION_INSIDE_READ_ON_CLIENT');
+  expect(inside).not.toHaveBeenCalled();
+  expect(client.query).not.toHaveBeenCalled();
 });
