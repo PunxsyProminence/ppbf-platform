@@ -606,6 +606,52 @@ describe('the registry cannot be edited before it is read', () => {
   });
 });
 
+/* The switch rows come from the registry, so a gym mark made against the
+   placeholder would be saved under an ID the stored registry may not have. */
+describe('gym access switches wait for both reads', () => {
+  const switches = () => screen.getAllByRole('button', { name: 'Not Marked' }) as HTMLButtonElement[];
+  const tryOne = async () => {
+    fireEvent.click(switches()[0]);
+    await flush();
+  };
+  async function gymReadFirst() {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+    held[GYM][0].resolve(jsonResponse({ capabilityAccess: {} }));
+    await flush();
+    return { fetchMock, held };
+  }
+
+  it('stay off while the registry read is out', async () => {
+    const { fetchMock } = await gymReadFirst();
+
+    expect(switches().every((button) => button.disabled)).toBe(true);
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the capability registry/);
+    await tryOne();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('stay off when the registry read is refused', async () => {
+    const { fetchMock, held } = await gymReadFirst();
+    held[REGISTRY][0].resolve(jsonResponse({ error: 'Server error' }, false, 500));
+
+    await screen.findByText(/editing is off until the registry loads/);
+    expect(switches().every((button) => button.disabled)).toBe(true);
+    await tryOne();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('work and save once both reads succeed', async () => {
+    const { fetchMock, held } = await gymReadFirst();
+    held[REGISTRY][0].resolve(registryBody('Stored Gate'));
+    await flush();
+
+    expect(switches().some((button) => button.disabled)).toBe(false);
+    await tryOne();
+    expect(writes(fetchMock).map(([url]) => String(url))).toEqual([expect.stringContaining(GYM)]);
+  });
+});
+
 it('a registry emptied by the admin stays empty on reopening, and one new row is all that is saved', async () => {
   let stored: unknown[] | null = [row('Safety Gate')];
   const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {

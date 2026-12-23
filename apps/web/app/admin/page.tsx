@@ -1485,8 +1485,10 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                           <button
                             type="button"
                             onClick={() => toggleGymCapabilityAccess(capability.capabilityId)}
-                            disabled={accessUnread}
-                            className={`inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
+                            // The rows come from the registry: until it is read they are
+                            // placeholders, and a mark would be saved under their IDs.
+                            disabled={accessUnread || registryUnread}
+                            className={`disabled:opacity-50 inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
                               allowed && !accessUnread
                                 ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                                 : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
