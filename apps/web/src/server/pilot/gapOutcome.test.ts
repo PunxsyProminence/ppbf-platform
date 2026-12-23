@@ -3,7 +3,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { assessGapOutcome, GAP_OUTCOME_TARGETS, type GapOutcomeInput, type GapOutcomeReading } from './gapOutcome';
+import {
+  assessGapOutcome,
+  GAP_OUTCOME_REASONS,
+  GAP_OUTCOME_TARGETS,
+  GAP_OUTCOMES,
+  type GapOutcomeInput,
+  type GapOutcomeReading,
+} from './gapOutcome';
 import { APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS } from './gapOutcomeVerdictApprovedV2';
 import type { RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 
@@ -255,21 +262,21 @@ describe('assessGapOutcome with a ratified v2 gap-outcome bar', () => {
     readings: [...BASE.map((r, i) => ({ ...r, value: before[i] })), ...AFTER.map((r, i) => ({ ...r, value: after[i] }))],
   });
 
-  it('is assessed when both tests find an effect at NAP 0.96', () => {
+  it('is improvement_supported when both tests find an effect at NAP 0.96', () => {
     const result = assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]), RATIFIED);
-    expect(result).toMatchObject({ outcome: 'assessed', reasons: [], baseline: [3, 1, 1, 1, 1], after: [2, 4, 4, 4, 4] });
+    expect(result).toMatchObject({ outcome: 'improvement_supported', reasons: [], baseline: [3, 1, 1, 1, 1], after: [2, 4, 4, 4, 4] });
     expect(result.rulingC).toMatchObject({ verdict: 'effect_supported' });
   });
 
   it('claims nothing when the tests disagree (NAP 0.94 under the 0.96 floor)', () => {
     const result = assessGapOutcome(series([3, 1, 1, 1, 1], [2, 3, 4, 4, 4]), RATIFIED);
-    expect(result).toMatchObject({ outcome: 'assessed', reasons: [] });
+    expect(result).toMatchObject({ outcome: 'no_improvement_shown', reasons: ['SCD_TESTS_DISAGREE'] });
     expect(result.rulingC).toMatchObject({ verdict: 'no_effect_detected', reasons: ['SCD_NONOVERLAP_BELOW_POLICY', 'SCD_TESTS_DISAGREE'] });
   });
 
   it('stays unassessed when |tau| is above 0.9: ruling C abstains', () => {
     const result = assessGapOutcome(series([5, 4, 3, 2, 1], [5, 5, 5, 5, 5]), RATIFIED);
-    expect(result).toMatchObject({ outcome: 'unassessed', reasons: ['RULING_C_ABSTAINED'] });
+    expect(result).toMatchObject({ outcome: 'unassessed', reasons: ['RULING_C_ABSTAINED', 'SCD_BASELINE_UNSTABLE'] });
     expect(result.rulingC).toMatchObject({ verdict: 'baseline_unstable' });
   });
 
@@ -284,7 +291,7 @@ describe('assessGapOutcome with a ratified v2 gap-outcome bar', () => {
     const result = assessGapOutcome(input({
       readings: [...series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]).readings, at(DELIVERED, 1)],
     }), RATIFIED);
-    expect(result).toMatchObject({ outcome: 'assessed', reasons: ['STRADDLING_POINT_EXCLUDED'] });
+    expect(result).toMatchObject({ outcome: 'improvement_supported', reasons: ['STRADDLING_POINT_EXCLUDED'] });
   });
 
   it.each([
@@ -304,6 +311,29 @@ describe('assessGapOutcome with a ratified v2 gap-outcome bar', () => {
       expect(result.reasons).not.toContain('V2_BAR_REFUSED');
     }
     expect(assessGapOutcome(input({ detectionData: { soreness_recent_avg: 4 } }), RATIFIED).reasons).toEqual(['TARGET_MEASURE_NOT_IN_TRIGGER']);
+  });
+
+  it('is no_improvement_shown, with no split, when both tests find nothing; the CDC baseline screen abstains', () => {
+    const flat = assessGapOutcome(series([3, 3, 3, 3, 3], [3, 3, 3, 3, 3]), RATIFIED);
+    expect(flat).toMatchObject({ outcome: 'no_improvement_shown', reasons: [] });
+    expect(flat.rulingC).toMatchObject({ verdict: 'no_effect_detected' });
+    const rising = assessGapOutcome(series([1, 1, 3, 3, 3], [5, 5, 5, 5, 5]), RATIFIED);
+    expect(rising).toMatchObject({ outcome: 'unassessed', reasons: ['RULING_C_ABSTAINED', 'CDC_BASELINE_ALREADY_IMPROVING'] });
+  });
+
+  it('no outcome or reason word says failed, regressed or worked', () => {
+    expect(GAP_OUTCOMES).toEqual(['unassessed', 'improvement_supported', 'no_improvement_shown']);
+    for (const word of [...GAP_OUTCOMES, ...GAP_OUTCOME_REASONS]) expect(word).not.toMatch(/fail|regress|worked|work/i);
+    const seen = [
+      series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]), series([3, 1, 1, 1, 1], [2, 3, 4, 4, 4]), series([5, 4, 3, 2, 1], [5, 5, 5, 5, 5]),
+      series([3, 3, 3, 3, 3], [1, 1, 1, 1, 1]), input(),
+    ].map((gap) => assessGapOutcome(gap, RATIFIED));
+    for (const result of seen) {
+      expect(GAP_OUTCOMES).toContain(result.outcome);
+      for (const reason of result.reasons) expect(GAP_OUTCOME_REASONS).toContain(reason);
+    }
+    // Every after reading far below every baseline reading is still only "nothing shown".
+    expect(seen[3].outcome).toBe('no_improvement_shown');
   });
 
   it('without a bar it is exactly as before', () => {

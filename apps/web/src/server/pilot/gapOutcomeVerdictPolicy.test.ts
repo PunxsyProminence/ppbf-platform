@@ -3,15 +3,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS } from './gapOutcomeVerdictApprovedV2';
+import {
+  APPROVED_GAP_OUTCOME_VERDICT_V2,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+} from './gapOutcomeVerdictApprovedV2';
+import * as verdictModule from './gapOutcomeVerdictPolicy';
 import {
   APPROVED_GAP_OUTCOME_VERDICT_SETS,
   assertApprovedGapOutcomeVerdictBar,
-  assessGapOutcomeVerdict,
   convertGapOutcomeVerdictBar,
   convertGapOutcomeVerdictBarWith,
+  judgeGapOutcome,
+  judgeGapOutcomeWith,
   type GapOutcomeVerdictBar,
-  type GapOutcomeVerdictPolicy,
   type GapOutcomeVerdictRequest,
   type RatifiedGapOutcomeVerdictBar,
 } from './gapOutcomeVerdictPolicy';
@@ -41,12 +46,9 @@ const ratified = (over: Partial<RatifiedGapOutcomeVerdictBar> = {}): RatifiedGap
   citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
   ...over,
 });
-const policyOf = (bar: GapOutcomeVerdictBar = BAR): GapOutcomeVerdictPolicy => {
-  const sets = [{ bar, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS }];
-  const result = convertGapOutcomeVerdictBarWith(ratified({ bar, policyVersion: bar.version }), REQUEST, sets);
-  if (result.state !== 'converted') throw new Error(JSON.stringify(result));
-  return result.policy;
-};
+const setsFor = (bar: GapOutcomeVerdictBar) => [
+  { bar, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS, approvedAt: APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT },
+];
 // TEST-ONLY: the pre-registered pick, which was NOT ratified; used to show what 0.96 refuses.
 const AT_094: GapOutcomeVerdictBar = { ...BAR, version: 'fixture-0.94', mannWhitneyNap: { ...BAR.mannWhitneyNap, minimumNonoverlap: 0.94 } };
 
@@ -86,7 +88,9 @@ describe('the approved v2 gap-outcome bar', () => {
     expect(Object.isFrozen(BAR.scope.scale)).toBe(true);
     expect(Object.isFrozen(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS[0])).toBe(true);
     expect(() => { (BAR.mannWhitneyNap as { minimumNonoverlap: number }).minimumNonoverlap = 0.94; }).toThrow(TypeError);
-    expect(APPROVED_GAP_OUTCOME_VERDICT_SETS).toEqual([{ bar: BAR, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS }]);
+    expect(APPROVED_GAP_OUTCOME_VERDICT_SETS).toEqual([
+      { bar: BAR, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS, approvedAt: '2026-12-23T00:00:00.000Z' },
+    ]);
   });
 
   it('carries its provenance as valid citations', () => {
@@ -197,10 +201,7 @@ describe('convertGapOutcomeVerdictBar: fail-closed', () => {
 
   it('refuses what the engine refuses, even in an approved set', () => {
     const broken = { ...BAR, version: 'fixture-broken', mannWhitneyNap: { ...BAR.mannWhitneyNap, minimumNonoverlap: 1 } };
-    const result = convertGapOutcomeVerdictBarWith(
-      ratified({ bar: broken, policyVersion: broken.version }), REQUEST,
-      [{ bar: broken, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS }],
-    );
+    const result = convertGapOutcomeVerdictBarWith(ratified({ bar: broken, policyVersion: broken.version }), REQUEST, setsFor(broken));
     expect(result.state).toBe('refused');
     if (result.state === 'refused') expect(result.reasons[0]).toContain('ENGINE_REFUSED');
   });
@@ -212,9 +213,96 @@ describe('convertGapOutcomeVerdictBar: fail-closed', () => {
   });
 });
 
+describe('review fixes (#2983 round 1)', () => {
+  const converted = () => {
+    const result = convertGapOutcomeVerdictBar(ratified(), REQUEST);
+    if (result.state !== 'converted') throw new Error(JSON.stringify(result));
+    return result.policy;
+  };
+
+  it('F1: a converted policy cannot be changed: it is deeply frozen', () => {
+    const policy = converted();
+    expect(() => { (policy.verdictPolicy as { minimumNonoverlap: number }).minimumNonoverlap = 0.94; }).toThrow(TypeError);
+    expect(() => { (policy.dualCriterionRule as { alpha: number }).alpha = 0.5; }).toThrow(TypeError);
+    expect(() => { (policy.scope as { rule: string }).rule = 'readiness_falling'; }).toThrow(TypeError);
+    expect(policy.verdictPolicy.minimumNonoverlap).toBe(0.96);
+    // The tied NAP 0.94 series stays refused after the attempt.
+    const after = judgeGapOutcome(ratified(), REQUEST, TIED_094.baseline, TIED_094.after);
+    expect(after).toMatchObject({ state: 'judged', assessment: { verdict: 'no_effect_detected' } });
+  });
+
+  it('F1: nothing judges by a policy object: the module has no such entry, and a policy passed as a ratification is refused', () => {
+    expect(Object.keys(verdictModule)).not.toContain('assessGapOutcomeVerdict');
+    const fabricated = {
+      use: 'gap_outcome',
+      scope: { ...REQUEST, rule: 'readiness_falling', measure: 'readiness_score' },
+      verdictPolicy: { ...converted().verdictPolicy, minimumNonoverlap: 0.5 },
+      dualCriterionRule: converted().dualCriterionRule,
+    };
+    expect(judgeGapOutcome(fabricated as never, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toMatchObject({ state: 'refused' });
+    const modified = { ...converted(), verdictPolicy: { ...converted().verdictPolicy, minimumNonoverlap: 0.94 } };
+    expect(judgeGapOutcome(modified as never, REQUEST, TIED_094.baseline, TIED_094.after)).toMatchObject({ state: 'refused' });
+  });
+
+  it('F1: a fabricated ratification naming another rule or measure is not approved', () => {
+    for (const scopeChange of [{ rule: 'readiness_falling' }, { measure: 'readiness_score' }]) {
+      const bar = { ...BAR, scope: { ...BAR.scope, ...scopeChange } };
+      const request = { ...REQUEST, ...scopeChange };
+      expect(judgeGapOutcome(ratified({ bar }), request, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual({ state: 'refused', reasons: ['NOT_APPROVED'] });
+    }
+  });
+
+  it.each([
+    ['a bare number', '1'],
+    ['a date that does not exist', '2026-02-30T00:00:00.000Z'],
+    ['a time that does not exist', '2026-12-24T24:00:00.000Z'],
+    ['no milliseconds', '2026-12-24T00:00:00Z'],
+    ['an offset, not Z', '2026-12-24T00:00:00.000+00:00'],
+    ['a local time', '2026-12-24T00:00:00.000'],
+    ['a date alone', '2026-12-24'],
+    ['words', 'Thu, 24 Dec 2026 00:00:00 GMT'],
+  ])('F2: a ratification time written as %s is refused', (_name, ratifiedAt) => {
+    expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt }), REQUEST)).toEqual({
+      state: 'refused', reasons: ['NOT_RATIFIED_BY_ORGANIZATION_ADMIN'],
+    });
+  });
+
+  it('F2: a ratification dated before the approval is refused; at the approval it is not', () => {
+    expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt: '2026-12-22T23:59:59.999Z' }), REQUEST))
+      .toEqual({ state: 'refused', reasons: ['RATIFIED_BEFORE_APPROVAL'] });
+    expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt: '2020-01-01T00:00:00.000Z' }), REQUEST))
+      .toEqual({ state: 'refused', reasons: ['RATIFIED_BEFORE_APPROVAL'] });
+    expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt: APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT }), REQUEST).state).toBe('converted');
+  });
+
+  it('F3: an inherited request is out of scope on every field', () => {
+    const inherited = Object.create(REQUEST) as GapOutcomeVerdictRequest;
+    const result = convertGapOutcomeVerdictBar(ratified(), inherited);
+    expect(result).toMatchObject({ state: 'refused' });
+    if (result.state === 'refused') expect(result.reasons).toEqual(Object.keys(REQUEST).map((field) => `OUT_OF_SCOPE: ${field}`));
+    const inheritedScale = { ...REQUEST, scale: Object.create(REQUEST.scale) };
+    expect(convertGapOutcomeVerdictBar(ratified(), inheritedScale)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: scale'] });
+  });
+
+  it('F3: an unexpected key is out of scope whatever its value, even undefined', () => {
+    for (const extra of [{ phase: undefined }, { phase: null }, { phase: 'follow_up' }]) {
+      const request = { ...REQUEST, ...extra } as GapOutcomeVerdictRequest;
+      expect(convertGapOutcomeVerdictBar(ratified(), request)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: phase'] });
+    }
+    const hidden = { ...REQUEST };
+    Object.defineProperty(hidden, 'phase', { value: 'follow_up', enumerable: false });
+    expect(convertGapOutcomeVerdictBar(ratified(), hidden)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: phase'] });
+    const undefinedScale = { ...REQUEST, scale: { ...REQUEST.scale, step: undefined } };
+    expect(convertGapOutcomeVerdictBar(ratified(), undefinedScale)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: scale'] });
+  });
+});
+
 describe('the verdict under the v2 bar (ruling C)', () => {
-  const judge = (series: { baseline: number[]; after: number[] }, bar = BAR) =>
-    assessGapOutcomeVerdict(policyOf(bar), series.baseline, series.after);
+  const judge = (series: { baseline: number[]; after: number[] }, bar = BAR) => {
+    const result = judgeGapOutcomeWith(ratified({ bar, policyVersion: bar.version }), REQUEST, series.baseline, series.after, setsFor(bar));
+    if (result.state !== 'judged') throw new Error(JSON.stringify(result));
+    return result.assessment;
+  };
 
   it('NAP 0.96 satisfies the floor, inclusively: both tests find an effect', () => {
     expect(nonoverlapOfAllPairs(AT_FLOOR.baseline, AT_FLOOR.after, 'increase')).toMatchObject({ nap: 0.96, improvedPairs: 24 });
@@ -303,6 +391,6 @@ describe('the verdict under the v2 bar (ruling C)', () => {
     ['a fraction', [3, 1, 1, 1, 1], [2, 4, 4, 4, 4.5]],
     ['not a number', [3, 1, 1, 1, 1], [2, 4, 4, 4, Number.NaN]],
   ])('judges nothing outside the scope: %s', (_name, baseline, after) => {
-    expect(assessGapOutcomeVerdict(policyOf(), baseline, after)).toBeNull();
+    expect(judgeGapOutcome(ratified(), REQUEST, baseline, after)).toEqual({ state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] });
   });
 });

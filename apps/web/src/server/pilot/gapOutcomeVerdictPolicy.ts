@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ValidationError } from './errors';
 import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT,
   APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
 } from './gapOutcomeVerdictApprovedV2';
 import type { Citation } from './learningPolicies';
@@ -21,10 +22,16 @@ import {
 // C, not its numbers", so a lesson bar never sets a gap outcome's values and
 // this bar never reaches a behaviour lesson.
 //
-// Fail-closed, in order: a ratified record from an organization admin, the
-// cited provenance, an exact match with an approved set (bar, citations and
-// version), then the applicability check: the asking gap outcome must equal the
-// bar's scope field by field. Anything else is refused, so the caller abstains.
+// Fail-closed, in order: a ratified record from an organization admin, dated
+// in canonical UTC no earlier than the approval, the cited provenance, an exact
+// match with an approved set (bar, citations and version), then the
+// applicability check: the asking gap outcome must equal the bar's scope field
+// by field, as its own properties, with no other key. Anything else is
+// refused, so the caller abstains.
+//
+// ONE GUARDED OPERATION (ChatGPT review F1, #2983): judgeGapOutcome converts
+// and judges together, so no caller can hand it a policy built or changed
+// elsewhere. The converted policy is also deeply frozen.
 //
 // NOTHING HERE IS IN FORCE. The approved set below is what an organization
 // admin may ratify in the app; no route stores such a ratification yet.
@@ -68,6 +75,8 @@ export interface GapOutcomeVerdictBar {
 export interface ApprovedGapOutcomeVerdictSet {
   readonly bar: GapOutcomeVerdictBar;
   readonly citations: readonly Citation[];
+  /** No ratification dated before this instant (canonical UTC) is accepted. */
+  readonly approvedAt: string;
 }
 
 /** A stored ratification, as an organization admin's save would record it. */
@@ -75,6 +84,7 @@ export interface RatifiedGapOutcomeVerdictBar {
   readonly policyVersion: string;
   readonly ratifiedByAccountId: string;
   readonly ratifiedByRole: string;
+  /** Canonical UTC, exactly as Date.prototype.toISOString writes it: 2026-12-24T09:30:00.000Z. */
   readonly ratifiedAt: string;
   readonly bar: unknown;
   readonly citations: unknown;
@@ -91,6 +101,10 @@ export type GapOutcomeVerdictConversion =
   | { readonly state: 'converted'; readonly policy: GapOutcomeVerdictPolicy }
   | { readonly state: 'refused'; readonly reasons: readonly string[] };
 
+export type GapOutcomeJudgement =
+  | { readonly state: 'judged'; readonly assessment: RulingCAssessment }
+  | { readonly state: 'refused'; readonly reasons: readonly string[] };
+
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -101,7 +115,11 @@ function deepFreeze<T>(value: T): T {
 
 /** The approved sets. Adding one is an approved code change, never a runtime one. */
 export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdictSet[] = deepFreeze([
-  { bar: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS },
+  {
+    bar: APPROVED_GAP_OUTCOME_VERDICT_V2,
+    citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+    approvedAt: APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT,
+  },
 ]);
 
 /** As assertApprovedBar: refused unless the bar and its cited provenance are exactly an approved set. */
@@ -115,13 +133,24 @@ export function assertApprovedGapOutcomeVerdictBar(
   return approved;
 }
 
-function refuse(reasons: string[]): GapOutcomeVerdictConversion {
+function refuse(reasons: string[]): { readonly state: 'refused'; readonly reasons: readonly string[] } {
   return Object.freeze({ state: 'refused' as const, reasons: Object.freeze(reasons) });
 }
 
 const filled = (value: unknown): boolean => typeof value === 'string' && value.trim().length > 0;
 
-/** Never throws. Reads only the frozen approved sets. */
+/**
+ * The instant, or null unless the text is canonical UTC exactly as
+ * toISOString writes it. That refuses "1", local times, offsets and dates that
+ * do not exist (2026-02-30 would roll over to another day).
+ */
+function canonicalUtc(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const at = Date.parse(value);
+  return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
+}
+
+/** Never throws. Reads only the frozen approved sets. Inspection only: judgeGapOutcome is the one that judges. */
 export function convertGapOutcomeVerdictBar(
   input: RatifiedGapOutcomeVerdictBar | null | undefined,
   request: GapOutcomeVerdictRequest,
@@ -137,8 +166,8 @@ export function convertGapOutcomeVerdictBarWith(
 ): GapOutcomeVerdictConversion {
   if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') return refuse(['NO_RATIFIED_BAR']);
   // D5: only an organization admin's ratification puts a bar in force.
-  if (input.ratifiedByRole !== 'organization_admin' || !filled(input.ratifiedByAccountId)
-      || !filled(input.ratifiedAt) || !Number.isFinite(Date.parse(input.ratifiedAt))) {
+  const ratifiedAt = canonicalUtc(input.ratifiedAt);
+  if (input.ratifiedByRole !== 'organization_admin' || !filled(input.ratifiedByAccountId) || ratifiedAt === null) {
     return refuse(['NOT_RATIFIED_BY_ORGANIZATION_ADMIN']);
   }
   if (!Array.isArray(input.citations) || input.citations.length === 0) return refuse(['PROVENANCE_MISSING']);
@@ -150,12 +179,18 @@ export function convertGapOutcomeVerdictBarWith(
   }
   const { bar } = approved;
   if (input.policyVersion !== bar.version) return refuse(['VERSION_MISMATCH']);
+  const approvedAt = canonicalUtc(approved.approvedAt);
+  if (approvedAt === null || ratifiedAt < approvedAt) return refuse(['RATIFIED_BEFORE_APPROVAL']);
 
-  // Applicability: the asking gap outcome must be exactly the bar's scope.
-  const given = (request ?? {}) as unknown as Record<string, unknown>;
+  // Applicability: the asking gap outcome must be exactly the bar's scope, as
+  // its own properties (nothing inherited) and with no other key, whatever its value.
   const scope = bar.scope as unknown as Record<string, unknown>;
-  const fields = [...new Set([...Object.keys(scope), ...Object.keys(given)])];
-  const outside = fields.filter((field) => !isDeepStrictEqual(given[field], scope[field]));
+  const given = (request && typeof request === 'object' ? request : {}) as unknown as Record<string, unknown>;
+  const expected = Object.keys(scope);
+  const outside = [
+    ...expected.filter((field) => !Object.hasOwn(given, field) || !isDeepStrictEqual(given[field], scope[field])),
+    ...Reflect.ownKeys(given).map(String).filter((field) => !expected.includes(field)),
+  ];
   if (outside.length > 0) return refuse(outside.map((field) => `OUT_OF_SCOPE: ${field}`));
 
   const verdictPolicy: SingleCaseDesignPolicy = {
@@ -179,25 +214,45 @@ export function convertGapOutcomeVerdictBarWith(
   }
   return Object.freeze({
     state: 'converted' as const,
-    policy: Object.freeze({ use: 'gap_outcome' as const, scope: bar.scope, verdictPolicy, dualCriterionRule }),
+    policy: deepFreeze({ use: 'gap_outcome' as const, scope: bar.scope, verdictPolicy, dualCriterionRule }),
   });
 }
 
 /**
- * Ruling C on one gap outcome's phases, or null when the series is outside the
- * policy's scope: exactly the scope's points in each phase, every value on its
- * scale. The bar was simulated at exactly 5 and 5, so 6 is not "at least 5".
+ * Converts and judges in one step: ruling C on one gap outcome's phases, or a
+ * refusal. It takes the stored ratification, never a policy object, so nothing
+ * built or changed outside the converter can be judged by. The series must be
+ * exactly the scope's points in each phase, every value on its scale: the bar
+ * was simulated at exactly 5 and 5, so 6 is not "at least 5".
  */
-export function assessGapOutcomeVerdict(
-  policy: GapOutcomeVerdictPolicy,
+export function judgeGapOutcome(
+  input: RatifiedGapOutcomeVerdictBar | null | undefined,
+  request: GapOutcomeVerdictRequest,
   baseline: readonly number[],
   after: readonly number[],
-): RulingCAssessment | null {
-  const { scale, baselinePoints, afterPoints, better } = policy.scope;
+): GapOutcomeJudgement {
+  return judgeGapOutcomeWith(input, request, baseline, after, APPROVED_GAP_OUTCOME_VERDICT_SETS);
+}
+
+/** @internal Test support only: the same judgement against caller-supplied sets. */
+export function judgeGapOutcomeWith(
+  input: RatifiedGapOutcomeVerdictBar | null | undefined,
+  request: GapOutcomeVerdictRequest,
+  baseline: readonly number[],
+  after: readonly number[],
+  approvedSets: readonly ApprovedGapOutcomeVerdictSet[],
+): GapOutcomeJudgement {
+  const conversion = convertGapOutcomeVerdictBarWith(input, request, approvedSets);
+  if (conversion.state === 'refused') return conversion;
+  const { scope, verdictPolicy, dualCriterionRule } = conversion.policy;
+  const { scale } = scope;
   const onScale = (value: number): boolean => Number.isFinite(value) && value >= scale.minimum && value <= scale.maximum
     && (!scale.wholeNumbers || Number.isInteger(value));
-  if (baseline.length !== baselinePoints || after.length !== afterPoints || ![...baseline, ...after].every(onScale)) {
-    return null;
+  if (!Array.isArray(baseline) || !Array.isArray(after)
+      || baseline.length !== scope.baselinePoints || after.length !== scope.afterPoints
+      || ![...baseline, ...after].every(onScale)) {
+    return refuse(['SERIES_OUT_OF_SCOPE']);
   }
-  return assessRulingC({ baseline, treatment: after, direction: better }, policy.verdictPolicy, policy.dualCriterionRule);
+  const assessment = assessRulingC({ baseline, treatment: after, direction: scope.better }, verdictPolicy, dualCriterionRule);
+  return Object.freeze({ state: 'judged' as const, assessment });
 }

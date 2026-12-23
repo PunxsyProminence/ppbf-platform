@@ -12,8 +12,12 @@
 // With one (OD-2026-12-23-001; gapOutcomeVerdictPolicy.ts) it is converted for
 // THIS gap's rule, measure, direction, scale, baseline variant and phase
 // lengths; anything outside the bar's scope or not exactly approved and
-// ratified is V2_BAR_REFUSED. Ruling C then runs; only its two conclusive
-// verdicts make the outcome 'assessed', and an abstention stays 'unassessed'.
+// ratified is V2_BAR_REFUSED. Ruling C then runs (judgeGapOutcome converts and
+// judges in one step). The outcome says what was claimed: its effect verdict is
+// 'improvement_supported'; its no-effect verdict is 'no_improvement_shown',
+// which is NOT evidence of failure (D26; at 5 v 5 most real improvements are
+// not shown); an abstention stays 'unassessed'. No outcome means failed,
+// regressed or worked.
 //
 // The phases (D8, D25, D26):
 //   * points, not weeks: the last 5 readings before delivery and the first 5
@@ -34,35 +38,50 @@
 // a supported baseline.
 
 import { gymDayIso } from '../../lib/gymTime';
-import {
-  assessGapOutcomeVerdict,
-  convertGapOutcomeVerdictBar,
-  type RatifiedGapOutcomeVerdictBar,
-} from './gapOutcomeVerdictPolicy';
+import { judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
 import type { ImprovementDirection, RulingCAssessment } from './patterns/inference/singleCase';
 import { ruleFromDetectedFrom, type SuggestionRule } from './progressionSuggestions';
 import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
 import { WELLNESS_RECENT_DAYS } from './wellnessTrend';
 
-export type GapOutcomeReason =
-  | 'NOT_A_RULE_GAP'
-  | 'EVENT_TRIGGERED'
-  | 'NO_REPEATED_MEASURE'
-  | 'NO_FIXED_DIRECTION'
-  | 'TARGET_MEASURE_NOT_IN_TRIGGER'
-  | 'NO_SUPPORTED_BASELINE_VARIANT'
-  | 'EVALUATION_DAY_UNKNOWN'
-  | 'NOT_DELIVERED'
-  | 'DELIVERY_BEFORE_EVALUATION'
-  | 'UNREADABLE_DATA'
-  | 'DUPLICATE_DAY'
-  | 'STRADDLING_POINT_EXCLUDED'
-  | 'TOO_FEW_BASELINE_POINTS'
-  | 'TOO_FEW_AFTER_POINTS'
-  | 'NO_RATIFIED_V2_BAR'
-  | 'V2_BAR_REFUSED'
-  | 'RULING_C_ABSTAINED';
+/**
+ * What a gap outcome says was claimed. 'no_improvement_shown' is not evidence
+ * of failure: it is never failed or regressed (D26), only "nothing shown".
+ */
+export const GAP_OUTCOMES = ['unassessed', 'improvement_supported', 'no_improvement_shown'] as const;
+export type GapOutcomeWord = (typeof GAP_OUTCOMES)[number];
+
+/** Ruling C's reasons that also stand at the top level: a split, and why it abstained. */
+const RULING_C_TOP_REASONS = [
+  'SCD_TESTS_DISAGREE',
+  'SCD_PHASE_TOO_SHORT',
+  'SCD_BASELINE_UNSTABLE',
+  'CDC_TOO_FEW_POINTS',
+  'CDC_BASELINE_ALREADY_IMPROVING',
+] as const;
+
+export const GAP_OUTCOME_REASONS = [
+  'NOT_A_RULE_GAP',
+  'EVENT_TRIGGERED',
+  'NO_REPEATED_MEASURE',
+  'NO_FIXED_DIRECTION',
+  'TARGET_MEASURE_NOT_IN_TRIGGER',
+  'NO_SUPPORTED_BASELINE_VARIANT',
+  'EVALUATION_DAY_UNKNOWN',
+  'NOT_DELIVERED',
+  'DELIVERY_BEFORE_EVALUATION',
+  'UNREADABLE_DATA',
+  'DUPLICATE_DAY',
+  'STRADDLING_POINT_EXCLUDED',
+  'TOO_FEW_BASELINE_POINTS',
+  'TOO_FEW_AFTER_POINTS',
+  'NO_RATIFIED_V2_BAR',
+  'V2_BAR_REFUSED',
+  'RULING_C_ABSTAINED',
+  ...RULING_C_TOP_REASONS,
+] as const;
+export type GapOutcomeReason = (typeof GAP_OUTCOME_REASONS)[number];
 
 export interface GapTargetMeasure {
   readonly measure: 'readiness_score' | 'energy';
@@ -135,8 +154,12 @@ export interface GapOutcomeInput {
 
 export interface GapOutcome {
   readonly gapId: string;
-  /** 'assessed' only when ruling C ran under a ratified bar and reached effect_supported or no_effect_detected. */
-  readonly outcome: 'unassessed' | 'assessed';
+  /**
+   * 'improvement_supported' only when ruling C ran under a ratified bar and both
+   * tests found an improvement; 'no_improvement_shown' when it ran and claimed
+   * none (never a failure); otherwise 'unassessed'.
+   */
+  readonly outcome: GapOutcomeWord;
   readonly reasons: readonly GapOutcomeReason[];
   /**
    * Ruling C's full result when it ran; 'abstains' when both phases are
@@ -256,7 +279,7 @@ export function assessGapOutcome(
   if (!ratifiedBar) return result(['NO_RATIFIED_V2_BAR', ...straddled], phases, 'abstains');
 
   // Applicability: this gap, described as the bar's scope describes one.
-  const conversion = convertGapOutcomeVerdictBar(ratifiedBar, {
+  const judged = judgeGapOutcome(ratifiedBar, {
     use: 'gap_outcome',
     rule: rule as string,
     measure: target.measure,
@@ -265,14 +288,13 @@ export function assessGapOutcome(
     baselineVariant: variant,
     baselinePoints: APPROVED_ATHLETE_LESSON_V1.baselinePoints,
     afterPoints: APPROVED_ATHLETE_LESSON_V1.afterPoints,
-  });
-  const assessment = conversion.state === 'converted' ? assessGapOutcomeVerdict(conversion.policy, baseline, after) : null;
-  if (!assessment) return result(['V2_BAR_REFUSED', ...straddled], phases, 'abstains');
-  const conclusive = assessment.verdict === 'effect_supported' || assessment.verdict === 'no_effect_detected';
-  return result(
-    conclusive ? straddled : ['RULING_C_ABSTAINED', ...straddled],
-    phases,
-    assessment,
-    conclusive ? 'assessed' : 'unassessed',
-  );
+  }, baseline, after);
+  if (judged.state === 'refused') return result(['V2_BAR_REFUSED', ...straddled], phases, 'abstains');
+  const { assessment } = judged;
+  const surfaced = RULING_C_TOP_REASONS.filter((reason) => assessment.reasons.includes(reason));
+  if (assessment.verdict === 'effect_supported') return result(straddled, phases, assessment, 'improvement_supported');
+  if (assessment.verdict === 'no_effect_detected') {
+    return result([...surfaced, ...straddled], phases, assessment, 'no_improvement_shown');
+  }
+  return result(['RULING_C_ABSTAINED', ...surfaced, ...straddled], phases, assessment);
 }

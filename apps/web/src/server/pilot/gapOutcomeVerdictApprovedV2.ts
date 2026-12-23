@@ -40,6 +40,10 @@ export const APPROVED_GAP_OUTCOME_VERDICT_V2: GapOutcomeVerdictBar = {
   dualCriterion: { shiftSd: 0.25, alpha: 0.05, immediacyFirstPoints: 3, baselineTrendScreenMaxNap: 0.85 },
 };
 
+// The approval's date (OD-2026-12-23-001). Its hour is not recorded, so a
+// ratification is accepted from the start of that UTC day, never before it.
+export const APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT = '2026-12-23T00:00:00.000Z';
+
 const ITEM_8B = 'research/sim/results/item8b/';
 
 export const APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS: Citation[] = [
