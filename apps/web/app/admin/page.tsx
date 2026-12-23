@@ -525,6 +525,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   const [loadedCapabilities, setLoadedCapabilities] = useState<Capability[] | null>(null);
   const [loadedGymCapabilityAccess, setLoadedGymCapabilityAccess] = useState<Record<string, boolean> | null>(null);
   const gymCapabilityHydrated = loadedGymCapabilityAccess !== null;
+  // Until the registry is read, the list on screen is a placeholder the load
+  // replaces, so nothing on it can be picked or changed.
+  const registryUnread = loadedCapabilities === null;
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     if (typeof window === 'undefined') {
       return 'overview';
@@ -613,6 +616,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   // null whenever a load fails: saving the on-screen seed over a record that
   // was never read would destroy the stored registry.
   useEffect(() => {
+    // A run React has torn down (Strict Mode runs effects twice in development)
+    // sets nothing: two answers can differ, and the second would read as an edit.
+    let superseded = false;
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/admin/capabilities`, {
@@ -621,15 +627,19 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
         });
 
         if (!response.ok) {
-          setCapabilityStoreError(
-            `${await readResponseError(response, 'Capability registry could not be loaded')}. The list below is a starting template and capability edits are not being saved.`,
-          );
+          const reason = await readResponseError(response, 'Capability registry could not be loaded');
+          if (!superseded) {
+            setCapabilityStoreError(`${reason}. The list below is a starting template and editing is off until the registry loads.`);
+          }
           return;
         }
 
-        const payload = (await response.json()) as { capabilities?: Partial<Capability>[] };
+        const payload = (await response.json()) as { capabilities?: Partial<Capability>[]; stored?: boolean };
+        if (superseded) {
+          return;
+        }
         let loaded = fallbackCapabilities;
-        if (Array.isArray(payload.capabilities) && payload.capabilities.length > 0) {
+        if (Array.isArray(payload.capabilities) && (payload.capabilities.length > 0 || payload.stored === true)) {
           // A stored registry is authoritative and is shown exactly as stored.
           // The seed blueprints used to be merged in here, which made archiving
           // impossible: a capability an administrator removed was added back on
@@ -637,16 +647,22 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           // below, so the record drifted toward the template no matter what the
           // gym decided. The seeds remain the starting point for a gym that has
           // no registry yet -- that is the initial state at `useState`, not this.
+          // A registry saved EMPTY is stored too, and shows empty.
           loaded = payload.capabilities.map((item, index) => hydrateCapability(item, index));
           setCapabilities(loaded);
         }
         setLoadedCapabilities(loaded);
       } catch (error) {
-        setCapabilityStoreError(
-          `${toErrorMessage(error, 'Capability registry could not be loaded')}. The list below is a starting template and capability edits are not being saved.`,
-        );
+        if (!superseded) {
+          setCapabilityStoreError(
+            `${toErrorMessage(error, 'Capability registry could not be loaded')}. The list below is a starting template and editing is off until the registry loads.`,
+          );
+        }
       }
     })();
+    return () => {
+      superseded = true;
+    };
   }, []);
 
   useAutosaveLane(
@@ -664,6 +680,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   );
 
   useEffect(() => {
+    let superseded = false; // see the registry load above
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/admin/gym-capabilities`, {
@@ -672,22 +689,31 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
         });
 
         if (!response.ok) {
-          setGymCapabilityStoreError(
-            `${await readResponseError(response, 'Gym capability access could not be loaded')}. Gym admin access changes are not being saved.`,
-          );
+          const reason = await readResponseError(response, 'Gym capability access could not be loaded');
+          if (!superseded) {
+            setGymCapabilityStoreError(`${reason}. Gym admin access changes are not being saved.`);
+          }
           return;
         }
 
         const payload = (await response.json()) as { capabilityAccess?: Record<string, boolean> };
+        if (superseded) {
+          return;
+        }
         const loaded = payload.capabilityAccess || {};
         setGymCapabilityAccess(loaded);
         setLoadedGymCapabilityAccess(loaded);
       } catch (error) {
-        setGymCapabilityStoreError(
-          `${toErrorMessage(error, 'Gym capability access could not be loaded')}. Gym admin access changes are not being saved.`,
-        );
+        if (!superseded) {
+          setGymCapabilityStoreError(
+            `${toErrorMessage(error, 'Gym capability access could not be loaded')}. Gym admin access changes are not being saved.`,
+          );
+        }
       }
     })();
+    return () => {
+      superseded = true;
+    };
   }, []);
 
   useAutosaveLane(
@@ -1162,6 +1188,12 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           Capability, role assignment, and gym feature changes are saved to your organization&apos;s record as you make them. Jason approval is still required for platform-wide changes.
         </section>
 
+        {registryUnread && !capabilityStoreError && (
+          <p role="status" className="t-body px-6 py-3">
+            Loading the capability registry. Editing opens when it has loaded.
+          </p>
+        )}
+
         {(capabilityStoreError || gymCapabilityStoreError) && (
           <section role="alert" className="border-b border-[color:var(--brass-700)] bg-[var(--rust-900)] px-6 py-3 text-[length:var(--t-sm)] text-[var(--restricted-ink)]">
             {capabilityStoreError && <p>{capabilityStoreError}</p>}
@@ -1401,8 +1433,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                           </div>
                           <button
                             type="button"
+                            disabled={registryUnread}
                             onClick={() => setCapabilityStatus(capability.id, isOn ? 'BLOCKED' : 'ACTIVE')}
-                            className={`inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
+                            className={`disabled:opacity-50 inline-flex min-h-[44px] items-center rounded-full border px-4 text-[length:var(--t-xs)] font-bold uppercase tracking-[0.12em] transition ${
                               isOn
                                 ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                                 : 'border-[var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)] hover:border-[color:var(--brass-700)]'
@@ -1817,6 +1850,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                       ref={(node) => {
                         if (node) node.indeterminate = headerSelectState === 'some';
                       }}
+                      disabled={registryUnread}
                       onChange={() => setSelection((current) => nextSelectAll(current, visibleIds))}
                       aria-label={`Select all ${describeCount(filteredCapabilities.length)} shown`}
                     />
@@ -1850,6 +1884,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             type="checkbox"
                             className="h-5 w-5 accent-[var(--brass-500)]"
                             checked={picked}
+                            disabled={registryUnread}
                             onChange={() => setSelection((current) => toggleSelected(current, capability.id))}
                             aria-label={`Select ${capability.capabilityId} ${capability.name}`}
                           />
@@ -1878,6 +1913,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                           </button>
                           <button
                             type="button"
+                            disabled={registryUnread}
                             onClick={() => beginEdit(capability)}
                             className="btn btn--ghost"
                           >
@@ -1896,6 +1932,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                           </button>
                           <button
                             type="button"
+                            disabled={registryUnread}
                             onClick={() => setCapabilityStatus(capability.id, 'ARCHIVED')}
                             className="btn btn--ghost"
                           >
@@ -1921,8 +1958,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                                       <button
                                         key={role}
                                         type="button"
+                                        disabled={registryUnread}
                                         onClick={() => toggleCapabilityRole(capability.id, role)}
-                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold ${
+                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${
                                           assigned
                                             ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                                             : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
@@ -1940,6 +1978,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             <div className="mt-4 flex flex-wrap gap-2">
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'DRAFT')}
                                 className="btn btn--ghost"
                               >
@@ -1947,6 +1986,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'ACTIVE')}
                                 className="btn"
                               >
@@ -1954,6 +1994,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'BLOCKED')}
                                 className="btn btn--ghost"
                               >
@@ -1961,6 +2002,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => removeCapability(capability.id)}
                                 className="btn btn--danger"
                               >
@@ -2007,6 +2049,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               type="checkbox"
                               className="h-5 w-5 accent-[var(--brass-500)]"
                               checked={picked}
+                              disabled={registryUnread}
                               onChange={() => setSelection((current) => toggleSelected(current, capability.id))}
                               aria-label={`Select ${capability.capabilityId} ${capability.name}`}
                             />
@@ -2034,6 +2077,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             </button>
                             <button
                               type="button"
+                              disabled={registryUnread}
                               onClick={() => beginEdit(capability)}
                               className="h-11 border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-2 text-[length:var(--t-xs)] font-bold text-[color:var(--bone-300)]"
                             >
@@ -2052,6 +2096,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             </button>
                             <button
                               type="button"
+                              disabled={registryUnread}
                               onClick={() => setCapabilityStatus(capability.id, 'ARCHIVED')}
                               className="btn btn--ghost"
                             >
@@ -2078,8 +2123,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                                       <button
                                         key={role}
                                         type="button"
+                                        disabled={registryUnread}
                                         onClick={() => toggleCapabilityRole(capability.id, role)}
-                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold ${
+                                        className={`h-11 border px-3 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${
                                           assigned
                                             ? 'border-[color:var(--brass-700)] bg-[var(--accent-strong)] text-[color:var(--accent-ink)]'
                                             : 'border-[color:var(--hide-700)] bg-[var(--hide-900)] text-[color:var(--bone-300)]'
@@ -2097,6 +2143,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             <div className="mt-4 flex flex-wrap gap-2">
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'DRAFT')}
                                 className="btn btn--ghost"
                               >
@@ -2104,6 +2151,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'ACTIVE')}
                                 className="btn"
                               >
@@ -2111,6 +2159,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => setCapabilityStatus(capability.id, 'BLOCKED')}
                                 className="btn btn--ghost"
                               >
@@ -2118,6 +2167,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                               </button>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => removeCapability(capability.id)}
                                 className="btn btn--danger"
                               >
@@ -2266,8 +2316,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                             <td key={role}>
                               <button
                                 type="button"
+                                disabled={registryUnread}
                                 onClick={() => toggleCapabilityRole(capability.id, role)}
-                                className={`h-11 min-w-[90px] border px-2 text-[length:var(--t-xs)] font-bold ${assignmentClass}`}
+                                className={`h-11 min-w-[90px] border px-2 text-[length:var(--t-xs)] font-bold disabled:opacity-50 ${assignmentClass}`}
                               >
                                 {marker}
                               </button>
@@ -2435,6 +2486,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
                 <div className="mt-5 flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={registryUnread}
                     onClick={saveCapability}
                     className="btn"
                   >

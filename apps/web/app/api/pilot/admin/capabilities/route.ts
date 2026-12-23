@@ -25,9 +25,13 @@ export async function GET(request: NextRequest) {
       [principal.organizationId],
     );
 
+    // `stored` tells a gym with no registry (the screen offers its starting
+    // template) from one whose registry was saved empty (the screen shows it so).
+    const stored = Array.isArray(row?.capabilities);
     return NextResponse.json({
       ok: true,
-      capabilities: Array.isArray(row?.capabilities) ? row?.capabilities : [],
+      stored,
+      capabilities: stored ? row?.capabilities : [],
     });
   } catch (error) {
     return jsonError(error);

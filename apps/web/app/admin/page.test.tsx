@@ -6,8 +6,8 @@
 // failed request has no visible symptom of its own: the screen keeps showing the
 // edit that was never stored. These cover the two ways that goes wrong.
 
-import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AdminCapabilitiesPage from './page';
 import { usePilotSession, type PilotSessionState } from '@/components/usePilotSession';
@@ -477,6 +477,168 @@ describe('only a change is saved', () => {
 
     expect(posts(fetchMock, '/api/pilot/admin/gym-capabilities')).toHaveLength(1);
   });
+});
+
+/* A load React has torn down, the edits it must not swallow, and a registry
+   saved empty. */
+const REGISTRY = '/api/pilot/admin/capabilities';
+const GYM = '/api/pilot/admin/gym-capabilities';
+const row = (name: string) => ({ id: 1, capabilityId: 'CAP-001', name, group: 'Safety', status: 'ACTIVE', assignedRoles: ['coach'] });
+const flush = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+const writes = (fetchMock: jest.Mock) =>
+  fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+
+/** A fetch whose GETs are held until the test answers each one, in any order. */
+function heldFetch() {
+  const held: Record<string, Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }>> = {
+    [REGISTRY]: [],
+    [GYM]: [],
+  };
+  const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url).includes(GYM) ? GYM : String(url).includes(REGISTRY) ? REGISTRY : null;
+    if (path === null || init?.method === 'POST') return jsonResponse({ ok: true });
+    return new Promise<Response>((resolve, reject) => {
+      held[path].push({ resolve, reject });
+    });
+  });
+  return { fetchMock, held };
+}
+
+const registryBody = (name: string) => jsonResponse({ ok: true, stored: true, capabilities: [row(name)] });
+const gymBody = (marked: boolean) => jsonResponse({ capabilityAccess: { 'CAP-001': marked } });
+
+describe('a load React has torn down sets nothing', () => {
+  async function renderStrict() {
+    const { fetchMock, held } = heldFetch();
+    mockUsePilotSession.mockReturnValue(session('organization_admin'));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <StrictMode>
+        <AdminCapabilitiesPage />
+      </StrictMode>,
+    );
+    await waitFor(() => expect(held[REGISTRY]).toHaveLength(2));
+    await waitFor(() => expect(held[GYM]).toHaveLength(2));
+    return { fetchMock, held };
+  }
+
+  it.each([
+    ['the torn-down answer first', [0, 1]],
+    ['the torn-down answer last', [1, 0]],
+  ])('keeps only the live load and POSTs nothing, %s', async (_name, order) => {
+    const { fetchMock, held } = await renderStrict();
+    for (const index of order) {
+      held[REGISTRY][index].resolve(registryBody(index === 0 ? 'Torn Down Read' : 'Live Read'));
+      held[GYM][index].resolve(gymBody(index === 0));
+      await flush();
+    }
+
+    expect(screen.queryByText(/Torn Down Read/)).toBeNull();
+    expect(screen.getAllByText(/Live Read/).length).toBeGreaterThan(0);
+    // The live gym read says not marked; the torn-down one said marked.
+    expect(screen.getByRole('button', { name: 'Not Marked' })).toBeTruthy();
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it.each([
+    ['refused', (load: { resolve: (response: Response) => void }) => load.resolve(jsonResponse({ error: 'Stale refusal' }, false, 500))],
+    ['dropped', (load: { reject: (error: Error) => void }) => load.reject(new Error('Stale refusal'))],
+  ])('says nothing when the torn-down load is %s', async (_name, fail) => {
+    const { held } = await renderStrict();
+    held[REGISTRY][1].resolve(registryBody('Live Read'));
+    held[GYM][1].resolve(gymBody(false));
+    await flush();
+    fail(held[REGISTRY][0]);
+    fail(held[GYM][0]);
+    await flush();
+
+    expect(screen.queryByText(/Stale refusal/)).toBeNull();
+  });
+});
+
+describe('the registry cannot be edited before it is read', () => {
+  /** Every control that picks or changes a registry row, across the tabs. */
+  function registryControls() {
+    const found: HTMLElement[][] = [];
+    found.push(screen.getAllByRole('button', { name: /^(On|Off)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+    found.push(screen.getAllByRole('checkbox', { name: /select/i }));
+    found.push(screen.getAllByRole('button', { name: /^(EDIT|ARCHIVE)$/ }));
+    if (screen.queryAllByRole('button', { name: /^DELETE$/ }).length === 0) {
+      fireEvent.click(screen.getAllByRole('button', { name: /^ASSIGN$/ })[0]);
+    }
+    found.push(screen.getAllByRole('button', { name: /^(SET DRAFT|SET ACTIVE|SET BLOCKED|DELETE)$/ }));
+    found.push(screen.getAllByRole('button', { name: /^(✓|—) / }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assignment Board' }));
+    found.push(within(screen.getByRole('table')).getAllByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Capability Builder' }));
+    found.push([screen.getByRole('button', { name: 'SAVE CAPABILITY' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+    return found.flat() as Array<HTMLButtonElement | HTMLInputElement>;
+  }
+
+  it('holds every edit control while the read is out, then opens them', async () => {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+
+    expect(screen.getByRole('status').textContent).toMatch(/Loading the capability registry/);
+    expect(registryControls().filter((control) => !control.disabled)).toEqual([]);
+
+    held[REGISTRY][0].resolve(registryBody('Stored Gate'));
+    await flush();
+
+    expect(screen.queryByText(/Loading the capability registry/)).toBeNull();
+    expect(registryControls().filter((control) => control.disabled)).toEqual([]);
+    expect(writes(fetchMock)).toHaveLength(0);
+  });
+
+  it('keeps them held when the read is refused', async () => {
+    const { fetchMock, held } = heldFetch();
+    await renderPage(fetchMock);
+    held[REGISTRY][0].resolve(jsonResponse({ error: 'Server error' }, false, 500));
+
+    await screen.findByText(/Server error\. .* editing is off until the registry loads/);
+    expect(screen.queryByText(/Loading the capability registry/)).toBeNull();
+    expect(registryControls().filter((control) => !control.disabled)).toEqual([]);
+  });
+});
+
+it('a registry emptied by the admin stays empty on reopening, and one new row is all that is saved', async () => {
+  let stored: unknown[] | null = [row('Safety Gate')];
+  const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).includes(GYM)) return jsonResponse({ capabilityAccess: {} });
+    if (init?.method === 'POST') {
+      stored = (JSON.parse(String(init.body)) as { capabilities: unknown[] }).capabilities;
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ ok: true, stored: stored !== null, capabilities: stored ?? [] });
+  });
+
+  await renderPage(fetchMock);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /select all .* shown/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^DELETE 1 CAPABILITY$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /YES, DELETE/ }));
+  await flush();
+  expect(stored).toEqual([]);
+
+  cleanup();
+  await renderPage(fetchMock);
+  await flush();
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Library' }));
+  expect(screen.getByText('The library is empty')).toBeTruthy();
+  expect(writes(fetchMock)).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Capability Builder' }));
+  fireEvent.change(screen.getByLabelText('Capability Name'), { target: { value: 'Only One' } });
+  fireEvent.click(screen.getByRole('button', { name: 'SAVE CAPABILITY' }));
+  await flush();
+
+  expect((stored as unknown as Array<{ name: string }>).map((item) => item.name)).toEqual(['Only One']);
 });
 
 // The console used to merge its seed blueprints into whatever the registry

@@ -90,6 +90,18 @@ describe('/api/pilot/admin/capabilities', () => {
     });
   });
 
+  test.each([
+    ['no row', null, false],
+    ['a registry saved empty', { capabilities: [] }, true],
+  ])('tells %s apart with stored, and keeps capabilities an array', async (_label, row, stored) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin', 'org-gym-1'));
+    mockQueryOne.mockResolvedValueOnce(row);
+
+    const response = await GET(getRequest());
+
+    await expect(response.json()).resolves.toEqual({ ok: true, stored, capabilities: [] });
+  });
+
   test('a gym admin read ignores an organization named in the query', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin', 'org-gym-1'));
 
