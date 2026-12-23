@@ -504,11 +504,15 @@ export async function updateDrill(params: {
   // has, or active: true on a drill that is already active, is not a change and
   // is not judged, so a client that resends the whole record is not refused for
   // a field it did not touch -- an existing cue-less drill stays as it was.
+  //
+  // FOR NO KEY UPDATE is the lock the UPDATE below takes anyway: it makes a
+  // second edit wait, and leaves the foreign-key check of a new assignment
+  // (FOR KEY SHARE) free.
   const lockAndJudge = async (client: PoolClient) => {
     const { rows } = await client.query<PilotDrill>(
       `select ${DRILL_FIELDS} from pilot.drills
        where organization_id = $1 and drill_id = $2
-       for update`,
+       for no key update`,
       [params.organizationId, params.drillId],
     );
     const current = rows[0];

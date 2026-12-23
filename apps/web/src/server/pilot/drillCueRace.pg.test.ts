@@ -287,7 +287,7 @@ describe('a drill edit while the drill is being assigned', () => {
     ['moving a cue-less conditioning drill to technique', 'conditioning', [], { category: 'technique' }],
   ] as const)('is refused: %s', async (label, category, cues, change) => {
     const drill = await newDrill(`Assign ${label}`, category, [...cues]);
-    // The assignment is stopped at its gap update: judged, inserted, not committed.
+    // The assignment is stopped on the gap row: judged, not committed.
     const holder = await holdRow('select 1 from pilot.progression_gaps where gap_id = $1 for update', [GAP_A]);
     const assigning = progression.assignDrill({
       organizationId: ORG_A,
