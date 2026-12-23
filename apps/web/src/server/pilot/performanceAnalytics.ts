@@ -78,6 +78,9 @@ export interface AthletePerformanceRow {
   open_gaps: number;
   active_assignments: number;
   avg_assignment_completion: number | null;
+  /** Gym days of the newest validated readiness score and register mark in the window. */
+  readiness_newest_day?: string;
+  training_newest_day?: string;
 }
 
 interface SessionsAgg {
@@ -97,6 +100,7 @@ interface ReadinessAgg {
   readiness_late_avg: number | null;
   readiness_early_count: number;
   readiness_late_count: number;
+  readiness_newest_day?: string | null;
 }
 
 interface TrainingDaysAgg {
@@ -107,6 +111,7 @@ interface TrainingDaysAgg {
   training_days_recorded_late: number;
   training_days_early: number;
   training_days_late: number;
+  training_newest_day?: string | null;
 }
 
 interface GapsAgg {
@@ -208,6 +213,7 @@ export async function getPerformanceRollup(
       `select athlete_id,
               count(*)::int as readiness_count,
               avg(score)::float8 as avg_readiness,
+              ((max(measured_at) at time zone '${GYM_TIME_ZONE}')::date)::text as readiness_newest_day,
               (avg(score) filter (where measured_at < ($4::date::timestamp at time zone '${GYM_TIME_ZONE}')))::float8 as readiness_early_avg,
               (avg(score) filter (where measured_at >= ($4::date::timestamp at time zone '${GYM_TIME_ZONE}')))::float8 as readiness_late_avg,
               (count(*) filter (where measured_at < ($4::date::timestamp at time zone '${GYM_TIME_ZONE}')))::int as readiness_early_count,
@@ -228,6 +234,7 @@ export async function getPerformanceRollup(
     ),
     query<TrainingDaysAgg>(
       `select athlete_id,
+              max(attendance_date)::text as training_newest_day,
               (count(*) filter (where status = 'present'))::int as training_days,
               count(*)::int as training_days_recorded,
               (count(*) filter (where attendance_date < $4::date))::int as training_days_recorded_early,
@@ -296,5 +303,9 @@ export async function getPerformanceRollup(
     open_gaps: byGaps.get(athleteId)?.open_gaps ?? 0,
     active_assignments: byAssignments.get(athleteId)?.active_assignments ?? 0,
     avg_assignment_completion: byAssignments.get(athleteId)?.avg_assignment_completion ?? null,
+    ...(byReadiness.get(athleteId)?.readiness_newest_day
+      ? { readiness_newest_day: byReadiness.get(athleteId)!.readiness_newest_day! } : {}),
+    ...(byTraining.get(athleteId)?.training_newest_day
+      ? { training_newest_day: byTraining.get(athleteId)!.training_newest_day! } : {}),
   }));
 }

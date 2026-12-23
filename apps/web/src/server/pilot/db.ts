@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, types as pgTypes, type PoolClient, type QueryResultRow } from 'pg';
 
 // A `date` column is a calendar day, not an instant. node-postgres parses one
@@ -124,7 +125,41 @@ function getPool(): Pool {
   return pool;
 }
 
+type Read = (text: string, params: unknown[]) => Promise<QueryResultRow[]>;
+const readsOn = new AsyncLocalStorage<Read>();
+
+/**
+ * Runs `fn` with every query() / queryOne() inside it sent to `client`, one at
+ * a time, instead of to the pool. For a re-read inside a transaction that
+ * already holds its one connection: asking the pool for more can deadlock it.
+ * Returns only when nothing is left running on the client.
+ */
+export async function readOnClient<T>(client: PoolClient, fn: () => Promise<T>): Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  let closed = false;
+  const read: Read = (text, params) => {
+    if (closed) return Promise.reject(new Error('READ_ON_CLIENT_CLOSED'));
+    const rows = tail.then(async () => (await client.query(text, params)).rows);
+    tail = rows.catch(() => undefined);
+    return rows;
+  };
+  try {
+    return await readsOn.run(read, fn);
+  } finally {
+    closed = true;
+    await tail;
+  }
+}
+
+// A second connection taken inside a readOnClient scope would run its query()
+// calls on the outer client, and can deadlock the pool. Refused outright.
+function refuseInsideReadOnClient(): void {
+  if (readsOn.getStore()) throw new Error('CONNECTION_INSIDE_READ_ON_CLIENT');
+}
+
 export async function query<T extends QueryResultRow>(text: string, params: unknown[] = []): Promise<T[]> {
+  const onClient = readsOn.getStore();
+  if (onClient) return await onClient(text, params) as T[];
   const client = await getPool().connect();
   try {
     const result = await client.query<T>(text, params);
@@ -158,6 +193,7 @@ export async function closePool(): Promise<void> {
 // all-or-nothing; this exists so such callers do not have to open a fresh
 // pg Client and pay a TCP+TLS handshake per call.
 export async function withPoolClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  refuseInsideReadOnClient();
   const client = await getPool().connect();
   try {
     return await fn(client);
@@ -171,6 +207,7 @@ export async function withPoolClient<T>(fn: (client: PoolClient) => Promise<T>):
 // that pair a sensitive mutation with a dependent side effect (e.g. changing
 // a credential and revoking sessions) can never commit only one half.
 export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  refuseInsideReadOnClient();
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');

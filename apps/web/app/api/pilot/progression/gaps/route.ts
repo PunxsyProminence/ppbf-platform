@@ -1,13 +1,16 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import type { PoolClient } from 'pg';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { createProgressionGap, getAthleteGaps } from '@/src/server/pilot/progression';
+import { withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
 import {
   familyGapDescription,
   getFamilyGapReaders,
   readAthleteDobForFamilyWording,
 } from '@/src/server/pilot/progressionSuggestions';
+import { assertSuggestionStillConfirmable } from '@/src/server/pilot/suggestionBoard';
 
 export const runtime = 'nodejs';
 
@@ -72,17 +75,40 @@ export async function POST(request: NextRequest) {
 
     await assertActorCanAccessAthlete(principal, body.athlete_id);
 
-    const gap = await createProgressionGap({
+    const create = (client?: PoolClient) => createProgressionGap({
       organizationId: principal.organizationId,
-      athleteId: body.athlete_id,
+      athleteId: body.athlete_id!,
       coachAccountId: principal.accountId,
-      gapType: body.gap_type,
-      gapDescription: body.gap_description,
+      gapType: body.gap_type!,
+      gapDescription: body.gap_description!,
       severity: body.severity || 'medium',
       detectedFrom: body.detected_from || 'manual_observation',
       detectedFromId: body.detected_from_id,
       detectionData: body.detection_data,
-    });
+    }, client);
+
+    // D7: confirming a suggestion is re-checked against the records as they are
+    // now, under a lock so two confirms at once cannot both file it. The lock is
+    // per athlete because rules silence each other across gap types. A gap the
+    // coach files by hand is never checked, locked or blocked.
+    const suggested = body.detected_from?.startsWith('deterministic_rule:');
+    const gap = suggested
+      ? await withTransaction(async (client) => {
+        await client.query(
+          `select pg_advisory_xact_lock(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`,
+          [principal.organizationId, body.athlete_id],
+        );
+        await assertSuggestionStillConfirmable({
+          organizationId: principal.organizationId,
+          athleteId: body.athlete_id!,
+          detectedFrom: body.detected_from!,
+          gapType: body.gap_type!,
+          gapDescription: body.gap_description!,
+          detectionData: body.detection_data,
+        }, client);
+        return create(client);
+      })
+      : await create();
 
     return NextResponse.json(gap, { status: 201 });
   } catch (error) {

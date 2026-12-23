@@ -264,17 +264,16 @@ export async function createProgressionGap(params: {
   detectedFrom: string;
   detectedFromId?: string;
   detectionData?: Record<string, unknown>;
-}): Promise<ProgressionGap> {
+}, client?: PoolClient): Promise<ProgressionGap> {
   // Session ID generation - using crypto.randomUUID for secure randomness
   const gapId = `gap_${Date.now()}_${randomUUID().substring(0, 8)}`;
 
-  const result = await query<ProgressionGap>(
-    `insert into pilot.progression_gaps (
+  const sql = `insert into pilot.progression_gaps (
       gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description,
       severity, detected_from, detected_from_id, detection_data, status
     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'identified')
-    returning gap_id, athlete_id, gap_type, gap_description, severity, status, created_at`,
-    [
+    returning gap_id, athlete_id, gap_type, gap_description, severity, status, created_at`;
+  const values = [
       gapId,
       params.organizationId,
       params.athleteId,
@@ -285,8 +284,10 @@ export async function createProgressionGap(params: {
       params.detectedFrom,
       params.detectedFromId || null,
       JSON.stringify(params.detectionData || {}),
-    ],
-  );
+  ];
+  const result = client
+    ? (await client.query<ProgressionGap>(sql, values)).rows
+    : await query<ProgressionGap>(sql, values);
 
   return result[0];
 }

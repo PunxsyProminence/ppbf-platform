@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import RabbitHole from '@/components/RabbitHole';
@@ -90,6 +90,10 @@ interface GapSuggestionItem {
   gap_type: string;
   suggested_description: string;
   evidence: Record<string, number | string>;
+  /** What is missing; a non-empty list means Confirm is unavailable. */
+  blocked?: string[];
+  /** Holds, restrictions and limits to know about. They never block. */
+  warnings?: string[];
 }
 
 const SUGGESTION_RULE_LABEL: Record<string, string> = {
@@ -101,7 +105,9 @@ const SUGGESTION_RULE_LABEL: Record<string, string> = {
   load_up_wellness_down: 'Load up, wellness down',
 };
 
-const suggestionKey = (item: GapSuggestionItem) => `${item.athlete_id}:${item.rule}`;
+// Rule 4 can speak once per metric, so the metric is part of the key.
+const suggestionKey = (item: GapSuggestionItem) =>
+  `${item.athlete_id}:${item.rule}:${item.evidence.metric_kind ?? ''}`;
 
 // The staff answer to "Why?" on a confirmed gap: the rule that produced it
 // and the rollup fields that justify it (GET /progression/gap-justification,
@@ -1277,39 +1283,57 @@ export default function CoachProgressionIntelligencePage() {
               weeks, check-in energy fell or soreness rose by a point or more (last 7 days against the 28 before,
               at least 2 check-ins each) or readiness fell (its usual two-week halves); it offers a lighter week for you to weigh, not an order.
               Nothing here reaches an athlete unless you confirm it as a gap.
+              Items with a warning about a hold, restriction or limit come first, then newest; being first does not
+              mean act. A warning never blocks. Items waiting on data are listed last.
               Dismissing hides a suggestion for this visit only.
             </p>
             <ul className="mt-[var(--s4)] space-y-[var(--s3)]">
               {suggestions
                 .filter((item) => !dismissedSuggestions.has(suggestionKey(item)))
-                .map((item) => {
+                .map((item, index, shown) => {
                   const key = suggestionKey(item);
+                  const blocked = (item.blocked?.length ?? 0) > 0;
+                  // The server sends the waiting items last; head them once.
+                  const firstWaiting = blocked && (index === 0 || (shown[index - 1].blocked?.length ?? 0) === 0);
                   return (
-                    <li key={key} className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
-                      <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                        <span className="badge badge--monitor"><i aria-hidden="true">◉</i>suggested</span>
-                        <span className="t-body font-semibold">{item.full_name}</span>
-                        <span className="t-label">{SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}</span>
-                      </div>
-                      <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{item.suggested_description}</p>
-                      <div className="mt-[var(--s3)] flex gap-[var(--s2)]">
-                        <button
-                          type="button"
-                          className="btn"
-                          disabled={confirmingSuggestion === key}
-                          onClick={() => void handleConfirmSuggestion(item)}
-                        >
-                          {confirmingSuggestion === key ? 'Confirming…' : 'Confirm as gap'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost"
-                          onClick={() => setDismissedSuggestions((current) => new Set([...current, key]))}
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    </li>
+                    <Fragment key={key}>
+                      {firstWaiting && (
+                        <li className="t-label">Waiting on data — these cannot be confirmed yet.</li>
+                      )}
+                      <li className="mat-paper rounded-[var(--r-md)] p-[var(--s4)]">
+                        <div className="flex flex-wrap items-center gap-[var(--s3)]">
+                          <span className="badge badge--monitor"><i aria-hidden="true">◉</i>{blocked ? 'waiting on data' : 'suggested'}</span>
+                          <span className="t-body font-semibold">{item.full_name}</span>
+                          <span className="t-label">
+                            {blocked ? 'Training load check' : SUGGESTION_RULE_LABEL[item.rule] ?? item.rule}
+                          </span>
+                        </div>
+                        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{item.suggested_description}</p>
+                        {item.blocked?.map((line) => (
+                          <p key={line} className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Missing: {line}</p>
+                        ))}
+                        {item.warnings?.map((line) => (
+                          <p key={line} className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Warning: {line}</p>
+                        ))}
+                        <div className="mt-[var(--s3)] flex gap-[var(--s2)]">
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={blocked || confirmingSuggestion === key}
+                            onClick={() => void handleConfirmSuggestion(item)}
+                          >
+                            {confirmingSuggestion === key ? 'Confirming…' : 'Confirm as gap'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost"
+                            onClick={() => setDismissedSuggestions((current) => new Set([...current, key]))}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </li>
+                    </Fragment>
                   );
                 })}
             </ul>
