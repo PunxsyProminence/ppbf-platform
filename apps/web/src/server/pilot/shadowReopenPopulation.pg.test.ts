@@ -211,11 +211,7 @@ describe('a reopened conversation carries each cited source\'s population labels
     }
 
     const [message] = await conversations.loadConversationMessages({ actor, conversationId });
-    // The fields are returned at run time; ShadowConversationMessage's citation type does not declare them.
-    const citations = (message.citations ?? []) as Array<{
-      sourceTitle: string; studyPopulation?: string; populationApplicability?: string;
-    }>;
-    const labels = Object.fromEntries(citations.map(
+    const labels = Object.fromEntries((message.citations ?? []).map(
       (citation) => [citation.sourceTitle, [citation.studyPopulation, citation.populationApplicability]],
     ));
     expect(labels).toEqual({
