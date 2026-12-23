@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 
 import { PASSWORD_RULE_SUMMARY } from '@/src/server/pilot/passwordPolicy';
 
-import { clearRoleSession, readRoleSession } from '@/components/roleSession';
+import { clearRoleSession, createPersistentRoleSession, readRoleSession } from '@/components/roleSession';
 
 import MagicLinkPage from './page';
 
@@ -561,4 +561,28 @@ test('the link page is headed Sign In', async () => {
   expect(h1.textContent).toBe('Sign In');
   expect(screen.queryByRole('heading', { name: 'The Bell' })).toBeNull();
   await screen.findByRole('heading', { name: 'Make A Password' });
+});
+
+describe('the link sign-in is announced before anyone is asked who it is', () => {
+  test.each([
+    ['the check fails', answer(503, {})],
+    ['the account must change its starting PIN', answer(200, {
+      authenticated: true, role: 'athlete', auth_provider: 'ppbf_local', pin_auth_permitted: true, must_change_pin: true,
+    })],
+  ])('%s: other tabs are told and the last name is gone', async (_label, check) => {
+    createPersistentRoleSession('coach', undefined, 'Test Person A');
+    let stampedWhenAsked: string | null = null;
+    serve('none', [], {
+      session: async () => {
+        stampedWhenAsked = window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt');
+        return check;
+      },
+    });
+
+    render(<MagicLinkPage />);
+    await screen.findByText(/the session could not be confirmed/i);
+
+    expect(stampedWhenAsked).not.toBeNull();
+    expect(readRoleSession()?.displayName).toBeUndefined();
+  });
 });

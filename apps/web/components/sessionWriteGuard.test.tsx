@@ -1,0 +1,164 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// The answer was found current, and a sign-in lands before it is written. The
+// write itself must refuse: person A never over person B, and a stale refusal
+// never clears person B.
+
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+
+import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+
+import BoardRoleGate from './BoardRoleGate';
+import RoleSessionGate from './RoleSessionGate';
+import * as roleSession from './roleSession';
+
+const replace = jest.fn();
+const mockRouter = { replace: (path: string) => replace(path), push: jest.fn() };
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/coach',
+}));
+
+/** Runs once, between the passed check and the caller's next step. */
+let mockBetween: (() => void) | null = null;
+jest.mock('./roleSession', () => {
+  const actual = jest.requireActual('./roleSession');
+  const then = <T,>(value: T) => {
+    const run = mockBetween;
+    mockBetween = null;
+    run?.();
+    return value;
+  };
+  return {
+    ...actual,
+    loadAuthoritativeRoleSession: jest.fn(async (...args: unknown[]) => then(await actual.loadAuthoritativeRoleSession(...args))),
+    askCurrentSession: jest.fn(async (...args: unknown[]) => then(await actual.askCurrentSession(...args))),
+  };
+});
+
+const payload = (name: string | null, role = 'coach') => (name === null
+  ? { authenticated: false }
+  : { authenticated: true, role, auth_provider: 'microsoft', display_name: name });
+
+const serve = (...answers: Array<ReturnType<typeof payload>>) => {
+  const fetchMock = jest.fn();
+  for (const answer of answers) fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+  fetchMock.mockReturnValue(new Promise(() => {}));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+};
+
+/** Person B signs in, behind the asker's back. */
+const signInB = (role: 'coach' | 'board' = 'coach') => () => {
+  markSessionBoundary();
+  roleSession.createPersistentRoleSession(role, undefined, 'Test Person B');
+};
+
+const cachedName = () => roleSession.getRoleSessionSnapshot()?.displayName ?? null;
+const realFetch = global.fetch;
+
+afterEach(() => {
+  cleanup();
+  roleSession.clearRoleSession();
+  window.localStorage.clear();
+  global.fetch = realFetch;
+  mockBetween = null;
+  jest.clearAllMocks();
+});
+
+it('the write refuses an answer from before the boundary', async () => {
+  serve(payload('Test Person A'));
+  const resolution = await roleSession.loadAuthoritativeRoleSession('/session');
+  if (!resolution.ok) throw new Error(resolution.reason);
+  await Promise.resolve();
+  signInB()();
+
+  expect(roleSession.persistAuthoritativeRoleSession(resolution.session, resolution.askedIn)).toBeNull();
+  expect(roleSession.clearRoleSession(resolution.askedIn)).toBe(false);
+  expect(cachedName()).toBe('Test Person B');
+});
+
+it.each([
+  ['a signed-in answer', 'Test Person A'],
+  ['a signed-out answer', null],
+])('RoleSessionGate: %s overtaken by a sign-in writes nothing and is asked again', async (_label, first) => {
+  const fetchMock = serve(payload(first), payload('Test Person B'));
+  const written: Array<string | null> = [];
+  const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
+  mockBetween = signInB();
+
+  render(<RoleSessionGate allowedRoles={['coach']}><p>inside</p></RoleSessionGate>);
+
+  await waitFor(() => expect(screen.getByText('inside')).toBeTruthy());
+  off();
+  expect(written.every((name) => name === 'Test Person B')).toBe(true);
+  expect(cachedName()).toBe('Test Person B');
+  expect(replace).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['a signed-in answer', 'Test Person A', 'board'],
+  ['a signed-out answer', null, 'board'],
+  ['a refused role answer', 'Test Person A', 'nonsense'],
+  ['another room\'s answer', 'Test Person A', 'coach'],
+])('BoardRoleGate: %s overtaken by a sign-in writes nothing and is asked again', async (_label, first, role) => {
+  const fetchMock = serve(payload(first, role), payload('Test Person B', 'board'));
+  const written: Array<string | null> = [];
+  const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
+  mockBetween = signInB('board');
+
+  render(<BoardRoleGate><p>inside</p></BoardRoleGate>);
+
+  await waitFor(() => expect(screen.getByText('inside')).toBeTruthy());
+  off();
+  expect(written.every((name) => name === 'Test Person B')).toBe(true);
+  expect(cachedName()).toBe('Test Person B');
+  expect(replace).not.toHaveBeenCalled();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+// A server redirect announces nothing, so a switch is seen by the session
+// changing, and only by that.
+describe('a session different from the last one confirmed here', () => {
+  const STAMP = 'ppbf.device.gymTabletSignedOutAt';
+  const LAST_USE = 'ppbf.device.gymTabletLastUse';
+  const confirm = (sessionRef: string) =>
+    roleSession.persistAuthoritativeRoleSession({ role: 'coach', expiresAt: 0, sessionRef });
+
+  it('is a boundary: a fresh idle clock and older tabs told', () => {
+    confirm('ref-one');
+    window.localStorage.setItem(LAST_USE, '123');
+    confirm('ref-two');
+
+    expect(window.localStorage.getItem(STAMP)).not.toBeNull();
+    expect(window.localStorage.getItem(LAST_USE)).toBeNull();
+  });
+
+  it('is not: the same session again, or the first one seen', () => {
+    window.localStorage.setItem(LAST_USE, '123');
+    confirm('ref-one');
+    confirm('ref-one');
+
+    expect(window.localStorage.getItem(STAMP)).toBeNull();
+    expect(window.localStorage.getItem(LAST_USE)).toBe('123');
+  });
+
+  it('is not marked twice after an announced sign-in', () => {
+    confirm('ref-one');
+    roleSession.announceSignIn();
+    const announced = window.localStorage.getItem(STAMP);
+    window.localStorage.setItem(LAST_USE, '123');
+    confirm('ref-two');
+
+    expect(window.localStorage.getItem(STAMP)).toBe(announced);
+    expect(window.localStorage.getItem(LAST_USE)).toBe('123');
+  });
+
+  it('is never kept in the role cache', () => {
+    expect(confirm('ref-one')).not.toHaveProperty('sessionRef');
+  });
+});

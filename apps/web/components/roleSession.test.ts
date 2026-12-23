@@ -503,9 +503,9 @@ describe('authoritative server role resolution', () => {
     }) as Response);
 
     await expect(loadAuthoritativeRoleSession('/session', { fetcher: serverErrorFetcher }))
-      .resolves.toEqual({ ok: false, reason: 'server_error', statusCode: 503 });
+      .resolves.toEqual({ ok: false, reason: 'server_error', statusCode: 503, askedIn: expect.any(String) });
     await expect(loadAuthoritativeRoleSession('/session', { fetcher: expiredFetcher }))
-      .resolves.toEqual({ ok: false, reason: 'unauthenticated', signedOut: true });
+      .resolves.toEqual({ ok: false, reason: 'unauthenticated', signedOut: true, askedIn: expect.any(String) });
   });
 });
 

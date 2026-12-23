@@ -8,6 +8,7 @@ import RefusalStamp, { type RefusalStampKind } from '@/components/RefusalStamp';
 import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
 import {
+  announceSignIn,
   clearRoleSession,
   persistAuthoritativeRoleSession,
   loadAuthoritativeRoleSession,
@@ -276,9 +277,8 @@ export default function SignInPanel({
             router.replace('/change-pin');
             return;
           }
-          if (resolution.reason !== 'server_error') {
-            clearRoleSession();
-          }
+          // Overtaken by a sign-in or sign-out: nothing is cleared or marked.
+          if (resolution.reason !== 'server_error' && !clearRoleSession(resolution.askedIn)) return;
           // Nobody is signed in on this device, the server says: every sign-in
           // starts here, so a gym tablet's idle clock starts fresh (lane U1,
           // AS2-b). Not on the line above's other refusals: those may be a
@@ -287,7 +287,7 @@ export default function SignInPanel({
           return;
         }
 
-        persistAuthoritativeRoleSession(resolution.session);
+        if (persistAuthoritativeRoleSession(resolution.session, resolution.askedIn) === null) return;
         router.replace(resolution.destination);
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -435,6 +435,9 @@ export default function SignInPanel({
 
       // A session now exists in this browser (SIGNOUT-3).
       dropSignOutFromAddress();
+      // A fresh sign-in: a fresh gym tablet idle clock, older tabs leave (lane
+      // U1, AS2-b) and ask again. Said before the check below, which may fail.
+      announceSignIn();
 
       // The same ten seconds cover this request too: it carries the signal,
       // so a session check that never answers ends in the catch below and
@@ -449,15 +452,13 @@ export default function SignInPanel({
           return;
         }
         if (resolution.reason !== 'server_error') {
-          clearRoleSession();
+          clearRoleSession(resolution.askedIn);
         }
         setMagicLinkError('The server session could not be verified. Please sign in again.');
         return;
       }
 
-      // A fresh sign-in: a fresh gym tablet idle clock, and older tabs leave (lane U1, AS2-b).
-      markSessionBoundary();
-      persistAuthoritativeRoleSession(resolution.session);
+      persistAuthoritativeRoleSession(resolution.session, resolution.askedIn);
       router.replace(resolution.destination);
     } catch {
       setMagicLinkError('Could not reach the gym right now. Try again in a moment.');
@@ -531,6 +532,9 @@ export default function SignInPanel({
 
       // A session now exists in this browser (SIGNOUT-3).
       dropSignOutFromAddress();
+      // A fresh sign-in: a fresh gym tablet idle clock, older tabs leave (lane
+      // U1, AS2-b) and ask again. Said before the check below, which may fail.
+      announceSignIn();
 
       const resolution = await loadAuthoritativeRoleSession(`${apiBase()}/api/pilot/auth/session`);
       if (!resolution.ok) {
@@ -539,15 +543,13 @@ export default function SignInPanel({
           return;
         }
         if (resolution.reason !== 'server_error') {
-          clearRoleSession();
+          clearRoleSession(resolution.askedIn);
         }
         setLoginError('The server session could not be verified. Please sign in again.');
         return;
       }
 
-      // A fresh sign-in: a fresh gym tablet idle clock, and older tabs leave (lane U1, AS2-b).
-      markSessionBoundary();
-      persistAuthoritativeRoleSession(resolution.session);
+      persistAuthoritativeRoleSession(resolution.session, resolution.askedIn);
       router.replace(resolution.destination);
     } catch (error) {
       if (error instanceof Error) {

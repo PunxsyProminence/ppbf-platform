@@ -34,12 +34,18 @@ export default function DashboardEntryPage() {
             setRetryableForNonce(retryNonce);
             return;
           }
-          clearRoleSession();
+          if (!clearRoleSession(resolution.askedIn)) {
+            setRetryNonce((nonce) => nonce + 1);
+            return;
+          }
           router.replace('/login');
           return;
         }
 
-        persistAuthoritativeRoleSession(resolution.session);
+        if (persistAuthoritativeRoleSession(resolution.session, resolution.askedIn) === null) {
+          setRetryNonce((nonce) => nonce + 1);
+          return;
+        }
         router.replace(resolution.destination);
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {

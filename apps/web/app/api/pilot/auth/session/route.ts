@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { resolvePrincipal } from '@/src/server/pilot/auth';
@@ -16,6 +18,15 @@ function noStoreJson(body: Record<string, unknown>) {
   const response = NextResponse.json(body);
   response.headers.set('Cache-Control', 'no-store');
   return response;
+}
+
+/**
+ * An opaque value that changes when the session does, so the browser can tell
+ * a switch without comparing people. Derived from the token under its own
+ * label, so it is neither the token nor the hash the sessions table stores.
+ */
+function sessionRefFor(sessionToken: string): string {
+  return createHash('sha256').update(`ppbf-session-ref:${sessionToken}`).digest('base64url').slice(0, 22);
 }
 
 /**
@@ -63,6 +74,7 @@ export async function POST(request: NextRequest) {
 
     return noStoreJson({
       authenticated: true,
+      session_ref: sessionRefFor(principal.sessionToken),
       account_id: principal.accountId,
       // Absent when there is nothing to call them.
       display_name: displayName ?? undefined,

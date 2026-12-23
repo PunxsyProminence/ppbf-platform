@@ -12,7 +12,6 @@ import {
 } from "./roleSession";
 import { apiBase } from '@/lib/apiBase';
 import { roleWords } from '@/src/shared/roleWords';
-import { SIGNED_IN_HASH } from '@/src/shared/signedInHash';
 import { isRefusalSurface } from "./buildingMap";
 import ChromeLink from "./ChromeLink";
 import { requiresDocumentLoad } from "./cameraDocuments";
@@ -25,7 +24,7 @@ import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
-import { markSessionBoundary, subscribeSessionBoundary } from "@/src/lib/gymTabletMark";
+import { isCurrentSessionAnswer, markSessionBoundary, subscribeSessionBoundary } from "@/src/lib/gymTabletMark";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
@@ -102,14 +101,6 @@ export default function GlobalRoleHeader() {
   }
   const signOutState = signOutAttempt && signOutAttempt.stretch === stretch ? signOutAttempt.state : "idle";
 
-  /* A MICROSOFT SIGN-IN ARRIVES HERE (signedInHash.ts). Before the checks
-     below, so what they ask is asked after the boundary. */
-  useEffect(() => {
-    if (window.location.hash !== SIGNED_IN_HASH) return;
-    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    markSessionBoundary();
-  }, []);
-
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level
      gate -- RoleSessionGate, /login's own effect, neither -- happens to be
@@ -133,6 +124,8 @@ export default function GlobalRoleHeader() {
      this is one session POST per page load; its "nobody is signed in" answer
      marks a session boundary, which touches only this browser's tablet keys
      (gymTabletMark.ts). */
+  // Raised when an answer was overtaken by a sign-in or sign-out: ask again.
+  const [askAgain, setAskAgain] = useState(0);
   useEffect(() => {
     if (session || pathname === "/login") {
       return;
@@ -155,7 +148,7 @@ export default function GlobalRoleHeader() {
         }
 
         if (resolution.ok) {
-          persistAuthoritativeRoleSession(resolution.session);
+          if (persistAuthoritativeRoleSession(resolution.session, resolution.askedIn) === null) setAskAgain((n) => n + 1);
         } else if (resolution.signedOut && !getRoleSessionSnapshot()) {
           // (Not when a sign-in in another tab filled the cache while this
           // answer was on its way: that session is live. Review A, round 4 NIT.)
@@ -163,7 +156,8 @@ export default function GlobalRoleHeader() {
           // session boundary for a gym tablet (lane U1, AS2-b). The next person
           // starts a fresh idle clock, and older tabs leave. An error proves
           // nothing and marks nothing.
-          markSessionBoundary();
+          if (isCurrentSessionAnswer(resolution.askedIn)) markSessionBoundary();
+          else setAskAgain((n) => n + 1);
         }
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -176,7 +170,7 @@ export default function GlobalRoleHeader() {
     })();
 
     return () => controller.abort();
-  }, [session, pathname]);
+  }, [session, pathname, askAgain]);
 
   /* WHO IS SIGNED IN IS ASKED AGAIN when this tab's answer is in doubt: the
      page comes back from the browser's back/forward cache, or another tab
@@ -198,10 +192,14 @@ export default function GlobalRoleHeader() {
             { signal: controller.signal },
           );
           if (controller.signal.aborted) return;
-          if (resolution.ok) persistAuthoritativeRoleSession(resolution.session);
+          if (resolution.ok) {
+            if (persistAuthoritativeRoleSession(resolution.session, resolution.askedIn) === null) revalidate();
+          }
           // Any answer that is not this person signed in ends the cache; a
           // failed request proves nothing and leaves the role (name dropped).
-          else if (resolution.signedOut || !["unauthenticated", "server_error"].includes(resolution.reason)) clearRoleSession();
+          else if (resolution.signedOut || !["unauthenticated", "server_error"].includes(resolution.reason)) {
+            if (!clearRoleSession(resolution.askedIn)) revalidate();
+          }
         } catch {
           // No answer: the role stays, the name stays dropped.
         }

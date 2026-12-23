@@ -3,7 +3,13 @@ import { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRole
 import type { BoardSeatSlug } from '@/app/board/boardWorkspaceConfig';
 import { forgetChosenChild } from '@/src/lib/chosenChild';
 import { forgetOpenWorkCards } from '@/src/lib/openWorkCards';
-import { bumpSessionGeneration, sessionGeneration } from '@/src/lib/gymTabletMark';
+import {
+  bumpSessionGeneration,
+  isCurrentSessionAnswer,
+  markSessionBoundary,
+  noteConfirmedSession,
+  sessionGeneration,
+} from '@/src/lib/gymTabletMark';
 
 export { getPilotRoleDestination, isBoardSeatSlug } from '@/src/shared/pilotRoleRouting';
 
@@ -79,6 +85,7 @@ export interface AuthoritativePilotSessionPayload {
   // board doubles up. Both are absent for every other role.
   board_seat?: unknown;
   board_seats?: unknown;
+  session_ref?: unknown;
   display_name?: unknown;
 }
 
@@ -215,7 +222,23 @@ function dropExpiredRoleCache() {
   notifyRoleSessionChange();
 }
 
-export function clearRoleSession() {
+/**
+ * A sign-in request has just succeeded, so the cookie is someone's new session.
+ * Said at once, BEFORE asking who: the last person's name goes and other tabs
+ * are told, whether or not that question is answered.
+ */
+export function announceSignIn(): void {
+  markSessionBoundary();
+  clearRoleSession();
+}
+
+/**
+ * `askedIn` is given when a session ANSWER is why the cache is being cleared:
+ * if a sign-in or sign-out has happened since it was asked for, nothing is
+ * cleared and this returns false.
+ */
+export function clearRoleSession(askedIn?: string): boolean {
+  if (!isCurrentSessionAnswer(askedIn)) return false;
   // An answer asked for before this must not put the person back.
   bumpSessionGeneration();
   cachedRoleSessionValue = null;
@@ -231,6 +254,7 @@ export function clearRoleSession() {
   // The clock is cleared on a confirmed sign-out and on a fresh sign-in.
 
   notifyRoleSessionChange();
+  return true;
 }
 
 export function subscribeRoleSession(listener: () => void) {
@@ -345,6 +369,8 @@ export function resolveAuthoritativeRoleSession(
       expiresAt: Date.now() + ROLE_SESSION_TTL_MS,
       ...(boardSeat ? { boardSeat } : {}),
       ...(displayName ? { displayName } : {}),
+      // Compared, never shown, and not kept in the cache (noteConfirmedSession).
+      ...(typeof payload.session_ref === 'string' && payload.session_ref ? { sessionRef: payload.session_ref } : {}),
     },
     destination,
   };
@@ -354,7 +380,16 @@ export function resolveAuthoritativeRoleSession(
 // only have a role can keep calling createPersistentRoleSession directly; this
 // exists so a caller holding the whole resolved session does not have to know
 // which of its fields are worth persisting.
-export function persistAuthoritativeRoleSession(session: RoleSession): RoleSession {
+//
+// `askedIn` is the generation the answer was asked in. The check is HERE, in
+// the same step as the write: a caller's continuation runs after the answer was
+// found current, and a boundary can land in between. Null: nothing was written.
+export function persistAuthoritativeRoleSession(
+  session: RoleSession & { sessionRef?: string },
+  askedIn?: string,
+): RoleSession | null {
+  if (!isCurrentSessionAnswer(askedIn)) return null;
+  if (session.sessionRef) noteConfirmedSession(session.sessionRef);
   return createPersistentRoleSession(session.role, session.boardSeat, session.displayName);
 }
 
@@ -366,11 +401,13 @@ const SESSION_ASK_ATTEMPTS = 3;
  * again, so it can never be written over the person signed in now. Null when
  * boundaries keep arriving. Every writer of the role cache asks through this.
  */
-export async function askCurrentSession<T>(ask: () => Promise<T>): Promise<T | null> {
+export async function askCurrentSession<T>(
+  ask: () => Promise<T>,
+): Promise<{ answer: T; askedIn: string } | null> {
   for (let attempt = 0; attempt < SESSION_ASK_ATTEMPTS; attempt += 1) {
     const askedIn = sessionGeneration();
     const answer = await ask();
-    if (sessionGeneration() === askedIn) return answer;
+    if (sessionGeneration() === askedIn) return { answer, askedIn };
   }
   return null;
 }
@@ -382,10 +419,10 @@ export async function loadAuthoritativeRoleSession(
     fetcher?: typeof fetch;
     method?: 'GET' | 'POST';
   } = {},
-): Promise<AuthoritativeRoleSessionResolution> {
+): Promise<AuthoritativeRoleSessionResolution & { askedIn?: string }> {
   const fetcher = options.fetcher ?? fetch;
   const method = options.method ?? 'POST';
-  const answer = await askCurrentSession(async () => {
+  const current = await askCurrentSession(async () => {
     const response = await fetcher(url, {
       method,
       credentials: 'include',
@@ -398,18 +435,19 @@ export async function loadAuthoritativeRoleSession(
     return { response, payload };
   });
   // Nothing current to say: retryable, and nobody's cache is touched for it.
-  if (!answer) return { ok: false, reason: 'server_error' };
-  const { response, payload } = answer;
+  if (!current) return { ok: false, reason: 'server_error' };
+  const { askedIn, answer: { response, payload } } = current;
 
   if (!response.ok) {
     return {
       ok: false,
       reason: response.status >= 500 ? 'server_error' : 'unauthenticated',
       statusCode: response.status,
+      askedIn,
     };
   }
 
-  return resolveAuthoritativeRoleSession(payload);
+  return { ...resolveAuthoritativeRoleSession(payload), askedIn };
 }
 
 export function isRoleSessionAllowed(session: RoleSession, allowedRoles: readonly ClubRole[]): boolean {

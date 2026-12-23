@@ -80,7 +80,9 @@ export function subscribeGymTabletMark(listener: () => void): () => void {
  * sign-out (signOut.ts, logout-all, a PIN change), the server ANSWERING that
  * nobody is signed in (GlobalRoleHeader's self-heal, SignInPanel's check on
  * /login), and a fresh sign-in (SignInPanel, the athlete sign-in page, the
- * sign-in link page, activation, the arrival from Microsoft). Never by a plain cache clear,
+ * sign-in link page, activation), or a session check showing a different
+ * session from the last one confirmed here (noteConfirmedSession, which is how
+ * the Microsoft door, a server redirect, is seen). Never by a plain cache clear,
  * which can happen while the session is alive (AS2-b review A). If one is
  * ever left behind stale (a sign-in path not listed), the cost is that
  * sign-in being signed out at once; signing in again starts clean.
@@ -150,6 +152,7 @@ export function writeGymTabletSignedOutAt(at: number): void {
  */
 export function markSessionBoundary(): void {
   bumpSessionGeneration();
+  forgetConfirmedSession();
   clearGymTabletLastUse();
   writeGymTabletSignedOutAt(Date.now());
 }
@@ -176,6 +179,38 @@ export function sessionGeneration(): string {
     // Blocked: this tab's count alone.
   }
   return `${boundariesHere}:${stored}`;
+}
+
+/** Whether an answer asked for in `askedIn` may still be acted on. */
+export function isCurrentSessionAnswer(askedIn?: string): boolean {
+  return askedIn === undefined || askedIn === sessionGeneration();
+}
+
+/*
+ * THE LAST SESSION THE SERVER CONFIRMED ON THIS DEVICE, as the opaque value
+ * the session route returns (never an account or a name). A confirmed session
+ * that differs from it is a switch nothing announced: a boundary. Every
+ * announced boundary drops it, so one switch is not marked twice. Nothing in
+ * an address can cause one: only the server's answer is compared.
+ */
+const SESSION_REF_KEY = 'ppbf.device.sessionRef';
+
+export function noteConfirmedSession(sessionRef: string): void {
+  try {
+    const before = storage()?.getItem(SESSION_REF_KEY);
+    if (before && before !== sessionRef) markSessionBoundary();
+    storage()?.setItem(SESSION_REF_KEY, sessionRef);
+  } catch {
+    // Blocked: a switch is seen by the next session check alone.
+  }
+}
+
+function forgetConfirmedSession(): void {
+  try {
+    storage()?.removeItem(SESSION_REF_KEY);
+  } catch {
+    // Nothing to forget.
+  }
 }
 
 /**

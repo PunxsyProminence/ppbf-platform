@@ -126,3 +126,17 @@ test('its connections come from a small pool whose requests expire; no other cal
     [10, undefined],
   ]);
 });
+
+test('closePool closes the name-read pool too', async () => {
+  mockConnect.mockResolvedValue(fakeClient());
+  const made = jest.mocked(Pool);
+  made.mockClear();
+  await withDeadlineTransaction(1000, async () => null);
+  await withPoolClient(async () => null);
+  const ends = made.mock.results.map((result) => (result.value as { end: jest.Mock }).end);
+
+  await closePool();
+
+  expect(ends).toHaveLength(2);
+  for (const end of ends) expect(end).toHaveBeenCalledTimes(1);
+});

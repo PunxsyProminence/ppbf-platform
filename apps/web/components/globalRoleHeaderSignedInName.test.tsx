@@ -171,31 +171,46 @@ describe('another account signs in behind this tab', () => {
   });
 });
 
-// Microsoft signs in by redirect, so the arrival is the only place its boundary
-// can be recorded.
-describe('arriving from the Microsoft sign-in', () => {
+// The Microsoft door is a server redirect: the arriving page asks who is signed
+// in, and only that answer can mark a switch. Nothing in the address can.
+describe('arriving with an address that claims a sign-in', () => {
   const STAMP = 'ppbf.device.gymTabletSignedOutAt';
-  // Earlier tests in this file leave their own boundaries behind.
-  beforeEach(() => window.localStorage.clear());
+  const LAST_USE = 'ppbf.device.gymTabletLastUse';
+  const realFetch = global.fetch;
+  const arrive = async (sessionRef: string) => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ authenticated: true, role: 'coach', auth_provider: 'microsoft', display_name: 'Test Coach', session_ref: sessionRef }),
+    })) as unknown as typeof fetch;
+    window.history.replaceState(null, '', '/coach#signed-in');
+    render(<GlobalRoleHeader />);
+    await waitFor(() => expect(shownName()).not.toBeNull());
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.localStorage.setItem('ppbf.device.gymTablet', '1');
+    window.localStorage.setItem('ppbf.device.sessionRef', 'ref-one');
+    window.localStorage.setItem(LAST_USE, '123');
+  });
   afterEach(() => {
+    global.fetch = realFetch;
     window.history.replaceState(null, '', '/');
     window.localStorage.clear();
   });
 
-  it('records a session boundary, so tabs holding the last person ask again, and tidies the address', () => {
-    window.history.replaceState(null, '', '/coach?view=today#signed-in');
-    signInFrom('coach', 'Test Coach');
-
-    expect(window.localStorage.getItem(STAMP)).not.toBeNull();
-    expect(window.location.hash).toBe('');
-    expect(window.location.pathname + window.location.search).toBe('/coach?view=today');
-  });
-
-  it('records nothing on an ordinary arrival', () => {
-    window.history.replaceState(null, '', '/coach#notes');
-    signInFrom('coach', 'Test Coach');
+  it('with the same session: no idle clock reset, older tabs left alone', async () => {
+    await arrive('ref-one');
 
     expect(window.localStorage.getItem(STAMP)).toBeNull();
-    expect(window.location.hash).toBe('#notes');
+    expect(window.localStorage.getItem(LAST_USE)).toBe('123');
+  });
+
+  it('after a real switch: the clock starts fresh and older tabs are told', async () => {
+    await arrive('ref-two');
+
+    expect(window.localStorage.getItem(STAMP)).not.toBeNull();
+    expect(window.localStorage.getItem(LAST_USE)).toBeNull();
   });
 });

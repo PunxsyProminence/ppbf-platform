@@ -87,9 +87,13 @@ export default function ChangePinPage() {
 
       // The server revoked every session for this account, including this
       // one, so there is nothing to navigate to while signed in.
-      markSessionBoundary();
       setDone(true);
-      setTimeout(() => router.push('/login'), 1800);
+      setTimeout(() => {
+        // Said as this page leaves: on a marked tablet the idle watcher here
+        // would otherwise cover the confirmation above before it was read.
+        markSessionBoundary();
+        router.push('/login');
+      }, 1800);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Could not change your PIN');
     } finally {

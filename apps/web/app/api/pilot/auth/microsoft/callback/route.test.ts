@@ -158,7 +158,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
     const res = await GET(request());
 
     expect(res.status).toBe(307);
-    expect(res.headers.get('location')).toBe(`https://ppbf.example${expectedPath}#signed-in`);
+    expect(res.headers.get('location')).toBe(`https://ppbf.example${expectedPath}`);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.cookies.get('ppbf_pilot_session')?.value).toBe(`${role}-token`);
   });
@@ -171,7 +171,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
 
     const res = await GET(request());
 
-    expect(res.headers.get('location')).toBe('https://ppbf.example/board/treasurer#signed-in');
+    expect(res.headers.get('location')).toBe('https://ppbf.example/board/treasurer');
   });
 
   test('a board member holding no seat still lands on the shared hub', async () => {
@@ -180,7 +180,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
 
     const res = await GET(request());
 
-    expect(res.headers.get('location')).toBe('https://ppbf.example/board#signed-in');
+    expect(res.headers.get('location')).toBe('https://ppbf.example/board');
   });
 
   test('no seat lookup happens for a role that cannot hold one', async () => {
@@ -203,7 +203,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
 
     const res = await GET(request());
 
-    expect(res.headers.get('location')).toBe('https://ppbf.example/athlete/dashboard#signed-in');
+    expect(res.headers.get('location')).toBe('https://ppbf.example/athlete/dashboard');
   });
 
   test('fails closed instead of routing an unsupported authenticated role to admin', async () => {
@@ -325,7 +325,7 @@ describe('the audit write cannot change who gets in', () => {
     const res = await GET(request());
 
     expect(res.status).toBe(307);
-    expect(res.headers.get('location')).toBe('https://ppbf.example/admin/platform#signed-in');
+    expect(res.headers.get('location')).toBe('https://ppbf.example/admin/platform');
     expect(res.cookies.get('ppbf_pilot_session')?.value).toBe('platform_owner-token');
     expect(res.cookies.get('ppbf_pilot_session')?.maxAge).toBe(SESSION_ABSOLUTE_LIFETIME_SECONDS);
 
@@ -376,7 +376,7 @@ describe('the audit write cannot change who gets in', () => {
 
     const res = await GET(request());
 
-    expect(res.headers.get('location')).toBe('https://ppbf.example/board/treasurer#signed-in');
+    expect(res.headers.get('location')).toBe('https://ppbf.example/board/treasurer');
     expect(res.cookies.get('ppbf_pilot_session')?.value).toBe('board-token');
 
     consoleError.mockRestore();

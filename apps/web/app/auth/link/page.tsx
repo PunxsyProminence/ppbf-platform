@@ -4,8 +4,7 @@ import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 
-import { persistAuthoritativeRoleSession, loadAuthoritativeRoleSession } from '@/components/roleSession';
-import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+import { announceSignIn, persistAuthoritativeRoleSession, loadAuthoritativeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
 import { PASSWORD_RULE_SUMMARY } from '@/src/server/pilot/passwordPolicy';
 
@@ -286,7 +285,7 @@ function LinkPageContent() {
           if (payload.reason === 'TOKEN_ALREADY_USED') {
             const existing = await sessionAlreadyHere();
             if (existing) {
-              persistAuthoritativeRoleSession(existing.session);
+              persistAuthoritativeRoleSession(existing.session, existing.askedIn);
               router.replace(existing.destination);
               return;
             }
@@ -294,6 +293,10 @@ function LinkPageContent() {
           setError(REASON_COPY[payload.reason ?? ''] ?? 'That sign-in link did not work. Ask for a new one.');
           return;
         }
+
+        // Signed in: a fresh gym tablet idle clock, older tabs leave (lane U1,
+        // AS2-b). Said before the check below, which may fail.
+        announceSignIn();
 
         // The session cookie is set; ask the server who we are rather than
         // trusting the response body, the same way every other sign-in path
@@ -304,9 +307,7 @@ function LinkPageContent() {
           return;
         }
 
-        // A fresh sign-in: a fresh gym tablet idle clock, and older tabs leave (lane U1, AS2-b).
-        markSessionBoundary();
-        persistAuthoritativeRoleSession(resolution.session);
+        persistAuthoritativeRoleSession(resolution.session, resolution.askedIn);
         // Only the server's own 'offer' shows the prompt; anything else, or
         // nothing, goes straight on as it always has.
         if (payload.password_setup === 'offer') {

@@ -71,6 +71,6 @@ it('still answers where storage is blocked, counting this tab\'s own boundaries'
     asked += 1;
     if (asked === 1) markSessionBoundary();
     return asked;
-  })).resolves.toBe(2);
+  })).resolves.toMatchObject({ answer: 2 });
   blocked.mockRestore();
 });

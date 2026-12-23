@@ -75,6 +75,7 @@ describe('POST /api/pilot/auth/session', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     await expect(response.json()).resolves.toEqual({
       authenticated: true,
+      session_ref: expect.any(String),
       account_id: 'athlete-account',
       role: 'athlete',
       organization_id: 'org-1',
@@ -103,6 +104,7 @@ describe('POST /api/pilot/auth/session', () => {
 
     await expect(response.json()).resolves.toEqual({
       authenticated: true,
+      session_ref: expect.any(String),
       account_id: 'coach-account',
       role: 'coach',
       organization_id: 'org-1',
@@ -110,6 +112,24 @@ describe('POST /api/pilot/auth/session', () => {
       auth_provider: 'ppbf_local',
       pin_auth_permitted: true,
     });
+  });
+
+  test('session_ref changes with the session and with nothing else, and names nobody', async () => {
+    const ref = async (overrides: Record<string, unknown>) => {
+      mockResolvePrincipal.mockResolvedValueOnce(boardPrincipal({ role: 'coach', ...overrides }));
+      const response = await POST(new NextRequest('https://ppbf.example/api/pilot/auth/session', { method: 'POST' }));
+      return (await response.json() as { session_ref: string }).session_ref;
+    };
+
+    const first = await ref({ sessionToken: 'token-one' });
+    expect(await ref({ sessionToken: 'token-one', accountId: 'another-account' })).toBe(first);
+    expect(await ref({ sessionToken: 'token-two' })).not.toBe(first);
+    expect(first).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(first).not.toContain('token');
+    // Not the value the sessions table is keyed on.
+    const { createHash } = await import('node:crypto');
+    expect(createHash('sha256').update('token-one').digest('base64url').startsWith(first)).toBe(false);
+    expect(createHash('sha256').update('token-one').digest('hex').startsWith(first)).toBe(false);
   });
 
   test('reports the signed-in person\'s own name, and leaves the field out when there is none', async () => {

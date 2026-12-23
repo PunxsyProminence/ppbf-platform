@@ -44,7 +44,7 @@ export default function BoardRoleGate({
     const controller = new AbortController();
     void (async () => {
       try {
-        const answer = await askCurrentSession(async () => {
+        const current = await askCurrentSession(async () => {
           const response = await fetch(`${apiBase()}/api/pilot/auth/session`, {
             method: 'POST',
             credentials: 'include',
@@ -58,18 +58,20 @@ export default function BoardRoleGate({
         });
 
         if (controller.signal.aborted) return;
-        if (!answer) {
+        if (!current) {
           setGate({ status: 'retryable' });
           return;
         }
-        const { response, payload } = answer;
+        const { askedIn, answer: { response, payload } } = current;
+        // Signed in or out since it was asked for: nothing written, ask again.
+        const askAgain = () => setRetryNonce((nonce) => nonce + 1);
 
         if (!response.ok) {
           if (response.status >= 500) {
             setGate({ status: 'retryable' });
             return;
           }
-          clearRoleSession();
+          if (!clearRoleSession(askedIn)) return askAgain();
           router.replace('/login');
           return;
         }
@@ -83,7 +85,7 @@ export default function BoardRoleGate({
             return;
           }
 
-          clearRoleSession();
+          if (!clearRoleSession(askedIn)) return askAgain();
           router.replace(
             resolution.reason === 'privileged_auth_required'
               ? '/login?error=privileged_auth_required'
@@ -98,12 +100,12 @@ export default function BoardRoleGate({
         if (role !== 'board' && role !== 'platform_owner') {
           // Signed in, just not to this surface. Their own dashboard is a
           // better answer than a login form they have already satisfied.
-          persistAuthoritativeRoleSession(resolution.session);
+          if (!persistAuthoritativeRoleSession(resolution.session, askedIn)) return askAgain();
           router.replace(resolution.destination);
           return;
         }
 
-        persistAuthoritativeRoleSession(resolution.session);
+        if (!persistAuthoritativeRoleSession(resolution.session, askedIn)) return askAgain();
         setGate({
           status: 'authorized',
           session: {

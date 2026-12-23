@@ -255,11 +255,17 @@ describe('/change-pin Logout says when it did not sign out', () => {
       });
 
       expect(screen.getByRole('heading', { level: 1, name: 'PIN updated' })).toBeTruthy();
-      // The server ended the session: a boundary for every tab.
-      expect(window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt')).not.toBeNull();
+      // The boundary waits with the confirmation: said earlier, a marked
+      // tablet's idle watcher would cover this screen.
+      const stamp = () => window.localStorage.getItem('ppbf.device.gymTabletSignedOutAt');
       expect(push).not.toHaveBeenCalled();
-      act(() => { jest.advanceTimersByTime(1800); });
+      act(() => { jest.advanceTimersByTime(1799); });
+      expect(stamp()).toBeNull();
+      let stampedWhenLeaving: string | null = null;
+      push.mockImplementationOnce(() => { stampedWhenLeaving = stamp(); });
+      act(() => { jest.advanceTimersByTime(1); });
       expect(push).toHaveBeenCalledWith('/login');
+      expect(stampedWhenLeaving).not.toBeNull();
       const urls = (global.fetch as unknown as jest.Mock).mock.calls.map(([url]) => String(url));
       expect(urls.some((url) => url.includes('/api/pilot/auth/logout'))).toBe(false);
     } finally {

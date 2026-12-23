@@ -20,8 +20,9 @@
  */
 
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
+import { clearRoleSession, createPersistentRoleSession, getRoleSessionSnapshot } from './roleSession';
 import SignInPanel from './SignInPanel';
 
 /* The `?error=` a refusal redirect arrives with. A plain mutable value rather
@@ -1246,5 +1247,69 @@ describe('SIGNOUT-3: a sign-in on /login?logout=true waits for the sign-out answ
     expect(callsTo('/api/pilot/auth/logout')).toHaveLength(0);
     await act(async () => { doors[0][2](container); });
     expect(callsTo('/api/pilot/auth/login')).toHaveLength(1);
+  });
+});
+
+// The cookie is someone new's as soon as the sign-in answers: said then, not
+// after the check that asks who, which can fail.
+describe('a sign-in is announced before anyone is asked who it is', () => {
+  const STAMP = 'ppbf.device.gymTabletSignedOutAt';
+  const CHECKS = {
+    'the check fails': { status: 503, body: {} },
+    'the account must change its starting PIN': {
+      status: 200,
+      body: { authenticated: true, role: 'athlete', auth_provider: 'ppbf_local', pin_auth_permitted: true, must_change_pin: true },
+    },
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    createPersistentRoleSession('coach', undefined, 'Test Person A');
+  });
+  afterEach(() => {
+    act(() => { clearRoleSession(); });
+    window.localStorage.clear();
+  });
+
+  async function signIn(door: 'pin' | 'password', check: { status: number; body: unknown }) {
+    const { container } = await renderPanel();
+    // Mounting found nobody and cleared: A is signed in again elsewhere.
+    createPersistentRoleSession('coach', undefined, 'Test Person A');
+    window.localStorage.clear();
+    let stampedWhenAsked: string | null = null;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const isCheck = String(input).endsWith('/api/pilot/auth/session');
+      if (isCheck) stampedWhenAsked = window.localStorage.getItem(STAMP);
+      const reply = isCheck ? check : { status: 200, body: { ok: true, role: 'athlete' } };
+      return { ok: reply.status < 300, status: reply.status, json: async () => reply.body };
+    }) as unknown as typeof fetch;
+    const fill = (selector: string, value: string) => fireEvent.change(container.querySelector(selector)!, { target: { value } });
+    await act(async () => {
+      if (door === 'pin') {
+        fill('#login-account-id', 'test-athlete');
+        fill('#login-pin', '482913');
+      } else {
+        fill('#magic-link-email', 'parent@example.com');
+        fill('#magic-link-password', 'three small boats');
+      }
+    });
+    await act(async () => {
+      fireEvent.click(door === 'pin'
+        ? within(screen.getByRole('form', { name: 'Account ID & PIN' })).getByRole('button', { name: /^sign in$/i })
+        : screen.getByRole('button', { name: /sign in with password/i }));
+    });
+    return stampedWhenAsked;
+  }
+
+  test.each([
+    ['pin', 'the check fails'],
+    ['pin', 'the account must change its starting PIN'],
+    ['password', 'the check fails'],
+    ['password', 'the account must change its starting PIN'],
+  ] as const)('%s sign-in, then %s: other tabs are told and the last name is gone', async (door, how) => {
+    const stampedWhenAsked = await signIn(door, CHECKS[how]);
+
+    expect(stampedWhenAsked).not.toBeNull();
+    expect(getRoleSessionSnapshot()?.displayName).toBeUndefined();
   });
 });

@@ -100,12 +100,18 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
           }
 
           if (resolution.reason === 'unauthenticated' || resolution.statusCode === 401) {
-            clearRoleSession();
+            if (!clearRoleSession(resolution.askedIn)) {
+              setRetryNonce((nonce) => nonce + 1);
+              return;
+            }
             leaveFor('/login');
             return;
           }
 
-          clearRoleSession();
+          if (!clearRoleSession(resolution.askedIn)) {
+            setRetryNonce((nonce) => nonce + 1);
+            return;
+          }
           const errorPath = resolution.reason === 'privileged_auth_required'
             ? '/login?error=privileged_auth_required'
             : resolution.reason === 'unsupported_role'
@@ -115,7 +121,12 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
           return;
         }
 
-        const session = persistAuthoritativeRoleSession(resolution.session);
+        const session = persistAuthoritativeRoleSession(resolution.session, resolution.askedIn);
+        // Signed in or out since it was asked for: ask again.
+        if (session === null) {
+          setRetryNonce((nonce) => nonce + 1);
+          return;
+        }
         if (!isRoleSessionAllowed(session, expectedRoles)) {
           leaveFor(resolution.destination);
           return;

@@ -204,6 +204,7 @@ describe('self-heal against the server when no session is cached', () => {
     await waitFor(() => {
       expect(mockPersistAuthoritative).toHaveBeenCalledWith(
         expect.objectContaining({ role: 'coach' }),
+        undefined,
       );
     });
   });
@@ -638,7 +639,7 @@ describe('/wall: a way out for whoever is signed in, and nothing for the TV', ()
     render(<GlobalRoleHeader />);
 
     await waitFor(() => {
-      expect(mockPersistAuthoritative).toHaveBeenCalledWith(expect.objectContaining({ role: 'athlete' }));
+      expect(mockPersistAuthoritative).toHaveBeenCalledWith(expect.objectContaining({ role: 'athlete' }), undefined);
     });
   });
 
