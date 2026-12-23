@@ -30,7 +30,8 @@ On `/coach/progression-intelligence`, inside each gap's card in "Progression Gap
 
 - Shown for every gap a rule filed (scope=A). A gap a coach filed by observation (`NOT_A_RULE_GAP`) shows nothing: there was never anything to compare.
 - The screen cannot work out which gaps are rule gaps: `GET gaps` strips `detected_from` for staff too (`gaps/route.ts:44`). The new route returns items for rule gaps only. A card with no item shows nothing.
-- The read runs when an athlete is loaded, under the page's existing stale-athlete guard, and again after a gap is confirmed or a start day is saved. Loading and failure show once, at the top of the "Progression Gaps" section, not per card.
+- The read runs when an athlete is loaded, under the page's existing stale-athlete guard, and again after a gap is confirmed or a start-day write settles. Loading and failure show once, at the top of the "Progression Gaps" section, not per card.
+- **A start-day change invalidates the result on screen.** The moment a save or clear begins, that gap's summary, checks and readings are removed and it shows "Reading...". They come back only from a successful read that started after the write settled (saved, refused or response lost); if that read fails, 4.4's failure line shows. Only the newest read of an athlete is applied, so a slower earlier one never restores a result computed with the old day.
 - One summary line is always visible on a rule gap. A button, **"Show the readings check"** / **"Hide the readings check"**, opens the detail.
 - It never changes the gap's status, the "Mark done" / "Defer" / "Reopen" controls, the order of the gaps, or any count. No page-level tally of results ("3 of 5 improved") is shown: with this much missed, a tally would read as a success rate.
 
@@ -50,7 +51,7 @@ The server gives `outcome` and `reasons` (DRAFT). `{b}` and `{a}` are the number
 
 > **Summary:** Energy check-ins were higher after. Both checks met their bar.
 >
-> **Detail:** This compares 5 check-ins before the start day with 5 after. It does not show what caused the change, or that it will last.
+> **Detail:** This compares 5 check-ins before the start day with 5 after. It does not show why the readings changed, or that the change will last.
 
 ### 4.2 `no_improvement_shown`
 
@@ -68,7 +69,7 @@ Neither check met its bar:
 >
 > **Detail:** One check met its bar and the other did not, so the app claims nothing. In simulations with this few readings, even meaningful improvements were often missed. This result does not establish that the athlete got worse.
 
-Note for the builder: in the code a disagreement is **not** an abstention. Ruling C runs, claims no effect, and the outcome is `no_improvement_shown` with `SCD_TESTS_DISAGREE` (DRAFT; `assessRulingC`, `singleCase.ts:605`).
+Note for the builder: in the code a disagreement is **not** an abstention. Ruling C runs, claims no improvement, and the outcome is `no_improvement_shown` with `SCD_TESTS_DISAGREE` (DRAFT; `assessRulingC`, `singleCase.ts:605`).
 
 ### 4.3 `unassessed` (nothing judged)
 
@@ -98,7 +99,7 @@ Note added under any state when `STRADDLING_POINT_EXCLUDED` is present: "A check
 
 ### 4.5 Words the copy never uses
 
-"worked", "didn't work", "failed", "regressed", "declined", "no effect", "ineffective", "proved", "caused". No state says the athlete got worse. The build pins this with a test over every string in sections 4, 5 and the start-day control.
+"worked", "didn't work", "failed", "regressed", "declined", "no effect", "ineffective", "proved", "caused". No state says the athlete got worse. The list covers every string a person can see on this screen (headings, buttons, sections 4 and 5, and the start-day control), not code identifiers or this document's own prose. The build pins it with a test over those strings.
 
 ## 5. Showing both checks
 
@@ -106,8 +107,8 @@ Note added under any state when `STRADDLING_POINT_EXCLUDED` is present: "A check
 
 | | Name on screen | What it is, in the detail | Its number |
 | --- | --- | --- | --- |
-| Mann-Whitney + NAP (`rulingC.singleCase`) | **Check 1: reading against reading** | "Compares every before reading with every after reading. To be met, enough of those pairs must favor the after reading, and an exact chance test must say a split that uneven is unlikely to be luck. It is not judged if the earlier readings were already moving steadily." | "{improvedPairs} of 25 before/after pairs favor the after reading (ties count half). Needs at least {needed}." |
-| Conservative dual criterion (`rulingC.dualCriterion`) | **Check 2: against the earlier pattern** | "Carries the earlier average and the earlier trend forward, each raised by a small margin based on how much the earlier readings varied. To be met, enough after readings must be above both lines for that to be unlikely by chance, and the first three after readings must average higher than the last three before. It is not judged if the earlier readings were already improving." | "{pointsBeyondBothLines} of 5 after readings are above both the earlier average and the earlier trend, each with a small margin. Needs {pointsNeeded}, and a step up straight away." |
+| Mann-Whitney + NAP (`rulingC.singleCase`) | **Check 1: reading against reading** | "Compares every before reading with every after reading. To be met, enough of those pairs must favor the after reading, and an exact chance test must say a split that uneven is unlikely to be luck. It is not judged if the earlier readings were already moving steadily." | "{improvedPairs} of {totalPairs} before/after pairs favor the after reading (ties count half). Needs at least {needed}." |
+| Conservative dual criterion (`rulingC.dualCriterion`) | **Check 2: against the earlier pattern** | "Carries the earlier average and the earlier trend forward, each raised by a small margin based on how much the earlier readings varied. To be met, enough after readings must be above both lines for that to be unlikely by chance, and the first three after readings must average higher than the last three before. It is not judged if the earlier readings were already improving." | "{pointsBeyondBothLines} of {afterPoints} after readings are above both the earlier average and the earlier trend, each with a small margin. Needs {pointsNeeded}, and a step up straight away." |
 
 When `immediacy` is false, Check 2 adds: "The first three after-readings did not average higher than the last three before-readings."
 
@@ -115,7 +116,7 @@ Answer words, the same for both: **"Met its bar"** (`effect_supported`; `effect`
 
 Under the two lines, the readings themselves: "Before: 2, 3, 2, 3, 2" and "After: 4, 4, 3, 4, 4", oldest first.
 
-Not shown on screen: NAP, U, tau, p-values, line values, reason codes, policy version strings. `{needed}` and `{pointsNeeded}` come from the server; the screen holds no threshold.
+Not shown on screen: NAP, U, tau, p-values, line values, reason codes, policy version strings. `{totalPairs}`, `{afterPoints}`, `{needed}` and `{pointsNeeded}` come from the server; the screen holds no threshold.
 
 Ruling C rules that both must agree, so the screen never offers either check alone as a result, and puts no control next to them to accept or override.
 
@@ -144,11 +145,11 @@ A new staff-only route, `GET /api/pilot/progression/gap-outcomes?athlete_id=...`
 | `readings` | `pilot.athlete_check_ins`, scoped by `organization_id` and `athlete_id`: `observedAt` is `checked_in_on::text`, `value` is `energy`; days after the gym's today are excluded (as `wellnessTrend.ts` does) | table exists; the query is the builder's |
 | `ratifiedBar` | the organization's stored ratification; none means `null` | build step 4 |
 
-Response item: `gap_id`, `outcome`, `reasons`, `measure`, `baseline`, `after` (values, oldest first), `start_day`, `checks`.
+Response item: `gap_id`, `outcome`, `reasons`, `measure`, `baseline`, `after` (values, oldest first), `evaluation_day`, `start_day`, `start_day_changed`, `can_record_start_day` (true only when 7.3's write would accept this gap; `measure` alone cannot say, because a Rule 7 gap raised on soreness is also `energy`), `checks`.
 
 - `checks` is `null` unless ruling C ran **and did not abstain**: `rulingC: null`, `rulingC: 'abstains'` and an abstaining assessment all give `null` (the assessment object is not forwarded).
 - Otherwise each check carries its verdict and: `improvedPairs`, `totalPairs`, `needed`; `pointsBeyondBothLines`, `afterPoints`, `pointsNeeded`, `immediacy`.
-- Both thresholds come from the successfully converted policy, never a literal: `needed` is `verdictPolicy.minimumNonoverlap` times `totalPairs`, rounded up to the next half pair with a small tolerance so floating-point error cannot add half a pair (a test pins 24 of 25 at 0.96); `pointsNeeded` is the smallest count whose one-tailed binomial tail is at or below `dualCriterionRule.alpha` (5 of 5 at 0.05, since 4 of 5 is 6/32).
+- **One judgement, one policy.** The route returns the judge's own output together with the thresholds the judge used (see "Depends on #2983"). It does not convert the bar a second time, judge a second time, or hold a threshold literal. `needed` is the returned `minimumNonoverlap` times `totalPairs`, rounded up to the next half pair with a small tolerance so floating-point error cannot add half a pair (a test pins 24 of 25 at 0.96); `pointsNeeded` is the smallest count whose one-tailed binomial tail is at or below the returned `alpha` (5 of 5 at 0.05, since 4 of 5 is 6/32).
 - No account ids, names or policy internals.
 
 ### 7.2 The evaluation day, stamped by the server at confirm
@@ -162,13 +163,15 @@ No stored field holds it today, and without it every energy gap would read `EVAL
 
 ### 7.3 The coach-recorded start day (new build item)
 
-- **Stores**, per gap: `delivered_on` (a date), who recorded it (account id and role) and when. A migration; the shape is the builder's. Organization-scoped with the gap.
-- **Who may set it:** coach and organization admin only, with `assertActorCanAccessAthlete`. Athletes and guardians can neither set nor read it; it is not added to any family response.
-- **Where the control is:** inside the section on a gap that can be checked (a "Load up, wellness down" gap raised on energy, with a stamped evaluation day). Elsewhere it is not offered.
-- **Validation, on the server:** a real calendar day; not after the gym's today; not before the gap's evaluation day. A gap with no evaluation day is refused.
-- **Change:** a coach can correct or clear the day; the result is recomputed on the next read.
-- **Audit:** one audit row per set, change or clear, with the old and new day.
-- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}.", refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", failure "The start day may or may not have been saved. Reload and check."
+- **Stores**, per gap: `delivered_on` (a date), who recorded it (account id and role), when, and whether a recorded day has since been changed or cleared. A migration; the shape is the builder's. Organization-scoped with the gap.
+- **Write route:** `POST /api/pilot/progression/gaps/start-day`, body `athlete_id`, `gap_id`, `day` (`YYYY-MM-DD`, or `null` to clear). It answers with `gap_id` and the stored day.
+- **Who may set it:** `requireRole(principal, ['coach', 'admin', 'organization_admin'])`, then `assertActorCanAccessAthlete`; organization from the session. Athletes and guardians can neither set nor read it; it is not added to any family response.
+- **Which gap:** athlete access is not gap ownership. The server matches `organization_id`, `athlete_id` **and** `gap_id` on one row; a mismatch answers not found and writes nothing.
+- **Eligibility, enforced by the write itself:** the gap is a Rule 7 (`load_up_wellness_down`) gap, raised on energy (`detection_data.energy_recent_avg` is a number), with a server-stamped evaluation day. Anything else is refused and writes nothing. Hiding the control is not the check.
+- **Validation:** a real calendar day; not after the gym's today; not before the gap's evaluation day.
+- **Atomic:** the day and its audit row (actor, gap, old day, new day; set, change or clear) commit in one transaction, or neither does.
+- **The control** (ships with the screen, step 5): inside the section on a gap whose item has `can_record_start_day`. Elsewhere it is not offered. A coach can correct or clear the day.
+- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}." (with " (changed)" after the date once a recorded day has been changed or cleared), refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", failure "The start day may or may not have been saved. Reload and check."
 
 ## 8. Accessibility (the app's existing conventions)
 
@@ -190,19 +193,30 @@ Acceptance criteria for the build:
 
 1. Each row of section 4 from a fixture response, with its exact copy; an unknown code falls back to "Not assessed."
 2. No string in any state contains a word from 4.5.
-3. The new read and the start-day write refuse `athlete`, `parent`, `volunteer`, `board`, `platform_owner` and another organization's staff or athlete; the existing gap routes' family responses are unchanged.
+3. The new read and the start-day write refuse `athlete`, `parent`, `volunteer`, `board`, `platform_owner` and another organization's staff or athlete (non-staff and cross-organization callers); the existing gap routes' family responses are unchanged.
 4. Both mixed abstention cases (falling baseline, rising baseline) return `checks: null` and show no check answer.
 5. Disagreement renders 4.2's second copy with both answers; an abstention never renders as `no_improvement_shown`.
-6. A stale or out-of-order response for a previous athlete is never shown.
-7. Start day: a future day and a day before the evaluation day are refused; set, change and clear each write an audit row.
-8. The criteria of section 8.
+6. A stale or out-of-order response is never shown, for a previous athlete or for the same athlete: reads returning in the wrong order around a set, a change and a clear leave only the newest result.
+7. Start-day write: a future day, a day before the evaluation day, a gap id that does not belong to the athlete or organization, and a direct write to an unsupported gap (another rule, not raised on energy, or no evaluation day) are refused and write nothing; set, change and clear each commit the day with its audit row, and a failed audit write leaves the day unchanged.
+8. A lost write response: the old result is gone at once and returns only from a fresh successful read.
+9. The criteria of section 8.
+10. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
 
 ## 10. Build order
 
 1. **#2983 merges** (outcome words, scoped policy).
 2. **Evaluation-day stamp** at confirm (7.2).
-3. **Start day:** a migration and the coach control (7.3). A new build item.
+3. **Start day:** a migration and the authenticated write, `POST /api/pilot/progression/gaps/start-day` (7.3). A new build item; no screen change.
 4. **Ratification route** for the gap bar (a separate PR is in progress for the policy kind, per App Overwatch; not read here).
-5. **Staff-only results route and the screen** (7.1, sections 3 to 5 and 8).
+5. **Staff-only results route and the screen**, including the start-day control (7.1, sections 3 to 5 and 8).
 
 The screen fails closed: with any earlier step missing, the item is "Not assessed" with its true reason. Judged results need all five.
+
+### Depends on #2983
+
+At head `ee38f0b29`, `judgeGapOutcome` and `GapOutcome` return the assessment but not the converted policy it was judged with, so the displayed thresholds have no safe source. #2983's guarded judge is being revised; this design requires of its API:
+
+- the judged result returns, beside the verdict, the thresholds of **the same** converted policy it judged with: `minimumNonoverlap` and the dual criterion's `alpha`;
+- `assessGapOutcome` passes them through on `GapOutcome`, `null` whenever no judgement ran.
+
+Until it does, step 5 cannot show `{needed}` or `{pointsNeeded}` and is not to be built by converting the bar again in the route.
