@@ -17,8 +17,19 @@ import type { Citation } from './learningPolicies';
 // neither is any of the lesson engine's other unresolved fields.
 //
 // NOTHING HERE IS IN FORCE until an organization admin ratifies it in the app.
+//
+// FROZEN WHERE DECLARED (ChatGPT review round 2 F1, #2983): every value below
+// is deeply frozen as this module loads, before any other module can see it.
 
-export const APPROVED_GAP_OUTCOME_VERDICT_V2: GapOutcomeVerdictBar = {
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value as object)) deepFreeze(inner);
+  }
+  return value;
+}
+
+export const APPROVED_GAP_OUTCOME_VERDICT_V2: GapOutcomeVerdictBar = deepFreeze({
   version: 'gap-outcome-verdict-v2-2026-12-23',
   verdictTest: 'ruling_c',
   scope: {
@@ -38,15 +49,19 @@ export const APPROVED_GAP_OUTCOME_VERDICT_V2: GapOutcomeVerdictBar = {
   },
   // Unchanged from APPROVED_ATHLETE_LESSON_V1 (W4, W6); the simulation's control rule.
   dualCriterion: { shiftSd: 0.25, alpha: 0.05, immediacyFirstPoints: 3, baselineTrendScreenMaxNap: 0.85 },
-};
+});
 
-// The approval's date (OD-2026-12-23-001). Its hour is not recorded, so a
-// ratification is accepted from the start of that UTC day, never before it.
-export const APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT = '2026-12-23T00:00:00.000Z';
+// The approval's instant (OD-2026-12-23-001), evidenced and conservative: App
+// Overwatch's status log (Documents/PPBF-overwatch/STATUS.md) records "D2
+// DECIDED (two AI reviewers agree, OD-2026-12-20-003)" at 2026-12-23T18:53Z,
+// after both reviews: reviews/d2-v2-bar-claude-review.md (2026-12-23) and
+// reviews/d2-v2-bar-chatgpt-review.md ("2026-12-23 ~18:50Z"), in that folder.
+// No ratification dated before it is accepted.
+export const APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT = '2026-12-23T18:53:00.000Z';
 
 const ITEM_8B = 'research/sim/results/item8b/';
 
-export const APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS: Citation[] = [
+export const APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS: readonly Citation[] = deepFreeze([
   {
     source: 'OD-2026-12-23-001, docs/current/OWNER_DECISIONS.md: D2 of OD-2026-12-20-004, made under OD-2026-12-20-003; verdict test C is ruling C, OD-2026-12-20-001',
     note: 'Ratified at 0.96, one step stricter than the pre-registered pick 0.94; 0.96\'s hold-out numbers were informational under the pre-registration. '
@@ -81,4 +96,4 @@ export const APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS: Citation[] = [
     source: 'Fisher, W. W., Kelley, M. E., & Lomas, J. E. (2003). Visual aids and structured criteria for improving visual inspection and interpretation of single-case designs. Journal of Applied Behavior Analysis, 36(3), 387-406.',
     note: 'The conservative dual criterion, as in the v1 lesson bar',
   },
-];
+]);

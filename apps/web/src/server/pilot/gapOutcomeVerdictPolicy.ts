@@ -26,12 +26,13 @@ import {
 // in canonical UTC no earlier than the approval, the cited provenance, an exact
 // match with an approved set (bar, citations and version), then the
 // applicability check: the asking gap outcome must equal the bar's scope field
-// by field, as its own properties, with no other key. Anything else is
-// refused, so the caller abstains.
+// by field at every depth, as its own plain properties, with no other key.
+// Anything else is refused, so the caller abstains.
 //
 // ONE GUARDED OPERATION (ChatGPT review F1, #2983): judgeGapOutcome converts
 // and judges together, so no caller can hand it a policy built or changed
-// elsewhere. The converted policy is also deeply frozen.
+// elsewhere. The converted policy is also deeply frozen, and nothing exported
+// here accepts any approved set but the frozen one below (round 2).
 //
 // NOTHING HERE IS IN FORCE. The approved set below is what an organization
 // admin may ratify in the app; no route stores such a ratification yet.
@@ -113,7 +114,11 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** The approved sets. Adding one is an approved code change, never a runtime one. */
+/**
+ * The approved sets. Their values are already deeply frozen where they are
+ * declared (gapOutcomeVerdictApprovedV2.ts); adding a set is an approved code
+ * change, never a runtime one. No function here takes another set.
+ */
 export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdictSet[] = deepFreeze([
   {
     bar: APPROVED_GAP_OUTCOME_VERDICT_V2,
@@ -123,12 +128,10 @@ export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdi
 ]);
 
 /** As assertApprovedBar: refused unless the bar and its cited provenance are exactly an approved set. */
-export function assertApprovedGapOutcomeVerdictBar(
-  bar: unknown,
-  citations: unknown,
-  approvedSets: readonly ApprovedGapOutcomeVerdictSet[] = APPROVED_GAP_OUTCOME_VERDICT_SETS,
-): ApprovedGapOutcomeVerdictSet {
-  const approved = approvedSets.find((set) => isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.citations, citations));
+export function assertApprovedGapOutcomeVerdictBar(bar: unknown, citations: unknown): ApprovedGapOutcomeVerdictSet {
+  const approved = APPROVED_GAP_OUTCOME_VERDICT_SETS.find(
+    (set) => isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.citations, citations),
+  );
   if (!approved) throw new ValidationError('Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001).');
   return approved;
 }
@@ -150,20 +153,82 @@ function canonicalUtc(value: unknown): number | null {
   return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
 }
 
+const NOT_PLAIN: unique symbol = Symbol('not plain data');
+
+/**
+ * READ ONCE (Claude review N1, #2983): a copy of plain data, reading each
+ * property exactly once and never calling a getter. Records (plain or null
+ * prototype), arrays, strings, numbers, booleans, null and undefined are
+ * copied; anything else (an accessor, a hidden or symbol key, a non-index key
+ * on an array, another prototype such as a Date, a cycle) is NOT_PLAIN.
+ * Everything after entry checks and judges the copy, so the caller's object
+ * cannot answer one way to the check and another way to the judge.
+ */
+function plainCopy(value: unknown, ancestors: readonly object[] = []): unknown {
+  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value !== 'object' || ancestors.includes(value)) return NOT_PLAIN;
+  const isArray = Array.isArray(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return NOT_PLAIN;
+  const keys = Reflect.ownKeys(value).filter((key) => !(isArray && key === 'length'));
+  const copy: Record<string, unknown> = isArray ? ([] as unknown as Record<string, unknown>) : {};
+  for (const key of keys) {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== 'string' || !property || !('value' in property) || !property.enumerable) return NOT_PLAIN;
+    const index = Number(key);
+    if (isArray && !(Number.isInteger(index) && index >= 0 && String(index) === key)) return NOT_PLAIN;
+    const inner = plainCopy(property.value, [...ancestors, value]);
+    if (inner === NOT_PLAIN) return NOT_PLAIN;
+    copy[key] = inner;
+  }
+  return copy;
+}
+
+/**
+ * Exactly the expected data, at every depth: the same prototype, the same own
+ * keys and no other (hidden and symbol keys included), every one a plain
+ * enumerable value, never a getter. Nothing inherited counts.
+ */
+function exactData(given: unknown, expected: unknown): boolean {
+  if (expected === null || typeof expected !== 'object') return Object.is(given, expected);
+  if (given === null || typeof given !== 'object' || Object.getPrototypeOf(given) !== Object.getPrototypeOf(expected)) return false;
+  const expectedKeys = Reflect.ownKeys(expected);
+  const givenKeys = Reflect.ownKeys(given);
+  return givenKeys.length === expectedKeys.length && expectedKeys.every((key) => {
+    const property = givenKeys.includes(key) ? Object.getOwnPropertyDescriptor(given, key) : undefined;
+    return property !== undefined && 'value' in property && property.enumerable === true
+      && exactData(property.value, (expected as Record<PropertyKey, unknown>)[key]);
+  });
+}
+
+/** The scope fields the request does not match exactly, then its other keys, then 'prototype' if it is not a plain record. */
+function scopeMisfits(request: unknown, scope: Readonly<Record<string, unknown>>): string[] {
+  const fields = Object.keys(scope);
+  if (request === null || typeof request !== 'object') return fields;
+  const givenKeys = Reflect.ownKeys(request);
+  const misfits = fields.filter((field) => {
+    const property = givenKeys.includes(field) ? Object.getOwnPropertyDescriptor(request, field) : undefined;
+    return property === undefined || !('value' in property) || !property.enumerable || !exactData(property.value, scope[field]);
+  });
+  const extra = givenKeys.filter((key) => typeof key !== 'string' || !fields.includes(key)).map(String);
+  const prototype = Object.getPrototypeOf(request) === Object.prototype ? [] : ['prototype'];
+  return [...misfits, ...extra, ...prototype];
+}
+
 /** Never throws. Reads only the frozen approved sets. Inspection only: judgeGapOutcome is the one that judges. */
 export function convertGapOutcomeVerdictBar(
   input: RatifiedGapOutcomeVerdictBar | null | undefined,
   request: GapOutcomeVerdictRequest,
 ): GapOutcomeVerdictConversion {
-  return convertGapOutcomeVerdictBarWith(input, request, APPROVED_GAP_OUTCOME_VERDICT_SETS);
+  return convertCopy(plainCopy(input), request);
 }
 
-/** @internal Test support only: the same conversion against caller-supplied sets. */
-export function convertGapOutcomeVerdictBarWith(
-  input: RatifiedGapOutcomeVerdictBar | null | undefined,
-  request: GapOutcomeVerdictRequest,
-  approvedSets: readonly ApprovedGapOutcomeVerdictSet[],
-): GapOutcomeVerdictConversion {
+/** The conversion, on a copy plainCopy already made. */
+function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOutcomeVerdictConversion {
+  if (copied === NOT_PLAIN) return refuse(['RATIFICATION_NOT_PLAIN_DATA']);
+  const input = copied as Partial<RatifiedGapOutcomeVerdictBar> | null;
   if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') return refuse(['NO_RATIFIED_BAR']);
   // D5: only an organization admin's ratification puts a bar in force.
   const ratifiedAt = canonicalUtc(input.ratifiedAt);
@@ -173,7 +238,7 @@ export function convertGapOutcomeVerdictBarWith(
   if (!Array.isArray(input.citations) || input.citations.length === 0) return refuse(['PROVENANCE_MISSING']);
   let approved: ApprovedGapOutcomeVerdictSet;
   try {
-    approved = assertApprovedGapOutcomeVerdictBar(input.bar, input.citations, approvedSets);
+    approved = assertApprovedGapOutcomeVerdictBar(input.bar, input.citations);
   } catch {
     return refuse(['NOT_APPROVED']);
   }
@@ -182,21 +247,15 @@ export function convertGapOutcomeVerdictBarWith(
   const approvedAt = canonicalUtc(approved.approvedAt);
   if (approvedAt === null || ratifiedAt < approvedAt) return refuse(['RATIFIED_BEFORE_APPROVAL']);
 
-  // Applicability: the asking gap outcome must be exactly the bar's scope, as
-  // its own properties (nothing inherited) and with no other key, whatever its value.
-  const scope = bar.scope as unknown as Record<string, unknown>;
-  const given = (request && typeof request === 'object' ? request : {}) as unknown as Record<string, unknown>;
-  const expected = Object.keys(scope);
-  const outside = [
-    ...expected.filter((field) => !Object.hasOwn(given, field) || !isDeepStrictEqual(given[field], scope[field])),
-    ...Reflect.ownKeys(given).map(String).filter((field) => !expected.includes(field)),
-  ];
+  // Applicability: the asking gap outcome must be exactly the bar's scope, at
+  // every depth, as its own plain properties and with no other key.
+  const outside = scopeMisfits(request, bar.scope as unknown as Readonly<Record<string, unknown>>);
   if (outside.length > 0) return refuse(outside.map((field) => `OUT_OF_SCOPE: ${field}`));
 
   const verdictPolicy: SingleCaseDesignPolicy = {
-    policyVersion: input.policyVersion,
-    ratifiedByAccountId: input.ratifiedByAccountId,
-    ratifiedAt: input.ratifiedAt,
+    policyVersion: bar.version,
+    ratifiedByAccountId: input.ratifiedByAccountId as string,
+    ratifiedAt: new Date(ratifiedAt).toISOString(),
     minimumBaselineObservations: bar.scope.baselinePoints,
     minimumTreatmentObservations: bar.scope.afterPoints,
     ...bar.mannWhitneyNap,
@@ -221,9 +280,10 @@ export function convertGapOutcomeVerdictBarWith(
 /**
  * Converts and judges in one step: ruling C on one gap outcome's phases, or a
  * refusal. It takes the stored ratification, never a policy object, so nothing
- * built or changed outside the converter can be judged by. The series must be
- * exactly the scope's points in each phase, every value on its scale: the bar
- * was simulated at exactly 5 and 5, so 6 is not "at least 5".
+ * built or changed outside the converter can be judged by. The ratification
+ * and both series are copied once on entry and only the copies are used. The
+ * series must be exactly the scope's points in each phase, every value on its
+ * scale: the bar was simulated at exactly 5 and 5, so 6 is not "at least 5".
  */
 export function judgeGapOutcome(
   input: RatifiedGapOutcomeVerdictBar | null | undefined,
@@ -231,28 +291,20 @@ export function judgeGapOutcome(
   baseline: readonly number[],
   after: readonly number[],
 ): GapOutcomeJudgement {
-  return judgeGapOutcomeWith(input, request, baseline, after, APPROVED_GAP_OUTCOME_VERDICT_SETS);
-}
-
-/** @internal Test support only: the same judgement against caller-supplied sets. */
-export function judgeGapOutcomeWith(
-  input: RatifiedGapOutcomeVerdictBar | null | undefined,
-  request: GapOutcomeVerdictRequest,
-  baseline: readonly number[],
-  after: readonly number[],
-  approvedSets: readonly ApprovedGapOutcomeVerdictSet[],
-): GapOutcomeJudgement {
-  const conversion = convertGapOutcomeVerdictBarWith(input, request, approvedSets);
+  const record = plainCopy(input);
+  const before = plainCopy(baseline);
+  const later = plainCopy(after);
+  const conversion = convertCopy(record, request);
   if (conversion.state === 'refused') return conversion;
   const { scope, verdictPolicy, dualCriterionRule } = conversion.policy;
   const { scale } = scope;
-  const onScale = (value: number): boolean => Number.isFinite(value) && value >= scale.minimum && value <= scale.maximum
-    && (!scale.wholeNumbers || Number.isInteger(value));
-  if (!Array.isArray(baseline) || !Array.isArray(after)
-      || baseline.length !== scope.baselinePoints || after.length !== scope.afterPoints
-      || ![...baseline, ...after].every(onScale)) {
+  const onScale = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+    && value >= scale.minimum && value <= scale.maximum && (!scale.wholeNumbers || Number.isInteger(value));
+  if (!Array.isArray(before) || !Array.isArray(later)
+      || before.length !== scope.baselinePoints || later.length !== scope.afterPoints
+      || ![...before, ...later].every(onScale)) {
     return refuse(['SERIES_OUT_OF_SCOPE']);
   }
-  const assessment = assessRulingC({ baseline, treatment: after, direction: scope.better }, verdictPolicy, dualCriterionRule);
+  const assessment = assessRulingC({ baseline: before, treatment: later, direction: scope.better }, verdictPolicy, dualCriterionRule);
   return Object.freeze({ state: 'judged' as const, assessment });
 }
