@@ -10,29 +10,34 @@
 // THE REVIEW POINT (OD-2026-11-21-004 LL-Q2 A): the end of the last gym day that has ended, as GET behaviour-patterns reads it.
 //
 // EVERY SUBJECT IN A TRANSACTION OF ITS OWN (#2967, Concurrency and release gate 4). Per behaviour:
-//   1. The evidence read, outside any ladder transaction: the gym's bars in force and its reports of this behaviour, through
-//      the same read and engine as GET behaviour-patterns.
+//   1. The database clock and the evidence mark (EVIDENCE_MARK), then the evidence read, outside any ladder transaction: the
+//      gym's bars in force and its reports of this behaviour, through the same read and engine as GET behaviour-patterns.
 //   2. BEGIN ISOLATION LEVEL READ COMMITTED (named, so a different database default cannot change it); a lock timeout; the
-//      subject lock first (pilot.knowledge_ladder_lock, the guards' own); the subject's current pattern snapshots; the
-//      snapshot; one supersession per current snapshot; COMMIT. Nothing else: no report, athlete, bar, execution or review
-//      row is written, and no other subject is touched. The writer opens its own connection and takes none from a caller,
-//      so a report write can never share its transaction.
-//   3. On 40P01 (a deadlock, e.g. with the retention purge's name scrub) or 55P03 (the lock timeout), the whole of 1 and 2
-//      again, up to LADDER_ATTEMPTS times; also when the guard finds an admitted report revised since the read. Then a 409,
-//      and nothing is written.
+//      subject lock first (pilot.knowledge_ladder_lock, the guards' own); the evidence mark again; the subject's current
+//      pattern snapshots; the snapshot; one supersession per current snapshot; COMMIT. Nothing else: no report, athlete, bar,
+//      execution or review row is written, and no other subject is touched. The writer opens its own connection and takes
+//      none from a caller, so a report write can never share its transaction.
+//   3. FRESH OR NOTHING (#2987 review F1): under the subject lock, if the mark moved since step 1 (a report, a revision, a
+//      teammate's calibration report, a de-identification, an observer gone, a sampled window opened or closed) or a current
+//      snapshot was saved after step 1's clock (another writer read later evidence), nothing is written and the whole of 1
+//      and 2 runs again. So an older read never replaces a newer one.
+//   4. Also again on 40P01 (a deadlock, e.g. with the retention purge's name scrub), 55P03 (the lock timeout), an admitted
+//      report revised after the mark (the guard), or a bar ratified mid-write (the guard): up to LADDER_ATTEMPTS times. Then
+//      that behaviour is `busy`; the request answers 409 "Nothing was saved" only when no behaviour was written.
 //
 // LESSON ROWS ARE REFUSED HERE (D2, D5; OD-2026-12-20-001). Until item 15 ratifies the v2 lesson bar, this writer saves no
 // athlete_lesson row at all, not even the unlabelled, abstaining one the database's lesson hold would take.
 //
 // `evaluation` HOLDS IDS, REASON CODES AND YES/NO FLAGS ONLY (#2967 release gate 1): the per-tier shortfall codes, the withheld
 // codes, the single-observer flag and the observation ids the engine listed for a person to look at. Never a number, a name, an
-// account id (an account id can be an email), a note, a lesson label or a component "effect". Checked before every insert.
+// account id (an account id can be an email), a note, a lesson label or a component "effect"; every id one of the snapshot's
+// admitted reports. Checked on the JSON exactly as it is stored, before every insert.
 
 import type { PoolClient } from 'pg';
 
 import { addGymDays, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { listBehaviourReadingsForEvaluation } from './behaviourObservations';
-import { withPoolClient } from './db';
+import { query, withPoolClient } from './db';
 import { ConflictError } from './errors';
 import { listActiveLearningPolicies, PATTERN_TIERS, type PatternTier } from './learningPolicies';
 import { admitObservations } from './patterns/evidence';
@@ -107,10 +112,16 @@ function exactly(value: unknown, keys: readonly string[]): value is Record<strin
   return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
     && Object.keys(value).length === keys.length && keys.every((key) => own(value, key));
 }
-const listOf = (value: unknown, ok: (item: unknown) => boolean) => Array.isArray(value) && value.every(ok);
+// A dense list (a hole or an extra key is refused), every item passing.
+const listOf = (value: unknown, ok: (item: unknown) => boolean) => Array.isArray(value)
+  && Object.keys(value).length === value.length && value.every(ok);
 
-/** The payload restriction: exactly the shape above, every string a known code or an observation id. Else refused. */
-export function assertLadderEvaluation(value: unknown): asserts value is LadderEvaluation {
+/**
+ * The payload restriction: exactly the shape above, every string a known code or one of the snapshot's admitted reports
+ * (tiers.ts takes every listed id from them: :284, :304-306, :351, :446). Else refused.
+ */
+export function assertLadderEvaluation(value: unknown, admittedObservationIds: readonly string[]): asserts value is LadderEvaluation {
+  const admitted = new Set(admittedObservationIds);
   const ok = exactly(value, EVALUATION_KEYS)
     && exactly(value.standings, PATTERN_TIERS)
     && PATTERN_TIERS.every((tier) => {
@@ -120,7 +131,7 @@ export function assertLadderEvaluation(value: unknown): asserts value is LadderE
     })
     && listOf(value.withheld, (code) => typeof code === 'string' && WITHHELD_CODES.has(code))
     && typeof value.singleObserver === 'boolean'
-    && ID_LISTS.every((key) => listOf(value[key], (id) => typeof id === 'string' && UUID.test(id)));
+    && ID_LISTS.every((key) => listOf(value[key], (id) => typeof id === 'string' && UUID.test(id) && admitted.has(id)));
   if (!ok) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
 }
 
@@ -160,13 +171,16 @@ const INSERT_SNAPSHOT = `insert into pilot.knowledge_ladder_snapshots (organizat
  * Inserts one snapshot on a client already inside the ladder transaction, and returns the id the database gave it. Refused
  * before any SQL: every lesson row (the lesson hold, D2 and D5: no v2 lesson bar is ratified, so verdict test C abstains and
  * nothing about a lesson is saved, including the component verdicts the database's hold does not check on their own), and an
- * evaluation that is not ids and codes only.
+ * evaluation that is not ids and codes only. The evaluation is serialized once and the check reads that JSON back, so what is
+ * checked is what is stored (a toJSON or a hole cannot slip past it).
  */
 export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, row: LadderSnapshotRow): Promise<string> {
   if (row.policyKind !== 'pattern_formation' || row.lesson !== null) {
     throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
   }
-  assertLadderEvaluation(row.evaluation);
+  const json: unknown = JSON.stringify(row.evaluation);
+  if (typeof json !== 'string') throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+  assertLadderEvaluation(JSON.parse(json), row.admittedObservationIds);
   // Every column is bound, lesson ones included, so the refusal above is this writer's own: without it the database's hold
   // would take an unlabelled lesson row whose ruling C verdict abstains (#2967, the lesson hold). Item 15 replaces it.
   const lesson = row.lesson as LadderSnapshotRow['lesson'];
@@ -175,14 +189,15 @@ export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, ro
     row.calibrationPolicyVersion, row.evidenceCutoff, row.algorithmVersion, [...row.admittedObservationIds], row.tier,
     lesson?.interventionId ?? null, lesson?.outcomeId ?? null, lesson?.patternSnapshotId ?? null, lesson?.label ?? null,
     lesson?.verdicts?.rulingC ?? null, lesson?.verdicts?.mannWhitneyNap ?? null, lesson?.verdicts?.dualCriterion ?? null,
-    JSON.stringify(row.evaluation),
+    json,
   ]);
   return result.rows[0].snapshot_id;
 }
 
-// The subject's current pattern snapshots (none names them replaced), read under the subject lock, and whether one was taken
-// at a later review point than this write's.
-const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timestamptz as later
+// The subject's current pattern snapshots (none names them replaced), read under the subject lock: whether one was taken at a
+// later review point than this write's, and whether one was saved after this write's evidence read began (created_at is the
+// clock time the guard sets under the subject lock, knowledge_ladder migration:228-230).
+const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timestamptz as later, s.created_at >= $5::timestamptz as newer
     from pilot.knowledge_ladder_snapshots s
    where s.organization_id = $1 and s.athlete_id = $2 and s.behaviour_key = $3 and s.policy_kind = 'pattern_formation'
      and not exists (select 1 from pilot.knowledge_ladder_supersessions x
@@ -191,7 +206,7 @@ const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timesta
 const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
   values ($1, $2, $3)`;
 
-export type LadderWriteOutcome = 'written' | 'no_readings' | 'later_review_point_stands';
+export type LadderWriteOutcome = 'written' | 'no_readings' | 'later_review_point_stands' | 'busy';
 export interface LadderWrite {
   readonly behaviourKey: string;
   readonly outcome: LadderWriteOutcome;
@@ -204,28 +219,73 @@ export interface LadderWriterOptions {
   readonly lockTimeoutMs?: number;
   /** For tests: after the evidence read, before the ladder transaction begins. */
   readonly beforeTransaction?: (attempt: number) => Promise<void> | void;
+  /** For tests: under the subject lock, after the freshness checks, before the snapshot insert. */
+  readonly beforeInsert?: (attempt: number) => Promise<void> | void;
   /** For tests: after a try that will be tried again, with the reason. */
   readonly onRetry?: (attempt: number, reason: string) => Promise<void> | void;
 }
 
 interface Subject { readonly organizationId: string; readonly athleteId: string; readonly behaviourKey: string; readonly asOf: string }
 
-const EVIDENCE_CHANGED = 'pilot_knowledge_ladder_snapshots_admitted_evidence';
+// What the evidence read depends on, as one string: every report of this behaviour in this gym observed by the cutoff, every
+// athlete's (the subject's own and the teammates' that calibrate the coaches: tiers.ts admits both at asOf, :284 and
+// admitCalibrationReadings), and the behaviour's sampled windows. A report or a revision (an insert) moves the count, the id sum
+// and created_at; an observer's set-null moves the observer count; a de-identification moves the de-identified count; a purge's
+// cascade delete moves the count and the id sum; a window opened or closed moves the window part. observed_at never changes, so
+// the cutoff holds a report in or out for good, and a report after it (today's taps) moves nothing. Columns: learning_loop
+// migration:131-138 (no updated_at; the update guard, :203-240, lets only the observer set-null, the de-identification and the
+// note scrub change a row, and the engine reads no note); behaviour_sample_windows migration:28-32.
+const REPORTS_MARK = `(select count(*) || '/' || coalesce(sum(hashtextextended(o.observation_id::text, 0)), 0) || '/'
+       || count(o.observer_account_id) || '/' || count(o.deidentified_at) || '/' || coalesce(extract(epoch from max(o.created_at))::text, '-')
+     from pilot.behaviour_observations o where o.organization_id = $1 and o.behaviour_key = $2 and o.observed_at <= $3::timestamptz)`;
+const WINDOWS_MARK = `(select count(*) || '/' || coalesce(sum(hashtextextended(w.window_id::text || '/' || w.chances, 0)), 0) || '/'
+       || count(w.closed_at) || '/' || coalesce(extract(epoch from max(w.opened_at))::text, '-') || '/'
+       || coalesce(extract(epoch from max(w.closed_at))::text, '-')
+     from pilot.behaviour_observations_windows w where w.organization_id = $1 and w.behaviour_key = $2)`;
+const EVIDENCE_MARK = (windows: boolean) => `select ${REPORTS_MARK} || '|' || ${windows ? WINDOWS_MARK : "'no windows'"} as mark`;
+// The database clock before the evidence read, in ISO 8601 UTC to the microsecond (a JS Date would drop the microseconds; ISO
+// reads back the same under any DateStyle), and whether the windows table is applied.
+const READ_START = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as read_at,
+    to_regclass('pilot.behaviour_observations_windows') is not null as windows`;
+
+/** A freshness check failed under the subject lock: nothing was written, and the whole attempt runs again. */
+class LadderRetry extends Error {
+  constructor(readonly reason: 'evidence_moved' | 'newer_snapshot') {
+    super(reason);
+  }
+}
+
+// The guard's refusals that a fresh read can cure: an admitted report revised after the mark, a bar ratified mid-write.
+const GUARD_RETRIES = new Set(['pilot_knowledge_ladder_snapshots_admitted_evidence', 'pilot_knowledge_ladder_snapshots_bar_in_force']);
 function retryReason(error: unknown): string | null {
+  if (error instanceof LadderRetry) return error.reason;
   const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
   if (code === '40P01' || code === '55P03') return code;
-  return code === '23514' && constraint === EVIDENCE_CHANGED ? EVIDENCE_CHANGED : null;
+  return code === '23514' && typeof constraint === 'string' && GUARD_RETRIES.has(constraint) ? constraint : null;
 }
 
 /**
- * The tier engine's version, saved as every snapshot's algorithm_version. Bump it with any change to the engine:
- * knowledgeLadderWriter.test.ts pins a hash of patterns/fromStore.ts and every file under patterns/ it imports, and fails
- * until this and the hash are updated together. (Not the release commit: the release stamp the deploy sets is never read by
- * the app; see DEPLOYMENT_ONLY in environmentInventory.workflow.test.ts.)
+ * Each tier-engine version and the SHA-256 of the source it names: the patterns/ files fromStore.ts reaches, lib/gymTime.ts,
+ * the bar shapes and barFor in learningPolicies.ts, and the evidence read in behaviourObservations.ts.
+ * knowledgeLadderWriter.test.ts computes it and fails until the current version names the current hash. APPEND-ONLY: a
+ * changed engine is a new version, never a new hash for an old one (the test pins the history). The saved algorithm_version
+ * carries the hash's first 12 hex digits, so two engines can never share one. (Not the release commit: the release stamp the
+ * deploy sets is never read by the app; see DEPLOYMENT_ONLY in environmentInventory.workflow.test.ts.)
  */
+export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
+  'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
+});
 export const PATTERN_ENGINE_VERSION = 'tiers@1';
+export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
 async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
+  // asOf is a millisecond; a stored report time can carry microseconds the engine's read drops. The cutoff runs to the end of
+  // asOf's millisecond, so every report the engine admitted is at or before it, as the guard checks.
+  const cutoff = new Date(subject.asOf).toISOString().replace(/Z$/, '999Z');
+  const [start] = await query<{ read_at: string; windows: boolean }>(READ_START);
+  const markSql = EVIDENCE_MARK(start.windows);
+  const markParams = [subject.organizationId, subject.behaviourKey, cutoff];
+  const [{ mark }] = await query<{ mark: string }>(markSql, markParams);
   const activePolicies = await listActiveLearningPolicies(subject.organizationId);
   const gymReadings = standingBars(activePolicies).notEvaluated === null
     ? await listBehaviourReadingsForEvaluation(subject.organizationId, subject.behaviourKey)
@@ -238,9 +298,6 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
     gymReadings.filter((row) => row.behaviour_key === subject.behaviourKey && row.athlete_id === subject.athleteId).map(observationFromStored),
     subject.asOf,
   ).admitted.map((reading) => reading.observationId);
-  // asOf is a millisecond; a stored report time can carry microseconds the engine's read drops. The cutoff runs to the end of
-  // asOf's millisecond, so every report the engine admitted is at or before it, as the guard checks.
-  const cutoff = new Date(subject.asOf).toISOString().replace(/Z$/, '999Z');
   const row: LadderSnapshotRow = {
     organizationId: subject.organizationId,
     athleteId: subject.athleteId,
@@ -251,7 +308,7 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
     calibrationPolicyId: standing.bars.calibration?.policyId ?? null,
     calibrationPolicyVersion: standing.bars.calibration?.version ?? null,
     evidenceCutoff: cutoff,
-    algorithmVersion: PATTERN_ENGINE_VERSION,
+    algorithmVersion: PATTERN_ALGORITHM_VERSION,
     admittedObservationIds: admitted,
     tier: standing.evaluation.tier,
     lesson: null,
@@ -266,15 +323,21 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
     try {
       await client.query(`set local lock_timeout = '${lockTimeoutMs}ms'`);
       await client.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [subject.organizationId, subject.athleteId, subject.behaviourKey]);
-      const current = (await client.query<{ snapshot_id: string; later: boolean }>(
-        CURRENT_SNAPSHOTS, [subject.organizationId, subject.athleteId, subject.behaviourKey, cutoff],
+      const [fresh] = (await client.query<{ mark: string }>(markSql, markParams)).rows;
+      const current = (await client.query<{ snapshot_id: string; later: boolean; newer: boolean }>(
+        CURRENT_SNAPSHOTS, [subject.organizationId, subject.athleteId, subject.behaviourKey, cutoff, start.read_at],
       )).rows;
       let write: LadderWrite;
       if (current.some((snapshot) => snapshot.later)) {
         write = { behaviourKey: subject.behaviourKey, outcome: 'later_review_point_stands', superseded: 0 };
+      } else if (fresh.mark !== mark) {
+        throw new LadderRetry('evidence_moved');
+      } else if (current.some((snapshot) => snapshot.newer)) {
+        throw new LadderRetry('newer_snapshot');
       } else if (admitted.length === 0 && current.length === 0) {
         write = { behaviourKey: subject.behaviourKey, outcome: 'no_readings', superseded: 0 };
       } else {
+        await options.beforeInsert?.(attempt);
         const snapshotId = await insertLadderSnapshot(client, row);
         for (const earlier of current) await client.query(SUPERSEDE, [subject.organizationId, earlier.snapshot_id, snapshotId]);
         write = { behaviourKey: subject.behaviourKey, outcome: 'written', superseded: current.length };
@@ -295,12 +358,18 @@ async function writeSubject(subject: Subject, options: LadderWriterOptions): Pro
     } catch (error) {
       const reason = retryReason(error);
       if (!reason) throw error;
-      if (attempt >= LADDER_ATTEMPTS) {
-        throw new ConflictError("This athlete's reports are being changed right now. Nothing was saved; try again in a moment.", 'KNOWLEDGE_LADDER_BUSY');
-      }
+      if (attempt >= LADDER_ATTEMPTS) return { behaviourKey: subject.behaviourKey, outcome: 'busy', superseded: 0 };
       await options.onRetry?.(attempt, reason);
     }
   }
+}
+
+/** Busy and nothing written: a 409 that says so. Anything written: each behaviour's outcome, busy ones included. */
+function finish(notEvaluated: NotEvaluatedReason | null, writes: LadderWrite[]) {
+  if (writes.some((write) => write.outcome === 'busy') && !writes.some((write) => write.outcome === 'written')) {
+    throw new ConflictError("This athlete's reports are being changed right now. Nothing was saved; try again in a moment.", 'KNOWLEDGE_LADDER_BUSY');
+  }
+  return { notEvaluated, writes };
 }
 
 /**
@@ -315,8 +384,8 @@ export async function writePatternSnapshots(
   const writes: LadderWrite[] = [];
   for (const behaviourKey of input.behaviourKeys) {
     const result = await writeSubject({ organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey, asOf: input.asOf }, options);
-    if ('notEvaluated' in result) return { notEvaluated: result.notEvaluated, writes };
+    if ('notEvaluated' in result) return finish(result.notEvaluated, writes);
     writes.push(result);
   }
-  return { notEvaluated: null, writes };
+  return finish(null, writes);
 }
