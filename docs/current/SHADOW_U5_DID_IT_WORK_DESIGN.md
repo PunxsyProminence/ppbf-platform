@@ -42,9 +42,9 @@ On `/coach/progression-intelligence`, inside each gap's card in "Progression Gap
   - **The first send** carries the account the page confirmed when it loaded the athlete (tag and `made_by_account_id`), not a fresh ask at save time. A sign-in in another tab since then gets the 409, so one coach's typed day is never saved as another's.
   - **Before every re-send** the client asks who is signed in and compares the tag. A different account: the record is dropped and nothing is sent. No answer to that question (a timeout or an error): nothing is sent yet and the record stays. The body's `made_by_account_id` is taken from that live answer, and the server checks it again (7.3), because another tab can change the session while a send is on its way.
   - **A definite answer does not clear the record.** The client writes the acknowledged version into it: the returned `start_day_version` (from a version conflict, the current one; from a first-send refusal, the expected one). The record is cleared only when a read at or above that version **succeeds**. A reload in between reads with the same floor and sends nothing. (If that update cannot be written, the request is re-sent after a reload and answers `already_applied` or a version conflict.)
-  - Otherwise the record is cleared **only** on a confirmed session boundary (a sign-in or sign-out, where `markSessionBoundary` is called, and a sign-out the server confirmed; draft #2981 adds that mark to more of them) or a confirmed account change (a different tag from a signed-in answer, or `409 SAVE_MADE_BY_ANOTHER_ACCOUNT`). **Not** wherever `clearRoleSession` runs: the role cache is also cleared on transient failures while the session is alive (`roleSession.ts:205-207`; `app/shadow/page.tsx:598-604, 629-634`). Not on time, and not on the retry bound. A change that never settles keeps its verdict hidden in that tab until such a boundary or the tab closes.
+  - Otherwise the record is cleared **only** by (a) a **confirmed sign-out**: a person's or the gym tablet's idle sign-out that the server confirmed; or (b) a **different account**: a newly confirmed account whose tag differs from the record's (at a sign-in or any account check), or `409 SAVE_MADE_BY_ANOTHER_ACCOUNT`. A sign-in by the **same** account, for example after a session expiry, keeps the record and resumes it. **Not** on an expired session or a "nobody is signed in" answer, although `markSessionBoundary` marks that too, so the builder must not clear inside it; **not** wherever `clearRoleSession` runs (the role cache is also cleared on transient failures while the session is alive: `roleSession.ts:205-207`; `app/shadow/page.tsx:598-604, 629-634`); not on time, and not on the retry bound. A change that never settles keeps its verdict hidden in that tab until one of (a) or (b) or the tab closes.
   - Limit: the record is this tab's. Another tab, device or coach reading before the commit sees the day as stored at that moment, and the new one at its next read.
-  - Limit: if the answer to a first-send refusal is lost, every re-send is refused and nothing settles; the verdict stays hidden and the control disabled until a confirmed session boundary or the tab closes, and reloading does not help.
+  - Limit: if the answer to a first-send refusal is lost, every re-send is refused and nothing settles; the verdict stays hidden and the control disabled until a confirmed sign-out, a different account or the tab closing, and reloading does not help.
 - One summary line is always visible on a rule gap. A button, **"Show the readings check"** / **"Hide the readings check"**, opens the detail.
 - It never changes the gap's status, the "Mark done" / "Defer" / "Reopen" controls, the order of the gaps, or any count. No page-level tally of results ("3 of 5 improved") is shown: with this much missed, a tally would read as a success rate.
 
@@ -220,15 +220,16 @@ Acceptance criteria for the build:
 12. Reload: the retries are exhausted, the page reloads, a read returns the old version, then the original write commits. No old verdict shows at any point; the same `request_id` is resumed and the result returns only from a later read. Covered for a correction and for a clear.
 13. A first-send refusal delayed until a re-send is in flight does not settle the change.
 14. A timeout and a 5xx on the first send leave the verdict hidden and are re-sent.
-15. Switching athletes and back keeps the change pending. The record holds only the fields listed, with no raw account id; a confirmed session boundary and a different account clear it; a failed storage write sends nothing.
+15. Switching athletes and back keeps the change pending. The record holds only the fields listed, with no raw account id; a confirmed sign-out and a different account clear it; a failed storage write sends nothing.
 16. Coach A's change is pending; coach B signs in in another tab. The client's check drops the record and sends nothing; a re-send already on its way is refused with `SAVE_MADE_BY_ANOTHER_ACCOUNT`; nothing is written or audited under B. An omitted `made_by_account_id` and a `null` one are each refused: nothing is written and no audit row is added.
 17. A reload after the acknowledgement and before a qualifying read: a lower-version response is still rejected, and the record is cleared only by a read at or above the acknowledged version.
 18. A transient auth error clears the role cache (`clearRoleSession`) while a write is pending: the record survives, and the verdict stays hidden.
 19. Two gaps of one athlete with pending changes: each keeps its own record, both are resumed after a reload, and neither overwrites the other.
 20. The first send carries the account confirmed at athlete load: after another account signs in elsewhere, it is refused and nothing is written.
 21. The start-day control stays disabled from the send until the gap's record is cleared.
-22. The criteria of section 8.
-23. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
+22. The session expires while a write is uncommitted, the **same** coach signs in again, then the write commits late: the record survives the sign-in, the same request is resumed, and the old verdict never shows.
+23. The criteria of section 8.
+24. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
 
 ## 10. Build order
 
@@ -248,3 +249,7 @@ At head `8589ec48b` (read 2026-12-23, still draft), `judgeGapOutcome` returns, b
 - `assessGapOutcome` passes them through on `GapOutcome`, `null` whenever no judgement ran.
 
 Until it does, step 5 cannot show `{needed}` or `{pointsNeeded}` and is not to be built by converting the bar again in the route.
+
+### Depends on #2981
+
+Sign-out boundaries on every path come from draft #2981 (`markSessionBoundary` on all sign-outs; open, not merged). On main, not every sign-out marks one. Until #2981 merges, a record that a sign-out path did not clear is cleared by the account mismatch at the next check: nothing is re-sent under another account, and the server refuses it too (7.3).
