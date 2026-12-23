@@ -227,16 +227,20 @@ function sameEvidence(current: Record<string, number | string>, sent: Record<str
  * read after the lock, on the transaction's own connection (a second pool
  * connection here can deadlock the pool under many confirms).
  *
- * Accepted residual (App Overwatch ruling, PR #2975 comment 7980041127):
+ * Accepted residual (App Overwatch ruling, PR #2975 comment 7981357038):
  * The re-check runs after the per-athlete lock, on the transaction's
  * connection, at READ COMMITTED. Each re-check read sees every change
  * committed before that read starts. A change that commits while the re-check
- * is running (about 50 ms) can be seen by some reads and not others, and a
- * change that commits after the re-check and before the gap is saved is not
- * seen. Effect: a coach can file a suggestion whose evidence changed during
- * those milliseconds. It can never file a duplicate gap, never skips the
- * re-check, and never affects a coach's hand-filed gap. A filed gap stays a
- * coach's record that the coach can close.
+ * is running (about 50 ms measured locally; no maximum is enforced) can be
+ * seen by some reads and not others, and a change that commits after the
+ * re-check and before the gap is saved is not seen. Effect: a coach can file a
+ * suggestion whose evidence changed during that time. Two confirms of
+ * suggestions for the same athlete can never file a duplicate gap, because
+ * they take the same lock. A hand-filed gap does not take the lock, so a coach
+ * hand-filing an equivalent gap at the same moment can still produce two gaps.
+ * The re-check is never skipped for a suggestion, and a coach's hand-filed gap
+ * is never checked or blocked. A filed gap stays a coach's record that the
+ * coach can close.
  */
 export async function assertSuggestionStillConfirmable(input: {
   organizationId: string;
