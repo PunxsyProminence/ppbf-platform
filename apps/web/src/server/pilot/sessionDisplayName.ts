@@ -3,11 +3,14 @@
  * should have some where on the screen that designates who is sighned in,
  * perferably name beside role"). It reads one person only: the account on the
  * principal. It names nobody to anybody else and grants nothing.
+ *
+ * The bar is on shared screens, so it never shows a sign-in email or an account
+ * id (OD-2026-10-06-025: "Show coach name, hide ID").
  */
-import { bareTypedStaffName } from '@/src/shared/coachDisplayName';
+import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
 
 import type { PilotPrincipal } from './auth';
-import { queryOne, sanitizedSqlState } from './db';
+import { sanitizedSqlState, withTransaction } from './db';
 import { storedStaffNameSql } from './staffDisplayNameRead';
 
 interface OwnNameRow {
@@ -17,22 +20,63 @@ interface OwnNameRow {
   login_email: string | null;
 }
 
+/*
+ * The session check runs on every gated screen, so the name may cost it very
+ * little. Same `set local` pattern as appNotes.ts (which allows 2s and 5s for a
+ * write); shorter here, because this is four single-person lookups and nobody
+ * should wait on a label. The deadline also covers what the two settings do
+ * not: waiting for a pooled connection.
+ */
+const LOCK_TIMEOUT_MS = 500;
+const STATEMENT_TIMEOUT_MS = 1000;
+export const OWN_NAME_DEADLINE_MS = 1500;
+
 /**
- * The name the account has (the athlete's or guardian's own record, or the name
- * the gym typed for a staff member), else the account's email, else its sign-in
- * ID, else null.
+ * The name on the person's own athlete or guardian record, else the name the
+ * gym typed for a staff member, else the name other screens build from the
+ * login, else null (the bar then shows the role alone).
  *
- * Never throws: this rides the session check every screen depends on, and a
- * name that cannot be read must cost the name, not the session.
+ * Never throws and never waits past OWN_NAME_DEADLINE_MS: this rides the
+ * session check every screen depends on, and a name that cannot be read must
+ * cost the name, not the session.
  */
 export async function readSessionDisplayName(principal: PilotPrincipal): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const row = await queryOne<OwnNameRow>(
+    const row = await Promise.race([
+      readOwnNameRow(principal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('own name read deadline')), OWN_NAME_DEADLINE_MS);
+      }),
+    ]);
+    return firstText(
+      row?.athlete_name,
+      row?.parent_name,
+      staffDisplayNameFor(row?.staff_name, row?.login_email),
+    );
+  } catch (error) {
+    const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
+    const code = sanitizedSqlState(rawCode);
+    console.error({ event: 'pilot-session-display-name-unavailable', ...(code ? { code } : {}) });
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function readOwnNameRow(principal: PilotPrincipal): Promise<OwnNameRow | null> {
+  return withTransaction(async (client) => {
+    await client.query(`set local lock_timeout = '${LOCK_TIMEOUT_MS}ms'`);
+    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT_MS}ms'`);
+    // A guardian may hold several records; the first by record id is the one
+    // sign-up takes (staffProvisioning.ts).
+    const result = await client.query<OwnNameRow>(
       `select
          (select full_name from pilot.athletes
            where organization_id = $1 and athlete_id = $3) as athlete_name,
-         (select min(full_name) from pilot.parents
-           where organization_id = $1 and account_id = $4) as parent_name,
+         (select full_name from pilot.parents
+           where organization_id = $1 and account_id = $4
+           order by parent_id asc limit 1) as parent_name,
          ${storedStaffNameSql('$1', '$2')} as staff_name,
          (select login_email from pilot.accounts where account_id = $2) as login_email`,
       [
@@ -44,19 +88,8 @@ export async function readSessionDisplayName(principal: PilotPrincipal): Promise
         principal.role === 'parent' ? principal.accountId : null,
       ],
     );
-    return firstText(
-      row?.athlete_name,
-      row?.parent_name,
-      bareTypedStaffName(row?.staff_name),
-      row?.login_email,
-      principal.accountId,
-    );
-  } catch (error) {
-    const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
-    const code = sanitizedSqlState(rawCode);
-    console.error({ event: 'pilot-session-display-name-unavailable', ...(code ? { code } : {}) });
-    return null;
-  }
+    return result.rows[0] ?? null;
+  });
 }
 
 function firstText(...values: Array<string | null | undefined>): string | null {

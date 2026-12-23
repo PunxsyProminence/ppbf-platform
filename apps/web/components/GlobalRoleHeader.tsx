@@ -311,16 +311,15 @@ export default function GlobalRoleHeader() {
           <span className={`${EYEBROW} hidden sm:inline`}>Session active</span>
           {/* WHO is signed in, beside the role (Jason 2026-12-23). The person's
               own name only, as real text in the letters it was written in; a
-              long one is cut with an ellipsis and kept whole in `title` (CSS
-              truncation leaves the full text to a screen reader). It stays on
-              the phone: a shared screen is where it matters. */}
+              long one wraps to at most two lines, so it can be read on a tablet
+              or phone, where there is nothing to hover. It stays on the phone:
+              a shared screen is where it matters. */}
           <span className="inline-flex min-w-0 max-w-full items-center gap-[var(--s2)]">
             {session.displayName ? (
               <>
                 <span
                   data-signed-in-name=""
-                  title={session.displayName}
-                  className="max-w-[10rem] truncate text-[length:var(--t-md)] text-[color:var(--bone-100)] sm:max-w-[16rem]"
+                  className="line-clamp-2 min-w-0 max-w-[14rem] break-words text-[length:var(--t-md)] text-[color:var(--bone-100)] sm:max-w-[24rem]"
                 >
                   <span className="sr-only">Signed in as </span>
                   {session.displayName}

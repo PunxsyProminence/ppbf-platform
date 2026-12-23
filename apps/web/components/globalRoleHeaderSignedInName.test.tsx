@@ -53,13 +53,12 @@ afterEach(() => {
 it.each([
   ['athlete', 'ZZ-TEST Athlete', 'Athlete'],
   ['coach', 'Test Coach', 'Coach'],
-  ['organization_admin', 'admin@example.com', 'Gym Admin'],
+  ['organization_admin', 'Test Admin Person', 'Gym Admin'],
 ])('shows a signed-in %s by %s beside the role', (role, name, words) => {
   signInFrom(role, name);
 
   const shown = shownName() as HTMLElement;
   expect(shown.textContent).toBe(`Signed in as ${name}`);
-  expect(shown.getAttribute('title')).toBe(name);
   // Beside the role plate: the same group holds both, the name first.
   expect(shown.parentElement?.textContent).toBe(`Signed in as ${name}·${words}`);
 });
@@ -72,14 +71,16 @@ it.each([undefined, null, '', '   ', 42])('shows the role alone when the session
   expect(document.body.textContent).not.toMatch(/undefined|null|·/);
 });
 
-it('cuts a long name with an ellipsis and keeps the whole of it available', () => {
+it('wraps a long name to two lines, whole in the page and said once', () => {
   const long = 'Test Athlete With A Very Long Double Barrelled Family Name';
   signInFrom('athlete', long);
 
   const shown = shownName() as HTMLElement;
-  expect(Array.from(shown.classList)).toEqual(expect.arrayContaining(['truncate', 'max-w-[10rem]']));
-  expect(shown.getAttribute('title')).toBe(long);
-  expect(shown.textContent).toContain(long);
+  expect(Array.from(shown.classList)).toEqual(expect.arrayContaining(['line-clamp-2', 'break-words', 'min-w-0']));
+  expect(Array.from(shown.classList)).not.toContain('truncate');
+  // No tooltip repeating it to a screen reader.
+  expect(shown.hasAttribute('title')).toBe(false);
+  expect(shown.textContent).toBe(`Signed in as ${long}`);
 });
 
 it('stays on the phone bar', () => {

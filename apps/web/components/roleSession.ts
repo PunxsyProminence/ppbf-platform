@@ -60,8 +60,8 @@ export interface RoleSession {
    */
   boardSeat?: BoardSeatSlug;
   /**
-   * What the session bar calls the signed-in person: their own name, else their
-   * email or sign-in ID, as the server chose it. Memory only, like the rest.
+   * What the session bar calls the signed-in person: their own name as the
+   * server chose it, never an email or account id. Memory only, like the rest.
    */
   displayName?: string;
 }
