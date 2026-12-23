@@ -396,8 +396,8 @@ function hydrateCapability(source: Partial<Capability>, index: number): Capabili
 /**
  * One save lane per autosaved record.
  *
- * The three autosave effects below each POST the WHOLE record on every state
- * change, and used to do so concurrently: two quick clicks started two
+ * The autosave effects below each POST the WHOLE record when it differs from
+ * what the server holds, and used to do so concurrently: two quick clicks started two
  * overlapping requests, and whichever finished last wrote its snapshot last --
  * so the older click could overwrite the newer one on the server, and a stale
  * success could wipe the failure banner a newer save had just earned (found by
@@ -414,17 +414,27 @@ function hydrateCapability(source: Partial<Capability>, index: number): Capabili
  * fetch is NOT definite -- the connection died with no response, and the
  * server may have committed the write before it did -- so that branch claims
  * only what is known: the save was not confirmed.
+ *
+ * OPENING THE PAGE IS NOT A SAVE. The lane remembers what the server holds --
+ * the record as loaded, then each confirmed save -- and sends only a value that
+ * differs from it. Sending on load made every view a write, and let a tab that
+ * had merely sat open overwrite another admin's work. After a failed save what
+ * the server holds is unknown, so the next change is always sent. A stale tab
+ * that is then edited still writes its whole record: the routes take no version.
  */
 function useAutosaveLane<T>(
-  hydrated: boolean,
+  loaded: T | null,
   value: T,
   send: (snapshot: T) => Promise<Response>,
   refusalNoun: string,
   setError: (message: string) => void,
 ) {
-  const lane = useRef<{ inFlight: boolean; queued: { snapshot: T } | null }>({
+  // server: the record the server holds, serialized. undefined = not read yet,
+  // null = unknown (a save failed).
+  const lane = useRef<{ inFlight: boolean; queued: { snapshot: T } | null; server: string | null | undefined }>({
     inFlight: false,
     queued: null,
+    server: undefined,
   });
   // The send closure is rebuilt every render; naming it as a dependency of
   // the save effect would refire that effect on renders where nothing
@@ -437,12 +447,20 @@ function useAutosaveLane<T>(
   });
 
   useEffect(() => {
-    if (!hydrated) {
+    if (loaded === null) {
       return;
     }
     const state = lane.current;
+    if (state.server === undefined) {
+      state.server = JSON.stringify(loaded);
+    }
     if (state.inFlight) {
       state.queued = { snapshot: value };
+      return;
+    }
+    if (JSON.stringify(value) === state.server) {
+      // Back to what is stored: nothing to send, and nothing left unsaved.
+      setError('');
       return;
     }
 
@@ -458,20 +476,21 @@ function useAutosaveLane<T>(
         message = `${toErrorMessage(error, refusalNoun)}. The save was not confirmed -- it may or may not have been stored. Reload to see what the server kept.`;
       }
       state.inFlight = false;
-      if (state.queued !== null) {
+      state.server = message === null ? JSON.stringify(snapshot) : null;
+      const queued = state.queued;
+      state.queued = null;
+      if (queued !== null && JSON.stringify(queued.snapshot) !== state.server) {
         // A newer snapshot superseded this one while it was out. Its outcome
         // is stale -- say nothing, send the newest.
-        const next = state.queued.snapshot;
-        state.queued = null;
-        return run(next);
+        return run(queued.snapshot);
       }
       setError(message ?? '');
     };
 
     void run(value);
     // refusalNoun is a literal and setError a useState setter: both are
-    // render-stable, so only hydration and the record itself refire this.
-  }, [hydrated, value, refusalNoun, setError]);
+    // render-stable, so only the load and the record itself refire this.
+  }, [loaded, value, refusalNoun, setError]);
 }
 
 async function readResponseError(response: Response, fallback: string): Promise<string> {
@@ -502,8 +521,10 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   // and reaches provisioning from there; an organization admin following them
   // landed on a refusal.
   const [capabilities, setCapabilities] = useState<Capability[]>(fallbackCapabilities);
-  const [capabilitiesHydrated, setCapabilitiesHydrated] = useState(false);
-  const [gymCapabilityHydrated, setGymCapabilityHydrated] = useState(false);
+  // What each load returned, or null until it has.
+  const [loadedCapabilities, setLoadedCapabilities] = useState<Capability[] | null>(null);
+  const [loadedGymCapabilityAccess, setLoadedGymCapabilityAccess] = useState<Record<string, boolean> | null>(null);
+  const gymCapabilityHydrated = loadedGymCapabilityAccess !== null;
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     if (typeof window === 'undefined') {
       return 'overview';
@@ -588,8 +609,8 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
     setEventTraces((current) => [trace, ...current].slice(0, 40));
   }
 
-  // The hydrated flags are what release the save effects below, so they stay
-  // false whenever a load fails: saving the on-screen seed over a record that
+  // The loaded records are what release the save effects below, so they stay
+  // null whenever a load fails: saving the on-screen seed over a record that
   // was never read would destroy the stored registry.
   useEffect(() => {
     void (async () => {
@@ -607,6 +628,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
         }
 
         const payload = (await response.json()) as { capabilities?: Partial<Capability>[] };
+        let loaded = fallbackCapabilities;
         if (Array.isArray(payload.capabilities) && payload.capabilities.length > 0) {
           // A stored registry is authoritative and is shown exactly as stored.
           // The seed blueprints used to be merged in here, which made archiving
@@ -615,9 +637,10 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
           // below, so the record drifted toward the template no matter what the
           // gym decided. The seeds remain the starting point for a gym that has
           // no registry yet -- that is the initial state at `useState`, not this.
-          setCapabilities(payload.capabilities.map((item, index) => hydrateCapability(item, index)));
+          loaded = payload.capabilities.map((item, index) => hydrateCapability(item, index));
+          setCapabilities(loaded);
         }
-        setCapabilitiesHydrated(true);
+        setLoadedCapabilities(loaded);
       } catch (error) {
         setCapabilityStoreError(
           `${toErrorMessage(error, 'Capability registry could not be loaded')}. The list below is a starting template and capability edits are not being saved.`,
@@ -627,7 +650,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   }, []);
 
   useAutosaveLane(
-    capabilitiesHydrated,
+    loadedCapabilities,
     capabilities,
     (snapshot) =>
       fetch(`${apiBase()}/api/pilot/admin/capabilities`, {
@@ -656,8 +679,9 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
         }
 
         const payload = (await response.json()) as { capabilityAccess?: Record<string, boolean> };
-        setGymCapabilityAccess(payload.capabilityAccess || {});
-        setGymCapabilityHydrated(true);
+        const loaded = payload.capabilityAccess || {};
+        setGymCapabilityAccess(loaded);
+        setLoadedGymCapabilityAccess(loaded);
       } catch (error) {
         setGymCapabilityStoreError(
           `${toErrorMessage(error, 'Gym capability access could not be loaded')}. Gym admin access changes are not being saved.`,
@@ -667,7 +691,7 @@ function AdminCapabilitiesConsole({ pilotSession }: { readonly pilotSession: Pil
   }, []);
 
   useAutosaveLane(
-    gymCapabilityHydrated,
+    loadedGymCapabilityAccess,
     gymCapabilityAccess,
     (snapshot) =>
       fetch(`${apiBase()}/api/pilot/admin/gym-capabilities`, {
