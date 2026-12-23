@@ -926,6 +926,38 @@ describe('assigning a drill requires an operational drill', () => {
     expect(posts[0]).not.toHaveProperty('drill_description');
   });
 
+  // UI walk U-02: the refusal is said beside the button, and takes focus.
+  test('a refused assign says why beside the button and moves focus to it', async () => {
+    const refusal = '"Rear-foot pivot" has no coaching cue.';
+    const base = assignFetch([DRILL], []);
+    await renderWithAthlete(jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/progression/assignments') && init?.method === 'POST'
+        ? ({ ok: false, status: 409, json: async () => ({ error: refusal }) } as Response)
+        : base(input, init)
+    )));
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+    });
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-pivot' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(refusal);
+    expect(document.activeElement).toBe(alert);
+    expect(alert.nextElementSibling).toBe(screen.getByRole('button', { name: 'Assign drill' }));
+  });
+
+  test('a drill the server would refuse for a missing cue is labelled and cannot be picked', async () => {
+    await openAssignForm([DRILL, { ...DRILL, drill_id: 'drill-nocue', name: 'No cue yet', needs_cue: true }]);
+
+    const bare = screen.getByRole('option', { name: 'No cue yet (beginner), needs a cue' }) as HTMLOptionElement;
+    expect(bare.disabled).toBe(true);
+    expect((screen.getByRole('option', { name: 'Rear-foot pivot (beginner)' }) as HTMLOptionElement).disabled).toBe(false);
+  });
+
   test('a gym with no drills gets a truthful empty state, not a form that can never submit', async () => {
     await openAssignForm([]);
 

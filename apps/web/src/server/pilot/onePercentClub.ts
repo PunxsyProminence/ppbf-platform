@@ -169,7 +169,7 @@ export async function resolveActorDisplayName(input: {
   // The name the gym typed (Q1 part B) first, without a title typed into it.
   const typed = bareTypedStaffName(account?.staff_display_name);
   if (typed) return `Admin ${typed}`;
-  const local = account?.login_email?.split('@')[0];
+  const local = account?.login_email?.split('@')[0]?.split('+')[0];
   if (!local) return 'An administrator';
   const spoken = local
     .replace(/[._-]+/g, ' ')

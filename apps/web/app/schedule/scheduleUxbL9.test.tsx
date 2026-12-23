@@ -33,8 +33,8 @@ const REQUESTS = [
   { request_id: 'req-1', athlete_id: 'athlete-1', preferred_at: '2099-01-01T15:00:00.000Z', goals: 'Footwork', status: 'pending', created_at: '2026-10-01T00:00:00.000Z' },
 ];
 const MEMBERS = [
-  { account_id: 'acct-a', login_email: 'jane.doe@gym.example', role: 'coach', active_flag: true, membership_active: true },
-  { account_id: 'acct-b', login_email: 'jane_doe@other.example', role: 'coach', active_flag: true, membership_active: true },
+  { account_id: 'acct-a', login_email: 'jane.doe@gym.example', role: 'coach', active_flag: true, membership_active: true, created_at: '2026-01-15T17:00:00.000Z' },
+  { account_id: 'acct-b', login_email: 'jane_doe@other.example', role: 'coach', active_flag: true, membership_active: true, created_at: '2026-03-02T17:00:00.000Z' },
 ];
 
 interface Options {
@@ -207,7 +207,7 @@ describe('coaches by name only (Q3, OD-2026-10-06-025)', () => {
     const picker = await screen.findByLabelText(/Coach to assign/);
     await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(2));
     const labels = within(picker).getAllByRole('option').map((option) => option.textContent);
-    expect(labels).toEqual(expect.arrayContaining(['Coach Jane Doe (1 of 2)', 'Coach Jane Doe (2 of 2)']));
+    expect(labels).toEqual(expect.arrayContaining(['Coach Jane Doe (1 of 2, added Jan 15, 2026)', 'Coach Jane Doe (2 of 2, added Mar 2, 2026)']));
     expect(labels.join(' ')).not.toMatch(/@/);
   });
 });

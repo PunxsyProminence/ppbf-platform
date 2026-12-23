@@ -146,6 +146,8 @@ interface DrillLibraryItem {
   // The exact reference version this gym adopted, or null on a drill the gym
   // wrote itself. Sent to coaches by /api/pilot/drills; removed for athletes.
   reference_drill_id?: string | null;
+  // Set by /api/pilot/drills when the server would refuse to assign it: no coaching cue.
+  needs_cue?: boolean;
 }
 
 interface ActiveHoldSummary {
@@ -391,6 +393,13 @@ export default function CoachProgressionIntelligencePage() {
   // above, matched against the selection at render, cleared by the next assign.
   const [assignedNotes, setAssignedNotes] = useState<{ athleteId: string; answer: NotesAnswer } | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  // A refused or incomplete assign is said beside the Assign drill button, not
+  // only in the header the coach has scrolled past (UI walk U-02).
+  const [assignError, setAssignError] = useState<{ athleteId: string; message: string } | null>(null);
+  const assignErrorRef = useRef<HTMLParagraphElement | null>(null);
+  useEffect(() => {
+    if (assignError) assignErrorRef.current?.focus();
+  }, [assignError]);
   const [showGapForm, setShowGapForm] = useState(false);
   const [showAssignForm, setShowAssignForm] = useState(false);
   const [newGap, setNewGap] = useState(EMPTY_GAP);
@@ -461,6 +470,7 @@ export default function CoachProgressionIntelligencePage() {
     setCancelFailure(null);
     setGapMoveFailure(null);
     setCancelNotice('');
+    setAssignError(null);
     setWatched(null);
     setWatchedFailure(null);
     setWatchedSavedEarlier(null);
@@ -853,10 +863,11 @@ export default function CoachProgressionIntelligencePage() {
 
   const handleAssignDrill = async () => {
     // A note about the LAST assignment does not stand beside a new attempt.
+    setAssignError(null);
     setAssignedUnderHold(null);
     setAssignedNotes(null);
     if (!selectedAthlete || !assignForm.gap_id || !assignForm.drill_id) {
-      setErrorMessage('Select a gap and a drill from this gym\'s library');
+      setAssignError({ athleteId: selectedAthlete, message: 'Select a gap and a drill from this gym\'s library' });
       return;
     }
     const athleteId = selectedAthlete;
@@ -910,7 +921,9 @@ export default function CoachProgressionIntelligencePage() {
       setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);
     } catch (error) {
-      setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to assign drill'));
+      const message = error instanceof Error ? error.message : 'Failed to assign drill';
+      if (selectedAthleteRef.current === athleteId) setAssignError({ athleteId, message });
+      else setErrorMessage(failureFor(athleteId, message));
     } finally {
       setBusy(false);
     }
@@ -1356,6 +1369,7 @@ export default function CoachProgressionIntelligencePage() {
                       if (showAssignForm && instruction.openKey?.startsWith('picked:')) {
                         instruction.close({ returnFocus: false });
                       }
+                      setAssignError(null);
                       setShowAssignForm((v) => !v);
                       if (!showAssignForm && openGaps.length === 1) {
                         setAssignForm((prev) => ({ ...prev, gap_id: openGaps[0].gap_id }));
@@ -1501,7 +1515,7 @@ export default function CoachProgressionIntelligencePage() {
                     <select
                       id="assign-gap"
                       value={assignForm.gap_id}
-                      onChange={(e) => setAssignForm((prev) => ({ ...prev, gap_id: e.target.value }))}
+                      onChange={(e) => { setAssignError(null); setAssignForm((prev) => ({ ...prev, gap_id: e.target.value })); }}
                       className="select"
                     >
                       <option value="">Select gap…</option>
@@ -1517,17 +1531,23 @@ export default function CoachProgressionIntelligencePage() {
                     <select
                       id="library-pick"
                       value={assignForm.drill_id}
-                      onChange={(e) => onLibraryPick(e.target.value)}
+                      onChange={(e) => { setAssignError(null); onLibraryPick(e.target.value); }}
                       className="select"
                       required
                     >
                       <option value="">Select a drill…</option>
                       {drills.map((d) => (
-                        <option key={d.drill_id} value={d.drill_id}>
-                          {d.name} ({d.difficulty})
+                        <option key={d.drill_id} value={d.drill_id} disabled={d.needs_cue}>
+                          {d.name} ({d.difficulty}){d.needs_cue ? ', needs a cue' : ''}
                         </option>
                       ))}
                     </select>
+                    {drills.some((d) => d.needs_cue) && (
+                      <p className="t-muted text-[length:var(--t-xs)]">
+                        A drill marked &ldquo;needs a cue&rdquo; cannot be assigned until a coaching cue is added in the{' '}
+                        <Link href="/coach/drills" className="underline">Drill Library</Link>.
+                      </p>
+                    )}
                   </div>
                   {/* Read-only, and that is the point: this is the wording the
                       athlete will see, taken from the drill. It used to be two
@@ -1603,6 +1623,11 @@ export default function CoachProgressionIntelligencePage() {
                       />
                     </div>
                   </div>
+                  {assignError && assignError.athleteId === selectedAthlete && (
+                    <p ref={assignErrorRef} role="alert" tabIndex={-1} className="t-body font-semibold text-[var(--restricted-ink)]">
+                      {assignError.message}
+                    </p>
+                  )}
                   <button type="button" onClick={() => void handleAssignDrill()} className="btn w-full" disabled={busy}>
                     Assign drill
                   </button>

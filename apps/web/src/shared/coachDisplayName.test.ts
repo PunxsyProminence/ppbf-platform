@@ -57,3 +57,15 @@ describe('bareTypedStaffName: a title typed into the name comes off once, so no 
     expect(staffDisplayNameFor('Coach Jordan', null)).toBe('Jordan');
   });
 });
+
+describe("a login's +tag is not part of a name (UI walk U-06)", () => {
+  test('the tag is dropped before the name is read', () => {
+    expect(coachDisplayNameFor(null, 'dave.r+coachtest@ppbf.org')).toBe('Coach Dave R');
+    expect(staffDisplayNameFor(null, 'pat.office+kiosk2@ppbf.org')).toBe('Pat Office');
+  });
+
+  test('a role word with a tag still names nobody, so the floor stands', () => {
+    expect(coachDisplayNameFor(null, 'admin+coachtest@ppbf.org')).toBe('Your coach');
+    expect(staffDisplayNameFor(null, 'admin+coachtest@ppbf.org')).toBeNull();
+  });
+});

@@ -68,7 +68,8 @@ export interface PilotDrill {
 export interface DrillLibraryResponse {
   ok: true;
   organization_id: string;
-  items: PilotDrill[];
+  /** needs_cue: a new assignment of this drill is refused until it has a coaching cue. */
+  items: Array<PilotDrill & { needs_cue?: true }>;
 }
 
 const DRILL_FIELDS =

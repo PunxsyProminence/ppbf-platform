@@ -268,7 +268,7 @@ export function staffDisplayName(
 ): string {
   const typed = bareTypedStaffName(storedName);
   if (typed) return typed;
-  const stem = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
+  const stem = (loginEmail ?? '').split('@')[0]?.split('+')[0]?.trim() ?? '';
   if (!stem) return accountId;
   const words = stem
     .split(/[._-]+/)

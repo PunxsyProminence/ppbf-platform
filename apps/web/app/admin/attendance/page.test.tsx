@@ -478,3 +478,20 @@ describe('REREAD-4 PR b: attendance on return', () => {
     expect(await screen.findByText('Unable to load attendance summary.')).toBeDefined();
   });
 });
+
+test('a row with no rate says why: never marked, or only excused (UI walk U-18)', async () => {
+  global.fetch = jest.fn(async (url: string) => (String(url).includes('trend=1')
+    ? jsonResponse({ ok: true, trend: [] })
+    : jsonResponse({ ok: true, athletes: [
+      { athlete_id: 'ath-2', full_name: 'No Mark Yet', present_count: 0, absent_count: 0, excused_count: 0, total_marked: 0, last_marked_at: null, attendance_rate: null },
+      { athlete_id: 'ath-3', full_name: 'Only Excused', present_count: 0, absent_count: 0, excused_count: 2, total_marked: 2, last_marked_at: '2026-08-01T00:00:00.000Z', attendance_rate: null },
+    ] }))) as unknown as typeof fetch;
+
+  render(<AttendanceDashboardPage />);
+
+  const never = (await screen.findByText('No Mark Yet')).closest('tr') as HTMLElement;
+  expect(never.textContent).toContain('No marks yet');
+  const excused = screen.getByText('Only Excused').closest('tr') as HTMLElement;
+  expect(excused.textContent).toContain('No rate');
+  expect(never.textContent).not.toContain('Unavailable');
+});

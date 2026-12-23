@@ -52,7 +52,8 @@ const ROLE_WORDS: ReadonlySet<string> = new Set(['coach', 'admin', 'staff', 'off
  * gives no name; the caller chooses the floor.
  */
 export function deriveStaffDisplayName(loginEmail: string | null | undefined): string | null {
-  const local = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
+  // "+tag" is mail routing, not part of a name (UI walk U-06).
+  const local = (loginEmail ?? '').split('@')[0]?.split('+')[0]?.trim() ?? '';
   const spoken = local
     .replace(/[._-]+/g, ' ')
     .replace(/\d+/g, ' ')

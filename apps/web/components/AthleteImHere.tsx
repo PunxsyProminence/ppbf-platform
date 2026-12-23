@@ -382,7 +382,7 @@ export function ImHereCard({ athleteId, read, sendingClassId, waitlistNotice, im
         <>
         {read.classes.length === 0 ? (
           <p className="t-body mt-[var(--s3)]">
-            No class for you today. <Link href="/schedule" className="underline">Open Schedule</Link>.
+            No class booked for you today. <Link href="/schedule" className="underline">Open Schedule</Link>.
           </p>
         ) : null}
         {read.classes.length + read.open.length > 0 ? (
