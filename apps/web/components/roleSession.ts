@@ -59,6 +59,11 @@ export interface RoleSession {
    * cached session for any other role stores nothing extra.
    */
   boardSeat?: BoardSeatSlug;
+  /**
+   * What the session bar calls the signed-in person: their own name, else their
+   * email or sign-in ID, as the server chose it. Memory only, like the rest.
+   */
+  displayName?: string;
 }
 
 export interface AuthoritativePilotSessionPayload {
@@ -73,6 +78,11 @@ export interface AuthoritativePilotSessionPayload {
   // board doubles up. Both are absent for every other role.
   board_seat?: unknown;
   board_seats?: unknown;
+  display_name?: unknown;
+}
+
+function cleanDisplayName(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 export type AuthoritativeRoleSessionResolution =
@@ -115,6 +125,7 @@ function sanitizeRoleSession(session: RoleSession | null): RoleSession | null {
     role: session.role,
     expiresAt: session.expiresAt,
     ...(session.role === 'board' && isBoardSeatSlug(session.boardSeat) ? { boardSeat: session.boardSeat } : {}),
+    ...(cleanDisplayName(session.displayName) ? { displayName: cleanDisplayName(session.displayName) as string } : {}),
   };
 }
 
@@ -161,13 +172,15 @@ export function readRoleSession(): RoleSession | null {
   return session;
 }
 
-export function createPersistentRoleSession(role: ClubRole, boardSeat?: unknown): RoleSession {
+export function createPersistentRoleSession(role: ClubRole, boardSeat?: unknown, displayName?: unknown): RoleSession {
+  const name = cleanDisplayName(displayName);
   const session: RoleSession = {
     role,
     expiresAt: Date.now() + ROLE_SESSION_TTL_MS,
     // Only a board session that actually holds a seat stores one. Every other
-    // role's cache keeps exactly the two keys it has always had.
+    // role's cache keeps only the role, the expiry and the name.
     ...(role === 'board' && isBoardSeatSlug(boardSeat) ? { boardSeat } : {}),
+    ...(name ? { displayName: name } : {}),
   };
   cachedRoleSessionValue = session;
   purgeLegacyRoleSessionStorage();
@@ -313,12 +326,14 @@ export function resolveAuthoritativeRoleSession(
     return { ok: false, reason: 'pin_change_required' };
   }
 
+  const displayName = cleanDisplayName(payload.display_name);
   return {
     ok: true,
     session: {
       role,
       expiresAt: Date.now() + ROLE_SESSION_TTL_MS,
       ...(boardSeat ? { boardSeat } : {}),
+      ...(displayName ? { displayName } : {}),
     },
     destination,
   };
@@ -329,7 +344,7 @@ export function resolveAuthoritativeRoleSession(
 // exists so a caller holding the whole resolved session does not have to know
 // which of its fields are worth persisting.
 export function persistAuthoritativeRoleSession(session: RoleSession): RoleSession {
-  return createPersistentRoleSession(session.role, session.boardSeat);
+  return createPersistentRoleSession(session.role, session.boardSeat, session.displayName);
 }
 
 export async function loadAuthoritativeRoleSession(

@@ -7,6 +7,7 @@ import {
   type BoardSeatAssignment,
 } from '@/src/server/pilot/boardSeats';
 import { jsonError } from '@/src/server/pilot/http';
+import { readSessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,9 +56,14 @@ export async function POST(request: NextRequest) {
       ? await readBoardSeats(principal.organizationId, principal.accountId)
       : [];
 
+    // The caller's own name, for the session bar. Never fails the session.
+    const displayName = await readSessionDisplayName(principal);
+
     return noStoreJson({
       authenticated: true,
       account_id: principal.accountId,
+      // Absent when there is nothing to call them.
+      display_name: displayName ?? undefined,
       role: principal.role,
       organization_id: principal.organizationId,
       athlete_id: principal.athleteId,

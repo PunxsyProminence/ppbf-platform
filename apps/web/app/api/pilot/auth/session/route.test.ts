@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { resolvePrincipal } from '@/src/server/pilot/auth';
 import { listSeatsForAccount } from '@/src/server/pilot/boardSeats';
+import { readSessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
 
 jest.mock('@/src/server/pilot/auth', () => ({
   resolvePrincipal: jest.fn(),
@@ -13,6 +14,11 @@ jest.mock('@/src/server/pilot/boardSeats', () => ({
   listSeatsForAccount: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/sessionDisplayName', () => ({
+  readSessionDisplayName: jest.fn(),
+}));
+
+const mockReadDisplayName = jest.mocked(readSessionDisplayName);
 const mockResolvePrincipal = jest.mocked(resolvePrincipal);
 const mockListSeatsForAccount = jest.mocked(listSeatsForAccount);
 
@@ -104,6 +110,22 @@ describe('POST /api/pilot/auth/session', () => {
       auth_provider: 'ppbf_local',
       pin_auth_permitted: true,
     });
+  });
+
+  test('reports the signed-in person\'s own name, and leaves the field out when there is none', async () => {
+    const principal = boardPrincipal({ accountId: 'coach-account', role: 'coach' });
+    const ask = async () => {
+      mockResolvePrincipal.mockResolvedValueOnce(principal);
+      const response = await POST(new NextRequest('https://ppbf.example/api/pilot/auth/session', { method: 'POST' }));
+      return await response.json() as Record<string, unknown>;
+    };
+
+    mockReadDisplayName.mockResolvedValueOnce('Test Coach');
+    expect((await ask()).display_name).toBe('Test Coach');
+    expect(mockReadDisplayName).toHaveBeenLastCalledWith(principal);
+
+    mockReadDisplayName.mockResolvedValueOnce(null);
+    expect(Object.keys(await ask())).not.toContain('display_name');
   });
 
   test('keeps server failures non-cacheable', async () => {

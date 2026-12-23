@@ -309,23 +309,43 @@ export default function GlobalRoleHeader() {
             which has no competing display class. PROPOSED. */}
         <div className="flex flex-wrap items-center gap-[var(--s4)]">
           <span className={`${EYEBROW} hidden sm:inline`}>Session active</span>
-          {/* An engraved plate, not a painted one. This badge was
-              .mat-brass--patina with ink type, which reads fine in a mockup and
-              fails in pixels: patina is a mottled material, and its gradient
-              runs from rgb(72,68,32) to rgb(181,170,110). Sampling the rendered
-              badge put the ink label at 1.91:1 over the dark stops and 8.06:1
-              over the light ones -- legibility that depends on where in the
-              gradient a given role name happens to land.
+          {/* WHO is signed in, beside the role (Jason 2026-12-23). The person's
+              own name only, as real text in the letters it was written in; a
+              long one is cut with an ellipsis and kept whole in `title` (CSS
+              truncation leaves the full text to a screen reader). It stays on
+              the phone: a shared screen is where it matters. */}
+          <span className="inline-flex min-w-0 max-w-full items-center gap-[var(--s2)]">
+            {session.displayName ? (
+              <>
+                <span
+                  data-signed-in-name=""
+                  title={session.displayName}
+                  className="max-w-[10rem] truncate text-[length:var(--t-md)] text-[color:var(--bone-100)] sm:max-w-[16rem]"
+                >
+                  <span className="sr-only">Signed in as </span>
+                  {session.displayName}
+                </span>
+                <span aria-hidden="true" className="text-[color:var(--bone-400)]">·</span>
+              </>
+            ) : null}
+            {/* An engraved plate, not a painted one. This badge was
+                .mat-brass--patina with ink type, which reads fine in a mockup and
+                fails in pixels: patina is a mottled material, and its gradient
+                runs from rgb(72,68,32) to rgb(181,170,110). Sampling the rendered
+                badge put the ink label at 1.91:1 over the dark stops and 8.06:1
+                over the light ones -- legibility that depends on where in the
+                gradient a given role name happens to land.
 
-              A material with a range cannot carry small text. This is
-              ppbf.css's .plaque treatment instead: a recessed dark plate,
-              brass-700 rim, brass-200 legend. Flat ground, one contrast value,
-              and it is still unmistakably brass. Written out rather than using
-              .plaque itself because that class pins 13px through the `font:`
-              shorthand, which would beat the ladder size every other control on
-              this bar uses. */}
-          <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
-            {roleWords(session.role)}
+                A material with a range cannot carry small text. This is
+                ppbf.css's .plaque treatment instead: a recessed dark plate,
+                brass-700 rim, brass-200 legend. Flat ground, one contrast value,
+                and it is still unmistakably brass. Written out rather than using
+                .plaque itself because that class pins 13px through the `font:`
+                shorthand, which would beat the ladder size every other control on
+                this bar uses. */}
+            <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
+              {roleWords(session.role)}
+            </span>
           </span>
           {/* Gym tablet idle sign-out (lane U1, AS2-b; OW25-53 A). Renders
               nothing on an unmarked device; on a marked one, a "Gym tablet"
