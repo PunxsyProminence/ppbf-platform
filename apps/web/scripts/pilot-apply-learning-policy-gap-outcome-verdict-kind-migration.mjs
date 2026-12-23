@@ -32,12 +32,11 @@ const NAMED_KIND_CHECK = `
  where c.conrelid = to_regclass('pilot.learning_policies')
    and c.conname = 'pilot_learning_policies_kind_check' and c.contype = 'c'`;
 
-// Readiness asserts the result, not the attempt, and looks only at the NAMED kind check (round 1,
-// I1): another check that mentions policy_kind (a later per-kind rule, say) does not stop a later
-// `all` run. kind_check_ready: the named check is validated, recognized by KIND_CHECK_SHAPE, and
-// its members include all four kinds (a later widening may admit more, and the migration leaves a
-// wider check alone, so this does too). The one-bar-in-force index and version key this migration
-// relies on are still there. kind_check_admits is added below.
+// Readiness asserts the result, not the attempt. kind_check_ready: the named check is validated,
+// recognized by KIND_CHECK_SHAPE, and its members include all four kinds (a later widening may
+// admit more, and the migration leaves a wider check alone, so this does too). kind_check_admits
+// (below) looks at every check on policy_kind, not only the named one. The one-bar-in-force index
+// and version key this migration relies on are still there.
 const READINESS_QUERY = `
   select
     exists (
@@ -61,51 +60,102 @@ const READINESS_QUERY = `
     ) as policy_version_key_ready
 `;
 
+// Every CHECK on pilot.learning_policies that reads policy_kind, whatever its name or shape, with
+// its stored expression and whether policy_kind is the only column it reads (conkey).
+const POLICY_KIND_CHECKS = `
+  select c.conname, pg_get_expr(c.conbin, c.conrelid) as expression,
+         c.conkey = array[a.attnum]::int2[] as policy_kind_only
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'policy_kind'
+   where c.conrelid = to_regclass('pilot.learning_policies')
+     and c.contype = 'c'
+     and a.attnum = any (c.conkey)
+   order by c.conname
+`;
+
 /**
- * kind_check_admits: PROOF that the named check admits each of the four kinds, by evaluating its
- * own stored expression (pg_get_expr of conbin) for each kind, as a CHECK reads it (true or null
- * passes). This was chosen over a savepoint insert: it reads only the catalog, so a re-run stays
- * a no-op that writes nothing; and a real insert would need a throwaway gym, account and
- * membership in production (the keys and the ratifier guard), and could fail for reasons that are
- * not the kind check. The expression is evaluated only if it is recognized by KIND_CHECK_SHAPE:
- * the pattern admits nothing but lower-case kind literals, so no other text reaches the query.
+ * kind_check_admits: PROOF that each of the four kinds gets past EVERY check that reads policy_kind
+ * alone (round 2, ChatGPT F5: a second check such as policy_kind <> 'gap_outcome_verdict', under
+ * any name, would refuse the new kind while the named check admits it). Each such check's stored
+ * expression (pg_get_expr of conbin) is evaluated with each kind put in for policy_kind, as a
+ * CHECK reads it (true or null passes). Any check that refuses a kind, or that cannot be
+ * evaluated, fails readiness by name.
+ *
+ * Each check is evaluated inside its own savepoint, made READ ONLY first, and rolled back after,
+ * so a function called in an expression can neither write nor take a sequence value, and leaves
+ * nothing behind. A check that reads policy_kind with other columns (a per-kind rule on
+ * parameters, say) cannot be evaluated without a whole row: it is named as not evaluated (a WARN
+ * line) and does not fail readiness.
+ *
+ * This was chosen over a savepoint insert (round 1): it reads only the catalog, so a re-run stays a
+ * no-op that writes nothing; and a real insert would need a throwaway gym, account and membership
+ * in production (the keys and the ratifier guard), and could fail for reasons that are not the
+ * kind checks.
  */
-async function kindCheckAdmits(client) {
-  const found = await client.query(
-    `select pg_get_expr(c.conbin, c.conrelid) as expression,
-            ('CHECK (' || pg_get_expr(c.conbin, c.conrelid) || ')') ~ ${SHAPE} as recognized
-     ${NAMED_KIND_CHECK}`,
-  );
-  const named = found.rows[0];
-  if (!named || named.recognized !== true) return false;
-  const evaluated = await client.query(
-    `select kinds.policy_kind, (${named.expression}) is not false as admitted
-       from unnest($1::text[]) as kinds(policy_kind)`,
-    [KINDS],
-  );
-  return evaluated.rows.length === KINDS.length && evaluated.rows.every((row) => row.admitted === true);
+async function kindChecksAdmit(client) {
+  const found = await client.query(POLICY_KIND_CHECKS);
+  const evaluated = [];
+  const notEvaluated = [];
+  const refusals = [];
+  for (const check of found.rows) {
+    if (check.policy_kind_only !== true) {
+      notEvaluated.push(check.conname);
+      continue;
+    }
+    await client.query('SAVEPOINT gap_kind_admission');
+    try {
+      await client.query('SET TRANSACTION READ ONLY');
+      const result = await client.query(
+        `select kinds.policy_kind, (${check.expression}) is not false as admitted
+           from unnest($1::text[]) as kinds(policy_kind)`,
+        [KINDS],
+      );
+      const refused = KINDS.filter((kind) => !result.rows.some((row) => row.policy_kind === kind && row.admitted === true));
+      if (refused.length > 0) refusals.push(`${check.conname} refuses ${refused.join(', ')}`);
+      else evaluated.push(check.conname);
+    } catch (error) {
+      refusals.push(`${check.conname} could not be evaluated: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await client.query('ROLLBACK TO SAVEPOINT gap_kind_admission');
+      await client.query('RELEASE SAVEPOINT gap_kind_admission');
+    }
+  }
+  return { evaluated, notEvaluated, refusals };
 }
 
-export async function applyMigrationTransaction(client, sql) {
-  await client.query('BEGIN');
+export async function applyMigrationTransaction(client, sql, { log = console.log } = {}) {
+  // READ COMMITTED explicitly (round 2, R3): the migration reads the check again once it holds its
+  // lock, and only a fresh snapshot per statement lets that second read see a change committed
+  // while it waited.
+  await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
   try {
     // A first apply swaps the check under an exclusive lock on pilot.learning_policies, held to
     // commit. Rather than queue every read of the bars behind a long transaction, give up after
     // 10 s and let the operator re-run in a quieter moment; and bound each statement at 30 s, the
     // migration's one block (and the table scan under that lock) included (round 1, F3). Nothing
-    // is half-applied: it is one transaction. A re-run that finds the four-kind check takes no lock
-    // on the table.
+    // is half-applied: it is one transaction. A re-run that finds the four-kind check keeps no
+    // lock; reading the definition briefly takes ACCESS SHARE, so it may wait up to lock_timeout
+    // behind a pending ACCESS EXCLUSIVE (round 2, R1).
     await client.query("set local lock_timeout = '10s'");
     await client.query("set local statement_timeout = '30s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
+    const admission = await kindChecksAdmit(client);
+    if (admission.evaluated.length > 0) {
+      log(`kind checks evaluated, each admits ${KINDS.join(', ')}: ${admission.evaluated.join(', ')}`);
+    }
+    if (admission.notEvaluated.length > 0) {
+      log(`WARN not evaluated, they read policy_kind with other columns: ${admission.notEvaluated.join(', ')}`);
+    }
     const { kind_check_ready: kindCheckReady, ...others } = readiness.rows[0] ?? {};
-    const row = { kind_check_ready: kindCheckReady, kind_check_admits: await kindCheckAdmits(client), ...others };
+    const row = { kind_check_ready: kindCheckReady, kind_check_admits: admission.refusals.length === 0, ...others };
     const missing = readiness.rows[0] ? Object.entries(row).filter(([, value]) => value !== true).map(([key]) => key) : ['readiness'];
     if (missing.length > 0) {
-      throw new Error(`LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_NOT_READY: ${missing.join(', ')}`);
+      const detail = admission.refusals.length > 0 ? ` (${admission.refusals.join('; ')})` : '';
+      throw new Error(`LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_NOT_READY: ${missing.join(', ')}${detail}`);
     }
     await client.query('COMMIT');
+    return { evaluated: admission.evaluated, notEvaluated: admission.notEvaluated };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;

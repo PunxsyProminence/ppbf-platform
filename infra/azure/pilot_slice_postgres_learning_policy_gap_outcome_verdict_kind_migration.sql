@@ -28,15 +28,20 @@
 -- nothing else in it (no AND, OR, NOT or function call). `shape` below is that recognizer. The
 -- runner's readiness uses the same pattern (KIND_CHECK_SHAPE), and the pg test holds them equal.
 --   in_place       recognized, validated, admits all four kinds (or more, from a later
---                  widening): returns at once, untouched, no lock taken.
+--                  widening): returns at once, untouched. It keeps no lock; reading the
+--                  definition briefly takes ACCESS SHARE on the table, so it may wait up to
+--                  lock_timeout behind a pending ACCESS EXCLUSIVE (round 2, R1).
 --   not_validated  recognized, NOT VALID, admits all four kinds or more: VALIDATE CONSTRAINT it
 --                  and return. It is never replaced, so a later widening is never narrowed.
 --   original       recognized, validated, exactly the three v1 kinds (production today): drop
 --                  it and add the four-kind check.
 --   unexpected     anything else: no named check, an expression it does not recognize, a
---                  narrower or other set, the three kinds NOT VALID, or another recognized kind
---                  check under a different name. It raises, quoting what it found, and the
---                  runner rolls back whole.
+--                  narrower or other set, the three kinds NOT VALID, or any other CHECK under a
+--                  different name that reads policy_kind alone (conkey exactly {policy_kind}),
+--                  whatever its shape, such as CHECK (policy_kind <> 'gap_outcome_verdict')
+--                  (round 2, ChatGPT F5). It raises, quoting each definition it found, and the
+--                  runner rolls back whole. A CHECK that reads policy_kind with other columns (a
+--                  per-kind rule on parameters, say) is left to the runner, which names it.
 -- Before it changes anything it takes the lock that change needs (ACCESS EXCLUSIVE to replace,
 -- SHARE UPDATE EXCLUSIVE to validate) and reads the check again: if someone else put the four
 -- kinds in place meanwhile it returns, and if the check is otherwise no longer what it was it
@@ -74,12 +79,13 @@ begin
        and c.conname = 'pilot_learning_policies_kind_check'
        and c.contype = 'c';
 
-    select string_agg(c.conname, ', ' order by c.conname) into other_kind_checks
+    select string_agg(c.conname || ' ' || pg_get_constraintdef(c.oid), ' | ' order by c.conname) into other_kind_checks
       from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'policy_kind'
      where c.conrelid = to_regclass('pilot.learning_policies')
        and c.contype = 'c'
        and c.conname <> 'pilot_learning_policies_kind_check'
-       and pg_get_constraintdef(c.oid) ~ shape;
+       and c.conkey = array[a.attnum]::int2[];
 
     if kind_definition ~ shape then
       select array_agg(distinct m[1] order by m[1]) into kind_members
