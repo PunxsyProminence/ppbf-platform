@@ -102,8 +102,25 @@ export type GapOutcomeVerdictConversion =
   | { readonly state: 'converted'; readonly policy: GapOutcomeVerdictPolicy }
   | { readonly state: 'refused'; readonly reasons: readonly string[] };
 
+/**
+ * The thresholds a judgement actually used, taken from the same converted,
+ * deep-frozen policy that judged it, so a reader never converts the bar again
+ * or writes a number of its own (U5, #2984).
+ */
+export interface GapOutcomeThresholds {
+  readonly policyVersion: string;
+  /** NAP floor, inclusive. */
+  readonly minimumNonoverlap: number;
+  /** |Kendall tau| ceiling over the baseline. */
+  readonly maximumBaselineTrend: number;
+  /** One-sided alpha of the exact Mann-Whitney test. */
+  readonly significanceLevel: number;
+  /** The conservative dual criterion's parameters, with the phase lengths. */
+  readonly dualCriterion: DualCriterionRule;
+}
+
 export type GapOutcomeJudgement =
-  | { readonly state: 'judged'; readonly assessment: RulingCAssessment }
+  | { readonly state: 'judged'; readonly assessment: RulingCAssessment; readonly thresholds: GapOutcomeThresholds }
   | { readonly state: 'refused'; readonly reasons: readonly string[] };
 
 function deepFreeze<T>(value: T): T {
@@ -278,8 +295,8 @@ function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOut
 }
 
 /**
- * Converts and judges in one step: ruling C on one gap outcome's phases, or a
- * refusal. It takes the stored ratification, never a policy object, so nothing
+ * Converts and judges in one step: ruling C on one gap outcome's phases, with
+ * the thresholds it used, or a refusal. It takes the stored ratification, never a policy object, so nothing
  * built or changed outside the converter can be judged by. The ratification
  * and both series are copied once on entry and only the copies are used. The
  * series must be exactly the scope's points in each phase, every value on its
@@ -306,5 +323,12 @@ export function judgeGapOutcome(
     return refuse(['SERIES_OUT_OF_SCOPE']);
   }
   const assessment = assessRulingC({ baseline: before, treatment: later, direction: scope.better }, verdictPolicy, dualCriterionRule);
-  return Object.freeze({ state: 'judged' as const, assessment });
+  const thresholds: GapOutcomeThresholds = deepFreeze({
+    policyVersion: verdictPolicy.policyVersion,
+    minimumNonoverlap: verdictPolicy.minimumNonoverlap,
+    maximumBaselineTrend: verdictPolicy.maximumBaselineTrend,
+    significanceLevel: verdictPolicy.significanceLevel,
+    dualCriterion: dualCriterionRule,
+  });
+  return Object.freeze({ state: 'judged' as const, assessment, thresholds });
 }

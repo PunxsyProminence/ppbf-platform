@@ -451,6 +451,49 @@ describe('review fixes (#2983 round 2)', () => {
   });
 });
 
+describe('the thresholds a judgement used (U5, #2984)', () => {
+  const thresholdsOf = (result: ReturnType<typeof judgeGapOutcome>) => {
+    if (result.state !== 'judged') throw new Error(JSON.stringify(result));
+    return result.thresholds;
+  };
+
+  it('are the approved bar values, beside the verdict, for every verdict', () => {
+    const expected = {
+      policyVersion: 'gap-outcome-verdict-v2-2026-12-23',
+      minimumNonoverlap: 0.96,
+      maximumBaselineTrend: 0.9,
+      significanceLevel: 0.05,
+      dualCriterion: { baselinePoints: 5, afterPoints: 5, shiftSd: 0.25, alpha: 0.05, immediacyFirstPoints: 3, baselineTrendScreenMaxNap: 0.85 },
+    };
+    expect(expected).toEqual({
+      policyVersion: BAR.version,
+      ...BAR.mannWhitneyNap,
+      dualCriterion: { baselinePoints: BAR.scope.baselinePoints, afterPoints: BAR.scope.afterPoints, ...BAR.dualCriterion },
+    });
+    for (const series of [AT_FLOOR, TIED_094, { baseline: [5, 4, 3, 2, 1], after: [5, 5, 5, 5, 5] }]) {
+      const result = judgeGapOutcome(ratified(), REQUEST, series.baseline, series.after);
+      expect(thresholdsOf(result)).toEqual(expected);
+    }
+  });
+
+  it('are deeply frozen', () => {
+    const thresholds = thresholdsOf(judgeGapOutcome(ratified(), REQUEST, AT_FLOOR.baseline, AT_FLOOR.after));
+    expect(Object.isFrozen(thresholds)).toBe(true);
+    expect(Object.isFrozen(thresholds.dualCriterion)).toBe(true);
+    expect(() => { (thresholds as { minimumNonoverlap: number }).minimumNonoverlap = 0.94; }).toThrow(TypeError);
+    expect(thresholds.minimumNonoverlap).toBe(0.96);
+  });
+
+  it('come from the policy that judged, not from a constant: under a fixture 0.94 bar they say 0.94', () => {
+    const under094 = policyModuleApproving(AT_094).judgeGapOutcome(ratified({ bar: AT_094, policyVersion: AT_094.version }), REQUEST, TIED_094.baseline, TIED_094.after);
+    expect(under094).toMatchObject({
+      state: 'judged',
+      assessment: { verdict: 'effect_supported' },
+      thresholds: { policyVersion: 'fixture-0.94', minimumNonoverlap: 0.94 },
+    });
+  });
+});
+
 describe('the verdict under the v2 bar (ruling C)', () => {
   const judge = (series: { baseline: number[]; after: number[] }, bar = BAR) => {
     const { judgeGapOutcome: judgeUnder } = bar === BAR ? verdictModule : policyModuleApproving(bar);
