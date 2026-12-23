@@ -451,6 +451,108 @@ describe('review fixes (#2983 round 2)', () => {
   });
 });
 
+describe('review fixes (#2983 round 3)', () => {
+  const NOT_PLAIN = { state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] };
+  const SERIES_REFUSED = { state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] };
+  // A stored row as JSON: JSON.parse makes "__proto__" an own key, as a database or API value would.
+  const fromJson = (text: string) => JSON.parse(text) as RatifiedGapOutcomeVerdictBar;
+
+  it('F4: a record whose ratifier comes only through an own __proto__ is refused', () => {
+    const { ratifiedByAccountId, ratifiedByRole, ratifiedAt, ...rest } = ratified();
+    const smuggled = fromJson(
+      JSON.stringify(rest).replace(/}$/, `,"__proto__":${JSON.stringify({ ratifiedByAccountId, ratifiedByRole, ratifiedAt })}}`),
+    );
+    expect(Object.hasOwn(smuggled, '__proto__')).toBe(true);
+    expect(Object.hasOwn(smuggled, 'ratifiedByRole')).toBe(false);
+    expect(convertGapOutcomeVerdictBar(smuggled, REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome(smuggled, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+  });
+
+  it('F4: a nested __proto__ holding a primitive is refused, not dropped', () => {
+    const text = JSON.stringify(ratified()).replace('"rule":"load_up_wellness_down"', '"rule":"load_up_wellness_down","__proto__":1');
+    expect(text).toContain('"__proto__":1');
+    expect(convertGapOutcomeVerdictBar(fromJson(text), REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome(fromJson(text), REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+  });
+
+  it.each(['constructor', 'prototype', '__proto__'])('F4: an own %s key is refused at the top and at any depth', (key) => {
+    const top = JSON.stringify(ratified()).replace(/^{/, `{"${key}":{"x":1},`);
+    expect(convertGapOutcomeVerdictBar(fromJson(top), REQUEST)).toEqual(NOT_PLAIN);
+    const inCitation = JSON.stringify(ratified()).replace('"citations":[{', `"citations":[{"${key}":"x",`);
+    expect(inCitation).toContain(`"${key}":"x"`);
+    expect(convertGapOutcomeVerdictBar(fromJson(inCitation), REQUEST)).toEqual(NOT_PLAIN);
+  });
+
+  it('F4: every ratification field must be the record\'s own property', () => {
+    expect(convertGapOutcomeVerdictBar(fromJson(JSON.stringify(ratified())), REQUEST).state).toBe('converted');
+    const without = (...fields: (keyof RatifiedGapOutcomeVerdictBar)[]) => {
+      const record: Record<string, unknown> = { ...ratified() };
+      for (const field of fields) delete record[field];
+      return record as unknown as RatifiedGapOutcomeVerdictBar;
+    };
+    expect(convertGapOutcomeVerdictBar(without('ratifiedByAccountId', 'ratifiedByRole'), REQUEST)).toEqual({
+      state: 'refused', reasons: ['RATIFICATION_FIELD_MISSING: ratifiedByAccountId', 'RATIFICATION_FIELD_MISSING: ratifiedByRole'],
+    });
+    expect(convertGapOutcomeVerdictBar(without('policyVersion', 'citations'), REQUEST)).toEqual({
+      state: 'refused', reasons: ['RATIFICATION_FIELD_MISSING: policyVersion', 'RATIFICATION_FIELD_MISSING: citations'],
+    });
+    const bare = Object.assign(Object.create(null), ratified()) as RatifiedGapOutcomeVerdictBar;
+    expect(convertGapOutcomeVerdictBar(bare, REQUEST).state).toBe('converted');
+  });
+
+  it.each(['baseline', 'after'] as const)('F5: a %s with six elements and a trailing hole is refused', (phase) => {
+    const six = [...AT_FLOOR[phase]];
+    six.length = 6;
+    expect(Object.keys(six)).toHaveLength(5);
+    const series = { ...AT_FLOOR, [phase]: six };
+    expect(judgeGapOutcome(ratified(), REQUEST, series.baseline, series.after)).toEqual(SERIES_REFUSED);
+  });
+
+  it.each(['baseline', 'after'] as const)('F5: a %s carrying the key 4294967295 is refused, with or without a hole', (phase) => {
+    const extra = Object.assign([...AT_FLOOR[phase]], { 4294967295: 1 });
+    expect(extra).toHaveLength(5);
+    const holed = Object.assign([...AT_FLOOR[phase]], { 4294967295: 1 });
+    delete holed[1];
+    for (const values of [extra, holed]) {
+      const series = { ...AT_FLOOR, [phase]: values };
+      expect(judgeGapOutcome(ratified(), REQUEST, series.baseline, series.after)).toEqual(SERIES_REFUSED);
+    }
+  });
+
+  it('F5: a citations list with a hole and the key 4294967295 in its place is not plain data', () => {
+    const citations: unknown[] = [...APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS];
+    const moved = citations[1];
+    delete citations[1];
+    Object.assign(citations, { 4294967295: moved });
+    expect(Object.keys(citations)).toHaveLength(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS.length);
+    expect(convertGapOutcomeVerdictBar(ratified({ citations }), REQUEST)).toEqual(NOT_PLAIN);
+  });
+
+  it('F6: the exported approval check refuses a hidden, symbol, getter or quiet field anywhere in the bar or citations', () => {
+    const clone = () => JSON.parse(JSON.stringify({ bar: BAR, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS })) as {
+      bar: Record<string, Record<string, unknown>>; citations: Record<string, unknown>[];
+    };
+    const approved = (value: ReturnType<typeof clone>) => () => assertApprovedGapOutcomeVerdictBar(value.bar, value.citations);
+    expect(approved(clone())).not.toThrow();
+    const bare = clone();
+    expect(approved({ bar: Object.assign(Object.create(null), bare.bar), citations: bare.citations })).not.toThrow();
+
+    const hiddenInScope = clone();
+    Object.defineProperty(hiddenInScope.bar.scope, 'phase', { value: 'follow_up', enumerable: false });
+    const hiddenInCitation = clone();
+    Object.defineProperty(hiddenInCitation.citations[0], 'url', { value: 'x', enumerable: false });
+    const symbolInNap = clone();
+    Object.assign(symbolInNap.bar.mannWhitneyNap, { [Symbol('floor')]: 0.94 });
+    const getterFloor = clone();
+    Object.defineProperty(getterFloor.bar.mannWhitneyNap, 'minimumNonoverlap', { get: () => 0.96, enumerable: true });
+    const quietFloor = clone();
+    Object.defineProperty(quietFloor.bar.mannWhitneyNap, 'minimumNonoverlap', { value: 0.96, enumerable: false });
+    for (const value of [hiddenInScope, hiddenInCitation, symbolInNap, getterFloor, quietFloor]) {
+      expect(approved(value)).toThrow(/OD-2026-12-23-001/);
+    }
+  });
+});
+
 describe('the thresholds a judgement used (U5, #2984)', () => {
   const thresholdsOf = (result: ReturnType<typeof judgeGapOutcome>) => {
     if (result.state !== 'judged') throw new Error(JSON.stringify(result));

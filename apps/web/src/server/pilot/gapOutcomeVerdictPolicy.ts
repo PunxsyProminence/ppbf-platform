@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import { ValidationError } from './errors';
 import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
@@ -144,10 +143,15 @@ export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdi
   },
 ]);
 
-/** As assertApprovedBar: refused unless the bar and its cited provenance are exactly an approved set. */
+/**
+ * As assertApprovedBar: refused unless the bar and its cited provenance are
+ * exactly an approved set, by the same strict check as the scope (ChatGPT
+ * review round 3 F6): own keys exact, hidden and symbol keys included, data
+ * properties only, at every depth. Records may be plain or null-prototype.
+ */
 export function assertApprovedGapOutcomeVerdictBar(bar: unknown, citations: unknown): ApprovedGapOutcomeVerdictSet {
   const approved = APPROVED_GAP_OUTCOME_VERDICT_SETS.find(
-    (set) => isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.citations, citations),
+    (set) => exactData(bar, set.bar, true) && exactData(citations, set.citations, true),
   );
   if (!approved) throw new ValidationError('Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001).');
   return approved;
@@ -172,14 +176,25 @@ function canonicalUtc(value: unknown): number | null {
 
 const NOT_PLAIN: unique symbol = Symbol('not plain data');
 
+/** Own keys no record here may carry, at any depth (ChatGPT review round 3 F4). */
+const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
+
+/** A ratification's fields; each must be the record's own property. */
+const RATIFICATION_FIELDS = ['policyVersion', 'ratifiedByAccountId', 'ratifiedByRole', 'ratifiedAt', 'bar', 'citations'] as const;
+
 /**
  * READ ONCE (Claude review N1, #2983): a copy of plain data, reading each
  * property exactly once and never calling a getter. Records (plain or null
  * prototype), arrays, strings, numbers, booleans, null and undefined are
- * copied; anything else (an accessor, a hidden or symbol key, a non-index key
- * on an array, another prototype such as a Date, a cycle) is NOT_PLAIN.
- * Everything after entry checks and judges the copy, so the caller's object
- * cannot answer one way to the check and another way to the judge.
+ * copied; anything else (an accessor, a hidden or symbol key, a
+ * '__proto__', 'constructor' or 'prototype' key, another prototype such as a
+ * Date, a cycle) is NOT_PLAIN. An array must be exactly its elements: every
+ * index below its length an own data property, no hole and no other key
+ * (round 3 F5), so the copy has the original's length. Records are copied
+ * onto null-prototype objects with defineProperty, so no key can set a
+ * prototype or reach a setter (round 3 F4). Everything after entry checks and
+ * judges the copy, so the caller's object cannot answer one way to the check
+ * and another way to the judge.
  */
 function plainCopy(value: unknown, ancestors: readonly object[] = []): unknown {
   if (value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -190,33 +205,45 @@ function plainCopy(value: unknown, ancestors: readonly object[] = []): unknown {
   const prototype: unknown = Object.getPrototypeOf(value);
   if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return NOT_PLAIN;
   const keys = Reflect.ownKeys(value).filter((key) => !(isArray && key === 'length'));
-  const copy: Record<string, unknown> = isArray ? ([] as unknown as Record<string, unknown>) : {};
+  let length = 0;
+  if (isArray) {
+    const lengthProperty = Object.getOwnPropertyDescriptor(value, 'length');
+    length = lengthProperty && 'value' in lengthProperty && typeof lengthProperty.value === 'number' ? lengthProperty.value : Number.NaN;
+    if (keys.length !== length) return NOT_PLAIN;
+  }
+  const copy: object = isArray ? [] : Object.create(null);
   for (const key of keys) {
     const property = Object.getOwnPropertyDescriptor(value, key);
     if (typeof key !== 'string' || !property || !('value' in property) || !property.enumerable) return NOT_PLAIN;
+    if (FORBIDDEN_KEYS.includes(key)) return NOT_PLAIN;
     const index = Number(key);
-    if (isArray && !(Number.isInteger(index) && index >= 0 && String(index) === key)) return NOT_PLAIN;
+    if (isArray && !(Number.isInteger(index) && index >= 0 && index < length && String(index) === key)) return NOT_PLAIN;
     const inner = plainCopy(property.value, [...ancestors, value]);
     if (inner === NOT_PLAIN) return NOT_PLAIN;
-    copy[key] = inner;
+    Object.defineProperty(copy, key, { value: inner, enumerable: true, writable: true, configurable: true });
   }
   return copy;
 }
 
 /**
- * Exactly the expected data, at every depth: the same prototype, the same own
- * keys and no other (hidden and symbol keys included), every one a plain
- * enumerable value, never a getter. Nothing inherited counts.
+ * Exactly the expected data, at every depth: the same prototype (or, with
+ * nullRecords, a null one for a record), the same own keys and no other
+ * (hidden and symbol keys included), every one a data property exactly as
+ * enumerable as expected (an array's length is not), never a getter. Nothing
+ * inherited counts.
  */
-function exactData(given: unknown, expected: unknown): boolean {
+function exactData(given: unknown, expected: unknown, nullRecords = false): boolean {
   if (expected === null || typeof expected !== 'object') return Object.is(given, expected);
-  if (given === null || typeof given !== 'object' || Object.getPrototypeOf(given) !== Object.getPrototypeOf(expected)) return false;
+  if (given === null || typeof given !== 'object' || Array.isArray(given) !== Array.isArray(expected)) return false;
+  const prototype: unknown = Object.getPrototypeOf(given);
+  if (prototype !== Object.getPrototypeOf(expected) && !(nullRecords && prototype === null && !Array.isArray(given))) return false;
   const expectedKeys = Reflect.ownKeys(expected);
   const givenKeys = Reflect.ownKeys(given);
   return givenKeys.length === expectedKeys.length && expectedKeys.every((key) => {
     const property = givenKeys.includes(key) ? Object.getOwnPropertyDescriptor(given, key) : undefined;
-    return property !== undefined && 'value' in property && property.enumerable === true
-      && exactData(property.value, (expected as Record<PropertyKey, unknown>)[key]);
+    const wanted = Object.getOwnPropertyDescriptor(expected, key);
+    return property !== undefined && wanted !== undefined && 'value' in property && property.enumerable === wanted.enumerable
+      && exactData(property.value, wanted.value, nullRecords);
   });
 }
 
@@ -247,6 +274,9 @@ function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOut
   if (copied === NOT_PLAIN) return refuse(['RATIFICATION_NOT_PLAIN_DATA']);
   const input = copied as Partial<RatifiedGapOutcomeVerdictBar> | null;
   if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') return refuse(['NO_RATIFIED_BAR']);
+  // Every field the record's own (round 3 F4): nothing is taken from a prototype.
+  const missing = RATIFICATION_FIELDS.filter((field) => !Object.hasOwn(input, field));
+  if (missing.length > 0) return refuse(missing.map((field) => `RATIFICATION_FIELD_MISSING: ${field}`));
   // D5: only an organization admin's ratification puts a bar in force.
   const ratifiedAt = canonicalUtc(input.ratifiedAt);
   if (input.ratifiedByRole !== 'organization_admin' || !filled(input.ratifiedByAccountId) || ratifiedAt === null) {
@@ -296,11 +326,13 @@ function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOut
 
 /**
  * Converts and judges in one step: ruling C on one gap outcome's phases, with
- * the thresholds it used, or a refusal. It takes the stored ratification, never a policy object, so nothing
- * built or changed outside the converter can be judged by. The ratification
- * and both series are copied once on entry and only the copies are used. The
- * series must be exactly the scope's points in each phase, every value on its
- * scale: the bar was simulated at exactly 5 and 5, so 6 is not "at least 5".
+ * the thresholds it used, or a refusal. It takes the stored ratification,
+ * never a policy object, so nothing built or changed outside the converter
+ * can be judged by. The ratification and both series are copied once on entry
+ * and only the copies are used; a series copy exists only for an exact array
+ * and keeps its length, so checking the copy's length checks the original's.
+ * The series must be exactly the scope's points in each phase, every value on
+ * its scale: the bar was simulated at exactly 5 and 5, so 6 is not "at least 5".
  */
 export function judgeGapOutcome(
   input: RatifiedGapOutcomeVerdictBar | null | undefined,
