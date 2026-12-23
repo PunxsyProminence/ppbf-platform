@@ -343,13 +343,19 @@ export function deriveSuggestions(
   // other on the board to file a second open endurance gap. (Since Rule 7, a
   // readiness drop plus a load jump is Rule 7's card and Rule 1 stays silent,
   // so this guard is a belt behind that, not the path that normally decides.)
-  // It cannot fire today: Rule 1 is silent for every athlete whose ratio
-  // reaches LOAD_JUMP_RATIO (Rule 7 takes them, or an open recovery gap does),
-  // and every ratio is finite because a zero usual week gives no reading
-  // (weeklySessionLoad.ts, and CORE-13's ZERO_CHRONIC_LOAD). If that zero guard
-  // is ever removed, the Python twin's to_fixed
-  // (research/sim/ppbf_sim/js_compat.py) must still return JavaScript's strings
-  // for -0, 1e21 and above, and non-finite values.
+  // It cannot fire today on the readings the app generates. Rule 1 is the only
+  // endurance card pushed before this loop, and for an athlete whose ratio
+  // reaches LOAD_JUMP_RATIO it is silent in each case: readiness did not drop;
+  // or it did and no recovery gap silences the athlete, so Rule 7 takes them;
+  // or it did and one does (open, deferred, or completed within
+  // LOAD_SIGNAL_WINDOW_DAYS), which silences Rule 1 itself. The ratios are
+  // finite: readLoadJumps (weeklySessionLoad.ts) gives no reading without
+  // logged load in the usual weeks, and acuteChronicWorkloadRatio
+  // (formulas/primitives.ts) rejects non-finite operands, a zero chronic load
+  // and a non-finite quotient.
+  // Separately, and whether or not those guards stay: the Python twin's to_fixed
+  // (research/sim/ppbf_sim/js_compat.py) must keep returning JavaScript's
+  // strings for -0, 1e21 and above, and non-finite values.
   const athletesWithEnduranceSuggestion = new Set(
     suggestions.filter((s) => s.gap_type === 'endurance').map((s) => s.athlete_id),
   );
