@@ -128,6 +128,25 @@ describe('POST /api/pilot/auth/session', () => {
     expect(Object.keys(await ask())).not.toContain('display_name');
   });
 
+  test('a session still on the starting PIN gets no name, and none is read', async () => {
+    mockReadDisplayName.mockResolvedValue('ZZ-TEST Athlete');
+    mockResolvePrincipal.mockResolvedValueOnce(boardPrincipal({
+      accountId: 'athlete-account',
+      role: 'athlete',
+      athleteId: 'athlete-1',
+      authProvider: 'ppbf_local',
+      pinAuthPermitted: true,
+      mustChangePin: true,
+    }));
+
+    const response = await POST(new NextRequest('https://ppbf.example/api/pilot/auth/session', { method: 'POST' }));
+    const payload = await response.json() as Record<string, unknown>;
+
+    expect(payload).toMatchObject({ authenticated: true, must_change_pin: true });
+    expect(Object.keys(payload)).not.toContain('display_name');
+    expect(mockReadDisplayName).not.toHaveBeenCalled();
+  });
+
   test('keeps server failures non-cacheable', async () => {
     mockResolvePrincipal.mockRejectedValueOnce(new Error('database unavailable'));
 

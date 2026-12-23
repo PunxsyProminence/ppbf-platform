@@ -3689,7 +3689,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing. display_name is the CALLER'S OWN name only (src/server/pilot/sessionDisplayName.ts: own athlete record, own guardian record, own typed staff name, else own login email or account id), keyed on the principal, no request input.",
+    "notes": "session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing. display_name is the CALLER'S OWN name only (src/server/pilot/sessionDisplayName.ts: own athlete record, own guardian record, own typed staff name, else the name other screens build from the own login; never an email or account id), keyed on the principal, no request input; not read for a session on a starting PIN.",
     "mechanical": {
       "sessionGates": [
         "resolvePrincipal"

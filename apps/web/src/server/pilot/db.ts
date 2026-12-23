@@ -226,3 +226,64 @@ export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>)
     client.release();
   }
 }
+
+/**
+ * A transaction that costs its caller at most `deadlineMs`, the wait for a
+ * pooled connection included. For work a caller would rather go without than
+ * wait for (the name on the session bar).
+ *
+ * Giving up does not leave work behind: a connection that arrives late is put
+ * straight back with no BEGIN; one held at the deadline, or whose ROLLBACK
+ * fails, is discarded rather than returned to the pool.
+ */
+export async function withDeadlineTransaction<T>(deadlineMs: number, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  refuseInsideReadOnClient();
+  let expired = false;
+  let held: PoolClient | null = null;
+  const release = (discard: boolean) => {
+    const client = held;
+    held = null;
+    client?.release(discard);
+  };
+  const work = async (): Promise<T> => {
+    const client = await getPool().connect();
+    if (expired) {
+      client.release();
+      throw new Error('DATABASE_DEADLINE');
+    }
+    held = client;
+    let discard = true;
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      discard = false;
+      return result;
+    } catch (error) {
+      if (!expired) {
+        try {
+          await client.query('ROLLBACK');
+          discard = false;
+        } catch {
+          // Cannot be cleaned up, so it is discarded below.
+        }
+      }
+      throw error;
+    } finally {
+      release(discard);
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true;
+      release(true);
+      reject(new Error('DATABASE_DEADLINE'));
+    }, deadlineMs);
+  });
+  try {
+    return await Promise.race([work(), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

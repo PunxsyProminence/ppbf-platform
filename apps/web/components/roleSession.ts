@@ -197,6 +197,14 @@ export function getRoleSessionSnapshot(): RoleSession | null {
   return session;
 }
 
+/** Drops the cached name alone, while who is signed in is being asked again. */
+export function forgetRoleSessionName(): void {
+  if (!cachedRoleSessionValue?.displayName) return;
+  const { role, expiresAt, boardSeat } = cachedRoleSessionValue;
+  cachedRoleSessionValue = { role, expiresAt, ...(boardSeat ? { boardSeat } : {}) };
+  notifyRoleSessionChange();
+}
+
 // The client's role cache ran out (it lives 8 hours; the server's session can
 // outlive it). The person may still be signed in, so only the cache goes.
 function dropExpiredRoleCache() {

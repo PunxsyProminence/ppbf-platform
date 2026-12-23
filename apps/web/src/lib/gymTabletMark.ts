@@ -153,6 +153,20 @@ export function markSessionBoundary(): void {
   writeGymTabletSignedOutAt(Date.now());
 }
 
+/**
+ * Calls back when ANOTHER tab records a session boundary (a sign-out or a
+ * sign-in): what this tab holds about who is signed in is now in doubt, on any
+ * device, marked tablet or not.
+ */
+export function subscribeSessionBoundary(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SIGNED_OUT_KEY && event.newValue !== null) listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
 export function clearGymTabletLastUse(): void {
   try {
     storage()?.removeItem(LAST_USE_KEY);

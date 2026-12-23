@@ -1,15 +1,15 @@
 import type { PilotPrincipal } from './auth';
-import { withTransaction } from './db';
+import { withDeadlineTransaction } from './db';
 import { OWN_NAME_DEADLINE_MS, readSessionDisplayName } from './sessionDisplayName';
 
 // The rows themselves, and who they belong to, are proved on real PostgreSQL in
 // sessionDisplayName.pg.test.ts. Here: what is made of one row, and the limits.
 jest.mock('./db', () => ({
   ...jest.requireActual('./db'),
-  withTransaction: jest.fn(),
+  withDeadlineTransaction: jest.fn(),
 }));
 
-const mockWithTransaction = jest.mocked(withTransaction);
+const mockTransaction = jest.mocked(withDeadlineTransaction);
 const clientQuery = jest.fn();
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
@@ -31,11 +31,10 @@ function answer(row: Record<string, string | null>) {
 }
 
 beforeEach(() => {
-  mockWithTransaction.mockImplementation((fn) => fn({ query: clientQuery } as never));
+  mockTransaction.mockImplementation((_deadline, fn) => fn({ query: clientQuery } as never));
 });
 
 afterEach(() => {
-  jest.useRealTimers();
   jest.restoreAllMocks();
   jest.resetAllMocks();
 });
@@ -92,16 +91,37 @@ test.each(['55P03', '57014'])('a database timeout (%s) gives the role alone and 
   expect(logged.mock.calls).toEqual([[{ event: 'pilot-session-display-name-unavailable', code }]]);
 });
 
-test('a connection that never comes does not hold the session check past the deadline', async () => {
-  jest.useFakeTimers();
-  jest.spyOn(console, 'error').mockImplementation(() => {});
-  mockWithTransaction.mockImplementation(() => new Promise(() => {}));
-  let result: string | null | undefined;
-  void readSessionDisplayName(principal()).then((value) => { result = value; });
+test('the whole read carries the deadline', async () => {
+  answer(NOTHING);
 
-  await jest.advanceTimersByTimeAsync(OWN_NAME_DEADLINE_MS - 1);
-  expect(result).toBeUndefined();
-  await jest.advanceTimersByTimeAsync(1);
-  expect(result).toBeNull();
+  await readSessionDisplayName(principal());
+
+  expect(mockTransaction.mock.calls[0][0]).toBe(OWN_NAME_DEADLINE_MS);
   expect(OWN_NAME_DEADLINE_MS).toBeLessThanOrEqual(1500);
+});
+
+test.each([
+  ['athlete_name', 'athlete'],
+  ['parent_name', 'parent'],
+  ['staff_name', 'coach'],
+])('an email address or the account id stored as %s is passed over for the next name', async (column, role) => {
+  for (const bad of ['kid@example.com', 'Test <kid@example.com>', 'Sign-In-ID', 'Coach sign-in-id']) {
+    answer({ ...NOTHING, [column]: bad, login_email: 'pat.office@example.com' });
+    const name = await readSessionDisplayName(principal({ role: role as PilotPrincipal['role'], accountId: 'sign-in-id' }));
+    // "Coach sign-in-id" is only the account id once the title is off, as typed staff names are read.
+    if (bad === 'Coach sign-in-id' && column !== 'staff_name') continue;
+    expect(name).toBe('Pat Office');
+  }
+});
+
+test('a name from the login that is the account id is passed over too', async () => {
+  answer({ ...NOTHING, login_email: 'dave@example.com' });
+
+  await expect(readSessionDisplayName(principal({ accountId: 'dave' }))).resolves.toBeNull();
+});
+
+test('a title in the login is not said twice beside the role', async () => {
+  answer({ ...NOTHING, login_email: 'coach.dave@example.com' });
+
+  await expect(readSessionDisplayName(principal())).resolves.toBe('Dave');
 });

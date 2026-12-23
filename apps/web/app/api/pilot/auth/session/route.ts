@@ -56,8 +56,10 @@ export async function POST(request: NextRequest) {
       ? await readBoardSeats(principal.organizationId, principal.accountId)
       : [];
 
-    // The caller's own name, for the session bar. Never fails the session.
-    const displayName = await readSessionDisplayName(principal);
+    // The caller's own name, for the session bar. Never fails the session. Not
+    // read on a starting PIN: that session may not read athlete data
+    // (http.ts, requirePrincipal), and this answer is readable directly.
+    const displayName = principal.mustChangePin === true ? null : await readSessionDisplayName(principal);
 
     return noStoreJson({
       authenticated: true,

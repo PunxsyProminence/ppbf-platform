@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   clearRoleSession,
+  forgetRoleSessionName,
   getRoleSessionSnapshot,
   loadAuthoritativeRoleSession,
   persistAuthoritativeRoleSession,
@@ -23,7 +24,7 @@ import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
-import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { markSessionBoundary, subscribeSessionBoundary } from "@/src/lib/gymTabletMark";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
@@ -168,6 +169,47 @@ export default function GlobalRoleHeader() {
     return () => controller.abort();
   }, [session, pathname]);
 
+  /* WHO IS SIGNED IN IS ASKED AGAIN when this tab's answer is in doubt: the
+     page comes back from the browser's back/forward cache, or another tab
+     records a sign-out or sign-in. The cached name goes at once, so the last
+     person is never named while the answer is out or if none comes. Only with
+     something cached, so two signed-out tabs cannot set each other off. */
+  useEffect(() => {
+    let latest: AbortController | null = null;
+    const revalidate = () => {
+      if (!getRoleSessionSnapshot()) return;
+      forgetRoleSessionName();
+      latest?.abort();
+      const controller = new AbortController();
+      latest = controller;
+      void (async () => {
+        try {
+          const resolution = await loadAuthoritativeRoleSession(
+            `${apiBase()}/api/pilot/auth/session`,
+            { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          if (resolution.ok) persistAuthoritativeRoleSession(resolution.session);
+          // Any answer that is not this person signed in ends the cache; a
+          // failed request proves nothing and leaves the role (name dropped).
+          else if (resolution.signedOut || !["unauthenticated", "server_error"].includes(resolution.reason)) clearRoleSession();
+        } catch {
+          // No answer: the role stays, the name stays dropped.
+        }
+      })();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) revalidate();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    const unsubscribe = subscribeSessionBoundary(revalidate);
+    return () => {
+      latest?.abort();
+      window.removeEventListener("pageshow", onPageShow);
+      unsubscribe();
+    };
+  }, []);
+
   /* The wall display stands alone. /wall is a television bolted to the gym
      floor: no pointer, no keyboard, nobody signed in, and nobody within fifteen
      feet of it. A sticky session bar there is a strip of furniture that can
@@ -311,15 +353,16 @@ export default function GlobalRoleHeader() {
           <span className={`${EYEBROW} hidden sm:inline`}>Session active</span>
           {/* WHO is signed in, beside the role (Jason 2026-12-23). The person's
               own name only, as real text in the letters it was written in; a
-              long one wraps to at most two lines, so it can be read on a tablet
-              or phone, where there is nothing to hover. It stays on the phone:
-              a shared screen is where it matters. */}
-          <span className="inline-flex min-w-0 max-w-full items-center gap-[var(--s2)]">
+              long one wraps in full, never cut, so it can be read at any width
+              and with widened text spacing. The role plate drops below it when
+              they do not fit side by side. It stays on the phone: a shared
+              screen is where it matters. */}
+          <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--s2)]">
             {session.displayName ? (
               <>
                 <span
                   data-signed-in-name=""
-                  className="line-clamp-2 min-w-0 max-w-[14rem] break-words text-[length:var(--t-md)] text-[color:var(--bone-100)] sm:max-w-[24rem]"
+                  className="min-w-0 max-w-full [overflow-wrap:anywhere] sm:max-w-[24rem] text-[length:var(--t-md)] text-[color:var(--bone-100)]"
                 >
                   <span className="sr-only">Signed in as </span>
                   {session.displayName}

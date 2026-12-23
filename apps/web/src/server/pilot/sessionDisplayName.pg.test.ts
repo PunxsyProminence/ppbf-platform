@@ -86,12 +86,12 @@ async function typedName(accountId: string, org: string, name: string): Promise<
   );
 }
 
-async function athlete(org: string, name: string): Promise<void> {
+async function athlete(org: string, name: string, athleteId = ATHLETE_ID): Promise<void> {
   await client.query(
     `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
        emergency_contact, active_flag, coach_id, created_at, updated_at)
      values ($1, $2, $3, '2012-01-01', 'x', 'active', 'x', true, 'acct-coach', now(), now())`,
-    [org, ATHLETE_ID, name],
+    [org, athleteId, name],
   );
 }
 
@@ -181,6 +181,10 @@ beforeAll(async () => {
   await athlete(GYM_A, 'Test Athlete A');
   await athlete(GYM_B, 'Test Athlete B');
 
+  await account('acct-kid-a', 'athlete', null, GYM_A);
+  await account('acct-kid-b', 'athlete', null, GYM_B);
+  await client.query('update pilot.accounts set athlete_id = $1 where account_id in ($2, $3)', [ATHLETE_ID, 'acct-kid-a', 'acct-kid-b']);
+
   await account('acct-guardian', 'parent', 'sam.guardian@example.com');
   // Alphabetical order and record-id order disagree on purpose.
   await guardianRecord(GYM_A, 'par-1', 'acct-guardian', 'Zed First Record');
@@ -225,9 +229,20 @@ afterAll(async () => {
   await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
-test('two gyms with the same athlete id each name their own athlete', async () => {
-  await expect(nameFor('acct-kid', 'athlete', GYM_A, ATHLETE_ID)).resolves.toBe('Test Athlete A');
-  await expect(nameFor('acct-kid', 'athlete', GYM_B, ATHLETE_ID)).resolves.toBe('Test Athlete B');
+test('two accounts whose athletes share an id in two gyms are each named their own', async () => {
+  await expect(nameFor('acct-kid-a', 'athlete', GYM_A, ATHLETE_ID)).resolves.toBe('Test Athlete A');
+  await expect(nameFor('acct-kid-b', 'athlete', GYM_B, ATHLETE_ID)).resolves.toBe('Test Athlete B');
+});
+
+test('a session in a gym that is not the account\'s athlete gym names no athlete', async () => {
+  await expect(nameFor('acct-kid-a', 'athlete', GYM_B, ATHLETE_ID)).resolves.toBeNull();
+  await expect(nameFor('acct-no-email', 'athlete', GYM_A, ATHLETE_ID)).resolves.toBeNull();
+});
+
+test('a coach session on an account that also has an athlete id gets the staff name', async () => {
+  await athlete(GYM_A, 'Test Coach As Athlete', 'ath-coach');
+  await client.query(`update pilot.accounts set athlete_id = 'ath-coach' where account_id = 'acct-coach'`);
+  await expect(nameFor('acct-coach', 'coach', GYM_A, 'ath-coach')).resolves.toBe('Test Alpha');
 });
 
 test('a guardian with several records gets the first by record id, never another person on the same child', async () => {
@@ -261,6 +276,32 @@ test('board, platform owner and an unknown account: a name from their own login,
   await expect(nameFor('acct-owner', 'platform_owner')).resolves.toBeNull();
   await expect(nameFor('acct-no-email', 'coach')).resolves.toBeNull();
   await expect(nameFor('acct-unknown', 'coach')).resolves.toBeNull();
+});
+
+test('an exhausted pool costs the name at the deadline, and connections are there afterwards', async () => {
+  const { query, withPoolClient } = await import('./db');
+  let free!: () => void;
+  const hold = new Promise<void>((resolve) => { free = resolve; });
+  const holders = Array.from({ length: 10 }, () => withPoolClient(() => hold));
+  const started = Date.now();
+  try {
+    await expect(readSessionDisplayName({
+      accountId: 'acct-guardian', role: 'parent', organizationId: GYM_A, athleteId: null,
+      sessionToken: 'opaque-token', authProvider: 'microsoft',
+    })).resolves.toBeNull();
+    expect(Date.now() - started).toBeLessThan(2500);
+  } finally {
+    free();
+    await Promise.all(holders);
+  }
+  logged.mockClear();
+
+  await expect(Promise.all(Array.from({ length: 10 }, () => query('select 1 as one')))).resolves.toHaveLength(10);
+  const busy = await client.query(
+    `select 1 from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() and state <> 'idle'`,
+  );
+  expect(busy.rows).toHaveLength(0);
+  await expect(nameFor('acct-guardian', 'parent')).resolves.toBe('Zed First Record');
 });
 
 test('a locked table costs the name within the bound, and the session check goes on', async () => {
