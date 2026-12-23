@@ -700,6 +700,43 @@ describe('with both bars in force', () => {
       // The athlete's own reports did not change; only the gym-wide calibration input did.
       expect(await count('select count(*)::int as n from pilot.behaviour_observations where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE])).toBe(athletes);
     });
+    test('a sampled window of this behaviour closed mid-write: its reports can now count, so the mark moved and the writer reads again', async () => {
+      // A run the athlete is marked present on, a drill, and an open window (behaviour_sample_windows migration; as its own pg test).
+      await db.query(
+        `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+         values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [ORG],
+      );
+      await db.query(
+        `insert into pilot.drill_library (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose,
+           standard_setup, execution, what_good_looks_like, what_bad_looks_like, contact_level, skill_id)
+         values ($1, 'drill-lw-1', 'lineage-lw-1', 'Fixture drill', 'technical', 'b', 'p', 's', 'e', 'g', 'bad', 'none', 'SK-JAB-01')`, [ORG],
+      );
+      await db.query(
+        `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+           run_state, started_at, ended_at)
+         values ($1, 'run-lw-1', null, null, $2, current_date, 'in_progress', now() - interval '1 hour', null)`, [ORG, COACH_A],
+      );
+      await db.query(
+        `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
+         values ($1, 'run-lw-1', $2, $3, 'coach')`, [ORG, ATHLETE, COACH_A],
+      );
+      const windowId = (await db.query<{ window_id: string }>(
+        `insert into pilot.behaviour_observations_windows (organization_id, athlete_id, behaviour_key, run_id, context_kind, context_id,
+           task_constraint, opened_by_account_id, opened_by_role)
+         values ($1, $2, $3, 'run-lw-1', 'drill', 'drill-lw-1', 'controlled', $4, 'coach') returning window_id`, [ORG, ATHLETE, KEY, COACH_A],
+      )).rows[0].window_id;
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        beforeTransaction: async (attempt) => {
+          if (attempt === 1) {
+            await db.query('update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [ORG, windowId]);
+          }
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual(['evidence_moved']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+    });
   });
 
   describe('busy and conflict outcomes (#2987 review F2, F5)', () => {

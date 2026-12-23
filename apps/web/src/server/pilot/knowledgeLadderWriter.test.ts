@@ -173,6 +173,30 @@ describe('the writer refuses every lesson row until item 15 (D2, D5)', () => {
     expect(typeof stored).toBe('string');
     expect(JSON.parse(stored as string)).toEqual(good());
   });
+
+  test('a payload that passes as an object but serializes to something else: what is stored is what was checked', async () => {
+    const asStored = async (evaluation: unknown) => {
+      const query = jest.fn(async () => ({ rows: [{ snapshot_id: 'snap-1' }] }));
+      const client = { query } as unknown as Parameters<typeof insertLadderSnapshot>[0];
+      const outcome = await insertLadderSnapshot(client, { ...pattern, evaluation }).then(() => 'stored', (error: Error) => error.message);
+      return { outcome, json: query.mock.calls.length ? String((query.mock.calls[0] as unknown as [string, unknown[]])[1][19]) : null };
+    };
+    // An id list whose own keys are only its items, with a toJSON it inherits: the object passes every check.
+    const inherited = Object.setPrototypeOf([ID], Object.create(Array.prototype, { toJSON: { value: () => ['Jane Doe, age 12'] } })) as string[];
+    const viaPrototype = { ...good(), disputedObservationIds: inherited };
+    expect(() => assertLadderEvaluation(viaPrototype, ADMITTED)).not.toThrow();
+    expect(await asStored(viaPrototype)).toEqual({ outcome: 'KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES', json: null });
+    // A getter that answers a code the first time and free text after: whatever is stored is the reading that was checked.
+    let reads = 0;
+    const flipping = good();
+    Object.defineProperty(flipping, 'withheld', {
+      enumerable: true, get: () => (reads++ === 0 ? ['VIDEO_CONTRADICTS_OBSERVER'] : ['Jane Doe, age 12']),
+    });
+    const { outcome, json } = await asStored(flipping);
+    expect(outcome).toBe('stored');
+    expect(json).not.toContain('Jane');
+    expect(() => assertLadderEvaluation(JSON.parse(json!), ADMITTED)).not.toThrow();
+  });
 });
 
 describe('the switch is off by default', () => {
