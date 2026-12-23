@@ -1,0 +1,570 @@
+// Real PostgreSQL proof of SHADOW build item 14 (knowledgeLadderWriter.ts) against the knowledge ladder tables of item 13
+// (#2967): the writer saves the stored-bar tier path's standing (D1) as a pattern snapshot and replaces the subject's current
+// one; each subject in its own short READ COMMITTED transaction (even when the database default is another level) that writes
+// only ladder rows; the whole transaction tried again on 55P03, on 40P01 (the retention purge's name scrub) and on an admitted
+// report revised since the read, then a 409; nothing written with the switch off; lesson rows and label words refused by the
+// writer where the database alone would take them; and the retention purge still removing a deleted athlete's written rows.
+//
+// Spins up the disposable local embedded Postgres the other suites use. It NEVER connects to production or staging.
+
+import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+import { closePool } from './db';
+import {
+  APPROVED_CITATIONS_V1,
+  APPROVED_OBSERVER_CALIBRATION_V1,
+  APPROVED_PATTERN_FORMATION_V1,
+} from './learningPolicyApprovedV1';
+
+jest.setTimeout(300_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-ladder-writer-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const CLEANUP_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/pilot-cleanup-deleted-data.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const TEST_DB_NAME = 'ppbf_test_ladder_writer';
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+const ORG = 'org-lw-1';
+const OTHER_ORG = 'org-lw-2';
+const COACH_A = 'acct-lw-coach-a';
+const COACH_B = 'acct-lw-coach-b';
+const OFFICE = 'acct-lw-office';
+const OTHER_GYM_COACH = 'acct-lw-other';
+const ATHLETE = 'ath-lw-1';
+const TEAMMATE = 'ath-lw-2';
+const OTHER_GYM_ATHLETE = 'ath-lw-x';
+const KEY = 'bk_fixture_lw_guard';
+const OTHER_KEY = 'bk_fixture_lw_other';
+const AS_OF = '2026-07-01T00:00:00.000Z';
+const ON = { PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'true' };
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let db: Client;
+let writer: typeof import('./knowledgeLadderWriter');
+let standing: typeof import('./patternStanding');
+let policies: typeof import('./learningPolicies');
+
+const connectionStringFor = (database: string) => `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+        return;
+      }
+      server.close(() => reject(new Error('Could not determine a free port')));
+    });
+  });
+}
+
+async function connect(): Promise<Client> {
+  const client = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+  await client.connect();
+  return client;
+}
+
+/** One stored report, written straight to the table as the report writer would leave it. */
+async function report(input: {
+  athleteId: string; coach: string; day: string; episodeId?: string; polarity?: 'occurrence' | 'counterexample';
+  organizationId?: string; behaviourKey?: string; supersedes?: string; note?: string;
+}): Promise<string> {
+  const result = await db.query<{ observation_id: string }>(
+    `insert into pilot.behaviour_observations
+       (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+        polarity, attribution_target, attribution_certainty, source_type, source_quality, interpretation,
+        observer_account_id, author_role, note, observed_at, supersedes_observation_id)
+     values ($1, $2, $3, $4, $5, 'context:session', 'controlled', $6, 'athlete', 'probable', 'coach_tag', 'moderate',
+             'human_observed', $7, 'coach', $8, $9, $10)
+     returning observation_id`,
+    [
+      input.organizationId ?? ORG, input.athleteId, input.behaviourKey ?? KEY, input.episodeId ?? `ep:${randomUUID()}`,
+      `day:${input.day}`, input.polarity ?? 'occurrence', input.coach, input.note ?? 'a note the ladder must not keep',
+      `${input.day}T22:00:00.000Z`, input.supersedes ?? null,
+    ],
+  );
+  return result.rows[0].observation_id;
+}
+
+const write = (athleteId: string, behaviourKeys: string[], options: Parameters<typeof writer.writePatternSnapshots>[1] = {}, asOf = AS_OF) => (
+  writer.writePatternSnapshots({ organizationId: ORG, athleteId, behaviourKeys, asOf }, { env: ON, ...options }));
+
+const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(sql, params)).rows[0].n;
+const snapshots = (athleteId?: string) => count(
+  'select count(*)::int as n from pilot.knowledge_ladder_snapshots where organization_id = $1 and ($2::text is null or athlete_id = $2)', [ORG, athleteId ?? null],
+);
+/** The subject's current pattern snapshots: none names them replaced. */
+const current = async (athleteId: string, behaviourKey: string) => (await db.query<{ snapshot_id: string }>(
+  `select s.snapshot_id from pilot.knowledge_ladder_snapshots s
+    where s.organization_id = $1 and s.athlete_id = $2 and s.behaviour_key = $3
+      and not exists (select 1 from pilot.knowledge_ladder_supersessions x where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)`,
+  [ORG, athleteId, behaviourKey],
+)).rows.map((row) => row.snapshot_id);
+
+async function refusal(promise: Promise<unknown>): Promise<{ code?: string; status?: number; message?: string } | null> {
+  return promise.then(() => null, (error: { code?: string; status?: number; message?: string }) => ({ code: error.code, status: error.status, message: error.message }));
+}
+
+/** A pooled writer connection waiting on a lock in a ladder statement. */
+async function writerWaits(): Promise<boolean> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    const rows = await db.query<{ n: number }>(
+      `select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%knowledge_ladder%' and pid <> pg_backend_pid()`,
+    );
+    if (rows.rows[0].n > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
+/** A database setting for new connections; the app's pool is closed so its next connection takes it. */
+async function databaseSetting(name: string, value: string | null): Promise<void> {
+  await db.query(value === null ? `alter database ${TEST_DB_NAME} reset ${name}` : `alter database ${TEST_DB_NAME} set ${name} = '${value}'`);
+  await closePool();
+}
+
+beforeAll(async () => {
+  PG_PORT = await freePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], { stdio: ['ignore', 'pipe', 'pipe'] }) as ChildProcessByStdio<null, Readable, Readable>;
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += String(chunk);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 280_000);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        // Keep draining the server's stdout, where its log goes: unread, the pipe fills and Postgres blocks (#2967 round 6).
+        serverProcess.stdout.resume();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${TEST_DB_NAME}`);
+  await admin.query(`create database ${TEST_DB_NAME}`);
+  await admin.end();
+
+  db = await connect();
+  const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  // The whole schema in the workflow's `all` order, which includes item 13's knowledge ladder.
+  await (helper.applyFullSchema as (client: Client, opts?: { infraDir?: string }) => Promise<unknown>)(db, { infraDir: INFRA_DIR });
+
+  await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fixture Gym', 'active'), ($2, 'Other Gym', 'active')`, [ORG, OTHER_ORG]);
+  for (const [accountId, role, organizationId] of [[COACH_A, 'coach', ORG], [COACH_B, 'coach', ORG], [OFFICE, 'organization_admin', ORG], [OTHER_GYM_COACH, 'coach', OTHER_ORG]]) {
+    await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [accountId, role, organizationId]);
+    await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`, [accountId, organizationId, role]);
+  }
+  for (const [organizationId, athleteId, coach] of [[ORG, ATHLETE, COACH_A], [ORG, TEAMMATE, COACH_A], [OTHER_ORG, OTHER_GYM_ATHLETE, OTHER_GYM_COACH]]) {
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Fixture Athlete', '2012-04-03', 'youth-60', 'active', 'Guardian', true, $3, now(), now())`,
+      [organizationId, athleteId, coach],
+    );
+  }
+  for (const [organizationId, key, coach] of [[ORG, KEY, COACH_A], [ORG, OTHER_KEY, COACH_A], [OTHER_ORG, KEY, OTHER_GYM_COACH]]) {
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Fixture behaviour', 'SK-JAB-01', $3)`,
+      [organizationId, key, coach],
+    );
+  }
+
+  process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(TEST_DB_NAME);
+  // db.ts only honors this when NODE_ENV is exactly 'test' (Jest sets it).
+  process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+  writer = await import('./knowledgeLadderWriter');
+  standing = await import('./patternStanding');
+  policies = await import('./learningPolicies');
+
+  // As patternStanding.pg.test.ts: the athlete's five reports by coach-a over three gym days; the teammate's thirty episodes both
+  // coaches reported in one session, which calibrates the pair; one report of another behaviour; another gym's report.
+  for (const day of ['2026-06-01', '2026-06-01', '2026-06-05', '2026-06-05', '2026-06-10']) await report({ athleteId: ATHLETE, coach: COACH_A, day });
+  for (let i = 0; i < 30; i += 1) {
+    const episodeId = `ep:${randomUUID()}`;
+    const polarity = i < 20 ? 'occurrence' : 'counterexample';
+    await report({ athleteId: TEAMMATE, coach: COACH_A, day: '2026-06-12', episodeId, polarity });
+    await report({ athleteId: TEAMMATE, coach: COACH_B, day: '2026-06-12', episodeId, polarity });
+  }
+  await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-02', behaviourKey: OTHER_KEY });
+  await report({ organizationId: OTHER_ORG, athleteId: OTHER_GYM_ATHLETE, coach: OTHER_GYM_COACH, day: '2026-06-02' });
+}, 600_000);
+
+afterAll(async () => {
+  await closePool().catch(() => {});
+  await db?.end().catch(() => {});
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+});
+
+const ratify = (kind: 'pattern_formation' | 'observer_calibration') => policies.ratifyLearningPolicy({
+  organizationId: ORG,
+  kind,
+  parameters: kind === 'pattern_formation' ? APPROVED_PATTERN_FORMATION_V1 : APPROVED_OBSERVER_CALIBRATION_V1,
+  citations: APPROVED_CITATIONS_V1[kind],
+  ratifiedByAccountId: OFFICE,
+  ratifiedByRole: 'organization_admin',
+});
+
+describe('before any bar', () => {
+  test('switch off: refused, and nothing is written', async () => {
+    expect(await refusal(write(ATHLETE, [KEY], { env: {} }))).toMatchObject({ message: 'KNOWLEDGE_LADDER_WRITER_OFF' });
+    expect(await refusal(write(ATHLETE, [KEY], { env: { PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'TRUE' } }))).toMatchObject({ message: 'KNOWLEDGE_LADDER_WRITER_OFF' });
+    expect(await snapshots()).toBe(0);
+  });
+
+  test('no pattern bar in force: nothing is evaluated or written, and the reason is returned', async () => {
+    expect(await write(ATHLETE, [KEY, OTHER_KEY])).toEqual({ notEvaluated: 'no_pattern_bar_in_force', writes: [] });
+    expect(await snapshots()).toBe(0);
+  });
+});
+
+describe('with both bars in force', () => {
+  beforeAll(async () => {
+    await ratify('pattern_formation');
+    await ratify('observer_calibration');
+  });
+
+  test('the standing GET behaviour-patterns shows is saved as one pattern snapshot: tier, bars, admitted reports, ids and codes only', async () => {
+    expect(await write(ATHLETE, [KEY, OTHER_KEY])).toEqual({
+      notEvaluated: null,
+      writes: [{ behaviourKey: KEY, outcome: 'written', superseded: 0 }, { behaviourKey: OTHER_KEY, outcome: 'written', superseded: 0 }],
+    });
+    const live = await standing.evaluatePatternStanding({ organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, asOf: AS_OF });
+    expect(live.evaluation?.tier).toBe('emerging');
+    const row = (await db.query(
+      `select *, evidence_cutoff = '2026-07-01T00:00:00.000999Z'::timestamptz as cutoff_ok from pilot.knowledge_ladder_snapshots
+        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3`, [ORG, ATHLETE, KEY],
+    )).rows;
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({
+      policy_kind: 'pattern_formation', tier: live.evaluation?.tier, cutoff_ok: true, algorithm_version: 'tiers@unreleased',
+      policy_id: live.bars.pattern?.policyId, policy_version: live.bars.pattern?.version,
+      calibration_policy_id: live.bars.calibration?.policyId, calibration_policy_version: live.bars.calibration?.version,
+      intervention_id: null, outcome_id: null, pattern_snapshot_id: null, lesson_label: null, ruling_c_verdict: null,
+    });
+    expect(row[0].evaluation).toEqual(JSON.parse(JSON.stringify(writer.ladderEvaluation(live.evaluation!))));
+    const mine = (await db.query<{ observation_id: string }>(
+      'select observation_id from pilot.behaviour_observations where organization_id = $1 and athlete_id = $2 and behaviour_key = $3', [ORG, ATHLETE, KEY],
+    )).rows.map((r) => r.observation_id);
+    expect([...row[0].admitted_observation_ids].sort()).toEqual(mine.sort());
+    const text = JSON.stringify(row[0].evaluation);
+    for (const absent of [COACH_A, COACH_B, 'note', 'counts', 'pairCalibrations']) expect(text).not.toContain(absent);
+  });
+
+  test('a later write replaces the current snapshot and closes a fork; a later review point already saved and a behaviour with no reports write nothing', async () => {
+    const [first] = await current(ATHLETE, KEY);
+    expect(await write(ATHLETE, [KEY])).toEqual({ notEvaluated: null, writes: [{ behaviourKey: KEY, outcome: 'written', superseded: 1 }] });
+    const [second] = await current(ATHLETE, KEY);
+    expect(second).not.toBe(first);
+    expect(await count('select count(*)::int as n from pilot.knowledge_ladder_supersessions where superseded_snapshot_id = $1 and superseding_snapshot_id = $2', [first, second])).toBe(1);
+
+    // A fork (two current snapshots), written past the writer: the next write replaces both.
+    const bars = (await db.query<{ policy_kind: string; policy_id: string }>('select policy_kind, policy_id from pilot.learning_policies where organization_id = $1', [ORG])).rows;
+    const barOf = (kind: string) => bars.find((bar) => bar.policy_kind === kind)!.policy_id;
+    await db.query(
+      `insert into pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version, calibration_policy_id,
+         calibration_policy_version, evidence_cutoff, algorithm_version, admitted_observation_ids, tier, evaluation)
+       values ($1, $2, $3, 'pattern_formation', $4, 1, $5, 1, $6, 'tiers@fixture', '{}'::uuid[], null, '{}'::jsonb)`,
+      [ORG, ATHLETE, KEY, barOf('pattern_formation'), barOf('observer_calibration'), AS_OF],
+    );
+    expect(await current(ATHLETE, KEY)).toHaveLength(2);
+    expect((await write(ATHLETE, [KEY])).writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 2 }]);
+    expect(await current(ATHLETE, KEY)).toHaveLength(1);
+
+    const before = await snapshots();
+    expect((await write(ATHLETE, [KEY], {}, '2026-06-30T03:59:59.999Z')).writes).toEqual([{ behaviourKey: KEY, outcome: 'later_review_point_stands', superseded: 0 }]);
+    expect((await write(TEAMMATE, [OTHER_KEY])).writes).toEqual([{ behaviourKey: OTHER_KEY, outcome: 'no_readings', superseded: 0 }]);
+    expect(await snapshots()).toBe(before);
+  });
+
+  test('transaction shape: READ COMMITTED even under a REPEATABLE READ default, one subject each, only ladder rows written, the evidence read outside', async () => {
+    await databaseSetting('default_transaction_isolation', 'repeatable read');
+    const probe = await connect();
+    expect((await probe.query('show default_transaction_isolation')).rows[0].default_transaction_isolation).toBe('repeatable read');
+    await probe.end();
+
+    const seen = new Map<object, string[]>();
+    const original = Client.prototype.query;
+    const spy = jest.spyOn(Client.prototype, 'query').mockImplementation(function capture(this: Client, ...args: unknown[]) {
+      if (this !== db) {
+        const sql = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string })?.text ?? '';
+        seen.set(this, [...(seen.get(this) ?? []), `${sql.replace(/\s+/g, ' ').trim()} ${JSON.stringify(args[1] ?? [])}`]);
+      }
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof Client.prototype.query);
+    let result;
+    try {
+      result = await write(ATHLETE, [KEY, OTHER_KEY]);
+    } finally {
+      spy.mockRestore();
+      await databaseSetting('default_transaction_isolation', null);
+    }
+    expect(result.writes.map((w) => w.outcome)).toEqual(['written', 'written']);
+
+    // Every transaction any pooled connection ran, begin to commit or rollback.
+    const transactions: string[][] = [];
+    for (const statements of seen.values()) {
+      let open: string[] | null = null;
+      for (const statement of statements) {
+        if (/^(begin|start transaction)\b/i.test(statement)) open = [];
+        if (open) open.push(statement);
+        if (open && /^(commit|rollback)\b/i.test(statement)) {
+          transactions.push(open);
+          open = null;
+        }
+      }
+    }
+    const ladder = transactions.filter((statements) => statements.some((s) => s.includes('pilot.knowledge_ladder')));
+    expect(ladder).toHaveLength(2);
+    const kinds = (statements: string[]) => statements.map((s) => (
+      /^begin isolation level read committed \[\]$/i.test(s) ? 'begin read committed'
+        : /^set local lock_timeout = '2000ms'/i.test(s) ? 'lock timeout'
+          : /^select pilot\.knowledge_ladder_lock\(/i.test(s) ? 'subject lock'
+            : /^select s\.snapshot_id, s\.evidence_cutoff > /i.test(s) ? 'current snapshots'
+              : /^insert into pilot\.knowledge_ladder_snapshots /i.test(s) ? 'snapshot'
+                : /^insert into pilot\.knowledge_ladder_supersessions /i.test(s) ? 'supersession'
+                  : /^commit\b/i.test(s) ? 'commit' : `other: ${s}`));
+    for (const [index, key] of [KEY, OTHER_KEY].entries()) {
+      expect(kinds(ladder[index])).toEqual(['begin read committed', 'lock timeout', 'subject lock', 'current snapshots', 'snapshot', 'supersession', 'commit']);
+      // One subject: every parameterised ladder statement names this athlete and this behaviour of this gym.
+      for (const statement of ladder[index].filter((s) => /pilot\.knowledge_ladder_(lock|snapshots)/.test(s) && !s.startsWith('insert into pilot.knowledge_ladder_supersessions'))) {
+        expect(statement).toContain(`${JSON.stringify([ORG, ATHLETE, key]).slice(1, -1)}`);
+      }
+    }
+    // Nothing but ladder rows is written by any transaction that writes one, and none of the writer's own statements row-locks.
+    for (const statements of ladder) {
+      expect(statements.filter((s) => /\b(insert\s+into|update|delete\s+from)\s+pilot\.(?!knowledge_ladder_)/i.test(s))).toEqual([]);
+      expect(statements.filter((s) => /\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b/i.test(s))).toEqual([]);
+    }
+    // The evidence (the reports) was read in transactions of their own, before, with no ladder statement in them.
+    const reads = transactions.filter((statements) => statements.some((s) => s.includes('from pilot.behaviour_observations o')));
+    expect(reads.length).toBeGreaterThanOrEqual(2);
+    for (const statements of reads) expect(statements.some((s) => s.includes('knowledge_ladder'))).toBe(false);
+  });
+
+  test('55P03: the whole transaction is tried again and writes; held past every try, a 409 and nothing written', async () => {
+    const holder = await connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [ORG, ATHLETE, KEY]);
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        lockTimeoutMs: 300,
+        onRetry: async (attempt, reason) => {
+          reasons.push(reason);
+          if (attempt === 1) await holder.query('commit');
+        },
+      });
+      expect(reasons).toEqual(['55P03']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+
+      const before = await snapshots();
+      await holder.query('begin');
+      await holder.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [ORG, ATHLETE, KEY]);
+      const tries: string[] = [];
+      const busy = await refusal(write(ATHLETE, [KEY], { lockTimeoutMs: 200, onRetry: (_attempt, reason) => { tries.push(reason); } }));
+      expect(busy).toMatchObject({ status: 409, code: 'KNOWLEDGE_LADDER_BUSY' });
+      expect(tries).toEqual(['55P03', '55P03']);
+      expect(await snapshots()).toBe(before);
+      await holder.query('rollback');
+    } finally {
+      await holder.end();
+    }
+  });
+
+  test('40P01 with the retention purge\'s name scrub: the writer loses, rolls back whole, tries again and writes', async () => {
+    // Two live reports naming a person the purge removes, in the order the snapshot locks them (observation_id).
+    const named = [
+      await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-20', note: 'paired with Rosa' }),
+      await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-20', note: 'paired with Rosa' }),
+    ].sort();
+    const [lo, hi] = named;
+    // The writer's deadlock check at 5 s (its connections are new), the purge's far off: the writer is the one rolled back.
+    await databaseSetting('deadlock_timeout', '5s');
+    const purge = await connect();
+    try {
+      await purge.query("set deadlock_timeout = '60s'");
+      // scrubGymNotes' statement for one report, under its pattern (pilot-cleanup-deleted-data.mjs), as #2967's test runs it.
+      const scrub = async (id: string) => {
+        await purge.query(`select set_config('pilot.name_scrub_pattern', $1, true)`, ['Rosa']);
+        return purge.query(
+          `update pilot.behaviour_observations set note = left(regexp_replace(note, $2, '[name]', 'gi'), 2000)
+            where organization_id = $1 and observation_id = $3 and note ~* $2`, [ORG, 'Rosa', id],
+        );
+      };
+      await purge.query('begin');
+      expect((await scrub(hi)).rowCount).toBe(1);
+      let purgeGoesOn: Promise<unknown> = Promise.resolve();
+      const reasons: string[] = [];
+      const writing = write(ATHLETE, [KEY], {
+        lockTimeoutMs: 30_000,
+        onRetry: async (_attempt, reason) => {
+          reasons.push(reason);
+          await purgeGoesOn;
+          await purge.query('commit');
+        },
+      });
+      expect(await writerWaits()).toBe(true);
+      purgeGoesOn = scrub(lo);
+      const result = await writing;
+      expect(reasons).toEqual(['40P01']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+      const [now] = await current(ATHLETE, KEY);
+      const admitted = (await db.query('select admitted_observation_ids from pilot.knowledge_ladder_snapshots where snapshot_id = $1', [now])).rows[0].admitted_observation_ids;
+      expect(admitted).toEqual(expect.arrayContaining([lo, hi]));
+      expect(await count("select count(*)::int as n from pilot.behaviour_observations where organization_id = $1 and note ~* 'Rosa'", [ORG])).toBe(0);
+    } finally {
+      await purge.query('rollback').catch(() => {});
+      await purge.end();
+      await databaseSetting('deadlock_timeout', null);
+    }
+  });
+
+  test('a report revised between the read and the write: the guard refuses, the writer reads again and saves the revision', async () => {
+    const original = (await db.query<{ observation_id: string; episode_id: string }>(
+      `select observation_id, episode_id from pilot.behaviour_observations
+        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 and session_key = 'day:2026-06-10'`, [ORG, ATHLETE, KEY],
+    )).rows[0];
+    let revision = '';
+    const reasons: string[] = [];
+    const result = await write(ATHLETE, [KEY], {
+      beforeTransaction: async (attempt) => {
+        if (attempt === 1) revision = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-10', episodeId: original.episode_id, supersedes: original.observation_id });
+      },
+      onRetry: (_attempt, reason) => { reasons.push(reason); },
+    });
+    expect(reasons).toEqual(['pilot_knowledge_ladder_snapshots_admitted_evidence']);
+    expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+    const [now] = await current(ATHLETE, KEY);
+    const admitted = (await db.query('select admitted_observation_ids from pilot.knowledge_ladder_snapshots where snapshot_id = $1', [now])).rows[0].admitted_observation_ids;
+    expect(admitted).toContain(revision);
+    expect(admitted).not.toContain(original.observation_id);
+  });
+
+  test('lesson rows and label words: the database alone would take them, the writer refuses them', async () => {
+    await db.query('begin isolation level read committed');
+    try {
+      const lessonBar = (await db.query<{ policy_id: string }>(
+        `insert into pilot.learning_policies (organization_id, policy_kind, version, parameters, citations, ratified_by_account_id, ratified_by_role)
+         values ($1, 'athlete_lesson', 1, '{}'::jsonb, '[{"source": "fixture"}]'::jsonb, $2, 'organization_admin') returning policy_id`, [ORG, OFFICE],
+      )).rows[0].policy_id;
+      await db.query(
+        `insert into pilot.intervention_protocols (organization_id, protocol_id, lineage_id, title, target_problem, hypothesis, intervention_description,
+           expected_outcome, created_by_account_id, behaviour_key) values ($1, 'proto-lw', 'proto-lw', 't', 'p', 'h', 'd', 'o', $2, $3)`, [ORG, OFFICE, KEY],
+      );
+      await db.query(
+        `insert into pilot.intervention_executions (organization_id, execution_id, lineage_id, athlete_id, protocol_id, protocol_version, recorded_by_account_id)
+         values ($1, 'exec-lw', 'lineage-exec-lw', $2, 'proto-lw', 1, $3)`, [ORG, ATHLETE, COACH_A],
+      );
+      await db.query(
+        `insert into pilot.intervention_outcome_reviews (organization_id, review_id, execution_id, performance_result, performance_notes, hypothesis_result, learning_signal, reviewed_by_account_id)
+         values ($1, 'rev-lw', 'exec-lw', 'improved', 'n', 'supported', 'prior_belief_strengthened', $2)`, [ORG, COACH_A],
+      );
+      const row = {
+        organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, policyKind: 'athlete_lesson' as const, policyId: lessonBar, policyVersion: 1,
+        calibrationPolicyId: null, calibrationPolicyVersion: null, evidenceCutoff: AS_OF, algorithmVersion: 'lessons@fixture', admittedObservationIds: [],
+        tier: null, evaluation: {},
+        // Ruling C abstains (too few points) while its Mann-Whitney + NAP half says effect_supported: the hold lets this through.
+        lesson: { interventionId: 'exec-lw', outcomeId: 'rev-lw', patternSnapshotId: null, label: null,
+          verdicts: { rulingC: 'insufficient_evidence', mannWhitneyNap: 'effect_supported', dualCriterion: 'too_few_points' } },
+      };
+      const raw = `insert into pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version,
+          evidence_cutoff, algorithm_version, admitted_observation_ids, intervention_id, outcome_id, ruling_c_verdict, mann_whitney_nap_verdict,
+          dual_criterion_verdict, evaluation, tier, calibration_policy_id, calibration_policy_version)
+        values ($1, $2, $3, $4, $5, 1, $6, 'x@fixture', '{}'::uuid[], $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15) returning snapshot_id`;
+      await db.query('savepoint raw');
+      expect((await db.query(raw, [ORG, ATHLETE, KEY, 'athlete_lesson', lessonBar, AS_OF, 'exec-lw', 'rev-lw', 'insufficient_evidence', 'effect_supported', 'too_few_points', '{}', null, null, null])).rows).toHaveLength(1);
+      expect((await db.query(raw, [ORG, ATHLETE, KEY, 'athlete_lesson', lessonBar, AS_OF, 'exec-lw', null, null, null, null, '{}', null, null, null])).rows).toHaveLength(1);
+      await db.query('rollback to savepoint raw');
+      expect(await refusal(writer.insertLadderSnapshot(db, row))).toMatchObject({ message: 'KNOWLEDGE_LADDER_LESSON_ROWS_HELD' });
+      expect(await refusal(writer.insertLadderSnapshot(db, { ...row, lesson: { ...row.lesson, outcomeId: null, verdicts: null } })))
+        .toMatchObject({ message: 'KNOWLEDGE_LADDER_LESSON_ROWS_HELD' });
+
+      // A pattern row whose evaluation carries a label word: the database checks only that it is an object.
+      const patternBar = (await db.query<{ policy_id: string }>("select policy_id from pilot.learning_policies where organization_id = $1 and policy_kind = 'pattern_formation'", [ORG])).rows[0].policy_id;
+      const labelled = { withheld: ['likely_worked'], note: 'improved_after' };
+      await db.query('savepoint raw');
+      expect((await db.query(raw, [ORG, ATHLETE, KEY, 'pattern_formation', patternBar, AS_OF, null, null, null, null, null, JSON.stringify(labelled), null, null, null])).rows).toHaveLength(1);
+      await db.query('rollback to savepoint raw');
+      expect(await refusal(writer.insertLadderSnapshot(db, {
+        ...row, policyKind: 'pattern_formation', policyId: patternBar, lesson: null, evaluation: labelled,
+      }))).toMatchObject({ message: 'KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES' });
+    } finally {
+      await db.query('rollback');
+    }
+    expect(await count("select count(*)::int as n from pilot.knowledge_ladder_snapshots where policy_kind = 'athlete_lesson'")).toBe(0);
+  });
+
+  test('the retention purge removes a deleted athlete\'s written ladder rows and keeps another athlete\'s', async () => {
+    expect((await write(TEAMMATE, [KEY])).writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 0 }]);
+    expect(await snapshots(ATHLETE)).toBeGreaterThan(2);
+    await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, ATHLETE]);
+    const event = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      execFile(process.execPath, [CLEANUP_SCRIPT_PATH], {
+        env: {
+          ...process.env,
+          AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(TEST_DB_NAME),
+          PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+          PPBF_EXPECTED_POSTGRES_DATABASE: TEST_DB_NAME,
+          PPBF_POSTGRES_DISABLE_SSL: 'true',
+          PPBF_RETENTION_STORAGE_ACCOUNT_URL: '',
+          PPBF_RETENTION_APPLY: 'true',
+        },
+      }, (_error, stdout, stderr) => {
+        const line = `${stdout}${stderr}`.split('\n').filter((entry) => entry.trim().startsWith('{"event":"retention.cleanup.')).pop();
+        if (line) resolve(JSON.parse(line) as Record<string, unknown>);
+        else reject(new Error(`No JSON output. stdout=${stdout} stderr=${stderr}`));
+      });
+    });
+    expect({ event: event.event, athletes: event.athletes, blocked: event.blocked }).toEqual({ event: 'retention.cleanup.completed', athletes: 1, blocked: 0 });
+    expect(await count('select count(*)::int as n from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE])).toBe(0);
+    expect(await snapshots(ATHLETE)).toBe(0);
+    expect(await snapshots(TEAMMATE)).toBe(1);
+    expect(await count('select count(*)::int as n from pilot.knowledge_ladder_supersessions where organization_id = $1', [ORG])).toBe(0);
+  });
+});
