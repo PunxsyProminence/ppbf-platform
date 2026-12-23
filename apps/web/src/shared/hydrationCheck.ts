@@ -9,7 +9,8 @@
  * - After a refractometer reading at 1.020 or above, a retest waits 48 hours (MSHSAA 2025-26, S9). A reading taken sooner does not meet the
  *   criterion, whatever it reads.
  * - Every result keeps the method, the time the sample was tested and the source-policy version it was judged under; a colour reading also
- *   keeps the colour as recorded, and a strip reading its number. A colour is never compared with anything.
+ *   keeps the colour as recorded, and a strip reading its number. A colour is never compared with anything, and a line shows it only as a point
+ *   on the 8-point chart, so recorded text never reaches a coach's line.
  * - A reagent-strip or urine-colour reading is kept and labelled lower confidence, and NEVER meets the criterion. A urinometer reading is kept
  *   and never meets it either: refractometer only.
  * - No single reading is a clearance. Nothing here says cleared, writes a clearance, refuses a save or names a condition.
@@ -70,7 +71,11 @@ export interface HydrationReading {
   readonly specificGravity: number | null;
   /** When the sample was tested: ISO 8601 with a zone (Z or +hh:mm). */
   readonly testedAt: string;
-  /** The urine colour as recorded from the chart (a scale number or its label). Kept and shown, never compared: no colour is a pass (D20). */
+  /**
+   * The urine colour as recorded from the chart (a point on the 8-point chart, or whatever was written). Kept exactly as given and never
+   * compared: no colour is a pass (D20). The coach line shows it only when it is a chart point (URINE_COLOUR_CHART_POINTS); other text is
+   * never echoed.
+   */
   readonly colourObservation?: number | string | null;
 }
 
@@ -99,7 +104,7 @@ export interface HydrationCheckResult {
   readonly line: string;
 }
 
-const ISO_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+const ISO_WITH_ZONE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 const HOUR_MS = 60 * 60 * 1000;
 
 const isLeapYear = (year: number) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -113,9 +118,11 @@ function instant(text: string): number | null {
   const parts = typeof text === 'string' ? ISO_WITH_ZONE.exec(text) : null;
   if (!parts) return null;
   const [year, month, day, hour, minute] = parts.slice(1, 6).map(Number);
-  const [second, zoneHour, zoneMinute] = [parts[6], parts[7], parts[8]].map((part) => (part === undefined ? 0 : Number(part)));
+  const [second, zoneHour, zoneMinute] = [parts[6], parts[8], parts[9]].map((part) => (part === undefined ? 0 : Number(part)));
   if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
-  if (hour > 23 || minute > 59 || second > 59 || zoneHour > 23 || zoneMinute > 59) return null;
+  if (hour > 23 || minute > 59 || second > 59 || zoneMinute > 59) return null;
+  // Real zone offsets run from -12:00 to +14:00.
+  if (zoneHour * 60 + zoneMinute > (parts[7] === '-' ? 12 * 60 : 14 * 60)) return null;
   const ms = Date.parse(text);
   return Number.isFinite(ms) ? ms : null;
 }
@@ -130,10 +137,17 @@ function thousandths(gravity: number | null): number | null {
   return Math.round(Number((gravity * 1000).toFixed(6)));
 }
 
-/** A recorded colour as display text, or '' when there is none. */
-function colourText(observation: number | string | null | undefined): string {
-  if (typeof observation === 'number') return Number.isFinite(observation) ? String(observation) : '';
-  return typeof observation === 'string' ? observation.trim() : '';
+/** The points of the 8-point urine colour chart (Armstrong's chart). For display only: a colour is never compared with anything (D20). */
+export const URINE_COLOUR_CHART_POINTS: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8];
+
+/**
+ * The chart point a recorded colour names, or null: a whole number 1 to 8, or that one digit as text. Anything else (a label, a sentence,
+ * markup, a newline) is kept as recorded but never put into a line, so recorded text cannot add words such as "cleared" to what a coach reads.
+ */
+function chartPoint(observation: number | string | null | undefined): number | null {
+  const point = typeof observation === 'number' ? observation
+    : typeof observation === 'string' && /^ *[1-8] *$/.test(observation) ? Number(observation) : null;
+  return point !== null && URINE_COLOUR_CHART_POINTS.includes(point) ? point : null;
 }
 
 const asText = (value: number) => (value / 1000).toFixed(3);
@@ -157,8 +171,8 @@ export function checkHydrationReading(reading: HydrationReading, earlier: readon
   const methodLabel = HYDRATION_METHOD_LABELS[reading.method] ?? 'Unknown method';
   const lowerConfidence = LOWER_CONFIDENCE.has(reading.method);
   const value = thousandths(reading.specificGravity);
-  const colour = colourText(reading.colourObservation);
-  const shown = reading.method === 'urine_colour' && colour !== '' ? `, recorded as ${colour}` : value === null ? '' : ` ${asText(value)}`;
+  const point = chartPoint(reading.colourObservation);
+  const shown = reading.method === 'urine_colour' && point !== null ? `, recorded as ${point}` : value === null ? '' : ` ${asText(value)}`;
   const base = {
     method: reading.method, methodLabel, lowerConfidence, specificGravity: value === null ? reading.specificGravity : value / 1000,
     testedAt: reading.testedAt, colourObservation: reading.colourObservation ?? null, policyVersion: HYDRATION_CHECK_POLICY_VERSION,
