@@ -176,6 +176,21 @@ describe('a session different from the last one confirmed here', () => {
   });
 });
 
+it('BoardRoleGate: a 401 overtaken by a sign-in clears nothing and is asked again', async () => {
+  const asked = serve();
+  asked.mockReset();
+  asked.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) })
+    .mockResolvedValueOnce({ ok: true, status: 200, json: async () => payload('Test Person B', 'board') })
+    .mockReturnValue(new Promise(() => {}));
+  mockBetween = signInB('board');
+
+  render(<BoardRoleGate><p>inside</p></BoardRoleGate>);
+
+  await waitFor(() => expect(screen.getByText('inside')).toBeTruthy());
+  expect(cachedName()).toBe('Test Person B');
+  expect(replace).not.toHaveBeenCalled();
+});
+
 it.each([
   ['a signed-in answer', 'Test Person A'],
   ['a signed-out answer', null],
@@ -192,14 +207,19 @@ it.each([
 });
 
 describe('the session bar', () => {
-  it('a signed-in answer overtaken by a sign-in is not written', async () => {
-    serve(payload('Test Person A'));
-    mockBetween = signInB();
+  // A boundary with no cache write: a write of B would re-run the bar's own
+  // check and abort it, hiding what the write itself does.
+  it('a signed-in answer overtaken by a boundary is not written, and is asked again', async () => {
+    serve(payload('Test Person A'), payload('Test Person B'));
+    const written: Array<string | null> = [];
+    const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
+    mockBetween = () => markSessionBoundary();
 
     render(<GlobalRoleHeader />);
-    await act(async () => {});
 
-    expect(cachedName()).toBe('Test Person B');
+    await waitFor(() => expect(cachedName()).toBe('Test Person B'));
+    off();
+    expect(written).not.toContain('Test Person A');
   });
 
   it('a signed-out answer overtaken by a boundary marks nothing and is asked again', async () => {
@@ -221,7 +241,9 @@ describe('the session bar', () => {
     const written: Array<string | null> = [];
     render(<GlobalRoleHeader />);
     mockBetween = signInB();
-    const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
+    const off = roleSession.subscribeRoleSession(() => written.push(
+      roleSession.getRoleSessionSnapshot() ? cachedName() : 'nobody',
+    ));
 
     await act(async () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.device.gymTabletSignedOutAt', newValue: '1' }));
@@ -231,7 +253,7 @@ describe('the session bar', () => {
     await act(async () => {});
     off();
     expect(written).not.toContain('Test Person A');
-    expect(roleSession.getRoleSessionSnapshot()?.role).toBe('coach');
+    expect(written).not.toContain('nobody');
   });
 });
 
