@@ -970,6 +970,31 @@ describe('assigning a drill requires an operational drill', () => {
     expect(assignButton().disabled).toBe(false);
   });
 
+  test('two blocked drills read "they have"', async () => {
+    await openAssignForm([DRILL, blocked, { ...blocked, drill_id: 'drill-nocue-2', name: 'Also no cue' }]);
+    expect(document.getElementById('assign-blocked-drills')?.textContent)
+      .toBe('Cannot be assigned until they have a coaching cue: No cue yet; Also no cue. Add one in the Drill Library.');
+  });
+
+  test('a later drill read that fails keeps the list already shown', async () => {
+    const base = assignFetch([DRILL], []);
+    let reads = 0;
+    await renderWithAthlete(jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/api/pilot/drills') && ++reads > 1) {
+        return { ok: false, status: 503, json: async () => ({ error: 'unavailable' }) } as Response;
+      }
+      return base(input, init);
+    }));
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+
+    expect(reads).toBe(2);
+    expect(screen.queryByText(/drill library did not load/)).toBeNull();
+    expect(option(/Rear-foot pivot/)).toBeTruthy();
+  });
+
   test('every drill blocked: says so and cannot be submitted', async () => {
     await openAssignForm([blocked]);
     expect(screen.getByText(/No drill can be assigned yet\. Each needs a coaching cue: No cue yet/)).toBeTruthy();

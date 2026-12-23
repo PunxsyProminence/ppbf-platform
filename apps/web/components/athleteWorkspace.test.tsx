@@ -951,7 +951,7 @@ describe('the opening screen (lane AS-8)', () => {
           : base(input, init)
       )) as unknown as typeof fetch;
       await renderAsOpened();
-      expect(await screen.findByText('Start training does not count you here. A class check-in or your coach does.')).toBeTruthy();
+      expect(await screen.findByText('Start training does not count you here. A class check-in counts once class starts; your coach can also mark you.')).toBeTruthy();
     });
   });
 

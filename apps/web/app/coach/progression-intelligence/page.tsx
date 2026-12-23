@@ -1555,7 +1555,7 @@ export default function CoachProgressionIntelligencePage() {
                     </select>
                     {blockedDrills.length > 0 && (
                       <p id="assign-blocked-drills" className="t-muted text-[length:var(--t-xs)]">
-                        {allDrillsBlocked ? 'No drill can be assigned yet. Each needs' : 'Cannot be assigned until it has'}{' '}
+                        {allDrillsBlocked ? 'No drill can be assigned yet. Each needs' : `Cannot be assigned until ${blockedDrills.length === 1 ? 'it has' : 'they have'}`}{' '}
                         a coaching cue: {blockedDrills.map((d) => d.name).join('; ')}. Add one in the{' '}
                         <Link href="/coach/drills" className="underline">Drill Library</Link>.
                       </p>
