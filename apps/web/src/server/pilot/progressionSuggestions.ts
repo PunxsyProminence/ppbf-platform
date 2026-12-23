@@ -343,6 +343,13 @@ export function deriveSuggestions(
   // other on the board to file a second open endurance gap. (Since Rule 7, a
   // readiness drop plus a load jump is Rule 7's card and Rule 1 stays silent,
   // so this guard is a belt behind that, not the path that normally decides.)
+  // It cannot fire today: Rule 1 is silent for every athlete whose ratio
+  // reaches LOAD_JUMP_RATIO (Rule 7 takes them, or an open recovery gap does),
+  // and every ratio is finite because a zero usual week gives no reading
+  // (weeklySessionLoad.ts, and CORE-13's ZERO_CHRONIC_LOAD). If that zero guard
+  // is ever removed, the Python twin's to_fixed
+  // (research/sim/ppbf_sim/js_compat.py) must still return JavaScript's strings
+  // for -0, 1e21 and above, and non-finite values.
   const athletesWithEnduranceSuggestion = new Set(
     suggestions.filter((s) => s.gap_type === 'endurance').map((s) => s.athlete_id),
   );
