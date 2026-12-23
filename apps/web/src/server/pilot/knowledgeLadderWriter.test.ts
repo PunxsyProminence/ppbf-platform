@@ -1,6 +1,10 @@
 // SHADOW build item 14, without a database: the payload restriction on `evaluation` (#2967 release gate 1), the lesson hold in
 // the writer (D2, D5), the switch, and the review point. The database half is knowledgeLadderWriter.pg.test.ts.
 
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
 import { LESSON_LABELS } from './learningPolicies';
 import {
   assertLadderEvaluation,
@@ -9,6 +13,7 @@ import {
   KNOWLEDGE_LADDER_WRITER_ENV,
   ladderEvaluation,
   lastClosedReviewPoint,
+  PATTERN_ENGINE_VERSION,
   writePatternSnapshots,
   type LadderSnapshotRow,
 } from './knowledgeLadderWriter';
@@ -147,6 +152,31 @@ describe('the switch is off by default', () => {
     const db = jest.requireMock('./db') as { withPoolClient: jest.Mock; query: jest.Mock };
     expect(db.withPoolClient).not.toHaveBeenCalled();
     expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('the engine version saved in algorithm_version', () => {
+  // Every snapshot names the engine that computed it. A change to patterns/fromStore.ts or any file under patterns/ it imports
+  // changes this hash, and fails here until PATTERN_ENGINE_VERSION is bumped and both lines below are updated together.
+  const ENGINE = { version: 'tiers@1', hash: 'd302563d228b191306da4de1f8fc0a4198a82392aa33ea1a97d29e0d80c9cbac' };
+
+  test('pins the tier engine\'s files', () => {
+    const dir = path.join(__dirname, 'patterns');
+    const seen = new Set<string>();
+    const visit = (file: string) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const [, spec] of fs.readFileSync(file, 'utf8').matchAll(/from '(\.[^']*)'/g)) {
+        const target = path.resolve(path.dirname(file), `${spec}.ts`);
+        if (target.startsWith(dir + path.sep) && fs.existsSync(target)) visit(target);
+      }
+    };
+    visit(path.join(dir, 'fromStore.ts'));
+    const files = [...seen].map((file) => path.relative(dir, file).split(path.sep).join('/')).sort();
+    const hash = createHash('sha256');
+    for (const file of files) hash.update(`${file}\0${fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')}\0`);
+    expect(files).toEqual(['episodes.ts', 'evidence.ts', 'fromStore.ts', 'inference/reliability.ts', 'tiers.ts', 'types.ts']);
+    expect({ version: PATTERN_ENGINE_VERSION, hash: hash.digest('hex') }).toEqual(ENGINE);
   });
 });
 

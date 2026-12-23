@@ -282,7 +282,7 @@ describe('with both bars in force', () => {
     )).rows;
     expect(row).toHaveLength(1);
     expect(row[0]).toMatchObject({
-      policy_kind: 'pattern_formation', tier: live.evaluation?.tier, cutoff_ok: true, algorithm_version: 'tiers@unreleased',
+      policy_kind: 'pattern_formation', tier: live.evaluation?.tier, cutoff_ok: true, algorithm_version: writer.PATTERN_ENGINE_VERSION,
       policy_id: live.bars.pattern?.policyId, policy_version: live.bars.pattern?.version,
       calibration_policy_id: live.bars.calibration?.policyId, calibration_policy_version: live.bars.calibration?.version,
       intervention_id: null, outcome_id: null, pattern_snapshot_id: null, lesson_label: null, ruling_c_verdict: null,

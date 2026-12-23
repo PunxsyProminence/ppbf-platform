@@ -217,14 +217,15 @@ function retryReason(error: unknown): string | null {
   return code === '23514' && constraint === EVIDENCE_CHANGED ? EVIDENCE_CHANGED : null;
 }
 
-/** The evaluator's version: the release commit the server runs (PPBF_RELEASE_SHA, set by the deploy workflows). */
-function algorithmVersion(env: Record<string, string | undefined>): string {
-  const sha = env.PPBF_RELEASE_SHA ?? '';
-  return `tiers@${/^[0-9a-f]{7,40}$/.test(sha) ? sha : 'unreleased'}`;
-}
+/**
+ * The tier engine's version, saved as every snapshot's algorithm_version. Bump it with any change to the engine:
+ * knowledgeLadderWriter.test.ts pins a hash of patterns/fromStore.ts and every file under patterns/ it imports, and fails
+ * until this and the hash are updated together. (Not the release commit: the release stamp the deploy sets is never read by
+ * the app; see DEPLOYMENT_ONLY in environmentInventory.workflow.test.ts.)
+ */
+export const PATTERN_ENGINE_VERSION = 'tiers@1';
 
 async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
-  const env = options.env ?? process.env;
   const activePolicies = await listActiveLearningPolicies(subject.organizationId);
   const gymReadings = standingBars(activePolicies).notEvaluated === null
     ? await listBehaviourReadingsForEvaluation(subject.organizationId, subject.behaviourKey)
@@ -250,7 +251,7 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
     calibrationPolicyId: standing.bars.calibration?.policyId ?? null,
     calibrationPolicyVersion: standing.bars.calibration?.version ?? null,
     evidenceCutoff: cutoff,
-    algorithmVersion: algorithmVersion(env),
+    algorithmVersion: PATTERN_ENGINE_VERSION,
     admittedObservationIds: admitted,
     tier: standing.evaluation.tier,
     lesson: null,

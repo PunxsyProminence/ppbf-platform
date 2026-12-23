@@ -168,7 +168,9 @@ const TABLE_FILES = [
 // The behaviour writer and the window module (PATTERN-1d-2, 1e): their refusals say whether an
 // athlete is marked present on a run (see TABLE_FILES). Only these files import either, and each
 // route among them is gated to the three staff roles (Overwatch 7084899452 point 3).
-// patternStanding.ts reads the reports for the tier engine; it files nothing and opens no window.
+// patternStanding.ts reads the reports for the tier engine; it files nothing and opens no window. knowledgeLadderWriter.ts
+// (SHADOW item 14) reads them the same way to save the standing in the knowledge ladder, through the staff-only
+// knowledge-ladder route; it too files no report and opens no window.
 const WRITER_IMPORT = /\bbehaviour(Observations|SampleWindows)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-keys/route.ts',
@@ -176,9 +178,11 @@ const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-patterns/route.ts',
   'app/api/pilot/coach/behaviour-windows/[windowId]/route.ts',
   'app/api/pilot/coach/behaviour-windows/route.ts',
+  'app/api/pilot/coach/knowledge-ladder/route.ts',
 ];
 const WRITER_MODULES = [
   'src/server/pilot/behaviourSampleWindows.ts',
+  'src/server/pilot/knowledgeLadderWriter.ts',
   'src/server/pilot/patternStanding.ts',
 ];
 
