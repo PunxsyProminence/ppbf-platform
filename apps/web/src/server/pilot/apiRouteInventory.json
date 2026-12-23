@@ -15414,7 +15414,7 @@
     "id": "app/api/pilot/shadow/knowledge-projection/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/knowledge-projection",
-    "gate": "requirePrincipal + requireRole(SHADOW_PROJECTION_READ_ROLES); getShadowKnowledgeProjection via listShadowEvents scope",
+    "gate": "requirePrincipal + requireRole(SHADOW_PROJECTION_READ_ROLES); getShadowKnowledgeProjection via listShadowEvents scope; knowledge ladder only with env flag PPBF_KNOWLEDGE_LADDER_READER_ENABLED and isKnowledgeLadderReader (coach, organization_admin, admin)",
     "rolesAdmitted": [
       "organization_admin",
       "admin",
@@ -15431,7 +15431,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "knowledge-projection/route.ts:146 requireRole; read-only POST. getShadowKnowledgeProjection (shadowReadModels.ts:851) is built on listShadowEvents, so resolveAthleteScope (:178) limits athlete-tied rows by role (coach athleteIdsForCoach etc.). entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents, so the family audit list, the hidden intake lines and the id-filter rule apply.",
+    "notes": "knowledge-projection/route.ts:146 requireRole; read-only POST. getShadowKnowledgeProjection (shadowReadModels.ts:851) is built on listShadowEvents, so resolveAthleteScope (:178) limits athlete-tied rows by role (coach athleteIdsForCoach etc.). entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents, so the family audit list, the hidden intake lines and the id-filter rule apply. SHADOW item 16: with PPBF_KNOWLEDGE_LADDER_READER_ENABLED=true (off by default) a staff caller (coach, organization_admin, admin) also gets ladder: readKnowledgeLadderStates (knowledgeLadderReader.ts) refuses every other role before reading, scopes to principal.organizationId and live athletes, and returns states and reason codes only. Every other caller, and everyone with the flag off, gets the answer as before.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
