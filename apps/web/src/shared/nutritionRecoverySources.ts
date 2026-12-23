@@ -105,8 +105,14 @@ export const NUTRITION_VALUES: readonly NutritionValue[] = [
     label: 'Weekly descent ceiling for a minor (exception path only; clinical guidance transferred)',
   },
   {
+    // D20 (SHADOW decision of 2026-12-22, build item 21): the cutoff is NATA 2011's (S7) and the wait MSHSAA 2025-26's (S9); only a refractometer
+    // reading can meet it (hydrationCheck.ts). The criterion only: the youth exception path this step belongs to waits for NUTRI-2 Question 3.
     key: 'HYDRATION_TEST_YOUTH', who: 'under_18', kind: 'default', sources: ['S7', 'S9'], shownBeside: ['S8', 'S12'],
-    value: { specificGravityBelow: 1.02, retestHours: 48, shownSpecificGravityNfhsPiaa: 1.025, shownSpecificGravityAapOptimal: 1.01, shownRetestHoursPiaaNataNcaa: 24 }, label: 'Urine specific gravity before a body-fat entry (PPBF composite of the strictest cited values, PROPOSED)',
+    value: {
+      specificGravityBelow: 1.02, retestHours: 48, acceptedMethod: 'refractometer', cutoffSource: 'S7', retestSource: 'S9',
+      shownSpecificGravityNfhsPiaa: 1.025, shownSpecificGravityAapOptimal: 1.01, shownRetestHoursPiaaNataNcaa: 24,
+    },
+    label: 'Urine specific gravity before a body-fat entry (PPBF composite of the strictest cited values, PROPOSED)',
   },
   {
     key: 'BODY_FAT_FLOOR_YOUTH', who: 'under_18', kind: 'default', sources: ['S8'], shownBeside: ['S9', 'S12', 'S7'],

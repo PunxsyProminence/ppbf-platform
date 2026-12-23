@@ -100,7 +100,10 @@ describe('the pinned values', () => {
     expect(nutritionValue('SLEEP_8_12')?.pendingQuestion).toBe(2);
     expect(v('DESCENT_CEILING')).toEqual({ percentBodyMassPerWeek: 1.5 });
     expect(v('DESCENT_CEILING_YOUTH')).toMatchObject({ percentBodyMassPerWeek: 1.5, kgPerWeekGrowing: 0.45, kgPerWeekMature: 0.9 });
-    expect(v('HYDRATION_TEST_YOUTH')).toMatchObject({ specificGravityBelow: 1.02, retestHours: 48, shownSpecificGravityNfhsPiaa: 1.025, shownSpecificGravityAapOptimal: 1.01, shownRetestHoursPiaaNataNcaa: 24 });
+    expect(v('HYDRATION_TEST_YOUTH')).toEqual({
+      specificGravityBelow: 1.02, retestHours: 48, acceptedMethod: 'refractometer', cutoffSource: 'S7', retestSource: 'S9',
+      shownSpecificGravityNfhsPiaa: 1.025, shownSpecificGravityAapOptimal: 1.01, shownRetestHoursPiaaNataNcaa: 24,
+    });
     expect(v('BODY_FAT_FLOOR_YOUTH')).toMatchObject({ percentMale: 7, percentFemale: 19, shownPercentFemaleAlt: 12, shownPercentFemaleLowestAdolescent: 14 });
     expect(v('MACRO_REF_YOUTH')).toEqual({ carbohydrateGPerKgDay: { low: 6, high: 10 }, proteinGPerKgDay: { low: 0.85, high: 1.7 }, fatGPerKgDay: 1 });
     expect(v('DESCENT_ADULT_RANGE')).toEqual({ kgPerWeek: { low: 0.5, high: 1 } });
