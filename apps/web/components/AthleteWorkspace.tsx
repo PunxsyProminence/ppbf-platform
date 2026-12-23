@@ -1630,7 +1630,8 @@ export default function AthleteWorkspace() {
   const [gymTodayOpen, setGymTodayOpen] = useState(false);
   const gymTodayId = React.useId();
   // Who is on the floor: one read for the page, drawn beside I'm here or in Gym today.
-  const onTheFloorRead = useOnTheFloorRead('athlete', Boolean(backendAthleteId));
+  const [floorRevision, setFloorRevision] = useState(0);
+  const onTheFloorRead = useOnTheFloorRead('athlete', Boolean(backendAthleteId), floorRevision);
 
   /* ONE SESSION WRITE AT A TIME. A note publication and check-out both send
      the WHOLE session row to /api/pilot/sessions/update, and the server applies
@@ -1895,7 +1896,12 @@ export default function AthleteWorkspace() {
   // I'm here's own state (a press in flight, its answer), held here: the card
   // is drawn in My Corner on How I feel today and before the rail on the
   // other Today tabs (ARRIVAL-1 PR b), and a tab change must not drop it.
-  const imHereState = useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule });
+  const imHereState = useImHere({
+    athleteId: backendAthleteId,
+    schedule: todaySchedule.read,
+    onReload: reloadTodaySchedule,
+    onMarked: () => setFloorRevision((current) => current + 1),
+  });
   // Back on Today, the I'm here card reads afresh, as it did when it held its
   // own read; the first visit is the read above.
   const wasOnToday = useRef(activeGroup === 'today');
@@ -3570,6 +3576,7 @@ export default function AthleteWorkspace() {
      false after a check-out. */
   const gymToday = gymDayIso(new Date());
   const checkedOutToday = storedSessions.some((session) => session.completed && gymDayIso(session.createdAt) === gymToday);
+  const trainingStartedToday = storedSessions.some((session) => gymDayIso(session.createdAt) === gymToday);
   /* When the latest of today's check-outs happened: checked_out_at, the same
      stamp the session details show. updated_at is not it -- an auto-close
      writes updated_at at the sweep time. A session with no checked_out_at
@@ -4066,7 +4073,7 @@ export default function AthleteWorkspace() {
             here on Today, drawn on Today only; not drawn or read without the athlete's own record (FN-0
             check 8). On How I feel today it is in "Gym today" below instead (ARRIVAL-1 PR b). Read once,
             by the workspace, so neither a tab change nor that move reads it again (FN0-Q2 A). */}
-        {backendAthleteId && !arrivalOrder ? <OnTheFloorLine reader="athlete" visible={activeGroup === 'today'} read={onTheFloorRead} /> : null}
+        {backendAthleteId && !arrivalOrder ? <OnTheFloorLine reader="athlete" visible={activeGroup === 'today'} trainingStartedToday={trainingStartedToday} read={onTheFloorRead} /> : null}
 
         {/* GROUP NAVIGATION — floor-sized targets (Law 5), two levels. Under
             My Corner where it is drawn, else under the header and the hold and
@@ -4166,7 +4173,7 @@ export default function AthleteWorkspace() {
             hidden={arrivalOrder && !gymTodayOpen}
             className={cx('space-y-[var(--s6)]', arrivalOrder && 'mt-[var(--s4)]')}
           >
-            {backendAthleteId && arrivalOrder ? <OnTheFloorLine reader="athlete" read={onTheFloorRead} /> : null}
+            {backendAthleteId && arrivalOrder ? <OnTheFloorLine reader="athlete" trainingStartedToday={trainingStartedToday} read={onTheFloorRead} /> : null}
 
             {/* Notices are posted paper on the leather wall. */}
             <AnnouncementBanner

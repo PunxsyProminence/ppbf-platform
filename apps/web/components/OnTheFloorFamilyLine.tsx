@@ -34,7 +34,7 @@ export interface FloorChild {
 
 type Props =
   | { readonly reader: 'parent'; readonly childList: readonly FloorChild[] }
-  | { readonly reader: 'athlete'; readonly visible?: boolean };
+  | { readonly reader: 'athlete'; readonly visible?: boolean; readonly trainingStartedToday?: boolean };
 
 export type OnTheFloorRead =
   | { readonly state: 'loading' }
@@ -49,6 +49,9 @@ export const ON_THE_FLOOR_FAMILY_WORDS = {
   youNot: "You're not counted on the floor right now.",
   youChecking: "Checking whether you're on the floor...",
   youFailed: "Whether you're on the floor could not be checked just now.",
+  /* Under youNot, only once training was started today (UI walk U-08): a
+     started session is not a floor mark (onTheFloor.ts reads runs and the register). */
+  youStartedNotCounted: 'Start training does not count you here. A class check-in or your coach does.',
 } as const;
 
 function answerFits(reader: Props['reader'], value: unknown): value is readonly string[] | boolean {
@@ -61,9 +64,10 @@ function answerFits(reader: Props['reader'], value: unknown): value is readonly 
  * (the athlete workspace: beside I'm here, or in "Gym today" on How I feel
  * today, ARRIVAL-1 PR b). Not asked while `enabled` is false (no athlete
  * record: FN-0 check 8). Moving the line between places does not read it
- * again; only a page open or refresh does (FN0-Q2 A).
+ * again; only a page open or refresh does (FN0-Q2 A), and the athlete's own
+ * "I'm here" (`revision`), which would otherwise leave the line wrong (U-08).
  */
-export function useOnTheFloorRead(reader: Props['reader'], enabled = true): OnTheFloorRead {
+export function useOnTheFloorRead(reader: Props['reader'], enabled = true, revision = 0): OnTheFloorRead {
   const [read, setRead] = useState<OnTheFloorRead>({ state: 'loading' });
 
   useEffect(() => {
@@ -90,7 +94,7 @@ export function useOnTheFloorRead(reader: Props['reader'], enabled = true): OnTh
       }
     })();
     return () => controller.abort();
-  }, [reader, enabled]);
+  }, [reader, enabled, revision]);
 
   return read;
 }
@@ -108,7 +112,11 @@ export function OnTheFloorLine(props: Props & { readonly read: OnTheFloorRead })
     if (props.visible === false) return null;
     if (read.state === 'loading') lines = [ON_THE_FLOOR_FAMILY_WORDS.youChecking];
     else if (read.state === 'failed') lines = [ON_THE_FLOOR_FAMILY_WORDS.youFailed];
-    else lines = [read.onTheFloor === true ? ON_THE_FLOOR_FAMILY_WORDS.youOn : ON_THE_FLOOR_FAMILY_WORDS.youNot];
+    else if (read.onTheFloor === true) lines = [ON_THE_FLOOR_FAMILY_WORDS.youOn];
+    else {
+      lines = [ON_THE_FLOOR_FAMILY_WORDS.youNot];
+      if (props.trainingStartedToday) lines.push(ON_THE_FLOOR_FAMILY_WORDS.youStartedNotCounted);
+    }
   } else {
     const children = props.childList;
     if (read.state === 'loading') lines = children.map((child) => ON_THE_FLOOR_FAMILY_WORDS.childChecking(child.name));

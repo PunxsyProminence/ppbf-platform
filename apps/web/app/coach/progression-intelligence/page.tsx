@@ -5,6 +5,7 @@ import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
@@ -349,7 +350,6 @@ export default function CoachProgressionIntelligencePage() {
   // did not answer is "failed". Try again raises the attempt number, which reads the roster alone.
   const [rosterRead, setRosterRead] = useState<'loading' | 'loaded' | 'failed'>('loading');
   const [rosterAttempt, setRosterAttempt] = useState(0);
-  const [drillsAttempt, setDrillsAttempt] = useState(0);
   const rosterRetryRef = useRef<HTMLButtonElement | null>(null);
   const rosterFocusRef = useRef(false);
   const [drills, setDrills] = useState<DrillLibraryItem[]>([]);
@@ -395,7 +395,8 @@ export default function CoachProgressionIntelligencePage() {
   const [errorMessage, setErrorMessage] = useState('');
   // A refused or incomplete assign is said beside the Assign drill button, not
   // only in the header the coach has scrolled past (UI walk U-02).
-  const [assignError, setAssignError] = useState<{ athleteId: string; message: string } | null>(null);
+  // Tied to the selection that was submitted, so it never stands beside another gap or drill.
+  const [assignError, setAssignError] = useState<{ athleteId: string; gapId: string; drillId: string; message: string } | null>(null);
   const assignErrorRef = useRef<HTMLParagraphElement | null>(null);
   useEffect(() => {
     if (assignError) assignErrorRef.current?.focus();
@@ -551,23 +552,25 @@ export default function CoachProgressionIntelligencePage() {
   }, [rosterRead, roster]);
 
   // The drill library. A drill list that did not load is fatal for assigning, which requires a drill, so say so.
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const res = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include', signal: controller.signal });
-        if (!res.ok) throw new Error('drills not read');
-        const data = (await res.json()) as { items?: DrillLibraryItem[] };
-        if (controller.signal.aborted) return;
-        setDrills((data.items ?? []).filter((d) => d.active !== false));
-        setDrillsLoaded(true);
-      } catch {
-        if (controller.signal.aborted) return;
-        setDrillsLoadFailed(true);
-      }
-    })();
-    return () => controller.abort();
-  }, [drillsAttempt]);
+  // Read on load, again on return to the page and when the assign form opens, so which drills need a cue
+  // is current (UI walk U-02). A later read that fails keeps the list already shown.
+  const drillsReadRef = useRef(false);
+  const loadDrills = useCallback(async (signal: AbortSignal) => {
+    try {
+      const res = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include', signal });
+      if (!res.ok) throw new Error('drills not read');
+      const data = (await res.json()) as { items?: DrillLibraryItem[] };
+      if (signal.aborted) return;
+      drillsReadRef.current = true;
+      setDrills((data.items ?? []).filter((d) => d.active !== false));
+      setDrillsLoaded(true);
+      setDrillsLoadFailed(false);
+    } catch {
+      if (signal.aborted || drillsReadRef.current) return;
+      setDrillsLoadFailed(true);
+    }
+  }, []);
+  const reloadDrills = useRereadOnReturn(loadDrills);
 
   // Load deterministic suggestions once per visit. Best-effort: a coach with
   // no suggestions endpoint sees the same page they always did.
@@ -867,7 +870,7 @@ export default function CoachProgressionIntelligencePage() {
     setAssignedUnderHold(null);
     setAssignedNotes(null);
     if (!selectedAthlete || !assignForm.gap_id || !assignForm.drill_id) {
-      setAssignError({ athleteId: selectedAthlete, message: 'Select a gap and a drill from this gym\'s library' });
+      setAssignError({ athleteId: selectedAthlete, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message: 'Select a gap and a drill from this gym\'s library' });
       return;
     }
     const athleteId = selectedAthlete;
@@ -922,7 +925,7 @@ export default function CoachProgressionIntelligencePage() {
       await reloadAthleteData(athleteId);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to assign drill';
-      if (selectedAthleteRef.current === athleteId) setAssignError({ athleteId, message });
+      if (selectedAthleteRef.current === athleteId) setAssignError({ athleteId, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message });
       else setErrorMessage(failureFor(athleteId, message));
     } finally {
       setBusy(false);
@@ -1172,6 +1175,10 @@ export default function CoachProgressionIntelligencePage() {
   // The drill the coach picked, so its wording can be SHOWN -- as what the
   // athlete will read -- without being editable.
   const pickedDrill = drills.find((d) => d.drill_id === assignForm.drill_id) ?? null;
+  const blockedDrills = drills.filter((d) => d.needs_cue);
+  const allDrillsBlocked = drills.length > 0 && blockedDrills.length === drills.length;
+  const shownAssignError = assignError && assignError.athleteId === selectedAthlete
+    && assignError.gapId === assignForm.gap_id && assignError.drillId === assignForm.drill_id ? assignError.message : '';
   const pickedKey = pickedDrill ? `picked:${pickedDrill.drill_id}` : null;
   const pickedOpen = pickedKey !== null && instruction.openKey === pickedKey;
 
@@ -1370,6 +1377,7 @@ export default function CoachProgressionIntelligencePage() {
                         instruction.close({ returnFocus: false });
                       }
                       setAssignError(null);
+                      if (!showAssignForm) reloadDrills();
                       setShowAssignForm((v) => !v);
                       if (!showAssignForm && openGaps.length === 1) {
                         setAssignForm((prev) => ({ ...prev, gap_id: openGaps[0].gap_id }));
@@ -1480,7 +1488,7 @@ export default function CoachProgressionIntelligencePage() {
                     className="btn btn--ghost mt-[var(--s3)]"
                     onClick={() => {
                       setDrillsLoadFailed(false);
-                      setDrillsAttempt((n) => n + 1);
+                      reloadDrills();
                     }}
                   >
                     Try again
@@ -1517,6 +1525,7 @@ export default function CoachProgressionIntelligencePage() {
                       value={assignForm.gap_id}
                       onChange={(e) => { setAssignError(null); setAssignForm((prev) => ({ ...prev, gap_id: e.target.value })); }}
                       className="select"
+                      disabled={busy}
                     >
                       <option value="">Select gap…</option>
                       {openGaps.map((g) => (
@@ -1534,6 +1543,8 @@ export default function CoachProgressionIntelligencePage() {
                       onChange={(e) => { setAssignError(null); onLibraryPick(e.target.value); }}
                       className="select"
                       required
+                      disabled={busy}
+                      aria-describedby={blockedDrills.length > 0 ? 'assign-blocked-drills' : undefined}
                     >
                       <option value="">Select a drill…</option>
                       {drills.map((d) => (
@@ -1542,9 +1553,10 @@ export default function CoachProgressionIntelligencePage() {
                         </option>
                       ))}
                     </select>
-                    {drills.some((d) => d.needs_cue) && (
-                      <p className="t-muted text-[length:var(--t-xs)]">
-                        A drill marked &ldquo;needs a cue&rdquo; cannot be assigned until a coaching cue is added in the{' '}
+                    {blockedDrills.length > 0 && (
+                      <p id="assign-blocked-drills" className="t-muted text-[length:var(--t-xs)]">
+                        {allDrillsBlocked ? 'No drill can be assigned yet. Each needs' : 'Cannot be assigned until it has'}{' '}
+                        a coaching cue: {blockedDrills.map((d) => d.name).join('; ')}. Add one in the{' '}
                         <Link href="/coach/drills" className="underline">Drill Library</Link>.
                       </p>
                     )}
@@ -1623,12 +1635,12 @@ export default function CoachProgressionIntelligencePage() {
                       />
                     </div>
                   </div>
-                  {assignError && assignError.athleteId === selectedAthlete && (
+                  {shownAssignError && (
                     <p ref={assignErrorRef} role="alert" tabIndex={-1} className="t-body font-semibold text-[var(--restricted-ink)]">
-                      {assignError.message}
+                      {shownAssignError}
                     </p>
                   )}
-                  <button type="button" onClick={() => void handleAssignDrill()} className="btn w-full" disabled={busy}>
+                  <button type="button" onClick={() => void handleAssignDrill()} className="btn w-full" disabled={busy || allDrillsBlocked}>
                     Assign drill
                   </button>
                 </div>
