@@ -34,9 +34,11 @@ jest.mock('./http', () => {
 
 import { NextRequest } from 'next/server';
 
+import { gymDayIso } from '../../lib/gymTime';
 import { POST } from '../../../app/api/pilot/progression/gaps/route';
 import type { PilotPrincipal } from './auth';
 import { closePool, query } from './db';
+import { getDatedTransferReadout } from './falseProgress';
 import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
 import { getGapSuggestions, readSuggestionInputs } from './progressionSuggestions';
@@ -50,6 +52,7 @@ const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedd
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const DATABASE_NAME = 'ppbf_test_suggestion_confirm';
 
+const SELF_REPORT = 'athlete_post_session_self_report';
 const ORG_ID = 'org-confirm';
 const COACH_ID = 'acct-confirm-coach';
 const DRILL_ID = 'drill-confirm';
@@ -263,18 +266,73 @@ it('refuses a card whose numbers changed after it was shown', async () => {
   expect(await send(await shownCard('ATH-CHANGED'))).toBe(201);
 });
 
-// Every rule's read now also returns its newest record date (D22); run them all on real SQL.
-it('reads each rule\'s newest record date from the real schema', async () => {
+// D7: the evidence is read after the lock, so a change made while a confirm waits is seen.
+it('refuses a card whose evidence changed while the confirm waited for the lock', async () => {
+  await seedStalledAthlete('ATH-WAIT');
+  await assignDrill({
+    organizationId: ORG_ID, gapId: 'gap-ATH-WAIT', athleteId: 'ATH-WAIT', assignedByAccountId: COACH_ID,
+    drillId: DRILL_ID, repCount: 30, durationMinutes: 15, dueDate: '2026-10-02',
+  });
+  const card = await shownCard('ATH-WAIT');
+  const lock = `(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`;
+  await seededClient.query(`select pg_advisory_lock${lock}`, [ORG_ID, 'ATH-WAIT']);
+  const pending = send(card);
+  try {
+    for (let tries = 0; ; tries += 1) {
+      const { rows } = await seededClient.query(`select 1 from pg_locks where locktype = 'advisory' and not granted`);
+      if (rows.length > 0) break;
+      if (tries > 500) throw new Error('the confirm never waited for the lock');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await seededClient.query(
+      `update pilot.drill_assignments set status = 'cancelled'
+        where organization_id = $1 and athlete_id = 'ATH-WAIT' and due_date = '2026-10-02'`,
+      [ORG_ID],
+    );
+  } finally {
+    await seededClient.query(`select pg_advisory_unlock${lock}`, [ORG_ID, 'ATH-WAIT']);
+  }
+  expect(await pending).toBe(409);
+  expect(await filed('ATH-WAIT')).toBe(0);
+});
+
+// D22: two dated rows behind each read; the card must carry the newer day.
+it('reads the newest record day behind each rule from the real schema', async () => {
   await seedStalledAthlete('ATH-DATES');
-  const inputs = await readSuggestionInputs(ORG_ID, ['ATH-DATES']);
-  expect(inputs.loadCoverage.every((row) => row.newest_day === null)).toBe(true);
-  await seededClient.query(
-    `insert into pilot.athlete_check_ins (organization_id, check_in_id, athlete_id, checked_in_on, energy)
-     values ($1, 'ci-dates', 'ATH-DATES', current_date - 3, 3)`,
-    [ORG_ID],
+  const day = (ago: number) => gymDayIso(new Date(Date.now() - ago * 86_400_000))!;
+  const add = (table: string, columns: string, values: string, params: unknown[]) => seededClient.query(
+    `insert into pilot.${table} (organization_id, athlete_id, ${columns}) values ($1, 'ATH-DATES', ${values})`,
+    [ORG_ID, ...params],
   );
-  const [wellness] = (await readSuggestionInputs(ORG_ID, ['ATH-DATES'])).wellnessWindows;
-  expect(wellness.newest_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  for (const [n, ago] of [9, 3].entries()) {
+    await add('readiness', 'readiness_id, score, category, measured_at, method, recorded_by_account_id, reliability_status, validity_status',
+      `gen_random_uuid(), 3, 'general', ($2::date + time '12:00') at time zone 'America/New_York', 'staff_entered_intake', $3, 'ESTABLISHED', 'ESTABLISHED'`,
+      [day(ago), COACH_ID]);
+    await add('athlete_check_ins', 'check_in_id, checked_in_on, energy', `$2, $3::date, 3`, [`ci-${n}`, day(ago)]);
+    await add('training_attempts', 'attempt_id, context_type, metric_kind, direction, target_value, achieved_value, made, recorded_by_account_id, attempted_at',
+      `gen_random_uuid(), 'drill_assignment', 'rounds', 'at_least', 3, 4, true, $3, ($2::date + time '12:00') at time zone 'America/New_York'`,
+      [day(ago), COACH_ID]);
+  }
+  await add('athlete_check_ins', 'check_in_id, checked_in_on, soreness', `'ci-sore', $2::date, 2`, [day(8)]);
+  for (const ago of [6, 4]) {
+    await add('attendance', 'attendance_id, attendance_date, status', `gen_random_uuid(), $2::date, 'present'`, [day(ago)]);
+  }
+  for (const [n, ago] of [6, 5].entries()) {
+    await add('sessions', 'session_id, date, rpe, rpe_method, notes, completed_flag, created_at, updated_at, duration_minutes',
+      `$2, $3::date, 5, $4, 'n', true, now(), now(), 30`, [`s-${n}`, day(ago), SELF_REPORT]);
+  }
+  // Open today and marked present: it counts as nothing attended yet, so it dates nothing.
+  await add('sessions', 'session_id, date, rpe_method, notes, completed_flag, created_at, updated_at',
+    `'s-open', $2::date, 'UNKNOWN', 'n', false, now(), now()`, [day(0)]);
+  await add('attendance', 'attendance_id, attendance_date, status', `gen_random_uuid(), $2::date, 'present'`, [day(0)]);
+
+  const inputs = await readSuggestionInputs(ORG_ID, ['ATH-DATES']);
+  expect(inputs.rollup[0]).toMatchObject({ readiness_newest_day: day(3), training_newest_day: day(0) });
+  expect(inputs.wellnessWindows[0]).toMatchObject({ energy_newest_day: day(3), soreness_newest_day: day(8) });
+  expect(inputs.weeklyLoads.find((row) => row.week_index === 0)?.newest_day).toBe(day(5));
+  expect(inputs.loadCoverage.find((row) => row.week_index === 0)?.newest_day).toBe(day(4));
+  const transfer = await getDatedTransferReadout(ORG_ID, 'ATH-DATES');
+  expect(transfer.find((row) => row.metric_kind === 'rounds')?.newest_day).toBe(day(3));
 });
 
 // More confirms than the pool has connections (10): each must hold only its

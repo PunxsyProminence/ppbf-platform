@@ -9,7 +9,6 @@ import {
   familyGapDescription,
   getFamilyGapReaders,
   readAthleteDobForFamilyWording,
-  readSuggestionInputs,
 } from '@/src/server/pilot/progressionSuggestions';
 import { assertSuggestionStillConfirmable } from '@/src/server/pilot/suggestionBoard';
 
@@ -92,12 +91,8 @@ export async function POST(request: NextRequest) {
     // now, under a lock so two confirms at once cannot both file it. The lock is
     // per athlete because rules silence each other across gap types. A gap the
     // coach files by hand is never checked, locked or blocked.
-    // The rule inputs are read first, through the pool: inside the transaction
-    // only its one connection is used, so confirms cannot starve the pool.
-    const inputs = body.detected_from?.startsWith('deterministic_rule:')
-      ? await readSuggestionInputs(principal.organizationId, [body.athlete_id])
-      : null;
-    const gap = inputs
+    const suggested = body.detected_from?.startsWith('deterministic_rule:');
+    const gap = suggested
       ? await withTransaction(async (client) => {
         await client.query(
           `select pg_advisory_xact_lock(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`,
@@ -110,7 +105,6 @@ export async function POST(request: NextRequest) {
           gapType: body.gap_type!,
           gapDescription: body.gap_description!,
           detectionData: body.detection_data,
-          inputs,
         }, client);
         return create(client);
       })

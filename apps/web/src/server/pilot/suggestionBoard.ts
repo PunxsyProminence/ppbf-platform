@@ -4,12 +4,11 @@ import { gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import { readCapForEntry } from './athleteContactCaps';
 import { MINOR_LIMIT_TYPES, readAthleteMinorLimits, type MinorLimitType } from './athleteMinorLimits';
+import { readOnClient } from './db';
 import { ConflictError } from './errors';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
 import {
   deriveFromInputs,
-  getClosedGapDays,
-  getOpenGapTypes,
   LOAD_SIGNAL_WINDOW_DAYS,
   readinessDropped,
   readSuggestionInputs,
@@ -20,7 +19,7 @@ import {
 } from './progressionSuggestions';
 import { getActiveTrainingHold } from './trainingHolds';
 import { readLoadWaiting } from './weeklySessionLoad';
-import { readWellnessDeclines } from './wellnessTrend';
+import { readWellnessDeclines, WELLNESS_TREND_ITEMS } from './wellnessTrend';
 
 // The coach's Suggested Gaps board (build item 18: D7 A and D22 A, 2026-12-22).
 //
@@ -107,7 +106,8 @@ function evidenceDay(card: GapSuggestion & { blocked: string[] }, inputs: Sugges
     case 'load_up_wellness_down':
       return newest([
         load(),
-        ...mine(inputs.wellnessWindows).map((row) => row.newest_day),
+        ...WELLNESS_TREND_ITEMS.filter((item) => `${item}_recent_avg` in card.evidence)
+          .flatMap((item) => mine(inputs.wellnessWindows).map((row) => row[`${item}_newest_day`])),
         'readiness_late_avg' in card.evidence ? readiness() : '',
       ]);
   }
@@ -223,10 +223,11 @@ function sameEvidence(current: Record<string, number | string>, sent: Record<str
  * athlete on the records as they are now. Warnings are not re-checked because
  * they never block.
  *
- * Runs inside the confirm's locked transaction and must use only `client`: a
- * second pool connection here can deadlock the pool under many confirms. So
- * the rule inputs are read before the transaction, and only what another
- * confirm can change (open gap types, closed gap days) is read again.
+ * Runs inside the confirm's locked transaction. The athlete's rule evidence is
+ * read after the lock, on the transaction's own connection (a second pool
+ * connection here can deadlock the pool under many confirms). The evidence is
+ * mostly counts and averages, which row locks cannot hold, so a change that
+ * commits between this read and the commit is not seen.
  */
 export async function assertSuggestionStillConfirmable(input: {
   organizationId: string;
@@ -235,14 +236,9 @@ export async function assertSuggestionStillConfirmable(input: {
   gapType: string;
   gapDescription: string;
   detectionData?: Record<string, unknown>;
-  inputs: SuggestionInputs;
 }, client: PoolClient): Promise<void> {
   const rule = ruleFromDetectedFrom(input.detectedFrom);
-  const inputs: SuggestionInputs = {
-    ...input.inputs,
-    openGaps: await getOpenGapTypes(input.organizationId, [input.athleteId], client),
-    closedGapDays: await getClosedGapDays(input.organizationId, [input.athleteId], client),
-  };
+  const inputs = await readOnClient(client, () => readSuggestionInputs(input.organizationId, [input.athleteId]));
   const current = deriveFromInputs(input.organizationId, inputs);
   const card = current.find((s) =>
     s.rule === rule

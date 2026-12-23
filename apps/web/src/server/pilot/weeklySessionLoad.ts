@@ -218,7 +218,7 @@ export async function getWeeklyLoadCoverage(
             coalesce(sum(case when s.day is not null then s.counted when p.day is not null then 1 else 0 end), 0)::int as attended,
             coalesce(sum(s.rated), 0)::int as rated,
             count(md.day)::int as marked_days,
-            (max(w.day) filter (where s.counted > 0 or p.day is not null))::date::text as newest_day
+            (max(w.day) filter (where case when s.day is not null then s.counted > 0 else p.day is not null end))::date::text as newest_day
        from window_days w
        left join sessions_by_day s on s.athlete_id = w.athlete_id and s.day = w.day
        left join present_days p on p.athlete_id = w.athlete_id and p.day = w.day

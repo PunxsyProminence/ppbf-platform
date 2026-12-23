@@ -299,7 +299,7 @@ describe('POST /api/pilot/progression/gaps suggestion re-check', () => {
     mockRecheck.mockResolvedValueOnce(undefined);
     expect((await post('deterministic_rule:assignments_stalled')).status).toBe(201);
     expect(mockRecheck).toHaveBeenCalledWith(
-      expect.objectContaining({ athleteId: 'ath-1', gapType: 'mental', inputs: {} }),
+      expect.objectContaining({ athleteId: 'ath-1', gapType: 'mental' }),
       expect.anything(),
     );
   });

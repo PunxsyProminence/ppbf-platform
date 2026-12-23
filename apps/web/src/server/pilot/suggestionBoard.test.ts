@@ -6,13 +6,17 @@
 import { gymDayIso } from '../../lib/gymTime';
 import { readCapForEntry } from './athleteContactCaps';
 import { readAthleteMinorLimits } from './athleteMinorLimits';
+import { readOnClient } from './db';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
 import { deriveFromInputs, readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
 import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
 import { getActiveTrainingHold } from './trainingHolds';
 import { readLoadWaiting, type WeeklyCoverageRow, type WeeklyLoadRow } from './weeklySessionLoad';
 
-jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+jest.mock('./db', () => ({
+  query: jest.fn(), queryOne: jest.fn(),
+  readOnClient: jest.fn((_client: unknown, fn: () => Promise<unknown>) => fn()),
+}));
 jest.mock('./progressionSuggestions', () => {
   const actual = jest.requireActual('./progressionSuggestions');
   return { ...actual, readSuggestionInputs: jest.fn() };
@@ -177,11 +181,46 @@ describe('getSuggestionBoard', () => {
     inputsRead.mockResolvedValue(inputs({
       weeklyLoads: weeks,
       loadCoverage: [...coverage('r7', [FULL, FULL, FULL, FULL, FULL]), ...coverage('jump', [FULL, FULL, FULL, FULL, FULL])],
-      wellnessWindows: [{ ...declined, athlete_id: 'r7', newest_day: '2026-12-20' }],
+      wellnessWindows: [{ ...declined, athlete_id: 'r7', energy_newest_day: '2026-12-20' }],
     }));
     const board = await getSuggestionBoard(actor, ['r7', 'jump']);
     expect(board.map((card) => [card.rule, card.evidence_day])).toEqual([
       ['load_up_wellness_down', '2026-12-20'], ['load_jumped', '2026-12-12'],
+    ]);
+  });
+
+  // Rule 7 from the readiness drop alone, from wellness alone, or both: only those dates count.
+  const drop = {
+    athlete_id: 'w', readiness_early_avg: 4, readiness_late_avg: 2, readiness_early_count: 3, readiness_late_count: 3,
+    training_days_early: 0, training_days_late: 0, training_days_recorded_late: 0, readiness_newest_day: '2026-12-10',
+  };
+  const jumped = {
+    weeklyLoads: [{ ...load('w', 0, 900), newest_day: '2026-12-05' }, load('w', 1), load('w', 2), load('w', 3)],
+    loadCoverage: coverage('w', [FULL, FULL, FULL, FULL, FULL]),
+  };
+  const steady = { ...declined, energy_recent_avg: 4, energy_newest_day: '2026-12-20', soreness_newest_day: '2026-12-21' };
+  const ruleSevenDay = async (over: Partial<SuggestionInputs>) => {
+    inputsRead.mockResolvedValue(inputs({ ...jumped, ...over }));
+    return (await getSuggestionBoard(actor, ['w'])).find((c) => c.rule === 'load_up_wellness_down')!.evidence_day;
+  };
+
+  it('ignores newer wellness dates on a readiness-only Rule 7 card', async () => {
+    expect(await ruleSevenDay({ rollup: [drop] as never, wellnessWindows: [steady] })).toBe('2026-12-10');
+  });
+
+  it('counts only the wellness item that fell, beside the readiness drop', async () => {
+    const tired = { ...declined, energy_newest_day: '2026-12-12', soreness_newest_day: '2026-12-21' };
+    expect(await ruleSevenDay({ rollup: [drop] as never, wellnessWindows: [tired] })).toBe('2026-12-12');
+  });
+
+  it('dates each failed transfer metric from its own attempts', async () => {
+    const failed = (metric_kind: string, newest_day: string) => ({
+      athlete_id: 'a', metric_kind, controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9, newest_day,
+    });
+    inputsRead.mockResolvedValue(inputs({ transferFailures: [failed('jab', '2026-11-01'), failed('kick', '2026-12-01')] }));
+    const board = await getSuggestionBoard(actor, ['a']);
+    expect(board.map((c) => [c.evidence.metric_kind, c.evidence_day])).toEqual([
+      ['kick', '2026-12-01'], ['jab', '2026-11-01'],
     ]);
   });
 
@@ -251,13 +290,11 @@ describe('sortBoard tie-breaks', () => {
 });
 
 describe('assertSuggestionStillConfirmable', () => {
-  // The transaction's client: the only reads the re-check makes.
-  let openRows: { athlete_id: string; gap_type: string }[] = [];
-  const client = { query: jest.fn() };
+  // The transaction's client; the reads are mocked, so it is only handed on.
+  const client = {};
   // Set per test: the file's beforeEach resets every mock.
   beforeEach(() => {
-    openRows = [];
-    client.query.mockImplementation(async (sql: string) => ({ rows: sql.includes("'identified'") ? openRows : [] }));
+    (readOnClient as jest.Mock).mockImplementation((_client: unknown, fn: () => Promise<unknown>) => fn());
   });
   // What the page would send: the card as derived from `shown` (default: the records at confirm).
   const check = async (
@@ -269,7 +306,6 @@ describe('assertSuggestionStillConfirmable', () => {
     return assertSuggestionStillConfirmable({
       organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${rule}`, gapType,
       gapDescription: card?.suggested_description ?? '', detectionData: card?.evidence ?? detectionData,
-      inputs: current,
     }, client as never);
   };
 
@@ -282,9 +318,10 @@ describe('assertSuggestionStillConfirmable', () => {
   it('refuses a description or evidence that is not the current card\'s', async () => {
     const now = inputs({ stalled: [stalled('a', '2026-12-01')] });
     const [card] = deriveFromInputs('org-1', now);
+    inputsRead.mockResolvedValue(now);
     const send = (gapDescription: string, detectionData?: Record<string, unknown>) => assertSuggestionStillConfirmable({
       organizationId: 'org-1', athleteId: 'a', detectedFrom: 'deterministic_rule:assignments_stalled', gapType: 'mental',
-      gapDescription, detectionData, inputs: now,
+      gapDescription, detectionData,
     }, client as never);
     await expect(send(card.suggested_description, { ...card.evidence })).resolves.toBeUndefined();
     await expect(send(`${card.suggested_description} `, card.evidence)).rejects.toMatchObject({ status: 409 });
@@ -293,11 +330,11 @@ describe('assertSuggestionStillConfirmable', () => {
     await expect(send(card.suggested_description)).rejects.toMatchObject({ status: 409 });
   });
 
-  it('uses the gaps on the transaction client, not the ones read before the lock', async () => {
+  it('reads this athlete\'s evidence on the transaction client', async () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
-    openRows = [{ athlete_id: 'a', gap_type: 'mental' }];
-    await expect(check('assignments_stalled', 'mental')).rejects.toMatchObject({ status: 409 });
-    expect(client.query).toHaveBeenCalledTimes(2);
+    await check('assignments_stalled', 'mental');
+    expect(readOnClient).toHaveBeenCalledWith(client, expect.any(Function));
+    expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a']);
   });
 
   it('passes while the rule still speaks, without reading any gate', async () => {

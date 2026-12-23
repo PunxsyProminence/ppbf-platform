@@ -1,5 +1,3 @@
-import type { PoolClient } from 'pg';
-
 import { formatGymMonthDay, gymDayIso } from '../../lib/gymTime';
 import { query, queryOne } from './db';
 import { getDatedTransferReadout, TRANSFER_WINDOW_DAYS } from './falseProgress';
@@ -567,17 +565,15 @@ export async function getCompetitionLosses(
 export async function getOpenGapTypes(
   organizationId: string,
   athleteIds: readonly string[],
-  client?: PoolClient,
 ): Promise<Map<string, Set<string>>> {
   if (athleteIds.length === 0) return new Map();
-  const sql = `select distinct athlete_id, gap_type
+  const rows = await query<{ athlete_id: string; gap_type: string }>(
+    `select distinct athlete_id, gap_type
      from pilot.progression_gaps
      where organization_id = $1 and athlete_id = any($2::text[])
-       and status in ('identified', 'assigned', 'in_progress', 'deferred')`;
-  const values = [organizationId, [...athleteIds]];
-  const rows = client
-    ? (await client.query<{ athlete_id: string; gap_type: string }>(sql, values)).rows
-    : await query<{ athlete_id: string; gap_type: string }>(sql, values);
+       and status in ('identified', 'assigned', 'in_progress', 'deferred')`,
+    [organizationId, [...athleteIds]],
+  );
   const byAthlete = new Map<string, Set<string>>();
   for (const row of rows) {
     if (!byAthlete.has(row.athlete_id)) byAthlete.set(row.athlete_id, new Set());
@@ -590,16 +586,15 @@ export async function getOpenGapTypes(
 export async function getClosedGapDays(
   organizationId: string,
   athleteIds: readonly string[],
-  client?: PoolClient,
 ): Promise<ClosedGapDays> {
   if (athleteIds.length === 0) return new Map();
-  const sql = `select athlete_id, gap_type, max(updated_at) as closed_at
+  const rows = await query<{ athlete_id: string; gap_type: string; closed_at: Date | string }>(
+    `select athlete_id, gap_type, max(updated_at) as closed_at
      from pilot.progression_gaps
      where organization_id = $1 and athlete_id = any($2::text[]) and status = 'completed'
-     group by athlete_id, gap_type`;
-  const values = [organizationId, [...athleteIds]];
-  type ClosedRow = { athlete_id: string; gap_type: string; closed_at: Date | string };
-  const rows = client ? (await client.query<ClosedRow>(sql, values)).rows : await query<ClosedRow>(sql, values);
+     group by athlete_id, gap_type`,
+    [organizationId, [...athleteIds]],
+  );
   const byAthlete = new Map<string, Map<string, string>>();
   for (const row of rows) {
     const day = gymDayIso(row.closed_at);
