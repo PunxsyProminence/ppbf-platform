@@ -53,10 +53,50 @@
 -- constraint cannot reject any row the old constraint accepted, so currently
 -- deployed code keeps working unchanged if the deploy is delayed or rolled back.
 
--- No explicit begin/commit here: pilot-apply-audit-event-vocabulary-migration.mjs
--- wraps this file in a single transaction itself, matching the other migration
--- scripts in this repository. Opening a second one would nest, and the inner
--- commit would end the outer transaction early.
+-- TWO TRANSACTIONS, NOT ONE (Release N batch review, ChatGPT e9064a8b item 1,
+-- 2026-12-22). Dropping and re-adding a CHECK in one transaction makes
+-- PostgreSQL scan every audit row while it holds ACCESS EXCLUSIVE on
+-- pilot.audit_events, so every read and write of the table waits for the whole
+-- scan; lock_timeout bounds only the wait to GET the lock, not the scan. The
+-- replacement is therefore split the way PostgreSQL's ALTER TABLE documentation
+-- describes (ADD CONSTRAINT ... NOT VALID, then VALIDATE CONSTRAINT):
+--
+--   Transaction 1, everything above the TRANSACTION 2 line below: drop the old
+--     check and add the new one NOT VALID under the same name, and set the
+--     column comment. ACCESS EXCLUSIVE, but no scan: a catalog change only,
+--     bounded by the runner's lock_timeout of 10 s. From its commit every new
+--     or updated row is checked against the new vocabulary.
+--   Transaction 2, everything below that line: VALIDATE CONSTRAINT. It scans
+--     the existing rows under SHARE UPDATE EXCLUSIVE, which does not block
+--     reads or writes of audit_events (it blocks other DDL, VACUUM, ANALYZE
+--     and CREATE INDEX on that table only).
+--
+-- The runner (apps/web/scripts/pilot-apply-audit-event-vocabulary-migration.mjs)
+-- splits this file at that line and commits each part on its own, on one
+-- connection holding a session advisory lock for the whole run, so two runs
+-- never interleave. It reads the constraint from the catalog first and skips
+-- what is already done ("the same" = pg_get_constraintdef's exact text for
+-- this file's check, not only its values, and the same column comment):
+--   validated, the same check and the same column comment: nothing runs. The
+--     catalog read takes only a brief ACCESS SHARE on pilot.audit_events (the
+--     lock any SELECT takes; pg_get_constraintdef opens the table), which
+--     blocks no read or write;
+--   the same check and comment but NOT VALID (a run stopped after
+--     transaction 1): transaction 2 only;
+--   anything else: both.
+-- Apply it through that runner (the apply-migrations workflow does). Run whole
+-- in one transaction this file is still correct, but holds ACCESS EXCLUSIVE
+-- through the scan again.
+--
+-- Can transaction 2 fail? Only on a row outside the new vocabulary, and every
+-- earlier vocabulary is a subset of this one, so no row an earlier constraint
+-- admitted can fail it. If one does (data written with the check dropped by
+-- hand), it fails with 23514, rolls back, and leaves the constraint installed,
+-- checking new rows, and NOT VALID; the deploy schema check then refuses until
+-- the row is dealt with and this is re-run.
+--
+-- No explicit begin/commit here: the runner opens and commits each
+-- transaction itself, matching the other migration scripts in this repository.
 
 alter table pilot.audit_events
   drop constraint if exists audit_events_event_type_check;
@@ -82,7 +122,13 @@ alter table pilot.audit_events
     'microsoft_identity_mismatch',
     'shadow_review_exchange_read',
     'dev_signin'
-  ));
+  ))
+  not valid;
 
 comment on column pilot.audit_events.event_type is
   'Canonical audit event vocabulary. The authoritative list lives in apps/web/src/server/pilot/auditEventTypes.ts; auditEventVocabulary.test.ts asserts this constraint matches it.';
+
+-- ==== TRANSACTION 2: VALIDATE CONSTRAINT ====
+
+alter table pilot.audit_events
+  validate constraint audit_events_event_type_check;
