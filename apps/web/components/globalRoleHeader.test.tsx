@@ -373,7 +373,7 @@ describe('the safety escalation badge rides the session bar', () => {
     // No escalation read at all. The one read an athlete's bar makes is the
     // gym's room names, open to every signed-in member (lane W4-9, RN-2).
     expect(fetchedUrls(fetchMock).filter((url) => url.includes('/api/pilot/escalations'))).toEqual([]);
-    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names'))).toBe(true);
+    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1'))).toBe(true);
   });
 
   test('a board member gets no count either -- the board reads aggregates only', async () => {
@@ -383,7 +383,7 @@ describe('the safety escalation badge rides the session bar', () => {
 
     expect(screen.queryByText(/Safety/)).toBeNull();
     expect(fetchedUrls(fetchMock).filter((url) => url.includes('/api/pilot/escalations'))).toEqual([]);
-    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names'))).toBe(true);
+    expect(fetchedUrls(fetchMock).every((url) => url.endsWith('/api/pilot/room-names') || url.endsWith('/api/pilot/auth/session?name=1'))).toBe(true);
   });
 
   test('a signed-out visitor gets nothing, and nothing is fetched', async () => {

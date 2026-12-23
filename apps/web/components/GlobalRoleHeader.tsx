@@ -21,6 +21,7 @@ import JobBar from "./JobBar";
 import CardCatalog from "./CardCatalog";
 import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
+import SignedInName from "./SignedInName";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
@@ -324,8 +325,11 @@ export default function GlobalRoleHeader() {
               .plaque itself because that class pins 13px through the `font:`
               shorthand, which would beat the ladder size every other control on
               this bar uses. */}
-          <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
-            {roleWords(session.role)}
+          <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--s2)]">
+            <SignedInName key={`name:${session.role}:${pathname}`} role={session.role} />
+            <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
+              {roleWords(session.role)}
+            </span>
           </span>
           {/* Gym tablet idle sign-out (lane U1, AS2-b; OW25-53 A). Renders
               nothing on an unmarked device; on a marked one, a "Gym tablet"
