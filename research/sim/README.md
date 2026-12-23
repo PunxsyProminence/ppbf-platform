@@ -125,7 +125,7 @@ aggregates are not.
 ## Golden vectors, fifth file (item 17)
 
 `golden/gap_outcome_baselines.json` holds the baseline and after points the app's gap
-outcome adapter (`gapOutcome.ts`, D8) picks on made-up 3-a-week series, checked against
+outcome adapter (`gapOutcome.ts`, D8) picks for Rule 7 on made-up 3-a-week series, checked against
 `baselines_b`'s `exclude_trigger` variant. Written by
 `apps/web/src/server/pilot/gapOutcome.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alone.

@@ -1,11 +1,15 @@
 """Item 17: the app's gap outcome adapter and the 8b twin pick the same exclude_trigger baseline."""
 
 import json
+import sys
 from pathlib import Path
 
-from ppbf_sim.gap_trigger import baselines_b
+SIM = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SIM))
 
-GOLDEN = Path(__file__).resolve().parents[1] / "golden" / "gap_outcome_baselines.json"
+from ppbf_sim.gap_trigger import baselines_b  # noqa: E402
+
+GOLDEN = SIM / "golden" / "gap_outcome_baselines.json"
 
 
 def test_exclude_trigger_baseline_matches_the_adapter():
