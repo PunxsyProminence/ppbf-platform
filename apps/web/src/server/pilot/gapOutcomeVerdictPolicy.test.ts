@@ -492,6 +492,25 @@ describe('the thresholds a judgement used (U5, #2984)', () => {
       thresholds: { policyVersion: 'fixture-0.94', minimumNonoverlap: 0.94 },
     });
   });
+
+  it('report each field from its own place: a fixture bar with every value distinct is reported exactly', () => {
+    const distinct: GapOutcomeVerdictBar = {
+      ...BAR,
+      version: 'fixture-distinct',
+      mannWhitneyNap: { minimumNonoverlap: 0.92, maximumBaselineTrend: 0.8, significanceLevel: 0.1 },
+      dualCriterion: { shiftSd: 0.5, alpha: 0.025, immediacyFirstPoints: 2, baselineTrendScreenMaxNap: 0.8 },
+    };
+    const result = policyModuleApproving(distinct).judgeGapOutcome(
+      ratified({ bar: distinct, policyVersion: distinct.version }), REQUEST, AT_FLOOR.baseline, AT_FLOOR.after,
+    );
+    expect(thresholdsOf(result)).toEqual({
+      policyVersion: 'fixture-distinct',
+      minimumNonoverlap: 0.92,
+      maximumBaselineTrend: 0.8,
+      significanceLevel: 0.1,
+      dualCriterion: { baselinePoints: 5, afterPoints: 5, shiftSd: 0.5, alpha: 0.025, immediacyFirstPoints: 2, baselineTrendScreenMaxNap: 0.8 },
+    });
+  });
 });
 
 describe('the verdict under the v2 bar (ruling C)', () => {

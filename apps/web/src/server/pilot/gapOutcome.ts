@@ -38,7 +38,7 @@
 // a supported baseline.
 
 import { gymDayIso } from '../../lib/gymTime';
-import { judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
+import { judgeGapOutcome, type GapOutcomeThresholds, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
 import type { ImprovementDirection, RulingCAssessment } from './patterns/inference/singleCase';
 import { ruleFromDetectedFrom, type SuggestionRule } from './progressionSuggestions';
@@ -166,6 +166,11 @@ export interface GapOutcome {
    * complete but no bar applies; null when there is nothing to judge.
    */
   readonly rulingC: RulingCAssessment | 'abstains' | null;
+  /**
+   * The thresholds ruling C used, exactly the frozen object judgeGapOutcome
+   * returned with the verdict (U5, #2984); null whenever rulingC is not a result.
+   */
+  readonly thresholds: GapOutcomeThresholds | null;
   readonly measure: GapTargetMeasure['measure'] | null;
   readonly better: ImprovementDirection | null;
   /** The values ruling C would judge, oldest first. Short when incomplete. */
@@ -221,11 +226,13 @@ export function assessGapOutcome(
     phases: { baseline: number[]; after: number[] } = { baseline: [], after: [] },
     rulingC: GapOutcome['rulingC'] = null,
     outcome: GapOutcome['outcome'] = 'unassessed',
+    thresholds: GapOutcome['thresholds'] = null,
   ): GapOutcome => ({
     gapId: input.gapId,
     outcome,
     reasons,
     rulingC,
+    thresholds,
     measure: declared?.measure ?? null,
     better: declared?.better ?? null,
     ...phases,
@@ -290,11 +297,13 @@ export function assessGapOutcome(
     afterPoints: APPROVED_ATHLETE_LESSON_V1.afterPoints,
   }, baseline, after);
   if (judged.state === 'refused') return result(['V2_BAR_REFUSED', ...straddled], phases, 'abstains');
-  const { assessment } = judged;
+  const { assessment, thresholds } = judged;
   const surfaced = RULING_C_TOP_REASONS.filter((reason) => assessment.reasons.includes(reason));
-  if (assessment.verdict === 'effect_supported') return result(straddled, phases, assessment, 'improvement_supported');
-  if (assessment.verdict === 'no_effect_detected') {
-    return result([...surfaced, ...straddled], phases, assessment, 'no_improvement_shown');
+  if (assessment.verdict === 'effect_supported') {
+    return result(straddled, phases, assessment, 'improvement_supported', thresholds);
   }
-  return result(['RULING_C_ABSTAINED', ...surfaced, ...straddled], phases, assessment);
+  if (assessment.verdict === 'no_effect_detected') {
+    return result([...surfaced, ...straddled], phases, assessment, 'no_improvement_shown', thresholds);
+  }
+  return result(['RULING_C_ABSTAINED', ...surfaced, ...straddled], phases, assessment, 'unassessed', thresholds);
 }

@@ -12,6 +12,7 @@ import {
   type GapOutcomeReading,
 } from './gapOutcome';
 import { APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS } from './gapOutcomeVerdictApprovedV2';
+import * as verdictModule from './gapOutcomeVerdictPolicy';
 import type { RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
@@ -46,6 +47,7 @@ const COMPLETE = {
   outcome: 'unassessed',
   reasons: ['NO_RATIFIED_V2_BAR'],
   rulingC: 'abstains',
+  thresholds: null,
   measure: 'energy',
   better: 'increase',
   baseline: BASE_VALUES,
@@ -192,7 +194,7 @@ describe('assessGapOutcome', () => {
     expect(assessGapOutcome(input({
       detectedFrom: 'deterministic_rule:readiness_falling', detectionData: { readiness_late_avg: 3 },
     }))).toEqual({
-      gapId: 'gap-1', outcome: 'unassessed', reasons: ['NO_SUPPORTED_BASELINE_VARIANT'], rulingC: null,
+      gapId: 'gap-1', outcome: 'unassessed', reasons: ['NO_SUPPORTED_BASELINE_VARIANT'], rulingC: null, thresholds: null,
       measure: 'readiness_score', better: 'increase', baseline: [], after: [],
     });
   });
@@ -212,7 +214,7 @@ describe('assessGapOutcome', () => {
     for (const [rule, reason] of Object.entries(GAP_OUTCOME_TARGETS)) {
       if (typeof reason !== 'string') continue;
       expect(assessGapOutcome(input({ detectedFrom: `deterministic_rule:${rule}` }))).toEqual({
-        gapId: 'gap-1', outcome: 'unassessed', reasons: [reason], rulingC: null,
+        gapId: 'gap-1', outcome: 'unassessed', reasons: [reason], rulingC: null, thresholds: null,
         measure: null, better: null, baseline: [], after: [],
       });
     }
@@ -334,6 +336,37 @@ describe('assessGapOutcome with a ratified v2 gap-outcome bar', () => {
     }
     // Every after reading far below every baseline reading is still only "nothing shown".
     expect(seen[3].outcome).toBe('no_improvement_shown');
+  });
+
+  it('carries the frozen thresholds object the judge returned, beside the verdict, for every verdict (U5, #2984)', () => {
+    const spy = jest.spyOn(verdictModule, 'judgeGapOutcome');
+    try {
+      for (const [before, after] of [
+        [[3, 1, 1, 1, 1], [2, 4, 4, 4, 4]], [[3, 1, 1, 1, 1], [2, 3, 4, 4, 4]], [[5, 4, 3, 2, 1], [5, 5, 5, 5, 5]],
+      ]) {
+        spy.mockClear();
+        const result = assessGapOutcome(series(before, after), RATIFIED);
+        expect(spy).toHaveBeenCalledTimes(1);
+        const judged = spy.mock.results[0].value as ReturnType<typeof verdictModule.judgeGapOutcome>;
+        if (judged.state !== 'judged') throw new Error(JSON.stringify(judged));
+        expect(result.thresholds).toBe(judged.thresholds);
+        expect(result.thresholds).toEqual({
+          policyVersion: APPROVED_GAP_OUTCOME_VERDICT_V2.version,
+          ...APPROVED_GAP_OUTCOME_VERDICT_V2.mannWhitneyNap,
+          dualCriterion: { baselinePoints: 5, afterPoints: 5, ...APPROVED_GAP_OUTCOME_VERDICT_V2.dualCriterion },
+        });
+        expect(Object.isFrozen(result.thresholds)).toBe(true);
+        expect(Object.isFrozen(result.thresholds?.dualCriterion)).toBe(true);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('has no thresholds when ruling C did not run', () => {
+    expect(assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]), { ...RATIFIED, ratifiedByRole: 'platform_owner' }).thresholds).toBeNull();
+    expect(assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4])).thresholds).toBeNull();
+    expect(assessGapOutcome(input({ readings: [...BASE.slice(1), ...AFTER] }), RATIFIED).thresholds).toBeNull();
   });
 
   it('without a bar it is exactly as before', () => {
