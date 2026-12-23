@@ -6,11 +6,14 @@
 // target measure into the two phases ruling C would judge, or says why there is
 // nothing to judge.
 //
-// No verdict is made today, so the outcome is always 'unassessed', never failed
-// or regressed (D26). With both phases complete the reason is
-// NO_RATIFIED_V2_BAR and rulingC is 'abstains': D2 leaves minimumNonoverlap and
-// maximumBaselineTrend unratified, ruling C is not run, and no number is
-// supplied here in their place.
+// Without a ratified v2 gap-outcome bar the outcome is 'unassessed', never
+// failed or regressed (D26): with both phases complete the reason is
+// NO_RATIFIED_V2_BAR and rulingC is 'abstains', and no number is supplied here.
+// With one (OD-2026-12-23-001; gapOutcomeVerdictPolicy.ts) it is converted for
+// THIS gap's rule, measure, direction, scale, baseline variant and phase
+// lengths; anything outside the bar's scope or not exactly approved and
+// ratified is V2_BAR_REFUSED. Ruling C then runs; only its two conclusive
+// verdicts make the outcome 'assessed', and an abstention stays 'unassessed'.
 //
 // The phases (D8, D25, D26):
 //   * points, not weeks: the last 5 readings before delivery and the first 5
@@ -26,12 +29,18 @@
 //     would be in a phase are never picked between.
 //
 // LIMITS OF ITEM 8b (research/sim/results/item8b/report_8b.md): exclude_trigger
-// is supported for Rule 7 energy on the 1-5 scale only, and only provisionally
-// (point estimates on synthetic data). No other rule has a supported baseline.
+// is supported for Rule 7 energy on the 1-5 scale only (synthetic data), and the
+// v2 bar is ratified for that scope only (OD-2026-12-23-001). No other rule has
+// a supported baseline.
 
 import { gymDayIso } from '../../lib/gymTime';
+import {
+  assessGapOutcomeVerdict,
+  convertGapOutcomeVerdictBar,
+  type RatifiedGapOutcomeVerdictBar,
+} from './gapOutcomeVerdictPolicy';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
-import type { ImprovementDirection } from './patterns/inference/singleCase';
+import type { ImprovementDirection, RulingCAssessment } from './patterns/inference/singleCase';
 import { ruleFromDetectedFrom, type SuggestionRule } from './progressionSuggestions';
 import { WELLNESS_SCALE_MAX, WELLNESS_SCALE_MIN } from '../../shared/wellnessScales';
 import { WELLNESS_RECENT_DAYS } from './wellnessTrend';
@@ -51,13 +60,17 @@ export type GapOutcomeReason =
   | 'STRADDLING_POINT_EXCLUDED'
   | 'TOO_FEW_BASELINE_POINTS'
   | 'TOO_FEW_AFTER_POINTS'
-  | 'NO_RATIFIED_V2_BAR';
+  | 'NO_RATIFIED_V2_BAR'
+  | 'V2_BAR_REFUSED'
+  | 'RULING_C_ABSTAINED';
 
 export interface GapTargetMeasure {
   readonly measure: 'readiness_score' | 'energy';
   readonly better: ImprovementDirection;
   /** How the baseline is chosen, or null when no variant is supported. */
   readonly baseline: {
+    /** Item 8b's name for this choice; a verdict bar's scope must name the same. */
+    readonly variant: 'exclude_trigger';
     /** Gym days on the rule's firing side, ending on the evaluation day. */
     readonly firingSideDays: number;
     /** The evidence key that shows this measure was among what fired the gap. */
@@ -85,7 +98,7 @@ export const GAP_OUTCOME_TARGETS: Readonly<Record<SuggestionRule, GapTargetMeasu
   load_up_wellness_down: Object.freeze({
     measure: 'energy',
     better: 'increase',
-    baseline: Object.freeze({ firingSideDays: WELLNESS_RECENT_DAYS, evidenceKey: 'energy_recent_avg' }),
+    baseline: Object.freeze({ variant: 'exclude_trigger', firingSideDays: WELLNESS_RECENT_DAYS, evidenceKey: 'energy_recent_avg' }),
   }),
 });
 
@@ -122,10 +135,14 @@ export interface GapOutcomeInput {
 
 export interface GapOutcome {
   readonly gapId: string;
-  readonly outcome: 'unassessed';
+  /** 'assessed' only when ruling C ran under a ratified bar and reached effect_supported or no_effect_detected. */
+  readonly outcome: 'unassessed' | 'assessed';
   readonly reasons: readonly GapOutcomeReason[];
-  /** 'abstains' when both phases are complete; null when there is nothing to judge. */
-  readonly rulingC: 'abstains' | null;
+  /**
+   * Ruling C's full result when it ran; 'abstains' when both phases are
+   * complete but no bar applies; null when there is nothing to judge.
+   */
+  readonly rulingC: RulingCAssessment | 'abstains' | null;
   readonly measure: GapTargetMeasure['measure'] | null;
   readonly better: ImprovementDirection | null;
   /** The values ruling C would judge, oldest first. Short when incomplete. */
@@ -161,7 +178,15 @@ function isEnergy(value: number): boolean {
   return Number.isInteger(value) && value >= WELLNESS_SCALE_MIN && value <= WELLNESS_SCALE_MAX;
 }
 
-export function assessGapOutcome(input: GapOutcomeInput): GapOutcome {
+/**
+ * `ratifiedBar`: the organization's stored ratification of a gap-outcome
+ * verdict bar, or null. It is never trusted as given: it is converted here,
+ * against this gap's own scope and the frozen approved sets.
+ */
+export function assessGapOutcome(
+  input: GapOutcomeInput,
+  ratifiedBar: RatifiedGapOutcomeVerdictBar | null = null,
+): GapOutcome {
   // detected_from comes from the client: an inherited name (toString) is not a rule.
   const rule = ruleFromDetectedFrom(input.detectedFrom);
   const target = rule !== null && Object.hasOwn(GAP_OUTCOME_TARGETS, rule)
@@ -172,9 +197,10 @@ export function assessGapOutcome(input: GapOutcomeInput): GapOutcome {
     reasons: GapOutcomeReason[],
     phases: { baseline: number[]; after: number[] } = { baseline: [], after: [] },
     rulingC: GapOutcome['rulingC'] = null,
+    outcome: GapOutcome['outcome'] = 'unassessed',
   ): GapOutcome => ({
     gapId: input.gapId,
-    outcome: 'unassessed',
+    outcome,
     reasons,
     rulingC,
     measure: declared?.measure ?? null,
@@ -184,7 +210,7 @@ export function assessGapOutcome(input: GapOutcomeInput): GapOutcome {
 
   if (typeof target === 'string') return result([target]);
   if (!target.baseline) return result(['NO_SUPPORTED_BASELINE_VARIANT']);
-  const { firingSideDays, evidenceKey } = target.baseline;
+  const { variant, firingSideDays, evidenceKey } = target.baseline;
   if (typeof input.detectionData?.[evidenceKey] !== 'number') return result(['TARGET_MEASURE_NOT_IN_TRIGGER']);
   const { evaluationDay, deliveredDay } = input;
   if (!isDay(evaluationDay)) return result(['EVALUATION_DAY_UNKNOWN']);
@@ -225,9 +251,28 @@ export function assessGapOutcome(input: GapOutcomeInput): GapOutcome {
     ? ['STRADDLING_POINT_EXCLUDED']
     : [];
 
+  const phases = { baseline, after };
+  if (short.length > 0) return result([...short, ...straddled], phases);
+  if (!ratifiedBar) return result(['NO_RATIFIED_V2_BAR', ...straddled], phases, 'abstains');
+
+  // Applicability: this gap, described as the bar's scope describes one.
+  const conversion = convertGapOutcomeVerdictBar(ratifiedBar, {
+    use: 'gap_outcome',
+    rule: rule as string,
+    measure: target.measure,
+    better: target.better,
+    scale: { minimum: WELLNESS_SCALE_MIN, maximum: WELLNESS_SCALE_MAX, wholeNumbers: true },
+    baselineVariant: variant,
+    baselinePoints: APPROVED_ATHLETE_LESSON_V1.baselinePoints,
+    afterPoints: APPROVED_ATHLETE_LESSON_V1.afterPoints,
+  });
+  const assessment = conversion.state === 'converted' ? assessGapOutcomeVerdict(conversion.policy, baseline, after) : null;
+  if (!assessment) return result(['V2_BAR_REFUSED', ...straddled], phases, 'abstains');
+  const conclusive = assessment.verdict === 'effect_supported' || assessment.verdict === 'no_effect_detected';
   return result(
-    [...(short.length > 0 ? short : (['NO_RATIFIED_V2_BAR'] as const)), ...straddled],
-    { baseline, after },
-    short.length > 0 ? null : 'abstains',
+    conclusive ? straddled : ['RULING_C_ABSTAINED', ...straddled],
+    phases,
+    assessment,
+    conclusive ? 'assessed' : 'unassessed',
   );
 }

@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { assessGapOutcome, GAP_OUTCOME_TARGETS, type GapOutcomeInput, type GapOutcomeReading } from './gapOutcome';
+import { APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS } from './gapOutcomeVerdictApprovedV2';
+import type { RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 
@@ -197,7 +199,7 @@ describe('assessGapOutcome', () => {
       competition_loss_unresolved: 'EVENT_TRIGGERED',
       load_jumped: 'NO_FIXED_DIRECTION',
       load_up_wellness_down: {
-        measure: 'energy', better: 'increase', baseline: { firingSideDays: 7, evidenceKey: 'energy_recent_avg' },
+        measure: 'energy', better: 'increase', baseline: { variant: 'exclude_trigger', firingSideDays: 7, evidenceKey: 'energy_recent_avg' },
       },
     });
     for (const [rule, reason] of Object.entries(GAP_OUTCOME_TARGETS)) {
@@ -235,6 +237,78 @@ describe('assessGapOutcome', () => {
 
   it('accepts delivery on the evaluation day', () => {
     expect(assessGapOutcome(input({ deliveredDay: EVALUATED })).rulingC).toBe('abstains');
+  });
+});
+
+// OD-2026-12-23-001: with a ratified v2 bar, ruling C runs for an in-scope gap only.
+describe('assessGapOutcome with a ratified v2 gap-outcome bar', () => {
+  const RATIFIED: RatifiedGapOutcomeVerdictBar = {
+    policyVersion: APPROVED_GAP_OUTCOME_VERDICT_V2.version,
+    ratifiedByAccountId: 'account-fixture',
+    ratifiedByRole: 'organization_admin',
+    ratifiedAt: '2026-12-24T00:00:00.000Z',
+    bar: APPROVED_GAP_OUTCOME_VERDICT_V2,
+    citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+  };
+  // Values in reading order; the days are BASE's and AFTER's.
+  const series = (before: number[], after: number[]): GapOutcomeInput => input({
+    readings: [...BASE.map((r, i) => ({ ...r, value: before[i] })), ...AFTER.map((r, i) => ({ ...r, value: after[i] }))],
+  });
+
+  it('is assessed when both tests find an effect at NAP 0.96', () => {
+    const result = assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]), RATIFIED);
+    expect(result).toMatchObject({ outcome: 'assessed', reasons: [], baseline: [3, 1, 1, 1, 1], after: [2, 4, 4, 4, 4] });
+    expect(result.rulingC).toMatchObject({ verdict: 'effect_supported' });
+  });
+
+  it('claims nothing when the tests disagree (NAP 0.94 under the 0.96 floor)', () => {
+    const result = assessGapOutcome(series([3, 1, 1, 1, 1], [2, 3, 4, 4, 4]), RATIFIED);
+    expect(result).toMatchObject({ outcome: 'assessed', reasons: [] });
+    expect(result.rulingC).toMatchObject({ verdict: 'no_effect_detected', reasons: ['SCD_NONOVERLAP_BELOW_POLICY', 'SCD_TESTS_DISAGREE'] });
+  });
+
+  it('stays unassessed when |tau| is above 0.9: ruling C abstains', () => {
+    const result = assessGapOutcome(series([5, 4, 3, 2, 1], [5, 5, 5, 5, 5]), RATIFIED);
+    expect(result).toMatchObject({ outcome: 'unassessed', reasons: ['RULING_C_ABSTAINED'] });
+    expect(result.rulingC).toMatchObject({ verdict: 'baseline_unstable' });
+  });
+
+  it('stays unassessed with fewer than 5 eligible points, and never runs ruling C', () => {
+    const short = assessGapOutcome(input({ readings: [...BASE.slice(1), ...AFTER] }), RATIFIED);
+    expect(short).toMatchObject({ outcome: 'unassessed', rulingC: null, reasons: ['TOO_FEW_BASELINE_POINTS'] });
+    const fired = assessGapOutcome(input({ readings: [...BASE.slice(1), at('2026-03-15', 1), ...AFTER] }), RATIFIED);
+    expect(fired).toMatchObject({ outcome: 'unassessed', rulingC: null, reasons: ['TOO_FEW_BASELINE_POINTS'] });
+  });
+
+  it('keeps D25: a delivery-day reading is in neither phase and is reported', () => {
+    const result = assessGapOutcome(input({
+      readings: [...series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]).readings, at(DELIVERED, 1)],
+    }), RATIFIED);
+    expect(result).toMatchObject({ outcome: 'assessed', reasons: ['STRADDLING_POINT_EXCLUDED'] });
+  });
+
+  it.each([
+    ['ratified by a platform owner', { ratifiedByRole: 'platform_owner' }],
+    ['with no provenance', { citations: [] }],
+    ['at the pre-registered 0.94', { bar: { ...APPROVED_GAP_OUTCOME_VERDICT_V2, mannWhitneyNap: { ...APPROVED_GAP_OUTCOME_VERDICT_V2.mannWhitneyNap, minimumNonoverlap: 0.94 } } }],
+    ['under another version', { policyVersion: 'gap-outcome-verdict-v3' }],
+  ])('a bar %s is refused, and nothing is judged', (_name, over) => {
+    const result = assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]), { ...RATIFIED, ...over });
+    expect(result).toMatchObject({ outcome: 'unassessed', rulingC: 'abstains', reasons: ['V2_BAR_REFUSED'] });
+  });
+
+  it('no other rule can get the policy: each keeps its own reason', () => {
+    for (const rule of Object.keys(GAP_OUTCOME_TARGETS).filter((r) => r !== 'load_up_wellness_down')) {
+      const result = assessGapOutcome(input({ detectedFrom: `deterministic_rule:${rule}` }), RATIFIED);
+      expect(result).toMatchObject({ outcome: 'unassessed', rulingC: null });
+      expect(result.reasons).not.toContain('V2_BAR_REFUSED');
+    }
+    expect(assessGapOutcome(input({ detectionData: { soreness_recent_avg: 4 } }), RATIFIED).reasons).toEqual(['TARGET_MEASURE_NOT_IN_TRIGGER']);
+  });
+
+  it('without a bar it is exactly as before', () => {
+    expect(assessGapOutcome(input(), null)).toEqual(COMPLETE);
+    expect(assessGapOutcome(series([3, 1, 1, 1, 1], [2, 4, 4, 4, 4]))).toMatchObject({ outcome: 'unassessed', rulingC: 'abstains', reasons: ['NO_RATIFIED_V2_BAR'] });
   });
 });
 

@@ -23,6 +23,11 @@ import type { PatternEpistemicState } from './patterns/types';
 // (retention window from delayedProbe.minimumHours, retention count from
 // labels.likely_worked.delayedProbe). Here every engine field must be stated
 // explicitly; the derivation is kept only as a consistency check.
+//
+// SCOPE (OD-2026-12-23-001): D4(a) is read as "suggestion outcomes share
+// verdict test C, not its numbers". What this converts applies to behaviour
+// lessons only; gap outcomes get their own approved, separately scoped policy
+// from gapOutcomeVerdictPolicy.ts, and neither can supply the other's values.
 
 const HOURS_PER_DAY = 24;
 
@@ -46,7 +51,8 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
  * and its engine fields together. EMPTY today: nothing past the v1 bar is
  * approved (D2), so in production every conversion is refused with
  * ENGINE_FIELDS_NOT_APPROVED. Adding an entry is an owner-approved code change;
- * the design's section 3 proposals are not entries. Deeply frozen: it cannot be
+ * the design's section 3 proposals are not entries, and neither are the v2
+ * gap-outcome values (OD-2026-12-23-001) or item 8b's plain-series 0.88/0.2. Deeply frozen: it cannot be
  * changed at runtime. Tests use `convertLessonBarWith`, never this array.
  */
 export interface ApprovedLessonPolicySet {
@@ -74,10 +80,9 @@ export interface RatifiedLessonBar {
 }
 
 export interface ConvertedLessonPolicies {
-  /** Test C's two objects, for suggestions (D4 A): no transfer or retention rules. */
-  readonly suggestion: Readonly<{ verdictPolicy: SingleCaseDesignPolicy; dualCriterionRule: DualCriterionRule }>;
-  /** The behaviour-lesson path: test C's objects plus the engine's lesson policy. */
+  /** The behaviour-lesson path only: test C's objects plus the engine's lesson policy. */
   readonly behaviourLesson: Readonly<{
+    use: 'behaviour_lesson';
     verdictPolicy: SingleCaseDesignPolicy;
     dualCriterionRule: DualCriterionRule;
     lessonPolicy: AthleteLessonPolicy;
@@ -180,8 +185,7 @@ export function convertLessonBarWith(
   return Object.freeze({
     state: 'converted' as const,
     policies: Object.freeze({
-      suggestion: Object.freeze({ verdictPolicy, dualCriterionRule }),
-      behaviourLesson: Object.freeze({ verdictPolicy, dualCriterionRule, lessonPolicy }),
+      behaviourLesson: Object.freeze({ use: 'behaviour_lesson' as const, verdictPolicy, dualCriterionRule, lessonPolicy }),
       labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
     }),
   });

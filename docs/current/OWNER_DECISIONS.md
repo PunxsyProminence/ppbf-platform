@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-23-001 | 2026-12-23 | An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and \|Kendall tau\| ceiling 0.9, for Rule 7 energy gap outcomes only | AI |  | yes |
 | OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
 | OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
 | OD-2026-12-20-009 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): the signed-in staging look for Release J is skipped | APPLIED |  | yes |
@@ -812,6 +813,28 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-23-001 -- An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and |Kendall tau| ceiling 0.9, for Rule 7 energy gap outcomes only
+
+**Provenance: AI call (two independent AI reviewers agreeing), not the owner's words.** Made on 2026-12-23 under OD-2026-12-20-003 ("a decision two AI reviewers agree on is made"), as D2 of OD-2026-12-20-004, and listed for the owner's end-of-build review. Reviewer one, Claude (an App Overwatch reviewer), whose review's first line is "D2 RATIFY 0.96/0.9". Reviewer two, ChatGPT in normal chat (chat id 6b2c15fe-76c0-83ea-b2e0-dc62c6555af7), not shown the Claude review, whose review's first line is "CHATGPT D2 RATIFY 0.96/0.9". Both are in App Overwatch's reviews folder (`PPBF-overwatch\reviews\d2-v2-bar-claude-review.md` and `d2-v2-bar-chatgpt-review.md`); the ChatGPT file holds App Overwatch's verbatim copy of key parts, and the full text is in that chat (REPORTED).
+
+**The call:** for gap outcomes, verdict test C (ruling C, OD-2026-12-20-001) uses a NAP floor (`minimumNonoverlap`) of 0.96, inclusive; a ceiling on the baseline's |Kendall tau| (`maximumBaselineTrend`) of 0.9; and alpha 0.05, one-sided. It keeps D2's 5 before and 5 after and the approved v1 lesson bar's conservative dual criterion unchanged (shift 0.25 SD, alpha 0.05, 3 immediacy points, trend screen NAP 0.85).
+
+**Scope, enforced in code** (`gapOutcomeVerdictApprovedV2.ts`, `gapOutcomeVerdictPolicy.ts`): Rule 7 (`load_up_wellness_down`) gap outcomes only; measure energy; better = increase; whole numbers 1-5; baseline variant `exclude_trigger`; exactly 5 eligible readings before delivery and 5 after. Fewer than 5 stays unassessed (D26).
+
+**0.96 is not the pre-registered winner.** Item 8b's pre-registered selection picked 0.94/0.9 (`selection.json`), and that pick passed the pre-registered confirmation. Both reviewers chose 0.96, one step stricter: at 0.94 the hold-out's worst cell has a 95% Wilson upper bound of 5.09%, above 5%. At 0.96 the hold-out's worst null cell is 3.58% (upper bound 3.96%) and exploration's 3.73% (4.12%); power at a 1 SD improvement is about 7.9%. 0.96's hold-out numbers were informational under the pre-registration, so this is a conservative policy choice, not an independent pre-registered confirmation.
+
+**Evidence:** PR #2972 (merge `4e3bd6a9d0388cdd26fd8057a7cffcb2040c1e85`). The pre-registration `research/sim/results/item8b/PREREGISTRATION_8b.md` was committed in `cd4d81177337dd9f664b6094c1c2610fdf840291` before any run; `selection.json` in `2dc3115793a3b9a34886defb05b7adc6a20aeb58` before the hold-out; `holdout.json` (seed holdout-8b 2026122203, run once) in `99f554d7e27c9ef86ffbf4b2b65755748c89b65f`; the report is `report_8b.md`. Simulated envelope: 3 readings a week, AR(1) phi 0 to 0.6, trend 0 to 0.05 latent SD per reading, delivery lag 0 to 6 readings, 1 scale point per latent SD. Recheck on real check-in data, or on any change to Rule 7, the 1-5 scale, the simulation twins or the dual criterion.
+
+**D4(a), as read here:** gap (suggestion) outcomes share verdict test C, not its numbers. The lesson converter (`lessonPolicyConverter.ts`) no longer hands its verdict policy to suggestions; each path has its own scoped policy. Both reviewers state this reading. It interprets D4(a) and does not reverse it.
+
+**Before it is in force:** an organization admin ratifies it in the app (D5). Neither this entry nor its PR does that.
+
+**Not ruled here:** any value for behaviour lessons, whose path keeps abstaining until its own policy is approved and ratified; item 8b's plain-series pair 0.88/0.2, which is not ratified; the four unresolved lesson-engine fields; reuse of 0.96/0.9 for any other rule, measure, scale or phase length, each of which needs its own pre-registered run; the in-app ratification itself.
+
+**Status:** recorded 2026-12-23 by PR.
 
 ---
 
