@@ -120,6 +120,19 @@ describe('summarizeBodyMassForCoach: the gain side checked on its own (build ite
     expect(await read()).toMatchObject({ flag_text: loss, gain_flag_text: null });
   });
 
+  test('the largest gain that PASSES the exact 5% test, chosen by exact ratio (PR #2977 round 3, F2): an exactly-5% gain ranked higher in floating point cannot hide one just over', async () => {
+    // 42.4 to 44.52 kg is exactly 5%; 40.1 to 42.105000000000004 kg is just over (the sparring form stores any number). Floating point ranks the first higher.
+    expect((44.52 - 42.4) / 42.4).toBeGreaterThan((42.105000000000004 - 40.1) / 40.1);
+    rows([6, 42.4], [5, 44.52], [3, 40.1], [0, 42.105000000000004]);
+    const { gain_flag_text: gainText, ...rest } = await read();
+    expect(gainText).toBe('Weight up 5.0% in 3 days (88.4 lb → 92.8 lb). Check in with the athlete.');
+    expect(rest.flag_text).toBe('Weight down 9.9% in 2 days (98.1 lb → 88.4 lb). Check in with the athlete.'); // the larger change, as before
+    expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW)); // parents and the athlete: unchanged
+    // Of two gains over 5% (the seven-day 40.1 to 42.2 kg, 5.2%, and 40 to 42.2 kg, 5.5%), the larger is named; an exact tie keeps the seven-day one (tested below).
+    rows([6, 40.1], [5, 42.105000000000004], [3, 40], [0, 42.2]);
+    expect((await read()).gain_flag_text).toBe('Weight up 5.5% in 3 days (88.2 lb → 93 lb). Check in with the athlete.');
+  });
+
   test('the window is the existing one: a gain from over seven days back is not counted', async () => {
     rows([7.1, 70], [3, 85], [0, 76]);
     expect(await read()).toMatchObject({ flag_text: expect.stringMatching(/^Weight down 10\.6%/), gain_flag_text: null });

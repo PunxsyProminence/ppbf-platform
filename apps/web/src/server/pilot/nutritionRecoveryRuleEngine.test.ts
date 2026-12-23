@@ -1,3 +1,4 @@
+import { exactProduct } from '@/src/shared/exactDecimal';
 import { RULE_KEYS, RULE_NEEDS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
 import { SESSION_QUALITY_DIRECTION } from '@/src/shared/sessionLogScale';
 import { WELLNESS_SCALES } from '@/src/shared/wellnessScales';
@@ -156,6 +157,20 @@ describe('the overage rules: only above a valid top of the coach\'s own range (b
     const grams = [400, 400, 400, 400, 400, 400, 400]; // 5 g/kg for 80 kg; the pinned general reference ends at 2
     expect(state('intake_protein_above_target', setting, facts({ proteinTargetG: 100, intakeProteinG: grams }))).toBe('not_enough_data');
     expect(state('intake_protein_above_target', setting, facts({ proteinTargetG: 100, proteinTargetMaxG: 450, intakeProteinG: grams }))).toBe('inside');
+  });
+
+  it('an exact protein range is compared exactly, never as its nearest number (PR #2977 round 3, F1)', () => {
+    // 1.4 g/kg x 51.07142857142857 kg is exactly 71.499999999999998 g, whose nearest number is 71.5.
+    const range = { proteinTargetG: exactProduct(1.2, 51.07142857142857), proteinTargetMaxG: exactProduct(1.4, 51.07142857142857) };
+    expect(evaluateRule('intake_protein_above_target', setting, facts({ ...range, intakeProteinG: [71.5, 71.5, 71.5, 71.5, 71.5, 71.5, 71.5] })))
+      .toMatchObject({ state: 'outside', observed: 7, limit: 71.5 }); // above it every day; the limit SHOWS as 71.5
+    expect(state('intake_protein_above_target', setting, facts({ ...range, intakeProteinG: [71.4, 71.4, 71.4, 71.4, 71.4, 71.4, 71.4] }))).toBe('inside');
+    // The low end the same way: 1.1 x 50 is exactly 55, so 55 g is not below it, and equal ends are one number, not a reversed range.
+    const one = { proteinTargetG: exactProduct(1.1, 50), proteinTargetMaxG: exactProduct(1.1, 50), intakeProteinG: [55, 55, 55, 55, 55, 55, 55] };
+    expect(evaluateRule('intake_protein_below_target', setting, facts(one))).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
+    expect(evaluateRule('intake_protein_above_target', setting, facts(one))).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
+    // A reversed exact range is unknown, as with numbers.
+    expect(state('intake_protein_above_target', setting, facts({ proteinTargetG: exactProduct(1.5, 50), proteinTargetMaxG: exactProduct(1.4, 50), intakeProteinG: [999, 999, 999] }))).toBe('not_enough_data');
   });
 
   it('the label says which side of the range, with no number and no word about the body', () => {

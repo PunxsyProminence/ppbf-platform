@@ -93,10 +93,13 @@ const OTHER = 'ath-rl-other-gym';
 const NOW = new Date();
 
 import { gymDayIso } from '@/src/lib/gymTime';
-import { evaluateRules, labelFor } from './nutritionRecoveryRuleEngine';
+import { nearestNumber } from '@/src/shared/exactDecimal';
+import { evaluateRules, labelFor, type RuleLimit } from './nutritionRecoveryRuleEngine';
 import { loadRecoveryInputs, windowDays } from './nutritionRecoveryRules';
 
 const day = (back: number): string => windowDays(NOW)[6 - back];
+/** A protein limit as it shows (the loader keeps it exact, PR #2977 round 3). */
+const grams = (limit: RuleLimit | null): number | null => (limit === null || typeof limit === 'number' ? limit : nearestNumber(limit));
 
 async function addAthlete(client: Client, org: string, athleteId: string, dob: string | null): Promise<void> {
   await client.query(
@@ -355,8 +358,8 @@ describe('loadRecoveryInputs', () => {
     await weighIn(client, A, 0, 78);
     const facts = (await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts;
     expect(facts.weeklyLossPercent).toBeCloseTo(2.5, 6);
-    expect(facts.proteinTargetG).toBeCloseTo(117, 6); // 1.5 g/kg x the latest 78 kg
-    expect(facts.proteinTargetMaxG).toBeCloseTo(156, 6); // the top, 2 g/kg x 78 kg
+    expect(grams(facts.proteinTargetG)).toBe(117); // 1.5 g/kg x the latest 78 kg
+    expect(grams(facts.proteinTargetMaxG)).toBe(156); // the top, 2 g/kg x 78 kg
     await target(client, A, 'protein_g_kg_day', 1.5, null); // a low end alone: no top
     expect((await loadRecoveryInputs(ORG, [A], NOW)).get(A)!.facts.proteinTargetMaxG).toBeNull();
     // The plan facts are unknown until N2-9a.
@@ -510,16 +513,19 @@ describe('loadRecoveryInputs', () => {
     expect(labelFor(evaluateRules({}, none.get(A)!.facts)).text).toBe('Not set up');
   });
 
-  test('end to end with the engine, the protein range exactly (PR #2977 round 2, F1): 71.4 g at a 1.4 g/kg x 51 kg top is not above it, 71.5 g is; equal ends stay one number', async () => {
+  test('end to end with the engine, the protein range exactly (PR #2977 rounds 2 and 3, F1): at the top is not above it, any real amount over is, and equal ends stay one number', async () => {
     const client = await useFreshDatabase('rl_top_exact');
     expect(1.4 * 51).toBe(71.39999999999999); // the errors this guards against
     expect(1.1 * 50).toBe(55.00000000000001);
     const C = 'ath-rl-c';
+    const D = 'ath-rl-d';
     await addAthlete(client, ORG, C, '1995-06-01');
+    await addAthlete(client, ORG, D, '1995-06-01');
     await gymRule(client, 'intake_protein_above_target', true, null, 3);
     await gymRule(client, 'intake_protein_below_target', true, null, 3);
-    // A logs exactly the top every day; B, with the same range and weight, 0.1 g over it; C has a one-number range (1.1 to 1.1 g/kg at 50 kg) and logs exactly it.
-    for (const [athlete, low, top, kg, grams] of [[A, 1.2, 1.4, 51, 71.4], [B, 1.2, 1.4, 51, 71.5], [C, 1.1, 1.1, 50, 55]] as const) {
+    // A logs exactly the top every day; B, with the same range and weight, 0.1 g over it; C has a one-number range (1.1 to 1.1 g/kg at 50 kg) and logs exactly it;
+    // D weighs 51.07142857142857 kg (the sparring form stores any number), so the top is exactly 71.499999999999998 g, and logs 71.5 g: above it (round 3).
+    for (const [athlete, low, top, kg, grams] of [[A, 1.2, 1.4, 51, 71.4], [B, 1.2, 1.4, 51, 71.5], [C, 1.1, 1.1, 50, 55], [D, 1.2, 1.4, 51.07142857142857, 71.5]] as const) {
       await target(client, athlete, 'protein_g_kg_day', low, top);
       await weighIn(client, athlete, 1, kg);
       for (const back of [0, 1, 2, 3, 4, 5, 6]) {
@@ -530,16 +536,21 @@ describe('loadRecoveryInputs', () => {
         );
       }
     }
-    const read = await loadRecoveryInputs(ORG, [A, B, C], NOW);
+    const read = await loadRecoveryInputs(ORG, [A, B, C, D], NOW);
     const results = (athlete: string) => evaluateRules(read.get(athlete)!.settings!, read.get(athlete)!.facts);
     const rule = (athlete: string, key: string) => results(athlete).find((entry) => entry.key === key);
-    expect(read.get(A)!.facts).toMatchObject({ proteinTargetG: 61.2, proteinTargetMaxG: 71.4, intakeProteinG: [71.4, 71.4, 71.4, 71.4, 71.4, 71.4, 71.4] });
+    expect(read.get(A)!.facts.intakeProteinG).toEqual([71.4, 71.4, 71.4, 71.4, 71.4, 71.4, 71.4]);
+    expect([grams(read.get(A)!.facts.proteinTargetG), grams(read.get(A)!.facts.proteinTargetMaxG)]).toEqual([61.2, 71.4]);
     expect(rule(A, 'intake_protein_above_target')).toMatchObject({ state: 'inside', observed: 0, limit: 71.4 });
     expect(labelFor(results(A)).text).toBe('Ready');
     expect(rule(B, 'intake_protein_above_target')).toMatchObject({ state: 'outside', observed: 7, limit: 71.4 });
-    expect(read.get(C)!.facts).toMatchObject({ proteinTargetG: 55, proteinTargetMaxG: 55 });
+    expect([grams(read.get(C)!.facts.proteinTargetG), grams(read.get(C)!.facts.proteinTargetMaxG)]).toEqual([55, 55]);
     expect(rule(C, 'intake_protein_above_target')).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
     expect(rule(C, 'intake_protein_below_target')).toMatchObject({ state: 'inside', observed: 0, limit: 55 });
+    // D: the weight is stored as the decimal the app read, the top stays exact, and 71.5 g is above it on all 7 days, though the top SHOWS as 71.5.
+    expect((await client.query(`select numeric_value::text as kg from pilot.shadow_formula_observations where athlete_id = $1`, [D])).rows).toEqual([{ kg: '51.07142857142857' }]);
+    expect(read.get(D)!.facts.proteinTargetMaxG).toEqual({ units: BigInt('71499999999999998'), scale: 15 });
+    expect(rule(D, 'intake_protein_above_target')).toMatchObject({ state: 'outside', observed: 7, limit: 71.5 });
   });
 
   test('the check-in reader names exactly the columns it needs and never select *', () => {

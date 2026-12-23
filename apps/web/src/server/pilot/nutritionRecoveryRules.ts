@@ -223,8 +223,9 @@ export async function loadRecoveryInputs(
       kcalTarget: target?.energyKcalMin ?? null,
       kcalTargetMax: target?.energyKcalMax ?? null,
       intakeProteinG: seriesOf(days, proteinByDay),
-      // Both ends in exact decimals (PR #2977 round 2, F1): 1.4 g/kg x 51 kg in binary floating point is 71.39999999999999, so a logged 71.4 g read as above the top,
-      // and 1.1 x 50 is 55.00000000000001, so a logged 55 g read as below the low end. Worked the same way, two equal ends stay one number (not a reversed range).
+      // Both ends EXACT, and kept exact into the engine's comparison (PR #2977 rounds 2 and 3, F1): 1.4 g/kg x 51 kg in binary floating point is 71.39999999999999, so a
+      // logged 71.4 g read as above the top; 1.1 x 50 is 55.00000000000001, so a logged 55 g read as below the low end; and 1.4 x 51.07142857142857 is exactly
+      // 71.499999999999998, whose nearest number is 71.5, so a number would let a logged 71.5 g read as at the top. Worked the same way, two equal ends stay one number.
       proteinTargetG: target?.proteinGPerKgMin != null && bodyMassKg !== null ? exactProduct(target.proteinGPerKgMin, bodyMassKg) : null,
       proteinTargetMaxG: target?.proteinGPerKgMax != null && bodyMassKg !== null ? exactProduct(target.proteinGPerKgMax, bodyMassKg) : null,
       weeklyLossPercent: mass ? weeklyLossPercentFrom(mass.change) : null,

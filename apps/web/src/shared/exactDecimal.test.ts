@@ -1,6 +1,6 @@
-import { decimalOf, exactProduct, risesByMoreThanPercent } from './exactDecimal';
+import { compareExact, compareRises, decimalOf, exactProduct, nearestNumber, risesByMoreThanPercent } from './exactDecimal';
 
-// PR #2977 round 2 (ChatGPT F1 and F2 on 0e7c46a3): a value exactly at a boundary is at it, and any real difference still counts.
+// PR #2977 rounds 2 and 3 (ChatGPT F1 and F2 on 0e7c46a3 and b3352d95): a value exactly at a boundary is at it, and any real difference still counts.
 
 describe('decimalOf', () => {
   it('reads a number at the decimal it stands for', () => {
@@ -17,15 +17,27 @@ describe('decimalOf', () => {
   });
 });
 
-describe('exactProduct', () => {
-  it('gives the exact product as the nearest number, where binary floating point misses it', () => {
-    expect(1.4 * 51).toBe(71.39999999999999); // the error F1 found
-    expect(exactProduct(1.4, 51)).toBe(71.4);
+describe('exactProduct, compareExact and nearestNumber', () => {
+  const above = (logged: number, limit: ReturnType<typeof exactProduct>) => compareExact(decimalOf(logged)!, limit!);
+
+  it('keeps the product exact, where binary floating point misses it', () => {
+    expect(1.4 * 51).toBe(71.39999999999999); // the error round 2's F1 found
+    expect(exactProduct(1.4, 51)).toEqual({ units: BigInt(714), scale: 1 });
+    expect(above(71.4, exactProduct(1.4, 51))).toBe(0);
     expect(1.1 * 50).toBe(55.00000000000001); // and the other way: a product a hair too high
-    expect(exactProduct(1.1, 50)).toBe(55);
-    expect(exactProduct(1.234, 78.35)).toBe(96.6839);
-    expect(exactProduct(2, 78)).toBe(156);
-    expect(exactProduct(0, 78)).toBe(0);
+    expect(above(55, exactProduct(1.1, 50))).toBe(0);
+    expect(nearestNumber(exactProduct(1.234, 78.35)!)).toBe(96.6839);
+    expect(nearestNumber(exactProduct(2, 78)!)).toBe(156);
+    expect(nearestNumber(exactProduct(0, 78)!)).toBe(0);
+  });
+
+  it('never turns the product back into a number before comparing (round 3, F1): 1.4 x 51.07142857142857 is below 71.5, though it shows as 71.5', () => {
+    const top = exactProduct(1.4, 51.07142857142857)!;
+    expect(top).toEqual({ units: BigInt('71499999999999998'), scale: 15 }); // 71.499999999999998
+    expect(nearestNumber(top)).toBe(71.5); // the rounding that hid the overage
+    expect(above(71.5, top)).toBe(1);
+    expect(above(71.4, top)).toBe(-1);
+    expect(above(71.5, exactProduct(1.4, 51.07142857142858))).toBe(-1); // 71.500000000000012: 71.5 is below it
   });
 
   it('is null when a number is not finite', () => {
@@ -39,16 +51,39 @@ describe('exactProduct', () => {
     for (let gPerKgMilli = 1000; gPerKgMilli <= 2500; gPerKgMilli += 7) {
       for (const massCenti of [2000, 4510, 5100, 5217, 6850, 7835, 9999, 12001]) {
         const topTimes1e5 = gPerKgMilli * massCenti; // grams x 100000
-        const top = exactProduct(gPerKgMilli / 1000, massCenti / 100)!;
+        const top = exactProduct(gPerKgMilli / 1000, massCenti / 100);
         const nearestTenth = Math.round(topTimes1e5 / 10_000);
         for (const loggedTenths of [nearestTenth - 1, nearestTenth, nearestTenth + 1]) {
-          const truth = loggedTenths * 10_000 > topTimes1e5;
-          if (loggedTenths * 10_000 === topTimes1e5) atTheTop += 1;
-          expect({ gPerKgMilli, massCenti, loggedTenths, above: loggedTenths / 10 > top }).toEqual({ gPerKgMilli, massCenti, loggedTenths, above: truth });
+          const truth = Math.sign(loggedTenths * 10_000 - topTimes1e5);
+          if (truth === 0) atTheTop += 1;
+          expect({ gPerKgMilli, massCenti, loggedTenths, side: above(loggedTenths / 10, top) }).toEqual({ gPerKgMilli, massCenti, loggedTenths, side: truth });
         }
       }
     }
     expect(atTheTop).toBeGreaterThan(40); // the equality cases were reached, not only the easy ones
+  });
+
+  it('a body mass with many decimals (the sparring path stores any number): checked against whole-number arithmetic in BigInt', () => {
+    // Masses of 11 decimals (13 to 14 significant digits, which a number holds and String gives back), each placed so g/kg x mass lands just below, on or just
+    // above a tenth of a gram.
+    let checked = 0;
+    for (const gPerKgMilli of [1200, 1400, 1650, 2000]) {
+      for (let tenths = 400; tenths <= 1400; tenths += 97) {
+        // mass = tenths/10 / (g/kg), to 11 decimals, rounded down, on, and up a unit.
+        const exactUnits = (BigInt(tenths) * BigInt(10) ** BigInt(13)) / BigInt(gPerKgMilli); // mass x 10^11, rounded down
+        for (const units of [exactUnits - BigInt(1), exactUnits, exactUnits + BigInt(1)]) {
+          const mass = Number(`${units}e-11`);
+          if (String(mass) !== `${units / BigInt(10) ** BigInt(11)}.${(units % BigInt(10) ** BigInt(11)).toString().padStart(11, '0')}`.replace(/\.?0+$/, '')) continue;
+          // logged x 10^14 against g/kg x 10^3 x mass x 10^11
+          const lhs = BigInt(tenths) * BigInt(10) ** BigInt(13);
+          const rhs = BigInt(gPerKgMilli) * units;
+          const truth = lhs === rhs ? 0 : lhs > rhs ? 1 : -1;
+          expect({ gPerKgMilli, tenths, mass, side: above(tenths / 10, exactProduct(gPerKgMilli / 1000, mass)) }).toEqual({ gPerKgMilli, tenths, mass, side: truth });
+          checked += 1;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
   });
 });
 
@@ -80,5 +115,21 @@ describe('risesByMoreThanPercent', () => {
     expect(risesByMoreThanPercent(0, 5, 5)).toBeNull();
     expect(risesByMoreThanPercent(-1, 5, 5)).toBeNull();
     expect(risesByMoreThanPercent(Number.NaN, 5, 5)).toBeNull();
+  });
+});
+
+describe('compareRises', () => {
+  it('orders two rises by their exact ratio (round 3, F2), where floating point orders them the other way', () => {
+    expect((44.52 - 42.4) / 42.4).toBeGreaterThan((42.105000000000004 - 40.1) / 40.1); // the floating-point order
+    expect(compareRises(42.4, 44.52, 40.1, 42.105000000000004)).toBe(-1); // exactly 5% against just over 5%
+    expect(compareRises(40.1, 42.105000000000004, 42.4, 44.52)).toBe(1);
+    expect(compareRises(100, 110, 50, 55)).toBe(0); // both exactly 10%
+    expect(compareRises(80, 70, 100, 101)).toBe(-1); // a loss is below any rise
+  });
+
+  it('is null with no ratio to take', () => {
+    expect(compareRises(0, 5, 1, 2)).toBeNull();
+    expect(compareRises(1, 2, -1, 5)).toBeNull();
+    expect(compareRises(1, Number.NaN, 1, 2)).toBeNull();
   });
 });

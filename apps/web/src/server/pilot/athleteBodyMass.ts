@@ -1,4 +1,4 @@
-import { risesByMoreThanPercent } from '@/src/shared/exactDecimal';
+import { compareRises, risesByMoreThanPercent } from '@/src/shared/exactDecimal';
 
 import { assertActorCanAccessAthlete, type ActorIdentity } from './access';
 import { type PilotAuditEvent, writePilotAuditEvent } from './audit';
@@ -40,8 +40,9 @@ import { isMinor } from './wallDisplay';
 // larger change, so a loss could hide a gain over the same 5% in the same seven
 // days. summarizeBodyMassForCoach adds the sentence for the largest gain,
 // checked on its own with the same threshold, window and weigh-ins, its 5%
-// test worked in exact decimals (exactly 5% is not over). Only the coach
-// route reads it; parents and the athlete read summarizeBodyMass.
+// test and its choice of the largest gain worked in exact decimals (exactly 5%
+// is not over). Only the coach route reads it; parents and the athlete read
+// summarizeBodyMass.
 //
 // SEVEN DAYS IS 168 HOURS (WEIGH-1, 19A-F6). Two weigh-ins are compared only
 // when the later one is at most 7 x 24 hours after the earlier one, in both
@@ -373,14 +374,26 @@ async function readBodyMass(
   // 2. Jason's option B: the largest change between any two weigh-ins in the
   //    seven days up to the latest one, so a cut between irregular check-ins
   //    (Monday to Friday, with nothing the week before) is not missed.
+  //    The gain side on its own (D17) is worked in exact decimals of the
+  //    stored weights (PR #2977 rounds 2 and 3, F2): the 5% test FIRST, then the
+  //    largest of the gains that pass, by exact ratio. 52 to 54.6 kg is exactly
+  //    5%, which binary floating point reads as 5.000000000000003%; and with
+  //    42.4 to 44.52 kg (exactly 5%) beside 40.1 to 42.105000000000004 kg (just
+  //    over), floating point ranks the first higher, so picking before testing
+  //    lost the second. Same threshold, same window, same weigh-ins.
   let largest: ReturnType<typeof describeChange> | null = null;
   let largestGain: ReturnType<typeof describeChange> | null = null;
+  const gainOver = (item: ReturnType<typeof describeChange> | null): item is ReturnType<typeof describeChange> => item !== null
+    && risesByMoreThanPercent(item.change.prior_kilograms, item.change.later_kilograms, BODY_MASS_FLAG_PERCENT) === true;
+  /** Above 0 when x is the larger gain, exactly; 0 when they are equal. */
+  const largerGain = (x: ReturnType<typeof describeChange>, y: ReturnType<typeof describeChange>): number =>
+    compareRises(x.change.prior_kilograms, x.change.later_kilograms, y.change.prior_kilograms, y.change.later_kilograms) ?? 0;
   const windowed = weighIns.filter((row) => Date.parse(row.observedAt) >= target);
   for (let a = 0; a < windowed.length; a += 1) {
     for (let b = a + 1; b < windowed.length; b += 1) {
       const candidate = describeChange(windowed[a], windowed[b], windowed[b].value! - windowed[a].value!);
       if (!largest || Math.abs(candidate.ratio) > Math.abs(largest.ratio)) largest = candidate;
-      if (candidate.ratio > (largestGain?.ratio ?? 0)) largestGain = candidate;
+      if (gainOver(candidate) && (!largestGain || largerGain(candidate, largestGain) > 0)) largestGain = candidate;
     }
   }
 
@@ -389,15 +402,14 @@ async function readBodyMass(
       && Math.abs(item.ratio) * 100 > BODY_MASS_FLAG_PERCENT)
     .sort((x, y) => Math.abs(y.ratio) - Math.abs(x.ratio));
   const over = overThreshold([sevenDay, largest]);
-  // The gain side on its own (D17), picked the same way, so a gain that is
-  // also the larger change gives the same sentence. Its 5% test is worked in
-  // exact decimals of the stored weights (PR #2977 round 2, F2): 52 to 54.6 kg
-  // is exactly 5%, which binary floating point reads as 5.000000000000003%.
-  // Same threshold, same window; the check above is left as it was.
+  // The gain side (D17), picked the same way as the flag, so a gain that is
+  // also the larger change gives the same sentence: the seven-day comparison
+  // and the largest gain, each only if it passes the exact 5% test, the larger
+  // first (an exact tie keeps the seven-day one). The check above, which
+  // parents and the athlete read, is left as it was.
   const gains = [sevenDay, largestGain]
-    .filter((item): item is NonNullable<typeof item> => item !== null && item.ratio > 0
-      && risesByMoreThanPercent(item.change.prior_kilograms, item.change.later_kilograms, BODY_MASS_FLAG_PERCENT) === true)
-    .sort((x, y) => y.ratio - x.ratio);
+    .filter(gainOver)
+    .sort((x, y) => largerGain(y, x));
   return {
     summary: {
       ...empty,

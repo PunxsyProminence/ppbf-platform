@@ -2,6 +2,7 @@ import { SESSION_QUALITY_DIRECTION, SESSION_QUALITY_MAX, SESSION_QUALITY_MIN } f
 import { isRuleKey, RULE_KEYS, RULE_NEEDS, RULE_WINDOW_DAYS, type RuleKey } from '@/src/shared/nutritionRecoveryRuleKeys';
 import { WELLNESS_SCALES, type WellnessDirection } from '@/src/shared/wellnessScales';
 import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
+import { compareExact, decimalOf, nearestNumber, type ExactDecimal } from '@/src/shared/exactDecimal';
 
 /**
  * The nutrition and recovery rules, as pure decisions (lane NUTRI-2, N2-8a part 1; docs/current/NUTRI2_PLAN.md sections 2.2, 2.3, 2.4 and 4.3; the owner's "B" ruling
@@ -26,6 +27,7 @@ import { nutritionValue } from '@/src/shared/nutritionRecoverySources';
  *
  * intake_*_above_target (build item 25, D16): the same count, of days ABOVE THE TOP of the coach's own range. The top is the only limit: a cited range or a published
  * distribution range is information for the coach and never a limit here. No top set, or a range whose low end is above its top, is not_enough_data, never an alert.
+ * The protein range is grams per kg times body mass, so the loader hands both ends over EXACTLY (RuleLimit) and both rules compare with them exactly (PR #2977 round 3).
  *
  * FACT RULES (need nothing, run on facts; missing facts are not_enough_data): body_mass_descent_above_plan (weekly loss above the plan's ceiling),
  * body_mass_unplanned_loss (weekly loss above the Long Road's about 1% with no active plan; with an active plan the rule does not apply and reads inside),
@@ -67,9 +69,10 @@ export interface RuleFacts {
   /** The top of the coach's energy range, as stored; null = no top set. */
   readonly kcalTargetMax: number | null;
   readonly intakeProteinG: DaySeries;
-  readonly proteinTargetG: number | null;
-  /** The top of the coach's protein range in grams a day; null = no top set, or no body mass to work it out from. */
-  readonly proteinTargetMaxG: number | null;
+  /** The low end of the coach's protein range in grams a day; null = none set, or no body mass to work it out from. The loader gives it EXACTLY (RuleLimit). */
+  readonly proteinTargetG: RuleLimit | null;
+  /** The top of the coach's protein range in grams a day; null = no top set, or no body mass to work it out from. The loader gives it EXACTLY (RuleLimit). */
+  readonly proteinTargetMaxG: RuleLimit | null;
   /** Body mass falling, as a positive percent per week; null = not enough weigh-ins. */
   readonly weeklyLossPercent: number | null;
   /** The plan's weekly ceiling in percent per week; null = no plan. */
@@ -85,6 +88,13 @@ export interface RuleFacts {
    */
   readonly dosesOutsideRange: number | null;
 }
+
+/**
+ * A limit a logged amount is compared with: a stored number, or a product worked out exactly (the protein range, g/kg x body mass; PR #2977 round 3). A product is never
+ * turned back into a number before the comparison: 1.4 x 51.07142857142857 is 71.499999999999998, whose nearest number is 71.5, so a logged 71.5 would read as at the
+ * top when it is above it. A result shows the limit as its nearest number (`limit`).
+ */
+export type RuleLimit = number | ExactDecimal;
 
 export interface RuleResult {
   readonly key: RuleKey;
@@ -155,9 +165,27 @@ function isSetUp(key: RuleKey, setting: EffectiveRuleSetting | undefined): boole
   return true;
 }
 
+/** Where a logged value stands against a limit: below (-1), at (0) or above (1). A stored number compares as a number (it is the stored decimal); an exact product
+ *  compares exactly. A limit that is not a number (NaN) is neither below nor above, as with plain < and >. */
+function versus(value: number, limit: RuleLimit): -1 | 0 | 1 {
+  if (typeof limit === 'number') return value < limit ? -1 : value > limit ? 1 : 0;
+  const exact = decimalOf(value);
+  return exact === null ? 0 : compareExact(exact, limit);
+}
+
+const shown = (limit: RuleLimit | null): number | null => (limit === null || typeof limit === 'number' ? limit : nearestNumber(limit));
+
+/** Whether a range's low end is not above its top, exactly when either is a product. */
+function lowNotAboveTop(low: RuleLimit, top: RuleLimit): boolean {
+  if (typeof low === 'number' && typeof top === 'number') return low <= top;
+  const a = typeof low === 'number' ? decimalOf(low) : low;
+  const b = typeof top === 'number' ? decimalOf(top) : top;
+  return a !== null && b !== null && compareExact(a, b) <= 0;
+}
+
 /** The top of a coach's range when it can be compared with, else null: there must be a top, and a low end (if set) must not be above it. */
-const validTop = (low: number | null, top: number | null): number | null =>
-  (top !== null && Number.isFinite(top) && (low === null || low <= top) ? top : null);
+const validTop = (low: RuleLimit | null, top: RuleLimit | null): RuleLimit | null =>
+  (top !== null && (typeof top !== 'number' || Number.isFinite(top)) && (low === null || lowNotAboveTop(low, top)) ? top : null);
 
 const UNPLANNED_LOSS_PERCENT = (nutritionValue('UNPLANNED_LOSS')?.value as { percentBodyMassPerWeek: number } | null | undefined)?.percentBodyMassPerWeek;
 
@@ -189,22 +217,22 @@ export function evaluateRule(key: RuleKey, setting: EffectiveRuleSetting | undef
       const series = key === 'intake_kcal_below_target' ? facts.intakeKcal : facts.intakeProteinG;
       const target = key === 'intake_kcal_below_target' ? facts.kcalTarget : facts.proteinTargetG;
       const logged = answered(series);
-      if (target === null || logged.length === 0) return result(key, setting, 'not_enough_data', null, target);
-      const below = logged.filter((value) => value < target).length;
-      if (below >= minDays) return result(key, setting, 'outside', below, target);
+      if (target === null || logged.length === 0) return result(key, setting, 'not_enough_data', null, shown(target));
+      const below = logged.filter((value) => versus(value, target) < 0).length;
+      if (below >= minDays) return result(key, setting, 'outside', below, shown(target));
       const unlogged = RULE_WINDOW_DAYS - logged.length;
       // Unlogged days are unknown, not clear: if they could still reach the count, say so.
-      return result(key, setting, below + unlogged >= minDays ? 'not_enough_data' : 'inside', below, target);
+      return result(key, setting, below + unlogged >= minDays ? 'not_enough_data' : 'inside', below, shown(target));
     }
     case 'intake_kcal_above_target':
     case 'intake_protein_above_target': {
       const kcal = key === 'intake_kcal_above_target';
       const logged = answered(kcal ? facts.intakeKcal : facts.intakeProteinG);
       const top = kcal ? validTop(facts.kcalTarget, facts.kcalTargetMax) : validTop(facts.proteinTargetG, facts.proteinTargetMaxG);
-      if (top === null || logged.length === 0) return result(key, setting, 'not_enough_data', null, top);
-      const above = logged.filter((value) => value > top).length;
-      if (above >= minDays) return result(key, setting, 'outside', above, top);
-      return result(key, setting, above + (RULE_WINDOW_DAYS - logged.length) >= minDays ? 'not_enough_data' : 'inside', above, top);
+      if (top === null || logged.length === 0) return result(key, setting, 'not_enough_data', null, shown(top));
+      const above = logged.filter((value) => versus(value, top) > 0).length;
+      if (above >= minDays) return result(key, setting, 'outside', above, shown(top));
+      return result(key, setting, above + (RULE_WINDOW_DAYS - logged.length) >= minDays ? 'not_enough_data' : 'inside', above, shown(top));
     }
     case 'body_mass_descent_above_plan':
       // No plan is a KNOWN fact (read from a query that succeeded): nothing to be above, so inside. An unknown plan status (null) stays not enough data.
