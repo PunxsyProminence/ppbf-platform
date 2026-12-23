@@ -455,6 +455,7 @@
     "test:migrations:shadow-review-allowance": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowReviewAllowance.pg.test.ts --testTimeout=180000",
     "test:migrations:library-study-population": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/libraryStudyPopulation.pg.test.ts --testTimeout=180000",
     "test:migrations:knowledge-ladder": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/knowledgeLadder.pg.test.ts --testTimeout=300000",
+    "test:migrations:knowledge-ladder-writer": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/knowledgeLadderWriter.pg.test.ts --testTimeout=300000",
     "test:migrations:shadow-review-overflow-list": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowReviewOverflowList.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-exposure-contact-stage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringExposureContactStage.pg.test.ts --testTimeout=180000",
     "test:migrations:athlete-development-blocks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDevelopmentBlocks.pg.test.ts --testTimeout=180000",

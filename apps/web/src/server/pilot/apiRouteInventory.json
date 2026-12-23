@@ -18686,6 +18686,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/knowledge-ladder/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/knowledge-ladder",
+    "gate": "requirePrincipal + switch (PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER, off = plain 404) + requireRole(LADDER_WRITE_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "SHADOW build item 14, off by default. Saves one athlete's behaviour pattern standings at the review point (LL-Q2 A) into pilot.knowledge_ladder_snapshots and _supersessions (knowledgeLadderWriter.ts), one behaviour per transaction. Staff only (#2967 release gate 2); a refused athlete is a hidden 404; the gym is the session's. Answers per-behaviour outcomes only, never a ladder row (the reader is item 16).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-windows/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-windows",
