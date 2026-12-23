@@ -26,6 +26,8 @@ jest.mock('next/link', () => ({
   },
 }));
 
+import { gymDayIso } from '@/src/lib/gymTime';
+
 import AthleteWorkspace from './AthleteWorkspace';
 
 type FetchCall = { url: string; body: Record<string, unknown> };
@@ -36,6 +38,25 @@ const NOTE = 'Head is ringing a bit after the last round.';
 const FAILED_LINE = 'That did not reach your coach -- try again.';
 
 const PLACEHOLDER = 'No athlete note provided at check-in.';
+
+/* The page shows a note box by GYM day, and the rows below are dated minutes
+   back from "now". On the real clock a run just after gym midnight put them on
+   yesterday's gym day and 11 tests failed, so the date is pinned. Both instants
+   are on the 2026-12-23 UTC date; the gym is on the 22nd for the first. */
+const BEFORE_GYM_MIDNIGHT = Date.parse('2026-12-23T04:59:30Z'); // 23:59:30 at the gym
+const AFTER_GYM_MIDNIGHT = Date.parse('2026-12-23T05:05:00Z'); // 00:05 at the gym
+
+/** Date only: the timers stay real, so waitFor and findBy behave as usual. */
+function pinClock(now: number) {
+  jest.useFakeTimers({
+    now,
+    doNotFake: [
+      'hrtime', 'nextTick', 'performance', 'queueMicrotask',
+      'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback',
+      'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout',
+    ],
+  });
+}
 
 const fetchCalls: FetchCall[] = [];
 let sessionNotes = 'Auto check-in readiness GREEN';
@@ -64,7 +85,7 @@ function openSession() {
   return {
     session_id: SESSION_ID,
     athlete_id: 'ath_test',
-    date: now.slice(0, 10),
+    date: gymDayIso(now),
     rpe: null,
     rpe_method: 'UNKNOWN',
     notes: sessionNotes,
@@ -81,6 +102,7 @@ function storedRow(notes: string) {
 const calls = (path: string) => fetchCalls.filter((call) => call.url.includes(path));
 
 beforeEach(() => {
+  pinClock(AFTER_GYM_MIDNIGHT);
   fetchCalls.length = 0;
   sessionNotes = 'Auto check-in readiness GREEN';
   listRows = null;
@@ -104,7 +126,7 @@ beforeEach(() => {
       return response(getAnswer);
     }
     if (url.includes('/api/pilot/athlete/check-in')) {
-      return json({ today: { check_in_id: 'ci_test', checked_in_on: new Date().toISOString().slice(0, 10), note: '' }, recent: [] });
+      return json({ today: { check_in_id: 'ci_test', checked_in_on: gymDayIso(new Date()), note: '' }, recent: [] });
     }
     if (url.includes('/api/pilot/athlete/assessments')) return response({ status: 403, body: { error: 'Forbidden' } });
     if (url.includes('/api/pilot/athlete/media-consent')) return json({ is_adult: false, consent: null, counts_for_new_publication: false });
@@ -120,6 +142,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  jest.useRealTimers();
 });
 
 async function shareNote() {
@@ -428,3 +451,17 @@ describe("today's ended session's note stays the adult's to change or withdraw (
   });
 });
 
+describe('which ended note gets a box turns on the gym day, on each side of gym midnight', () => {
+  test.each([
+    ['23:59:30, a session from two minutes before is still today', BEFORE_GYM_MIDNIGHT, '2026-12-23T04:57:30Z', true],
+    ["00:05, a session from 23:58 is yesterday's", AFTER_GYM_MIDNIGHT, '2026-12-23T04:58:00Z', false],
+    ['00:05, a session from 00:01 is today', AFTER_GYM_MIDNIGHT, '2026-12-23T05:01:00Z', true],
+  ])('at %s', async (_label, now, startedAt, shown) => {
+    jest.setSystemTime(now);
+    listRows = [endedRow({ created_at: startedAt, updated_at: startedAt })];
+    await openDashboard();
+
+    if (shown) expect(await screen.findByLabelText(ENDED_LABEL)).toBeTruthy();
+    else expect(screen.queryByLabelText(ENDED_LABEL)).toBeNull();
+  });
+});
