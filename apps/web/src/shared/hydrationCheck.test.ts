@@ -212,6 +212,13 @@ describe('strip, colour and urinometer readings', () => {
     expect(checkHydrationReading(refractometer(1.01, hoursAfter(1)), [strip])).toMatchObject({ outcome: 'below_cutoff', meetsCriterion: true });
   });
 
+  it.each(['toString', '__proto__', 'constructor', 'hasOwnProperty', 'valueOf'])('a method named %s is an unknown method: no built-in text reaches the line', (method) => {
+    const result = checkHydrationReading({ method: method as never, specificGravity: 1.01, testedAt: T0 });
+    expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false, lowerConfidence: false, methodLabel: 'Unknown method' });
+    expect(result.line).toBe('Unknown method reading 1.010: not accepted for this step (refractometer only).');
+    expect(result.line).not.toMatch(/function|\[object|native code/);
+  });
+
   it('an unknown method never meets the criterion', () => {
     const result = checkHydrationReading({ method: 'dipstick' as never, specificGravity: 1.01, testedAt: T0 });
     expect(result).toMatchObject({ outcome: 'method_not_accepted', meetsCriterion: false });

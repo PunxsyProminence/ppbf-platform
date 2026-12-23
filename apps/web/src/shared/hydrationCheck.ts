@@ -168,7 +168,8 @@ function sameReading(a: HydrationReading, b: HydrationReading): boolean {
 export function checkHydrationReading(reading: HydrationReading, earlier: readonly HydrationReading[] = []): HydrationCheckResult {
   const { specificGravityBelow, retestHours, acceptedMethod } = HYDRATION_CRITERION;
   const cutoff = Math.round(specificGravityBelow * 1000);
-  const methodLabel = HYDRATION_METHOD_LABELS[reading.method] ?? 'Unknown method';
+  // An own-key lookup, so a method such as "toString" or "__proto__" gets 'Unknown method', never built-in text.
+  const methodLabel = Object.hasOwn(HYDRATION_METHOD_LABELS, reading.method) ? HYDRATION_METHOD_LABELS[reading.method] : 'Unknown method';
   const lowerConfidence = LOWER_CONFIDENCE.has(reading.method);
   const value = thousandths(reading.specificGravity);
   const point = chartPoint(reading.colourObservation);
