@@ -30,8 +30,12 @@ On `/coach/progression-intelligence`, inside each gap's card in "Progression Gap
 
 - Shown for every gap a rule filed (scope=A). A gap a coach filed by observation (`NOT_A_RULE_GAP`) shows nothing: there was never anything to compare.
 - The screen cannot work out which gaps are rule gaps: `GET gaps` strips `detected_from` for staff too (`gaps/route.ts:44`). The new route returns items for rule gaps only. A card with no item shows nothing.
-- The read runs when an athlete is loaded, under the page's existing stale-athlete guard, and again after a gap is confirmed or a start-day write settles. Loading and failure show once, at the top of the "Progression Gaps" section, not per card.
-- **A start-day change invalidates the result on screen.** The moment a save or clear begins, that gap's summary, checks and readings are removed and it shows "Reading...". They come back only from a successful read that started after the write settled (saved, refused or response lost); if that read fails, 4.4's failure line shows. Only the newest read of an athlete is applied, so a slower earlier one never restores a result computed with the old day.
+- The read runs when an athlete is loaded, under the page's existing stale-athlete guard, and again after a gap is confirmed or a start-day write gets a definite answer. Loading and failure show once, at the top of the "Progression Gaps" section, not per card.
+- **A start-day change invalidates the result on screen.** The moment a save or clear begins, that gap's summary, checks and readings are removed and it shows "Reading...". Its start-day controls are disabled until the change is settled. A lost response does **not** settle it: the write may still be running, and a read made now can return the old day and the old verdict before it commits. So:
+  1. With no answer, the client sends the **same** request again (same `request_id`, expected version and day) until it gets a definite answer: applied, already applied, or conflict. The verdict stays hidden. (A refusal that answers the **first** send is also definite. On a re-send, a refusal, a sign-in failure or a server error is not.)
+  2. Then it reads again. Only a read that started after the answer, and whose `start_day_version` for the gap is at least the acknowledged version, restores the result. A read with a lower version is discarded and the verdict stays hidden. Only the newest read of an athlete is applied.
+  3. The retries and re-reads are bounded (the builder sets the bound and tests it). Past the bound, the gap shows "Couldn't confirm the change. Reload to check." and no verdict.
+- A reload forgets the pending request. A write that commits after the reloaded page's read is seen at the next read, as another coach's change would be.
 - One summary line is always visible on a rule gap. A button, **"Show the readings check"** / **"Hide the readings check"**, opens the detail.
 - It never changes the gap's status, the "Mark done" / "Defer" / "Reopen" controls, the order of the gaps, or any count. No page-level tally of results ("3 of 5 improved") is shown: with this much missed, a tally would read as a success rate.
 
@@ -145,7 +149,7 @@ A new staff-only route, `GET /api/pilot/progression/gap-outcomes?athlete_id=...`
 | `readings` | `pilot.athlete_check_ins`, scoped by `organization_id` and `athlete_id`: `observedAt` is `checked_in_on::text`, `value` is `energy`; days after the gym's today are excluded (as `wellnessTrend.ts` does) | table exists; the query is the builder's |
 | `ratifiedBar` | the organization's stored ratification; none means `null` | build step 4 |
 
-Response item: `gap_id`, `outcome`, `reasons`, `measure`, `baseline`, `after` (values, oldest first), `evaluation_day`, `start_day`, `start_day_changed`, `can_record_start_day` (true only when 7.3's write would accept this gap; `measure` alone cannot say, because a Rule 7 gap raised on soreness is also `energy`), `checks`.
+Response item: `gap_id`, `outcome`, `reasons`, `measure`, `baseline`, `after` (values, oldest first), `evaluation_day`, `start_day`, `start_day_version` (0 until a first write; goes up by one on every applied set, change or clear), `start_day_changed`, `can_record_start_day` (true only when 7.3's write would accept this gap; `measure` alone cannot say, because a Rule 7 gap raised on soreness is also `energy`), `checks`. The day, its version and the verdict computed from them come from one read of the gap.
 
 - `checks` is `null` unless ruling C ran **and did not abstain**: `rulingC: null`, `rulingC: 'abstains'` and an abstaining assessment all give `null` (the assessment object is not forwarded).
 - Otherwise each check carries its verdict and: `improvedPairs`, `totalPairs`, `needed`; `pointsBeyondBothLines`, `afterPoints`, `pointsNeeded`, `immediacy`.
@@ -163,15 +167,16 @@ No stored field holds it today, and without it every energy gap would read `EVAL
 
 ### 7.3 The coach-recorded start day (new build item)
 
-- **Stores**, per gap: `delivered_on` (a date), who recorded it (account id and role), when, and whether a recorded day has since been changed or cleared. A migration; the shape is the builder's. Organization-scoped with the gap.
-- **Write route:** `POST /api/pilot/progression/gaps/start-day`, body `athlete_id`, `gap_id`, `day` (`YYYY-MM-DD`, or `null` to clear). It answers with `gap_id` and the stored day.
+- **Stores**, per gap: `delivered_on` (a date), who recorded it (account id and role), when, `start_day_changed` (whether a recorded day has since been changed or cleared) and `start_day_version`; and, for **every** applied write, its `request_id` (unique within the organization) with the gap, the day and the resulting version, so an old retry is still recognized after later writes. One migration; the shape is the builder's. Organization-scoped with the gap.
+- **Write route:** `POST /api/pilot/progression/gaps/start-day`, body `athlete_id`, `gap_id`, `day` (`YYYY-MM-DD`, or `null` to clear), `request_id` (a UUID the client makes, one per change) and `expected_start_day_version` (the version it read). It answers with `gap_id`, `status` (`applied` or `already_applied`), `start_day` and `start_day_version`.
+- **Idempotent, in this order, in one transaction:** lock the gap row (after the access and ownership checks below); if `request_id` is already recorded for this gap with the same day, answer `already_applied` with that write's original day and version and write nothing (the same id with a different gap or day is refused); if `expected_start_day_version` is not the current version, answer **409** with the current `start_day` and `start_day_version` and write nothing; otherwise validate and write.
 - **Who may set it:** `requireRole(principal, ['coach', 'admin', 'organization_admin'])`, then `assertActorCanAccessAthlete`; organization from the session. Athletes and guardians can neither set nor read it; it is not added to any family response.
 - **Which gap:** athlete access is not gap ownership. The server matches `organization_id`, `athlete_id` **and** `gap_id` on one row; a mismatch answers not found and writes nothing.
 - **Eligibility, enforced by the write itself:** the gap is a Rule 7 (`load_up_wellness_down`) gap, raised on energy (`detection_data.energy_recent_avg` is a number), with a server-stamped evaluation day. Anything else is refused and writes nothing. Hiding the control is not the check.
 - **Validation:** a real calendar day; not after the gym's today; not before the gap's evaluation day.
-- **Atomic:** the day and its audit row (actor, gap, old day, new day; set, change or clear) commit in one transaction, or neither does.
+- **Atomic:** the day, the new version, the `request_id` and the audit row (actor, gap, old day, new day, request id; set, change or clear) commit in one transaction, or none of them does.
 - **The control** (ships with the screen, step 5): inside the section on a gap whose item has `can_record_start_day`. Elsewhere it is not offered. A coach can correct or clear the day.
-- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}." (with " (changed)" after the date once a recorded day has been changed or cleared), refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", failure "The start day may or may not have been saved. Reload and check."
+- **Copy:** label "First day the work was done", help "The day the athlete first did this work, not the day it was assigned.", button "Save start day", saved "Start day: {date}." (with " (changed)" after the date once a recorded day has been changed or cleared), refusals "Pick a day that is not in the future." and "Pick a day on or after {date}, when this gap was checked.", conflict (409) "The start day was changed since this page read it. Check it and save again.", unsettled "Couldn't confirm the change. Reload to check."
 
 ## 8. Accessibility (the app's existing conventions)
 
@@ -198,15 +203,18 @@ Acceptance criteria for the build:
 5. Disagreement renders 4.2's second copy with both answers; an abstention never renders as `no_improvement_shown`.
 6. A stale or out-of-order response is never shown, for a previous athlete or for the same athlete: reads returning in the wrong order around a set, a change and a clear leave only the newest result.
 7. Start-day write: a future day, a day before the evaluation day, a gap id that does not belong to the athlete or organization, and a direct write to an unsupported gap (another rule, not raised on energy, or no evaluation day) are refused and write nothing; set, change and clear each commit the day with its audit row, and a failed audit write leaves the day unchanged.
-8. A lost write response: the old result is gone at once and returns only from a fresh successful read.
-9. The criteria of section 8.
-10. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
+8. A lost write response: the old result is gone at once. A read that succeeds **before** the ambiguous write commits (returning the old version) does not restore it, for a correction and for clearing the date; the result returns only from a read made after a definite answer.
+9. A re-send with the same `request_id` after the commit answers `already_applied`, with no second write, version step or audit row, including after a later write. Two concurrent sends of one id write once.
+10. A stale `expected_start_day_version` answers 409 with the current state and writes nothing.
+11. Past the retry bound: "Couldn't confirm the change. Reload to check." and no verdict.
+12. The criteria of section 8.
+13. The displayed thresholds equal the ones the judge returned; no threshold literal in the route or the screen.
 
 ## 10. Build order
 
 1. **#2983 merges** (outcome words, scoped policy).
 2. **Evaluation-day stamp** at confirm (7.2).
-3. **Start day:** a migration and the authenticated write, `POST /api/pilot/progression/gaps/start-day` (7.3). A new build item; no screen change.
+3. **Start day:** a migration (the day, `start_day_changed`, `start_day_version` and the recorded request ids) and the authenticated, idempotent write, `POST /api/pilot/progression/gaps/start-day` (7.3). A new build item; no screen change.
 4. **Ratification route** for the gap bar (a separate PR is in progress for the policy kind, per App Overwatch; not read here).
 5. **Staff-only results route and the screen**, including the start-day control (7.1, sections 3 to 5 and 8).
 
@@ -214,9 +222,9 @@ The screen fails closed: with any earlier step missing, the item is "Not assesse
 
 ### Depends on #2983
 
-At head `ee38f0b29`, `judgeGapOutcome` and `GapOutcome` return the assessment but not the converted policy it was judged with, so the displayed thresholds have no safe source. #2983's guarded judge is being revised; this design requires of its API:
+At head `8589ec48b` (read 2026-12-23, still draft), `judgeGapOutcome` returns, beside the assessment, `thresholds` taken from the converted policy it judged with (`minimumNonoverlap`, `dualCriterion.alpha` and others; `gapOutcomeVerdictPolicy.ts:110-120, 326-333`). `GapOutcome` in `gapOutcome.ts` does not carry them. This design requires, in #2983 or a small follow-up before step 5:
 
-- the judged result returns, beside the verdict, the thresholds of **the same** converted policy it judged with: `minimumNonoverlap` and the dual criterion's `alpha`;
+- the judged result keeps returning, beside the verdict, the thresholds of **the same** converted policy it judged with: `minimumNonoverlap` and the dual criterion's `alpha` (present at `8589ec48b`);
 - `assessGapOutcome` passes them through on `GapOutcome`, `null` whenever no judgement ran.
 
 Until it does, step 5 cannot show `{needed}` or `{pointsNeeded}` and is not to be built by converting the bar again in the route.
