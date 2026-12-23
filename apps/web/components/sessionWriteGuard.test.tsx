@@ -6,21 +6,30 @@
 // write itself must refuse: person A never over person B, and a stale refusal
 // never clears person B.
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import MagicLinkPage from '@/app/auth/link/page';
+import DashboardEntryPage from '@/app/dashboard/page';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 
 import BoardRoleGate from './BoardRoleGate';
 import RoleSessionGate from './RoleSessionGate';
+import GlobalRoleHeader from './GlobalRoleHeader';
 import * as roleSession from './roleSession';
+import SignInPanel from './SignInPanel';
 
 const replace = jest.fn();
 const mockRouter = { replace: (path: string) => replace(path), push: jest.fn() };
 
+const mockSearch = { get: (key: string) => (key === 'token' ? 'link-token' : null) };
+
 jest.mock('next/navigation', () => ({
   useRouter: () => mockRouter,
   usePathname: () => '/coach',
+  useSearchParams: () => mockSearch,
 }));
+jest.mock('./TabletIdleSignOut', () => ({ __esModule: true, default: () => null }));
+jest.mock('./AnnouncementBanner', () => ({ __esModule: true, default: () => null }));
 
 /** Runs once, between the passed check and the caller's next step. */
 let mockBetween: (() => void) | null = null;
@@ -43,12 +52,15 @@ const payload = (name: string | null, role = 'coach') => (name === null
   ? { authenticated: false }
   : { authenticated: true, role, auth_provider: 'microsoft', display_name: name });
 
+/** Answers the session asks in order; anything else, and any later ask, hangs. */
 const serve = (...answers: Array<ReturnType<typeof payload>>) => {
-  const fetchMock = jest.fn();
-  for (const answer of answers) fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
-  fetchMock.mockReturnValue(new Promise(() => {}));
-  global.fetch = fetchMock as unknown as typeof fetch;
-  return fetchMock;
+  const asked = jest.fn();
+  for (const answer of answers) asked.mockResolvedValueOnce({ ok: true, status: 200, json: async () => answer });
+  asked.mockReturnValue(new Promise(() => {}));
+  global.fetch = ((url: unknown) => (String(url).endsWith('/api/pilot/auth/session')
+    ? asked()
+    : new Promise(() => {}))) as unknown as typeof fetch;
+  return asked;
 };
 
 /** Person B signs in, behind the asker's back. */
@@ -71,7 +83,7 @@ afterEach(() => {
 
 it('the write refuses an answer from before the boundary', async () => {
   serve(payload('Test Person A'));
-  const resolution = await roleSession.loadAuthoritativeRoleSession('/session');
+  const resolution = await roleSession.loadAuthoritativeRoleSession('/api/pilot/auth/session');
   if (!resolution.ok) throw new Error(resolution.reason);
   await Promise.resolve();
   signInB()();
@@ -84,8 +96,9 @@ it('the write refuses an answer from before the boundary', async () => {
 it.each([
   ['a signed-in answer', 'Test Person A'],
   ['a signed-out answer', null],
-])('RoleSessionGate: %s overtaken by a sign-in writes nothing and is asked again', async (_label, first) => {
-  const fetchMock = serve(payload(first), payload('Test Person B'));
+  ['a refused role answer', 'Test Person A', 'nonsense'],
+])('RoleSessionGate: %s overtaken by a sign-in writes nothing and is asked again', async (_label, first, role = 'coach') => {
+  const fetchMock = serve(payload(first, role), payload('Test Person B'));
   const written: Array<string | null> = [];
   const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
   mockBetween = signInB();
@@ -160,5 +173,140 @@ describe('a session different from the last one confirmed here', () => {
 
   it('is never kept in the role cache', () => {
     expect(confirm('ref-one')).not.toHaveProperty('sessionRef');
+  });
+});
+
+it.each([
+  ['a signed-in answer', 'Test Person A'],
+  ['a signed-out answer', null],
+])('the dashboard door: %s overtaken by a sign-in writes nothing and is asked again', async (_label, first) => {
+  const fetchMock = serve(payload(first, 'athlete'), payload('Test Person B'));
+  mockBetween = signInB();
+
+  render(<DashboardEntryPage />);
+
+  await waitFor(() => expect(replace).toHaveBeenCalled());
+  expect(replace.mock.calls).toEqual([['/coach/environment/intake-router']]);
+  expect(cachedName()).toBe('Test Person B');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+describe('the session bar', () => {
+  it('a signed-in answer overtaken by a sign-in is not written', async () => {
+    serve(payload('Test Person A'));
+    mockBetween = signInB();
+
+    render(<GlobalRoleHeader />);
+    await act(async () => {});
+
+    expect(cachedName()).toBe('Test Person B');
+  });
+
+  it('a signed-out answer overtaken by a boundary marks nothing and is asked again', async () => {
+    const fetchMock = serve(payload(null), payload('Test Person B'));
+    mockBetween = () => markSessionBoundary();
+
+    render(<GlobalRoleHeader />);
+
+    await waitFor(() => expect(cachedName()).toBe('Test Person B'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a signed-in answer', 'Test Person A'],
+    ['a signed-out answer', null],
+  ])('asking again: %s overtaken by a sign-in leaves person B', async (_label, first) => {
+    roleSession.createPersistentRoleSession('coach', undefined, 'Test Person Z');
+    const fetchMock = serve(payload(first), payload('Test Person B'));
+    const written: Array<string | null> = [];
+    render(<GlobalRoleHeader />);
+    mockBetween = signInB();
+    const off = roleSession.subscribeRoleSession(() => written.push(cachedName()));
+
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.device.gymTabletSignedOutAt', newValue: '1' }));
+    });
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    off();
+    expect(written).not.toContain('Test Person A');
+    expect(roleSession.getRoleSessionSnapshot()?.role).toBe('coach');
+  });
+});
+
+describe('the sign-in page\'s own check on arrival', () => {
+  it.each([
+    ['a signed-in answer', 'Test Person A'],
+    ['a signed-out answer', null],
+  ])('%s overtaken by a sign-in writes nothing and goes nowhere', async (_label, first) => {
+    serve(payload(first));
+    mockBetween = signInB();
+
+    render(<SignInPanel />);
+    await act(async () => {});
+
+    expect(cachedName()).toBe('Test Person B');
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+// Each door asks who it just signed in; someone else signs in before the write.
+describe('a sign-in door\'s own check, overtaken by a later sign-in', () => {
+  // A local session the server has not attested: the door clears on it.
+  const refused = { authenticated: true, role: 'coach', auth_provider: 'ppbf_local' };
+  const serveDoor = (check: unknown, consume: unknown = { ok: true }) => {
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      const body = url.endsWith('/session') ? check : url.endsWith('/consume') ? consume : { ok: true, role: 'coach' };
+      return { ok: true, status: 200, json: async () => body };
+    }) as unknown as typeof fetch;
+  };
+
+  async function throughPanel(door: 'pin' | 'password', check: unknown) {
+    serve(payload(null));
+    const { container } = render(<SignInPanel />);
+    await act(async () => {});
+    serveDoor(check);
+    mockBetween = signInB();
+    const fill = (selector: string, value: string) => fireEvent.change(container.querySelector(selector)!, { target: { value } });
+    await act(async () => {
+      if (door === 'pin') {
+        fill('#login-account-id', 'test-coach');
+        fill('#login-pin', '482913');
+      } else {
+        fill('#magic-link-email', 'coach@example.com');
+        fill('#magic-link-password', 'three small boats');
+      }
+    });
+    await act(async () => {
+      fireEvent.click(door === 'pin'
+        ? within(screen.getByRole('form', { name: 'Account ID & PIN' })).getByRole('button', { name: /^sign in$/i })
+        : screen.getByRole('button', { name: /sign in with password/i }));
+    });
+  }
+
+  it.each([
+    ['pin', 'a signed-in answer', payload('Test Person A')],
+    ['pin', 'a refusal', refused],
+    ['password', 'a signed-in answer', payload('Test Person A')],
+    ['password', 'a refusal', refused],
+  ] as const)('%s: %s leaves person B', async (door, _label, check) => {
+    await throughPanel(door, check);
+
+    expect(cachedName()).toBe('Test Person B');
+  });
+
+  it.each([
+    ['the link itself', { ok: true }],
+    ['a spent link in a signed-in browser', { ok: false, reason: 'TOKEN_ALREADY_USED' }],
+  ])('%s leaves person B', async (_label, consume) => {
+    serveDoor(payload('Test Person A'), consume);
+    mockBetween = signInB();
+
+    render(<MagicLinkPage />);
+    await act(async () => {});
+
+    expect(cachedName()).toBe('Test Person B');
   });
 });
