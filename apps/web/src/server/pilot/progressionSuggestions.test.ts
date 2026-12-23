@@ -9,8 +9,8 @@ import {
   buildGapJustifications,
   deriveSuggestions,
   familyGapDescription,
-  MINOR_LOAD_FALLBACK,
   familyGapJustifications,
+  LOAD_FAMILY_FALLBACK,
   READINESS_DROP_POINTS,
   READINESS_MIN_CHECKINS_PER_HALF,
   RULE_JUSTIFICATION_FIELDS,
@@ -24,6 +24,7 @@ import {
 import type { AthletePerformanceRow } from './performanceAnalytics';
 import { LOAD_JUMP_RATIO, type LoadJumpReading } from './weeklySessionLoad';
 import type { WellnessDecline } from './wellnessTrend';
+import { WELLNESS_SCALES } from '../../shared/wellnessScales';
 
 function loadJump(overrides: Partial<LoadJumpReading> = {}): LoadJumpReading {
   return {
@@ -713,8 +714,7 @@ describe('familyGapDescription', () => {
   });
 
   test.each([
-    'deterministic_rule:readiness_falling',
-    'deterministic_rule:load_up_wellness_down',
+    'deterministic_rule:training_days_dropping',
     'coach_observation',
     null,
   ])('every other gap (%s) keeps its stored text', (detected_from) => {
@@ -763,29 +763,11 @@ describe('familyGapDescription for an under-18 reader', () => {
     expect(familyGapDescription(rule6(), MINOR)).toBe(`${LOAD_LINES} Your coach is looking at it.`);
   });
 
-  test('Rule 7: the same load lines, then its check-in changes in plain words; ratio and coach phrases dropped', () => {
+  test('Rule 7: the same load lines and nothing about check-ins; ratio and coach phrases dropped', () => {
     const gap = rule7();
     expect(gap.detected_from).toBe('deterministic_rule:load_up_wellness_down');
     expect(gap.gap_description).toContain('(2.4x)');
-    expect(familyGapDescription(gap, MINOR)).toBe(
-      `${LOAD_LINES} Check-ins changed: energy from 4.0 to 2.5; soreness from 2.0 to 3.5; readiness from 7.0 to ${(7 - READINESS_DROP_POINTS).toFixed(1)}. `
-      + 'Your coach is looking at it.',
-    );
-  });
-
-  test('Rule 7 check-in figures are the ones the coach text shows, not a second rounding of the stored averages', () => {
-    const gap = confirmedGap([], [energyDecline({ prior_avg: 3.849, recent_avg: 2.449 })]);
-    expect(gap.gap_description).toContain('energy 3.8 → 2.4');
-    expect(gap.detection_data.energy_prior_avg).toBe(3.85);
-    expect(familyGapDescription(gap, MINOR)).toContain('Check-ins changed: energy from 3.8 to 2.4.');
-  });
-
-  test('Rule 7 with no check-in figure in its text falls back to the stored averages, then to no check-in line', () => {
-    const base = { detected_from: 'deterministic_rule:load_up_wellness_down', gap_description: 'coach text' };
-    expect(familyGapDescription({ ...base, detection_data: { soreness_prior_avg: 2, soreness_recent_avg: 3.5 } }, MINOR))
-      .toBe(`${LOAD_LINES} Check-ins changed: soreness from 2.0 to 3.5. Your coach is looking at it.`);
-    expect(familyGapDescription({ ...base, detection_data: { ratio: 2.4 } }, MINOR))
-      .toBe(`${LOAD_LINES} Your coach is looking at it.`);
+    expect(familyGapDescription(gap, MINOR)).toBe(`${LOAD_LINES} Your coach is looking at it.`);
   });
 
   test('equal ends print once, and one is singular', () => {
@@ -802,23 +784,16 @@ describe('familyGapDescription for an under-18 reader', () => {
     ['no numbers', MINOR_NO_NUMBERS],
     ['numbers but no week end', { ...MINOR, weekEnding: null }],
   ])('no usable numbers (%s): the fixed line with no load numbers, never the stored coach text', (_label, reader) => {
-    expect(familyGapDescription(rule6(), reader)).toBe(MINOR_LOAD_FALLBACK);
-    expect(MINOR_LOAD_FALLBACK).toBe('Your coach is looking at your recent training.');
-    // Overwatch 2026-11-19: Rule 7 keeps the minor's own check-in changes
-    // after the fixed line; Q2's "no numbers" meant load numbers.
-    expect(familyGapDescription(rule7(), reader)).toBe(
-      `${MINOR_LOAD_FALLBACK} Check-ins changed: energy from 4.0 to 2.5; soreness from 2.0 to 3.5; `
-      + `readiness from 7.0 to ${(7 - READINESS_DROP_POINTS).toFixed(1)}.`,
-    );
-    // Rule 7 with no check-in figure anywhere: the fixed line alone.
+    expect(familyGapDescription(rule6(), reader)).toBe(LOAD_FAMILY_FALLBACK);
+    expect(LOAD_FAMILY_FALLBACK).toBe('Your coach is looking at your recent training.');
+    expect(familyGapDescription(rule7(), reader)).toBe(LOAD_FAMILY_FALLBACK);
     expect(familyGapDescription(
       { gap_description: 'coach text', detected_from: 'deterministic_rule:load_up_wellness_down', detection_data: null },
       reader,
-    )).toBe(MINOR_LOAD_FALLBACK);
+    )).toBe(LOAD_FAMILY_FALLBACK);
   });
 
   test.each([
-    'deterministic_rule:readiness_falling',
     'deterministic_rule:training_days_dropping',
     'coach_observation',
     null,
@@ -831,7 +806,9 @@ describe('familyGapDescription for an under-18 reader', () => {
     expect(familyGapDescription(rule6(), { ...MINOR, minor: false })).toBe(
       'Your training this week was about 2.4 times your usual week. Your coach is keeping an eye on it.',
     );
-    expect(familyGapDescription(rule7(), { ...MINOR, minor: false })).toBe(rule7().gap_description);
+    expect(familyGapDescription(rule7(), { ...MINOR, minor: false })).toBe(
+      'Your training this week was about 2.4 times your usual week. Your coach is keeping an eye on it.',
+    );
   });
 
   // The guard: whatever the stored text or evidence, no under-18 family text
@@ -860,6 +837,87 @@ describe('familyGapDescription for an under-18 reader', () => {
       expect(text).not.toMatch(/unvalidated|lighter week|RPE/i);
       expect(text).toMatch(/Your coach is looking at/);
     });
+  });
+});
+
+// SHADOW build item 19 (D6 step 1): the readiness signal in family words. No
+// family reader gets a check-in item, a check-in value or a readiness score.
+describe('family wording for Rules 1 and 7 carries no check-in item or value', () => {
+  const NO_ONE: never[] = [];
+  const readinessDrop = [rollupRow({ readiness_early_avg: 7.3, readiness_late_avg: 5.1 })];
+  const declines: WellnessDecline[] = [
+    { athlete_id: 'ath-1', item: 'energy', direction: 'higher_is_better', prior_avg: 4.4, recent_avg: 2.7, prior_count: 10, recent_count: 3 },
+    { athlete_id: 'ath-1', item: 'soreness', direction: 'higher_is_worse', prior_avg: 1.6, recent_avg: 3.9, prior_count: 10, recent_count: 3 },
+  ];
+  type Gap = Parameters<typeof familyGapDescription>[0];
+  const confirm = (rule7: boolean): Gap => {
+    const [s] = deriveSuggestions(
+      readinessDrop, NO_STALLED, NO_OPEN_GAPS, NO_ONE, NO_ONE,
+      rule7 ? [loadJump({ acute_load: 2449, ratio: 2.449 })] : [], rule7 ? declines : [],
+    );
+    return { gap_description: s.suggested_description, detected_from: `deterministic_rule:${s.rule}`, detection_data: s.evidence };
+  };
+  const rule1 = confirm(false);
+  const rule7 = confirm(true);
+  const noNumbers: FamilyReader = { minor: true, loadNumbers: null, weekEnding: null };
+  const readers: [string, FamilyReader][] = [
+    ['adult', ADULT_FAMILY_READER],
+    ['under-18, no numbers', noNumbers],
+    ['under-18, with numbers', {
+      minor: true,
+      loadNumbers: { this_week: { sessions: 6, minutes: 410 }, usual: { sessions_low: 3, sessions_high: 4, minutes_low: 180, minutes_high: 240 } },
+      weekEnding: 'Nov 14',
+    }],
+  ];
+  const gaps: [string, Gap][] = [
+    ['Rule 1', rule1],
+    ['Rule 1, no evidence', { ...rule1, detection_data: null }],
+    ['Rule 1, old stored text', { ...rule1, gap_description: 'Readiness check-ins fell from an average of 7.3 to 5.1 across the recent window.' }],
+    ['Rule 7', rule7],
+    ['Rule 7, no evidence', { ...rule7, detection_data: null }],
+    ['Rule 7, evidence only', { ...rule7, gap_description: 'coach text' }],
+    ['Rule 7, no usable ratio', { ...rule7, detection_data: { energy_prior_avg: 4.4, energy_recent_avg: 2.7 }, gap_description: 'energy 4.4 → 2.7' }],
+  ];
+  const cases = gaps.flatMap(([g, gap]) => readers.map(([r, reader]): [string, Gap, FamilyReader] => [`${g}: ${r}`, gap, reader]));
+
+  test('the gaps under test do carry the items and values for staff', () => {
+    expect(rule1.gap_description).toMatch(/Readiness scores gym staff entered fell .*7\.3 to 5\.1/);
+    expect(rule7.gap_description).toContain('energy 4.4 → 2.7; soreness 1.6 → 3.9; readiness 7.3 → 5.1');
+  });
+
+  test.each(cases)('%s', (_label, gap, reader) => {
+    const text = familyGapDescription(gap, reader);
+    expect(text).not.toMatch(/check-?in/i);
+    for (const { key } of WELLNESS_SCALES) {
+      expect(text.toLowerCase()).not.toContain(key.replaceAll('_', ' ').toLowerCase());
+    }
+    expect(text).not.toMatch(/readiness|wellness/i);
+    for (const value of ['4.4', '2.7', '1.6', '3.9', '7.3', '5.1']) expect(text).not.toContain(value);
+    expect(text).toMatch(/Your coach is (looking at|keeping an eye on)/);
+  });
+
+  test('Rule 1 reads one line for every family reader', () => {
+    for (const [, reader] of readers) {
+      expect(familyGapDescription(rule1, reader)).toBe('Your coach is looking at how your training and recovery are going.');
+    }
+  });
+
+  // The "Why this gap" sentence (GET /gap-justification) is family wording too.
+  test('the family "Why" adds nothing for Rule 1 or Rule 7; staff keep Rule 1\'s rule and fields', () => {
+    const staff = buildGapJustifications(readinessDrop[0], [
+      { gap_id: 'g-1', detected_from: rule1.detected_from, detection_data: rule1.detection_data },
+      { gap_id: 'g-7', detected_from: rule7.detected_from, detection_data: rule7.detection_data },
+    ]);
+    expect(staff.map((item) => [item.gap_id, item.rule])).toEqual([['g-1', 'readiness_falling']]);
+    expect(staff[0].fields).toMatchObject({ readiness_early_avg: 7.3, readiness_late_avg: 5.1 });
+    expect(familyGapJustifications(staff)).toEqual([]);
+  });
+
+  test('an adult Rule 7 gap keeps the load ratio its coach text shows, not a second rounding', () => {
+    expect(rule7.detection_data?.ratio).toBe(2.45);
+    expect(familyGapDescription(rule7, ADULT_FAMILY_READER)).toBe(
+      'Your training this week was about 2.4 times your usual week. Your coach is keeping an eye on it.',
+    );
   });
 });
 
@@ -932,8 +990,8 @@ describe('familyGapJustifications', () => {
       { gap_id: 'g-r', rule: 'readiness_falling', fields: { avg_readiness: 6.1, readiness_late_avg: 5.5 }, filed: { readiness_late_avg: 7.7 }, filed_at: '2026-10-01T00:00:00.000Z' },
       { gap_id: 'g-t', rule: 'training_days_dropping', fields: { training_days: 10 }, filed: {}, filed_at: null },
     ]);
+    // Rule 1 has no family "Why" (SHADOW build item 19, D6): only Rule 2's sentence.
     expect(items).toEqual([
-      { gap_id: 'g-r', explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.' },
       { gap_id: 'g-t', explanation: 'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.' },
     ]);
     const text = JSON.stringify(items);
@@ -942,9 +1000,13 @@ describe('familyGapJustifications', () => {
     expect(text).not.toContain('6.1');
     expect(text).not.toContain('filed');
     expect(text).not.toContain('7.7');
+    expect(text).not.toMatch(/readiness|check-?in/i);
   });
 
-  test('a rule with no family sentence is dropped rather than named', () => {
-    expect(familyGapJustifications([{ gap_id: 'g-6', rule: 'load_jumped', fields: {}, filed: {}, filed_at: null }])).toEqual([]);
-  });
+  test.each(['load_jumped', 'load_up_wellness_down', 'readiness_falling'] as const)(
+    'a rule with no family sentence (%s) is dropped rather than named',
+    (rule) => {
+      expect(familyGapJustifications([{ gap_id: 'g-x', rule, fields: {}, filed: {}, filed_at: null }])).toEqual([]);
+    },
+  );
 });

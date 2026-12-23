@@ -1070,6 +1070,58 @@ describe('passbook: a confirmed load jump in the family wording', () => {
   });
 });
 
+// SHADOW build item 19 (D6): the passbook's family wording for Rules 1 and 7
+// carries no check-in item or value, as GET /progression/gaps does.
+describe('passbook: Rule 1 and Rule 7 gaps in the family wording', () => {
+  const RULE1_TEXT = 'Readiness scores gym staff entered fell from an average of 7.3 to 5.1 across the recent window. Worth a recovery/conditioning look.';
+  const RULE7_TEXT = 'Load up, wellness down: 2400 this week vs a usual 1000 (2.4x); energy 4.4 → 2.7; soreness 1.6 → 3.9. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.';
+
+  function arrange(dob: string): void {
+    mockQueryOne.mockResolvedValueOnce({
+      organization_id: 'org-1', athlete_id: 'ath-1', full_name: 'Avery Boxer', dob,
+      weight_class: '125', gym_status: 'active', active_flag: true, coach_id: 'coach-1',
+      created_at: '2026-01-01T00:00:00.000Z',
+    });
+    mockQuery.mockImplementation((sql: string) => Promise.resolve(
+      sql.includes('from pilot.progression_gaps')
+        ? [
+          {
+            organization_id: 'org-1', gap_id: 'gap-r1', gap_type: 'endurance', gap_description: RULE1_TEXT,
+            severity: 'medium', detected_from: 'deterministic_rule:readiness_falling', status: 'identified',
+            created_at: '2026-10-05T12:00:00.000Z', detection_data: { readiness_early_avg: 7.3, readiness_late_avg: 5.1 },
+          },
+          {
+            organization_id: 'org-1', gap_id: 'gap-r7', gap_type: 'recovery', gap_description: RULE7_TEXT,
+            severity: 'medium', detected_from: 'deterministic_rule:load_up_wellness_down', status: 'identified',
+            created_at: '2026-10-05T12:00:00.000Z',
+            detection_data: { ratio: 2.4, energy_prior_avg: 4.4, energy_recent_avg: 2.7, soreness_prior_avg: 1.6, soreness_recent_avg: 3.9 },
+          },
+        ]
+        : [],
+    ));
+  }
+
+  test.each([
+    ['an adult', '1990-05-01', 'Your training this week was about 2.4 times your usual week. Your coach is keeping an eye on it.'],
+    ['an under-18', '2010-05-01', 'Your coach is looking at your recent training.'],
+  ])('the athlete, %s, reads no check-in item or value', async (_who, dob, rule7Line) => {
+    arrange(dob);
+    const result = await getAthletePassbook('org-1', 'ath-1', 'athlete');
+    const gaps = result?.pages.progression_gaps ?? [];
+    expect(gaps.map((g) => g.gap_description)).toEqual([
+      'Your coach is looking at how your training and recovery are going.',
+      rule7Line,
+    ]);
+    expect(JSON.stringify(gaps)).not.toMatch(/check-?in|energy|soreness|readiness|wellness|4\.4|2\.7|1\.6|3\.9|7\.3|5\.1/i);
+  });
+
+  test('a coach keeps both stored texts', async () => {
+    arrange('2010-05-01');
+    const result = await getAthletePassbook('org-1', 'ath-1', 'coach');
+    expect(result?.pages.progression_gaps.map((g) => g.gap_description)).toEqual([RULE1_TEXT, RULE7_TEXT]);
+  });
+});
+
 /*
  * #1558: WHO READS WHAT OF A GUARDIAN ON THE CORNER PAGE.
  *

@@ -121,16 +121,14 @@ describe('GET /api/pilot/progression/gap-justification', () => {
     const payload = await res.json();
 
     expect(res.status).toBe(200);
-    expect(payload.items).toHaveLength(2);
+    expect(payload.items).toHaveLength(1);
 
     const byGap = new Map(payload.items.map((item: { gap_id: string }) => [item.gap_id, item]));
     expect(byGap.has('gap-manual')).toBe(false);
     expect(byGap.has('gap-stalled')).toBe(false);
-
-    expect(byGap.get('gap-readiness')).toEqual({
-      gap_id: 'gap-readiness',
-      explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
-    });
+    // SHADOW build item 19 (D6): Rule 1 has no family "Why"; its gap reads its
+    // own family line on GET /progression/gaps.
+    expect(byGap.has('gap-readiness')).toBe(false);
     expect(byGap.get('gap-training')).toEqual({
       gap_id: 'gap-training',
       explanation: 'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.',
@@ -145,6 +143,7 @@ describe('GET /api/pilot/progression/gap-justification', () => {
     expect(text).not.toContain('"fields"');
     expect(text).not.toContain('6.1');
     expect(text).not.toContain('5.5');
+    expect(text).not.toMatch(/readiness|check-?in/i);
   });
 
   test('a linked parent reads their child\'s justification the same way', async () => {
@@ -152,6 +151,7 @@ describe('GET /api/pilot/progression/gap-justification', () => {
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }); // guardian link found
     mockQuery.mockResolvedValueOnce([
       { gap_id: 'gap-readiness', detected_from: 'deterministic_rule:readiness_falling' },
+      { gap_id: 'gap-training', detected_from: 'deterministic_rule:training_days_dropping' },
     ]);
     queueRollupQueries();
 
@@ -159,12 +159,13 @@ describe('GET /api/pilot/progression/gap-justification', () => {
     const payload = await res.json();
 
     expect(res.status).toBe(200);
-    expect(payload.items).toHaveLength(1);
-    expect(payload.items[0]).toEqual({
-      gap_id: 'gap-readiness',
-      explanation: 'The readiness scores your gym staff entered for you have been lower lately than they were earlier in the month. Your coach is keeping an eye on it.',
-    });
+    // SHADOW build item 19 (D6): no "Why" for Rule 1, for a parent either.
+    expect(payload.items).toEqual([{
+      gap_id: 'gap-training',
+      explanation: 'You have trained on fewer days lately than you did earlier in the month. Your coach is keeping an eye on it.',
+    }]);
     expect(JSON.stringify(payload)).not.toContain('5.5');
+    expect(JSON.stringify(payload)).not.toMatch(/readiness|check-?in/i);
   });
 
   test('a coach keeps the rule and the fields that justify the gap', async () => {
@@ -260,25 +261,33 @@ describe('the general analytics endpoint is unaffected', () => {
     created_at: '2026-10-01T15:00:00.000Z',
   }];
 
+  // Rule 1 has no family "Why" (D6), so a Rule 2 gap carries the family case.
+  const familyFiledRows = [...filedRows, {
+    gap_id: 'gap-training',
+    detected_from: 'deterministic_rule:training_days_dropping',
+    detection_data: { training_days: 19, training_days_early: 17, training_days_late: 13 },
+    created_at: '2026-10-01T15:00:00.000Z',
+  }];
+
   test.each([
     ['athlete', { role: 'athlete', athleteId: 'ath-1' }],
     ['parent', { role: 'parent', athleteId: null }],
   ] as const)('a %s answer carries none of the filed numbers or the filed date', async (_label, who) => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ ...who }));
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
-    mockQuery.mockResolvedValueOnce(filedRows);
+    mockQuery.mockResolvedValueOnce(familyFiledRows);
     queueRollupQueries();
 
     const res = await GET(getRequest('athlete_id=ath-1'));
     const payload = await res.json();
 
     expect(res.status).toBe(200);
+    expect(payload.items.map((item: { gap_id: string }) => item.gap_id)).toEqual(['gap-training']);
     expect(Object.keys(payload.items[0]).sort()).toEqual(['explanation', 'gap_id']);
     const text = JSON.stringify(payload);
     expect(text).not.toContain('"filed"');
     expect(text).not.toContain('"filed_at"');
-    expect(text).not.toContain('8.125');
-    expect(text).not.toContain('6.375');
+    for (const value of ['8.125', '6.375', '19', '17', '13']) expect(text).not.toContain(value);
     expect(text).not.toContain('2026-10-01');
   });
 

@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
+import { GET as GET_GAP_JUSTIFICATION } from '../gap-justification/route';
 import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -170,6 +171,86 @@ describe('GET /api/pilot/progression/gaps: who reads which words for a load jump
   test('an under-18 with no usable numbers reads the no-number line, never the coach text', async () => {
     const items = await read(principal({ role: 'parent', athleteId: null }), '2012-03-01', []);
     expect(items[0].gap_description).toBe('Your coach is looking at your recent training.');
+  });
+
+  // SHADOW build item 19 (D6): no check-in item or value reaches a family
+  // reader through this route; staff read the stored text as before.
+  describe('Rule 1 and Rule 7 gaps', () => {
+    const RULE1_TEXT = 'Readiness scores gym staff entered fell from an average of 7.3 to 5.1 across the recent window. Worth a recovery/conditioning look.';
+    const RULE7_TEXT = 'Load up, wellness down: 2400 this week vs a usual 1000 (2.4x); energy 4.4 → 2.7; soreness 1.6 → 3.9. Session RPE x minutes, unvalidated. Consider whether a lighter week fits.';
+    const signalRows = () => [
+      { ...rows()[0], gap_id: 'gap-r1', gap_description: RULE1_TEXT, detected_from: 'deterministic_rule:readiness_falling',
+        detection_data: { readiness_early_avg: 7.3, readiness_late_avg: 5.1 } },
+      { ...rows()[0], gap_id: 'gap-r7', gap_type: 'recovery', gap_description: RULE7_TEXT, detected_from: 'deterministic_rule:load_up_wellness_down',
+        detection_data: { ratio: 2.4, energy_prior_avg: 4.4, energy_recent_avg: 2.7, soreness_prior_avg: 1.6, soreness_recent_avg: 3.9 } },
+    ];
+    async function readSignals(p: PilotPrincipal, dob?: string) {
+      mockRequirePrincipal.mockResolvedValueOnce(p);
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery.mockResolvedValueOnce(signalRows());
+      if (dob) mockQueryOne.mockResolvedValueOnce({ dob });
+      if (dob === '2012-03-01') mockQuery.mockResolvedValueOnce([]);
+      const res = await GET(getRequest('athlete_id=ath-1'));
+      expect(res.status).toBe(200);
+      return res.json();
+    }
+    // The same gaps through GET /gap-justification ("Why this gap"). That
+    // route reads no date of birth, so an under-18's family and an adult's
+    // get the same answer from it.
+    async function readWhy(p: PilotPrincipal) {
+      const queryOneBefore = mockQueryOne.mock.calls.length;
+      const queryBefore = mockQuery.mock.calls.length;
+      mockRequirePrincipal.mockResolvedValueOnce(p);
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+      mockQuery
+        .mockResolvedValueOnce(signalRows())
+        // The performance rollup's five reads, in order.
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', sessions_total: 6, sessions_completed: 5, avg_rpe: 6 }])
+        .mockResolvedValueOnce([{
+          athlete_id: 'ath-1', readiness_count: 8, avg_readiness: 6.2, readiness_early_avg: 7.3, readiness_late_avg: 5.1,
+          readiness_early_count: 4, readiness_late_count: 4,
+        }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', training_days: 10, training_days_early: 5, training_days_late: 5 }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', open_gaps: 2 }])
+        .mockResolvedValueOnce([{ athlete_id: 'ath-1', active_assignments: 1, avg_assignment_completion: 40 }]);
+      const res = await GET_GAP_JUSTIFICATION(
+        new NextRequest('http://localhost/api/pilot/progression/gap-justification?athlete_id=ath-1'),
+      );
+      expect(res.status).toBe(200);
+      // The access check only (no age read), then the gaps and the rollup.
+      expect(mockQueryOne.mock.calls.length - queryOneBefore).toBe(1);
+      expect(mockQuery.mock.calls.length - queryBefore).toBe(6);
+      return res.json();
+    }
+    const NO_CHECK_IN = /check-?in|energy|soreness|readiness|wellness|4\.4|2\.7|1\.6|3\.9|7\.3|5\.1/i;
+    const athlete = principal({ role: 'athlete', athleteId: 'ath-1' });
+    const parent = principal({ role: 'parent', athleteId: null });
+
+    test.each([
+      ['adult athlete', athlete, '1990-01-01'],
+      ['parent of an adult', parent, '1990-01-01'],
+      ['under-18 athlete', athlete, '2012-03-01'],
+      ['parent of an under-18', parent, '2012-03-01'],
+    ])('%s: nothing in the gaps or their "Why" names a check-in item or value', async (_who, p, dob) => {
+      const payload = await readSignals(p, dob);
+      expect(payload.items).toHaveLength(2);
+      expect(JSON.stringify(payload)).not.toMatch(NO_CHECK_IN);
+      // No "Why" for Rule 1 or Rule 7 (Rule 1's would name the readiness signal).
+      const why = await readWhy(p);
+      expect(why.items).toEqual([]);
+      expect(JSON.stringify(why)).not.toMatch(NO_CHECK_IN);
+    });
+
+    test.each([
+      ['coach', principal({ role: 'coach', athleteId: null })],
+      ['organization_admin', principal({ role: 'organization_admin', athleteId: null })],
+    ])('the %s keeps both stored texts and Rule 1\'s rule and fields', async (_role, p) => {
+      const { items } = await readSignals(p);
+      expect(items.map((i: Record<string, unknown>) => i.gap_description)).toEqual([RULE1_TEXT, RULE7_TEXT]);
+      const why = await readWhy(p);
+      expect(why.items.map((i: Record<string, unknown>) => [i.gap_id, i.rule])).toEqual([['gap-r1', 'readiness_falling']]);
+      expect(why.items[0].fields).toMatchObject({ readiness_early_avg: 7.3, readiness_late_avg: 5.1 });
+    });
   });
 
   // Overwatch 2026-11-19: a failed load read costs only that gap its numbers.
