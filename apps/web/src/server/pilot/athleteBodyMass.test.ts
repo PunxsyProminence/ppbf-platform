@@ -3,6 +3,7 @@ import {
   bodyMassInputError,
   recordCheckInBodyMass,
   summarizeBodyMass,
+  summarizeBodyMassForCoach,
   toKilograms,
 } from './athleteBodyMass';
 import { query } from './db';
@@ -74,6 +75,91 @@ describe('recordCheckInBodyMass', () => {
       observedAt: '2026-10-04T17:00:00.000Z',
       createdByAccountId: 'acct-1',
     }));
+  });
+});
+
+describe('summarizeBodyMassForCoach: the gain side checked on its own (build item 25, D17)', () => {
+  const rows = (...points: Array<[number, number]>) => mockQuery.mockResolvedValue(points.map(([daysAgo, kilograms], index) => ({
+    observation_id: `obs-${index}`, numeric_value: kilograms, unit: 'kilograms', observed_at: new Date(NOW.getTime() - daysAgo * 24 * 60 * 60 * 1_000),
+  })));
+  const read = () => summarizeBodyMassForCoach('org-1', 'ath-1', NOW);
+
+  test('a larger loss no longer hides a gain: both sentences, and everything the other readers get is unchanged', async () => {
+    rows([6, 80], [3, 70], [0, 75]);
+    const coach = await read();
+    expect(coach.flag_text).toBe('Weight down 12.5% in 3 days (176.4 lb → 154.3 lb). Check in with the athlete.');
+    expect(coach.gain_flag_text).toBe('Weight up 7.1% in 3 days (154.3 lb → 165.3 lb). Check in with the athlete.');
+    const { gain_flag_text: _gain, ...rest } = coach;
+    expect(_gain).not.toMatch(/fat|muscle|fluid|growth/i);
+    expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW));
+  });
+
+  test('the threshold is the existing one: exactly 5% up is no gain flag, 5.04% is', async () => {
+    rows([6, 120], [3, 100], [0, 105]);
+    expect(await read()).toMatchObject({ flagged: true, gain_flag_text: null, threshold_percent: 5, window_days: 7 });
+    rows([6, 120], [3, 100], [0, 105.04]);
+    expect((await read()).gain_flag_text).toMatch(/^Weight up 5\.0%/);
+  });
+
+  test('the 5% gain test is exact at the stored weights, with a larger loss present (PR #2977 round 2, F2): just below, exactly at and just above', async () => {
+    // 60 to 52 kg is down 13.3%, the larger change, so flag_text names it every time. 52 to 54.6 kg is up exactly 5%, which binary floating point reads as
+    // 5.000000000000003%: not over. 0.01 kg either side is the smallest step a check-in stores (toKilograms keeps 2 decimals).
+    const loss = 'Weight down 13.3% in 3 days (132.3 lb → 114.6 lb). Check in with the athlete.';
+    expect(((54.6 - 52) / 52) * 100).toBeGreaterThan(5); // the float error this guards against
+    for (const [later, gain] of [[54.59, null], [54.6, null], [54.61, /^Weight up 5\.0% in 3 days \(114\.6 lb → 120\.4 lb\)/]] as const) {
+      rows([6, 60], [3, 52], [0, later]);
+      const { gain_flag_text: gainText, ...rest } = await read();
+      expect({ later, flag_text: rest.flag_text }).toEqual({ later, flag_text: loss });
+      if (gain === null) expect({ later, gainText }).toEqual({ later, gainText: null });
+      else expect(gainText).toMatch(gain);
+      // Parents and the athlete read the same summary as before.
+      expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW));
+    }
+    // The same, read the way PostgreSQL hands a numeric column back: as text.
+    mockQuery.mockResolvedValue(([['p', '60.00', 6], ['q', '52.00', 3], ['r', '54.60', 0]] as const).map(([id, text, daysAgo]) => ({ ...row(id, 0, daysAgo * DAY), numeric_value: text })));
+    expect(await read()).toMatchObject({ flag_text: loss, gain_flag_text: null });
+  });
+
+  test('the largest gain that PASSES the exact 5% test, chosen by exact ratio (PR #2977 round 3, F2): an exactly-5% gain ranked higher in floating point cannot hide one just over', async () => {
+    // 42.4 to 44.52 kg is exactly 5%; 40.1 to 42.105000000000004 kg is just over (the sparring form stores any number). Floating point ranks the first higher.
+    expect((44.52 - 42.4) / 42.4).toBeGreaterThan((42.105000000000004 - 40.1) / 40.1);
+    rows([6, 42.4], [5, 44.52], [3, 40.1], [0, 42.105000000000004]);
+    const { gain_flag_text: gainText, ...rest } = await read();
+    expect(gainText).toBe('Weight up 5.0% in 3 days (88.4 lb → 92.8 lb). Check in with the athlete.');
+    expect(rest.flag_text).toBe('Weight down 9.9% in 2 days (98.1 lb → 88.4 lb). Check in with the athlete.'); // the larger change, as before
+    expect(rest).toEqual(await summarizeBodyMass('org-1', 'ath-1', NOW)); // parents and the athlete: unchanged
+    // Of two gains over 5% (the seven-day 40.1 to 42.2 kg, 5.2%, and 40 to 42.2 kg, 5.5%), the larger is named; an exact tie keeps the seven-day one (tested below).
+    rows([6, 40.1], [5, 42.105000000000004], [3, 40], [0, 42.2]);
+    expect((await read()).gain_flag_text).toBe('Weight up 5.5% in 3 days (88.2 lb → 93 lb). Check in with the athlete.');
+    // Two gains just over 5% that floating point ranks the wrong way round: 40.1 to 42.105000000000004 kg reads larger, 60.7 to 63.73500000000001 kg is larger.
+    expect((42.105000000000004 - 40.1) / 40.1).toBeGreaterThan((63.73500000000001 - 60.7) / 60.7);
+    rows([6, 60.7], [5, 63.73500000000001], [3, 40.1], [0, 42.105000000000004]);
+    expect((await read()).gain_flag_text).toBe('Weight up 5.0% in 1 day (133.8 lb → 140.5 lb). Check in with the athlete.');
+  });
+
+  test('the window is the existing one: a gain from over seven days back is not counted', async () => {
+    rows([7.1, 70], [3, 85], [0, 76]);
+    expect(await read()).toMatchObject({ flag_text: expect.stringMatching(/^Weight down 10\.6%/), gain_flag_text: null });
+  });
+
+  test('a gain that is the larger change gives the same sentence twice, so a screen shows one', async () => {
+    rows([7, 70], [3, 68], [0, 75]);
+    const coach = await read();
+    expect(coach.flag_text).toMatch(/^Weight up 10\.3%/);
+    expect(coach.gain_flag_text).toBe(coach.flag_text);
+    // Equal changes: both picks take the seven-day comparison.
+    rows([7, 70], [6, 70], [0, 77]);
+    const tied = await read();
+    expect(tied.gain_flag_text).toBe(tied.flag_text);
+  });
+
+  test('only losses, or one weigh-in, or none: no gain sentence', async () => {
+    rows([6, 80], [0, 70]);
+    expect(await read()).toMatchObject({ flagged: true, gain_flag_text: null });
+    rows([0, 70]);
+    expect((await read()).gain_flag_text).toBeNull();
+    rows();
+    expect((await read()).gain_flag_text).toBeNull();
   });
 });
 

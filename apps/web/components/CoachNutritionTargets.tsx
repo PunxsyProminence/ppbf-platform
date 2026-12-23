@@ -41,6 +41,7 @@ import {
   SET_TARGET_LABEL,
   WITHDRAW_MEAL_PLAN_LABEL,
   changedByLine,
+  citedRangeLine,
   coachRangeWords,
   coachTargetsTitle,
   endedOnLine,
@@ -63,6 +64,8 @@ interface TargetRow { target_id: string; kind: CoachTargetKind; value_min: numbe
 interface PlanRow { plan_id: string; plan_text: string | null; starts_on: string; ends_on: string | null; set_by_name: string | null; set_at: string }
 interface SleepRow { target_id: string; min_hours: number | null; max_hours: number | null; reason: string | null; set_by_name: string | null; set_at: string }
 interface Plan {
+  /** Null when the answer does not say: then no age-based reference is shown. */
+  isMinor: boolean | null;
   targets: Record<CoachTargetKind, TargetRow | null>;
   targetHistory: TargetRow[];
   mealPlan: PlanRow | null;
@@ -127,7 +130,7 @@ function parsePlan(payload: unknown): Plan | null {
   const sleep = payload.sleep_target === null || payload.sleep_target === undefined ? null : sleepRow(payload.sleep_target);
   if ((payload.meal_plan && !mealPlan) || (payload.sleep_target && !sleep)) return null;
   if (typeof payload.meal_plan_ended !== 'boolean' || typeof payload.meal_plan_not_started !== 'boolean') return null;
-  return { targets, targetHistory, mealPlan, mealEnded: payload.meal_plan_ended, mealNotStarted: payload.meal_plan_not_started, planHistory, sleep, sleepHistory };
+  return { isMinor: typeof payload.athlete_is_minor === 'boolean' ? payload.athlete_is_minor : null, targets, targetHistory, mealPlan, mealEnded: payload.meal_plan_ended, mealNotStarted: payload.meal_plan_not_started, planHistory, sleep, sleepHistory };
 }
 
 /** One plain read of the athlete's plan, for the check just before a save (null when it cannot be read). */
@@ -300,7 +303,7 @@ const sleepInForce = (fresh: Plan): InForce => {
   return { id: null, name: last?.set_by_name ?? null, at: last?.set_at ?? '', words: last ? COACH_CLEARED_WORD : NO_SLEEP_TARGET_COACH_LINE };
 };
 
-function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; row: TargetRow | null; athleteId: string; onDone: () => void }) {
+function TargetItem({ kind, row, isMinor, athleteId, onDone }: { kind: CoachTargetKind; row: TargetRow | null; isMinor: boolean | null; athleteId: string; onDone: () => void }) {
   const [mode, setMode] = useState<null | 'set' | 'clear'>(null);
   const [min, setMin] = useState('');
   const [max, setMax] = useState('');
@@ -315,6 +318,7 @@ function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; r
     setMode(next);
   };
   const range = row ? coachRangeWords(row.value_min, row.value_max) : null;
+  const cited = citedRangeLine(kind, isMinor);
   const canSave = reason.trim() !== '' && (mode === 'clear' || min.trim() !== '' || max.trim() !== '');
   return (
     <li className={ROW} data-testid={`coach-target-${kind}`}>
@@ -325,6 +329,7 @@ function TargetItem({ kind, row, athleteId, onDone }: { kind: CoachTargetKind; r
           <Provenance name={row.set_by_name} at={row.set_at} reason={row.reason} />
         </>
       ) : <p className="t-muted">{NO_TARGET_SET}</p>}
+      {cited ? <p className="t-muted" data-testid={`coach-target-cited-${kind}`}>{cited}</p> : null}
       {mode === null ? (
         <div className="flex gap-[var(--s3)]">
           <button type="button" className="btn btn--ghost" aria-label={`${SET_TARGET_LABEL}: ${COACH_TARGET_KIND_LABELS[kind]}`} onClick={() => open('set')}>{SET_TARGET_LABEL}</button>
@@ -494,7 +499,7 @@ export default function CoachNutritionTargets({ athleteId, athleteName }: { athl
           <div className="space-y-[var(--s2)]">
             <h4 className="t-label">{COACH_TARGETS_HEADING}</h4>
             <ul className="space-y-[var(--s3)]">
-              {COACH_TARGET_KINDS.map((kind) => <TargetItem key={`${kind}-${read.plan.targets[kind]?.target_id ?? 'none'}`} kind={kind} row={read.plan.targets[kind]} athleteId={athleteId} onDone={done} />)}
+              {COACH_TARGET_KINDS.map((kind) => <TargetItem key={`${kind}-${read.plan.targets[kind]?.target_id ?? 'none'}`} kind={kind} row={read.plan.targets[kind]} isMinor={read.plan.isMinor} athleteId={athleteId} onDone={done} />)}
             </ul>
           </div>
           <MealPlanPart key={`plan-${read.plan.mealPlan?.plan_id ?? 'none'}`} plan={read.plan} athleteId={athleteId} onDone={done} />

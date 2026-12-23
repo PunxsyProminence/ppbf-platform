@@ -2,6 +2,8 @@
 // own. The units are the units the route stores (athleteNutritionTargets.ts NUTRITION_TARGET_KINDS): per-kg for protein, carbohydrate and fat. Nothing here proposes, calculates or compares a number: a target
 // is exactly what a coach typed, and a refusal is the SERVER's own words.
 
+import { NUTRITION_SOURCES, nutritionValue, type Range } from './nutritionRecoverySources';
+
 export const coachTargetsTitle = (name: string): string => `Targets and meal plan: ${name}`;
 
 export const COACH_TARGET_KINDS = ['energy_kcal_day', 'protein_g_kg_day', 'carbohydrate_g_kg_day', 'fat_g_kg_day', 'fluid_ml_day'] as const;
@@ -76,3 +78,25 @@ export const sleepBandWords = (min: number, max: number): string => (min === max
 /** The two sentences CoachAthleteRecords.tsx and CoachLearningDays.tsx use for the same outcomes (the same words, so a coach reads one voice; defined here so this file set stands alone on main). */
 export const COACH_NO_ACCESS = 'You don’t have access to this athlete’s records. They are shown to the coaches and organization admins of the athlete’s own gym.';
 export const COACH_READ_FAILED = 'This could not be loaded. That is not a statement that nothing is recorded -- try again in a minute.';
+
+/** D16 (build item 25): energy has no published number to show beside the coach's range (the pinned ENERGY value is none). */
+export const NO_PUBLISHED_CEILING_LINE = 'No published ceiling';
+
+/**
+ * The cited range shown beside a target as INFORMATION (D16, build item 25): never compared with anything and never an alert. The numbers and the source's name are the
+ * pinned ones (nutritionRecoverySources.ts); null when the app holds none for this kind and age. A minor is never shown an adult number (NUTRI2_PLAN 2.6), and with
+ * the age group unknown no number is shown.
+ */
+export function citedRangeLine(kind: CoachTargetKind, isMinor: boolean | null): string | null {
+  if (kind === 'energy_kcal_day') return nutritionValue('ENERGY')?.value === null ? NO_PUBLISHED_CEILING_LINE : null;
+  if (isMinor === null || kind === 'fluid_ml_day') return null;
+  const entry = nutritionValue(isMinor ? 'MACRO_REF_YOUTH' : 'PROTEIN_GENERAL');
+  const field = isMinor
+    ? { protein_g_kg_day: 'proteinGPerKgDay', carbohydrate_g_kg_day: 'carbohydrateGPerKgDay', fat_g_kg_day: 'fatGPerKgDay' }[kind]
+    : kind === 'protein_g_kg_day' ? 'gPerKgDay' : null;
+  const value = field ? entry?.value?.[field] as Range | number | undefined : undefined;
+  const source = NUTRITION_SOURCES.find((candidate) => candidate.key === entry?.sources[0]);
+  if (value === undefined || !source) return null;
+  const words = typeof value === 'number' ? String(value) : coachRangeWords(value.low, value.high);
+  return `For information, ${isMinor ? 'under 18' : 'adults'}: ${words} ${COACH_TARGET_UNIT_WORDS[kind]} (${source.label})`;
+}

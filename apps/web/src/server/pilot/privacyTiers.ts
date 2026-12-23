@@ -361,7 +361,7 @@ const ATHLETE_NUTRITION_TARGET_TIER: FieldTierEntry = {
     + 'a parent reads a youth\'s plan only through N2-13 (OD-2026-12-16-005, NUTRI-2 section 3). '
     + 'Append-only: the newest row (the *_seq column) is in force; a change or a clear is a new row. Deleted with the athlete (ON DELETE CASCADE). '
     + 'Coach-set (OD-2026-12-19-001: the owner built targets into the app); typing-slip bounds only, not policy.'
-    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the lower end of the energy and protein targets through readRuleTargetFacts in this module, after its caller\'s own gate, for the athletes the caller passes; never the history or the reasons.'
+    + ' The rules loader (nutritionRecoveryRules.ts, NUTRI-2 N2-8a part 2b) also reads the lower end and the top of the energy and protein targets (the top for the coach-only overage rules, build item 25) through readRuleTargetFacts in this module, after its caller\'s own gate, for the athletes the caller passes; never the history or the reasons.'
 };
 
 /**

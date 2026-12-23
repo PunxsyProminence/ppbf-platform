@@ -884,6 +884,9 @@ interface CoachBodyMass {
      corrected (BODYMASS-1, 19A-F5): then only the correction list shows. */
   readonly latest: { readonly pounds: number; readonly observedAt: string } | null;
   readonly flagText: string | null;
+  /* The same sentence for a gain a larger loss would hide (D17); null when
+     flagText already says it. */
+  readonly gainFlagText: string | null;
   /* Shown with "Correct" only when the route answers can_correct: this coach
      is the athlete's own and an entry is inside the correction window. */
   readonly correctable: readonly BodyMassEntryView[];
@@ -898,7 +901,7 @@ const BODY_MASS_READ_FAILED =
    answer; never as a failed read. Null: unreadable. */
 function parseCoachBodyMass(value: unknown, canCorrect: unknown): CoachBodyMass | 'none' | null {
   if (!value || typeof value !== 'object') return null;
-  const record = value as { latest?: unknown; flag_text?: unknown; correctable_entries?: unknown };
+  const record = value as { latest?: unknown; flag_text?: unknown; gain_flag_text?: unknown; correctable_entries?: unknown };
   const latest = record.latest as { pounds?: unknown; observed_at?: unknown } | null | undefined;
   const correctable = canCorrect === true ? parseBodyMassEntries(record.correctable_entries) : [];
   const shownLatest = latest
@@ -915,6 +918,9 @@ function parseCoachBodyMass(value: unknown, canCorrect: unknown): CoachBodyMass 
     latest: shownLatest,
     // The flag compares in-range weigh-ins, so it never stands without one.
     flagText: shownLatest && typeof record.flag_text === 'string' ? record.flag_text : null,
+    gainFlagText: shownLatest && typeof record.gain_flag_text === 'string' && record.gain_flag_text !== record.flag_text
+      ? record.gain_flag_text
+      : null,
     correctable,
   };
 }
@@ -4778,6 +4784,11 @@ export default function CoachWorkspace() {
                       {wellnessShown.bodyMass.flagText !== null && (
                         <p className="t-body font-semibold text-[color:var(--status-warning)]" role="status">
                           {wellnessShown.bodyMass.flagText}
+                        </p>
+                      )}
+                      {wellnessShown.bodyMass.gainFlagText !== null && (
+                        <p className="t-body font-semibold text-[color:var(--status-warning)]" role="status" data-testid="coach-body-mass-gain">
+                          {wellnessShown.bodyMass.gainFlagText}
                         </p>
                       )}
                       <BodyMassEntryList

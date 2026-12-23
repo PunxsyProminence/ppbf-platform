@@ -1,3 +1,5 @@
+import { compareRises, risesByMoreThanPercent } from '@/src/shared/exactDecimal';
+
 import { assertActorCanAccessAthlete, type ActorIdentity } from './access';
 import { type PilotAuditEvent, writePilotAuditEvent } from './audit';
 import { queryOne, query } from './db';
@@ -33,6 +35,14 @@ import { isMinor } from './wallDisplay';
 // closest to seven days earlier (MVP-12), or (2) any two weigh-ins in the
 // seven days up to the latest one differ. The sentence names the larger.
 // It is a prompt for the coach to talk to the athlete; nothing acts on it.
+//
+// THE GAIN SIDE, FOR COACHES (build item 25, D17). The sentence names only the
+// larger change, so a loss could hide a gain over the same 5% in the same seven
+// days. summarizeBodyMassForCoach adds the sentence for the largest gain,
+// checked on its own with the same threshold, window and weigh-ins, its 5%
+// test and its choice of the largest gain worked in exact decimals (exactly 5%
+// is not over). Only the coach route reads it; parents and the athlete read
+// summarizeBodyMass.
 //
 // SEVEN DAYS IS 168 HOURS (WEIGH-1, 19A-F6). Two weigh-ins are compared only
 // when the later one is at most 7 x 24 hours after the earlier one, in both
@@ -171,6 +181,14 @@ export interface BodyMassSummary {
   window_days: number;
 }
 
+export interface CoachBodyMassSummary extends BodyMassSummary {
+  /** The flag sentence for the largest GAIN over the threshold, or null. The
+   *  same text as flag_text when that gain is also the larger change. Its
+   *  threshold test is exact (a gain of exactly 5% is not over), where
+   *  flag_text's is not yet: see readBodyMass. */
+  gain_flag_text: string | null;
+}
+
 interface BodyWeightRow {
   observation_id: string;
   numeric_value: string | number | null;
@@ -247,6 +265,24 @@ export async function summarizeBodyMass(
   athleteId: string,
   now: Date = new Date(),
 ): Promise<BodyMassSummary> {
+  return (await readBodyMass(organizationId, athleteId, now)).summary;
+}
+
+/** The same summary plus the gain side checked on its own (D17). Coach route only. */
+export async function summarizeBodyMassForCoach(
+  organizationId: string,
+  athleteId: string,
+  now: Date = new Date(),
+): Promise<CoachBodyMassSummary> {
+  const { summary, gainFlagText } = await readBodyMass(organizationId, athleteId, now);
+  return { ...summary, gain_flag_text: gainFlagText };
+}
+
+async function readBodyMass(
+  organizationId: string,
+  athleteId: string,
+  now: Date,
+): Promise<{ summary: BodyMassSummary; gainFlagText: string | null }> {
   const rows = await query<BodyWeightRow>(
     `select o.observation_id, o.numeric_value, o.unit, o.observed_at
      from pilot.shadow_formula_observations o
@@ -301,7 +337,7 @@ export async function summarizeBodyMass(
     window_days: BODY_MASS_WINDOW_DAYS,
   };
   const current = weighIns[weighIns.length - 1];
-  if (!current) return empty;
+  if (!current) return { summary: empty, gainFlagText: null };
 
   const latest = {
     observation_id: current.observationId,
@@ -338,26 +374,52 @@ export async function summarizeBodyMass(
   // 2. Jason's option B: the largest change between any two weigh-ins in the
   //    seven days up to the latest one, so a cut between irregular check-ins
   //    (Monday to Friday, with nothing the week before) is not missed.
+  //    The gain side on its own (D17) is worked in exact decimals of the
+  //    stored weights (PR #2977 rounds 2 and 3, F2): the 5% test FIRST, then the
+  //    largest of the gains that pass, by exact ratio. 52 to 54.6 kg is exactly
+  //    5%, which binary floating point reads as 5.000000000000003%; and with
+  //    42.4 to 44.52 kg (exactly 5%) beside 40.1 to 42.105000000000004 kg (just
+  //    over), floating point ranks the first higher, so picking before testing
+  //    lost the second. Same threshold, same window, same weigh-ins.
   let largest: ReturnType<typeof describeChange> | null = null;
+  let largestGain: ReturnType<typeof describeChange> | null = null;
+  const gainOver = (item: ReturnType<typeof describeChange> | null): item is ReturnType<typeof describeChange> => item !== null
+    && risesByMoreThanPercent(item.change.prior_kilograms, item.change.later_kilograms, BODY_MASS_FLAG_PERCENT) === true;
+  /** Above 0 when x is the larger gain, exactly; 0 when they are equal. */
+  const largerGain = (x: ReturnType<typeof describeChange>, y: ReturnType<typeof describeChange>): number =>
+    compareRises(x.change.prior_kilograms, x.change.later_kilograms, y.change.prior_kilograms, y.change.later_kilograms) ?? 0;
   const windowed = weighIns.filter((row) => Date.parse(row.observedAt) >= target);
   for (let a = 0; a < windowed.length; a += 1) {
     for (let b = a + 1; b < windowed.length; b += 1) {
       const candidate = describeChange(windowed[a], windowed[b], windowed[b].value! - windowed[a].value!);
       if (!largest || Math.abs(candidate.ratio) > Math.abs(largest.ratio)) largest = candidate;
+      if (gainOver(candidate) && (!largestGain || largerGain(candidate, largestGain) > 0)) largestGain = candidate;
     }
   }
 
-  const over = [sevenDay, largest]
+  const overThreshold = (items: ReadonlyArray<ReturnType<typeof describeChange> | null>) => items
     .filter((item): item is NonNullable<typeof item> => item !== null
       && Math.abs(item.ratio) * 100 > BODY_MASS_FLAG_PERCENT)
     .sort((x, y) => Math.abs(y.ratio) - Math.abs(x.ratio));
+  const over = overThreshold([sevenDay, largest]);
+  // The gain side (D17), picked the same way as the flag, so a gain that is
+  // also the larger change gives the same sentence: the seven-day comparison
+  // and the largest gain, each only if it passes the exact 5% test, the larger
+  // first (an exact tie keeps the seven-day one). The check above, which
+  // parents and the athlete read, is left as it was.
+  const gains = [sevenDay, largestGain]
+    .filter(gainOver)
+    .sort((x, y) => largerGain(y, x));
   return {
-    ...empty,
-    latest,
-    change: sevenDay?.change ?? null,
-    largest_change_in_window: largest?.change ?? null,
-    flagged: over.length > 0,
-    flag_text: over.length > 0 ? flagText(over[0].change) : null,
+    summary: {
+      ...empty,
+      latest,
+      change: sevenDay?.change ?? null,
+      largest_change_in_window: largest?.change ?? null,
+      flagged: over.length > 0,
+      flag_text: over.length > 0 ? flagText(over[0].change) : null,
+    },
+    gainFlagText: gains.length > 0 ? flagText(gains[0].change) : null,
   };
 }
 

@@ -18,10 +18,10 @@ import { bandThresholdRange, type EffectiveRuleSetting } from './nutritionRecove
  * whether a rule may DRAFT a training hold. It runs no rule, raises no alert and places no hold: that is the rules module (N2-8b), and a hold
  * is always placed by a person through the existing hold route. It invents no default: with no row for a rule the answer is "not set".
  *
- * RULES. The key must be one of RULE_KEYS (the table checks shape only). A rule that fires on a coach-set day count or check-in count (the two intake
+ * RULES. The key must be one of RULE_KEYS (the table checks shape only). A rule that fires on a coach-set day count or check-in count (the four intake
  * rules and the sleep rule) needs min_days to be switched on; a rule whose band only a coach can give (fatigue, soreness, energy scale, session quality)
  * needs a threshold. See nutritionRecoveryRuleKeys.ts. Typing-slip bounds only, not policy: a threshold 0 to 100000 with at most three decimals, a day
- * count a whole number 1 to 60 (and, for the three day-count rules, not above the 7 days they look at). A reason (1 to 500 characters after trimming) is required for every change. The source key is always "coach".
+ * count a whole number 1 to 60 (and, for the day-count rules, not above the 7 days they look at). A reason (1 to 500 characters after trimming) is required for every change. The source key is always "coach".
  *
  * GYM DEFAULT AND ATHLETE OVERRIDE. A gym row always carries a real setting (enabled and drafts_hold set). An athlete row is either
  *   - an OVERRIDE: enabled and drafts_hold set. It REPLACES THE WHOLE SETTING for that athlete and rule, so a null threshold or day count in it means
