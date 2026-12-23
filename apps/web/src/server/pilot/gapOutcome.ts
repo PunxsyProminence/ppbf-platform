@@ -21,7 +21,9 @@
 //     is in neither phase (D25);
 //   * the readings on the rule's firing side are not baseline (item 8b, variant
 //     exclude_trigger: the rule fired because they were low). Readings between
-//     the firing and delivery stay in.
+//     the firing and delivery stay in;
+//   * one reading per gym day, as the check-in table allows. Two on a day that
+//     would be in a phase are never picked between.
 //
 // LIMITS OF ITEM 8b (research/sim/results/item8b/report_8b.md): exclude_trigger
 // is supported for Rule 7 energy on the 1-5 scale only, and only provisionally
@@ -45,6 +47,7 @@ export type GapOutcomeReason =
   | 'NOT_DELIVERED'
   | 'DELIVERY_BEFORE_EVALUATION'
   | 'UNREADABLE_DATA'
+  | 'DUPLICATE_DAY'
   | 'STRADDLING_POINT_EXCLUDED'
   | 'TOO_FEW_BASELINE_POINTS'
   | 'TOO_FEW_AFTER_POINTS'
@@ -102,15 +105,17 @@ export interface GapOutcomeInput {
    * E: the gym day (YYYY-MM-DD) the rule was evaluated with the confirmed
    * evidence. The caller passes a stored E (detection_data). Where the evidence
    * is re-derived at confirm time under the lock (#2975), the confirm gym day is
-   * that card's exact E. Never the newest reading's day; unknown is null, and
-   * nothing is put in its place.
+   * that card's exact E. Gaps confirmed before #2975 merges have no exact E:
+   * the caller passes null for them. Never the newest reading's day; unknown is
+   * null, and nothing is put in its place.
    */
   readonly evaluationDay: string | null;
   /** Gym day the intervention was actually delivered; null if it was not. */
   readonly deliveredDay: string | null;
   /**
    * This athlete's readings of the target measure as the rule reads them (Rule 7:
-   * check-in energy), any order.
+   * check-in energy), at most one per gym day, any order. An answered reading
+   * whose day cannot be read makes the whole gap unreadable.
    */
   readonly readings: readonly GapOutcomeReading[];
 }
@@ -144,14 +149,12 @@ function daysBefore(day: string, count: number): string {
   return at.toISOString().slice(0, 10);
 }
 
-/** The reading's gym day and instant, or null when it cannot be placed. */
-function place(observedAt: string): { day: string; at: number } | null {
+/** The reading's gym day, or null when it cannot be placed. */
+function gymDayOf(observedAt: string): string | null {
   // A bare date is already a gym day; reading it as UTC midnight would move it back one.
-  if (isDay(observedAt)) return { day: observedAt, at: Date.parse(observedAt) };
+  if (isDay(observedAt)) return observedAt;
   const written = INSTANT.exec(observedAt)?.[1];
-  const at = Date.parse(observedAt);
-  const day = isDay(written) && Number.isFinite(at) ? gymDayIso(observedAt) : null;
-  return day ? { day, at } : null;
+  return isDay(written) && Number.isFinite(Date.parse(observedAt)) ? gymDayIso(observedAt) ?? null : null;
 }
 
 function isEnergy(value: number): boolean {
@@ -189,24 +192,30 @@ export function assessGapOutcome(input: GapOutcomeInput): GapOutcome {
   if (!isDay(deliveredDay)) return result(['UNREADABLE_DATA']);
   if (deliveredDay < evaluationDay) return result(['DELIVERY_BEFORE_EVALUATION']);
 
-  // An unanswered or unplaceable reading is not a point. Values are checked only
-  // once the phases are chosen, so nothing outside them changes the answer.
-  const dated = input.readings.flatMap((reading) => {
-    const placed = reading.value == null ? null : place(reading.observedAt);
-    return placed ? [{ ...placed, value: reading.value as number }] : [];
+  // An unanswered reading is not a point. An answered one with no readable day
+  // cannot be shown to be outside the phases. Values are checked only once the
+  // phases are chosen, so none outside them changes the answer.
+  const answered = input.readings.filter((reading) => reading.value != null);
+  const dated = answered.flatMap((reading) => {
+    const day = gymDayOf(reading.observedAt);
+    return day ? [{ day, value: reading.value as number }] : [];
   });
-  // By gym day, then instant. Stable: ties keep the caller's order, never their values'.
-  dated.sort((a, b) => a.day.localeCompare(b.day) || a.at - b.at);
+  if (dated.length < answered.length) return result(['UNREADABLE_DATA']);
+  dated.sort((a, b) => a.day.localeCompare(b.day));
 
   const firstFiringDay = daysBefore(evaluationDay, firingSideDays - 1);
-  const baseline = dated
+  const before = dated
     .filter((r) => r.day < deliveredDay && !(r.day >= firstFiringDay && r.day <= evaluationDay))
-    .slice(-APPROVED_ATHLETE_LESSON_V1.baselinePoints)
-    .map((r) => r.value);
-  const after = dated
+    .slice(-APPROVED_ATHLETE_LESSON_V1.baselinePoints);
+  const following = dated
     .filter((r) => r.day > deliveredDay)
-    .slice(0, APPROVED_ATHLETE_LESSON_V1.afterPoints)
-    .map((r) => r.value);
+    .slice(0, APPROVED_ATHLETE_LESSON_V1.afterPoints);
+  // A day in a phase with two readings, even one cut off by the five.
+  if ([...before, ...following].some((point) => dated.filter((r) => r.day === point.day).length > 1)) {
+    return result(['DUPLICATE_DAY']);
+  }
+  const baseline = before.map((r) => r.value);
+  const after = following.map((r) => r.value);
   if (![...baseline, ...after].every(isEnergy)) return result(['UNREADABLE_DATA']);
 
   const short: GapOutcomeReason[] = [];

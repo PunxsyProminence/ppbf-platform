@@ -72,7 +72,7 @@ describe('assessGapOutcome', () => {
     ['a fraction', 2.5],
     ['not a number', Number.NaN],
   ])('refuses a value %s inside a phase, and ignores it outside', (_name, bad) => {
-    for (const inside of [at('2026-03-13', bad, '19:00:00'), at('2026-03-24', bad, '13:00:00'), at('2026-03-24', bad, '19:00:00')]) {
+    for (const inside of [at('2026-03-12', bad), at('2026-03-25', bad), at('2026-03-29', bad)]) {
       expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER, inside] })))
         .toMatchObject({ rulingC: null, reasons: ['UNREADABLE_DATA'], baseline: [], after: [] });
     }
@@ -82,18 +82,56 @@ describe('assessGapOutcome', () => {
     }
   });
 
-  it.each([
-    ['an unanswered value', at('2026-03-25', null)],
-    ['an impossible date', { observedAt: '2026-02-30', value: 3 }],
-    ['an impossible instant date', { observedAt: '2026-03-32T10:00:00Z', value: 3 }],
-    ['a date that would roll over', { observedAt: '2026-02-30T10:00:00Z', value: 3 }],
-    ['an impossible time', { observedAt: '2026-03-25T25:00:00Z', value: 3 }],
-    ['an instant with no zone', { observedAt: '2026-03-25T10:00:00', value: 3 }],
-    ['words', { observedAt: 'March 25 2026', value: 3 }],
-  ] as const)('does not count %s as a point', (_name, reading) => {
-    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER, reading] }))).toEqual(COMPLETE);
-    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER.slice(1), reading] })).reasons)
+  it('does not count an unanswered reading as a point, even on a day that has one', () => {
+    const skipped = [at('2026-03-13', null), at('2026-03-25', null), { observedAt: 'no day', value: null }];
+    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER, ...skipped] }))).toEqual(COMPLETE);
+    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER.slice(1), at('2026-03-25', null)] })).reasons)
       .toEqual(['TOO_FEW_AFTER_POINTS']);
+  });
+
+  it.each([
+    ['an impossible date', '2026-02-30'],
+    ['an impossible instant date', '2026-03-32T10:00:00Z'],
+    ['a date that would roll over', '2026-02-30T10:00:00Z'],
+    ['an impossible time', '2026-03-25T25:00:00Z'],
+    ['an instant with no zone', '2026-03-13T18:00:00'],
+    ['Postgres text', '2026-03-05 18:00:00+00'],
+    ['words', 'March 25 2026'],
+  ])('refuses the gap for an answered reading dated with %s', (_name, observedAt) => {
+    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER, { observedAt, value: 3 }] })))
+      .toMatchObject({ rulingC: null, reasons: ['UNREADABLE_DATA'], baseline: [], after: [] });
+  });
+
+  it('says a whole series in Postgres text is unreadable, not too short', () => {
+    const readings = [...BASE, ...AFTER].map((r) => ({ ...r, observedAt: r.observedAt.replace('T', ' ').replace('Z', '+00') }));
+    expect(assessGapOutcome(input({ readings })).reasons).toEqual(['UNREADABLE_DATA']);
+  });
+
+  it.each([
+    ['inside the baseline', at('2026-03-09', 3)],
+    ['on the oldest baseline day', at('2026-03-05', 1)],
+    ['inside the after phase', at('2026-03-28', 3, '13:00:00')],
+    ['on the newest after day', at('2026-04-01', 1)],
+    ['as a bare date beside an instant', { observedAt: '2026-03-24', value: 5 }],
+    ['late in the evening, by its gym day', at('2026-03-14', 3, '02:00:00')],
+  ])('never picks between two readings of one day %s', (_name, second) => {
+    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER, second] })))
+      .toMatchObject({ rulingC: null, reasons: ['DUPLICATE_DAY'], baseline: [], after: [] });
+  });
+
+  it.each([
+    ['older than the five before', '2026-03-01'],
+    ['later than the five after', '2026-04-03'],
+    ['on the firing side', '2026-03-16'],
+  ])('ignores two readings of one day %s', (_name, d) => {
+    const readings = [...BASE, ...AFTER, at(d, 3), at(d, 4, '19:00:00')];
+    // Older and later pairs need the phases to be full already, which they are.
+    expect(assessGapOutcome(input({ readings }))).toEqual(COMPLETE);
+  });
+
+  it('refuses a day with two readings when the five would cut between them', () => {
+    const readings = [at('2026-03-03', 2), at('2026-03-03', 3, '19:00:00'), ...BASE.slice(1), ...AFTER];
+    expect(assessGapOutcome(input({ readings })).reasons).toEqual(['DUPLICATE_DAY']);
   });
 
   it('leaves the firing side out of the baseline, at both edges', () => {
@@ -124,7 +162,7 @@ describe('assessGapOutcome', () => {
   it('places a reading by its gym day, not its UTC date', () => {
     // 02:00Z on 03-14 is still 03-13 at the gym: baseline, not firing side.
     const late = at('2026-03-14', 1, '02:00:00');
-    expect(assessGapOutcome(input({ readings: [...BASE, late, ...AFTER] })).baseline).toEqual([2, 3, 4, 5, 1]);
+    expect(assessGapOutcome(input({ readings: [...BASE.slice(0, 4), late, ...AFTER] })).baseline).toEqual([1, 2, 3, 4, 1]);
     // A bare date is that gym day itself.
     const bare = { observedAt: '2026-03-14', value: 1 };
     expect(assessGapOutcome(input({ readings: [...BASE, bare, ...AFTER] })).baseline).toEqual(BASE_VALUES);
@@ -139,11 +177,6 @@ describe('assessGapOutcome', () => {
       ...AFTER,
     ];
     expect(assessGapOutcome(input({ readings })).baseline).toEqual([4, 1, 2, 3, 1]);
-  });
-
-  it('orders readings of one gym day by instant, not by the caller\'s order', () => {
-    const sameDay = [at('2026-04-01', 2, '22:00:00'), at('2026-04-01', 5, '14:00:00')];
-    expect(assessGapOutcome(input({ readings: [...BASE, ...AFTER.slice(0, 4), ...sameDay] })).after).toEqual([5, 4, 3, 2, 5]);
   });
 
   it('declares Rule 1 but never assesses it: item 8b supports no baseline for it', () => {
