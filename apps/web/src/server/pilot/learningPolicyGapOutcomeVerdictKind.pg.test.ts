@@ -15,7 +15,11 @@
 // starting state below goes through the real runner, with the definition, the oid, the rows and
 // what inserts afterwards checked; plus a first apply that meets a reader (55P03, then a retry),
 // a check changed while the file waited for its lock (on both the replace and the validate
-// path), and the time budget. Spins up the
+// path), and the time budget.
+//
+// Round 2 (ChatGPT F5, Claude R1-R3): a second check that reads policy_kind alone, whatever its
+// name or shape, is refused by the file and fails readiness, which evaluates every such check
+// read-only; a check that reads policy_kind with other columns is named as not evaluated. Spins up the
 // disposable local embedded Postgres the other migration suites use. It never connects to
 // production or staging.
 
@@ -56,7 +60,7 @@ const OLD_KINDS = ['pattern_formation', 'athlete_lesson', 'observer_calibration'
 const THREE_KIND_CHECK = `check (policy_kind in ('pattern_formation', 'athlete_lesson', 'observer_calibration'))`;
 const NOT_READY = 'LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_NOT_READY';
 
-type Apply = (client: Client, sql: string) => Promise<void>;
+type Apply = (client: Client, sql: string, options?: { log?: (line: string) => void }) => Promise<unknown>;
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -134,6 +138,15 @@ async function checks(client: Client): Promise<Record<string, string>> {
   return Object.fromEntries(result.rows.map((row) => [row.conname, row.def]));
 }
 
+/** Every CHECK on the table, by name, with its oid: an oid kept means the check was not re-made. */
+async function checkOids(client: Client): Promise<Record<string, number>> {
+  const result = await client.query<{ conname: string; oid: number }>(
+    `select conname, oid::int as oid from pg_constraint
+      where conrelid = 'pilot.learning_policies'::regclass and contype = 'c' order by conname`,
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.conname, row.oid]));
+}
+
 /** Replace the named kind check with `expression` (none at all when null), optionally NOT VALID. */
 async function setKindCheck(client: Client, expression: string | null, notValid = false): Promise<void> {
   await client.query(`alter table pilot.learning_policies drop constraint if exists ${KIND_CHECK}`);
@@ -159,6 +172,7 @@ const THREE = "'pattern_formation', 'athlete_lesson', 'observer_calibration'";
 const FOUR_WORDS = ['athlete_lesson', 'gap_outcome_verdict', 'observer_calibration', 'pattern_formation'];
 let refusedRun = 0;
 let changedRun = 0;
+let f5Run = 0;
 
 async function stored(client: Client): Promise<unknown[]> {
   const result = await client.query('select to_jsonb(p) as row from pilot.learning_policies p order by policy_id');
@@ -229,7 +243,8 @@ beforeAll(async () => {
   const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   const applyFullSchema = fullSchema.applyFullSchema as (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
   const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
-  applyRunner = runner.applyMigrationTransaction as Apply;
+  // Quiet by default; a test that reads the runner's lines passes its own log.
+  applyRunner = (client, sql, options = { log: () => {} }) => (runner.applyMigrationTransaction as Apply)(client, sql, options);
   kindCheckShape = runner.KIND_CHECK_SHAPE as string;
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
@@ -387,7 +402,7 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
     }
   });
 
-  test('a re-run is a no-op: no lock on the table, the same check, the same rows', async () => {
+  test('a re-run is a no-op: it keeps no lock (it briefly takes ACCESS SHARE to read the definition), the same check, the same rows', async () => {
     const client = await freshDatabase('gap_kind_rerun');
     const reader = await connect('gap_kind_rerun');
     try {
@@ -400,7 +415,8 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
 
       // A reader holds the table open, and then a VACUUM or ANALYZE (SHARE UPDATE EXCLUSIVE, the
       // lock a validate takes). A first apply would wait for either (and give up after the
-      // runner's 10 s lock_timeout); a re-run must not lock the table at all.
+      // runner's 10 s lock_timeout); a re-run keeps no lock. Reading the definition briefly takes
+      // ACCESS SHARE, so it would wait (up to lock_timeout) only behind a pending ACCESS EXCLUSIVE.
       for (const hold of ['select count(*) from pilot.learning_policies', 'lock table pilot.learning_policies in share update exclusive mode']) {
         await reader.query('begin');
         await reader.query(hold);
@@ -445,22 +461,26 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
       const rows = await stored(client);
       const addClause = `check (policy_kind in (${FOUR}));`;
       expect(migrationSql.split(addClause)).toHaveLength(2);
-      const both = /: kind_check_ready, kind_check_admits$/;
+      const both = (refused: string) => new RegExp(`: kind_check_ready, kind_check_admits \\(${KIND_CHECK} refuses ${refused}\\)$`);
+      const ready = /: kind_check_ready$/;
       const mutants: [string, string, RegExp][] = [
-        ['the new kind left out of the check', migrationSql.replace(addClause, `check (policy_kind in (${THREE}));`), both],
+        ['the new kind left out of the check', migrationSql.replace(addClause, `check (policy_kind in (${THREE}));`), both(NEW_KIND)],
         ['an existing kind dropped from the check',
-          migrationSql.replace(addClause, "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'gap_outcome_verdict'));"), both],
+          migrationSql.replace(addClause, "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'gap_outcome_verdict'));"), both('observer_calibration')],
         ['the check dropped and not added back',
-          migrationSql.replace(/alter table pilot\.learning_policies\s+add constraint[^;]+;/, ''), both],
-        ['a check that names no kind', migrationSql.replace(addClause, 'check (policy_kind is not null);'), both],
+          migrationSql.replace(/alter table pilot\.learning_policies\s+add constraint[^;]+;/, ''), ready],
+        ['a check that names no kind', migrationSql.replace(addClause, 'check (policy_kind is not null);'), ready],
         ['all four names, one refused (Claude R6)',
-          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and policy_kind <> 'gap_outcome_verdict');`), both],
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and policy_kind <> 'gap_outcome_verdict');`), both(NEW_KIND)],
         ['all four names, one refused by length (ChatGPT F1)',
-          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and length(policy_kind) <> 19);`), both],
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and length(policy_kind) <> 19);`), both(NEW_KIND)],
         ['all four names, and anything else by OR',
-          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) or policy_kind like 'zz%');`), both],
-        ['the check added NOT VALID', migrationSql.replace(addClause, `check (policy_kind in (${FOUR})) not valid;`), /: kind_check_ready$/],
-        ['nothing applied', 'select 1', both],
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) or policy_kind like 'zz%');`), ready],
+        ['the check added NOT VALID', migrationSql.replace(addClause, `check (policy_kind in (${FOUR})) not valid;`), ready],
+        ['a second check that refuses the new kind added beside it (ChatGPT F5)',
+          `${migrationSql}\nalter table pilot.learning_policies add constraint gap_block_check check (policy_kind <> '${NEW_KIND}');\n`,
+          new RegExp(`: kind_check_admits \\(gap_block_check refuses ${NEW_KIND}\\)$`)],
+        ['nothing applied', 'select 1', both(NEW_KIND)],
       ];
       for (const [label, sql, missing] of mutants) {
         expect([label, sql === migrationSql]).toEqual([label, false]);
@@ -550,10 +570,90 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
         await setKindCheck(client, `policy_kind in (${named})`);
         await client.query(`alter table pilot.learning_policies add constraint other_kind_check check (policy_kind in (${beside}))`);
         const before = { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) };
-        await expect(applyRunner(client, migrationSql)).rejects.toThrow(/KIND_UNEXPECTED: .* other kind checks: other_kind_check$/);
+        await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(
+          `KIND_UNEXPECTED: .* other kind checks: other_kind_check CHECK \\(\\(policy_kind = ANY \\(ARRAY\\[.*\\]\\)\\)\\)$`,
+        ));
         expect([named, { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) }]).toEqual([named, before]);
         expect([named, await admits(client, NEW_KIND)]).toEqual([named, newKindAdmitted]);
       }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['the original three-kind check', THREE, `alter table pilot.learning_policies drop constraint ${KIND_CHECK},
+       add constraint ${KIND_CHECK} check (policy_kind in (${FOUR}))`],
+    ['the validated four-kind check', FOUR, 'select 1'],
+  ] as [string, string, string][])(
+    'a second check that refuses the new kind beside %s: the file refuses, readiness fails, nothing changes (ChatGPT F5)',
+    async (_label, named, readinessOnlySql) => {
+      const client = await freshDatabase(`gap_kind_f5_${(f5Run += 1)}`);
+      try {
+        await setKindCheck(client, `policy_kind in (${named})`);
+        await client.query(`alter table pilot.learning_policies add constraint gap_block_check check (policy_kind <> '${NEW_KIND}')`);
+        await policy(client, { kind: 'pattern_formation' });
+        const before = { oids: await checkOids(client), checks: await checks(client), rows: await stored(client) };
+        // The file: refuses, quoting the second check's definition.
+        await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(
+          `^LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_UNEXPECTED: ${KIND_CHECK} is CHECK .*, other kind checks: gap_block_check CHECK \\(\\(policy_kind <> '${NEW_KIND}'::text\\)\\)$`,
+        ));
+        expect({ oids: await checkOids(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+        // Readiness on its own, after SQL that leaves the named check admitting all four kinds.
+        await expect(applyRunner(client, readinessOnlySql)).rejects.toThrow(new RegExp(
+          `^${NOT_READY}: kind_check_admits \\(gap_block_check refuses ${NEW_KIND}\\)$`,
+        ));
+        expect({ oids: await checkOids(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+        expect(await admits(client, NEW_KIND)).toBe(false);
+      } finally {
+        await client.end();
+      }
+    },
+  );
+
+  test('a check renamed, with nothing under the expected name, is refused with its definition, and nothing changes', async () => {
+    const client = await freshDatabase('gap_kind_renamed');
+    try {
+      await restoreThreeKinds(client);
+      await client.query(`alter table pilot.learning_policies rename constraint ${KIND_CHECK} to renamed_kind_check`);
+      await policy(client, { kind: 'pattern_formation' });
+      const before = { oids: await checkOids(client), checks: await checks(client), rows: await stored(client) };
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(
+        `^LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_UNEXPECTED: ${KIND_CHECK} is missing, other kind checks: renamed_kind_check CHECK \\(\\(policy_kind = ANY \\(ARRAY\\['pattern_formation'::text, 'athlete_lesson'::text, 'observer_calibration'::text\\]\\)\\)\\)$`,
+      ));
+      expect({ oids: await checkOids(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+      expect(await admits(client, NEW_KIND)).toBe(false);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('readiness evaluates each kind check read-only: a check whose function writes is refused, and leaves nothing', async () => {
+    const client = await freshDatabase('gap_kind_read_only');
+    try {
+      await client.query('create sequence pilot.gap_kind_probe_seq');
+      await client.query('create table pilot.gap_kind_probe_log (kind text)');
+      await client.query(
+        `create function pilot.gap_kind_probe_writes(kind text) returns boolean language plpgsql volatile as $probe$
+         begin
+           perform nextval('pilot.gap_kind_probe_seq');
+           insert into pilot.gap_kind_probe_log values (kind);
+           return true;
+         end
+         $probe$`,
+      );
+      await client.query('alter table pilot.learning_policies add constraint probe_write_check check (pilot.gap_kind_probe_writes(policy_kind))');
+      const before = { oids: await checkOids(client), rows: await stored(client) };
+      // The file refuses this second check first; readiness is driven here with SQL that changes nothing.
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(/KIND_UNEXPECTED: .* other kind checks: probe_write_check CHECK/);
+      await expect(applyRunner(client, 'select 1')).rejects.toThrow(new RegExp(
+        `^${NOT_READY}: kind_check_admits \\(probe_write_check could not be evaluated: cannot execute nextval\\(\\) in a read-only transaction\\)$`,
+      ));
+      const probe = await client.query(
+        'select (select is_called from pilot.gap_kind_probe_seq) as called, (select count(*)::int from pilot.gap_kind_probe_log) as logged',
+      );
+      expect(probe.rows[0]).toEqual({ called: false, logged: 0 });
+      expect({ oids: await checkOids(client), rows: await stored(client) }).toEqual(before);
     } finally {
       await client.end();
     }
@@ -610,20 +710,25 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
     }
   });
 
-  test('another check that mentions policy_kind does not stop the runner (I1)', async () => {
+  test('a check that reads policy_kind with other columns is named as not evaluated, and does not stop the runner', async () => {
     const client = await freshDatabase('gap_kind_other_rule');
     try {
       await client.query(
         `alter table pilot.learning_policies add constraint gap_parameters_check
            check (policy_kind <> 'gap_outcome_verdict' or parameters ? 'version')`,
       );
+      const lines: string[] = [];
+      const log = (line: string) => lines.push(line);
       // A re-run, from the four-kind check in place ...
       const inPlace = await kindCheck(client);
-      await applyRunner(client, migrationSql);
+      await applyRunner(client, migrationSql, { log });
       expect(await kindCheck(client)).toEqual(inPlace);
       // ... and a first apply, from the three-kind check.
       await restoreThreeKinds(client);
-      await applyRunner(client, migrationSql);
+      await applyRunner(client, migrationSql, { log });
+      const evaluated = `kind checks evaluated, each admits ${[...FOUR_WORDS].join(', ')}: ${KIND_CHECK}`;
+      const warn = 'WARN not evaluated, they read policy_kind with other columns: gap_parameters_check';
+      expect(lines).toEqual([evaluated, warn, evaluated, warn]);
       expect((await kindCheck(client))?.words).toEqual(FOUR_WORDS);
       expect(Object.keys(await checks(client))).toContain('gap_parameters_check');
     } finally {
