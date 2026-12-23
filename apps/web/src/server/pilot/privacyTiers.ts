@@ -1405,6 +1405,9 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.reset_entries',
   // A coach's words on how sure of themselves a child looked at one moment (CONF-1). Staff only.
   'pilot.confidence_entries',
+  // SHADOW knowledge ladder: a child's saved pattern and lesson evaluations (build item 13). Staff only.
+  // Prefix: covers knowledge_ladder_snapshots and _supersessions, and any later knowledge_ladder_ table.
+  'pilot.knowledge_ladder',
 ];
 
 /**
