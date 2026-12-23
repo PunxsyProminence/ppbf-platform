@@ -490,7 +490,7 @@ test('a row with no rate says why: never marked, or only excused (UI walk U-18)'
   render(<AttendanceDashboardPage />);
 
   const never = (await screen.findByText('No Mark Yet')).closest('tr') as HTMLElement;
-  expect(never.textContent).toContain('No marks yet');
+  expect(never.textContent).toContain('No counted marks.');
   const excused = screen.getByText('Only Excused').closest('tr') as HTMLElement;
   expect(excused.textContent).toContain('No rate');
   expect(never.textContent).not.toContain('Unavailable');

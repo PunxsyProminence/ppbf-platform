@@ -433,8 +433,8 @@ describe('where it sits and what it is called', () => {
   test('on every Today tab of the athlete workspace', () => {
     // One card state, from the workspace's one Today read. Where it is drawn on each Today tab
     // (ARRIVAL-1 PR b) is pinned by the page itself in athleteWorkspace.test.tsx.
-    expect(read('components/AthleteWorkspace.tsx')).toContain(
-      'useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule })',
+    expect(read('components/AthleteWorkspace.tsx')).toMatch(
+      /useImHere\(\{\s*athleteId: backendAthleteId,\s*schedule: todaySchedule\.read,\s*onReload: reloadTodaySchedule,/,
     );
   });
   test('the same write /schedule makes for a family', () => {

@@ -947,4 +947,20 @@ describe('GET says which drills a new assignment would refuse for a missing cue 
     expect(body.items.map((item: { drill_id: string; needs_cue?: true }) => [item.drill_id, item.needs_cue ?? false]))
       .toEqual([['d-cued', false], ['d-bare', true], ['d-cond', false]]);
   });
+
+  test("an adopted drill follows its reference drill's discipline, not its own category", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach' }));
+    mockListDrills.mockResolvedValueOnce([
+      drill({ drill_id: 'd-ref-boxing', cues: [], category: 'conditioning', reference_drill_id: 'ref-boxing' }),
+      drill({ drill_id: 'd-ref-cond', cues: [], category: 'footwork', reference_drill_id: 'ref-cond' }),
+    ]);
+    const disciplines: Record<string, string> = { 'ref-boxing': 'boxing', 'ref-cond': 'conditioning' };
+    (queryOne as jest.Mock).mockImplementation(async (_sql: string, values: string[]) => ({ discipline: disciplines[values[1]] }));
+
+    const body = await (await GET(getRequest())).json();
+    (queryOne as jest.Mock).mockReset();
+
+    expect(body.items.map((item: { drill_id: string; needs_cue?: true }) => [item.drill_id, item.needs_cue ?? false]))
+      .toEqual([['d-ref-boxing', true], ['d-ref-cond', false]]);
+  });
 });

@@ -958,6 +958,101 @@ describe('assigning a drill requires an operational drill', () => {
     expect((screen.getByRole('option', { name: 'Rear-foot pivot (beginner)' }) as HTMLOptionElement).disabled).toBe(false);
   });
 
+  const blocked = { ...DRILL, drill_id: 'drill-nocue', name: 'No cue yet', needs_cue: true };
+  const assignButton = () => screen.getAllByRole('button', { name: 'Assign drill' }).at(-1) as HTMLButtonElement;
+  const option = (name: RegExp) => screen.getByRole('option', { name }) as HTMLOptionElement;
+
+  test('the picker is described by a line naming the blocked drills; all blocked disables assigning', async () => {
+    await openAssignForm([DRILL, blocked]);
+    const picker = screen.getByLabelText('Drill');
+    const hint = document.getElementById(picker.getAttribute('aria-describedby') as string) as HTMLElement;
+    expect(hint.textContent).toBe('Cannot be assigned until it has a coaching cue: No cue yet. Add one in the Drill Library.');
+    expect(assignButton().disabled).toBe(false);
+  });
+
+  test('every drill blocked: says so and cannot be submitted', async () => {
+    await openAssignForm([blocked]);
+    expect(screen.getByText(/No drill can be assigned yet\. Each needs a coaching cue: No cue yet/)).toBeTruthy();
+    expect(assignButton().disabled).toBe(true);
+  });
+
+  test.each([
+    ['blocked to eligible', true, false],
+    ['eligible to blocked', false, true],
+  ])('reopening the form reads the drills again: %s', async (_label, before, after) => {
+    const drills = [{ ...DRILL, needs_cue: before }];
+    await openAssignForm(drills);
+    expect(option(/Rear-foot pivot/).disabled).toBe(before);
+
+    drills[0] = { ...DRILL, needs_cue: after };
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel assign' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+    });
+    expect(option(/Rear-foot pivot/).disabled).toBe(after);
+  });
+
+  test.each([
+    ['blocked to eligible', true, false],
+    ['eligible to blocked', false, true],
+  ])('returning to the page reads the drills again: %s', async (_label, before, after) => {
+    const drills = [{ ...DRILL, needs_cue: before }];
+    await openAssignForm(drills);
+    expect(option(/Rear-foot pivot/).disabled).toBe(before);
+
+    drills[0] = { ...DRILL, needs_cue: after };
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 5_000);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(option(/Rear-foot pivot/).disabled).toBe(after);
+  });
+
+  /** The assign POST is held until the test answers it with a refusal. */
+  async function submitHeld() {
+    let answer: (response: Response) => void = () => {};
+    const base = assignFetch([DRILL, { ...DRILL, drill_id: 'drill-other', name: 'Other drill' }], []);
+    await renderWithAthlete(jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/progression/assignments') && init?.method === 'POST'
+        ? new Promise<Response>((resolve) => { answer = resolve; })
+        : base(input, init)
+    )));
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-pivot' } });
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+    return async () => act(async () => {
+      answer({ ok: false, status: 409, json: async () => ({ error: 'Refused: no cue.' }) } as Response);
+    });
+  }
+
+  test('while the assign is out the gap and drill cannot change; a changed drill then drops the refusal', async () => {
+    const refuse = await submitHeld();
+    expect((screen.getByLabelText('Gap') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Drill') as HTMLSelectElement).disabled).toBe(true);
+
+    await refuse();
+    expect(screen.getByRole('alert').textContent).toBe('Refused: no cue.');
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-other' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-pivot' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a refusal that lands after the coach moved on is still said, naming who it was for', async () => {
+    const refuse = await submitHeld();
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } });
+    });
+    await refuse();
+    expect(screen.getByText('Refused: no cue. (this was for athlete-001)')).toBeTruthy();
+  });
+
   test('a gym with no drills gets a truthful empty state, not a form that can never submit', async () => {
     await openAssignForm([]);
 
@@ -2059,6 +2154,8 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     // And what was sent was the instruction reads and nothing else.
     expect(previewed.map((request) => [request.method, request.path])).toEqual([
       ['GET', '/api/pilot/progression/drill-instruction?assignment_id=assign-linked'],
+      // Opening the assign form reads the drills again (U-02).
+      ['GET', '/api/pilot/drills'],
       ['GET', '/api/pilot/drill-library?drill_id=reference-jab-v1'],
       ['GET', '/api/pilot/progression/drill-instruction?assignment_id=assign-linked'],
     ]);
@@ -4238,7 +4335,8 @@ describe('DRILLOPEN-1: the coach progression page', () => {
       });
       await waitFor(() => expect(screen.queryByText(/drill library did not load/)).toBeNull());
       expect(w.calls.roster).toBe(1);
-      expect(w.calls.drills).toBe(2);
+      // The load, the form opening, and Try again.
+      expect(w.calls.drills).toBe(3);
     });
 
     test('Try again that answers with athletes shows the roster, and the line goes', async () => {
