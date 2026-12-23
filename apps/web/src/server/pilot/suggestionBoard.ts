@@ -11,6 +11,7 @@ import {
   getClosedGapDays,
   getOpenGapTypes,
   LOAD_SIGNAL_WINDOW_DAYS,
+  readinessDropped,
   readSuggestionInputs,
   ruleFromDetectedFrom,
   type GapSuggestion,
@@ -19,6 +20,7 @@ import {
 } from './progressionSuggestions';
 import { getActiveTrainingHold } from './trainingHolds';
 import { readLoadWaiting } from './weeklySessionLoad';
+import { readWellnessDeclines } from './wellnessTrend';
 
 // The coach's Suggested Gaps board (build item 18: D7 A and D22 A, 2026-12-22).
 //
@@ -74,49 +76,79 @@ export function sortBoard(items: readonly BoardSuggestion[]): BoardSuggestion[] 
     || compareText(String(a.evidence.metric_kind ?? ''), String(b.evidence.metric_kind ?? '')));
 }
 
-/** The date of the freshest record a rule read. Rolling-window rules read through today. */
-function evidenceDay(suggestion: GapSuggestion, inputs: SuggestionInputs, today: string): string {
-  if (suggestion.rule === 'assignments_stalled') {
-    const row = inputs.stalled.find((stalled) => stalled.athlete_id === suggestion.athlete_id);
-    return row?.newest_due_date ?? row?.oldest_due_date ?? today;
+const newest = (days: readonly (string | null | undefined)[]) =>
+  days.reduce<string>((latest, day) => (day && day > latest ? day : latest), '');
+
+/**
+ * The date of the newest record the card's rule used (D22), from that rule's
+ * own read; never today's date. Unknown is '' and sorts last within its tier.
+ */
+function evidenceDay(card: GapSuggestion & { blocked: string[] }, inputs: SuggestionInputs): string {
+  const mine = <T extends { athlete_id: string }>(rows: readonly T[]) =>
+    rows.filter((row) => row.athlete_id === card.athlete_id);
+  const load = () => newest(mine(inputs.weeklyLoads).map((row) => row.newest_day));
+  if (card.blocked.length > 0) return newest([load(), ...mine(inputs.loadCoverage).map((row) => row.newest_day)]);
+  const readiness = () => newest(mine(inputs.rollup).map((row) => row.readiness_newest_day));
+  switch (card.rule) {
+    case 'readiness_falling':
+      return readiness();
+    case 'training_days_dropping':
+      return newest(mine(inputs.rollup).map((row) => row.training_newest_day));
+    case 'assignments_stalled':
+      return newest(mine(inputs.stalled).map((row) => row.newest_due_date ?? row.oldest_due_date));
+    case 'transfer_check_failed':
+      return newest(mine(inputs.transferFailures)
+        .filter((row) => row.metric_kind === card.evidence.metric_kind)
+        .map((row) => row.newest_day));
+    case 'competition_loss_unresolved':
+      return newest(mine(inputs.competitionLosses).map((row) => row.last_entered_day ?? row.most_recent_competition_date));
+    case 'load_jumped':
+      return load();
+    case 'load_up_wellness_down':
+      return newest([
+        load(),
+        ...mine(inputs.wellnessWindows).map((row) => row.newest_day),
+        'readiness_late_avg' in card.evidence ? readiness() : '',
+      ]);
   }
-  if (suggestion.rule === 'competition_loss_unresolved') {
-    const row = inputs.competitionLosses.find((loss) => loss.athlete_id === suggestion.athlete_id);
-    return row?.last_entered_day ?? row?.most_recent_competition_date ?? today;
-  }
-  return today;
 }
 
 /**
- * Cards for load comparisons that are waiting on ratings. Silent wherever Rule
- * 6 would be: an open endurance or recovery gap, one completed within the
- * window, or another endurance or recovery suggestion for the athlete.
+ * Cards for load comparisons that are waiting on ratings, each silent only
+ * where its own rule would be. With a wellness or readiness decline already on
+ * record the card is Rule 7's, which only a recovery gap (open, or completed
+ * within the window) silences. Otherwise it is Rule 6's, which an endurance
+ * gap silences too.
  */
 export function blockedLoadCards(
   inputs: SuggestionInputs,
-  confirmable: readonly GapSuggestion[],
   today: string,
 ): (GapSuggestion & { blocked: string[] })[] {
   const first = new Date(`${today}T00:00:00Z`);
   first.setUTCDate(first.getUTCDate() - (LOAD_SIGNAL_WINDOW_DAYS - 1));
   const windowStart = first.toISOString().slice(0, 10);
-  const silenced = (athleteId: string) =>
-    ['endurance', 'recovery'].some((gapType) => {
-      const closed = inputs.closedGapDays.get(athleteId)?.get(gapType);
-      return inputs.openGaps.get(athleteId)?.has(gapType) || (closed !== undefined && windowStart <= closed);
-    })
-    || confirmable.some((s) => s.athlete_id === athleteId && (s.gap_type === 'endurance' || s.gap_type === 'recovery'));
+  const silenced = (athleteId: string, gapType: string) => {
+    const closed = inputs.closedGapDays.get(athleteId)?.get(gapType);
+    return Boolean(inputs.openGaps.get(athleteId)?.has(gapType)) || (closed !== undefined && windowStart <= closed);
+  };
+  const declining = new Set([
+    ...readWellnessDeclines(inputs.wellnessWindows).map((decline) => decline.athlete_id),
+    ...inputs.rollup.filter(readinessDropped).map((row) => row.athlete_id),
+  ]);
 
-  return readLoadWaiting(inputs.weeklyLoads, inputs.loadCoverage)
-    .filter((reading) => !silenced(reading.athlete_id))
-    .map((reading) => ({
+  return readLoadWaiting(inputs.weeklyLoads, inputs.loadCoverage).flatMap((reading) => {
+    const ruleSeven = declining.has(reading.athlete_id);
+    if (silenced(reading.athlete_id, 'recovery')) return [];
+    if (!ruleSeven && silenced(reading.athlete_id, 'endurance')) return [];
+    return [{
       athlete_id: reading.athlete_id,
-      rule: 'load_jumped',
-      gap_type: 'endurance',
+      rule: ruleSeven ? 'load_up_wellness_down' as const : 'load_jumped' as const,
+      gap_type: ruleSeven ? 'recovery' as const : 'endurance' as const,
       suggested_description: 'Training load cannot be compared with the usual week yet.',
       evidence: {},
       blocked: reading.missing,
-    }));
+    }];
+  });
 }
 
 async function readWarnings(
@@ -169,7 +201,7 @@ export async function getSuggestionBoard(
   const confirmable = deriveFromInputs(actor.organizationId, inputs);
   const cards = [
     ...confirmable.map((s) => ({ ...s, blocked: [] as string[] })),
-    ...blockedLoadCards(inputs, confirmable, today),
+    ...blockedLoadCards(inputs, today),
   ];
   const gates = new Map<string, ReturnType<typeof readWarnings>>();
   for (const { athlete_id: athleteId } of cards) {
@@ -177,8 +209,13 @@ export async function getSuggestionBoard(
   }
   return sortBoard(await Promise.all(cards.map(async (card): Promise<BoardSuggestion> => {
     const { warnings, gated } = await gates.get(card.athlete_id)!;
-    return { ...card, warnings, tier: gated ? 1 : 3, evidence_day: evidenceDay(card, inputs, today) };
+    return { ...card, warnings, tier: gated ? 1 : 3, evidence_day: evidenceDay(card, inputs) };
   })));
+}
+
+function sameEvidence(current: Record<string, number | string>, sent: Record<string, unknown> | undefined): boolean {
+  const keys = Object.keys(current);
+  return sent !== undefined && Object.keys(sent).length === keys.length && keys.every((key) => sent[key] === current[key]);
 }
 
 /**
@@ -196,6 +233,7 @@ export async function assertSuggestionStillConfirmable(input: {
   athleteId: string;
   detectedFrom: string;
   gapType: string;
+  gapDescription: string;
   detectionData?: Record<string, unknown>;
   inputs: SuggestionInputs;
 }, client: PoolClient): Promise<void> {
@@ -206,14 +244,21 @@ export async function assertSuggestionStillConfirmable(input: {
     closedGapDays: await getClosedGapDays(input.organizationId, [input.athleteId], client),
   };
   const current = deriveFromInputs(input.organizationId, inputs);
-  const holds = current.some((s) =>
+  const card = current.find((s) =>
     s.rule === rule
     && s.gap_type === input.gapType
     && (rule !== 'transfer_check_failed' || s.evidence.metric_kind === input.detectionData?.metric_kind));
-  if (holds) return;
+  if (card) {
+    // What gets filed is what the coach sent, so it must be what the records say now.
+    if (card.suggested_description === input.gapDescription && sameEvidence(card.evidence, input.detectionData)) return;
+    throw new ConflictError(
+      'Not filed. The numbers behind this suggestion changed since the page was loaded. Reload the page and check it before confirming.',
+      'SUGGESTION_NOT_CURRENT',
+    );
+  }
 
   const waiting = rule === 'load_jumped' || rule === 'load_up_wellness_down'
-    ? blockedLoadCards(inputs, current, gymDayIso() ?? '')[0]
+    ? blockedLoadCards(inputs, gymDayIso() ?? '')[0]
     : undefined;
   throw new ConflictError(
     waiting

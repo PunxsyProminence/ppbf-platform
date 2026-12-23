@@ -39,6 +39,7 @@ import type { PilotPrincipal } from './auth';
 import { closePool, query } from './db';
 import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
+import { getGapSuggestions, readSuggestionInputs } from './progressionSuggestions';
 
 jest.setTimeout(180_000);
 
@@ -127,15 +128,22 @@ async function seedStalledAthlete(athleteId: string): Promise<void> {
   });
 }
 
-async function confirm(athleteId: string): Promise<number> {
+/** What the page holds for this athlete's card, and sends back on Confirm. */
+async function shownCard(athleteId: string) {
+  const [card] = await getGapSuggestions(ORG_ID, [athleteId]);
+  return {
+    athlete_id: athleteId,
+    gap_type: card.gap_type,
+    gap_description: card.suggested_description,
+    detected_from: `deterministic_rule:${card.rule}`,
+    detection_data: card.evidence,
+  };
+}
+
+async function send(card: Awaited<ReturnType<typeof shownCard>>): Promise<number> {
   const response = await POST(new NextRequest('http://localhost/api/pilot/progression/gaps', {
     method: 'POST',
-    body: JSON.stringify({
-      athlete_id: athleteId,
-      gap_type: 'mental',
-      gap_description: '1 drill assignment past due.',
-      detected_from: 'deterministic_rule:assignments_stalled',
-    }),
+    body: JSON.stringify(card),
   }));
   return response.status;
 }
@@ -223,7 +231,8 @@ it('two simultaneous confirms file one gap: one 201, one 409', async () => {
   for (let n = 1; n <= 5; n += 1) {
     const athleteId = `ATH-RACE-${n}`;
     await seedStalledAthlete(athleteId);
-    const statuses = await Promise.all([confirm(athleteId), confirm(athleteId)]);
+    const card = await shownCard(athleteId);
+    const statuses = await Promise.all([send(card), send(card)]);
     expect(statuses.sort()).toEqual([201, 409]);
     expect(await filed(athleteId)).toBe(1);
   }
@@ -231,9 +240,41 @@ it('two simultaneous confirms file one gap: one 201, one 409', async () => {
 
 it('a second confirm after the first is refused', async () => {
   await seedStalledAthlete('ATH-SEQ');
-  expect(await confirm('ATH-SEQ')).toBe(201);
-  expect(await confirm('ATH-SEQ')).toBe(409);
+  const card = await shownCard('ATH-SEQ');
+  expect(await send(card)).toBe(201);
+  expect(await send(card)).toBe(409);
   expect(await filed('ATH-SEQ')).toBe(1);
+});
+
+it('refuses a card whose numbers changed after it was shown', async () => {
+  await seedStalledAthlete('ATH-CHANGED');
+  await assignDrill({
+    organizationId: ORG_ID, gapId: 'gap-ATH-CHANGED', athleteId: 'ATH-CHANGED', assignedByAccountId: COACH_ID,
+    drillId: DRILL_ID, repCount: 30, durationMinutes: 15, dueDate: '2026-10-02',
+  });
+  const card = await shownCard('ATH-CHANGED');
+  await seededClient.query(
+    `update pilot.drill_assignments set status = 'cancelled'
+      where organization_id = $1 and athlete_id = 'ATH-CHANGED' and due_date = '2026-10-02'`,
+    [ORG_ID],
+  );
+  expect(await send(card)).toBe(409);
+  expect(await filed('ATH-CHANGED')).toBe(0);
+  expect(await send(await shownCard('ATH-CHANGED'))).toBe(201);
+});
+
+// Every rule's read now also returns its newest record date (D22); run them all on real SQL.
+it('reads each rule\'s newest record date from the real schema', async () => {
+  await seedStalledAthlete('ATH-DATES');
+  const inputs = await readSuggestionInputs(ORG_ID, ['ATH-DATES']);
+  expect(inputs.loadCoverage.every((row) => row.newest_day === null)).toBe(true);
+  await seededClient.query(
+    `insert into pilot.athlete_check_ins (organization_id, check_in_id, athlete_id, checked_in_on, energy)
+     values ($1, 'ci-dates', 'ATH-DATES', current_date - 3, 3)`,
+    [ORG_ID],
+  );
+  const [wellness] = (await readSuggestionInputs(ORG_ID, ['ATH-DATES'])).wellnessWindows;
+  expect(wellness.newest_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 });
 
 // More confirms than the pool has connections (10): each must hold only its
@@ -242,7 +283,8 @@ it('twelve simultaneous confirms for different athletes all file, and the pool s
   const athletes = Array.from({ length: 12 }, (_, n) => `ATH-MANY-${n}`);
   for (const athleteId of athletes) await seedStalledAthlete(athleteId);
 
-  expect(await Promise.all(athletes.map(confirm))).toEqual(athletes.map(() => 201));
+  const cards = await Promise.all(athletes.map(shownCard));
+  expect(await Promise.all(cards.map(send))).toEqual(athletes.map(() => 201));
   await expect(query<{ one: number }>('select 1 as one')).resolves.toEqual([{ one: 1 }]);
-  expect(await Promise.all(athletes.map(confirm))).toEqual(athletes.map(() => 409));
+  expect(await Promise.all(cards.map(send))).toEqual(athletes.map(() => 409));
 }, 20_000);

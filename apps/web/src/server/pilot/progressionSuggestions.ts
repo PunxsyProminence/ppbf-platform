@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 
 import { formatGymMonthDay, gymDayIso } from '../../lib/gymTime';
 import { query, queryOne } from './db';
-import { getTransferReadout, TRANSFER_WINDOW_DAYS } from './falseProgress';
+import { getDatedTransferReadout, TRANSFER_WINDOW_DAYS } from './falseProgress';
 import {
   getPerformanceRollup,
   PERFORMANCE_WINDOW_DAYS_DEFAULT,
@@ -117,6 +117,7 @@ export interface TransferFailureRow {
   controlled_misses: number;
   live_makes: number;
   live_misses: number;
+  newest_day?: string;
 }
 
 // Rule 5 input: a recorded competition loss (owner doctrine 2026-08-16,
@@ -402,7 +403,7 @@ function restEvidence(reading: LoadJumpReading): Record<string, number> {
 }
 
 /** Rule 1's test, shared with Rule 7 so "readiness fell" means one thing. */
-function readinessDropped(row: AthletePerformanceRow): boolean {
+export function readinessDropped(row: AthletePerformanceRow): boolean {
   return (
     row.readiness_early_avg != null
     && row.readiness_late_avg != null
@@ -619,7 +620,7 @@ async function getTransferFailures(
   if (athleteIds.length === 0) return [];
   const perAthlete = await Promise.all(
     athleteIds.map(async (athleteId) => {
-      const readouts = await getTransferReadout(organizationId, athleteId);
+      const readouts = await getDatedTransferReadout(organizationId, athleteId);
       return readouts
         .filter((readout) => readout.state === 'not_transferring')
         .map((readout) => ({
@@ -629,6 +630,7 @@ async function getTransferFailures(
           controlled_misses: readout.controlled_misses,
           live_makes: readout.live_makes,
           live_misses: readout.live_misses,
+          newest_day: readout.newest_day,
         }));
     }),
   );

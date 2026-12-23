@@ -108,6 +108,7 @@ export async function POST(request: NextRequest) {
           athleteId: body.athlete_id!,
           detectedFrom: body.detected_from!,
           gapType: body.gap_type!,
+          gapDescription: body.gap_description!,
           detectionData: body.detection_data,
           inputs,
         }, client);

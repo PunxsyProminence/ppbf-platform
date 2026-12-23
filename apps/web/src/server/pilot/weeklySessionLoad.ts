@@ -83,6 +83,8 @@ export interface WeeklyLoadRow {
   session_count: number;
   /** Summed minutes of the same sessions; the under-18 family wording reads it. */
   week_minutes: number;
+  /** Newest session date in the bucket; the board sorts on it (D22). */
+  newest_day?: string;
 }
 
 export interface LoadJumpReading {
@@ -125,7 +127,8 @@ export async function getWeeklySessionLoads(
             ((${GYM_TODAY_SQL} - date) / 7)::int as week_index,
             sum(rpe * duration_minutes)::float8 as week_load,
             count(*)::int as session_count,
-            sum(duration_minutes)::float8 as week_minutes
+            sum(duration_minutes)::float8 as week_minutes,
+            max(date)::text as newest_day
      from pilot.sessions
      where organization_id = $1 and athlete_id = any($2::text[])
        and rpe_method = '${SESSION_RPE_SELF_REPORT}'
@@ -148,11 +151,13 @@ export interface WeeklyCoverageRow {
   rated: number;
   /** Days in the bucket covered by a live rest or away mark. */
   marked_days: number;
+  /** Newest attended day in the bucket, or null; the board sorts on it (D22). */
+  newest_day?: string | null;
 }
 
 export type LoadWeekStatus = 'logged' | 'partly_logged' | 'rest_marked' | 'not_logged';
 
-export interface LoadWeekCoverage extends Omit<WeeklyCoverageRow, 'athlete_id'> {
+export interface LoadWeekCoverage extends Omit<WeeklyCoverageRow, 'athlete_id' | 'newest_day'> {
   status: LoadWeekStatus;
 }
 
@@ -212,7 +217,8 @@ export async function getWeeklyLoadCoverage(
             ((${GYM_TODAY_SQL} - w.day) / 7)::int as week_index,
             coalesce(sum(case when s.day is not null then s.counted when p.day is not null then 1 else 0 end), 0)::int as attended,
             coalesce(sum(s.rated), 0)::int as rated,
-            count(md.day)::int as marked_days
+            count(md.day)::int as marked_days,
+            (max(w.day) filter (where s.counted > 0 or p.day is not null))::date::text as newest_day
        from window_days w
        left join sessions_by_day s on s.athlete_id = w.athlete_id and s.day = w.day
        left join present_days p on p.athlete_id = w.athlete_id and p.day = w.day

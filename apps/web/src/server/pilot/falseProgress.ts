@@ -1,3 +1,4 @@
+import { gymDayIso } from '../../lib/gymTime';
 import { query } from './db';
 
 // False-progress detection (register module 053): the honesty check on
@@ -69,20 +70,36 @@ export function classifyTransfer(counts: {
   return 'transferring';
 }
 
-/** Per-metric transfer readout for one athlete over the window. Only
- * TARGETED attempts count (made is not null): a measurement without a
- * target carries no verdict and therefore no transfer signal. */
+/** The readout without the date: what coaches are shown. */
 export async function getTransferReadout(
   organizationId: string,
   athleteId: string,
   windowDays: number = TRANSFER_WINDOW_DAYS,
 ): Promise<MetricTransferReadout[]> {
+  const dated = await getDatedTransferReadout(organizationId, athleteId, windowDays);
+  return dated.map((row) => {
+    const readout = { ...row };
+    delete readout.newest_day;
+    return readout;
+  });
+}
+
+/** Per-metric transfer readout for one athlete over the window, with the gym
+ * day of the newest counted attempt for the suggestion board (D22). Only
+ * TARGETED attempts count (made is not null): a measurement without a
+ * target carries no verdict and therefore no transfer signal. */
+export async function getDatedTransferReadout(
+  organizationId: string,
+  athleteId: string,
+  windowDays: number = TRANSFER_WINDOW_DAYS,
+): Promise<(MetricTransferReadout & { newest_day?: string })[]> {
   const rows = await query<{
     metric_kind: string;
     controlled_makes: string;
     controlled_misses: string;
     live_makes: string;
     live_misses: string;
+    newest_at?: Date | string | null;
   }>(
     // BASE-06: read the EFFECTIVE interpretation, not the raw attempt. A
     // coach correction changes effective_made; a current dispute makes it NULL
@@ -98,7 +115,8 @@ export async function getTransferReadout(
        count(*) filter (where context_type = any($4) and effective_made) as controlled_makes,
        count(*) filter (where context_type = any($4) and not effective_made) as controlled_misses,
        count(*) filter (where context_type = any($5) and effective_made) as live_makes,
-       count(*) filter (where context_type = any($5) and not effective_made) as live_misses
+       count(*) filter (where context_type = any($5) and not effective_made) as live_misses,
+       max(attempted_at) filter (where context_type = any($4) or context_type = any($5)) as newest_at
      from pilot.v_training_attempts_effective v
      where organization_id = $1 and athlete_id = $2
        and effective_made is not null
@@ -125,6 +143,7 @@ export async function getTransferReadout(
       live_makes: counts.liveMakes,
       live_misses: counts.liveMisses,
       state: classifyTransfer(counts),
+      ...(row.newest_at ? { newest_day: gymDayIso(row.newest_at) ?? undefined } : {}),
     };
   });
 }

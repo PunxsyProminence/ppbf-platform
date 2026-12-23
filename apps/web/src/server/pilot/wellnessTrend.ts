@@ -58,6 +58,8 @@ export interface WellnessWindowRow {
   soreness_recent_count: number;
   soreness_prior_avg: number | null;
   soreness_prior_count: number;
+  /** Newest check-in that answered a trend item; the board sorts on it (D22). */
+  newest_day?: string | null;
 }
 
 export interface WellnessDecline {
@@ -94,7 +96,8 @@ export async function getWellnessWindows(
   // load read does.
   return query<WellnessWindowRow>(
     `select athlete_id,
-            ${WELLNESS_TREND_ITEMS.map(itemColumnsSql).join(',\n            ')}
+            ${WELLNESS_TREND_ITEMS.map(itemColumnsSql).join(',\n            ')},
+            (max(checked_in_on) filter (where ${WELLNESS_TREND_ITEMS.join(' is not null or ')} is not null))::text as newest_day
      from pilot.athlete_check_ins
      where organization_id = $1 and athlete_id = any($2::text[])
        and checked_in_on <= ${GYM_TODAY_SQL}

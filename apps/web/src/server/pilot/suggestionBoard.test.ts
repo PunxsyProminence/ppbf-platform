@@ -7,7 +7,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import { readCapForEntry } from './athleteContactCaps';
 import { readAthleteMinorLimits } from './athleteMinorLimits';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
-import { readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
+import { deriveFromInputs, readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
 import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
 import { getActiveTrainingHold } from './trainingHolds';
 import { readLoadWaiting, type WeeklyCoverageRow, type WeeklyLoadRow } from './weeklySessionLoad';
@@ -115,7 +115,26 @@ describe('getSuggestionBoard', () => {
     expect(await getSuggestionBoard(actor, ['w'])).toEqual([]);
   });
 
-  it('keeps the waiting card silent when another endurance suggestion is on the board for the athlete', async () => {
+  // Low energy this week against before: Rule 7 has its other half already.
+  const declined = {
+    athlete_id: 'w', energy_recent_avg: 2, energy_recent_count: 3, energy_prior_avg: 4, energy_prior_count: 3,
+    soreness_recent_avg: null, soreness_recent_count: 0, soreness_prior_avg: null, soreness_prior_count: 0,
+  };
+  const openGap = (gapType: string) => new Map([['w', new Set([gapType])]]);
+
+  it('shows the Rule 7 waiting card despite an open endurance gap when wellness has declined', async () => {
+    inputsRead.mockResolvedValue({ ...waitingInputs(), wellnessWindows: [declined], openGaps: openGap('endurance') });
+    const [card] = await getSuggestionBoard(actor, ['w']);
+    expect(card).toMatchObject({ rule: 'load_up_wellness_down', gap_type: 'recovery' });
+    expect(card.blocked).toHaveLength(2);
+  });
+
+  it('keeps the Rule 7 waiting card silent under an open recovery gap', async () => {
+    inputsRead.mockResolvedValue({ ...waitingInputs(), wellnessWindows: [declined], openGaps: openGap('recovery') });
+    expect(await getSuggestionBoard(actor, ['w'])).toEqual([]);
+  });
+
+  it('counts a readiness drop as Rule 7\'s other half, beside the Rule 1 card', async () => {
     inputsRead.mockResolvedValue({
       ...waitingInputs(),
       rollup: [{
@@ -124,7 +143,46 @@ describe('getSuggestionBoard', () => {
       }] as never,
     });
     const board = await getSuggestionBoard(actor, ['w']);
-    expect(board.map((card) => card.rule)).toEqual(['readiness_falling']);
+    expect(board.map((card) => card.rule)).toEqual(['readiness_falling', 'load_up_wellness_down']);
+  });
+
+  it('orders across rules and athletes by the newest record each rule used', async () => {
+    inputsRead.mockResolvedValue(inputs({
+      stalled: [stalled('yesterday', '2026-12-21')],
+      transferFailures: [{
+        athlete_id: 'weeks-old', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1,
+        live_misses: 9, newest_day: '2026-11-28',
+      }],
+      competitionLosses: [{
+        athlete_id: 'loss', loss_count: 1, most_recent_lesson_note: 'guard', most_recent_competition_name: 'Open',
+        most_recent_competition_date: '2026-12-01', last_entered_day: '2026-12-10',
+      }],
+      rollup: [{
+        athlete_id: 'attend', readiness_early_avg: null, readiness_late_avg: null, readiness_early_count: 0,
+        readiness_late_count: 0, training_days_early: 4, training_days_late: 1, training_days_recorded_late: 3,
+        training_newest_day: '2026-12-15',
+      }] as never,
+    }));
+    const board = await getSuggestionBoard(actor, ['weeks-old', 'yesterday', 'loss', 'attend']);
+    expect(board.map((card) => [card.athlete_id, card.evidence_day])).toEqual([
+      ['yesterday', '2026-12-21'], ['attend', '2026-12-15'], ['loss', '2026-12-10'], ['weeks-old', '2026-11-28'],
+    ]);
+  });
+
+  it('dates load, wellness and readiness cards from their own records', async () => {
+    const weeks = ['r7', 'jump'].flatMap((id) => [
+      { ...load(id, 0, 900), newest_day: id === 'r7' ? '2026-12-18' : '2026-12-12' },
+      load(id, 1), load(id, 2), load(id, 3),
+    ]);
+    inputsRead.mockResolvedValue(inputs({
+      weeklyLoads: weeks,
+      loadCoverage: [...coverage('r7', [FULL, FULL, FULL, FULL, FULL]), ...coverage('jump', [FULL, FULL, FULL, FULL, FULL])],
+      wellnessWindows: [{ ...declined, athlete_id: 'r7', newest_day: '2026-12-20' }],
+    }));
+    const board = await getSuggestionBoard(actor, ['r7', 'jump']);
+    expect(board.map((card) => [card.rule, card.evidence_day])).toEqual([
+      ['load_up_wellness_down', '2026-12-20'], ['load_jumped', '2026-12-12'],
+    ]);
   });
 
   it('warns for a hold, restriction, contact cap and missing minor limits, and blocks none of them', async () => {
@@ -201,11 +259,39 @@ describe('assertSuggestionStillConfirmable', () => {
     openRows = [];
     client.query.mockImplementation(async (sql: string) => ({ rows: sql.includes("'identified'") ? openRows : [] }));
   });
-  const check = async (rule: string, gapType: string, detectionData?: Record<string, unknown>) =>
-    assertSuggestionStillConfirmable({
-      organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${rule}`, gapType, detectionData,
-      inputs: await inputsRead(),
+  // What the page would send: the card as derived from `shown` (default: the records at confirm).
+  const check = async (
+    rule: string, gapType: string, detectionData?: Record<string, unknown>, shown?: SuggestionInputs,
+  ) => {
+    const current: SuggestionInputs = await inputsRead();
+    const card = deriveFromInputs('org-1', shown ?? current).find((s) => s.rule === rule
+      && (rule !== 'transfer_check_failed' || s.evidence.metric_kind === detectionData?.metric_kind));
+    return assertSuggestionStillConfirmable({
+      organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${rule}`, gapType,
+      gapDescription: card?.suggested_description ?? '', detectionData: card?.evidence ?? detectionData,
+      inputs: current,
     }, client as never);
+  };
+
+  it('refuses when the numbers changed since the page was loaded, and asks for a reload', async () => {
+    const three = inputs({ stalled: [{ ...stalled('a', '2026-12-01'), stalled_count: 3 }] });
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
+    await expect(check('assignments_stalled', 'mental', undefined, three)).rejects.toThrow(/changed since.*Reload/);
+  });
+
+  it('refuses a description or evidence that is not the current card\'s', async () => {
+    const now = inputs({ stalled: [stalled('a', '2026-12-01')] });
+    const [card] = deriveFromInputs('org-1', now);
+    const send = (gapDescription: string, detectionData?: Record<string, unknown>) => assertSuggestionStillConfirmable({
+      organizationId: 'org-1', athleteId: 'a', detectedFrom: 'deterministic_rule:assignments_stalled', gapType: 'mental',
+      gapDescription, detectionData, inputs: now,
+    }, client as never);
+    await expect(send(card.suggested_description, { ...card.evidence })).resolves.toBeUndefined();
+    await expect(send(`${card.suggested_description} `, card.evidence)).rejects.toMatchObject({ status: 409 });
+    await expect(send(card.suggested_description, { ...card.evidence, stalled_count: 3 })).rejects.toMatchObject({ status: 409 });
+    await expect(send(card.suggested_description, { ...card.evidence, extra: 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(send(card.suggested_description)).rejects.toMatchObject({ status: 409 });
+  });
 
   it('uses the gaps on the transaction client, not the ones read before the lock', async () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
