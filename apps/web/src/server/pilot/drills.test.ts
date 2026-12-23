@@ -211,7 +211,7 @@ describe('updateDrill: a restore locks the lineage before its guard reads it', (
     db.transactionStatements.length = 0;
   });
 
-  test('in one transaction: first the lock on every version of the lineage, then the guarded UPDATE', async () => {
+  test('in one transaction: the lock on every version of the lineage, the row the cue rule reads, then the guarded UPDATE', async () => {
     mockQuery.mockResolvedValueOnce([drillRow()]);
 
     await updateDrill({ organizationId: 'org-1', drillId: 'drill-1', active: true });
@@ -220,6 +220,8 @@ describe('updateDrill: a restore locks the lineage before its guard reads it', (
     expect(db.transactionStatements.map(flatten)).toEqual([
       'select 1 from pilot.drills l where l.organization_id = $1 and l.lineage_id = ( '
         + 'select d.lineage_id from pilot.drills d where d.organization_id = $1 and d.drill_id = $2 ) for update',
+      // The restored row itself, for the cue rule.
+      expect.stringMatching(/ from pilot\.drills where organization_id = \$1 and drill_id = \$2 for update$/),
       expect.stringMatching(/^update pilot\.drills d set active = \$3, updated_at = now\(\) where d\.organization_id = \$1 and d\.drill_id = \$2 and \( d\.active or/),
     ]);
   });

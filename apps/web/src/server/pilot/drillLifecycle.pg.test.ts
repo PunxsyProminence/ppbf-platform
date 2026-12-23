@@ -257,8 +257,8 @@ async function insertOperationalDrill(
   await client.query(
     `insert into pilot.drills
        (organization_id, drill_id, name, category, focus, active, lineage_id,
-        supersedes_drill_id, reference_drill_id, version)
-     values ($1,$2,$3,'bagwork','Focus.',$4,$5,$6,$7,$8)`,
+        supersedes_drill_id, reference_drill_id, version, cues)
+     values ($1,$2,$3,'bagwork','Focus.',$4,$5,$6,$7,$8,array['Hands up'])`,
     [
       organizationId,
       opts.drillId,
@@ -280,6 +280,8 @@ async function promote(organizationId: string, referenceDrillId: string, name: s
     name,
     category: 'footwork',
     focus: `${name} focus.`,
+    // A restore is judged by the cue rule, so a technique drill needs one.
+    cues: ['Hands up'],
   });
   return drill.drill_id;
 }
@@ -906,7 +908,7 @@ describe('updateDrill restore guard: Restore brings back the same identity, and 
 
   test('a gym-written drill (no reference) retires and restores through the same guard', async () => {
     const gym = await newGym('restore-hand');
-    const drill = await createDrill({ organizationId: gym, name: 'Wall Shadowboxing', category: 'bagwork', focus: 'Tight.' });
+    const drill = await createDrill({ organizationId: gym, name: 'Wall Shadowboxing', category: 'bagwork', focus: 'Tight.', cues: ['Hands up'] });
 
     await expect(retire(gym, drill.drill_id)).resolves.toMatchObject({ drill_id: drill.drill_id, active: false });
     const restored = await restore(gym, drill.drill_id);
@@ -945,7 +947,7 @@ describe('updateDrill restore guard: Restore brings back the same identity, and 
     await retire(gym, operationalId);
     // While it was retired the gym wrote its own drill under the same name --
     // legal, because the name index covers active rows only.
-    await createDrill({ organizationId: gym, name: 'Cross Counter', category: 'bagwork', focus: 'Own version.' });
+    await createDrill({ organizationId: gym, name: 'Cross Counter', category: 'bagwork', focus: 'Own version.', cues: ['Hands up'] });
     const before = await drillRows(gym);
 
     let thrown: unknown;
@@ -962,7 +964,7 @@ describe('updateDrill restore guard: Restore brings back the same identity, and 
     expect(await activeOf(gym, operationalId)).toBe(false);
 
     // With a name in the same request, the error names what was asked for.
-    await createDrill({ organizationId: gym, name: 'Cross Counter II', category: 'bagwork', focus: 'Another.' });
+    await createDrill({ organizationId: gym, name: 'Cross Counter II', category: 'bagwork', focus: 'Another.', cues: ['Hands up'] });
     await expect(updateDrill({ organizationId: gym, drillId: operationalId, active: true, name: 'Cross Counter II' }))
       .rejects.toMatchObject({ name: 'DrillNameTakenError', drillName: 'Cross Counter II' });
   });
@@ -994,7 +996,7 @@ describe('updateDrill restore guard: Restore brings back the same identity, and 
   test('a drill id this gym does not have restores to null -- not a refusal -- and the other gym\'s row is untouched', async () => {
     const gym = await newGym('restore-absent');
     const otherGym = await newGym('restore-absent-other');
-    const drill = await createDrill({ organizationId: otherGym, name: 'Not Yours', category: 'bagwork', focus: 'Theirs.' });
+    const drill = await createDrill({ organizationId: otherGym, name: 'Not Yours', category: 'bagwork', focus: 'Theirs.', cues: ['Hands up'] });
     await retire(otherGym, drill.drill_id);
     const otherBefore = await drillRows(otherGym);
 
