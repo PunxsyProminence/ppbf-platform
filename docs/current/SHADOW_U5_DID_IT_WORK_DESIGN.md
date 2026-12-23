@@ -139,8 +139,8 @@ A new staff-only route, `GET /api/pilot/progression/gap-outcomes?athlete_id=...`
 | Input | Source | State |
 | --- | --- | --- |
 | `gapId`, `detectedFrom`, `detectionData` | `getAthleteGapDetectionSources` (`progression.ts:924`) | exists |
-| `evaluationDay` | `detection_data.evaluated_on` (7.2); absent means `null` | build step 3 |
-| `deliveredDay` | the coach-recorded start day (7.3); none means `null`, which reads "No coach-recorded start day yet." Never an assignment, completion or verification timestamp. | build step 2 |
+| `evaluationDay` | `detection_data.evaluated_on` (7.2); absent means `null` | build step 2 |
+| `deliveredDay` | the coach-recorded start day (7.3); none means `null`, which reads "No coach-recorded start day yet." Never an assignment, completion or verification timestamp. | build step 3 |
 | `readings` | `pilot.athlete_check_ins`, scoped by `organization_id` and `athlete_id`: `observedAt` is `checked_in_on::text`, `value` is `energy`; days after the gym's today are excluded (as `wellnessTrend.ts` does) | table exists; the query is the builder's |
 | `ratifiedBar` | the organization's stored ratification; none means `null` | build step 4 |
 
@@ -200,8 +200,8 @@ Acceptance criteria for the build:
 ## 10. Build order
 
 1. **#2983 merges** (outcome words, scoped policy).
-2. **Start day:** a migration and the coach control (7.3). A new build item. Its "not before the evaluation day" check reads the stamp of step 3, so the control appears only on stamped gaps and has nothing to show until step 3 is live.
-3. **Evaluation-day stamp** at confirm (7.2).
+2. **Evaluation-day stamp** at confirm (7.2).
+3. **Start day:** a migration and the coach control (7.3). A new build item.
 4. **Ratification route** for the gap bar (a separate PR is in progress for the policy kind, per App Overwatch; not read here).
 5. **Staff-only results route and the screen** (7.1, sections 3 to 5 and 8).
 
