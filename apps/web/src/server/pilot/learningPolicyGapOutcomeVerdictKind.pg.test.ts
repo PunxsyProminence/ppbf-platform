@@ -8,7 +8,14 @@
 // force per gym and kind, the version chain and the ratifier rules hold for the new kind exactly as
 // for the other three; that a re-run is a no-op (no lock taken, the check not re-made), including
 // on a database a later migration widened; that the runner's readiness refuses each weakened
-// result and nothing commits; and that the file holds nothing destructive. Spins up the
+// result and nothing commits; and that the file holds nothing destructive.
+//
+// Round 1 (PR #2988: ChatGPT F1-F4, Claude C1-C3, I1): the file acts only on a check it
+// recognizes by shape, and from every other starting state it refuses and rolls back whole. Each
+// starting state below goes through the real runner, with the definition, the oid, the rows and
+// what inserts afterwards checked; plus a first apply that meets a reader (55P03, then a retry),
+// a check changed while the file waited for its lock (on both the replace and the validate
+// path), and the time budget. Spins up the
 // disposable local embedded Postgres the other migration suites use. It never connects to
 // production or staging.
 
@@ -58,6 +65,7 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyRunner: Apply;
+let kindCheckShape: string;
 let migrationSql: string;
 
 function connectionStringFor(database: string): string {
@@ -103,17 +111,54 @@ async function restoreThreeKinds(client: Client): Promise<void> {
   );
 }
 
-async function kindCheck(client: Client): Promise<{ oid: number; words: string[]; validated: boolean } | null> {
+interface KindCheck { oid: number; definition: string; words: string[]; validated: boolean }
+
+async function kindCheck(client: Client, name = KIND_CHECK): Promise<KindCheck | null> {
   const result = await client.query<{ oid: number; def: string; convalidated: boolean }>(
     `select oid::int as oid, pg_get_constraintdef(oid) as def, convalidated from pg_constraint
       where conrelid = 'pilot.learning_policies'::regclass and conname = $1 and contype = 'c'`,
-    [KIND_CHECK],
+    [name],
   );
   const row = result.rows[0];
   if (!row) return null;
   const words = [...new Set([...row.def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]))].sort();
-  return { oid: row.oid, words, validated: row.convalidated };
+  return { oid: row.oid, definition: row.def, words, validated: row.convalidated };
 }
+
+/** Every CHECK on the table, by name, as Postgres prints it. */
+async function checks(client: Client): Promise<Record<string, string>> {
+  const result = await client.query<{ conname: string; def: string }>(
+    `select conname, pg_get_constraintdef(oid) as def from pg_constraint
+      where conrelid = 'pilot.learning_policies'::regclass and contype = 'c' order by conname`,
+  );
+  return Object.fromEntries(result.rows.map((row) => [row.conname, row.def]));
+}
+
+/** Replace the named kind check with `expression` (none at all when null), optionally NOT VALID. */
+async function setKindCheck(client: Client, expression: string | null, notValid = false): Promise<void> {
+  await client.query(`alter table pilot.learning_policies drop constraint if exists ${KIND_CHECK}`);
+  if (expression !== null) {
+    await client.query(
+      `alter table pilot.learning_policies add constraint ${KIND_CHECK} check (${expression})${notValid ? ' not valid' : ''}`,
+    );
+  }
+}
+
+/** Whether an insert of `kind` gets through now; the row is not kept. */
+async function admits(client: Client, kind: string, organizationId = OTHER_ORG): Promise<boolean> {
+  await client.query('begin');
+  try {
+    return (await refusal(policy(client, { kind, organizationId, by: organizationId === OTHER_ORG ? OTHER_OFFICE : OFFICE }))) === null;
+  } finally {
+    await client.query('rollback');
+  }
+}
+
+const FOUR = "'pattern_formation', 'athlete_lesson', 'observer_calibration', 'gap_outcome_verdict'";
+const THREE = "'pattern_formation', 'athlete_lesson', 'observer_calibration'";
+const FOUR_WORDS = ['athlete_lesson', 'gap_outcome_verdict', 'observer_calibration', 'pattern_formation'];
+let refusedRun = 0;
+let changedRun = 0;
 
 async function stored(client: Client): Promise<unknown[]> {
   const result = await client.query('select to_jsonb(p) as row from pilot.learning_policies p order by policy_id');
@@ -183,7 +228,9 @@ beforeAll(async () => {
 
   const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   const applyFullSchema = fullSchema.applyFullSchema as (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
-  applyRunner = (await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href)).applyMigrationTransaction as Apply;
+  const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+  applyRunner = runner.applyMigrationTransaction as Apply;
+  kindCheckShape = runner.KIND_CHECK_SHAPE as string;
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
   const admin = await connect('postgres');
@@ -351,15 +398,18 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
       const check = await kindCheck(client);
       const rows = await stored(client);
 
-      // A reader holds the table open. A first apply would wait for it (and give up after the
-      // runner's 10 s lock_timeout); a re-run must not touch the table at all.
-      await reader.query('begin');
-      await reader.query('select count(*) from pilot.learning_policies');
-      const started = Date.now();
-      await applyRunner(client, migrationSql);
-      await applyRunner(client, migrationSql);
-      expect(Date.now() - started).toBeLessThan(5_000);
-      await reader.query('rollback');
+      // A reader holds the table open, and then a VACUUM or ANALYZE (SHARE UPDATE EXCLUSIVE, the
+      // lock a validate takes). A first apply would wait for either (and give up after the
+      // runner's 10 s lock_timeout); a re-run must not lock the table at all.
+      for (const hold of ['select count(*) from pilot.learning_policies', 'lock table pilot.learning_policies in share update exclusive mode']) {
+        await reader.query('begin');
+        await reader.query(hold);
+        const started = Date.now();
+        await applyRunner(client, migrationSql);
+        await applyRunner(client, migrationSql);
+        expect([hold, Date.now() - started < 5_000]).toEqual([hold, true]);
+        await reader.query('rollback');
+      }
 
       expect(await kindCheck(client)).toEqual(check);
       expect(await stored(client)).toEqual(rows);
@@ -390,35 +440,291 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
     const client = await freshDatabase('gap_kind_mutants');
     try {
       await restoreThreeKinds(client);
+      await policy(client, { kind: 'pattern_formation' });
       const threeKinds = await kindCheck(client);
-      const addClause = "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'observer_calibration', 'gap_outcome_verdict'));";
+      const rows = await stored(client);
+      const addClause = `check (policy_kind in (${FOUR}));`;
       expect(migrationSql.split(addClause)).toHaveLength(2);
+      const both = /: kind_check_ready, kind_check_admits$/;
       const mutants: [string, string, RegExp][] = [
-        ['the new kind left out of the check', migrationSql.replace(addClause, `${THREE_KIND_CHECK};`), /: kind_check_ready$/],
+        ['the new kind left out of the check', migrationSql.replace(addClause, `check (policy_kind in (${THREE}));`), both],
         ['an existing kind dropped from the check',
-          migrationSql.replace(addClause, "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'gap_outcome_verdict'));"), /: kind_check_ready$/],
+          migrationSql.replace(addClause, "check (policy_kind in ('pattern_formation', 'athlete_lesson', 'gap_outcome_verdict'));"), both],
         ['the check dropped and not added back',
-          migrationSql.replace(/alter table pilot\.learning_policies\s+add constraint[^;]+;/, ''), /: kind_check_ready, one_kind_check_ready$/],
-        ['a check that names no kind',
-          migrationSql.replace(addClause, 'check (policy_kind is not null);'), /: kind_check_ready$/],
-        ['the check added NOT VALID', migrationSql.replace(addClause, addClause.replace(');', ') not valid;')), /: kind_check_ready$/],
-        ['a second, narrower check left in place',
-          `${migrationSql}\nalter table pilot.learning_policies add constraint stray_kind_check ${THREE_KIND_CHECK};\n`, /: one_kind_check_ready$/],
-        ['nothing applied', 'select 1', /: kind_check_ready$/],
+          migrationSql.replace(/alter table pilot\.learning_policies\s+add constraint[^;]+;/, ''), both],
+        ['a check that names no kind', migrationSql.replace(addClause, 'check (policy_kind is not null);'), both],
+        ['all four names, one refused (Claude R6)',
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and policy_kind <> 'gap_outcome_verdict');`), both],
+        ['all four names, one refused by length (ChatGPT F1)',
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) and length(policy_kind) <> 19);`), both],
+        ['all four names, and anything else by OR',
+          migrationSql.replace(addClause, `check (policy_kind in (${FOUR}) or policy_kind like 'zz%');`), both],
+        ['the check added NOT VALID', migrationSql.replace(addClause, `check (policy_kind in (${FOUR})) not valid;`), /: kind_check_ready$/],
+        ['nothing applied', 'select 1', both],
       ];
       for (const [label, sql, missing] of mutants) {
         expect([label, sql === migrationSql]).toEqual([label, false]);
         await expect(applyRunner(client, sql)).rejects.toThrow(new RegExp(`${NOT_READY}${missing.source}`));
-        // Rolled back whole: the three-kind check is still the one in place, and nothing stray is left.
+        // Rolled back whole: the three-kind check is still the one in place, and the rows are as they were.
         expect([label, await kindCheck(client)]).toEqual([label, threeKinds]);
-        const stray = await client.query(
-          `select count(*)::int as n from pg_constraint where conrelid = 'pilot.learning_policies'::regclass and conname = 'stray_kind_check'`,
-        );
-        expect([label, stray.rows[0].n]).toEqual([label, 0]);
+        expect([label, await stored(client)]).toEqual([label, rows]);
       }
       // The shipped file then applies.
       await applyRunner(client, migrationSql);
-      expect((await kindCheck(client))?.words).toEqual(['athlete_lesson', 'gap_outcome_verdict', 'observer_calibration', 'pattern_formation']);
+      expect((await kindCheck(client))?.words).toEqual(FOUR_WORDS);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('one recognizer: the file and the runner read a kind check by the same pattern, over what Postgres prints', async () => {
+    expect(migrationSql).toContain(`shape constant text := '${kindCheckShape.replace(/'/g, "''")}';`);
+    const client = await freshDatabase('gap_kind_shape');
+    try {
+      const read = async () => (await client.query<{ recognized: boolean; same: boolean }>(
+        `select pg_get_constraintdef(c.oid) ~ $1 as recognized,
+                pg_get_constraintdef(c.oid) = 'CHECK (' || pg_get_expr(c.conbin, c.conrelid) || ')'
+                  || case when c.convalidated then '' else ' NOT VALID' end as same
+           from pg_constraint c where c.conrelid = 'pilot.learning_policies'::regclass and c.conname = $2`,
+        [kindCheckShape, KIND_CHECK],
+      )).rows[0];
+      for (const [expression, notValid, recognized] of [
+        [`policy_kind in (${FOUR})`, false, true],
+        [`policy_kind in (${FOUR})`, true, true],
+        [`policy_kind in (${THREE})`, false, true],
+        [`policy_kind = any (array[${FOUR}])`, false, true],
+        [`policy_kind in (${FOUR}, 'later_kind')`, true, true],
+        [`policy_kind in (${FOUR}) and policy_kind <> 'gap_outcome_verdict'`, false, false],
+        [`policy_kind in (${FOUR}) and length(policy_kind) <> 19`, false, false],
+        [`policy_kind in (${FOUR}) or policy_kind like 'zz%'`, false, false],
+        [`lower(policy_kind) in (${FOUR})`, false, false],
+        [`policy_kind in ('pattern_formation')`, false, false],
+      ] as [string, boolean, boolean][]) {
+        await setKindCheck(client, expression, notValid);
+        expect([expression, notValid, await read()]).toEqual([expression, notValid, { recognized, same: true }]);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['a validated check with all four names that refuses one (Claude R6)',
+      `policy_kind in (${FOUR}) and policy_kind <> 'gap_outcome_verdict'`, false, false, false],
+    ['a validated check with all four names that refuses one by length (ChatGPT F1)',
+      `policy_kind in (${FOUR}) and length(policy_kind) <> 19`, false, false, false],
+    ['an over-permissive OR form', `policy_kind in (${FOUR}) or policy_kind like 'some%'`, false, true, true],
+    ['a narrower check with an extra restriction', `policy_kind in (${THREE}) and length(policy_kind) > 3`, false, false, false],
+    ['a narrower check', "policy_kind in ('pattern_formation', 'athlete_lesson')", false, false, false],
+    ['the three kinds, NOT VALID', `policy_kind in (${THREE})`, true, false, false],
+    ['the named check missing', null, false, true, true],
+  ] as [string, string | null, boolean, boolean, boolean][])(
+    'refuses and rolls back whole from %s',
+    async (_label, expression, notValid, newKindAdmitted, unknownAdmitted) => {
+      const client = await freshDatabase(`gap_kind_refused_${(refusedRun += 1)}`);
+      try {
+        await setKindCheck(client, expression, notValid);
+        await policy(client, { kind: 'pattern_formation' });
+        const before = { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) };
+        await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(
+          `^LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_UNEXPECTED: ${KIND_CHECK} is ${expression === null ? 'missing' : 'CHECK'}.*other kind checks: none$`,
+        ));
+        expect({ check: await kindCheck(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+        expect(await admits(client, NEW_KIND)).toBe(newKindAdmitted);
+        expect(await admits(client, 'something_else')).toBe(unknownAdmitted);
+        expect(await admits(client, 'pattern_formation')).toBe(true);
+      } finally {
+        await client.end();
+      }
+    },
+  );
+
+  test('refuses and rolls back whole when another kind check sits beside the named one', async () => {
+    const client = await freshDatabase('gap_kind_beside');
+    try {
+      for (const [named, beside, newKindAdmitted] of [
+        [THREE, FOUR, false], // Claude R2: the original named check, a four-kind check under another name
+        [FOUR, THREE, false], // the four-kind check in place, a narrower one under another name
+      ] as [string, string, boolean][]) {
+        await client.query('alter table pilot.learning_policies drop constraint if exists other_kind_check');
+        await setKindCheck(client, `policy_kind in (${named})`);
+        await client.query(`alter table pilot.learning_policies add constraint other_kind_check check (policy_kind in (${beside}))`);
+        const before = { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) };
+        await expect(applyRunner(client, migrationSql)).rejects.toThrow(/KIND_UNEXPECTED: .* other kind checks: other_kind_check$/);
+        expect([named, { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) }]).toEqual([named, before]);
+        expect([named, await admits(client, NEW_KIND)]).toEqual([named, newKindAdmitted]);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a NOT VALID check that admits the four kinds is validated in place, never replaced', async () => {
+    const client = await freshDatabase('gap_kind_not_valid_four');
+    try {
+      await setKindCheck(client, `policy_kind in (${FOUR})`, true);
+      await policy(client, { kind: 'pattern_formation' });
+      const before = await kindCheck(client);
+      const rows = await stored(client);
+      expect(before).toMatchObject({ validated: false, words: FOUR_WORDS });
+      await applyRunner(client, migrationSql);
+      expect(await kindCheck(client)).toEqual({ ...before, definition: before?.definition.replace(/ NOT VALID$/, ''), validated: true });
+      expect(await stored(client)).toEqual(rows);
+      expect(await admits(client, NEW_KIND)).toBe(true);
+      expect(await admits(client, 'something_else')).toBe(false);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a later five-kind check left NOT VALID keeps its fifth kind: validated, not narrowed (Claude R3, ChatGPT F2)', async () => {
+    const client = await freshDatabase('gap_kind_not_valid_five');
+    try {
+      await setKindCheck(client, `policy_kind in (${FOUR}, 'later_kind')`, true);
+      await policy(client, { kind: 'later_kind' });
+      const before = await kindCheck(client);
+      const rows = await stored(client);
+      await applyRunner(client, migrationSql);
+      expect(await kindCheck(client)).toEqual({ ...before, definition: before?.definition.replace(/ NOT VALID$/, ''), validated: true });
+      expect((await kindCheck(client))?.words).toEqual([...FOUR_WORDS, 'later_kind'].sort());
+      expect(await stored(client)).toEqual(rows);
+      expect(await admits(client, 'later_kind')).toBe(true);
+      expect(await admits(client, NEW_KIND)).toBe(true);
+      expect(await admits(client, 'something_else')).toBe(false);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a NOT VALID wider check that a stored row breaks is refused at VALIDATE, and nothing changes', async () => {
+    const client = await freshDatabase('gap_kind_not_valid_broken');
+    try {
+      await setKindCheck(client, null);
+      await policy(client, { kind: 'old_kind' });
+      await setKindCheck(client, `policy_kind in (${FOUR}, 'later_kind')`, true);
+      const before = { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) };
+      await expect(applyRunner(client, migrationSql)).rejects.toMatchObject({ code: '23514', constraint: KIND_CHECK });
+      expect({ check: await kindCheck(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('another check that mentions policy_kind does not stop the runner (I1)', async () => {
+    const client = await freshDatabase('gap_kind_other_rule');
+    try {
+      await client.query(
+        `alter table pilot.learning_policies add constraint gap_parameters_check
+           check (policy_kind <> 'gap_outcome_verdict' or parameters ? 'version')`,
+      );
+      // A re-run, from the four-kind check in place ...
+      const inPlace = await kindCheck(client);
+      await applyRunner(client, migrationSql);
+      expect(await kindCheck(client)).toEqual(inPlace);
+      // ... and a first apply, from the three-kind check.
+      await restoreThreeKinds(client);
+      await applyRunner(client, migrationSql);
+      expect((await kindCheck(client))?.words).toEqual(FOUR_WORDS);
+      expect(Object.keys(await checks(client))).toContain('gap_parameters_check');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a first apply that meets a reader gives up at the lock timeout, changes nothing, and a retry applies', async () => {
+    const client = await freshDatabase('gap_kind_contention');
+    const reader = await connect('gap_kind_contention');
+    try {
+      await restoreThreeKinds(client);
+      await policy(client, { kind: 'pattern_formation' });
+      const before = { check: await kindCheck(client), checks: await checks(client), rows: await stored(client) };
+      await reader.query('begin');
+      await reader.query('select count(*) from pilot.learning_policies');
+      const started = Date.now();
+      await expect(applyRunner(client, migrationSql)).rejects.toMatchObject({ code: '55P03' });
+      const waited = Date.now() - started;
+      expect(waited).toBeGreaterThanOrEqual(9_000);
+      expect(waited).toBeLessThan(30_000);
+      await reader.query('rollback');
+      expect({ check: await kindCheck(client), checks: await checks(client), rows: await stored(client) }).toEqual(before);
+      await applyRunner(client, migrationSql);
+      expect((await kindCheck(client))?.words).toEqual(FOUR_WORDS);
+      expect(await stored(client)).toEqual(before.rows);
+    } finally {
+      await reader.end();
+      await client.end();
+    }
+  });
+
+  const READ = 'select count(*) from pilot.learning_policies';
+  const HOLD_SHARE_UPDATE = 'lock table pilot.learning_policies in share update exclusive mode';
+  test.each([
+    // Someone widened the check to a fifth kind, NOT VALID: replacing it now would narrow it (R3).
+    ['the three kinds; meanwhile a five-kind NOT VALID check', THREE, false, READ, 'AccessExclusiveLock', `${FOUR}, 'later_kind'`, true,
+      /^LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_CHANGED: pilot_learning_policies_kind_check was original and is now CHECK .*'later_kind'::text\]\)\)\) NOT VALID, run it again$/],
+    // Someone put the four kinds in place: nothing is left to do.
+    ['the three kinds; meanwhile the four-kind check, validated', THREE, false, READ, 'AccessExclusiveLock', FOUR, false, null],
+    // The file means to validate a NOT VALID four-kind check; someone narrows it meanwhile.
+    ['four kinds NOT VALID; meanwhile a narrower check', FOUR, true, HOLD_SHARE_UPDATE, 'ShareUpdateExclusiveLock',
+      "'pattern_formation', 'athlete_lesson'", false,
+      /^LEARNING_POLICY_GAP_OUTCOME_VERDICT_KIND_CHANGED: pilot_learning_policies_kind_check was not_validated and is now CHECK \(\(policy_kind = ANY \(ARRAY\['pattern_formation'::text, 'athlete_lesson'::text\]\)\)\), run it again$/],
+  ] as [string, string, boolean, string, string, string, boolean, RegExp | null][])(
+    'the check is read again once the file holds its lock: from %s put in place, the change stands',
+    async (_label, startKinds, startNotValid, hold, waitMode, kinds, notValid, raises) => {
+      const name = `gap_kind_changed_${(changedRun += 1)}`;
+      const client = await freshDatabase(name);
+      const other = await connect(name);
+      const watcher = await connect(name);
+      try {
+        await setKindCheck(client, `policy_kind in (${startKinds})`, startNotValid);
+        await policy(client, { kind: 'pattern_formation' });
+        const rows = await stored(client);
+        await other.query('begin');
+        await other.query(hold);
+        const applying = applyRunner(client, migrationSql).then(() => null, (error: Error) => error);
+        // Wait until the file has read the check and is queued for its lock.
+        let queued = false;
+        for (let i = 0; i < 80 && !queued; i += 1) {
+          const waiting = await watcher.query(
+            `select count(*)::int as n from pg_locks
+              where relation = 'pilot.learning_policies'::regclass and mode = $1 and not granted`,
+            [waitMode],
+          );
+          queued = waiting.rows[0].n === 1;
+          if (!queued) await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect(queued).toBe(true);
+        // The other session already holds a lock on the table, so Postgres lets it ahead of the
+        // queued file: it changes the check and commits before the file gets its lock.
+        await other.query(
+          `alter table pilot.learning_policies drop constraint ${KIND_CHECK},
+             add constraint ${KIND_CHECK} check (policy_kind in (${kinds}))${notValid ? ' not valid' : ''}`,
+        );
+        await other.query('commit');
+        const changed = await kindCheck(other);
+        const error = await applying;
+        if (raises) expect(error?.message).toMatch(raises);
+        else expect(error).toBeNull();
+        expect(await kindCheck(client)).toEqual(changed);
+        expect(await stored(client)).toEqual(rows);
+      } finally {
+        await watcher.end();
+        await other.end();
+        await client.end();
+      }
+    },
+  );
+
+  test('the runner bounds the lock wait at 10 s and the whole apply at 30 s, for its transaction only', async () => {
+    const client = await freshDatabase('gap_kind_budget');
+    try {
+      await applyRunner(client, `do $budget$ begin
+        if current_setting('lock_timeout') <> '10s' or current_setting('statement_timeout') <> '30s' then
+          raise exception 'NO_BUDGET lock_timeout % statement_timeout %', current_setting('lock_timeout'), current_setting('statement_timeout');
+        end if;
+      end $budget$`);
+      const after = await client.query("select current_setting('lock_timeout') as lock, current_setting('statement_timeout') as statement");
+      expect(after.rows[0]).toEqual({ lock: '0', statement: '0' });
     } finally {
       await client.end();
     }
@@ -439,12 +745,12 @@ describe('learning policies: the gap_outcome_verdict kind (OD-2026-12-23-001)', 
   });
 
   test('the file holds nothing destructive and touches no other table', async () => {
-    const code = migrationSql.replace(/--.*$/gm, '');
+    const code = migrationSql.replace(/--.*$/gm, '').replace(/share update exclusive mode/gi, '');
     expect(code).not.toMatch(/\b(truncate|delete|update|insert|grant|revoke)\b/i);
     expect(code).not.toMatch(/\b(begin|commit)\s*;/i);
     expect([...code.matchAll(/\bdrop\b[^;]*/gi)].map((m) => m[0].replace(/\s+/g, ' ')))
       .toEqual([`drop constraint if exists ${KIND_CHECK}`]);
-    const tables = new Set([...code.matchAll(/alter table\s+(pilot\.[a-z_]+)/gi)].map((m) => m[1]));
+    const tables = new Set([...code.matchAll(/(?:alter|lock) table\s+(pilot\.[a-z_]+)/gi)].map((m) => m[1]));
     expect([...tables]).toEqual(['pilot.learning_policies']);
   });
 });
