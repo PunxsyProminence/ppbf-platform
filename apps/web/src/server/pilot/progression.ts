@@ -375,9 +375,9 @@ export function drillNotAssignable(): ValidationError {
  *
  * Read before the write rather than folded into the insert. The insert still
  * decides whether the drill is assignable at all (same gym, active); a drill
- * this read does not find is left to the insert to refuse as before. The
- * drills route refuses blanking the cues of an active technique drill, so the
- * state read here still holds when the insert runs.
+ * this read does not find is left to the insert to refuse as before. A drill
+ * edit is judged on the locked row (updateDrill), so no edit can take a drill
+ * that passes here to one that breaks the rule before the insert runs.
  *
  * reference_drill_id is read through to_jsonb(d) rather than named, so this
  * read also works on a pilot.drills built without the drill-reference-

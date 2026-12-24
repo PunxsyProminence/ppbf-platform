@@ -187,8 +187,9 @@ async function seedDrill(org: string, id?: string): Promise<{ v1: string; v2: st
 async function adopt(org: string, referenceDrillId: string, active: boolean): Promise<string> {
   const drillId = `op_${referenceDrillId}`;
   await client.query(
-    `insert into pilot.drills (organization_id, drill_id, name, category, focus, active, lineage_id, reference_drill_id, version)
-     values ($1,$2,$3,'bagwork','Focus.',$4,$2,$5,1)`,
+    // With a cue: a restore is judged by the cue rule before the restore guard.
+    `insert into pilot.drills (organization_id, drill_id, name, category, focus, active, lineage_id, reference_drill_id, version, cues)
+     values ($1,$2,$3,'bagwork','Focus.',$4,$2,$5,1,array['Hands up'])`,
     [org, drillId, `Gym ${referenceDrillId}`, active, referenceDrillId],
   );
   return drillId;

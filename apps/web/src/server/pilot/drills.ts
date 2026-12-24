@@ -385,6 +385,12 @@ export async function promoteReferenceDrill(params: {
  * it is history -- so there is no delete path here, and the foreign key refuses
  * one anyway.
  *
+ * THE CUE RULE IS JUDGED HERE, on the locked row (OD-2026-10-06-026). Two
+ * edits can each be legal against the row as it was and break the rule
+ * together (one takes the last cue off a conditioning drill, the other moves it
+ * to technique), so an edit that could break it locks the row, merges itself
+ * into what is there, and is judged on the result in the writing transaction.
+ *
  * Returns null when no row in this organization carries that id, so the caller
  * can report a miss rather than a silent success. Renaming a drill changes only
  * this row: the drill_name stored on an assignment is what the coach typed on
@@ -489,9 +495,49 @@ export async function updateDrill(params: {
        where d.organization_id = $1 and d.drill_id = $2${restoreGuard}${retireGuard}
        returning ${DRILL_FIELDS.split(', ').map((column) => `d.${column}`).join(', ')}`;
 
+  // Only these can leave a drill in use without the cue it needs.
+  const judged = params.cues !== undefined || params.category !== undefined || params.active === true;
+
+  // An edit that sends cues, CHANGES the category, or brings a retired drill
+  // back must leave a drill that is in use carrying a cue (conditioning
+  // excepted). Retiring never needs one. Resending the category a drill already
+  // has, or active: true on a drill that is already active, is not a change and
+  // is not judged, so a client that resends the whole record is not refused for
+  // a field it did not touch -- an existing cue-less drill stays as it was.
+  //
+  // FOR NO KEY UPDATE is the lock the UPDATE below takes anyway: it makes a
+  // second edit wait, and leaves the foreign-key check of a new assignment
+  // (FOR KEY SHARE) free.
+  const lockAndJudge = async (client: PoolClient) => {
+    const { rows } = await client.query<PilotDrill>(
+      `select ${DRILL_FIELDS} from pilot.drills
+       where organization_id = $1 and drill_id = $2
+       for no key update`,
+      [params.organizationId, params.drillId],
+    );
+    const current = rows[0];
+    if (!current || !(params.active ?? current.active)) return;
+    const categoryChanges = params.category !== undefined
+      && params.category.trim().toLowerCase() !== current.category.trim().toLowerCase();
+    const restoring = params.active === true && !current.active;
+    if (params.cues === undefined && !categoryChanges && !restoring) return;
+    await assertDrillMeetsCueRule({
+      organizationId: params.organizationId,
+      name: params.name ?? current.name,
+      category: params.category ?? current.category,
+      cues: params.cues ?? current.cues,
+      referenceDrillId: current.reference_drill_id,
+    }, client);
+  };
+
   try {
     if (params.active !== true) {
-      const rows = await query<PilotDrill>(updateSql, values);
+      const rows = judged
+        ? await withTransaction(async (client) => {
+          await lockAndJudge(client);
+          return (await client.query<PilotDrill>(updateSql, values)).rows;
+        })
+        : await query<PilotDrill>(updateSql, values);
       if (rows[0] || params.active !== false) return rows[0] ?? null;
       // Nothing changed on a retire: no such drill (null, as before), or the guard refused it
       // because another version of the lineage is the one in use.
@@ -522,6 +568,7 @@ export async function updateDrill(params: {
          for update`,
         [params.organizationId, params.drillId],
       );
+      await lockAndJudge(client);
       const result = await client.query<PilotDrill>(updateSql, values);
       return result.rows[0] ?? null;
     });

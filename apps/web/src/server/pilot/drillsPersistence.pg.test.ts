@@ -311,6 +311,7 @@ describe('drills.ts against the real schema', () => {
       name: 'Double-End Bag Rhythm',
       category: 'Timing',
       focus: 'Hold rhythm against a moving target.',
+      cues: ['Stay on the beat'],
     });
 
     const retired = await drills.updateDrill({
