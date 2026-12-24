@@ -9,12 +9,7 @@ import type { ReactNode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 
 import KnowledgeGraphPage from './page';
-import KnowledgeLadderCard, {
-  LADDER_COUNTED_SENTENCE,
-  LADDER_REASON_SENTENCES,
-  LADDER_UNKNOWN_SENTENCE,
-  ladderSubjects,
-} from './KnowledgeLadderCard';
+import KnowledgeLadderCard, { LADDER_REASON_SENTENCES, ladderSubjects } from './KnowledgeLadderCard';
 import { KNOWLEDGE_LADDER_REASONS, type KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
 
 // The reader's reason list is the source of truth; its database module does not load under jsdom.
@@ -49,15 +44,29 @@ function record(overrides: Partial<KnowledgeLadderState> = {}): KnowledgeLadderS
 
 const card = (...items: KnowledgeLadderState[]) => render(<KnowledgeLadderCard subject={ladderSubjects(items)[0]} />);
 
-test('every reason code the reader can return has its own sentence', () => {
+// The words are written out here, not read from the component, so swapped or reworded sentences fail.
+const COUNTED = 'It is established: the latest saved record, under rules still in use.';
+const UNKNOWN = 'It is not counted, for a reason this page does not recognise.';
+const SENTENCES: ReadonlyArray<readonly [KnowledgeLadderState['reasons'][number], string]> = [
+  ['TIER_NOT_ESTABLISHED', 'The saved record is below the Established level.'],
+  ['SUPERSEDED', 'A later record has replaced this one.'],
+  ['NEWER_SNAPSHOT', 'There is a newer record of this behaviour.'],
+  ['PATTERN_BAR_NOT_IN_FORCE', 'The gym rule it was judged by is no longer in use.'],
+  ['CALIBRATION_BAR_NOT_IN_FORCE', 'The coach agreement rule it needs is missing or no longer in use.'],
+  ['NOT_IN_CONTEXT', 'It did not pass the final check, and no reason was found.'],
+  ['LESSON_BAR_HELD', 'Lessons are not counted yet, because the rule for judging them is not in place.'],
+];
+
+/** Every sentence line the card shows, level included. */
+const lines = () => Array.from(screen.getByRole('group').querySelectorAll('p')).map((line) => line.textContent);
+
+test('every reason code the reader can return has exactly its own sentence', () => {
+  expect(SENTENCES.map(([reason]) => reason).sort()).toEqual([...KNOWLEDGE_LADDER_REASONS].sort());
   expect(Object.keys(LADDER_REASON_SENTENCES).sort()).toEqual([...KNOWLEDGE_LADDER_REASONS].sort());
-  const sentences = KNOWLEDGE_LADDER_REASONS.map((reason) => LADDER_REASON_SENTENCES[reason]);
-  expect(new Set(sentences).size).toBe(KNOWLEDGE_LADDER_REASONS.length);
-  for (const reason of KNOWLEDGE_LADDER_REASONS) {
+  for (const [reason, sentence] of SENTENCES) {
     const { unmount } = card(record({ counted: false, reasons: [reason] }));
-    expect(screen.getByText(LADDER_REASON_SENTENCES[reason])).toBeTruthy();
+    expect([reason, ...lines()]).toEqual([reason, 'Level: Established', sentence]);
     expect(screen.getByRole('group', { name: 'Pattern' }).textContent).toContain('Pattern: Not counted');
-    expect(screen.queryByText(LADDER_UNKNOWN_SENTENCE)).toBeNull();
     unmount();
   }
 });
@@ -65,26 +74,23 @@ test('every reason code the reader can return has its own sentence', () => {
 test('a counted record says so, with its level, and several reasons are all shown', () => {
   const first = card(record());
   expect(screen.getByRole('group', { name: 'Pattern' }).textContent).toContain('Pattern: Counted');
-  expect(screen.getByText(LADDER_COUNTED_SENTENCE)).toBeTruthy();
-  expect(screen.getByText('Level: Established')).toBeTruthy();
-  expect(screen.getByText('drops lead hand')).toBeTruthy();
+  expect(lines()).toEqual(['Level: Established', COUNTED]);
+  expect(screen.getByRole('article', { name: 'drops lead hand' })).toBeTruthy();
   first.unmount();
 
   card(record({ counted: false, tier: 'emerging', reasons: ['TIER_NOT_ESTABLISHED', 'SUPERSEDED'] }));
-  expect(screen.getByText('Level: Emerging')).toBeTruthy();
-  expect(screen.getByText(LADDER_REASON_SENTENCES.TIER_NOT_ESTABLISHED)).toBeTruthy();
-  expect(screen.getByText(LADDER_REASON_SENTENCES.SUPERSEDED)).toBeTruthy();
+  expect(lines()).toEqual(['Level: Emerging', SENTENCES[0][1], SENTENCES[1][1]]);
 });
 
 test('each level, no level, and values this page does not know', () => {
-  for (const [tier, words] of [['pattern', 'Level: Pattern'], [null, 'Level: None yet'], ['constructor', 'Level: Unknown']] as const) {
+  for (const [tier, words] of [['pattern', 'Level: Pattern'], [null, 'Level: None'], ['constructor', 'Level: Unknown']] as const) {
     const { unmount } = card(record({ tier: tier as KnowledgeLadderState['tier'], counted: false, reasons: ['TIER_NOT_ESTABLISHED'] }));
-    expect(screen.getByText(words)).toBeTruthy();
+    expect(lines()[0]).toBe(words);
     unmount();
   }
   for (const reasons of [['SOMETHING_NEW'], ['toString'], []]) {
     const { unmount } = card(record({ counted: false, reasons: reasons as KnowledgeLadderState['reasons'] }));
-    expect(screen.getByText(LADDER_UNKNOWN_SENTENCE)).toBeTruthy();
+    expect(lines()).toEqual(['Level: Established', UNKNOWN]);
     unmount();
   }
 });
@@ -101,7 +107,7 @@ test('one entry per athlete and behaviour: the newest pattern record, with its l
   render(<KnowledgeLadderCard subject={subjects[0]} />);
   const lesson = screen.getByRole('group', { name: 'Lesson' });
   expect(lesson.textContent).toContain('Lesson: Not counted');
-  expect(lesson.textContent).toContain(LADDER_REASON_SENTENCES.LESSON_BAR_HELD);
+  expect(lesson.textContent).toContain(SENTENCES[6][1]);
   expect(lesson.textContent).not.toContain('Level:');
 });
 
@@ -117,7 +123,7 @@ test('the page shows the ladder in the Pattern stream and counts it among the no
   answer({ ladder: { items: [record()], truncated: false } });
   const { container } = render(<KnowledgeGraphPage />);
 
-  await waitFor(() => expect(screen.getByText(LADDER_COUNTED_SENTENCE)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(COUNTED)).toBeTruthy());
   const column = screen.getByRole('heading', { name: 'Pattern' }).closest('section');
   expect(column?.textContent).toContain('drops lead hand');
   expect(column?.textContent).not.toContain('No items.');
@@ -126,11 +132,23 @@ test('the page shows the ladder in the Pattern stream and counts it among the no
   expect(screen.queryByText(/Older ones may be missing/)).toBeNull();
 });
 
+test('a projection Pattern item stays on screen beside the ladder cards, and both are counted', async () => {
+  answer({
+    items: [{ type: 'Pattern', title: 'PROJECTED_PATTERN', source_event_name: 'x', entity_type: 'athlete', entity_id: 'ath-9', review_state: 'unknown', created_at: 't' }],
+    ladder: { items: [record()], truncated: false },
+  });
+  const { container } = render(<KnowledgeGraphPage />);
+
+  expect(await screen.findByText('PROJECTED_PATTERN')).toBeTruthy();
+  expect(screen.getByRole('article', { name: 'drops lead hand' })).toBeTruthy();
+  expect(container.textContent).toContain('NODES SHOWN: 2');
+});
+
 test('a cut-off read says older records may be missing', async () => {
   answer({ ladder: { items: [record()], truncated: true } });
   render(<KnowledgeGraphPage />);
 
-  expect(await screen.findByText('Only the most recent pattern records are shown. Older ones may be missing.')).toBeTruthy();
+  expect(await screen.findByText('Only the most recent saved records are shown. Older ones may be missing.')).toBeTruthy();
 });
 
 test('with no ladder in the answer (switch off, or not staff) the page shows no state at all', async () => {

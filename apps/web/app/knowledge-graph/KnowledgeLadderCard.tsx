@@ -3,15 +3,17 @@
  * only, off by default); the words here are the product copy for them. Never diagnostic, no numbers, no names.
  * The records are typed against the reader, so tsc refuses a reason or level that has no words here.
  */
+import { useId } from 'react';
+
 import type { KnowledgeLadderReason, KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
 
 export const LADDER_REASON_SENTENCES: Record<KnowledgeLadderReason, string> = {
-  TIER_NOT_ESTABLISHED: 'It has not reached the Established level.',
+  TIER_NOT_ESTABLISHED: 'The saved record is below the Established level.',
   SUPERSEDED: 'A later record has replaced this one.',
   NEWER_SNAPSHOT: 'There is a newer record of this behaviour.',
   PATTERN_BAR_NOT_IN_FORCE: 'The gym rule it was judged by is no longer in use.',
   CALIBRATION_BAR_NOT_IN_FORCE: 'The coach agreement rule it needs is missing or no longer in use.',
-  NOT_IN_CONTEXT: 'It did not pass the final check, and no single reason is recorded.',
+  NOT_IN_CONTEXT: 'It did not pass the final check, and no reason was found.',
   LESSON_BAR_HELD: 'Lessons are not counted yet, because the rule for judging them is not in place.',
 };
 
@@ -21,7 +23,7 @@ export const LADDER_LEVEL_WORDS: Record<NonNullable<KnowledgeLadderState['tier']
   established: 'Established',
 };
 
-export const LADDER_COUNTED_SENTENCE = 'It is established and up to date.';
+export const LADDER_COUNTED_SENTENCE = 'It is established: the latest saved record, under rules still in use.';
 export const LADDER_UNKNOWN_SENTENCE = 'It is not counted, for a reason this page does not recognise.';
 
 function own<T>(record: Record<string, T>, key: string): T | undefined {
@@ -67,7 +69,7 @@ function LadderStanding({ label, state }: Readonly<{ label: string; state: Knowl
       </span>
       {state.policy_kind === 'pattern_formation' ? (
         <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
-          Level: {state.tier === null ? 'None yet' : (own(LADDER_LEVEL_WORDS, state.tier) ?? 'Unknown')}
+          Level: {state.tier === null ? 'None' : (own(LADDER_LEVEL_WORDS, state.tier) ?? 'Unknown')}
         </p>
       ) : null}
       {sentences.map((sentence) => (
@@ -80,10 +82,11 @@ function LadderStanding({ label, state }: Readonly<{ label: string; state: Knowl
 }
 
 export default function KnowledgeLadderCard({ subject }: Readonly<{ subject: LadderSubject }>) {
+  const titleId = useId();
   return (
-    <article className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
+    <article aria-labelledby={titleId} className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
       <span className="pin pin--brass" aria-hidden="true" />
-      <p className="t-typed text-[length:var(--t-sm)] font-bold">{subject.behaviourKey.replaceAll('_', ' ')}</p>
+      <p id={titleId} className="t-typed text-[length:var(--t-sm)] font-bold">{subject.behaviourKey.replaceAll('_', ' ')}</p>
       {subject.pattern ? <LadderStanding label="Pattern" state={subject.pattern} /> : null}
       {subject.lesson ? <LadderStanding label="Lesson" state={subject.lesson} /> : null}
       <p className="t-data mt-[var(--s2)]">

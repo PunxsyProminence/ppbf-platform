@@ -206,11 +206,12 @@ export default function KnowledgeGraphPage() {
                     <KnowledgeLadderCard key={subject.key} subject={subject} />
                   ))}
                   {ladder?.truncated ? (
-                    <p className="t-muted">Only the most recent pattern records are shown. Older ones may be missing.</p>
+                    <p className="t-muted">Only the most recent saved records are shown. Older ones may be missing.</p>
                   ) : null}
                 </div>
-              ) : group.items.length === 0 ? (
-                errorMessage ? (
+              ) : null}
+              {group.items.length === 0 ? (
+                group.title === 'Pattern' && patterns.length > 0 ? null : errorMessage ? (
                   <p className="t-muted mt-[var(--s3)]">Not available.</p>
                 ) : projectionLoading ? null : (
                   <p className="t-muted mt-[var(--s3)]">No items.</p>
