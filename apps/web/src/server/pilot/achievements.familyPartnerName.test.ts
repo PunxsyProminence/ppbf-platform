@@ -171,4 +171,8 @@ describe('toFamilyMentorships: the asked-about child is unchanged, the other chi
     expect(toFamilyMentorship(row({}), 'ath-own').mentor_name).toBe('Rowan S.');
     expect(toFamilyMentorship(row({ mentor_name: '' }), 'ath-own').mentor_name).toBe('');
   });
+
+  test('a child missing from the short forms is sent no name, never the full one', () => {
+    expect(toFamilyMentorship(row({}), 'ath-own', new Map()).mentor_name).toBe('');
+  });
 });
