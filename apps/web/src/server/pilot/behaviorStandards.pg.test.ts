@@ -19,7 +19,19 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+
+// Only the session is faked. The route, the athlete gate, the module and the
+// database pool are the real ones (RECOG-RETRY cases at the end).
+jest.mock('./http', () => {
+  const actual = jest.requireActual('./http');
+  return { ...actual, requirePrincipal: jest.fn() };
+});
+
+import { POST } from '../../../app/api/pilot/coach/behavior-standards/route';
+import { closePool } from './db';
+import { requirePrincipal } from './http';
 
 jest.setTimeout(180_000);
 
@@ -42,6 +54,8 @@ const MIGRATION_RUNNER_PATH = path.resolve(
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
 ) => Promise<Record<string, unknown>>;
+
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
 
 const ORG_ID = 'org-standards';
 const OTHER_ORG_ID = 'org-elsewhere';
@@ -274,5 +288,198 @@ describe('behavior standards runner readiness assertion', () => {
     } finally {
       await client.end();
     }
+  });
+});
+
+// RECOG-RETRY: a retry after a lost reply must save one recognition. Driven
+// through the route on the schema production runs (every migration, in order).
+describe('a retried recognize', () => {
+  const DB_NAME = 'standards_retry';
+  const REQUEST_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const ROW_ID = `recog_${REQUEST_ID}`;
+  const mockPrincipal = requirePrincipal as jest.Mock;
+  const savedEnv = {
+    AZURE_POSTGRES_CONNECTION_STRING: process.env.AZURE_POSTGRES_CONNECTION_STRING,
+    PPBF_POSTGRES_DISABLE_SSL: process.env.PPBF_POSTGRES_DISABLE_SSL,
+  };
+  let db: Client;
+
+  const base = { action: 'recognize', standard_id: 'std-a', athlete_id: 'ath-a', note: 'came back' };
+
+  const signIn = (accountId: string, organizationId = ORG_ID, role = 'coach') =>
+    mockPrincipal.mockResolvedValue({ accountId, role, organizationId, athleteId: null });
+
+  const send = async (body: Record<string, unknown>) => {
+    const response = await POST(new NextRequest('http://localhost/api/pilot/coach/behavior-standards', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }));
+    return { status: response.status, body: await response.json() };
+  };
+
+  const rows = async () => (await db.query(
+    `select organization_id, recognition_id, athlete_id, coach_account_id, kind, note, standard_id, created_at
+     from pilot.recognitions order by organization_id, recognition_id`,
+  )).rows;
+
+  beforeAll(async () => {
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    await admin.query(`create database ${DB_NAME}`);
+    await admin.end();
+    db = new Client({ connectionString: connectionStringFor(DB_NAME) });
+    await db.connect();
+    const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+    await (helper.applyFullSchema as (client: Client) => Promise<unknown>)(db);
+    process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(DB_NAME);
+    process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+
+    for (const org of [ORG_ID, OTHER_ORG_ID]) {
+      await db.query(
+        `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+        [org],
+      );
+    }
+    for (const [account, org] of [['coach-a', ORG_ID], ['coach-b', ORG_ID], ['coach-else', OTHER_ORG_ID]]) {
+      await db.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+        [account, org],
+      );
+    }
+    for (const [athlete, org, coach] of [['ath-a', ORG_ID, 'coach-a'], ['ath-b', ORG_ID, 'coach-a'], ['ath-else', OTHER_ORG_ID, 'coach-else']]) {
+      await db.query(
+        `insert into pilot.athletes
+           (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Test Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+        [org, athlete, coach],
+      );
+    }
+  });
+
+  beforeEach(async () => {
+    await db.query('delete from pilot.recognitions');
+    await db.query('delete from pilot.behavior_standards');
+    for (const [org, standard, kind] of [
+      [ORG_ID, 'std-a', 'took_the_correction'],
+      [ORG_ID, 'std-same-kind', 'took_the_correction'],
+      [OTHER_ORG_ID, 'std-a', 'took_the_correction'],
+    ]) {
+      await db.query(
+        `insert into pilot.behavior_standards
+           (organization_id, standard_id, standard_name, recognition_kind, created_by_account_id)
+         values ($1, $2, $2, $3, 'coach-a')`,
+        [org, standard, kind],
+      );
+    }
+    signIn('coach-a');
+  });
+
+  afterAll(async () => {
+    await closePool().catch(() => {});
+    await db?.end();
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  test('the same id saves one recognition and answers as the first send did', async () => {
+    const first = await send({ ...base, recognition_id: REQUEST_ID });
+    const saved = await rows();
+    const retry = await send({ ...base, recognition_id: REQUEST_ID.toUpperCase() });
+
+    expect(first).toEqual({ status: 200, body: { item: { recognition_id: ROW_ID } } });
+    expect(retry).toEqual(first);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({
+      recognition_id: ROW_ID, athlete_id: 'ath-a', coach_account_id: 'coach-a',
+      kind: 'took_the_correction', note: 'came back', standard_id: 'std-a',
+    });
+    expect(await rows()).toEqual(saved);
+  });
+
+  test('sends of the same id at the same time save one recognition', async () => {
+    const answers = await Promise.all(Array.from({ length: 5 }, () => send({ ...base, recognition_id: REQUEST_ID })));
+    for (const answer of answers) {
+      expect(answer).toEqual({ status: 200, body: { item: { recognition_id: ROW_ID } } });
+    }
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test('a retry still answers after the standard was retired, but a new recognition of it is refused', async () => {
+    const first = await send({ ...base, recognition_id: REQUEST_ID });
+    await db.query(`update pilot.behavior_standards set active = false where organization_id = $1 and standard_id = 'std-a'`, [ORG_ID]);
+
+    expect(await send({ ...base, recognition_id: REQUEST_ID })).toEqual(first);
+    expect((await send({ ...base, recognition_id: '11111111-1111-4111-8111-111111111111' })).status).toBe(404);
+    expect((await send(base)).status).toBe(404);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test.each([
+    ['athlete', { athlete_id: 'ath-b' }],
+    ['standard of the same kind', { standard_id: 'std-same-kind' }],
+    ['note', { note: 'something else' }],
+    ['note left out', { note: undefined }],
+  ])('the same id with a different %s is a conflict and overwrites nothing', async (_name, change) => {
+    await send({ ...base, recognition_id: REQUEST_ID });
+    const saved = await rows();
+
+    const answer = await send({ ...base, ...change, recognition_id: REQUEST_ID });
+    expect(answer.status).toBe(409);
+    expect(answer.body.item).toBeUndefined();
+    expect(await rows()).toEqual(saved);
+  });
+
+  test('the same id with a different kind, or from a different coach, is a conflict', async () => {
+    await send({ ...base, recognition_id: REQUEST_ID });
+    const saved = await rows();
+
+    signIn('coach-b');
+    expect((await send({ ...base, recognition_id: REQUEST_ID })).status).toBe(409);
+
+    // The kind comes from the standard, and no route changes it; set by hand.
+    signIn('coach-a');
+    await db.query(`update pilot.behavior_standards set recognition_kind = 'good_partner' where organization_id = $1 and standard_id = 'std-a'`, [ORG_ID]);
+    expect((await send({ ...base, recognition_id: REQUEST_ID })).status).toBe(409);
+    expect(await rows()).toEqual(saved);
+  });
+
+  test('an id already used by an ordinary recognition is a conflict', async () => {
+    await db.query(
+      `insert into pilot.recognitions
+         (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note)
+       values ($1, $2, 'ath-a', 'coach-a', 'Coach', 'took_the_correction', 'came back')`,
+      [ORG_ID, ROW_ID],
+    );
+    const saved = await rows();
+    expect((await send({ ...base, recognition_id: REQUEST_ID })).status).toBe(409);
+    expect(await rows()).toEqual(saved);
+  });
+
+  test('a caller outside the athlete\'s reach is refused, with a fresh id or a used one', async () => {
+    await send({ ...base, recognition_id: REQUEST_ID });
+    const saved = await rows();
+
+    signIn('coach-else', OTHER_ORG_ID);
+    for (const recognitionId of [REQUEST_ID, '11111111-1111-4111-8111-111111111111']) {
+      expect((await send({ ...base, recognition_id: recognitionId })).status).toBe(403);
+    }
+    expect(await rows()).toEqual(saved);
+
+    // The same id in another gym is that gym's own row, not this one's.
+    expect((await send({ ...base, athlete_id: 'ath-else', recognition_id: REQUEST_ID })).status).toBe(200);
+    const after = await rows();
+    expect(after).toHaveLength(2);
+    expect(after).toEqual(expect.arrayContaining(saved));
+  });
+
+  test('without an id every send is its own recognition, as on the ordinary route', async () => {
+    const first = await send(base);
+    const second = await send(base);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(second.body.item.recognition_id).not.toBe(first.body.item.recognition_id);
+    expect(await rows()).toHaveLength(2);
   });
 });

@@ -353,3 +353,77 @@ test('a complete notes list shows no partial-list sentence', async () => {
   await screen.findByText('Stayed after to help re-rack the bags.');
   expect(screen.queryByTestId('behaviour-notes-truncated')).toBeNull();
 });
+
+// RECOG-RETRY: one id per intended recognition, reused until it is confirmed.
+describe('a retried recognition', () => {
+  const realCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  let made = 0;
+
+  beforeEach(() => {
+    made = 0;
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { randomUUID: () => `00000000-0000-4000-8000-00000000000${(made += 1)}` },
+    });
+  });
+  afterEach(() => {
+    if (realCrypto) Object.defineProperty(globalThis, 'crypto', realCrypto);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  });
+
+  // `lost` posts reach the server but their reply never reaches the page.
+  async function renderPage(lost: number) {
+    const posts: Array<Record<string, unknown>> = [];
+    const base = mockFetch();
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method !== 'POST') return base(input, init);
+      posts.push(JSON.parse(String(init.body)));
+      if (posts.length <= lost) throw new TypeError('Failed to fetch');
+      return { ok: true, json: async () => ({ item: { recognition_id: 'rec-1' } }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<BehaviorStandardsPage />);
+    });
+    return posts;
+  }
+
+  async function fill(note: string) {
+    fireEvent.change(await screen.findByLabelText('Standard', { selector: '#rec-standard' }), { target: { value: 's1' } });
+    fireEvent.change(screen.getByLabelText('Athlete', { selector: '#rec-athlete' }), { target: { value: 'a1' } });
+    fireEvent.change(screen.getByLabelText('What happened (optional)'), { target: { value: note } });
+  }
+
+  const press = () => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Record recognition' }));
+  });
+
+  test('sends the same id after a lost reply, and a new one for the next recognition', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toEqual({
+      action: 'recognize', standard_id: 's1', athlete_id: 'a1', note: 'came back',
+      recognition_id: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(posts[1]).toEqual(posts[0]);
+
+    // The same words again, after a confirmed save, are a new recognition.
+    await fill('came back');
+    await press();
+    expect(posts[2].recognition_id).toBe('00000000-0000-4000-8000-000000000002');
+  });
+
+  test('a changed note is a different send with its own id', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    await fill('came back twice');
+    await press();
+    expect(posts[1].recognition_id).not.toBe(posts[0].recognition_id);
+  });
+});
