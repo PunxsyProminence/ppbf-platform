@@ -23,6 +23,11 @@ interface OwnNameRow {
 // The label may wait this long for a pooled connection, then goes without.
 const ACQUIRE_MS = 500;
 
+/** Lower case, split on anything but letters and digits, with a space each side. */
+function words(text: string): string {
+  return ` ${text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+}
+
 /**
  * The person's own athlete or guardian record, else the typed staff name, else
  * the name from the login, else null. Never throws: a name that cannot be read
@@ -31,7 +36,7 @@ const ACQUIRE_MS = 500;
 export async function readSessionDisplayName(principal: PilotPrincipal): Promise<string | null> {
   try {
     const row = await readOwnNameRow(principal);
-    const own = principal.accountId.trim().toLowerCase();
+    const own = words(principal.accountId);
     const names = [
       row?.athlete_name,
       row?.parent_name,
@@ -39,9 +44,9 @@ export async function readSessionDisplayName(principal: PilotPrincipal): Promise
       // The role is beside the name, so "coach.dave@" reads "Dave" here.
       bareTypedStaffName(deriveStaffDisplayName(row?.login_email)),
     ].map((value) => value?.trim());
-    // Never an email address, and nothing with the account id (what a PIN
-    // sign-in types) anywhere in it.
-    return names.find((name) => name && !name.includes('@') && !(own && name.toLowerCase().includes(own))) ?? null;
+    // Never an email address, and nothing holding the account id (what a PIN
+    // sign-in types) as whole words: "ace" hides "Ace" and "Sam (ace)", not "Grace".
+    return names.find((name) => name && !name.includes('@') && !words(name).includes(own)) ?? null;
   } catch (error) {
     const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
     const code = sanitizedSqlState(rawCode);

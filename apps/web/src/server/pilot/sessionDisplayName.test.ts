@@ -120,3 +120,18 @@ test('a pool with nothing to spare gives the role alone, and waits no longer tha
   await expect(readSessionDisplayName(principal())).resolves.toBeNull();
   expect(mockTransaction.mock.calls[0][0]).toBe(500);
 });
+
+test.each([
+  ['Grace', 'ace', 'Grace'],
+  ['Ace Miller', 'mill', 'Ace Miller'],
+  ['Test Ace2', 'ace', 'Test Ace2'],
+  ['Zoëace', 'ace', 'Zoëace'],
+  ['Ace', 'ace', null],
+  ['Sam (ACE)', 'ace', null],
+  ['ace-Sam', 'Ace', null],
+  ['Sam Test.Id', 'test-id', null],
+])('"%s" with account id "%s": the id counts only as whole words', async (stored, accountId, expected) => {
+  answer({ ...NOTHING, athlete_name: stored });
+
+  await expect(readSessionDisplayName(principal({ role: 'athlete', athleteId: 'ath-1', accountId }))).resolves.toBe(expected);
+});

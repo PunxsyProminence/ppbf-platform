@@ -7,8 +7,11 @@
 // labelling view; every other answer either falls to the page's ordinary gate
 // or to a retry. And the PIN goes in the PUT body only.
 
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
+
 import {
   endLabellingMode,
+  leaveLabelling,
   localEndMs,
   minutesLeft,
   readLabellingMode,
@@ -190,5 +193,42 @@ describe('writes', () => {
     answer(401, { error: 'Unauthorized' });
     await expect(switchLabeller('acct-2', '4821')).resolves.toEqual({ ok: false, error: 'Unauthorized', status: 401 });
     await expect(endLabellingMode()).resolves.toEqual({ ok: false, error: 'Unauthorized', status: 401 });
+  });
+});
+
+// Start, switch and end rewrite the session cookie, and a switch hands the
+// device to another person: whatever shows a name has to ask again.
+describe('labelling mode says the session changed', () => {
+  const told = jest.fn();
+  let off: () => void;
+  beforeEach(() => {
+    told.mockClear();
+    off = subscribeSessionChange(told);
+  });
+  afterEach(() => off());
+
+  const writes: Array<[string, () => Promise<unknown>]> = [
+    ['start', () => startLabellingMode()],
+    ['switch', () => switchLabeller('acct-2', '1234')],
+    ['end', () => endLabellingMode()],
+  ];
+
+  test.each(writes)('%s: once when it succeeds', async (_name, write) => {
+    answer(200, { ok: true });
+    await write();
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(writes)('%s: nothing when it is refused', async (_name, write) => {
+    answer(403, { error: 'no' });
+    await write();
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  test('leaving the page says so too, for a mode that ran out', () => {
+    // jsdom cannot navigate; it only logs that it was asked to.
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    leaveLabelling();
+    expect(told).toHaveBeenCalledTimes(1);
   });
 });
