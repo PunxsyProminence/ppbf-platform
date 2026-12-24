@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { apiBase } from '@/lib/apiBase';
-import { subscribeSessionChange } from '@/src/lib/sessionChanged';
+import { sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 import { mapPilotRoleToClubRole, type RoleSession } from './roleSession';
 
@@ -18,7 +18,8 @@ const REFRESH_MS = 5 * 60 * 1000;
  * Who is signed in, asked of the server each time and kept nowhere else. THE
  * RULE: the name is shown only in the focused window, confirmed after it
  * gained focus; anything uncertain hides it. Leaving the window or a session
- * notice takes it out of the page, its room held empty so nothing moves. The
+ * notice takes it out of the page, its room held empty so nothing moves, and
+ * nothing is asked while a session change is running (sessionChanged.ts). The
  * bar remounts this on every role or pathname change (its key).
  */
 export default function SignedInName({ role }: Readonly<{ role: RoleSession['role'] }>) {
@@ -41,7 +42,7 @@ export default function SignedInName({ role }: Readonly<{ role: RoleSession['rol
     };
     const check = async () => {
       hide();
-      if (!present()) return;
+      if (!present() || sessionChanging()) return;
       const mine = latest;
       const controller = new AbortController();
       request = controller;
