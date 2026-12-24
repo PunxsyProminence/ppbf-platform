@@ -6,7 +6,8 @@
  * AS-9 step AS9-3 (app scrub FAM-03, FAM-04, FAM-11, FAM-24).
  *
  * - All ten tabs stay, in one row that scrolls sideways instead of wrapping
- *   (FAM-03; Q2 = A).
+ *   (FAM-03; Q2 = A). From xl (1280px) the row wraps, so none sits off the
+ *   edge (UI walk U-19).
  * - The child picker is the family pages' one picker, FamilyChildPicker, with
  *   its labels from familyChildLabel (FAM-11): a child is not drawn as a tab,
  *   a child with no name reads "Your child", a roster row sent twice is one
@@ -92,7 +93,7 @@ const TEN_TABS = [
 ];
 
 describe('the tab row (FAM-03; Q2 = A)', () => {
-  test('keeps all ten tabs, in order, in one row that scrolls instead of wrapping', async () => {
+  test('keeps all ten tabs, in order, in one row that scrolls instead of wrapping below xl', async () => {
     installFetch();
     await renderHub();
 
@@ -105,6 +106,15 @@ describe('the tab row (FAM-03; Q2 = A)', () => {
     for (const tab of within(row).getAllByRole('button')) {
       expect(tab).toHaveClass('shrink-0', 'whitespace-nowrap');
     }
+  });
+
+  // jsdom lays nothing out, so the rule is held by the class that carries it.
+  test('wraps from 1280px (xl) so every tab shows on a desk (UI walk U-19)', async () => {
+    installFetch();
+    await renderHub();
+
+    const row = screen.getByRole('button', { name: 'Overview' }).parentElement as HTMLElement;
+    expect(row).toHaveClass('xl:flex-wrap');
   });
 });
 
@@ -290,24 +300,75 @@ describe('the record page takes its door\'s name on the hub too', () => {
 });
 
 describe('the open tab is brought into view in the scrolling row', () => {
-  test('on a tab change, not on first paint', async () => {
-    const scrolled: string[] = [];
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
-      scrolled.push(this.textContent ?? '');
-    };
-    try {
-      installFetch();
-      await renderHub();
-      expect(scrolled).toEqual([]);
+  const original = Element.prototype.scrollIntoView;
+  let intoView: jest.Mock;
+  beforeEach(() => {
+    intoView = jest.fn();
+    Element.prototype.scrollIntoView = intoView;
+  });
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original;
+  });
 
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'SHADOW Intel' }));
-      });
-      expect(scrolled).toEqual(['SHADOW Intel']);
-    } finally {
-      Element.prototype.scrollIntoView = original;
-    }
+  /* jsdom lays nothing out: a 300px view onto ten 100px tabs, or a row wide
+     enough to hold them all. */
+  function layOut(scrollWidth: number): HTMLElement {
+    const row = screen.getByRole('button', { name: 'Overview' }).parentElement as HTMLElement;
+    Object.defineProperty(row, 'scrollWidth', { configurable: true, value: scrollWidth });
+    Object.defineProperty(row, 'clientWidth', { configurable: true, value: 300 });
+    Object.defineProperty(row, 'scrollLeft', { configurable: true, writable: true, value: 0 });
+    row.getBoundingClientRect = () => ({ left: 0, right: 300 }) as DOMRect;
+    within(row).getAllByRole('button').forEach((button, index) => {
+      button.getBoundingClientRect = () =>
+        ({ left: index * 100 - row.scrollLeft, right: index * 100 + 100 - row.scrollLeft }) as DOMRect;
+    });
+    return row;
+  }
+
+  async function open(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+  }
+
+  test('an overflowing row scrolls itself, both ways, and not on first paint', async () => {
+    installFetch();
+    await renderHub();
+    const row = layOut(1000);
+    expect(row.scrollLeft).toBe(0);
+
+    await open('SHADOW Intel');
+    expect(row.scrollLeft).toBe(700);
+    await open('Overview');
+    expect(row.scrollLeft).toBe(0);
+  });
+
+  test('the page is never scrolled by a tab change (review on #2999)', async () => {
+    const scrollTo = jest.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const scrollBy = jest.spyOn(window, 'scrollBy').mockImplementation(() => {});
+    installFetch();
+    await renderHub();
+    layOut(1000);
+    document.documentElement.scrollTop = 40;
+
+    await open('SHADOW Intel');
+
+    expect(intoView).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollBy).not.toHaveBeenCalled();
+    expect(document.documentElement.scrollTop).toBe(40);
+    document.documentElement.scrollTop = 0;
+  });
+
+  test('a row with no sideways overflow (wrapped) is left alone', async () => {
+    installFetch();
+    await renderHub();
+    const row = layOut(300);
+
+    await open('SHADOW Intel');
+
+    expect(row.scrollLeft).toBe(0);
+    expect(intoView).not.toHaveBeenCalled();
   });
 });
 
