@@ -44,9 +44,16 @@ export const POLICY_KINDS = ['pattern_formation', 'athlete_lesson', 'observer_ca
 export type PolicyKind = (typeof POLICY_KINDS)[number];
 
 export const GAP_OUTCOME_VERDICT_KIND = 'gap_outcome_verdict';
-/** Every kind a gym's admin can ratify and the table stores. */
+/** Every kind the table stores and the save knows; HELD_KINDS among them are refused for now. */
 export const RATIFIABLE_KINDS = [...POLICY_KINDS, GAP_OUTCOME_VERDICT_KIND] as const;
 export type RatifiableKind = (typeof RATIFIABLE_KINDS)[number];
+
+// SIA-07 (App Overwatch, #3002 comment 8036829339: "refuse it"). D5 of
+// OD-2026-12-20-004: "the lesson bar waits for D2 and the converter". Until
+// both exist the save refuses the lesson bar before any write, and the admin
+// page does not offer it. Its approved v1 numbers and shape stay as they are;
+// only putting it in force is held. Lifting the hold is a code change.
+export const HELD_KINDS: readonly RatifiableKind[] = ['athlete_lesson'];
 
 export const PATTERN_TIERS = ['emerging', 'pattern', 'established'] as const;
 export type PatternTier = (typeof PATTERN_TIERS)[number];
@@ -459,6 +466,12 @@ export async function ratifyLearningPolicy(input: {
     throw new ValidationError(`kind must be one of: ${RATIFIABLE_KINDS.join(', ')}.`);
   }
   const kind = input.kind as RatifiableKind;
+  if (HELD_KINDS.includes(kind)) {
+    throw new ConflictError(
+      'The lesson bar cannot be put in force yet: it waits for D2 and the converter (D5 of OD-2026-12-20-004).',
+      'LESSON_BAR_HELD',
+    );
+  }
   // The gap-outcome bar's one shape is an approved set, judged by its own gate on what was sent (OD-2026-12-23-001).
   const { parameters, citations } = kind === GAP_OUTCOME_VERDICT_KIND
     ? assertApprovedBar(kind, input.parameters, input.citations)
