@@ -21,10 +21,12 @@
 --   * (organization_id, block_id) -> athlete_development_blocks, ON DELETE
 --     CASCADE: a row cannot name another gym's block and leaves with its block,
 --     and so with the athlete.
---   * (organization_id, issue_id) -> workout_issues, no action, as on the marks
---     table: a row cannot name another gym's issue. An issue leaves only with
---     its athlete, whose delete takes the block and this row in the same
---     statement, so this holds back no purge.
+--   * (organization_id, issue_id) -> workout_issues, ON DELETE CASCADE: a row
+--     cannot name another gym's issue and leaves with its issue. Not "no
+--     action", as on the marks table: an athlete's delete cascades to the
+--     blocks and to the issues, PostgreSQL fires the two in the order of their
+--     trigger names (which end in object ids), and with the issues first a
+--     no-action key refuses the whole delete, the retention purge included.
 --   No key covers block_session_id: the approved plan names two foreign keys,
 --   the block's and the issue's. The write path must check that the session
 --   belongs to the plan the block was started from, and that the issue is this
@@ -73,7 +75,7 @@ create table if not exists pilot.athlete_track_session_issues (
     references pilot.athlete_development_blocks(organization_id, block_id) on delete cascade,
   constraint pilot_athlete_track_session_issues_issue_fk
     foreign key (organization_id, issue_id)
-    references pilot.workout_issues(organization_id, issue_id)
+    references pilot.workout_issues(organization_id, issue_id) on delete cascade
 );
 
 -- Under the issue key, so a delete on workout_issues does not scan this table

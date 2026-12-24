@@ -27,7 +27,7 @@ const COLUMNS = 'organization_id text not null, block_id text not null, block_se
 const KEYS = [
   ['pkey', 'PRIMARY KEY (organization_id, block_id, block_session_id)'],
   ['block_fk', 'FOREIGN KEY (organization_id, block_id) REFERENCES pilot.athlete_development_blocks(organization_id, block_id) ON DELETE CASCADE'],
-  ['issue_fk', 'FOREIGN KEY (organization_id, issue_id) REFERENCES pilot.workout_issues(organization_id, issue_id)'],
+  ['issue_fk', 'FOREIGN KEY (organization_id, issue_id) REFERENCES pilot.workout_issues(organization_id, issue_id) ON DELETE CASCADE'],
 ];
 
 const INDEX = 'idx_athlete_track_session_issues_by_issue';
@@ -49,6 +49,9 @@ const READINESS_QUERY = `
        where c.conrelid = to_regclass('${TABLE}') and c.conname = 'pilot_athlete_track_session_issues_${name}'
          and c.convalidated and pg_get_constraintdef(c.oid) = '${definition}'
     ) as ${name}_ready`).join(',\n    ')},
+    -- and no other key, check, unique or exclusion constraint (18 also lists NOT NULLs here, 16 does not)
+    (select count(*) from pg_constraint c
+      where c.conrelid = to_regclass('${TABLE}') and c.contype in ('p', 'f', 'c', 'u', 'x')) = ${KEYS.length} as constraint_count_ready,
     exists (
       select 1 from pg_index i
        where i.indexrelid = to_regclass('pilot.${INDEX}') and i.indrelid = to_regclass('${TABLE}')
@@ -62,8 +65,10 @@ export async function applyMigrationTransaction(client, sql) {
   try {
     // The .sql header gives the locks. A wait for the blocks table gives up
     // after 10 seconds (55P03) rather than queue behind a long transaction with
-    // that table's writes queued behind this one. Nothing is half-applied.
+    // that table's writes queued behind this one; no statement runs past 30
+    // seconds, its waits included. Nothing is half-applied.
     await client.query("set local lock_timeout = '10s'");
+    await client.query("set local statement_timeout = '30s'");
     await client.query(sql);
     // The catalog's printers leave out `pilot.` when pilot is on the search_path; read with only the catalog on it.
     await client.query('set local search_path to pg_catalog');

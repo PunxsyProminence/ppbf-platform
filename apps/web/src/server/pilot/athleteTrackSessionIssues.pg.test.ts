@@ -250,7 +250,7 @@ describe('the migration', () => {
     ]);
     expect(constraints.map((constraint: unknown[]) => constraint[2])).toEqual([
       expect.stringMatching(/^FOREIGN KEY \(organization_id, block_id\) REFERENCES (pilot\.)?athlete_development_blocks\(organization_id, block_id\) ON DELETE CASCADE$/),
-      expect.stringMatching(/^FOREIGN KEY \(organization_id, issue_id\) REFERENCES (pilot\.)?workout_issues\(organization_id, issue_id\)$/),
+      expect.stringMatching(/^FOREIGN KEY \(organization_id, issue_id\) REFERENCES (pilot\.)?workout_issues\(organization_id, issue_id\) ON DELETE CASCADE$/),
       'PRIMARY KEY (organization_id, block_id, block_session_id)',
     ]);
     expect(indexes.map((index: unknown[]) => index[1])).toContain(
@@ -304,28 +304,57 @@ describe('what the keys hold', () => {
     await link(client, { org: OTHER_ORG, block: OTHER_ORG_BLOCK, issue: OTHER_ORG_ISSUE });
   });
 
-  test('a block takes its links with it, and an athlete takes the block, the issue and the link', async () => {
+  test('a block or an issue takes its links with it', async () => {
     const client = await database('ats_delete');
     await link(client, { block: START_ONE, issue: ISSUE_ONE });
     await link(client, { block: START_TWO, issue: ISSUE_TWO });
-    await expect(client.query('delete from pilot.workout_issues where issue_id = $1', [ISSUE_ONE])).rejects.toThrow(
-      /pilot_athlete_track_session_issues_issue_fk/,
-    );
     await client.query('delete from pilot.athlete_development_blocks where block_id = $1', [START_ONE]);
     expect((await links(client)).map((row) => row.block_id)).toEqual([START_TWO]);
-
-    await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    await client.query('delete from pilot.workout_issues where issue_id = $1', [ISSUE_TWO]);
     expect(await links(client)).toEqual([]);
-    const issues = await client.query('select count(*)::int as n from pilot.workout_issues where organization_id = $1', [ORG]);
-    expect(issues.rows[0].n).toBe(0);
   });
+
+  // PostgreSQL fires an athlete's cascades in the order of their trigger names,
+  // which end in object ids, so either table can go first. A no-action issue
+  // key refused the whole delete (and so the retention purge) when the issues
+  // went first. Re-creating a table's athlete key makes its cascade fire last.
+  test.each(['athlete_development_blocks', 'workout_issues'])(
+    'an athlete delete takes the blocks, issues and links, with the cascade to %s last',
+    async (last) => {
+      const client = await database(`ats_athlete_${last}`);
+      await link(client, { block: START_ONE, issue: ISSUE_ONE });
+      const key = `pilot_${last}_athlete_fk`;
+      await client.query(`alter table pilot.${last} drop constraint ${key}`);
+      await client.query(
+        `alter table pilot.${last} add constraint ${key} foreign key (organization_id, athlete_id)
+           references pilot.athletes(organization_id, athlete_id) on delete cascade`,
+      );
+      const order = await client.query(
+        `select tgconstrrelid::regclass::text as child from pg_trigger
+          where tgrelid = 'pilot.athletes'::regclass and tgfoid = '"RI_FKey_cascade_del"'::regproc
+            and tgconstrrelid in ('pilot.athlete_development_blocks'::regclass, 'pilot.workout_issues'::regclass)
+          order by tgname`,
+      );
+      expect(order.rows).toHaveLength(2);
+      expect(order.rows[1].child).toMatch(new RegExp(`${last}$`));
+
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+      const left = await client.query(
+        `select (select count(*)::int from ${TABLE}) as links,
+                (select count(*)::int from pilot.workout_issues where organization_id = $1) as issues,
+                (select count(*)::int from pilot.athlete_development_blocks where organization_id = $1) as blocks`,
+        [ORG],
+      );
+      expect(left.rows[0]).toEqual({ links: 0, issues: 0, blocks: 0 });
+    },
+  );
 });
 
 describe('the runner', () => {
   test('refuses a database the migration never reached', async () => {
     const client = await database('ats_gate', { migrated: false });
     await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
-      'ATHLETE_TRACK_SESSION_ISSUES_NOT_READY: columns_ready, pkey_ready, block_fk_ready, issue_fk_ready, issue_index_ready',
+      'ATHLETE_TRACK_SESSION_ISSUES_NOT_READY: columns_ready, pkey_ready, block_fk_ready, issue_fk_ready, constraint_count_ready, issue_index_ready',
     );
   });
 
@@ -344,7 +373,9 @@ describe('the runner', () => {
       [`alter table ${TABLE} alter column issued_at drop not null`, 'columns_ready'],
       [`${key('pkey')}, add constraint pilot_athlete_track_session_issues_pkey primary key (organization_id, block_session_id)`, 'pkey_ready'],
       [`${key('block_fk')}, add constraint pilot_athlete_track_session_issues_block_fk foreign key (organization_id, block_id) references pilot.athlete_development_blocks(organization_id, block_id)`, 'block_fk_ready'],
-      [key('issue_fk'), 'issue_fk_ready'],
+      // The shape that refuses an athlete delete when the issues cascade fires first.
+      [`${key('issue_fk')}, add constraint pilot_athlete_track_session_issues_issue_fk foreign key (organization_id, issue_id) references pilot.workout_issues(organization_id, issue_id)`, 'issue_fk_ready'],
+      [`alter table ${TABLE} add constraint stray check (block_id = 'z')`, 'constraint_count_ready'],
       [`drop index pilot.${index}; create index ${index} on ${TABLE}(issue_id)`, 'issue_index_ready'],
     ]) {
       await client.query(drift);
