@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
-import { DELETE } from './route';
-import { endMentorship, getMentorshipAthleteIds } from '@/src/server/pilot/achievements';
+import { DELETE, GET } from './route';
+import { endMentorship, getMentorshipAthleteIds, listMentorshipsForAthlete } from '@/src/server/pilot/achievements';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
@@ -10,6 +10,7 @@ jest.mock('@/src/server/pilot/achievements', () => ({
   ...jest.requireActual('@/src/server/pilot/achievements'),
   getMentorshipAthleteIds: jest.fn(),
   endMentorship: jest.fn(),
+  listMentorshipsForAthlete: jest.fn(),
 }));
 
 jest.mock('@/src/server/pilot/access', () => ({
@@ -28,6 +29,7 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockGet = getMentorshipAthleteIds as jest.Mock;
 const mockEnd = endMentorship as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
+const mockList = listMentorshipsForAthlete as jest.Mock;
 
 function principal() {
   return { accountId: 'acct-coach', role: 'coach', organizationId: 'org-a', athleteId: null };
@@ -109,5 +111,93 @@ describe('DELETE /api/pilot/achievements/mentorships', () => {
     expect(mockAccess).toHaveBeenCalledWith(expect.anything(), 'ath-also-mine');
     expect(mockEnd).toHaveBeenCalledTimes(1);
     expect(writePilotAuditEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
+  // The bug: a family entitled to one child was sent the whole pairing row,
+  // which carries the OTHER child's athlete id and the coach's free-text note.
+  // Made-up values only. The asked-about child is ath-own: the mentee in the
+  // first pairing, the mentor in the second.
+  const ROWS = [
+    {
+      mentorship_id: 'm-1',
+      mentor_athlete_id: 'ath-other-1',
+      mentor_name: 'Mentor Example',
+      mentee_athlete_id: 'ath-own',
+      mentee_name: 'Own Example',
+      started_on: '2026-11-01',
+      ended_on: null,
+      note: 'coach note one',
+    },
+    {
+      mentorship_id: 'm-2',
+      mentor_athlete_id: 'ath-own',
+      mentor_name: 'Own Example',
+      mentee_athlete_id: 'ath-other-2',
+      mentee_name: 'Mentee Example',
+      started_on: '2026-10-01',
+      ended_on: '2026-11-15',
+      note: 'coach note two',
+    },
+  ];
+
+  function as(role: string) {
+    mockRequirePrincipal.mockResolvedValue({
+      accountId: 'acct-1',
+      role,
+      organizationId: 'org-a',
+      athleteId: role === 'athlete' ? 'ath-own' : null,
+    });
+  }
+
+  function read(query = 'athlete_id=ath-own') {
+    return GET(new NextRequest(`https://ppbf.example/api/pilot/achievements/mentorships?${query}`));
+  }
+
+  beforeEach(() => {
+    mockList.mockResolvedValue(ROWS.map((row) => ({ ...row })));
+  });
+
+  describe.each(['parent', 'athlete'])('as %s', (role) => {
+    test("is sent neither the other child's athlete id nor the coach's note, and can still tell its side", async () => {
+      as(role);
+      const response = await read();
+
+      expect(response.status).toBe(200);
+      expect(mockAccess).toHaveBeenCalledWith(expect.objectContaining({ role }), 'ath-own');
+      expect(mockList).toHaveBeenCalledWith('org-a', 'ath-own');
+      const text = await response.text();
+      for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two']) {
+        expect(text).not.toContain(withheld);
+      }
+      const { items } = JSON.parse(text);
+      expect(items).toStrictEqual([
+        { ...ROWS[0], mentor_athlete_id: null, note: null },
+        { ...ROWS[1], mentee_athlete_id: null, note: null },
+      ]);
+      // The family screen's side test (AthleteAchievements.tsx).
+      expect(items.map((link: { mentor_athlete_id: string | null }) => link.mentor_athlete_id === 'ath-own')).toEqual([
+        false,
+        true,
+      ]);
+    });
+
+    test('a role named in the request changes nothing: the role is the session\'s', async () => {
+      as(role);
+      const text = await (await read('athlete_id=ath-own&role=coach')).text();
+      expect(text).not.toContain('ath-other-1');
+      expect(text).not.toContain('coach note one');
+    });
+  });
+
+  describe.each(['coach', 'organization_admin', 'admin'])('as %s', (role) => {
+    test('the answer is byte-for-byte the whole rows, as before', async () => {
+      as(role);
+      const response = await read();
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(JSON.stringify({ ok: true, items: ROWS }));
+    });
   });
 });
