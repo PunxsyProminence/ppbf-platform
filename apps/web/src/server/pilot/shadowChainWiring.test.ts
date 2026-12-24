@@ -23,6 +23,10 @@
  * WHAT A SCAN CANNOT SHOW. It finds text in a source file's code (comments are taken out first, so a mention in a
  * comment does not count). It does not show that the code runs, that a screen is reachable, or that a call succeeds;
  * and it misses a name built from pieces at run time, and anything outside apps/web.
+ * Both ways of being wrong were seen in review on 2026-12-24, in throwaway copies. Turning a whole pair red without
+ * fixing anything: a `where column = $n` read in a module that writes the table, a JSON.stringify of the key kept in
+ * storage, a POST to a sub-path through the same constant, and a string naming the call. Fixing it and turning only the
+ * "today" case red: a POST through a local helper, a body built in a function, and a call under an import alias.
  */
 
 import fs from 'node:fs';
@@ -77,7 +81,11 @@ function restOfCall(text: string, from: number, open = '(', close = ')'): string
   }
   return text.slice(from);
 }
-/** Whether a file's code sends the key in a request body: inside the object given to JSON.stringify. */
+/**
+ * Whether a file's code names the key inside an object literal given to JSON.stringify. That is the shape of a request
+ * body in this app, not proof of one: a JSON.stringify kept in storage reads the same, and a body built in a function and
+ * passed in is missed.
+ */
 function sendsInBody(file: string, key: string): boolean {
   const text = code(file);
   return [...text.matchAll(/JSON\.stringify\(\s*\{/g)].some((match) => (
@@ -206,7 +214,10 @@ describe('SIA-03: the ladder read reaches no screen', () => {
 describe('SIA-05: nothing gives the intervention ledger what the lesson engine reads from it', () => {
   // The two key columns: named today only by the lesson reader and the migration's runner.
   const READERS = ['scripts/pilot-apply-learning-loop-migration.mjs', 'src/server/pilot/lessonLedgerInputs.ts'];
-  /** The files that write a table (an insert or an update) and put the column in an insert's column list or assign it. */
+  /**
+   * The files that write a table (an insert or an update) and put the column in an insert's column list or assign it.
+   * Text shapes, not parsed SQL: in a file that writes the table, `column = $n` in a where clause reads as an assignment.
+   */
   const writing = (table: string, column: string) => SERVER.filter((file) => {
     const text = code(file);
     const insertLists = [...text.matchAll(new RegExp(`insert\\s+into\\s+pilot\\.${table}\\s*\\(([^)]*)\\)`, 'gi'))].map((match) => match[1]);

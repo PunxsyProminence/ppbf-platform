@@ -27,9 +27,12 @@
  * That shows the stages after it work when fed. It is not a claim that the chain reaches them.
  *
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
- * role, scope and Microsoft-session checks behind the sign-in run as written. Every request is one a screen sends: a second
- * coach joins a window as their own class screen does (a session of their own, the athlete marked here on it, then Open
- * for the same behaviour). Not real:
+ * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
+ * that screen's, with its body: a second coach joins a window as their own class screen does (a session of their own, the
+ * athlete marked here on it, then Open for the same behaviour). Five kinds of request here are sent by no screen, each
+ * marked where it is made: adding a behaviour name (SIA-01), saving the ladder (SIA-02), the free-form report (SIA-26),
+ * the pattern read asked for no day (to see its default), and the probes of what another coach's session answers
+ * (SIA-18). Not real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
  *   - the parse of a request's body where a route reads it with request.json(): done in this file's own realm (see
@@ -39,13 +42,18 @@
  *     own clock run as they are. So a class "on" an earlier day has that day only in its reports' observed time, which is
  *     all the tier engine reads; its session, presence mark and window rows carry the database's today. A session's
  *     date is in its request body, as the app sends it;
- *   - four values written by SQL because the app has no writer for what the next stage reads, each marked at the
- *     statement (the ledger's two keys and its start time, SIA-05; one drill assignment, SIA-13);
+ *   - five values written by SQL, each marked at the statement: the ledger's two keys, which no writer sets, and its
+ *     start time, which the route takes and no screen sends (SIA-05); and two drill assignments (SIA-13), written past
+ *     the app's assign route because that route needs a library drill this fixture does not have;
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
  *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
- *     cannot be called without one.
- * Two readings are taken by calling a module, not a route: the coach pair's agreement numbers (patternStanding.ts) and
- * the gap outcome (gapOutcome.ts, which has no route, SIA-11).
+ *     cannot be called without one;
+ *   - the three cases marked "no database" (SIA-22, SIA-23, SIA-27): they run the engines on readings made up in this
+ *     file, and SIA-22 on a made-up intervention and outcome as well.
+ * Some readings are taken by calling a module, not a route, because no route gives them: the coach pair's agreement
+ * numbers (patternStanding.ts), the bars in force and the gap bar's reader (learningPolicies.ts), the stored gap's rule
+ * and evidence (progression.ts), the ledger reader (lessonLedgerInputs.ts, SIA-04), the gap outcome (gapOutcome.ts,
+ * SIA-11), and the database's own date (db.ts, in the SIA-13 cases).
  *
  * The calendar is read once, when this file loads. A run that crosses the gym's midnight can fail for that reason alone;
  * the last case says so.
@@ -271,18 +279,24 @@ const behaviour = { main: '', held: '', freeForm: '' };
 const runContext = (runId: string) => ({ context: { params: Promise.resolve({ runId }) } });
 const windowContext = (windowId: string) => ({ context: { params: Promise.resolve({ windowId }) } });
 const tap = (who: Who, windowId: string, body: unknown) => call(who, patchWindow, `${WINDOWS}/${windowId}`, body, { method: 'PATCH', ...windowContext(windowId) });
-const finishRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, { action: 'finish' }, { method: 'PATCH', ...runContext(runId) });
+// The bodies the live-session screen sends: Finish names how the session ended (SessionScriptLiveDelivery.tsx finishBody),
+// and a presence tap carries how long ago it was made, the page that kept it and its own key (SessionRunPresence.tsx).
+const finishRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, { action: 'finish', run_state: 'completed' }, { method: 'PATCH', ...runContext(runId) });
+const markHere = (who: Who, runId: string) => call(who, postRunAthlete, `${RUNS}/${runId}/athletes`, {
+  athlete_id: ATHLETE, present: true, tapped_ms_ago: 0, page_id: `page-sia-${who}`, request_key: randomUUID(),
+}, runContext(runId));
 
 /**
  * Another coach joins the class's windows the way their own class screen lets them (SIA-18): they start a "No class"
  * session of their own, mark the athlete here on it, and press Open for the same behaviour. The answer is the first
  * coach's window, which their screen then reads. Returns their own session's id.
  */
-async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[]): Promise<string> {
+async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[], started?: (runId: string) => void): Promise<string> {
   const ownRun = await call(who, postRun, RUNS, {});
   expectStatus(ownRun, 201);
   const ownRunId = (ownRun.json.run as { run_id: string }).run_id;
-  expectStatus(await call(who, postRunAthlete, `${RUNS}/${ownRunId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(ownRunId)), 200);
+  started?.(ownRunId);
+  expectStatus(await markHere(who, ownRunId), 200);
   // The Join list their panel reads is their own session's, so it never shows the other coach's window.
   expect(await call(who, getWindows, `${WINDOWS}?sessionRunId=${ownRunId}`)).toMatchObject({ status: 200, json: { windows: [] } });
   for (const [index, plan] of plans.entries()) {
@@ -304,7 +318,8 @@ async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[])
  * One class on one gym day, as the live-session screen runs it: coach A starts a plain session, marks the athlete here,
  * and opens one sampled window per behaviour; every other coach named joins from their own screen; each chance is tapped
  * by the coaches named; the windows are closed and the sessions finished. Every step is a request a screen sends. The
- * clock moves on a minute for each chance.
+ * clock moves on a minute for each chance. If a step fails, the sessions are still finished before the failure is
+ * passed on: a session left live would stop the next class from starting, and that failure would hide this one.
  */
 async function runClass(day: string, plans: WindowPlan[], startMinute = 0, whileOpen?: (live: LiveClass) => Promise<void>): Promise<LiveClass> {
   let minute = startMinute;
@@ -312,31 +327,36 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
     const started = await call('coach-a', postRun, RUNS, {});
     expectStatus(started, 201);
     const runId = (started.json.run as { run_id: string }).run_id;
-    expectStatus(await call('coach-a', postRunAthlete, `${RUNS}/${runId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(runId)), 200);
+    // Every session this class starts, coach A's first; they are finished in reverse, coach A's last.
+    const sessions: [Who, string][] = [['coach-a', runId]];
     const windowIds: string[] = [];
-    for (const plan of plans) {
-      const opened = await call('coach-a', postWindow, WINDOWS, {
-        athleteId: ATHLETE, behaviourKey: plan.behaviourKey, sessionRunId: runId, attemptContext: plan.setting, taskConstraint: 'controlled',
-        chances: plan.taps.length,
-      });
-      expectStatus(opened, 201);
-      windowIds.push((opened.json.window as { window_id: string }).window_id);
-    }
     const live = { runId, windowIds };
-    await whileOpen?.(live);
-    const others = [...new Set(plans.flatMap((plan) => plan.taps.flatMap(({ by }) => by)))].filter((who) => who !== 'coach-a');
-    const ownRuns: [Who, string][] = [];
-    for (const who of others) ownRuns.push([who, await joinFromOwnScreen(who, live, plans)]);
-    for (const [index, plan] of plans.entries()) {
-      for (const [chance, { polarity, by }] of plan.taps.entries()) {
-        minute += 1;
-        jest.setSystemTime(new Date(middayAtGym(day, minute)));
-        for (const who of by) expectStatus(await tap(who, windowIds[index], { action: 'tap', chance: chance + 1, polarity }), 200);
+    try {
+      expectStatus(await markHere('coach-a', runId), 200);
+      for (const plan of plans) {
+        const opened = await call('coach-a', postWindow, WINDOWS, {
+          athleteId: ATHLETE, behaviourKey: plan.behaviourKey, sessionRunId: runId, attemptContext: plan.setting, taskConstraint: 'controlled',
+          chances: plan.taps.length,
+        });
+        expectStatus(opened, 201);
+        windowIds.push((opened.json.window as { window_id: string }).window_id);
       }
-      expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
+      await whileOpen?.(live);
+      const others = [...new Set(plans.flatMap((plan) => plan.taps.flatMap(({ by }) => by)))].filter((who) => who !== 'coach-a');
+      for (const who of others) await joinFromOwnScreen(who, live, plans, (ownRunId) => sessions.push([who, ownRunId]));
+      for (const [index, plan] of plans.entries()) {
+        for (const [chance, { polarity, by }] of plan.taps.entries()) {
+          minute += 1;
+          jest.setSystemTime(new Date(middayAtGym(day, minute)));
+          for (const who of by) expectStatus(await tap(who, windowIds[index], { action: 'tap', chance: chance + 1, polarity }), 200);
+        }
+        expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
+      }
+    } catch (error) {
+      for (const [who, sessionId] of [...sessions].reverse()) await finishRun(who, sessionId).catch(() => undefined);
+      throw error;
     }
-    for (const [who, ownRunId] of ownRuns) expectStatus(await finishRun(who, ownRunId), 200);
-    expectStatus(await finishRun('coach-a', runId), 200);
+    for (const [who, sessionId] of [...sessions].reverse()) expectStatus(await finishRun(who, sessionId), 200);
     return live;
   });
 }
@@ -380,6 +400,7 @@ async function pairOf(behaviourKey: string) {
   return { pairedJudgments: pair.pairedJudgments, calibrated: pair.calibrated, recent: { pairedJudgments: pair.recent.pairedJudgments, observedAgreement: pair.recent.observedAgreement, kappa: pair.recent.kappa } };
 }
 
+// No screen, script or job sends this request (SIA-02): the test is the ladder writer's only caller.
 const saveLadder = () => call('coach-a', postKnowledgeLadder, '/api/pilot/coach/knowledge-ladder', { athleteId: ATHLETE, behaviourKey: behaviour.main });
 const readProjection = (who: Who = 'coach-a') => call(who, postKnowledgeProjection, '/api/pilot/shadow/knowledge-projection', { limit: 10 });
 const snapshots = () => count('select count(*)::int as n from pilot.knowledge_ladder_snapshots where organization_id = $1', [ORG]);
@@ -550,8 +571,9 @@ describe('track A: classes and taps to a ladder snapshot', () => {
       const own = await call('coach-b', getRuns, RUNS);
       expectStatus(own, 200);
       expect(own.json.run).toBeNull();
-      // Coach A's session reads as missing to coach B: they cannot mark anyone here on it.
-      const mark = await call('coach-b', postRunAthlete, `${RUNS}/${runId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(runId));
+      // The next two requests are probes: no screen sends them, because no screen hands coach B another coach's
+      // session id. Coach A's session reads as missing to coach B: they cannot mark anyone here on it.
+      const mark = await markHere('coach-b', runId);
       expect(mark).toMatchObject({ status: 404, json: { error: 'SESSION_RUN_NOT_FOUND' } });
       // The list route would show coach B the session's open windows, given its id. No screen asks with another
       // coach's session id, so this is the server's answer only.
@@ -652,7 +674,8 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     });
     // The writer's review point is the one the pattern read takes when it is asked for no day (its default), and the
     // instant it answers with when asked for that day by name. (The coach's review screen opens on this day and can be
-    // turned to an earlier one; the writer always takes this one.)
+    // turned to an earlier one; the writer always takes this one.) The screen always names a day, so the read below,
+    // which names none, is a probe of the route's default and not a screen's request.
     const byDefault = await call('coach-a', getBehaviourPatterns, `/api/pilot/coach/behaviour-patterns?athleteId=${ATHLETE}`);
     expect(byDefault).toMatchObject({ status: 200, json: { reviewDate: REVIEW_DAY, asOf: saved.json.asOf } });
     const read = await patterns();
@@ -715,6 +738,7 @@ describe('track A: classes and taps to a ladder snapshot', () => {
   });
 
   test('SIA-26 today: the free-form report route files a paired report, and takes a session day and a moment on different days', async () => {
+    // No screen posts to this route (the audit's wiring map, row A2): these two requests are the test's own.
     const report = {
       athleteId: ATHLETE, behaviourKey: behaviour.freeForm, sessionDate: dayFromToday(-9), attemptContext: 'session', taskConstraint: 'controlled',
       polarity: 'occurrence', attributionTarget: 'athlete', attributionCertainty: 'probable',
@@ -759,6 +783,8 @@ describe('track A: classes and taps to a ladder snapshot', () => {
   });
 
   test.failing('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
+    // Only on the record the "today" case made: if its two taps were never filed, this must not read as fixed.
+    expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     // The window before this one (judgments 2 to 31) still held one agreed "not shown": kappa 1, agreement 1, calibrated.
     expect((await pairOf(behaviour.main)).calibrated).toBe(true);
     // With the pair counting, the record is 32 chances, 30 shown, on nine days in three settings.
@@ -1046,8 +1072,9 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
 
   test('the coach confirms it through the gaps route: one gap, stored with the rule and its evidence', async () => {
     const [card] = (await board()).filter((item) => item.athlete_id === ATHLETE);
+    // The body the board sends on Confirm (app/coach/progression-intelligence/page.tsx).
     const sent = {
-      athlete_id: ATHLETE, gap_type: card.gap_type, gap_description: card.suggested_description,
+      athlete_id: ATHLETE, gap_type: card.gap_type, gap_description: card.suggested_description, severity: 'medium',
       detected_from: `deterministic_rule:${card.rule}`, detection_data: card.evidence,
     };
     const filed = await call('coach-a', postGap, '/api/pilot/progression/gaps', sent);
@@ -1198,32 +1225,39 @@ describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the r
   /** The date the app's own SQL sees in that zone (asked through the app's pool). */
   const databaseDayIn = (zone: string) => withDatabaseZone(zone, () => queryOne<{ day: string }>(`select now()::date::text as day`));
 
-  test('a drill assignment due on the gym\'s today is on file (the row is written by SQL)', async () => {
+  const YESTERDAY = dayFromToday(-1);
+  /** The one card rule 3 raises for the athlete: how many assignments it calls overdue, the oldest due yesterday. */
+  const counted = (count: number) => [{ rule: 'assignments_stalled', evidence: { stalled_count: count, oldest_due_date: YESTERDAY } }];
+
+  test('two drill assignments are on file, one due on the gym\'s yesterday and one due on its today (the rows are written by SQL)', async () => {
+    // A gap for the assignments to hang on, filed through the route. This step is a fixture, not a screen's request.
     const filed = await call('coach-a', postGap, '/api/pilot/progression/gaps', {
       athlete_id: ATHLETE, gap_type: 'technique', gap_description: 'Fixture gap filed by hand (synthetic)',
     });
     expectStatus(filed, 201);
-    // The assign route needs a library drill with its cues; the rule reads only this row.
-    await db.query(
-      `insert into pilot.drill_assignments (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description, due_date)
-       values ('assignment-sia-13', $1, $2, $3, $4, 'Fixture drill (synthetic)', 'fixture', $5::date)`,
-      [ORG, filed.json.gap_id, ATHLETE, COACH_A, TODAY]);
+    // The app's assign route needs a library drill with its cues, which this fixture has none of; rule 3 reads only
+    // these rows. One is overdue by the gym's day and one is not, so each answer below is a count, never an empty board.
+    for (const [id, due] of [['assignment-sia-13-yesterday', YESTERDAY], ['assignment-sia-13-today', TODAY]]) {
+      await db.query(
+        `insert into pilot.drill_assignments (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description, due_date)
+         values ($1, $2, $3, $4, $5, 'Fixture drill (synthetic)', 'fixture', $6::date)`,
+        [id, ORG, filed.json.gap_id, ATHLETE, COACH_A, due]);
+    }
     expect((await databaseDayIn(GYM_TIME_ZONE))?.day).toBe(TODAY);
     expect((await databaseDayIn(aDayAheadOfTheGym()))?.day).toBe(dayFromToday(1));
   });
 
-  test('with the database on the gym\'s own day, the board does not call work due today overdue', async () => {
-    expect(await withDatabaseZone(GYM_TIME_ZONE, overdueCards)).toEqual([]);
+  test('with the database on the gym\'s own day, rule 3 counts the work due yesterday and not the work due today', async () => {
+    expect(await withDatabaseZone(GYM_TIME_ZONE, overdueCards)).toMatchObject(counted(1));
   });
 
-  test('SIA-13 today: with the database\'s date a day ahead of the gym\'s, rule 3 calls work due today overdue', async () => {
-    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject([
-      { rule: 'assignments_stalled', evidence: { stalled_count: 1, oldest_due_date: TODAY } },
-    ]);
+  test('SIA-13 today: with the database\'s date a day ahead of the gym\'s, rule 3 also calls the work due today overdue', async () => {
+    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(2));
   });
 
   test.failing('SIA-13: rule 3 judges "overdue" by the gym\'s day, whatever day the database is on', async () => {
-    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toEqual([]);
+    // The same answer as on the gym's own day. A change that merely stops reporting these rows fails the case above.
+    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(1));
   });
 });
 
