@@ -2,6 +2,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import ActivatePage from './page';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: jest.fn() }) }));
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
@@ -16,6 +17,8 @@ test('posts the one-time code with the athlete-chosen PIN and never puts the cod
     requests.push({ url, body: JSON.parse(String(init?.body)) });
     return { ok: true, json: async () => ({ ok: true, account_id: 'ath-login', signed_in: true }) } as Response;
   }) as never;
+  const told = jest.fn();
+  const off = subscribeSessionChange(told);
 
   render(<ActivatePage />);
   fireEvent.change(screen.getByLabelText('Activation code'), { target: { value: 'ABCD-2345-EFGH' } });
@@ -28,6 +31,8 @@ test('posts the one-time code with the athlete-chosen PIN and never puts the cod
   expect(requests[0]).toEqual({ url: '/api/pilot/auth/activate', body: { code: 'ABCD-2345-EFGH', pin: '482913' } });
   expect(requests[0].url).not.toContain('ABCD');
   expect(await screen.findByText(/ath-login/i)).toBeTruthy();
+  expect(told).toHaveBeenCalledTimes(1);
+  off();
 });
 
 /* A REJECTED PIN IS FIXED WHERE THE ATHLETE IS STANDING.

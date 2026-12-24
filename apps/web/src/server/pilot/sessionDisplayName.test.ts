@@ -1,15 +1,15 @@
 import type { PilotPrincipal } from './auth';
-import { withTransaction } from './db';
+import { withSpareTransaction } from './db';
 import { readSessionDisplayName } from './sessionDisplayName';
 
 // The rows themselves, and who they belong to, are proved on real PostgreSQL in
 // sessionDisplayName.pg.test.ts. Here: what is made of one row, and the limits.
 jest.mock('./db', () => ({
   ...jest.requireActual('./db'),
-  withTransaction: jest.fn(),
+  withSpareTransaction: jest.fn(),
 }));
 
-const mockTransaction = jest.mocked(withTransaction);
+const mockTransaction = jest.mocked(withSpareTransaction);
 const clientQuery = jest.fn();
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
@@ -31,7 +31,7 @@ function answer(row: Record<string, string | null>) {
 }
 
 beforeEach(() => {
-  mockTransaction.mockImplementation((fn) => fn({ query: clientQuery } as never));
+  mockTransaction.mockImplementation((_acquireMs, fn) => fn({ query: clientQuery } as never));
 });
 
 afterEach(() => {
@@ -94,12 +94,10 @@ test.each([
   ['athlete_name', 'athlete'],
   ['parent_name', 'parent'],
   ['staff_name', 'coach'],
-])('an email address or the account id stored as %s is passed over for the next name', async (column, role) => {
-  for (const bad of ['kid@example.com', 'Test <kid@example.com>', 'Sign-In-ID', 'Coach sign-in-id']) {
+])('an email address, or text holding the account id, stored as %s is passed over for the next name', async (column, role) => {
+  for (const bad of ['kid@example.com', 'Test <kid@example.com>', 'Sign-In-ID', 'Test Person (sign-in-id)', 'SIGN-IN-ID Test']) {
     answer({ ...NOTHING, [column]: bad, login_email: 'pat.office@example.com' });
     const name = await readSessionDisplayName(principal({ role: role as PilotPrincipal['role'], accountId: 'sign-in-id' }));
-    // "Coach sign-in-id" is only the account id once the title is off, as typed staff names are read.
-    if (bad === 'Coach sign-in-id' && column !== 'staff_name') continue;
     expect(name).toBe('Pat Office');
   }
 });
@@ -114,4 +112,11 @@ test('a title in the login is not said twice beside the role', async () => {
   answer({ ...NOTHING, login_email: 'coach.dave@example.com' });
 
   await expect(readSessionDisplayName(principal())).resolves.toBe('Dave');
+});
+
+test('a pool with nothing to spare gives the role alone, and waits no longer than half a second for one', async () => {
+  mockTransaction.mockResolvedValue(null);
+
+  await expect(readSessionDisplayName(principal())).resolves.toBeNull();
+  expect(mockTransaction.mock.calls[0][0]).toBe(500);
 });

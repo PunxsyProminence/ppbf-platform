@@ -6,6 +6,7 @@
  */
 
 import { endThisSession, endThisSessionWithOutcome, signOutsAnswered } from './signOut';
+import { subscribeSessionChange } from './sessionChanged';
 
 type Held = { resolve: (status: number) => void; reject: () => void };
 
@@ -81,5 +82,27 @@ describe('SIGNOUT-3: signOutsAnswered', () => {
       credentials: 'include',
       keepalive: true,
     });
+  });
+});
+
+// Every sign-out control goes through endThisSession, /login?logout=true and
+// the tablet's idle sign-out included.
+describe('a sign-out that ended the session says so', () => {
+  const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  test.each<[number, number]>([[200, 1], [401, 1], [500, 0], [503, 0]])('on a %i: %i times', async (status, times) => {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { addEventListener: () => {}, removeEventListener: () => {}, localStorage: { setItem: () => {} } },
+    });
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
+    const fetcher = (async () => ({ ok: status < 300, status })) as unknown as typeof fetch;
+    await endThisSession(fetcher);
+    await Promise.resolve();
+
+    expect(told).toHaveBeenCalledTimes(times);
+    off();
+    if (realWindow) Object.defineProperty(globalThis, 'window', realWindow);
+    else delete (globalThis as { window?: unknown }).window;
   });
 });

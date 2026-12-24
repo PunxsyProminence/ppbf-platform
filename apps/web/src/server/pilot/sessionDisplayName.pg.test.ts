@@ -37,6 +37,7 @@ let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<u
 let client: Client;
 let readSessionDisplayName: (principal: PilotPrincipal) => Promise<string | null>;
 let closePool: () => Promise<void>;
+let withPoolClient: <T>(fn: () => Promise<T>) => Promise<T>;
 let logged: jest.SpyInstance;
 
 function connectionStringFor(database: string): string {
@@ -162,7 +163,7 @@ beforeAll(async () => {
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor('own_name');
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   ({ readSessionDisplayName } = await import('./sessionDisplayName'));
-  ({ closePool } = await import('./db'));
+  ({ closePool, withPoolClient } = await import('./db'));
   logged = jest.spyOn(console, 'error').mockImplementation(() => {});
 
   for (const org of [GYM_A, GYM_B]) {
@@ -292,4 +293,31 @@ test('a locked table costs the name within the bound, and the session check goes
   }
   expect(Date.now() - started).toBeLessThan(1500);
   expect(logged).toHaveBeenCalledWith({ event: 'pilot-session-display-name-unavailable', code: '55P03' });
+});
+
+test('with every pooled connection taken the name is skipped at once, nothing is left queued, and it returns after', async () => {
+  const guardian: PilotPrincipal = {
+    accountId: 'acct-guardian', role: 'parent', organizationId: GYM_A, athleteId: null,
+    sessionToken: 'opaque-token', authProvider: 'microsoft',
+  };
+  const before = await readSessionDisplayName(guardian);
+  expect(before).not.toBeNull();
+
+  let free!: () => void;
+  const held = new Promise<void>((resolve) => { free = resolve; });
+  let taken = 0;
+  const holders = Array.from({ length: 10 }, () => withPoolClient(async () => {
+    taken += 1;
+    await held;
+  }));
+  try {
+    while (taken < 10) await new Promise((resolve) => setTimeout(resolve, 10));
+    const started = Date.now();
+    await expect(readSessionDisplayName(guardian)).resolves.toBeNull();
+    expect(Date.now() - started).toBeLessThan(200);
+  } finally {
+    free();
+    await Promise.all(holders);
+  }
+  await expect(readSessionDisplayName(guardian)).resolves.toBe(before);
 });

@@ -23,6 +23,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import SignInPanel from './SignInPanel';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 /* The `?error=` a refusal redirect arrives with. A plain mutable value rather
    than a jest mock: `jest.clearAllMocks()` below clears calls but not a queued
@@ -1071,6 +1072,26 @@ describe('SIGNOUT-3: a sign-in on /login?logout=true waits for the sign-out answ
 
     await answerSignOut({ status: 200 });
     expect(callsTo(path)).toHaveLength(1);
+  });
+
+  test.each<[string, number, number, number]>([
+    ['Account ID & PIN', 0, 200, 1],
+    ['password', 1, 200, 1],
+    ['email link', 2, 202, 0],
+    ['a refused PIN', 0, 401, 0],
+  ])('%s: says the session changed only when a session now exists, before asking who', async (_name, door, status, times) => {
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
+    const path = doors[door][1];
+    doorAnswers[path] = { status, body: { role: 'athlete' } };
+    const { container } = await renderPanel();
+    await act(async () => { doors[door][2](container); });
+    // A sign-out that was refused says nothing itself.
+    await answerSignOut({ status: 500 });
+
+    expect(callsTo(path)).toHaveLength(1);
+    expect(told).toHaveBeenCalledTimes(times);
+    off();
   });
 
   test.each<[string, Answer]>([

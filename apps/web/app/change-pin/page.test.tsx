@@ -29,6 +29,7 @@ jest.mock('@/components/roleSession', () => ({
 }));
 
 import ChangePinPage from './page';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 const originalFetch = global.fetch;
 
@@ -243,6 +244,8 @@ describe('/change-pin Logout says when it did not sign out', () => {
      session itself) and keeps its order: the done screen, then /login. */
   test('a saved PIN still shows the done screen, then goes to /login, without a logout request', async () => {
     jest.useFakeTimers();
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
     try {
       render(<ChangePinPage />);
       fireEvent.change(screen.getByLabelText('Your current PIN'), { target: { value: '111111' } });
@@ -253,6 +256,8 @@ describe('/change-pin Logout says when it did not sign out', () => {
       });
 
       expect(screen.getByRole('heading', { level: 1, name: 'PIN updated' })).toBeTruthy();
+      expect(told).toHaveBeenCalledTimes(1);
+      off();
       expect(push).not.toHaveBeenCalled();
       act(() => { jest.advanceTimersByTime(1800); });
       expect(push).toHaveBeenCalledWith('/login');
