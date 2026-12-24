@@ -8,23 +8,29 @@
  * PostgreSQL suites (scripts/ci-classify-paths.mjs); this file runs with `npm test` on every code change.
  *
  * Per break, named with its id (SIA-nn):
- *   "SIA-nn today"  what the sources hold today, pinned exactly, so any change is seen;
- *   test.failing    the state the audit's fix asks for. Jest reports it green while it fails and red once it passes.
+ *   "SIA-nn today"  what the sources hold today, pinned exactly, so any new mention is seen;
+ *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
+ *                   Jest reports it green while that is missing and red once it is there.
  *
- * WHEN A PAIR GOES RED, THE BREAK WAS FIXED: replace both cases with a test of the new caller, writer or screen. If ONLY
- * a "today" case goes red, the sources changed in a way the expected failure could not recognise (a fix made another
- * way, or a new mention that is not a fix): read the change and rewrite the pair. A "today" case with no expected
- * failure beside it pins a fact the audit relies on that is by design.
+ * HOW TO READ RED. A scan sees text, so red here always means "read the change":
+ *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
+ *     reachable and does what the finding asks. If it is, replace both cases with a test of the new caller, writer or
+ *     screen;
+ *   - only the "today" case is red: something new names it without being that (a re-export, a read, a display), or a
+ *     fix was made in a shape the expected failure does not recognise. Update the pin, or rewrite the pair.
+ * A "today" case with no expected failure beside it pins a fact the audit relies on that is by design or by ruling.
  *
- * WHAT A SCAN CANNOT SHOW. It finds a name written in a source file's code (comments are taken out first, so a mention
- * in a comment does not count). It does not show that the code runs, that a screen is reachable, or that a call
- * succeeds; and it misses a name built from pieces at run time, and anything outside apps/web.
+ * WHAT A SCAN CANNOT SHOW. It finds text in a source file's code (comments are taken out first, so a mention in a
+ * comment does not count). It does not show that the code runs, that a screen is reachable, or that a call succeeds;
+ * and it misses a name built from pieces at run time, and anything outside apps/web.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 const WEB_ROOT = path.resolve(__dirname, '../../..');
+const SOURCE = /\.(ts|tsx|mjs)$/;
+const TEST = /\.test\.(ts|tsx|mjs)$/;
 
 /** Every non-test .ts, .tsx and .mjs file under the given folders of apps/web, as paths from apps/web, sorted. */
 function sources(roots: readonly string[], skip: readonly string[] = []): string[] {
@@ -34,7 +40,7 @@ function sources(roots: readonly string[], skip: readonly string[] = []): string
       const relative = `${folder}/${entry.name}`;
       if (skip.some((prefix) => relative === prefix || relative.startsWith(`${prefix}/`))) continue;
       if (entry.isDirectory()) walk(relative);
-      else if (/\.(ts|tsx|mjs)$/.test(entry.name) && !/\.test\.(ts|tsx|mjs)$/.test(entry.name)) found.push(relative);
+      else if (SOURCE.test(entry.name) && !TEST.test(entry.name)) found.push(relative);
     }
   };
   for (const root of roots) walk(root);
@@ -56,11 +62,36 @@ function code(file: string): string {
 }
 /** The files whose code (not comments) holds the text. */
 const naming = (files: readonly string[], needle: string) => files.filter((file) => code(file).includes(needle));
+/** The files whose code calls the function: its name, then an opening bracket. */
+const calling = (files: readonly string[], name: string) => files.filter((file) => new RegExp(`\\b${name}\\s*\\(`).test(code(file)));
+
+/** The text from `from` to the bracket that closes the one already open there, or to the end of the statement. */
+function restOfCall(text: string, from: number, open = '(', close = ')'): string {
+  let depth = 1;
+  for (let index = from; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === open) depth += 1;
+    else if (char === close) depth -= 1;
+    else if (char === ';' && open === '(') return text.slice(from, index);
+    if (depth === 0) return text.slice(from, index);
+  }
+  return text.slice(from);
+}
+/** Whether a file's code sends the key in a request body: inside the object given to JSON.stringify. */
+function sendsInBody(file: string, key: string): boolean {
+  const text = code(file);
+  return [...text.matchAll(/JSON\.stringify\(\s*\{/g)].some((match) => (
+    new RegExp(`(^|[\\s{,])${key}\\s*[:,}]|(^|[\\s{,])${key}\\s*$`).test(restOfCall(text, match.index + match[0].length, '{', '}'))
+  ));
+}
 
 // Screens and the code they load: everything a browser runs. Route handlers (app/api) are the callee side.
 const CLIENT = sources(['app', 'components', 'lib', 'src/client', 'src/lib', 'src/shared'], ['app/api']);
-// Everything that could call a server function or a route: the server modules, the route handlers and the scripts.
-const SERVER = sources(['app', 'src', 'scripts']);
+// Everything that could call a server function or a route: the server modules, the route handlers, the scripts, and
+// the files at the root of apps/web (instrumentation.ts is where a background job would be registered).
+const ROOT_FILES = fs.readdirSync(WEB_ROOT, { withFileTypes: true })
+  .filter((entry) => entry.isFile() && SOURCE.test(entry.name) && !TEST.test(entry.name)).map((entry) => entry.name).sort();
+const SERVER = [...sources(['app', 'src', 'scripts']), ...ROOT_FILES];
 
 // ── a server function that nothing calls ────────────────────────────────────
 interface Probe {
@@ -75,25 +106,25 @@ interface Probe {
 const UNCALLED: readonly Probe[] = [
   {
     id: 'SIA-04',
-    fixed: 'the lesson engine has a caller outside its own module',
+    fixed: 'something outside its own module calls the lesson engine',
     needle: 'evaluateValidatedAthleteLesson',
     today: ['src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts'],
   },
   {
     id: 'SIA-04',
-    fixed: 'the lesson-bar converter has a caller',
+    fixed: 'something calls the lesson-bar converter',
     needle: 'convertLessonBar',
     today: ['src/server/pilot/lessonPolicyConverter.ts'],
   },
   {
     id: 'SIA-04',
-    fixed: 'the intervention-ledger reader for lessons has a caller',
+    fixed: 'something calls the intervention-ledger reader for lessons',
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
   },
   {
     id: 'SIA-11',
-    fixed: 'the gap outcome has a caller (the staff results read of U5 design 7.1)',
+    fixed: 'something calls the gap outcome (the staff results read of U5 design 7.1)',
     needle: 'assessGapOutcome',
     today: ['src/server/pilot/gapOutcome.ts'],
   },
@@ -105,16 +136,26 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   });
 
   test.failing(`${id}: ${fixed}`, () => {
-    expect(naming(SERVER, needle).length).toBeGreaterThan(today.length);
+    expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
   });
 });
 
-describe('SIA-01: no screen adds a behaviour name', () => {
+describe('SIA-01: no screen adds a behaviour name, and nothing retires one', () => {
   const route = '/api/pilot/coach/behaviour-keys';
   /** Every line of screen code that names the route: the file and the line. */
   const mentions = () => CLIENT.flatMap((file) => code(file).split('\n').filter((line) => line.includes(route)).map((line) => [file, line.trim()]));
-  // A request to the route that sets the POST method in the same call: the path, then an options object naming POST.
-  const posts = (file: string) => /\/api\/pilot\/coach\/behaviour-keys['"`]\s*,\s*\{[^{}]{0,300}method:\s*['"`]POST['"`]/.test(code(file));
+  /**
+   * Whether a file's code makes a POST request to the route: the path (written out, or held in a constant, as this
+   * screen holds its other route), then `method: 'POST'` inside the same call.
+   */
+  function posts(file: string): boolean {
+    const text = code(file);
+    const uses = [...text.matchAll(/\/api\/pilot\/coach\/behaviour-keys['"`]/g)].map((match) => match.index + match[0].length);
+    for (const [, name] of text.matchAll(/const\s+(\w+)\s*=\s*['"`]\/api\/pilot\/coach\/behaviour-keys['"`]/g)) {
+      for (const match of text.matchAll(new RegExp(`\\b${name}\\b(?!\\s*=)`, 'g'))) uses.push(match.index + match[0].length);
+    }
+    return uses.some((end) => /method:\s*['"`]POST['"`]/.test(restOfCall(text, end)));
+  }
 
   test('SIA-01 today: the one line of screen code that names the route reads the list', () => {
     expect(mentions()).toEqual([['components/BehaviourSampleWindow.tsx', "call('/api/pilot/coach/behaviour-keys'),"]]);
@@ -124,22 +165,25 @@ describe('SIA-01: no screen adds a behaviour name', () => {
   test.failing('SIA-01: a screen posts a new name to the behaviour-names route', () => {
     expect(CLIENT.filter(posts).length).toBeGreaterThan(0);
   });
+
+  test('SIA-01 today: the only statement that changes a behaviour name is the purge\'s label scrub, so nothing retires one', () => {
+    expect(SERVER.filter((file) => /update\s+pilot\.behaviour_keys\b/i.test(code(file)))).toEqual(['scripts/pilot-cleanup-deleted-data.mjs']);
+  });
 });
 
 describe('SIA-02: nothing calls the ladder writer', () => {
   const route = '/api/pilot/coach/knowledge-ladder';
-  const viaRoute = () => naming([...CLIENT, ...sources(['scripts'])], route);
+  const viaRoute = () => naming([...CLIENT, ...sources(['scripts']), ...ROOT_FILES], route);
   // Its one server caller is its own route; a job that called the writer directly would be a second.
-  const viaServer = () => naming(SERVER, 'writePatternSnapshots');
   const ownFiles = ['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderWriter.ts'];
 
-  test('SIA-02 today: no screen or script names the writer\'s route, and the writer\'s only caller is that route', () => {
+  test('SIA-02 today: no screen, script or root file names the writer\'s route, and only the route and the writer name the writer', () => {
     expect(viaRoute()).toEqual([]);
-    expect(viaServer()).toEqual(ownFiles);
+    expect(naming(SERVER, 'writePatternSnapshots')).toEqual(ownFiles);
   });
 
-  test.failing('SIA-02: a screen or script calls the writer\'s route, or a server job calls the writer', () => {
-    expect(viaRoute().length + viaServer().length).toBeGreaterThan(ownFiles.length);
+  test.failing('SIA-02: a screen or script names the writer\'s route, or a server job calls the writer', () => {
+    expect(viaRoute().length + calling(SERVER, 'writePatternSnapshots').filter((file) => !ownFiles.includes(file)).length).toBeGreaterThan(0);
   });
 });
 
@@ -159,47 +203,57 @@ describe('SIA-03: the ladder read reaches no screen', () => {
   });
 });
 
-describe('SIA-05: nothing writes what the lesson engine reads from the intervention ledger', () => {
-  // The two key columns: named today only by the lesson reader's own files and the migration's runner.
+describe('SIA-05: nothing gives the intervention ledger what the lesson engine reads from it', () => {
+  // The two key columns: named today only by the lesson reader and the migration's runner.
   const READERS = ['scripts/pilot-apply-learning-loop-migration.mjs', 'src/server/pilot/lessonLedgerInputs.ts'];
-  const settingKey = () => naming(SERVER, 'trained_task_context_key');
-  const protocolBehaviour = () => naming(SERVER, 'intervention_protocols').filter((file) => code(file).includes('behaviour_key'));
-  // The start time: screen code names it only where a list reads it back.
-  const startTime = () => naming(CLIENT, 'actual_start');
-
-  test('SIA-05 today: only the reader and the migration runner name the two key columns', () => {
-    expect(settingKey()).toEqual(READERS);
-    expect(protocolBehaviour()).toEqual(READERS);
+  /** The files that write a table (an insert or an update) and put the column in an insert's column list or assign it. */
+  const writing = (table: string, column: string) => SERVER.filter((file) => {
+    const text = code(file);
+    const insertLists = [...text.matchAll(new RegExp(`insert\\s+into\\s+pilot\\.${table}\\s*\\(([^)]*)\\)`, 'gi'))].map((match) => match[1]);
+    const writesTable = insertLists.length > 0 || new RegExp(`update\\s+pilot\\.${table}\\b`, 'i').test(text);
+    return writesTable && (insertLists.some((list) => new RegExp(`\\b${column}\\b`).test(list)) || new RegExp(`\\b${column}\\s*=`).test(text));
   });
 
-  test.failing('SIA-05: a writer fills the protocol\'s behaviour and the execution\'s trained setting', () => {
-    expect(settingKey().length).toBeGreaterThan(READERS.length);
-    expect(protocolBehaviour().length).toBeGreaterThan(READERS.length);
+  test('SIA-05 today: only the reader and the migration runner name the two key columns, and no writer of either table sets one', () => {
+    expect(naming(SERVER, 'trained_task_context_key')).toEqual(READERS);
+    expect(naming(SERVER, 'intervention_protocols').filter((file) => code(file).includes('behaviour_key'))).toEqual(READERS);
+    expect(writing('intervention_executions', 'trained_task_context_key')).toEqual([]);
+    expect(writing('intervention_protocols', 'behaviour_key')).toEqual([]);
+    // The control: the same scan finds the writer of a column that is written.
+    expect(writing('intervention_executions', 'actual_start')).toEqual(['src/server/pilot/interventionExecutions.ts']);
   });
 
-  test('SIA-05 today: no screen sends an execution\'s start time (the one file naming it reads it)', () => {
-    expect(startTime()).toEqual(['src/lib/missToMake.ts']);
+  test.failing('SIA-05: a writer sets the protocol\'s behaviour and the execution\'s trained setting', () => {
+    expect(writing('intervention_executions', 'trained_task_context_key').length).toBeGreaterThan(0);
+    expect(writing('intervention_protocols', 'behaviour_key').length).toBeGreaterThan(0);
   });
 
-  test.failing('SIA-05: a screen sends an execution\'s start time', () => {
-    expect(startTime().length).toBeGreaterThan(1);
+  test('SIA-05 today: no screen sends an execution\'s start time (the one screen file naming it reads it)', () => {
+    expect(naming(CLIENT, 'actual_start')).toEqual(['src/lib/missToMake.ts']);
+    expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start'))).toEqual([]);
+  });
+
+  test.failing('SIA-05: a screen sends an execution\'s start time in a request body', () => {
+    expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start')).length).toBeGreaterThan(0);
   });
 });
 
 describe('SIA-09: no route writes the coach-recorded start day', () => {
   // U5 design 7.3 names the route: POST /api/pilot/progression/gaps/start-day.
   const route = 'app/api/pilot/progression/gaps/start-day/route.ts';
+  const exists = () => fs.existsSync(path.join(WEB_ROOT, route));
+  const handlesPost = () => exists() && /export\s+(async\s+)?function\s+POST\b/.test(withoutComments(fs.readFileSync(path.join(WEB_ROOT, route), 'utf8')));
 
   test('SIA-09 today: the start-day write route is not in the tree', () => {
-    expect(fs.existsSync(path.join(WEB_ROOT, route))).toBe(false);
+    expect(exists()).toBe(false);
   });
 
-  test.failing('SIA-09: the start-day write route exists (U5 design 7.3)', () => {
-    expect(fs.existsSync(path.join(WEB_ROOT, route))).toBe(true);
+  test.failing('SIA-09: the start-day route exists and handles POST (U5 design 7.3)', () => {
+    expect(handlesPost()).toBe(true);
   });
 });
 
-describe('SIA-14: the two tracks share no data (by design; pinned, no expected failure)', () => {
+describe('SIA-14: the two tracks share no data (pinned, no expected failure)', () => {
   const PILOT = 'src/server/pilot';
   const under = (folder: string) => SERVER.filter((file) => file.startsWith(`${folder}/`));
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
@@ -214,36 +268,34 @@ describe('SIA-14: the two tracks share no data (by design; pinned, no expected f
   });
 });
 
-describe('SIA-18: the sampled window is reachable only from a coach\'s own live session', () => {
+describe('SIA-18: a sampled window is reached only from a coach\'s own live session (pinned, no expected failure)', () => {
   const windowsRoute = '/api/pilot/coach/behaviour-windows';
   const mounting = (component: string) => CLIENT.filter((file) => code(file).includes(`<${component}`));
-  const reachWindows = () => [...new Set([...naming(CLIENT, windowsRoute), ...mounting('BehaviourSampleWindow')])].sort();
 
-  test('SIA-18 today: one screen file names the windows route, and it is mounted only down the class page\'s own-session console', () => {
+  test('SIA-18 today: one screen file names the windows route; it is mounted only down the class page\'s own-session console, and its Join list asks for that session\'s windows', () => {
     expect(naming(CLIENT, windowsRoute)).toEqual(['components/BehaviourSampleWindow.tsx']);
     expect(mounting('BehaviourSampleWindow')).toEqual(['components/SessionRunPresence.tsx']);
     expect(mounting('SessionRunPresence')).toEqual(['components/SessionScriptLiveDelivery.tsx']);
     expect(mounting('SessionScriptLiveDelivery')).toEqual(['app/coach/class/page.tsx']);
     // The session that page shows is the signed-in coach's own: its route reads it by the caller's account.
     expect(code('app/api/pilot/session-scripts/runs/route.ts')).toContain('getLiveRunForCoach(principal.organizationId, principal.accountId)');
-  });
-
-  test.failing('SIA-18: a second screen reaches a sampled window (a way in for a second coach)', () => {
-    expect(reachWindows().length).toBeGreaterThan(2);
+    // The panel's one list call names the session it was mounted under, so it lists that session's windows only.
+    const panel = code('components/BehaviourSampleWindow.tsx');
+    expect(panel.match(/sessionRunId=/g)).toHaveLength(1);
+    expect(panel).toContain('?sessionRunId=${encodeURIComponent(runId)}');
   });
 });
 
 describe('SIA-19: no screen sends the decision an intervention was authorized by', () => {
   const callers = () => naming(CLIENT, '/api/pilot/coach/intervention-executions');
-  const sendsDecision = (file: string) => /decision_id|decisionId/.test(code(file));
 
-  test('SIA-19 today: none of the screen files that name the executions route names a decision', () => {
+  test('SIA-19 today: the screen files that name the executions route send no decision in any request body', () => {
     expect(callers()).toEqual(['app/coach/intervention-executions/page.tsx', 'components/CoachMissToMake.tsx', 'components/SessionScriptLiveDelivery.tsx']);
-    expect(callers().filter(sendsDecision)).toEqual([]);
+    expect(callers().filter((file) => /decision_id|decisionId/.test(code(file)))).toEqual([]);
   });
 
-  test.failing('SIA-19: a screen that logs an intervention names the decision behind it', () => {
-    expect(callers().some(sendsDecision)).toBe(true);
+  test.failing('SIA-19: a screen that logs an intervention sends the decision behind it in a request body', () => {
+    expect(callers().some((file) => sendsInBody(file, 'decision_id'))).toBe(true);
   });
 });
 
@@ -264,15 +316,25 @@ describe('the instrument', () => {
     expect(stripped).toContain('https://example.invalid/assessGapOutcomeInAnAddress');
   });
 
+  test('a call is told from a mention, and a request-body key from a read', () => {
+    expect(restOfCall("'/x', { method: 'POST', ...body({ a }) }); next({ method: 'POST' })", 0)).toBe("'/x', { method: 'POST', ...body({ a }) }");
+    expect(restOfCall(' = 1; later({ method: "POST" })', 0)).toBe(' = 1');
+    // In the real tree: the execution screen sends the athlete in a body, and the list file that reads a start time sends none.
+    expect(sendsInBody('app/coach/intervention-executions/page.tsx', 'athlete_id')).toBe(true);
+    expect(sendsInBody('src/lib/missToMake.ts', 'actual_start')).toBe(false);
+    expect(calling(SERVER, 'evaluatePatternStanding')).toEqual(expect.arrayContaining(['app/api/pilot/coach/behaviour-patterns/route.ts']));
+  });
+
   test('the scans read real trees (a scan of nothing would pass every "today" case)', () => {
     expect(CLIENT.length).toBeGreaterThan(200);
     expect(SERVER.length).toBeGreaterThan(1000);
+    expect(ROOT_FILES).toContain('instrumentation.ts');
     // Positive controls: a route every signed-in page calls, and a server function with a known caller, are found.
     expect(naming(CLIENT, '/api/pilot/auth/session').length).toBeGreaterThan(0);
-    expect(naming(SERVER, 'evaluatePatternStanding')).toEqual([
+    expect(naming(SERVER, 'evaluatePatternStanding')).toEqual(expect.arrayContaining([
       'app/api/pilot/coach/behaviour-patterns/route.ts',
       'src/server/pilot/patternStanding.ts',
-    ]);
+    ]));
     // Taking comments out removes text and never a whole file: no source is left empty that was not empty before.
     expect(SERVER.filter((file) => code(file).trim() === '' && fs.readFileSync(path.join(WEB_ROOT, file), 'utf8').trim() !== '')).toEqual([]);
   });

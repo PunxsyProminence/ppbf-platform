@@ -14,26 +14,34 @@
  *                   is fixed it goes red ("Failing test passed even though it was supposed to fail").
  * (Jest's name for an expected failure is test.failing; test.fails is Vitest's.)
  *
- * WHEN A PAIR GOES RED, THE BREAK WAS FIXED. Delete its "today" case and remove `.failing` from the other: what is left
- * is the ordinary assertion for the link that now works. If ONLY a "today" case goes red, main changed in a way the
- * expected failure could not recognise: read the change and rewrite the pair. A "today" case with no expected failure
- * beside it pins behaviour that is by ruling or by design, or whose fix no source read for the audit defines.
+ * WHEN A PAIR GOES RED, THE BREAK WAS FIXED. Delete its "today" case and remove `.failing` from the other, and name what
+ * is left for the link it now checks. If ONLY a "today" case goes red, main changed in a way the expected failure could
+ * not recognise: read the change and rewrite the pair. A "today" case with no expected failure beside it pins behaviour
+ * that is by ruling or by design, or whose fix no source read for the audit defines.
  * Missing callers, missing writers and missing screens are in shadowChainWiring.test.ts, which runs with `npm test`.
  *
  * Where a stage has no source for one of its inputs on main, the test supplies that input itself and says so at the call.
  * That shows the stages after it work when fed. It is not a claim that the chain reaches them.
  *
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
- * role, scope and Microsoft-session checks behind the sign-in run as written. Not real:
+ * role, scope and Microsoft-session checks behind the sign-in run as written. Every request is one a screen sends: a second
+ * coach joins a window as their own class screen does (a session of their own, the athlete marked here on it, then Open
+ * for the same behaviour). Not real:
+ *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
  *   - the parse of a request's body, which is done in this file's own realm (see `call`, SIA-16);
- *   - the clock, where a step must happen on another day: only `Date` is replaced (see `at`); timers, the database's own
- *     clock and everything else run as they are;
- *   - four values written by SQL because the app has no writer for what the next stage reads, each marked at the
- *     statement (the ledger's two keys and its start time, SIA-05; a v2 bar's ratification, SIA-10);
+ *   - the clock, where a step must happen on another day: only `Date` is replaced (see `at`); timers and the database's
+ *     own clock run as they are. So a class "on" an earlier day has that day only in its reports' observed time, which is
+ *     all the tier engine reads; its session, presence mark and window rows carry the database's today. A session's
+ *     date is in its request body, as the app sends it;
+ *   - five values written by SQL because the app has no writer for what the next stage reads, each marked at the
+ *     statement (the ledger's two keys and its start time, SIA-05; a v2 bar's ratification, SIA-10; one drill assignment,
+ *     SIA-13);
+ *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
  *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
  *     cannot be called without one.
- * The second coach taps a window by its id. No screen gives a second coach that id (SIA-18).
+ * Two readings are taken by calling a module, not a route: the coach pair's agreement numbers (patternStanding.ts) and
+ * the gap outcome (gapOutcome.ts, which has no route, SIA-11).
  *
  * The calendar is read once, when this file loads. A run that crosses the gym's midnight can fail for that reason alone;
  * the last case says so.
@@ -69,13 +77,13 @@ jest.mock('./auth', () => {
 
 import { NextRequest } from 'next/server';
 
-import { gymDayIso } from '../../lib/gymTime';
+import { GYM_TIME_ZONE, gymDayIso } from '../../lib/gymTime';
 import { POST as postLearningPolicy } from '../../../app/api/pilot/admin/learning-policies/route';
 import { POST as postCheckIn } from '../../../app/api/pilot/athlete/check-in/route';
 import { POST as postBehaviourKey } from '../../../app/api/pilot/coach/behaviour-keys/route';
 import { POST as postBehaviourObservation } from '../../../app/api/pilot/coach/behaviour-observations/route';
 import { GET as getBehaviourPatterns } from '../../../app/api/pilot/coach/behaviour-patterns/route';
-import { PATCH as patchWindow } from '../../../app/api/pilot/coach/behaviour-windows/[windowId]/route';
+import { GET as getWindow, PATCH as patchWindow } from '../../../app/api/pilot/coach/behaviour-windows/[windowId]/route';
 import { GET as getWindows, POST as postWindow } from '../../../app/api/pilot/coach/behaviour-windows/route';
 import { PATCH as patchExecution, POST as postExecution } from '../../../app/api/pilot/coach/intervention-executions/route';
 import { POST as postProtocol } from '../../../app/api/pilot/coach/intervention-protocols/route';
@@ -90,13 +98,13 @@ import { POST as postSession } from '../../../app/api/pilot/sessions/route';
 import { POST as postSessionUpdate } from '../../../app/api/pilot/sessions/update/route';
 import { POST as postKnowledgeProjection } from '../../../app/api/pilot/shadow/knowledge-projection/route';
 import { type PilotPrincipal, resolvePrincipal } from './auth';
-import { closePool } from './db';
+import { closePool, queryOne } from './db';
 import { assessGapOutcome } from './gapOutcome';
 import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
   APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
 } from './gapOutcomeVerdictApprovedV2';
-import { convertGapOutcomeVerdictBar, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
+import { convertGapOutcomeVerdictBar, judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { KNOWLEDGE_LADDER_READER_SWITCH, type KnowledgeLadderRead, type KnowledgeLadderState } from './knowledgeLadderReader';
 import { KNOWLEDGE_LADDER_WRITER_ENV, lastClosedReviewPoint } from './knowledgeLadderWriter';
 import { listActiveLearningPolicies } from './learningPolicies';
@@ -255,14 +263,42 @@ interface LiveClass { runId: string; windowIds: string[] }
 const behaviour = { main: '', held: '', freeForm: '' };
 
 const runContext = (runId: string) => ({ context: { params: Promise.resolve({ runId }) } });
-const tap = (who: Who, windowId: string, body: unknown) => call(who, patchWindow, `${WINDOWS}/${windowId}`, body, {
-  method: 'PATCH', context: { params: Promise.resolve({ windowId }) },
-});
+const windowContext = (windowId: string) => ({ context: { params: Promise.resolve({ windowId }) } });
+const tap = (who: Who, windowId: string, body: unknown) => call(who, patchWindow, `${WINDOWS}/${windowId}`, body, { method: 'PATCH', ...windowContext(windowId) });
+const finishRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, { action: 'finish' }, { method: 'PATCH', ...runContext(runId) });
+
+/**
+ * Another coach joins the class's windows the way their own class screen lets them (SIA-18): they start a "No class"
+ * session of their own, mark the athlete here on it, and press Open for the same behaviour. The answer is the first
+ * coach's window, which their screen then reads. Returns their own session's id.
+ */
+async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[]): Promise<string> {
+  const ownRun = await call(who, postRun, RUNS, {});
+  expectStatus(ownRun, 201);
+  const ownRunId = (ownRun.json.run as { run_id: string }).run_id;
+  expectStatus(await call(who, postRunAthlete, `${RUNS}/${ownRunId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(ownRunId)), 200);
+  // The Join list their panel reads is their own session's, so it never shows the other coach's window.
+  expect(await call(who, getWindows, `${WINDOWS}?sessionRunId=${ownRunId}`)).toMatchObject({ status: 200, json: { windows: [] } });
+  for (const [index, plan] of plans.entries()) {
+    if (!plan.taps.some(({ by }) => by.includes(who))) continue;
+    const joined = await call(who, postWindow, WINDOWS, {
+      athleteId: ATHLETE, behaviourKey: plan.behaviourKey, sessionRunId: ownRunId, attemptContext: plan.setting, taskConstraint: 'controlled',
+      chances: plan.taps.length,
+    });
+    expectStatus(joined, 201);
+    expect(joined.json.window).toMatchObject({ window_id: live.windowIds[index], run_id: live.runId });
+    // The screen reads the window it was handed: where the count stands, and none of the other coach's taps.
+    const read = await call(who, getWindow, `${WINDOWS}/${live.windowIds[index]}`, undefined, windowContext(live.windowIds[index]));
+    expect(read).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
+  }
+  return ownRunId;
+}
 
 /**
  * One class on one gym day, as the live-session screen runs it: coach A starts a plain session, marks the athlete here,
- * opens one sampled window per behaviour, each chance is tapped by the coaches named, the windows are closed and the
- * session is finished. Every step is the screen's own route. The clock moves on a minute for each chance.
+ * and opens one sampled window per behaviour; every other coach named joins from their own screen; each chance is tapped
+ * by the coaches named; the windows are closed and the sessions finished. Every step is a request a screen sends. The
+ * clock moves on a minute for each chance.
  */
 async function runClass(day: string, plans: WindowPlan[], startMinute = 0, whileOpen?: (live: LiveClass) => Promise<void>): Promise<LiveClass> {
   let minute = startMinute;
@@ -280,7 +316,11 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
       expectStatus(opened, 201);
       windowIds.push((opened.json.window as { window_id: string }).window_id);
     }
-    await whileOpen?.({ runId, windowIds });
+    const live = { runId, windowIds };
+    await whileOpen?.(live);
+    const others = [...new Set(plans.flatMap((plan) => plan.taps.flatMap(({ by }) => by)))].filter((who) => who !== 'coach-a');
+    const ownRuns: [Who, string][] = [];
+    for (const who of others) ownRuns.push([who, await joinFromOwnScreen(who, live, plans)]);
     for (const [index, plan] of plans.entries()) {
       for (const [chance, { polarity, by }] of plan.taps.entries()) {
         minute += 1;
@@ -289,8 +329,9 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
       }
       expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
     }
-    expectStatus(await call('coach-a', patchRun, `${RUNS}/${runId}`, { action: 'finish' }, { method: 'PATCH', ...runContext(runId) }), 200);
-    return { runId, windowIds };
+    for (const [who, ownRunId] of ownRuns) expectStatus(await finishRun(who, ownRunId), 200);
+    expectStatus(await finishRun('coach-a', runId), 200);
+    return live;
   });
 }
 
@@ -365,11 +406,18 @@ const SESSIONS = [
   { day: -30, rpe: 5, minutes: 30 }, { day: -23, rpe: 5, minutes: 30 }, { day: -16, rpe: 5, minutes: 30 }, { day: -9, rpe: 5, minutes: 30 },
   { day: -4, rpe: 6, minutes: 50 }, { day: -2, rpe: 6, minutes: 50 },
 ];
-// Energy 1-5. Six answers in the four weeks before this one, three low ones this week, then today's.
-const EARLIER_ENERGY = [{ day: -30, energy: 3 }, { day: -26, energy: 3 }, { day: -22, energy: 2 }, { day: -18, energy: 3 }, { day: -14, energy: 3 }, { day: -10, energy: 3 }];
-const THIS_WEEK_ENERGY = [{ day: -5, energy: 1 }, { day: -3, energy: 2 }, { day: -1, energy: 1 }];
+// Energy 1-5. Seven answers in the four weeks before this one, four low ones this week, then today's. Day -7 is the
+// last day outside "this week" (the seven gym days ending today) and day -6 the first inside it, so the two stages that
+// must agree on that edge (rule 7's window and the outcome adapter's baseline) are each pinned on both sides of it.
+const EARLIER_ENERGY = [
+  { day: -30, energy: 3 }, { day: -26, energy: 3 }, { day: -22, energy: 2 }, { day: -18, energy: 3 }, { day: -14, energy: 3 }, { day: -10, energy: 3 },
+  { day: -7, energy: 3 },
+];
+const THIS_WEEK_ENERGY = [{ day: -6, energy: 1 }, { day: -5, energy: 1 }, { day: -3, energy: 2 }, { day: -1, energy: 1 }];
 const TODAY_ENERGY = 2;
-// What the readings would be after the work began. No reader of these exists on main (SIA-11); see the gap-outcome cases.
+// What the readings would be after the work began, filed on the five days after today. No reader of these exists on main
+// (SIA-11), and the U5 design's read leaves out days after the gym's today (7.1): on the day this file runs that read
+// would still answer "too few after points". The gap-outcome cases hand the adapter every stored row.
 const LATER_ENERGY = [{ day: 1, energy: 5 }, { day: 2, energy: 5 }, { day: 3, energy: 4 }, { day: 4, energy: 5 }, { day: 5, energy: 5 }];
 
 /** The athlete's own check-in through the route, on the gym day the clock stands at. */
@@ -488,37 +536,31 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(Object.values(behaviour)).size).toBe(3);
   });
 
-  test('SIA-18 today: in one class the second coach\'s own screen has no way to the first coach\'s window, though the server takes their taps', async () => {
+  test('SIA-18 today: a second coach reaches the first coach\'s window only through a session of their own; the Join list never shows it', async () => {
     const live = await runClass(dayFromToday(CLASS_DAYS[0]), fixtureClass(0), 0, async ({ runId, windowIds }) => {
-      // What coach B's class screen reads: their own live session. They have none, so the screen shows no session and
-      // no window panel (the panel is mounted only under a coach's own live session; shadowChainWiring.test.ts pins that).
+      // Before coach B has a session of their own, their class screen has nothing to show: it reads the signed-in
+      // coach's own live session, and they have none. The window panel is mounted only under that session
+      // (shadowChainWiring.test.ts pins where).
       const own = await call('coach-b', getRuns, RUNS);
       expectStatus(own, 200);
       expect(own.json.run).toBeNull();
       // Coach A's session reads as missing to coach B: they cannot mark anyone here on it.
       const mark = await call('coach-b', postRunAthlete, `${RUNS}/${runId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(runId));
       expect(mark).toMatchObject({ status: 404, json: { error: 'SESSION_RUN_NOT_FOUND' } });
-      // The server is not what stops them. Given the session's id, coach B is shown its open windows...
+      // The list route would show coach B the session's open windows, given its id. No screen asks with another
+      // coach's session id, so this is the server's answer only.
       const listed = await call('coach-b', getWindows, `${WINDOWS}?sessionRunId=${runId}`);
       expectStatus(listed, 200);
       expect((listed.json.windows as { window_id: string }[]).map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
-      // ...and the one way a screen hands coach B a window on this athlete is a session of coach B's own, running at
-      // the same time, with the same athlete marked here on it: opening the same behaviour there joins coach A's window.
-      const ownRun = await call('coach-b', postRun, RUNS, {});
-      expectStatus(ownRun, 201);
-      const ownRunId = (ownRun.json.run as { run_id: string }).run_id;
-      expectStatus(await call('coach-b', postRunAthlete, `${RUNS}/${ownRunId}/athletes`, { athlete_id: ATHLETE, present: true }, runContext(ownRunId)), 200);
-      const joined = await call('coach-b', postWindow, WINDOWS, {
-        athleteId: ATHLETE, behaviourKey: behaviour.main, sessionRunId: ownRunId, attemptContext: 'session', taskConstraint: 'controlled',
-      });
-      expectStatus(joined, 201);
-      expect(joined.json.window).toMatchObject({ window_id: windowIds[0], run_id: runId });
-      expectStatus(await call('coach-b', patchRun, `${RUNS}/${ownRunId}`, { action: 'finish' }, { method: 'PATCH', ...runContext(ownRunId) }), 200);
+      // What coach B can do from their screen follows in runClass (joinFromOwnScreen): a session of their own, the
+      // athlete marked here on it, Open for the same behaviour. That hands back coach A's window.
     });
-    // Both coaches' taps landed on coach A's windows: every chance of the first class is one moment read by two coaches.
-    expect(await count(
-      `select count(*)::int as n from (select episode_id from pilot.behaviour_observations where organization_id = $1 and session_key = $2
-         group by episode_id having count(distinct observer_account_id) = 2) paired`, [ORG, `run:${live.runId}`])).toBe(2 * CHANCES_IN_CLASS[0]);
+    // Both coaches' taps landed on coach A's windows, under coach A's session: every chance of the class is one moment
+    // read by two coaches, and nothing is filed under coach B's own session.
+    expect(await rows(
+      `select session_key, count(distinct episode_id)::int as chances, count(*)::int as reports, count(distinct observer_account_id)::int as coaches
+         from pilot.behaviour_observations where organization_id = $1 group by session_key`, [ORG],
+    )).toEqual([{ session_key: `run:${live.runId}`, chances: 2 * CHANCES_IN_CLASS[0], reports: 4 * CHANCES_IN_CLASS[0], coaches: 2 }]);
   });
 
   test('seven more classes: thirty chances of each behaviour, each tapped by both coaches through the window route', async () => {
@@ -602,8 +644,11 @@ describe('track A: classes and taps to a ladder snapshot', () => {
       status: 200,
       json: { reviewDate: REVIEW_DAY, notEvaluated: null, writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 0 }] },
     });
-    // The writer's review point is the instant the pattern read itself answers with for that day. (The coach's review
-    // screen opens on this day and can be turned to an earlier one; the writer always takes this one.)
+    // The writer's review point is the one the pattern read takes when it is asked for no day (its default), and the
+    // instant it answers with when asked for that day by name. (The coach's review screen opens on this day and can be
+    // turned to an earlier one; the writer always takes this one.)
+    const byDefault = await call('coach-a', getBehaviourPatterns, `/api/pilot/coach/behaviour-patterns?athleteId=${ATHLETE}`);
+    expect(byDefault).toMatchObject({ status: 200, json: { reviewDate: REVIEW_DAY, asOf: saved.json.asOf } });
     const read = await patterns();
     expect(read.reviewDate).toBe(REVIEW_DAY);
     expect(saved.json.asOf).toBe(read.asOf);
@@ -688,26 +733,24 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(stored.map((row) => row.episode_id)).size).toBe(1);
   });
 
-  // The last three cases of this track take the main behaviour's tier away, so they come after everything that needs it.
-  test('SIA-20 today: two more chances both coaches tap "shown" take the pair\'s calibration, and the tier, away', async () => {
+  // The last two cases of this track take the main behaviour's tier away, so they come after everything that needs it.
+  // No expected failure: what a pair's standing should be when kappa has no value needs a ruling (the audit, SIA-20).
+  test('SIA-20 today: once the pair\'s latest thirty judgments are all "shown", its calibration and the tier are gone', async () => {
+    // The fixture sits on the edge: its only two "not shown" are the two oldest of exactly thirty paired judgments.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
     await runClass(REVIEW_DAY, [{
       behaviourKey: behaviour.main, setting: 'open_floor',
       taps: [{ polarity: 'occurrence', by: ['coach-a', 'coach-b'] }, { polarity: 'occurrence', by: ['coach-a', 'coach-b'] }],
     }], 20);
-    // The pair still agrees on everything. Its latest thirty judgments are now all "shown", so kappa has no value, and
-    // the approved bar's 0.6 cannot be met (patterns/inference/reliability.ts).
+    // Two more agreed "shown" push both misses out of the latest thirty. The pair still agrees on everything, kappa has
+    // no value, and the engine reads an undefined kappa as not calibrated (patterns/inference/reliability.ts).
     expect(await pairOf(behaviour.main)).toEqual({ pairedJudgments: 32, calibrated: false, recent: { pairedJudgments: 30, observedAgreement: 1, kappa: null } });
     expect(await standingOf(behaviour.main)).toMatchObject({
       tier: null, calibrationBarInForce: true, counts: { sessions: 0, codedChances: 0, coaches: 0 }, unverifiedCounts: { codedChances: 32 },
     });
   });
 
-  test.failing('SIA-20: more agreed "shown" readings from the same two coaches leave the tier standing', async () => {
-    expect((await standingOf(behaviour.main)).tier).toBe('established');
-  });
-
-  test('SIA-20, on the ladder: the next save replaces the established snapshot with one that does not count', async () => {
+  test('SIA-20 today, on the ladder: the next save replaces the established snapshot with one that does not count', async () => {
     const saved = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
     expect(saved).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
     const [newest, ...older] = await ladderOfMain();
@@ -738,10 +781,12 @@ describe('track A, the lesson stage: held, and not fed', () => {
       athlete_id: ATHLETE, protocol_id: (protocol.json.item as { protocol_id: string }).protocol_id, request_key: randomUUID(),
     });
     expectStatus(started, 200);
-    executionId = (started.json.item as { execution_id: string }).execution_id;
-    // That page's close body.
+    const startedItem = started.json.item as { execution_id: string; row_version: string };
+    executionId = startedItem.execution_id;
+    // That page's close body, with the version of the record the form was showing.
     const closed = await call('coach-a', patchExecution, EXECUTIONS, {
-      action: 'close', execution_id: executionId, outcome: 'completed', adherence: 'delivered_as_planned', trained_context: 'controlled',
+      action: 'close', execution_id: executionId, expected_row_version: startedItem.row_version, outcome: 'completed',
+      adherence: 'delivered_as_planned', trained_context: 'controlled',
       deviations: '', deviation_reason: '', stop_change_reason: '', notes: 'fixture', actual_exposure: {},
     }, { method: 'PATCH' });
     expectStatus(closed, 200);
@@ -801,7 +846,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(lesson.blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
   });
 
-  test('SIA-22 today (no database): the lesson engine counts readings from a coach in no calibrated pair, and blocks without a direction it has no source for', () => {
+  test('SIA-22 today (no database): the lesson engine counts readings from a coach in no calibrated pair; given none of its single-case inputs it blocks', () => {
     const reading = (id: string, day: number, context: string): BehaviourObservation => ({
       observationId: id, organizationId: ORG, athleteId: ATHLETE, behaviourKey: 'bk_made_up', sessionId: `day:${dayFromToday(day)}`,
       taskContextKey: context, taskConstraint: 'controlled', fatigueContext: 'unknown', observedAt: middayAtGym(dayFromToday(day)), opportunityKey: `ep:${id}`,
@@ -827,44 +872,75 @@ describe('track A, the lesson stage: held, and not fed', () => {
     // Both uncalibrated readings count as transfer and as retention...
     expect(lesson.transfer).toMatchObject({ count: 2, distinctTaskContexts: 2 });
     expect(lesson.retention).toMatchObject({ count: 2, distinctSessions: 2 });
-    // ...and the one blocker left is the single-case comparison, which needs (among others) which way is better.
+    // ...and the one blocker left is the single-case comparison. None of its four inputs was passed here; one of them,
+    // which way is better, has no stored source for a behaviour (the audit, SIA-22).
     expect(lesson.blockers).toEqual(['SCD_POLICY_MISSING']);
   });
 
+  // Made-up readings for the two cases below, which call the tier engine with the approved bars and no database.
+  let made = 0;
+  const madeUp = (observerAccountId: string, day: number, minute: number, polarity: Polarity, context: string, attempt: string, session: string): BehaviourObservation => {
+    made += 1;
+    return {
+      observationId: `00000000-0000-4000-8000-${String(made).padStart(12, '0')}`, organizationId: ORG, athleteId: ATHLETE,
+      behaviourKey: 'bk_made_up', sessionId: session, taskContextKey: context, taskConstraint: 'controlled', fatigueContext: 'unknown',
+      observedAt: middayAtGym(dayFromToday(day), minute), opportunityKey: attempt,
+      source: { type: 'coach_tag', quality: 'moderate', referenceId: `made-up-${made}` }, observerAccountId,
+      interpretation: 'human_observed', polarity, attribution: { target: 'unresolved', certainty: 'uncertain' }, supersedesObservationId: null,
+    };
+  };
+  const CONTEXTS = SETTINGS.map((setting) => `context:${setting}`);
+  /** One chance read by both coaches. */
+  const paired = (day: number, minute: number, polarity: Polarity, context: string): BehaviourObservation[] => {
+    const attempt = `ep:${day}:${minute}`;
+    return [COACH_A, COACH_B].map((coach) => madeUp(coach, day, minute, polarity, context, attempt, `day:${dayFromToday(day)}`));
+  };
+  /** Thirty paired chances over eight days, as the fixture has them, with the given chances "not shown". */
+  const thirtyPaired = (notShown: readonly number[]) => Array.from({ length: 30 }, (_, index) => (
+    paired(CLASS_DAYS[index % CLASS_DAYS.length] - 10, index, notShown.includes(index) ? 'counterexample' : 'occurrence', CONTEXTS[index % CONTEXTS.length])
+  )).flat();
+  const tiersOf = (readings: readonly BehaviourObservation[], asOfDay: number) => {
+    const asOf = `${dayFromToday(asOfDay)}T23:59:59.999Z`;
+    return evaluatePatternTiers({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: 'bk_made_up', observations: readings, calibrationReadings: readings,
+      bar: APPROVED_PATTERN_FORMATION_V1, calibration: APPROVED_OBSERVER_CALIBRATION_V1,
+      calibrationPhases: patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, asOf), asOf,
+    });
+  };
+
   test('SIA-23 today (no database): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
     // An established fault, then the athlete stops showing it, which is what a lesson that works looks like.
-    let made = 0;
-    const paired = (day: number, minute: number, polarity: Polarity, context: string): BehaviourObservation[] => {
-      made += 1;
-      return [COACH_A, COACH_B].map((observerAccountId, index): BehaviourObservation => ({
-        observationId: `00000000-0000-4000-8000-${String(made * 2 + index).padStart(12, '0')}`, organizationId: ORG, athleteId: ATHLETE,
-        behaviourKey: 'bk_made_up', sessionId: `day:${dayFromToday(day)}`, taskContextKey: context, taskConstraint: 'controlled', fatigueContext: 'unknown',
-        observedAt: middayAtGym(dayFromToday(day), minute), opportunityKey: `ep:${made}`,
-        source: { type: 'coach_tag', quality: 'moderate', referenceId: `made-up-${made}-${index}` }, observerAccountId,
-        interpretation: 'human_observed', polarity, attribution: { target: 'unresolved', certainty: 'uncertain' }, supersedesObservationId: null,
-      }));
-    };
-    const contexts = SETTINGS.map((setting) => `context:${setting}`);
-    // Thirty paired chances over eight days, one early miss: 29 of 30 shown.
-    const readings = Array.from({ length: 30 }, (_, index) => (
-      paired(CLASS_DAYS[index % CLASS_DAYS.length] - 10, index, index === 0 ? 'counterexample' : 'occurrence', contexts[index % contexts.length])
-    )).flat();
+    // One early miss: 29 of 30 shown.
+    const readings = thirtyPaired([0]);
     const standing = (asOfDay: number) => {
-      const asOf = `${dayFromToday(asOfDay)}T23:59:59.999Z`;
-      const result = evaluatePatternTiers({
-        organizationId: ORG, athleteId: ATHLETE, behaviourKey: 'bk_made_up', observations: readings, calibrationReadings: readings,
-        bar: APPROVED_PATTERN_FORMATION_V1, calibration: APPROVED_OBSERVER_CALIBRATION_V1,
-        calibrationPhases: patternWindowPhase(APPROVED_PATTERN_FORMATION_V1, asOf), asOf,
-      });
+      const result = tiersOf(readings, asOfDay);
       return { tier: result.tier, trailingMisses: result.counts.trailingMisses, established: result.standings.established.shortfalls };
     };
     expect(standing(-11)).toEqual({ tier: 'established', trailingMisses: 0, established: [] });
-    readings.push(...paired(-10, 0, 'counterexample', contexts[0]));
+    readings.push(...paired(-10, 0, 'counterexample', CONTEXTS[0]));
     expect(standing(-10)).toEqual({ tier: 'established', trailingMisses: 1, established: [] });
-    readings.push(...paired(-9, 0, 'counterexample', contexts[1]));
+    readings.push(...paired(-9, 0, 'counterexample', CONTEXTS[1]));
     // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. D23 counts only
     // `established`, from the current snapshot, so a snapshot saved from here on gives a lesson nothing to stand on.
     expect(standing(-9)).toEqual({ tier: 'pattern', trailingMisses: 2, established: ['lapsed'] });
+  });
+
+  test('SIA-27 today (no database, the approved bar): a calibrated pair stops counting once fewer than one in five of its sessions on the behaviour are read by both', () => {
+    // The fixture's standing: eight sessions, every one read by both coaches. Then coach A goes on alone.
+    const readings = thirtyPaired([0, 1]);
+    const standing = () => {
+      const result = tiersOf(readings, -1);
+      const pair = result.pairCalibrations.find((entry) => entry.observers.includes(COACH_A) && entry.observers.includes(COACH_B))!;
+      return { tier: result.tier, calibrated: pair.calibrated, kappa: pair.recent.kappa, ongoing: pair.ongoing?.reason, share: pair.ongoing?.shares[0] };
+    };
+    const alone = (index: number) => madeUp(COACH_A, -9, index % 60, 'occurrence', CONTEXTS[index % CONTEXTS.length], `solo:${index}`, `solo-session:${index}`);
+    expect(standing()).toEqual({ tier: 'established', calibrated: true, kappa: 1, ongoing: 'met', share: 1 });
+    // Thirty-two sessions coached alone: 8 of 40 read by both is exactly the bar's one in five.
+    for (let index = 0; index < 32; index += 1) readings.push(alone(index));
+    expect(standing()).toEqual({ tier: 'established', calibrated: true, kappa: 1, ongoing: 'met', share: 0.2 });
+    // The thirty-third: 8 of 41. The pair's agreement is untouched (kappa 1) and it is no longer current, so nothing counts.
+    readings.push(alone(32));
+    expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
   test('SIA-04 today: no lesson policy set is approved, so a ratified lesson bar converts to nothing', async () => {
@@ -882,13 +958,13 @@ describe('track A, the lesson stage: held, and not fed', () => {
     })).toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
   });
 
-  test.failing('SIA-04: a lesson policy set is approved, so a ratified lesson bar can drive the lesson engine', () => {
+  test.failing('SIA-04: at least one lesson policy set is approved', () => {
     expect(APPROVED_LESSON_POLICY_SETS.length).toBeGreaterThan(0);
   });
 });
 
 describe('track B: check-ins and session load to a confirmed gap', () => {
-  test('the athlete checks in through the route on ten days: nine earlier ones (the clock set to each) and today', async () => {
+  test('the athlete checks in through the route on twelve days: eleven earlier ones (the clock set to each) and today', async () => {
     for (const { day, energy } of [...EARLIER_ENERGY, ...THIS_WEEK_ENERGY]) {
       const earlier = await at(middayAtGym(dayFromToday(day)), () => checkInThroughRoute(energy));
       expect(earlier).toMatchObject({ status: 200, json: { already_checked_in: false, item: { checked_in_on: dayFromToday(day), energy } } });
@@ -921,10 +997,11 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
       rule: 'load_up_wellness_down',
       gap_type: 'recovery',
       blocked: [],
-      // Energy: 2.83 over the four weeks before, 1.5 over the last seven days (today's answer included).
+      // Energy: 2.86 over the four weeks before (seven answers, day -7 the last of them), 1.4 over the last seven days
+      // (five answers, day -6 the first of them, today's included).
       evidence: {
         acute_load: 600, usual_weekly_load: 150, ratio: 4, prior_weeks_with_load: 4,
-        energy_prior_avg: 2.83, energy_recent_avg: 1.5, energy_prior_count: 6, energy_recent_count: 4,
+        energy_prior_avg: 2.86, energy_recent_avg: 1.4, energy_prior_count: 7, energy_recent_count: 5,
       },
     });
     expect(Object.keys(cards[0].evidence).sort()).toEqual([
@@ -946,7 +1023,7 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
     expect((await call('coach-a', postGap, '/api/pilot/progression/gaps', sent)).status).toBe(409);
     expect(await storedGap()).toMatchObject({
       detected_from: 'deterministic_rule:load_up_wellness_down',
-      detection_data: expect.objectContaining({ energy_recent_avg: 1.5, energy_prior_avg: 2.83 }),
+      detection_data: expect.objectContaining({ energy_recent_avg: 1.4, energy_prior_avg: 2.86 }),
     });
   });
 
@@ -986,7 +1063,7 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
     )).toEqual([]);
   });
 
-  test.failing('SIA-09: a gap stores the coach-recorded start day (U5 design 7.3)', async () => {
+  test.failing('SIA-09: the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
@@ -1027,7 +1104,8 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
       reasons: ['NO_RATIFIED_V2_BAR', 'STRADDLING_POINT_EXCLUDED'],
       rulingC: 'abstains',
       thresholds: null,
-      baseline: [3, 2, 3, 3, 3],
+      // The five latest before the start day with the firing week left out: day -7 is in, day -6 (a 1) is not.
+      baseline: [2, 3, 3, 3, 3],
       after: [5, 5, 4, 5, 5],
     });
   });
@@ -1075,12 +1153,70 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
 
     // 3. Mapped, the bar converts, and ruling C runs on the real check-in rows under the approved numbers.
     expect(converts(mapped)).toMatchObject({ state: 'converted' });
+    // The judge takes exactly the bar's five before and five after: four before is refused, not judged on less.
+    expect(judgeGapOutcome(mapped, APPROVED_GAP_OUTCOME_VERDICT_V2.scope, [2, 3, 3, 3], [5, 5, 4, 5, 5])).toMatchObject({ state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] });
     expect(await judge(mapped)).toMatchObject({
       outcome: 'improvement_supported',
       reasons: ['STRADDLING_POINT_EXCLUDED'],
       rulingC: { verdict: 'effect_supported', singleCase: { verdict: 'effect_supported' }, dualCriterion: { verdict: 'effect' } },
       thresholds: { policyVersion: 'gap-outcome-verdict-v2-2026-12-23', minimumNonoverlap: 0.96, maximumBaselineTrend: 0.9, significanceLevel: 0.05 },
     });
+  });
+});
+
+describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the rest of the board the gym\'s day', () => {
+  /** The gym's hours from UTC right now: -5 in winter, -4 in summer. */
+  const gymOffsetHours = (now = new Date()): number => {
+    const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+      timeZone: GYM_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(now).map(({ type, value }) => [type, Number(value)]));
+    return Math.round((Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute, part.second) - now.getTime()) / 3_600_000);
+  };
+  // A zone a whole day ahead of the gym, so the database's date is the gym's tomorrow whenever this runs. On a server
+  // kept on UTC the same thing happens for the last hours of every gym evening. (POSIX form: "UTC-19" is 19 hours ahead.)
+  const aDayAheadOfTheGym = () => `UTC${-(gymOffsetHours() + 24)}`;
+  /** Runs `work` with the app's own database connections in the given time zone, set through its connection string. */
+  async function withDatabaseZone<T>(zone: string, work: () => Promise<T>): Promise<T> {
+    const plain = process.env.AZURE_POSTGRES_CONNECTION_STRING!;
+    await closePool();
+    process.env.AZURE_POSTGRES_CONNECTION_STRING = `${plain}?options=${encodeURIComponent(`-c TimeZone=${zone}`)}`;
+    try {
+      return await work();
+    } finally {
+      await closePool();
+      process.env.AZURE_POSTGRES_CONNECTION_STRING = plain;
+    }
+  }
+  const overdueCards = async () => (await board()).filter((card) => card.athlete_id === ATHLETE && card.rule === 'assignments_stalled');
+  /** The date the app's own SQL sees in that zone (asked through the app's pool). */
+  const databaseDayIn = (zone: string) => withDatabaseZone(zone, () => queryOne<{ day: string }>(`select now()::date::text as day`));
+
+  test('a drill assignment due on the gym\'s today is on file (the row is written by SQL)', async () => {
+    const filed = await call('coach-a', postGap, '/api/pilot/progression/gaps', {
+      athlete_id: ATHLETE, gap_type: 'technique', gap_description: 'Fixture gap filed by hand (synthetic)',
+    });
+    expectStatus(filed, 201);
+    // The assign route needs a library drill with its cues; the rule reads only this row.
+    await db.query(
+      `insert into pilot.drill_assignments (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description, due_date)
+       values ('assignment-sia-13', $1, $2, $3, $4, 'Fixture drill (synthetic)', 'fixture', $5::date)`,
+      [ORG, filed.json.gap_id, ATHLETE, COACH_A, TODAY]);
+    expect((await databaseDayIn(GYM_TIME_ZONE))?.day).toBe(TODAY);
+    expect((await databaseDayIn(aDayAheadOfTheGym()))?.day).toBe(dayFromToday(1));
+  });
+
+  test('with the database on the gym\'s own day, the board does not call work due today overdue', async () => {
+    expect(await withDatabaseZone(GYM_TIME_ZONE, overdueCards)).toEqual([]);
+  });
+
+  test('SIA-13 today: with the database\'s date a day ahead of the gym\'s, rule 3 calls work due today overdue', async () => {
+    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject([
+      { rule: 'assignments_stalled', evidence: { stalled_count: 1, oldest_due_date: TODAY } },
+    ]);
+  });
+
+  test.failing('SIA-13: rule 3 judges "overdue" by the gym\'s day, whatever day the database is on', async () => {
+    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toEqual([]);
   });
 });
 
