@@ -994,9 +994,8 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
     await expect(childReadableBy(email)).resolves.toBe(false);
   });
 
-  test('a parent login that is switched off cannot be switched back on, while a staff login can', async () => {
+  test('the platform owner can switch a parent login off, which signs it out, but not back on; a staff login goes both ways', async () => {
     const status = await import('@/app/api/pilot/platform/users/status/route') as unknown as Route;
-    const auth = await import('./auth');
     const parent = 'f04-switched-off@example.com';
     const volunteer = 'f04-switched-off-staff@example.com';
     await staffProvisioning.createOrUpdateMicrosoftStaffAccount({
@@ -1006,7 +1005,16 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
       guardian: { athleteId: 'ath-a1', fullName: 'Switched Parent', relationshipToAthlete: 'father' },
     });
     await staffProvisioning.createOrUpdateMicrosoftStaffAccount({ loginEmail: volunteer, organizationId: ORG_A, role: 'staff' });
-    for (const id of [parent, volunteer]) await auth.setAccountActiveStatus(id, ORG_A, false);
+    await client.query(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at)
+       values ('f04-parent-session', $1, $2, now() + interval '1 hour')`,
+      [parent, ORG_A],
+    );
+    for (const id of [parent, volunteer]) {
+      expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: id, active_flag: false })).toBe(200);
+    }
+    const session = await client.query("select revoked_at is not null as revoked from pilot.session_tokens where token_hash = 'f04-parent-session'");
+    expect(session.rows).toEqual([{ revoked: true }]);
 
     // The link is still there, so the switch is all that keeps the child closed.
     await expect(resolvedChildren(ORG_A, parent)).resolves.toEqual(['ath-a1']);

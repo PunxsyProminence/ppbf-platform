@@ -248,8 +248,9 @@ export default function PlatformConsole() {
   const [transferDemoteRole, setTransferDemoteRole] = useState(DEMOTE_ROLES[0].value);
 
   // Suspend or restore any staff account in the selected gym --
-  // POST /api/pilot/platform/users/status. The API itself refuses an athlete
-  // or parent target (those logins belong to the gym's own admin), so this form
+  // POST /api/pilot/platform/users/status -- or switch a parent account off.
+  // The API itself refuses an athlete target and switching a parent back on
+  // (those belong to the gym's own admin), so this form
   // does not need to pre-filter by role -- the refusal reason comes back
   // from the server and is shown as-is.
   const [statusAccountId, setStatusAccountId] = useState('');
@@ -1190,7 +1191,8 @@ export default function PlatformConsole() {
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
             Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
-            Athlete and parent accounts are refused here by design — those logins belong to the gym&apos;s own
+            A parent account can be disabled here but not restored: the gym&apos;s own admin invites that parent
+            again. Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
             admin.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">

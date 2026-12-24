@@ -31,15 +31,16 @@ export async function POST(request: NextRequest) {
     // session revocation for an athlete belongs to that gym's own admin, the
     // same boundary the PIN directory, PIN reset and revoke routes hold.
     //
-    // A parent login is refused the same way (audit F-04, App Overwatch on
-    // #3012): its guardian links outlive a switch-off, so turning it back on
-    // gives it its children back, and that is gym work. One answer for both, so
-    // it does not say which of the two the account is.
+    // A parent login may be switched OFF here, never ON (audit F-04, App
+    // Overwatch on #3012). Off is the quick cut-off for a compromised login or
+    // a safeguarding concern, and no other route is a direct one. On would
+    // give the login its children back, because its guardian links outlive the
+    // switch-off, and that is gym work: the gym's admin invites the parent
+    // again. The refusal is worded as an athlete's is.
     //
-    // Scoped deliberately narrowly: this refuses athletes and parents, not the
-    // route.
+    // Scoped deliberately narrowly: this refuses those targets, not the route.
     const targetRole = await getAccountRoleInOrganization(accountId, organizationId);
-    if (targetRole === 'athlete' || targetRole === 'parent') {
+    if (targetRole === 'athlete' || (targetRole === 'parent' && body.active_flag)) {
       throw new Error(
         'Forbidden: athlete and parent accounts are administered by their own gym',
       );

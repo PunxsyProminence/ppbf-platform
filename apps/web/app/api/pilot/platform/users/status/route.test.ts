@@ -84,11 +84,10 @@ test('refuses to reactivate an athlete account', async () => {
 });
 
 // Audit F-04, App Overwatch on #3012: a parent login's guardian links outlive a
-// switch-off, so switching it back on returns its children. Refused both ways,
-// in the same words as an athlete, so the answer does not say which it is.
+// switch-off, so switching it back on returns its children. That is refused in
+// the words an athlete target gets; switching off is the quick cut-off and stays.
 test.each([
   ['parent', true],
-  ['parent', false],
   ['athlete', true],
   ['athlete', false],
 ] as const)('refuses a %s target (active_flag %s) with the one shared answer', async (role, activeFlag) => {
@@ -103,6 +102,19 @@ test.each([
   expect(mockGetRole).toHaveBeenCalledWith('acct-1', 'org-1');
   expect(mockSetStatus).not.toHaveBeenCalled();
   expect(jest.mocked(writePilotAuditEvent)).not.toHaveBeenCalled();
+});
+
+test('switches a parent account off, and audits it in the gym', async () => {
+  mockGetRole.mockResolvedValue('parent');
+
+  const response = await post({ organization_id: 'org-1', account_id: 'parent-1', active_flag: false });
+
+  expect(response.status).toBe(200);
+  expect(mockSetStatus).toHaveBeenCalledTimes(1);
+  expect(mockSetStatus).toHaveBeenCalledWith('parent-1', 'org-1', false);
+  expect(jest.mocked(writePilotAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
+    actor_role: 'platform_owner', organization_id: 'org-1', entity_id: 'parent-1',
+  }));
 });
 
 test.each(['organization_admin', 'admin', 'coach', 'board', 'staff', 'volunteer'] as const)(
