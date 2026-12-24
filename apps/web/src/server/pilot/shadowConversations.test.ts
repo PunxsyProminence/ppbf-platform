@@ -405,9 +405,9 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
   const row = (overrides: Record<string, unknown> = {}) => ({
     review_id: 'r-1', conversation_id: null, category: 'c', severity: 'high',
     summary: 's', status: 'open', metadata: {}, reviewed: false, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
-    answer_created_at: null, conversation_created_at: null,
-    person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
-    reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
+    question_created_at: null, answer_created_at: null, conversation_created_at: null,
+    person_account_id: 'acct-person', person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
+    reviewer_account_id: null, reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
     ...overrides,
   });
 
@@ -439,13 +439,19 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     mockedQuery.mockResolvedValueOnce([]);
     await listHumanReviews('org-a', 'open');
     const [sql] = mockedQuery.mock.calls[0] as [string, unknown[]];
-    // Neither login column is selected as a column; reviewed_by only as a yes/no.
+    // Neither login column is selected as a ticket field; reviewed_by as a yes/no, and both only
+    // inside the person columns, for the name helper's own-id rule.
     expect(sql).toMatch(/select q\.review_id, q\.conversation_id, q\.category,/);
     expect(sql).toContain('q.reviewed_by is not null as reviewed');
+    expect(sql).toContain('q.account_id as person_account_id');
+    expect(sql).toContain('q.reviewed_by as reviewer_account_id');
 
-    // Even a row that carried them (a widened select) passes neither on.
+    // A row that carries them, as those columns or under the ticket's own names, passes none on.
     mockedQuery.mockResolvedValueOnce([
-      row({ account_id: 'login-a@example.test', reviewed_by: 'office-b@example.test', reviewed: true, reviewer_role: 'admin' }),
+      row({
+        account_id: 'login-a@example.test', reviewed_by: 'office-b@example.test', reviewed: true, reviewer_role: 'admin',
+        person_account_id: 'login-a@example.test', reviewer_account_id: 'office-b@example.test',
+      }),
     ]);
     const [review] = await listHumanReviews('org-a', 'in_review');
     expect(Object.keys(review).sort()).toEqual([
@@ -464,6 +470,8 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       // A typed staff name with an "@" in it is not printed here: it reads as not recorded.
       row({ review_id: 'login-shaped', person_role: 'coach', person_staff_name: 'Coach typed.name@example.test' }),
       row({ review_id: 'at-sign-spaced', person_role: 'coach', person_staff_name: 'Sam @ Front Desk' }),
+      // A typed name that is the person's own account id names nobody (bareTypedStaffName's own-id rule).
+      row({ review_id: 'own-id', person_role: 'coach', person_account_id: 'acct-7f3', person_staff_name: 'acct-7f3' }),
       row({ review_id: 'parent', person_role: 'parent', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'none', person_role: 'parent', person_parent_name: '   ' }),
       row({ review_id: 'no-role', person_role: null }),
@@ -475,6 +483,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['title-only', 'Sample Guardian', 'coach'],
       ['login-shaped', null, 'coach'],
       ['at-sign-spaced', null, 'coach'],
+      ['own-id', null, 'coach'],
       ['parent', 'Sample Guardian', 'parent'],
       ['none', null, 'parent'],
       ['no-role', null, null],
@@ -492,6 +501,13 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     expect(sql).toMatch(/ans\.conversation_id = q\.conversation_id/);
     expect(sql).toMatch(/ans\.organization_id = q\.organization_id/);
     expect(sql).toMatch(/ans\.role = 'assistant'/);
+    // Its question: the latest 'user' row of the same conversation and organization at or before
+    // the answer, compared in SQL against the answer's own time.
+    expect(sql).toMatch(/select max\(qu\.created_at\) as created_at/);
+    expect(sql).toMatch(/qu\.conversation_id = q\.conversation_id/);
+    expect(sql).toMatch(/qu\.organization_id = q\.organization_id/);
+    expect(sql).toMatch(/qu\.role = 'user'/);
+    expect(sql).toMatch(/qu\.created_at <= answer\.created_at/);
     // The same shape loadHumanReviewExchange checks before it reads (UUID_SHAPE), matched case-insensitively.
     expect(params[4]).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
   });
@@ -508,13 +524,36 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         answer_created_at: new Date('2026-06-01T03:59:00Z'),
         created_at: new Date('2026-06-01T04:01:00Z'),
       }),
+      // Background Heavy Bag: the question at 23:59, the job's answer stored after midnight. The
+      // band is read at the question's time.
+      row({
+        review_id: 'delayed-answer',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T03:59:00Z'),
+        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        created_at: new Date('2026-06-01T04:02:00Z'),
+      }),
+      row({
+        review_id: 'question-after',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:00:30Z'),
+        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        created_at: new Date('2026-06-01T04:02:00Z'),
+      }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
-    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([['edge', 'under_18']]);
+    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
+      ['edge', 'under_18'],
+      ['delayed-answer', 'under_18'],
+      ['question-after', 'adult'],
+    ]);
+    expect(Object.keys(reviews[1])).not.toContain('question_created_at');
     expect(Object.keys(reviews[0])).not.toContain('answer_created_at');
   });
 
-  it('with no stored answer, reads the band at the earliest instant the words can be: the conversation start, else 24 h before the ticket', async () => {
+  it('with no stored answer, reads the band at the earliest instant the words can be: the conversation start, else 169 h before the ticket', async () => {
     // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone). Every ticket here names no stored answer.
     const edge = (review_id: string, overrides: Record<string, unknown>) => row({
       review_id, person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', answer_created_at: null, ...overrides,
@@ -523,18 +562,21 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       // The conversation is still stored: no words in it are older than its start.
       edge('conversation-before', { conversation_created_at: new Date('2026-05-31T20:00:00Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
       edge('conversation-after', { conversation_created_at: new Date('2026-06-01T04:00:30Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
-      // Cleared or purged: nothing stored says when, so 24 hours before the ticket.
+      // Cleared or purged: nothing stored says when, so the longest job life (168 h) plus an hour
+      // before the ticket.
       edge('gone-within-a-day', { created_at: new Date('2026-06-01T04:01:00Z') }),
-      edge('gone-just-within', { created_at: new Date('2026-06-02T03:59:59Z') }),
-      edge('gone-past-a-day', { created_at: new Date('2026-06-02T04:00:01Z') }),
+      edge('gone-two-days-on', { created_at: new Date('2026-06-03T04:01:00Z') }),
+      edge('gone-just-within', { created_at: new Date('2026-06-08T04:59:59Z') }),
+      edge('gone-past-the-window', { created_at: new Date('2026-06-08T05:00:01Z') }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
     expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
       ['conversation-before', 'under_18'],
       ['conversation-after', 'adult'],
       ['gone-within-a-day', 'under_18'],
+      ['gone-two-days-on', 'under_18'],
       ['gone-just-within', 'under_18'],
-      ['gone-past-a-day', 'adult'],
+      ['gone-past-the-window', 'adult'],
     ]);
     expect(Object.keys(reviews[0])).not.toContain('conversation_created_at');
   });
@@ -754,6 +796,20 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
     ]);
     const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
     expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'under_18' } });
+  });
+
+  it("a background answer stored after an 18th birthday is read at its question's time, still a minor's", async () => {
+    // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone). Heavy Bag stored the question at
+    // 03:59Z; the job stored its answer at 04:01Z.
+    clientReturning([
+      [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID })]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:00Z') }]],
+      [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date('2026-06-01T03:59:00Z') }]],
+      [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+    ]);
+    const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+    expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'under_18' } });
+    expect(mockedWriteAudit.mock.calls[0][0]).toMatchObject({ details: { subjectAgeBand: 'under_18' } });
   });
 
   it('a missing date of birth is reported as missing, never read as adult', async () => {

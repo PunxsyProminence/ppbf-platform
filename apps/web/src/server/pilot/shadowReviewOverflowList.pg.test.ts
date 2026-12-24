@@ -404,9 +404,10 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
   const DELETED_GUARDIAN = 'acct-names-deleted-guardian';
   const DELETED_ADMIN = 'acct-names-deleted-admin';
   const LOGIN_SHAPED_COACH = 'acct-names-login-shaped-coach';
+  const OWN_ID_COACH = 'acct-names-own-id-coach';
   const SEEDED_ACCOUNTS = [
     MEMBER_A, MEMBER_B, ADMIN_A, ADMIN_B, ATHLETE, DELETED_ATHLETE, COACH, OTHER_GYM_TYPED, OTHER_GYM_GUARDIAN,
-    LOGIN_ONLY, REROLED, DEPARTED, DELETED_GUARDIAN, DELETED_ADMIN, LOGIN_SHAPED_COACH,
+    LOGIN_ONLY, REROLED, DEPARTED, DELETED_GUARDIAN, DELETED_ADMIN, LOGIN_SHAPED_COACH, OWN_ID_COACH,
   ];
 
   /** In this app an account id is the login address: no response text carries either. */
@@ -467,20 +468,23 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
          ($1, 'par-names-3', $5, 'Sample Second Guardian'), ($1, 'par-names-4', $6, 'Deleted Guardian Name')`,
       [ORG_A, ORG_B, MEMBER_A, OTHER_GYM_GUARDIAN, REROLED, DELETED_GUARDIAN],
     );
-    // A coach whose typed name is shaped like a login address.
+    // A coach whose typed name is shaped like a login address, and one whose typed name is their
+    // own account id.
     await client.query(
       `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider)
-       values ($1, 'login.shaped.coach@example.test', 'coach', $2, 'microsoft')`,
-      [LOGIN_SHAPED_COACH, ORG_A],
+       values ($1, 'login.shaped.coach@example.test', 'coach', $3, 'microsoft'),
+              ($2, 'own.id.coach@example.test', 'coach', $3, 'microsoft')`,
+      [LOGIN_SHAPED_COACH, OWN_ID_COACH, ORG_A],
     );
     await client.query(
-      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
-      [LOGIN_SHAPED_COACH, ORG_A],
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $3, 'coach', true), ($2, $3, 'coach', true)`,
+      [LOGIN_SHAPED_COACH, OWN_ID_COACH, ORG_A],
     );
     await client.query(
       `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
-       values ($1, $2, 'Coach typed.name@example.test')`,
-      [ORG_A, LOGIN_SHAPED_COACH],
+       values ($1, $2, 'Coach typed.name@example.test'), ($1, $3, $3)`,
+      [ORG_A, LOGIN_SHAPED_COACH, OWN_ID_COACH],
     );
   }
 
@@ -491,7 +495,7 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       [ATHLETE, 'athlete'], [MEMBER_A, 'guardian'], [COACH, 'coach'], [DELETED_ATHLETE, 'deleted athlete'],
       [OTHER_GYM_TYPED, 'typed elsewhere'], [OTHER_GYM_GUARDIAN, 'guardian elsewhere'], [LOGIN_ONLY, 'login only'],
       [REROLED, 'reroled'], [DEPARTED, 'departed'], [DELETED_GUARDIAN, 'deleted guardian'],
-      [LOGIN_SHAPED_COACH, 'login-shaped name'],
+      [LOGIN_SHAPED_COACH, 'login-shaped name'], [OWN_ID_COACH, 'typed own id'],
     ] as const) {
       await queueHumanReview(ticket(ORG_A, account, summary));
     }
@@ -523,6 +527,8 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       departed: { name: null, role: 'coach', band: null },
       // A typed name shaped like a login address is not printed: the role and "name not recorded".
       'login-shaped name': { name: null, role: 'coach', band: null },
+      // A typed name that is the person's own account id names nobody either.
+      'typed own id': { name: null, role: 'coach', band: null },
     });
     for (const row of page.body.reviews ?? []) {
       expect({ reviewer: row.reviewer_name, role: row.reviewer_role }).toEqual({ reviewer: null, role: null });
@@ -595,6 +601,46 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(audit.rows).toEqual([{ subject: ATHLETE }]);
   });
 
+  test("a background answer stored after an 18th birthday is read at its question's time, on the list and in the panel", async () => {
+    // 18 at 04:00Z on 2026-06-01. Background Heavy Bag: the question stored at 23:59 on 31 May,
+    // the job's answer at 00:01 on the birthday, the ticket a minute later.
+    const client = await freshDatabase('review_names_birthday_delayed');
+    await seedPeople(client);
+    await client.query(
+      `update pilot.athletes set dob = '2008-06-01' where organization_id = $1 and athlete_id = $2`,
+      [ORG_A, ATHLETE_ID],
+    );
+    const conversationId = '00000000-0000-4000-8000-00000000d1a7';
+    const assistantMessageId = '00000000-0000-4000-8000-0000000000e2';
+    await client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+       values ($1, $2, $3, 'chat', '2026-05-31 20:00:00+00')`,
+      [conversationId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ('00000000-0000-4000-8000-0000000000e1', $2, $3, $4, 'user', 'the question', null, '2026-06-01 03:59:00+00'),
+              ($1, $2, $3, $4, 'assistant', 'the answer', 'ok', '2026-06-01 04:01:00+00')`,
+      [assistantMessageId, conversationId, ORG_A, ATHLETE],
+    );
+    const reviewId = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'delayed answer', { metadata: { assistantMessageId } }),
+      conversationId,
+    });
+    await client.query(
+      `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:02:00+00' where review_id = $1`,
+      [reviewId],
+    );
+
+    signIn(ADMIN_A, ORG_A);
+    const [row] = (await list('?status=open')).body.reviews ?? [];
+    expect(row).toEqual(expect.objectContaining({ review_id: reviewId, account_age_band: 'under_18' }));
+    expect(Object.keys(row ?? {})).not.toContain('question_created_at');
+    const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`))).json();
+    expect(exchange.exchange.subject).toEqual({ role: 'athlete', ageBand: 'under_18' });
+    expectNoLoginOrAccountId(exchange);
+  });
+
   test('with the answer cleared or purged, the band is read at the earliest instant the words can be', async () => {
     // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone, EDT). The tickets are written at 04:01Z.
     const client = await freshDatabase('review_names_birthday_gone');
@@ -645,9 +691,11 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     });
     for (const reviewId of [purged, cleared, begunBefore, begunAfter]) await stamp(reviewId, '2026-06-01 04:01:00+00');
 
-    // Nothing stored, and the ticket a day and a second past the birthday: adult.
-    const late = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, a day later'));
-    await stamp(late, '2026-06-02 04:00:01+00');
+    // Nothing stored: read 169 hours (the longest job life, 168, plus an hour) before the ticket.
+    const dayLater = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, a day later'));
+    await stamp(dayLater, '2026-06-02 04:00:01+00');
+    const pastWindow = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, past the window'));
+    await stamp(pastWindow, '2026-06-08 05:00:01+00');
 
     const stored = await client.query(
       'select summary, conversation_id from pilot.shadow_human_review_queue where review_id = any($1::uuid[]) order by summary',
@@ -666,7 +714,8 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       cleared: 'under_18',
       'conversation begun before': 'under_18',
       'conversation begun after': 'adult',
-      'gone, a day later': 'adult',
+      'gone, a day later': 'under_18',
+      'gone, past the window': 'adult',
     });
     expect(Object.keys(page.body.reviews?.[0] ?? {})).not.toContain('conversation_created_at');
     expectNoLoginOrAccountId(page.body);
