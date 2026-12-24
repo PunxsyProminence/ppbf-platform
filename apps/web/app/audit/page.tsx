@@ -100,6 +100,11 @@ function AuditTrace() {
   // it, so rows of one filter are never added under another's.
   const readRef = useRef<AbortController | null>(null);
 
+  // Which read's older page is in flight: a ref, so two presses landing before
+  // a render still send one request.
+  const olderInFlight = useRef<AbortController | null>(null);
+  const trailEndRef = useRef<HTMLParagraphElement | null>(null);
+
   const retry = useCallback(() => setReloadNonce((value) => value + 1), []);
 
   useEffect(() => {
@@ -123,10 +128,12 @@ function AuditTrace() {
 
   async function showOlder() {
     const controller = readRef.current;
-    if (!controller || !next || olderState === 'loading') return;
+    if (!controller || !next || olderInFlight.current === controller) return;
+    olderInFlight.current = controller;
     setOlderState('loading');
     const page = await readPage(filter, next, controller.signal);
     if (!page) return;
+    olderInFlight.current = null;
     if (page.kind !== 'read') {
       setOlderState('failed');
       return;
@@ -134,6 +141,8 @@ function AuditTrace() {
     setEvents((shown) => [...shown, ...page.events]);
     setNext(page.next);
     setOlderState('idle');
+    // The button goes away with the last page; keep the reader's place.
+    if (!page.next) trailEndRef.current?.focus();
   }
 
   function applyFilter(event: FormEvent) {
@@ -312,17 +321,23 @@ function AuditTrace() {
                 Older events could not be read. The events above are unchanged. Try again.
               </p>
             )}
-            {next ? (
+            <p
+              ref={trailEndRef}
+              tabIndex={-1}
+              role="status"
+              className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]"
+            >
+              {next ? `${events.length} events shown.` : 'No older events to show.'}
+            </p>
+            {next && (
               <button
                 type="button"
                 onClick={() => void showOlder()}
-                disabled={olderState === 'loading'}
-                className="btn mt-[var(--s3)] disabled:cursor-not-allowed disabled:opacity-60"
+                aria-disabled={olderState === 'loading'}
+                className="btn mt-[var(--s3)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
               >
                 {olderState === 'loading' ? 'Loading older events...' : 'Show older'}
               </button>
-            ) : (
-              <p className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]">No older events to show.</p>
             )}
           </section>
         )}

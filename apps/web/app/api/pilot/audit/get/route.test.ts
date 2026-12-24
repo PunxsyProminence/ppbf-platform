@@ -596,6 +596,52 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
     expect(mockAccessible).toHaveBeenCalledTimes(3);
   });
 
+  test('a window holding exactly one page of readable rows does not end the trail, and the position is the last row served', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockAccessible.mockImplementation(async (_actor: unknown, asked: string[]) =>
+      new Set(asked.filter((id) => id === 'ath-mine')));
+    // The first window is 100 rows: 10 readable, then 90 hidden. One more
+    // readable row lies beyond it.
+    serve([
+      ...Array.from({ length: 100 }, (_, index) =>
+        stored(200 - index, 'goal', { athlete_id: index < 10 ? 'ath-mine' : 'ath-victim' })),
+      stored(1, 'goal', { athlete_id: 'ath-mine' }),
+    ]);
+
+    const first = await page({ limit: 10 });
+    expect(first.events).toHaveLength(10);
+    expect(first.next_before).toEqual({ before: '2026-10-01T12:00:00.000191Z', before_id: '191' });
+    expect(ids(await page({ limit: 10, ...first.next_before }))).toEqual(['e-1']);
+  });
+
+  // The query is mocked in this suite, so the text is pinned whole. The
+  // parentheses round the position are the organization boundary on an older
+  // page: without them its "or" would step outside every other condition.
+  test.each(['organization_admin', 'coach'])('the %s statement is the same on every page, with each condition joined by "and"', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role));
+    mockQuery.mockResolvedValue([]);
+    await page({});
+    await page({ before: '2026-10-01T12:00:00.000003Z', before_id: '3' });
+
+    const [first, older] = mockQuery.mock.calls as Array<[string, unknown[]]>;
+    expect(older[0]).toBe(first[0]);
+    expect(first[0].replace(/\s+/g, ' ').trim()).toBe(
+      'select *, to_char(created_at at time zone \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') as position_at'
+      + ' from pilot.audit_events'
+      + ' where organization_id = $1'
+      + ' and ($2::text is null or entity_type = $2)'
+      + ' and ($3::text is null or entity_id = $3)'
+      + ' and ($5::boolean is not true or entity_type = any($4::text[]))'
+      + ' and left(entity_type, length($7::text)) <> $7::text'
+      + ' and ($8::timestamptz is null or (created_at, audit_id) < ($8::timestamptz, $9::bigint))'
+      + ' order by created_at desc, audit_id desc'
+      + ' limit $6',
+    );
+    expect(older[1].slice(0, 7)).toEqual(first[1].slice(0, 7));
+    expect(older[1][0]).toBe('org-a');
+    expect(older[1].slice(7)).toEqual(['2026-10-01T12:00:00.000003Z', '3']);
+  });
+
   test('a coach cannot page into a type the first page refuses', async () => {
     mockRequirePrincipal.mockResolvedValue(principal('coach'));
     const response = await POST(request({

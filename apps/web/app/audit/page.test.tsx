@@ -161,12 +161,19 @@ test('Show older adds the next page under the rows shown and stops at the end', 
       jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
     ),
   );
-  await click('Show older');
+  // Two presses before a render send one request.
+  await act(async () => {
+    const button = screen.getByRole('button', { name: 'Show older' });
+    button.click();
+    button.click();
+  });
 
   expect(bodies(fetchMock)).toEqual([{ limit: 50 }, { limit: 50, ...NEXT }]);
   expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-3', 'drill-2', 'drill-1']);
   expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
-  expect(screen.getByText('No older events to show.')).toBeTruthy();
+  // The end is announced, and focus lands there rather than on a button that is gone.
+  expect(screen.getByRole('status').textContent).toBe('No older events to show.');
+  expect(document.activeElement).toBe(screen.getByRole('status'));
 });
 
 test('an older page that fails keeps the rows shown, says so, and can be tried again', async () => {
