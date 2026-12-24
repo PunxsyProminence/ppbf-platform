@@ -2,6 +2,7 @@
 
 import { type FormEvent, useId, useRef, useState } from 'react';
 
+import BehaviourNameAdd, { type AddedBehaviourName } from '@/components/BehaviourNameAdd';
 import { apiBase } from '@/lib/apiBase';
 
 // A SAMPLED WINDOW on one athlete, from the live session screen (PATTERN-1f; PunxsyProminence/ppbf-platform#2082).
@@ -61,7 +62,7 @@ type View =
   | { state: 'closed' }
   | { state: 'loading' }
   | { state: 'unavailable'; what: string; windowId?: string; names?: BehaviourName[] }
-  | { state: 'choose'; names: BehaviourName[]; open: WindowRow[] }
+  | { state: 'choose'; names: BehaviourName[]; open: WindowRow[]; skillCodes: string[] }
   | { state: 'window'; names: BehaviourName[]; window: WindowRow; next: number; taps: Tap[] };
 
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
@@ -107,7 +108,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
         call('/api/pilot/coach/behaviour-keys'),
         call(`${WINDOWS}?sessionRunId=${encodeURIComponent(runId)}`),
       ]);
-      const keysBody = keys.ok ? ((await keys.json().catch(() => null)) as { keys?: unknown } | null) : null;
+      const keysBody = keys.ok ? ((await keys.json().catch(() => null)) as { keys?: unknown; skillCodes?: unknown } | null) : null;
       const windowsBody = windows.ok ? ((await windows.json().catch(() => null)) as { windows?: unknown } | null) : null;
       if (!Array.isArray(keysBody?.keys) || !Array.isArray(windowsBody?.windows)) {
         show(seen, failed);
@@ -115,10 +116,32 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
       }
       const names = keysBody.keys as BehaviourName[];
       setForm((now) => ({ ...now, behaviourKey: names.find((name) => name.status === 'active')?.behaviour_key ?? '' }));
-      show(seen, { state: 'choose', names, open: (windowsBody.windows as WindowRow[]).filter((row) => row.athlete_id === athleteId) });
+      const skillCodes = Array.isArray(keysBody.skillCodes) ? (keysBody.skillCodes as string[]) : [];
+      const open = (windowsBody.windows as WindowRow[]).filter((row) => row.athlete_id === athleteId);
+      show(seen, { state: 'choose', names, open, skillCodes });
     } catch {
       show(seen, failed);
     }
+  };
+
+  // A name just added: the list is read again and the new name is the one picked for the next window.
+  // The list changes in place, so nothing else on the screen moves; if that read fails, the row the
+  // server answered the save with is put on the list held here.
+  const nameAdded = async (added: AddedBehaviourName) => {
+    const seen = generation.current;
+    let read: BehaviourName[] | null = null;
+    try {
+      const response = await call('/api/pilot/coach/behaviour-keys');
+      const body = response.ok ? ((await response.json()) as { keys?: unknown }) : null;
+      if (Array.isArray(body?.keys)) read = body.keys as BehaviourName[];
+    } catch {
+      // Unread: the saved row below stands in.
+    }
+    if (seen !== generation.current) return;
+    setView((now) => (now.state !== 'choose' ? now : {
+      ...now, names: read ?? [...now.names.filter((name) => name.behaviour_key !== added.behaviour_key), added],
+    }));
+    setForm((now) => ({ ...now, behaviourKey: added.behaviour_key }));
   };
 
   // keepNext: the coach is mid-window, so they keep their place (moved on past any tap of theirs the
@@ -344,6 +367,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
               ) : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
+              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} onAdded={nameAdded} /> : null}
             </>
           ) : null}
 

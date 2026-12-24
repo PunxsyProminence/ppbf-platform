@@ -1,0 +1,187 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import BehaviourSampleWindow from './BehaviourSampleWindow';
+
+// Adding a behaviour name from the class screen (A-004; OD-2026-10-17-022 ruling 1). Who may add is
+// the route's to decide (app/api/pilot/coach/behaviour-keys/route.test.ts); this suite asserts that
+// the form is offered only after the route gave this caller the list, what it sends, what it says,
+// and that the new name can then be tapped.
+
+const KEYS = '/api/pilot/coach/behaviour-keys';
+const WINDOWS = '/api/pilot/coach/behaviour-windows';
+const OLD = { behaviour_key: 'k_drop', label: 'Drops the lead hand after the jab', status: 'active' };
+const NEW = { behaviour_key: 'k_new', label: 'Steps out after the cross', status: 'active' };
+const ROW = {
+  window_id: 'win-1', athlete_id: 'ath-1', behaviour_key: 'k_new', context_kind: 'context', context_id: 'session',
+  task_constraint: 'controlled', chances: 10, closed_at: null,
+};
+
+const respond = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body }) as Response;
+
+interface Call { url: string; method: string; body: Record<string, unknown> | null }
+let calls: Call[];
+
+interface Server { names?: unknown[]; skillCodes?: unknown; list?: () => Response; save?: () => Response | Promise<Response> }
+
+/** The routes as the screen sees them: the saved name is on the list from the next read. */
+function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list, save }: Server = {}) {
+  calls = [];
+  let saved = false;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call: Call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null };
+    calls.push(call);
+    if (call.url === KEYS && call.method === 'POST') {
+      const answer = await (save ? save() : respond({ ok: true, key: NEW }, 201));
+      saved = answer.ok;
+      return answer;
+    }
+    if (call.url === KEYS) return saved && list ? list() : respond({ ok: true, keys: saved ? [...names, NEW] : names, skillCodes });
+    if (call.url === `${WINDOWS}?sessionRunId=run-1`) return respond({ ok: true, windows: [] });
+    if (call.url === WINDOWS && call.method === 'POST') return respond({ ok: true, window: ROW }, 201);
+    if (call.url === `${WINDOWS}/win-1`) return respond({ ok: true, window: ROW, currentChance: 1, myTaps: [] });
+    throw new Error(`unexpected ${call.method} ${call.url}`);
+  }) as unknown as typeof fetch;
+}
+
+async function press(name: string | RegExp) {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+  });
+}
+
+async function showList() {
+  await act(async () => {
+    render(<BehaviourSampleWindow runId="run-1" athleteId="ath-1" athleteName="Ada Reyes" />);
+  });
+  await press(/Watch a behaviour/);
+}
+
+async function fill(label: string, skill: string) {
+  await press('Add a behaviour name');
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: label } });
+    fireEvent.change(screen.getByLabelText('Skill'), { target: { value: skill } });
+  });
+}
+
+const behaviourNames = () => Array.from((screen.getByLabelText('Behaviour') as HTMLSelectElement).options).map((o) => o.textContent);
+const posts = () => calls.filter((call) => call.method === 'POST' && call.url === KEYS);
+
+test('with no active name yet, a coach adds one and can open a window and tap it', async () => {
+  serve({ names: [] });
+  await showList();
+  expect(screen.getByText(/no active behaviour name yet/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('New behaviour name')).toBeNull();
+  await fill('Steps out after the cross', 'SK-STANCE-01');
+  await press('Save the name');
+  expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01' }]);
+  expect(screen.getByText('Added: Steps out after the cross')).toBeInTheDocument();
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
+  expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
+  expect(screen.getByRole('button', { name: /^Shown for Ada Reyes, chance 1/ })).toBeInTheDocument();
+});
+
+test('beside names already there, the list is read again and the new name is the one picked', async () => {
+  serve({ list: () => respond({ ok: true, keys: [OLD, NEW, { behaviour_key: 'k_other', label: 'Added by another coach', status: 'active' }] }) });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(behaviourNames()).toEqual([OLD.label, NEW.label, 'Added by another coach']);
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
+});
+
+test.each([
+  ['refused', () => respond({ ok: false }, 500)],
+  ['without the list', () => respond({ ok: true })],
+])('a saved name is put on the list when the second read is %s', async (_how, list) => {
+  serve({ list });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(behaviourNames()).toEqual([OLD.label, NEW.label]);
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
+});
+
+test('a name the server gives back because it was already there is not listed twice', async () => {
+  serve({ save: () => respond({ ok: true, key: OLD }, 201), list: () => respond({}, 500) });
+  await showList();
+  await fill(OLD.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test('no skill is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
+  const reason = 'A behaviour name sits under one skill code from the skill graph, such as SK-JAB-01.';
+  serve({ save: () => respond({ ok: false, error: reason }, 400) });
+  await showList();
+  await press('Add a behaviour name');
+  expect(screen.getByLabelText('Skill')).toHaveValue('');
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: 'Drops it' } });
+  });
+  await press('Save the name');
+  expect(posts()[0].body).toEqual({ label: 'Drops it', skillId: '' });
+  expect(screen.getByText(`Not added: ${reason}`)).toBeInTheDocument();
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue('Drops it');
+  expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test.each([
+  ['a server error', () => respond({ ok: false }, 500)],
+  ['a success with no name in it', () => respond({ ok: true }, 201)],
+  ['no answer', () => Promise.reject(new Error('offline'))],
+])('%s is not called a refusal or a save', async (_how, save) => {
+  serve({ save });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
+  expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
+});
+
+test('a second press while the save is out sends nothing more', async () => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  await press('Save the name');
+  expect(posts()).toHaveLength(1);
+  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  expect(screen.getByText(`Added: ${NEW.label}`)).toBeInTheDocument();
+});
+
+test('an answer for a panel since hidden and opened again changes nothing on it', async () => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(screen.queryByText(/^Added:/)).toBeNull();
+});
+
+test('a caller the route refuses the list to is offered no form', async () => {
+  global.fetch = jest.fn(async () => respond({ ok: false, error: 'Forbidden.' }, 403)) as unknown as typeof fetch;
+  await showList();
+  expect(screen.getByText(/could not be read just now/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add a behaviour name' })).toBeNull();
+});
+
+test('a list that came with no skill codes offers no form', async () => {
+  serve({ skillCodes: null });
+  await showList();
+  expect(screen.getByLabelText('Behaviour')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Add a behaviour name' })).toBeNull();
+});
