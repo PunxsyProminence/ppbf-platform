@@ -132,7 +132,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :59 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :72-73; createMentorship + audit event.",
+    "notes": "requireRole :69 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :82-83; createMentorship + audit event.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -162,7 +162,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "requireRole :109; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
+    "notes": "requireRole :119; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

@@ -118,7 +118,9 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
   // The bug: a family entitled to one child was sent the whole pairing row,
   // which carries the OTHER child's athlete id and the coach's free-text note.
   // Made-up values only. The asked-about child is ath-own: the mentee in the
-  // first pairing, the mentor in the second.
+  // first pairing, the mentor in the second. `created_by_account_id` is not a
+  // Mentorship column: it stands for a column a later change adds to the row,
+  // which must not reach a family unless someone names it in the projection.
   const ROWS = [
     {
       mentorship_id: 'm-1',
@@ -129,6 +131,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       started_on: '2026-11-01',
       ended_on: null,
       note: 'coach note one',
+      created_by_account_id: 'acct-made-up-coach',
     },
     {
       mentorship_id: 'm-2',
@@ -139,6 +142,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       started_on: '2026-10-01',
       ended_on: '2026-11-15',
       note: 'coach note two',
+      created_by_account_id: 'acct-made-up-coach',
     },
   ];
 
@@ -168,13 +172,31 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       expect(mockAccess).toHaveBeenCalledWith(expect.objectContaining({ role }), 'ath-own');
       expect(mockList).toHaveBeenCalledWith('org-a', 'ath-own');
       const text = await response.text();
-      for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two']) {
+      for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two', 'acct-made-up-coach']) {
         expect(text).not.toContain(withheld);
       }
       const { items } = JSON.parse(text);
       expect(items).toStrictEqual([
-        { ...ROWS[0], mentor_athlete_id: null, note: null },
-        { ...ROWS[1], mentee_athlete_id: null, note: null },
+        {
+          mentorship_id: 'm-1',
+          mentor_athlete_id: null,
+          mentor_name: 'Mentor Example',
+          mentee_athlete_id: 'ath-own',
+          mentee_name: 'Own Example',
+          started_on: '2026-11-01',
+          ended_on: null,
+          note: null,
+        },
+        {
+          mentorship_id: 'm-2',
+          mentor_athlete_id: 'ath-own',
+          mentor_name: 'Own Example',
+          mentee_athlete_id: null,
+          mentee_name: 'Mentee Example',
+          started_on: '2026-10-01',
+          ended_on: '2026-11-15',
+          note: null,
+        },
       ]);
       // The family screen's side test (AthleteAchievements.tsx).
       expect(items.map((link: { mentor_athlete_id: string | null }) => link.mentor_athlete_id === 'ath-own')).toEqual([
