@@ -9,7 +9,8 @@
  *   check-ins and session load -> a suggested gap -> a confirmed gap -> the gap outcome under the v2 bar   (track B)
  *
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
- * through the route and read back by the app's own reader); their cases below are ordinary assertions now.
+ * through the route and read back by the app's own reader) and SIA-07 by #3009 (the lesson bar is refused); their cases
+ * below are ordinary assertions now.
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
@@ -33,7 +34,7 @@
  * behaviour). Seven kinds of request here are sent by no screen, each marked where it is made: adding a behaviour name
  * (SIA-01), saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to see its
  * default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
- * emailed-link session, changed numbers), and the gap filed by hand for the SIA-13 fixture. Not real:
+ * emailed-link session, changed numbers, the held lesson bar), and the gap filed by hand for the SIA-13 fixture. Not real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
  *   - the parse of a request's body where a route reads it with request.json(): done in this file's own realm (see
@@ -998,12 +999,11 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
-  // The approved v1 lesson bar as a ratification would hand it to the converter. Built here, not read from the table, so
-  // this case does not depend on whether the route will store a lesson bar (SIA-07, below).
+  // The approved v1 lesson bar as a ratification would hand it to the converter. Built here, not read from the table:
+  // the app no longer stores a lesson bar (SIA-07, below).
   test('SIA-04 today: no lesson policy set is approved, so the approved lesson bar converts to nothing', () => {
     expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
-    // The only bar the save accepts is the approved one, exactly. Handed to the converter, it is refused: the engine's
-    // fields are missing.
+    // Handed to the converter, the approved bar is refused: the engine's fields are missing.
     expect(convertLessonBar({
       policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString(), bar: APPROVED_ATHLETE_LESSON_V1,
     })).toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
@@ -1013,28 +1013,14 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(APPROVED_LESSON_POLICY_SETS.length).toBeGreaterThan(0);
   });
 
-  // SIA-07. D5: "the lesson bar waits for D2 and the converter". Ruled by App Overwatch on PR #3002 (comment 8036829339,
-  // 2026-12-24): the app refuses it. The fix is #3009 (open when this was written): a 409 with code LESSON_BAR_HELD
-  // before any write. When #3009 is on main this pair goes red: delete the "today" case, remove `.failing`.
-  const ratifyLessonBar = () => ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
-
-  test('SIA-07 today: the route puts the approved v1 lesson bar in force, and what it stores no evaluator can use', async () => {
-    expectStatus(await ratifyLessonBar(), 201);
-    const stored = (await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson');
-    expect(stored).toHaveLength(1);
-    // As stored, the row is refused by the converter for the same reason.
-    expect(convertLessonBar({
-      policyVersion: String(stored[0].version),
-      ratifiedByAccountId: stored[0].ratified_by_account_id,
-      ratifiedAt: new Date(stored[0].ratified_at).toISOString(),
-      bar: stored[0].parameters as typeof APPROVED_ATHLETE_LESSON_V1,
-    })).toMatchObject({ state: 'refused' });
-  });
-
-  test.failing('SIA-07: the route refuses to put the lesson bar in force until D2 and the converter exist (ruled 2026-12-24)', async () => {
-    const refused = await ratifyLessonBar();
+  // SIA-07, closed on main by #3009. D5: "the lesson bar waits for D2 and the converter". App Overwatch ruled on PR #3002
+  // (comment 8036829339, 2026-12-24) that the app refuses it, and #3009 made the save answer 409 with code
+  // LESSON_BAR_HELD before any write. The bars page no longer offers the bar, so this request is a probe of that refusal.
+  test('the route refuses to put the lesson bar in force until D2 and the converter exist (D5), and stores nothing', async () => {
+    const refused = await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
     expectStatus(refused, 409);
     expect(refused.json.code).toBe('LESSON_BAR_HELD');
+    expect((await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson')).toEqual([]);
   });
 });
 
