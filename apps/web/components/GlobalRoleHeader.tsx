@@ -25,6 +25,7 @@ import SignedInName from "./SignedInName";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
@@ -100,6 +101,12 @@ export default function GlobalRoleHeader() {
     if (session === null) setStretch(stretch + 1);
   }
   const signOutState = signOutAttempt && signOutAttempt.stretch === stretch ? signOutAttempt.state : "idle";
+
+  /* Back from Microsoft sign-in: the other windows are told, on whatever page
+     the callback landed (the bar is on every one). */
+  useEffect(() => {
+    announceRedirectSignInEnd();
+  }, [pathname]);
 
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level

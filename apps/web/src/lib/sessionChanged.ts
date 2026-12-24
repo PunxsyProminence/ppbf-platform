@@ -10,6 +10,11 @@ const CHANNEL = 'ppbf-session-changed';
 const FALLBACK_KEY = 'ppbf.sessionChangedAt';
 // A change whose end never arrives stops holding after this long.
 const HOLD_MS = 15 * 1000;
+// Microsoft sign-in leaves the page and returns on another one, so both ends
+// share this id, and the callback route marks the return with this cookie. It
+// says only that a sign-in happened.
+const REDIRECT_ID = 'microsoft';
+export const SIGNED_IN_COOKIE = 'ppbf_session_changed';
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -17,6 +22,8 @@ const listeners = new Set<Listener>();
 const running = new Map<string, ReturnType<typeof setTimeout>>();
 let channel: BroadcastChannel | null = null;
 let storageHeard = false;
+// No way to hear other tabs: the name then stays down.
+let deaf = false;
 
 const tell = () => listeners.forEach((listener) => listener());
 
@@ -41,24 +48,44 @@ function onStorage(event: StorageEvent): void {
   if (event.key === FALLBACK_KEY) receive(event.newValue?.split(' ')[0]);
 }
 
+/** BroadcastChannel, else storage events; `deaf` when neither can be set up. */
 function listen(): void {
-  if (typeof BroadcastChannel === 'function') {
-    if (channel) return;
-    channel = new BroadcastChannel(CHANNEL);
-    channel.onmessage = (event: MessageEvent) => receive(event.data);
-  } else if (!storageHeard) {
-    storageHeard = true;
+  if (channel || storageHeard) return;
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      channel = new BroadcastChannel(CHANNEL);
+      channel.onmessage = (event: MessageEvent) => receive(event.data);
+    }
+  } catch {
+    channel = null;
+  }
+  if (channel) {
+    deaf = false;
+    return;
+  }
+  try {
+    // Throws where storage is blocked, and no event would ever come.
+    window.localStorage.getItem(FALLBACK_KEY);
     window.addEventListener('storage', onStorage);
+    storageHeard = true;
+    deaf = false;
+  } catch {
+    deaf = true;
   }
 }
 
 function send(notice: string): void {
   if (typeof window === 'undefined') return;
   receive(notice);
+  listen();
+  // Both ways, whatever this tab listens on: another tab may have only one.
   try {
-    listen();
-    if (channel) channel.postMessage(notice);
-    else window.localStorage.setItem(FALLBACK_KEY, `${notice} ${Date.now()}`);
+    channel?.postMessage(notice);
+  } catch {
+    // The storage write below still goes.
+  }
+  try {
+    window.localStorage.setItem(FALLBACK_KEY, `${notice} ${Date.now()}`);
   } catch {
     // Other tabs ask again when they next gain focus.
   }
@@ -84,9 +111,24 @@ export async function changingSession<T>(request: Promise<T>): Promise<T> {
   }
 }
 
-/** True while a change this window has heard of is still running. */
+/** Said as the page leaves for Microsoft sign-in. */
+export function announceRedirectSignInStart(): void {
+  send(`start:${REDIRECT_ID}`);
+}
+
+/** Said by the page the callback lands on: once, and only if it left the mark. */
+export function announceRedirectSignInEnd(): void {
+  if (!document.cookie.split('; ').includes(`${SIGNED_IN_COOKIE}=1`)) return;
+  document.cookie = `${SIGNED_IN_COOKIE}=; Max-Age=0; Path=/`;
+  send(`end:${REDIRECT_ID}`);
+}
+
+/**
+ * True while a change this window has heard of is still running, and always
+ * where it cannot hear one.
+ */
 export function sessionChanging(): boolean {
-  return running.size > 0;
+  return deaf || running.size > 0;
 }
 
 export function subscribeSessionChange(listener: Listener): () => void {
@@ -103,6 +145,7 @@ export function resetSessionChangedForTests(): void {
   channel = null;
   if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
   storageHeard = false;
+  deaf = false;
   running.forEach((timer) => clearTimeout(timer));
   running.clear();
   listeners.clear();

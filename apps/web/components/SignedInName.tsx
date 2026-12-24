@@ -80,10 +80,11 @@ export default function SignedInName({ role }: Readonly<{ role: RoleSession['rol
       if (event.key === BOUNDARY_KEY) again();
     };
 
+    // Subscribed first: it may find that no notice can ever be heard.
+    const unsubscribe = subscribeSessionChange(again);
     again();
     // check() hides and asks nothing while the window is away.
     const timer = window.setInterval(again, REFRESH_MS);
-    const unsubscribe = subscribeSessionChange(again);
     window.addEventListener('focus', again);
     window.addEventListener('blur', leave);
     window.addEventListener('pagehide', leave);
