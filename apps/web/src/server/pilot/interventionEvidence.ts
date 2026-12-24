@@ -512,18 +512,20 @@ const RECORD_READS: Record<EvidenceSourceKind, {
   // The effective view, so a corrected or disputed attempt says so here as it does in the attempt log.
   training_attempt: {
     select: `select r.attempt_id as source_id, r.athlete_id, ${instantText('r.attempted_at')} as recorded_on,
-        r.metric_kind, r.context_type, r.achieved_value::float8 as achieved, r.target_value::float8 as target,
-        r.review_state, r.corrected_achieved_value::float8 as corrected
+        r.metric_kind, r.direction, r.context_type, r.achieved_value::float8 as achieved, r.target_value::float8 as target,
+        r.review_state, r.corrected_achieved_value::float8 as corrected, r.corrected_target_value::float8 as corrected_target
       from pilot.v_training_attempts_effective r`,
     id: 'r.attempt_id',
     newest: 'r.attempted_at',
     eligible: '',
     describe: (row) => {
       const unit = ATTEMPT_UNITS[String(row.metric_kind)] ?? String(row.metric_kind).replaceAll('_', ' ');
+      const measured = (value: unknown, target: unknown) => `${value} ${unit}`
+        + (target === null ? '' : ` (target ${target} or ${row.direction === 'at_most' ? 'less' : 'more'})`);
       return [
-        `${row.achieved} ${unit}${row.target === null ? '' : ` (target ${row.target})`}`,
+        measured(row.achieved, row.target),
         String(row.context_type).replaceAll('_', ' '),
-        row.review_state === 'corrected' ? `corrected to ${row.corrected} ${unit}` : '',
+        row.review_state === 'corrected' ? `corrected to ${measured(row.corrected, row.corrected_target)}` : '',
         row.review_state === 'disputed' ? 'disputed on review' : '',
       ].filter(Boolean).join(', ');
     },
@@ -541,15 +543,18 @@ const RECORD_READS: Record<EvidenceSourceKind, {
   assessment: {
     select: `select r.assessment_id::text as source_id, r.athlete_id,
         coalesce(r.administered_on::text, ${instantText('r.created_at')}) as recorded_on,
-        coalesce(p.name, r.assessment_type) as name, r.result
+        coalesce(p.name, r.assessment_type) as name, r.result,
+        r.administered_on is null as undated
       from pilot.assessments r
       left join pilot.assessment_protocols p
         on p.organization_id = r.organization_id and p.protocol_id = r.protocol_id
        and p.protocol_version = r.protocol_version`,
     id: 'r.assessment_id::text',
     newest: 'coalesce(r.administered_on::timestamptz, r.created_at)',
-    eligible: 'and (r.administered_on is not null or r.due_on is null)',
-    describe: (row) => describeAssessment(String(row.name).replaceAll('_', ' '), row.result),
+    eligible: 'and (r.administered_on is not null or (r.due_on is null and r.administration_kind is null))',
+    // With no test day stored the date is when it was entered, and the words say so.
+    describe: (row) => describeAssessment(String(row.name).replaceAll('_', ' '), row.result)
+      + (row.undated ? ', test day not recorded, entered' : ''),
   },
   // The words of an observation leave this module only once a coach has accepted it.
   film_study: {
@@ -567,17 +572,19 @@ const RECORD_READS: Record<EvidenceSourceKind, {
     },
   },
   // Boxing rows only are offered. The log also holds schoolwork, community service and work-study
-  // hours, and no coach screen lists all of those, so this must not become the one that does.
+  // hours, and no coach screen lists all of those, so this must not become the one that does: such
+  // a row, if already linked, is not described or dated. Minutes stay on the admin screen that has them.
   activity_log: {
-    select: `select r.activity_id as source_id, r.athlete_id, r.occurred_on::text as recorded_on,
-        r.activity_domain, r.activity_type, r.duration_minutes, r.attendance_status
+    select: `select r.activity_id as source_id, r.athlete_id,
+        case when r.activity_domain = 'boxing_training' then r.occurred_on::text end as recorded_on,
+        r.activity_domain, r.activity_type, r.attendance_status
       from pilot.activity_log r`,
     id: 'r.activity_id',
     newest: 'r.occurred_on',
     eligible: "and r.activity_domain = 'boxing_training'",
     describe: (row) => {
       if (row.activity_domain !== 'boxing_training') return 'not a boxing training record';
-      return `${String(row.activity_type).replaceAll('_', ' ')}, ${row.duration_minutes} minutes`
+      return String(row.activity_type).replaceAll('_', ' ')
         + (row.attendance_status === 'present' ? '' : `, marked ${row.attendance_status}`);
     },
   },

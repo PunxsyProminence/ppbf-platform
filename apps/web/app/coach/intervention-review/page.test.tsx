@@ -836,7 +836,7 @@ describe('25B-F5 the record is picked from a list, never typed', () => {
     const { asked } = await openPicker(async () => pickerAnswer());
     expect(asked).toEqual(['ex-1']);
     expect(recordSelect().tagName).toBe('SELECT');
-    expect(optionTexts()).toEqual(['Choose a record', '12 reps, session, August 14, 2026']);
+    expect(optionTexts()).toEqual(['Choose a record', '12 reps, session, August 14, 2026 at 12:00 PM']);
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
 
     await chooseKind('assessment');
@@ -845,10 +845,10 @@ describe('25B-F5 the record is picked from a list, never typed', () => {
     expect(screen.getByText('Showing the newest 1. Older assessment records are not listed.')).toBeTruthy();
 
     await chooseKind('readiness');
-    expect(optionTexts()[1]).toBe('score 6 (energy), August 12, 2026 (inadmissible: readiness method not validated)');
+    expect(optionTexts()[1]).toBe('score 6 (energy), August 12, 2026 at 12:00 PM (inadmissible: readiness method not validated)');
 
     await chooseKind('film_study');
-    expect(optionTexts()).toEqual(['No film study records for this athlete']);
+    expect(optionTexts()).toEqual(['No film study records that can be linked']);
     expect(recordSelect().disabled).toBe(true);
     expect(document.body.textContent).not.toMatch(/att-12|assess-4|ready-2/);
   });
@@ -886,6 +886,32 @@ describe('25B-F5 the record is picked from a list, never typed', () => {
     await act(async () => { release['ex-1'](pickerAnswer()); });
     expect(optionTexts()).toEqual(['Loading records…']);
     await act(async () => { release['ex-2']({ ok: true, json: async () => ({ records: [], more: [] }) } as Response); });
-    expect(optionTexts()).toEqual(['No training attempt records for this athlete']);
+    expect(optionTexts()).toEqual(['No training attempt records that can be linked']);
+  });
+
+  test('reopened while the first ask is slow, the newer answer stands and the choice made from it is what is linked', async () => {
+    const release: Array<(response: Response) => void> = [];
+    const { posts } = await openPicker(() => new Promise((resolve) => { release.push(resolve); }));
+    await click('Cancel');
+    await click('Link evidence');
+    await act(async () => { release[1](pickerAnswer()); });
+    await act(async () => { fireEvent.change(recordSelect(), { target: { value: 'att-12' } }); });
+    await act(async () => { release[0]({ ok: false, status: 500, json: async () => ({}) } as Response); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(recordSelect().value).toBe('att-12');
+    await click('Link it');
+    expect(posts).toEqual([expect.objectContaining({ source_id: 'att-12' })]);
+  });
+
+  test('a record already linked in the chosen role cannot be picked again in it, only in another', async () => {
+    const link = { ...CHAIN_ITEM.evidence[0], evidence_role: 'baseline', source_id: 'att-12' };
+    await openPicker(async () => pickerAnswer(), [{ ...CHAIN_ITEM, evidence: [link] }]);
+    const option = () => within(recordSelect()).getAllByRole('option')[1] as HTMLOptionElement;
+    expect(option().disabled).toBe(true);
+    expect(option().textContent).toContain('(already linked in this role)');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Evidence role'), { target: { value: 'retention' } });
+    });
+    expect(option().disabled).toBe(false);
   });
 });

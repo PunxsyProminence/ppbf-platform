@@ -1168,7 +1168,7 @@ describe('through the routes: revise, unlink and correct, and what the next read
         ['readiness', 'score 6 (cat-mine)', '2026-08-02', false],
         ['assessment', 'test mine: 2.1 s, left', '2026-08-03', true],
         ['film_study', 'film mine as corrected', '2026-08-04', true],
-        ['activity_log', 'session mine, 45 minutes', '2026-08-05', true],
+        ['activity_log', 'session mine', '2026-08-05', true],
       ]);
       const body = JSON.stringify(answer);
       expect(body).not.toMatch(/SECRET|teammate|gone|elsewhere|never_done|tutoring/);
@@ -1202,6 +1202,39 @@ describe('through the routes: revise, unlink and correct, and what the next read
         .toBe('observation not accepted');
     });
 
+    test('a linked row is matched on its gym too, and one that is not boxing is neither described nor dated', async () => {
+      signInAs(COACH_ID, ORG_ID);
+      // Written past the gate: the other gym's athlete has the same id.
+      await insertLink(db, 'pick-org', { execution_id: 'pick-x', source_id: 'pick-att-elsewhere' });
+      await insertLink(db, 'pick-school', { execution_id: 'pick-x', source_kind: 'activity_log', source_id: 'pick-act-mine-school' });
+      const chain = await chainFor('pick-x') as unknown as { evidence: Array<{ link_id: string; source_record: unknown }> };
+      const record = (linkId: string) => chain.evidence.find((link) => link.link_id === linkId)?.source_record;
+      expect(record('pick-org')).toBeNull();
+      expect(record('pick-school')).toEqual({ recorded_on: null, description: 'not a boxing training record' });
+    });
+
+    test('a test is named by its protocol, newest first; an entered one says its day is unknown; a pending one is not offered', async () => {
+      await db.query(
+        `insert into pilot.assessment_protocols (organization_id, protocol_id, name, measure_kind, quality_measured, protocol_summary)
+         values ($1, 'pick-proto', 'Shuttle by name', 'physical_test', 'q', 's'), ($2, 'pick-proto', 'WRONG GYM', 'physical_test', 'q', 's')`,
+        [ORG_ID, OTHER_ORG_ID],
+      );
+      await db.query(
+        `insert into pilot.assessments (organization_id, assessment_id, athlete_id, assessment_type, result,
+           protocol_id, protocol_version, administration_kind, administered_on, created_at)
+         values ($1, gen_random_uuid(), $2, 'physical_test', '{"level": 5, "shuttle": 3}', 'pick-proto', 1, 'ad_hoc', '2026-08-20', '2026-08-20T16:00:00Z'),
+                ($1, gen_random_uuid(), $2, 'intake_assessment', '{}', null, null, null, null, '2026-08-01T16:00:00Z'),
+                ($1, gen_random_uuid(), $2, 'pending_by_hours', '{}', null, null, 'scheduled_training_hours', null, '2026-08-21T16:00:00Z')`,
+        [ORG_ID, PICK_ID],
+      );
+      signInAs(COACH_ID, ORG_ID);
+      expect((await records('pick-x')).records.filter((r) => r.source_kind === 'assessment').map((r) => r.description)).toEqual([
+        'Shuttle by name: level 5, shuttle 3',
+        'test mine: 2.1 s, left',
+        'intake assessment, test day not recorded, entered',
+      ]);
+    });
+
     test('another gym\'s coach gets a hidden 404, a deleted athlete is refused, and neither answer carries a record', async () => {
       signInAs(FOREIGN_COACH_ID, OTHER_ORG_ID);
       const foreign = await ask('pick-x');
@@ -1223,9 +1256,9 @@ describe('through the routes: revise, unlink and correct, and what the next read
       );
       await db.query(
         `insert into pilot.training_attempt_reviews (organization_id, review_id, attempt_id, review_state,
-           corrected_achieved_value, reason, reviewed_by_account_id)
-         values ($1, 'pick-rev-1', 'pick-many-51', 'corrected', 40, 'miscounted the set', $2),
-                ($1, 'pick-rev-2', 'pick-many-50', 'disputed', null, 'not this athlete at all', $2)`,
+           corrected_achieved_value, corrected_target_value, corrected_made, reason, reviewed_by_account_id)
+         values ($1, 'pick-rev-1', 'pick-many-51', 'corrected', 40, 38, true, 'miscounted the set', $2),
+                ($1, 'pick-rev-2', 'pick-many-50', 'disputed', null, null, null, 'not this athlete at all', $2)`,
         [ORG_ID, COACH_ID],
       );
       signInAs(COACH_ID, ORG_ID);
@@ -1234,7 +1267,7 @@ describe('through the routes: revise, unlink and correct, and what the next read
       expect(answer.more).toEqual(['training_attempt']);
       expect(attempts).toHaveLength(50);
       expect(attempts.slice(0, 3).map((r) => r.description)).toEqual([
-        '51 reps, session, corrected to 40 reps', '50 reps, session, disputed on review', '49 reps, session',
+        '51 reps, session, corrected to 40 reps (target 38 or more)', '50 reps, session, disputed on review', '49 reps, session',
       ]);
     });
   });
