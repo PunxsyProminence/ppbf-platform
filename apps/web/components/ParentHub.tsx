@@ -429,7 +429,15 @@ export default function ParentHub() {
       }
       return;
     }
-    tabButtonsRef.current.get(activeTab)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    /* The row alone is scrolled, never scrollIntoView: that can move the page
+       too, when a wrapped row (xl) sits partly off screen (review on #2999). */
+    const button = tabButtonsRef.current.get(activeTab);
+    const row = button?.parentElement;
+    if (!button || !row || row.scrollWidth <= row.clientWidth) return;
+    const tab = button.getBoundingClientRect();
+    const view = row.getBoundingClientRect();
+    if (tab.left < view.left) row.scrollLeft += tab.left - view.left;
+    else if (tab.right > view.right) row.scrollLeft += tab.right - view.right;
   }, [activeTab]);
 
   // Real API: Children (athletes accessible to parent)
