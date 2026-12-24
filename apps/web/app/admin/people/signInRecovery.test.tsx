@@ -543,7 +543,7 @@ describe('a guardian linked to no athlete', () => {
 
     expect(screen.getByText(/needs Repair Sign-In on its row first/)).not.toBeNull();
     expect(screen.queryByText(/signs? in successfully/)).toBeNull();
-    expect(within(rowOf('old-parent@example.com')).getByText(/Use Repair Sign-In first, then invite the same email address again/)).not.toBeNull();
+    expect(within(rowOf('old-parent@example.com')).getByText(/Use Repair Sign-In first\. Then ask them which email address this login uses/)).not.toBeNull();
     expect(within(rowOf('old-parent@example.com')).queryByText(/they sign in to an empty page/)).toBeNull();
   });
 

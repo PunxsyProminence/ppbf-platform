@@ -604,14 +604,57 @@ describe('sign-in status labels follow the credential policy', () => {
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'ajohnson' }]));
   });
 
-  test('a roster that could not be read says so in the armed sentence, never the login id', async () => {
+  test('an unread roster withholds the athlete row controls, and none comes back armed once it is read', async () => {
+    const options: MockOptions = {
+      members: [
+        { account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        guardianMember({ account_id: 'coach-1', login_email: 'coach@example.test', role: 'coach' }),
+      ],
+      roster: ROSTER,
+    };
+    global.fetch = fetchMock(options) as never;
+    render(<PeopleConsolePage />);
+    const athleteControls = () => [
+      screen.queryByRole('button', { name: 'Issue New Activation Code' }),
+      screen.queryByRole('button', { name: 'Deactivate Sam Rivera' }),
+      screen.queryByRole('button', { name: 'Sign Sam Rivera out on every device' }),
+    ];
+    const notice = () => screen.queryByText(/The athlete roster could not be read/);
+    // Any save re-reads both lists.
+    const reread = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
+    };
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Sam Rivera' }));
+    expect(screen.getByRole('button', { name: 'Confirm Deactivate' })).toBeTruthy();
+
+    options.rosterOk = false;
+    reread();
+    await waitFor(() => expect(notice()).not.toBeNull());
+    // The stale name is still held, so the controls are looked for by any name.
+    expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+    expect(athleteControls()).toEqual([null, null, null]);
+    // The coach's row keeps its own.
+    expect(screen.getByRole('button', { name: /^Deactivate Coach/ })).toBeTruthy();
+
+    options.rosterOk = true;
+    reread();
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(athleteControls()).not.toContain(null);
+    expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+  });
+
+  test('a first read with no roster offers no athlete row control', async () => {
     global.fetch = fetchMock({
-      members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true }],
+      members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        { account_id: 'ath-new', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: false, membership_active: false }],
       rosterOk: false,
     }) as never;
     render(<PeopleConsolePage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Issue New Activation Code' }));
-    expect(screen.getByText(/^Issues Athlete, name could not be read a new one-time activation code now\. Their PIN stops working/)).toBeTruthy();
+    expect(await screen.findByText(/The athlete roster could not be read/)).toBeTruthy();
+    expect(screen.queryByText(/Issue New Activation Code/)).toBeNull();
+    expect(within(screen.getByRole('table')).queryAllByRole('button')).toEqual([]);
   });
 });
 
@@ -1516,7 +1559,7 @@ describe('a person is never shown by sign-in address or account id', () => {
       [person('southpaw-9', 'athlete', { login_email: null, auth_provider: 'ppbf_local', athlete_id: 'ath-9', has_pin: true })],
       options,
     );
-    expect(screen.getByRole('button', { name: `Deactivate ${label}` })).toBeTruthy();
+    expect(within(screen.getByRole('table')).getByText(label)).toBeTruthy();
     expectNeither(container, 'southpaw-9');
   });
 });
