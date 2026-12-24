@@ -272,6 +272,106 @@ test('a closed ticket carries no controls', async () => {
   expect(within(row).queryAllByRole('button')).toHaveLength(0);
 });
 
+/**
+ * U-14 (UI walk 2026-12-23): a ticket named its person only by the raw login in a code box. It
+ * now prints the name the gym recorded and the role, both resolved by the server; with no
+ * recorded name, the role and "name not recorded". The login and the account id are never
+ * printed, for the person or for whoever last touched the ticket. The logins below are
+ * synthetic and email-shaped, as live logins are.
+ */
+describe('who a ticket is about', () => {
+  const PERSON_LOGIN = 'member-login-a@example.test';
+  const REVIEWER_LOGIN = 'office-login-b@example.test';
+
+  function personCell(row: HTMLElement, term: string): string {
+    const dt = within(row).getByText(term);
+    return dt.nextElementSibling?.textContent ?? '';
+  }
+
+  test('the person is named by the recorded name and role, and the login is not printed', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      reviews: [ticket({ account_id: PERSON_LOGIN, account_name: 'Sample Athlete', account_role: 'athlete' })],
+    }));
+    const { container } = render(<ShadowReviewsPage />);
+    const row = await screen.findByRole('listitem');
+
+    expect(personCell(row, 'Person')).toBe('Sample Athlete · Athlete');
+    expect(container.textContent).not.toContain(PERSON_LOGIN);
+    expect(container.textContent).not.toContain('member-login-a');
+    expect(container.querySelector('code')).toBeNull();
+  });
+
+  test('with no recorded name, the role and "name not recorded" are shown, never the login', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      reviews: [
+        ticket({ review_id: 'rev-a', account_id: PERSON_LOGIN, account_name: null, account_role: 'athlete' }),
+        ticket({ review_id: 'rev-b', account_id: PERSON_LOGIN, account_name: '   ', account_role: 'parent' }),
+        ticket({ review_id: 'rev-c', account_id: PERSON_LOGIN, account_name: null, account_role: null }),
+      ],
+    }));
+    const { container } = render(<ShadowReviewsPage />);
+    await screen.findAllByRole('listitem');
+    const rows = screen.getAllByRole('listitem');
+
+    expect(personCell(rows[0], 'Person')).toBe('Athlete · name not recorded');
+    expect(personCell(rows[1], 'Person')).toBe('Parent · name not recorded');
+    expect(personCell(rows[2], 'Person')).toBe('Role not recorded · name not recorded');
+    expect(container.textContent).not.toContain('member-login-a');
+  });
+
+  test('the age band is added when the athlete record gives one, worded as the exchange panel words it', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      reviews: [
+        ticket({ review_id: 'rev-a', account_name: 'Sample Athlete', account_role: 'athlete', account_age_band: 'under_18' }),
+        ticket({ review_id: 'rev-b', account_name: 'Sample Athlete', account_role: 'athlete', account_age_band: 'age_not_on_record' }),
+        ticket({ review_id: 'rev-c', account_name: 'Sample Guardian', account_role: 'parent', account_age_band: null }),
+      ],
+    }));
+    render(<ShadowReviewsPage />);
+    await screen.findAllByRole('listitem');
+    const rows = screen.getAllByRole('listitem');
+
+    expect(personCell(rows[0], 'Person')).toBe('Sample Athlete · Athlete · under 18');
+    expect(personCell(rows[1], 'Person')).toBe('Sample Athlete · Athlete · age not on record — treated as under 18');
+    expect(personCell(rows[2], 'Person')).toBe('Sample Guardian · Parent');
+  });
+
+  test('whoever last touched the ticket is named the same way, and their login is not printed', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      reviews: [
+        ticket({
+          review_id: 'rev-a',
+          status: 'in_review',
+          account_id: PERSON_LOGIN,
+          account_name: 'Sample Athlete',
+          account_role: 'athlete',
+          reviewed_by: REVIEWER_LOGIN,
+          reviewer_name: 'Sample Office Admin',
+          reviewer_role: 'organization_admin',
+        }),
+        ticket({
+          review_id: 'rev-b',
+          status: 'in_review',
+          account_id: PERSON_LOGIN,
+          account_name: 'Sample Athlete',
+          account_role: 'athlete',
+          reviewed_by: REVIEWER_LOGIN,
+          reviewer_name: null,
+          reviewer_role: 'admin',
+        }),
+      ],
+    }));
+    const { container } = render(<ShadowReviewsPage />);
+    await screen.findAllByRole('listitem');
+    const rows = screen.getAllByRole('listitem');
+
+    expect(personCell(rows[0], 'Last touched by')).toMatch(/^Sample Office Admin · Gym Admin · /);
+    expect(personCell(rows[1], 'Last touched by')).toMatch(/^Gym Admin · name not recorded · /);
+    expect(container.textContent).not.toContain('office-login-b');
+    expect(container.textContent).not.toContain('member-login-a');
+  });
+});
+
 test('the page never asks for a conversation, and renders no message text of its own', async () => {
   // A ticket carries a conversation_id. This page does not turn it into a door.
   // The one flagged exchange is readable on a click through the reviews route

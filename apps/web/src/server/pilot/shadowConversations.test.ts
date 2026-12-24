@@ -5,6 +5,7 @@ import {
   loadConversationMessages,
   loadHumanReviewExchange,
   listConversations,
+  listHumanReviews,
   listOwnRememberedFacts,
   requestOwnShadowDataDeletion,
   resolveConversation,
@@ -414,6 +415,96 @@ describe('listOwnRememberedFacts: a person reads their own SHADOW memory', () =>
  * assertions below. A read that answered with a neighbour would need a
  * statement this test does not permit.
  */
+describe('listHumanReviews: who a ticket is about, by recorded name and role (U-14)', () => {
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    review_id: 'r-1', conversation_id: null, account_id: 'login-a@example.test', category: 'c', severity: 'high',
+    summary: 's', status: 'open', metadata: {}, reviewed_by: null, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
+    person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
+    reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    mockedQuery.mockReset();
+  });
+
+  it('reads every name in the ticket organization only, behind the deletion mark, and never the login', async () => {
+    mockedQuery.mockResolvedValueOnce([]);
+    await listHumanReviews('org-a', 'open');
+    const [sql, params] = mockedQuery.mock.calls[0] as [string, unknown[]];
+    expect(params[0]).toBe('org-a');
+    expect(sql).toContain('where q.organization_id = $1');
+    expect(sql).not.toMatch(/login_email/);
+    // Each name source is bound to the ticket's own organization.
+    expect(sql).toMatch(/rp_ath\.organization_id = rp_acc\.organization_id/);
+    // Person: role, athlete name, athlete dob. Reviewer: role, athlete name.
+    expect(sql.match(/rp_acc\.organization_id = q\.organization_id/g)).toHaveLength(5);
+    // The athlete record names a login only while it is an athlete's (a re-roled login may keep the child's id).
+    expect(sql.match(/rp_acc\.role = 'athlete'/g)).toHaveLength(3);
+    expect(sql.match(/rp_par\.organization_id = q\.organization_id/g)).toHaveLength(2);
+    expect(sql.match(/sdn_ap\.organization_id = q\.organization_id/g)).toHaveLength(2);
+    // A deleted person is named by nothing (accountNotDeletedSql), for the person and the reviewer.
+    expect(sql.match(/deleted_account\.account_id = q\.account_id/g)).toHaveLength(4);
+    expect(sql.match(/deleted_account\.account_id = q\.reviewed_by/g)).toHaveLength(3);
+  });
+
+  it('names a person by the athlete record, else the typed staff name, else the parent record, else nothing', async () => {
+    mockedQuery.mockResolvedValueOnce([
+      row({ review_id: 'athlete', person_athlete_name: ' Sample Athlete ', person_staff_name: 'Sample Staff', person_parent_name: 'Sample Guardian' }),
+      row({ review_id: 'staff', person_role: 'coach', person_staff_name: 'Coach Sample Coach', person_parent_name: 'Sample Guardian' }),
+      row({ review_id: 'title-only', person_role: 'coach', person_staff_name: 'Coach', person_parent_name: 'Sample Guardian' }),
+      row({ review_id: 'parent', person_role: 'parent', person_parent_name: 'Sample Guardian' }),
+      row({ review_id: 'none', person_role: 'parent', person_parent_name: '   ' }),
+      row({ review_id: 'no-role', person_role: null }),
+    ]);
+    const reviews = await listHumanReviews('org-a', 'open');
+    expect(reviews.map((r) => [r.review_id, r.account_name, r.account_role])).toEqual([
+      ['athlete', 'Sample Athlete', 'athlete'],
+      ['staff', 'Sample Coach', 'coach'],
+      ['title-only', 'Sample Guardian', 'coach'],
+      ['parent', 'Sample Guardian', 'parent'],
+      ['none', null, 'parent'],
+      ['no-role', null, null],
+    ]);
+    for (const review of reviews) {
+      expect(Object.keys(review).filter((key) => /^person_|_(athlete|staff|parent)_name$|_dob$/.test(key))).toEqual([]);
+      expect(review.account_name ?? '').not.toContain('login-a');
+    }
+  });
+
+  it('gives the age band only from an athlete record, at the time of the ticket, and a missing date of birth is never adult', async () => {
+    mockedQuery.mockResolvedValueOnce([
+      // 18 on 2026-06-01: a minor when the ticket was written, whatever the date today.
+      row({ review_id: 'minor-then', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', created_at: new Date('2026-05-31T16:00:00Z') }),
+      row({ review_id: 'adult', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2000-01-01' }),
+      row({ review_id: 'no-dob', person_athlete_name: 'Sample Athlete', person_athlete_dob: null }),
+      // No athlete record (a guardian, a coach, a deleted athlete): no band at all.
+      row({ review_id: 'no-record', person_role: 'parent', person_parent_name: 'Sample Guardian', person_athlete_dob: '2012-01-01' }),
+    ]);
+    const reviews = await listHumanReviews('org-a', 'open');
+    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
+      ['minor-then', 'under_18'],
+      ['adult', 'adult'],
+      ['no-dob', 'age_not_on_record'],
+      ['no-record', null],
+    ]);
+  });
+
+  it('names the last reviewer the same way, and nobody when no one has touched the ticket', async () => {
+    mockedQuery.mockResolvedValueOnce([
+      row({ review_id: 'touched', reviewed_by: 'office-b@example.test', reviewer_role: 'organization_admin', reviewer_staff_name: 'Sample Office' }),
+      row({ review_id: 'unnamed', reviewed_by: 'office-b@example.test', reviewer_role: 'admin' }),
+      row({ review_id: 'untouched', reviewer_role: 'admin', reviewer_staff_name: 'Should Not Show' }),
+    ]);
+    const reviews = await listHumanReviews('org-a', 'in_review');
+    expect(reviews.map((r) => [r.review_id, r.reviewer_name, r.reviewer_role])).toEqual([
+      ['touched', 'Sample Office', 'organization_admin'],
+      ['unnamed', null, 'admin'],
+      ['untouched', null, null],
+    ]);
+  });
+});
+
 describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () => {
   const REVIEW_ID = '7b0d2c7e-5c6a-4f8e-9c3d-2a1b4c5d6e7f';
   const CONVERSATION_ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';

@@ -29,6 +29,9 @@ import {
 const SERVABLE_CITED_SOURCE_SQL = SERVABLE_LIBRARY_SOURCE_SQL.replace(/\bs\./g, 'ls.');
 import { isMinor } from './wallDisplay';
 import { clearMemberConversations } from './shadowConversationDeidentify';
+import { bareTypedStaffName } from '@/src/shared/coachDisplayName';
+import { accountNotDeletedSql } from './deletedAthletes';
+import { storedStaffNameSql } from './staffDisplayNameRead';
 
 export type ShadowConversationSessionType =
   | 'quick_round'
@@ -1537,6 +1540,104 @@ export class ShadowReviewCursorNotFound extends Error {
 }
 
 /**
+ * Who a review ticket is about, or who last touched it, as the gym has them recorded: columns
+ * for a select list over pilot.shadow_human_review_queue q, for the person in
+ * `q.<accountColumn>`. `<prefix>_role` is the account's role in the ticket's organization (the
+ * lookup the exchange read makes). The three names are the athlete record behind an athlete's
+ * login (only while the login is an athlete's: a login re-roled to guardian or staff may still
+ * hold the child's athlete_id), the name the gym typed for a staff member (storedStaffNameSql,
+ * behind its own gate) and the guardian's parent record; for the ticket's person, the athlete
+ * record's date of birth comes with its name, for the age band. Every one is read in the ticket's own organization, which the
+ * caller has bound to the session's gym, so one gym never reads a name another gym recorded. A
+ * person marked deleted (accountNotDeletedSql, deletion Scope B) is named by none of them.
+ * Nothing here reads the login: a person with no recorded name is shown by role alone.
+ */
+function reviewPersonColumnsSql(accountColumn: 'account_id' | 'reviewed_by', prefix: 'person' | 'reviewer'): string {
+  const account = `q.${accountColumn}`;
+  const live = accountNotDeletedSql('q', accountColumn);
+  const athleteRecord = (column: string) => `case when ${live} then
+            (select ${column}
+               from pilot.accounts rp_acc
+               join pilot.athletes rp_ath
+                 on rp_ath.organization_id = rp_acc.organization_id and rp_ath.athlete_id = rp_acc.athlete_id
+              where rp_acc.account_id = ${account} and rp_acc.organization_id = q.organization_id
+                and rp_acc.role = 'athlete')
+          end`;
+  return `(select rp_acc.role from pilot.accounts rp_acc
+             where rp_acc.account_id = ${account} and rp_acc.organization_id = q.organization_id) as ${prefix}_role,
+          ${athleteRecord('rp_ath.full_name')} as ${prefix}_athlete_name,
+          ${prefix === 'person' ? `${athleteRecord(`to_char(rp_ath.dob, 'YYYY-MM-DD')`)} as person_athlete_dob,` : ''}
+          case when ${live} then ${storedStaffNameSql('q.organization_id', account)} end as ${prefix}_staff_name,
+          case when ${live} then
+            (select min(rp_par.full_name)
+               from pilot.parents rp_par
+              where rp_par.organization_id = q.organization_id and rp_par.account_id = ${account})
+          end as ${prefix}_parent_name`;
+}
+
+interface RecordedNames {
+  athlete_name: string | null;
+  staff_name: string | null;
+  parent_name: string | null;
+}
+
+/**
+ * One name from the recorded ones: the athlete record, then the typed staff name (read through
+ * bareTypedStaffName, as every staff list reads it), then the parent record. Null when none is
+ * recorded; the screen then says so beside the role.
+ */
+function recordedReviewPersonName(names: RecordedNames): string | null {
+  const athlete = names.athlete_name?.trim();
+  if (athlete) return athlete;
+  const staff = bareTypedStaffName(names.staff_name);
+  if (staff) return staff;
+  return names.parent_name?.trim() || null;
+}
+
+type HumanReviewRow = {
+  review_id: string;
+  conversation_id: string | null;
+  account_id: string;
+  category: string;
+  severity: 'moderate' | 'high' | 'critical';
+  summary: string;
+  status: ShadowReviewStatus;
+  metadata: Record<string, unknown> | null;
+  reviewed_by: string | null;
+  reviewed_at: Date | string | null;
+  created_at: Date | string;
+};
+
+type PersonColumns<P extends string> = {
+  [K in `${P}_role` | `${P}_athlete_name` | `${P}_staff_name` | `${P}_parent_name`]: string | null;
+};
+
+/**
+ * The age band of the person a ticket is about, when their record carries a date of birth: only
+ * an athlete record does. Read as loadHumanReviewExchange reads it (isMinor; a missing date of
+ * birth is 'age_not_on_record', never adult), at the moment the ticket was written. Null for
+ * anyone with no athlete record here (a guardian, a coach, a deleted athlete).
+ */
+function reviewTicketAgeBand(
+  athleteName: string | null,
+  dob: string | null,
+  createdAt: Date | string,
+): ShadowReviewSubjectAgeBand | null {
+  if (athleteName === null) return null;
+  if (!dob) return 'age_not_on_record';
+  return isMinor(dob, new Date(createdAt)) ? 'under_18' : 'adult';
+}
+
+/** A ticket as the review screen reads it: the row, plus who it is about and who last touched it, by recorded name and role. */
+export interface ShadowHumanReviewListItem extends HumanReviewRow {
+  account_name: string | null;
+  account_role: string | null;
+  account_age_band: ShadowReviewSubjectAgeBand | null;
+  reviewer_name: string | null;
+  reviewer_role: string | null;
+}
+
+/**
  * One page of one review list, in triage order: critical -> high -> moderate, oldest first
  * within a severity, then review_id, so rows that share a severity and a created_at still have
  * one order and a page boundary never drops or repeats one.
@@ -1544,12 +1645,15 @@ export class ShadowReviewCursorNotFound extends Error {
  * `after` is the review_id of the last row of the previous page. The position is compared IN SQL
  * against that row's own stored values, never against a value round-tripped through JavaScript:
  * a Date keeps milliseconds and created_at has microseconds (see loadHumanReviewExchange).
+ *
+ * Each row carries the person's recorded name and role, and the last reviewer's
+ * (reviewPersonColumnsSql), so the screen never has to print a login to say who a ticket is about.
  */
 export async function listHumanReviews(
   organizationId: string,
   status: ShadowReviewStatus = 'open',
   options: { list?: ShadowReviewList; after?: string } = {},
-) {
+): Promise<ShadowHumanReviewListItem[]> {
   if (!organizationId.trim()) {
     throw new Error('Forbidden: SHADOW reviews require an organization');
   }
@@ -1562,9 +1666,11 @@ export async function listHumanReviews(
     );
     if (!cursor[0]) throw new ShadowReviewCursorNotFound();
   }
-  return query(
+  const rows = await query<HumanReviewRow & PersonColumns<'person'> & { person_athlete_dob: string | null } & PersonColumns<'reviewer'>>(
     `select q.review_id, q.conversation_id, q.account_id, q.category, q.severity, q.summary,
-            q.status, q.metadata, q.reviewed_by, q.reviewed_at, q.created_at
+            q.status, q.metadata, q.reviewed_by, q.reviewed_at, q.created_at,
+            ${reviewPersonColumnsSql('account_id', 'person')},
+            ${reviewPersonColumnsSql('reviewed_by', 'reviewer')}
      from pilot.shadow_human_review_queue q
      where q.organization_id = $1 and q.status = $2 and q.review_allowance = $3
        and ($4::uuid is null
@@ -1579,6 +1685,28 @@ export async function listHumanReviews(
      limit ${SHADOW_REVIEW_PAGE_SIZE}`,
     [organizationId, status, allowance, after],
   );
+  return rows.map((row) => {
+    const {
+      person_role, person_athlete_name, person_athlete_dob, person_staff_name, person_parent_name,
+      reviewer_role, reviewer_athlete_name, reviewer_staff_name, reviewer_parent_name,
+      ...review
+    } = row;
+    const touched = review.reviewed_by !== null;
+    return {
+      ...review,
+      account_name: recordedReviewPersonName({
+        athlete_name: person_athlete_name, staff_name: person_staff_name, parent_name: person_parent_name,
+      }),
+      account_role: person_role,
+      account_age_band: reviewTicketAgeBand(person_athlete_name, person_athlete_dob, review.created_at),
+      reviewer_name: touched
+        ? recordedReviewPersonName({
+          athlete_name: reviewer_athlete_name, staff_name: reviewer_staff_name, parent_name: reviewer_parent_name,
+        })
+        : null,
+      reviewer_role: touched ? reviewer_role : null,
+    };
+  });
 }
 
 export type ShadowReviewSubjectAgeBand = 'under_18' | 'adult' | 'age_not_on_record';
@@ -1712,8 +1840,8 @@ export async function loadHumanReviewExchange(input: {
     const userRow = user.rows[0] ?? null;
 
     // Who asked: the account's role, and whether the athlete record behind
-    // it says under 18. No name -- the ticket already shows the account id,
-    // and the reviewer acts on the person in the room, not on a profile.
+    // it says under 18. No name here: the ticket's row in the list already
+    // carries the recorded name (listHumanReviews, reviewPersonColumnsSql).
     // A missing date of birth is reported as missing, not read as adult
     // (wallDisplay.ts isMinor: unknown age is treated as a minor). The age is
     // the age WHEN THE MESSAGE WAS SENT, not at the time of reading: a

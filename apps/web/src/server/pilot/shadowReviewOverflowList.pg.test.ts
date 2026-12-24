@@ -378,3 +378,157 @@ describe('Overflow B: the overflow write and the two staff lists (OD-2026-12-20-
     }
   });
 });
+
+/**
+ * U-14 (UI walk 2026-12-23): the list names each ticket's person, and whoever last touched it, by
+ * the name the gym recorded and the role, resolved in the caller's own gym. Every name and login
+ * here is synthetic.
+ */
+describe('U-14: who a ticket is about, by recorded name and role', () => {
+  const ATHLETE = 'acct-names-athlete';
+  const ATHLETE_ID = 'ath-names-1';
+  const DELETED_ATHLETE = 'acct-names-deleted-athlete';
+  const DELETED_ATHLETE_ID = 'ath-names-2';
+  const COACH = 'acct-names-coach';
+  const OTHER_GYM_TYPED = 'acct-names-other-gym-typed';
+  const OTHER_GYM_GUARDIAN = 'acct-names-other-gym-guardian';
+  const LOGIN_ONLY = 'acct-names-login-only';
+  const REROLED = 'acct-names-reroled-guardian';
+  const REROLED_CHILD_ID = 'ath-names-3';
+  const DEPARTED = 'acct-names-departed-coach';
+  const DELETED_GUARDIAN = 'acct-names-deleted-guardian';
+  const DELETED_ADMIN = 'acct-names-deleted-admin';
+
+  async function seedPeople(client: Client): Promise<void> {
+    await client.query(
+      `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider, athlete_id) values
+         ($1, 'athlete.login@example.test', 'athlete', $7, 'microsoft', $8),
+         ($2, 'gone.login@example.test', 'athlete', $7, 'microsoft', $9),
+         ($3, 'coach.login@example.test', 'coach', $7, 'microsoft', null),
+         ($4, 'typed.elsewhere@example.test', 'coach', $7, 'microsoft', null),
+         ($5, 'guardian.elsewhere@example.test', 'parent', $7, 'microsoft', null),
+         ($6, 'named.person@example.test', 'parent', $7, 'microsoft', null)`,
+      [ATHLETE, DELETED_ATHLETE, COACH, OTHER_GYM_TYPED, OTHER_GYM_GUARDIAN, LOGIN_ONLY, ORG_A, ATHLETE_ID, DELETED_ATHLETE_ID],
+    );
+    // A guardian login that still holds the child's athlete_id (a login re-roled before the
+    // re-invite cleared it); a coach who has left; a deleted guardian; a deleted admin.
+    await client.query(
+      `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider, athlete_id, deleted_at) values
+         ($1, 'reroled.login@example.test', 'parent', $5, 'microsoft', $6, null),
+         ($2, 'departed.login@example.test', 'coach', $5, 'microsoft', null, null),
+         ($3, 'deleted.guardian@example.test', 'parent', $5, 'microsoft', null, now()),
+         ($4, 'deleted.admin@example.test', 'organization_admin', $5, 'microsoft', null, now())`,
+      [REROLED, DEPARTED, DELETED_GUARDIAN, DELETED_ADMIN, ORG_A, REROLED_CHILD_ID],
+    );
+    await client.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+         emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at) values
+         ($1, $3, 'Sample Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $5, now(), now(), null),
+         ($1, $4, 'Withdrawn Athlete', '2011-03-04', 'fly', 'active', 'contact', true, $5, now(), now(), now()),
+         ($2, $3, 'Other Gym Athlete', '2010-03-04', 'fly', 'active', 'contact', true, $6, now(), now(), null),
+         ($1, $7, 'Child Of Reroled Login', '2013-03-04', 'fly', 'active', 'contact', true, $5, now(), now(), null)`,
+      [ORG_A, ORG_B, ATHLETE_ID, DELETED_ATHLETE_ID, ADMIN_A, ADMIN_B, REROLED_CHILD_ID],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values
+         ($1, $4, 'coach', true), ($2, $4, 'coach', true), ($3, $4, 'organization_admin', true),
+         -- The same coach is also active in org B, where the name was typed: only org B's
+         -- organization filter keeps that name off org A's ticket.
+         ($2, $5, 'coach', true),
+         ($6, $4, 'coach', false), ($7, $4, 'organization_admin', true)`,
+      [COACH, OTHER_GYM_TYPED, ADMIN_A, ORG_A, ORG_B, DEPARTED, DELETED_ADMIN],
+    );
+    await client.query(
+      `insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values
+         ($1, $3, 'Coach Sample Coach'), ($1, $4, 'Sample Office'), ($2, $5, 'Typed In The Other Gym'),
+         ($1, $6, 'Typed Departed Coach'), ($1, $7, 'Typed Deleted Admin')`,
+      [ORG_A, ORG_B, COACH, ADMIN_A, OTHER_GYM_TYPED, DEPARTED, DELETED_ADMIN],
+    );
+    await client.query(
+      `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values
+         ($1, 'par-names-1', $3, 'Sample Guardian'), ($2, 'par-names-2', $4, 'Guardian In The Other Gym'),
+         ($1, 'par-names-3', $5, 'Sample Second Guardian'), ($1, 'par-names-4', $6, 'Deleted Guardian Name')`,
+      [ORG_A, ORG_B, MEMBER_A, OTHER_GYM_GUARDIAN, REROLED, DELETED_GUARDIAN],
+    );
+  }
+
+  test("each ticket carries the person's recorded name and role from the caller's gym, and never a login", async () => {
+    const client = await freshDatabase('review_names');
+    await seedPeople(client);
+    for (const [account, summary] of [
+      [ATHLETE, 'athlete'], [MEMBER_A, 'guardian'], [COACH, 'coach'], [DELETED_ATHLETE, 'deleted athlete'],
+      [OTHER_GYM_TYPED, 'typed elsewhere'], [OTHER_GYM_GUARDIAN, 'guardian elsewhere'], [LOGIN_ONLY, 'login only'],
+      [REROLED, 'reroled'], [DEPARTED, 'departed'], [DELETED_GUARDIAN, 'deleted guardian'],
+    ] as const) {
+      await queueHumanReview(ticket(ORG_A, account, summary));
+    }
+
+    signIn(ADMIN_A, ORG_A);
+    // A caller-supplied organization is ignored here too: the names are org A's.
+    const page = await list(`?status=open&organization_id=${ORG_B}`);
+    expect(page.status).toBe(200);
+    const bySummary = Object.fromEntries((page.body.reviews ?? []).map((row) => [
+      row.summary as string,
+      { name: row.account_name, role: row.account_role, band: row.account_age_band },
+    ]));
+    expect(bySummary).toEqual({
+      athlete: { name: 'Sample Athlete', role: 'athlete', band: 'under_18' },
+      guardian: { name: 'Sample Guardian', role: 'parent', band: null },
+      // Read through bareTypedStaffName, as every staff list reads a typed name: the title comes off.
+      coach: { name: 'Sample Coach', role: 'coach', band: null },
+      // Deletion Scope B: a deleted person is named by nothing.
+      'deleted athlete': { name: null, role: 'athlete', band: null },
+      'deleted guardian': { name: null, role: 'parent', band: null },
+      // Another gym's records are never read for this gym's ticket.
+      'typed elsewhere': { name: null, role: 'coach', band: null },
+      'guardian elsewhere': { name: null, role: 'parent', band: null },
+      // No fallback to the login's local part.
+      'login only': { name: null, role: 'parent', band: null },
+      // A guardian login still holding the child's athlete_id is named by its own record, never the child's.
+      reroled: { name: 'Sample Second Guardian', role: 'parent', band: null },
+      // A coach who has left is not named by the name the gym once typed (storedStaffNameSql's gate).
+      departed: { name: null, role: 'coach', band: null },
+    });
+    for (const row of page.body.reviews ?? []) {
+      expect({ reviewer: row.reviewer_name, role: row.reviewer_role }).toEqual({ reviewer: null, role: null });
+    }
+    const text = JSON.stringify(page.body.reviews);
+    expect(text).not.toContain('Other Gym');
+    expect(text).not.toContain('Other Gym Athlete');
+    expect(text).not.toContain('Withdrawn Athlete');
+    expect(text).not.toContain('Typed In The Other Gym');
+    expect(text).not.toContain('Named Person');
+    expect(text).not.toContain('Typed Departed Coach');
+    expect(text).not.toContain('Deleted Guardian Name');
+    expect(text).not.toContain('Child Of Reroled Login');
+    // The raw name columns are not sent alongside the resolved one.
+    expect(Object.keys(page.body.reviews?.[0] ?? {}).filter((key) => /_(athlete|staff|parent)_name$/.test(key))).toEqual([]);
+  });
+
+  test('whoever last touched a ticket is named the same way', async () => {
+    const client = await freshDatabase('review_names_reviewer');
+    await seedPeople(client);
+    const reviewId = await queueHumanReview(ticket(ORG_A, ATHLETE, 'touched'));
+    signIn(ADMIN_A, ORG_A);
+    const patched = await PATCH(new NextRequest('https://example.test/api/pilot/shadow/reviews', {
+      method: 'PATCH',
+      body: JSON.stringify({ reviewId, status: 'in_review' }),
+    }));
+    expect(patched.status).toBe(200);
+
+    const [row] = (await list('?status=in_review')).body.reviews ?? [];
+    expect(row).toEqual(expect.objectContaining({
+      review_id: reviewId,
+      account_name: 'Sample Athlete',
+      account_role: 'athlete',
+      reviewer_name: 'Sample Office',
+      reviewer_role: 'organization_admin',
+    }));
+
+    // A reviewer who has since been deleted is named by nothing; the role stays.
+    await client.query('update pilot.shadow_human_review_queue set reviewed_by = $1 where review_id = $2', [DELETED_ADMIN, reviewId]);
+    const [after] = (await list('?status=in_review')).body.reviews ?? [];
+    expect(after).toEqual(expect.objectContaining({ reviewer_name: null, reviewer_role: 'organization_admin' }));
+    expect(JSON.stringify(after)).not.toContain('Typed Deleted Admin');
+  });
+});
