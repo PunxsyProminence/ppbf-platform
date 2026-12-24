@@ -1,4 +1,17 @@
-import { assertApprovedBar, barFor, citationsFrom } from './learningPolicies';
+import { assessGapOutcome } from './gapOutcome';
+import {
+  APPROVED_GAP_OUTCOME_VERDICT_V2,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+} from './gapOutcomeVerdictApprovedV2';
+import { convertGapOutcomeVerdictBar, type GapOutcomeVerdictRequest } from './gapOutcomeVerdictPolicy';
+import {
+  assertApprovedBar,
+  barFor,
+  citationsFrom,
+  gapOutcomeVerdictInForce,
+  POLICY_KINDS,
+  type LearningPolicyRow,
+} from './learningPolicies';
 import {
   APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
@@ -209,5 +222,212 @@ describe('only the approved v1 bar and sources can be put in force (OD-2026-10-1
       .toThrow('Only the approved cited sources');
     expect(() => assertApprovedBar('observer_calibration', bar, citationsFrom(APPROVED_CITATIONS_V1.athlete_lesson)))
       .toThrow('Only the approved cited sources');
+  });
+});
+
+// ── SHADOW U5 step 4: the gap-outcome verdict kind (OD-2026-12-23-001; D5 of OD-2026-12-20-004) ──
+
+const GAP = 'gap_outcome_verdict' as const;
+type Data = Record<string, unknown>;
+const gapBar = (): Data => clone(APPROVED_GAP_OUTCOME_VERDICT_V2) as unknown as Data;
+const gapSources = (): Data[] => clone(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS) as unknown as Data[];
+
+/** A copy of the approved bar with one value changed, at a dotted path. */
+function gapBarWith(path: string, value: unknown): Data {
+  const bar = gapBar();
+  const keys = path.split('.');
+  const parent = keys.slice(0, -1).reduce((node, key) => node[key] as Data, bar);
+  parent[keys[keys.length - 1]] = value;
+  return bar;
+}
+
+/** A Rule 7 energy gap outcome, as gapOutcome.ts describes one when it asks for the bar. */
+const RULE_7_ENERGY: GapOutcomeVerdictRequest = {
+  use: 'gap_outcome',
+  rule: 'load_up_wellness_down',
+  measure: 'energy',
+  better: 'increase',
+  scale: { minimum: 1, maximum: 5, wholeNumbers: true },
+  baselineVariant: 'exclude_trigger',
+  baselinePoints: 5,
+  afterPoints: 5,
+};
+
+const NOT_APPROVED_GAP = 'Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001).';
+
+describe('the gap-outcome verdict kind: the exact approved v2 bar and its sources only', () => {
+  test('it is a fourth kind beside the three v1 kinds', () => {
+    expect(POLICY_KINDS).toEqual(['pattern_formation', 'athlete_lesson', 'observer_calibration', 'gap_outcome_verdict']);
+  });
+
+  test('the approved bar and sources pass as a client sends them, and the approved set itself is what is stored', () => {
+    const sent = gapBar();
+    expect(barFor(GAP, sent)).toBe(sent);
+    const stored = assertApprovedBar(GAP, sent, gapSources());
+    expect(stored.parameters).toBe(APPROVED_GAP_OUTCOME_VERDICT_V2);
+    expect(stored.citations).toEqual(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS);
+    stored.citations.forEach((citation, index) => expect(citation).toBe(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS[index]));
+  });
+
+  // Looser, stricter or otherwise changed: nothing but the approved numbers.
+  test.each([
+    ['the pre-registered NAP pick 0.94', 'mannWhitneyNap.minimumNonoverlap', 0.94],
+    ['the plain-series NAP 0.88', 'mannWhitneyNap.minimumNonoverlap', 0.88],
+    ['a stricter NAP 1', 'mannWhitneyNap.minimumNonoverlap', 1],
+    ['NAP as text', 'mannWhitneyNap.minimumNonoverlap', '0.96'],
+    ['a looser trend ceiling 0.95', 'mannWhitneyNap.maximumBaselineTrend', 0.95],
+    ['the plain-series trend 0.2', 'mannWhitneyNap.maximumBaselineTrend', 0.2],
+    ['alpha 0.1', 'mannWhitneyNap.significanceLevel', 0.1],
+    ['a smaller dual-criterion shift', 'dualCriterion.shiftSd', 0.1],
+    ['a dual-criterion alpha 0.1', 'dualCriterion.alpha', 0.1],
+    ['fewer immediacy points', 'dualCriterion.immediacyFirstPoints', 2],
+    ['a looser trend screen', 'dualCriterion.baselineTrendScreenMaxNap', 0.9],
+    ['another version', 'version', 'gap-outcome-verdict-v3'],
+    ['another verdict test', 'verdictTest', 'mann_whitney_nap'],
+  ])('%s is refused', (_label, path, value) => {
+    const bar = gapBarWith(path, value);
+    expect(() => barFor(GAP, bar)).toThrow('parameters must be exactly the approved gap-outcome verdict bar');
+    expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
+  });
+
+  // The scope is part of the bar: Rule 7 energy gap outcomes, 1-5 whole, exclude_trigger, 5 and 5.
+  test.each([
+    ['a behaviour lesson', 'scope.use', 'behaviour_lesson'],
+    ['another rule', 'scope.rule', 'readiness_falling'],
+    ['another measure', 'scope.measure', 'soreness'],
+    ['the other direction', 'scope.better', 'decrease'],
+    ['another scale', 'scope.scale.maximum', 10],
+    ['readings that need not be whole', 'scope.scale.wholeNumbers', false],
+    ['another baseline variant', 'scope.baselineVariant', 'all_before'],
+    ['6 before', 'scope.baselinePoints', 6],
+    ['6 after', 'scope.afterPoints', 6],
+  ])('a bar for %s is outside the scope and refused', (_label, path, value) => {
+    const bar = gapBarWith(path, value);
+    expect(() => barFor(GAP, bar)).toThrow('exactly the approved gap-outcome verdict bar');
+    expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
+  });
+
+  test('a field added or left out, at any depth, is refused', () => {
+    const extra = gapBar();
+    extra.note = 'x';
+    const extraScope = gapBarWith('scope.organizationId', 'org-x');
+    const missing = gapBar();
+    delete missing.dualCriterion;
+    for (const bar of [extra, extraScope, missing, {}, [], null]) {
+      expect(() => barFor(GAP, bar)).toThrow('exactly the approved gap-outcome verdict bar');
+      expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
+    }
+  });
+
+  test('other, fewer, more, reordered, altered or v1 sources are refused, judged as sent', () => {
+    const reordered = gapSources().reverse();
+    const extraKey = gapSources();
+    extraKey[0] = { ...extraKey[0], url: 'https://example.invalid' };
+    const padded = gapSources();
+    padded[0] = { ...padded[0], source: ` ${String(padded[0].source)} ` };
+    const noteless = gapSources();
+    delete noteless[0].note;
+    const renoted = gapSources();
+    renoted[0] = { ...renoted[0], note: 'Ratified at 0.94.' };
+    for (const citations of [
+      [], [{ source: 'x' }], gapSources().slice(1), [...gapSources(), { source: 'Another source' }],
+      reordered, extraKey, padded, noteless, renoted, clone(APPROVED_CITATIONS_V1.athlete_lesson),
+    ]) {
+      expect(() => assertApprovedBar(GAP, gapBar(), citations)).toThrow(NOT_APPROVED_GAP);
+    }
+    // A padded source is still refused although citationsFrom would trim it to the approved text.
+    expect(citationsFrom(padded)).toEqual(citationsFrom(gapSources()));
+  });
+
+  test('values that are not plain data are refused by the gap bar\'s own gate', () => {
+    const withGetter = gapBar();
+    Object.defineProperty(withGetter, 'version', { get: () => APPROVED_GAP_OUTCOME_VERDICT_V2.version, enumerable: true });
+    expect(() => assertApprovedBar(GAP, withGetter, gapSources())).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar(GAP, new Proxy(gapBar(), {}), gapSources())).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar(GAP, gapBar(), new Proxy(gapSources(), {}))).toThrow(NOT_APPROVED_GAP);
+  });
+
+  test('the gap bar is not any v1 kind\'s bar, and no v1 bar is the gap bar', () => {
+    expect(() => barFor('athlete_lesson', gapBar())).toThrow('parameters must be exactly');
+    expect(() => assertApprovedBar('athlete_lesson', gapBar(), citationsFrom(gapSources()))).toThrow('Only the approved numbers');
+    expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), citationsFrom(gapSources())))
+      .toThrow('Only the approved cited sources');
+    expect(() => barFor(GAP, clone(APPROVED_ATHLETE_LESSON_V1))).toThrow('exactly the approved gap-outcome verdict bar');
+    expect(() => assertApprovedBar(GAP, clone(APPROVED_ATHLETE_LESSON_V1), clone(APPROVED_CITATIONS_V1.athlete_lesson)))
+      .toThrow(NOT_APPROVED_GAP);
+  });
+});
+
+describe('what the gap-outcome reader is given', () => {
+  const row = (over: Partial<LearningPolicyRow> = {}): LearningPolicyRow => ({
+    policy_id: 'policy-gap-1',
+    policy_kind: GAP,
+    version: 1,
+    // As read back from jsonb: plain data, keys in the database's order.
+    parameters: clone(APPROVED_GAP_OUTCOME_VERDICT_V2),
+    citations: clone(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS) as LearningPolicyRow['citations'],
+    ratified_by_account_id: 'account-fixture',
+    ratified_by_role: 'organization_admin',
+    // timestamptz: node-postgres returns a Date.
+    ratified_at: new Date('2026-12-24T09:30:00Z') as unknown as string,
+    status: 'active',
+    supersedes_policy_id: null,
+    ...over,
+  });
+  const v1Row = row({ policy_id: 'policy-lesson-1', policy_kind: 'athlete_lesson', parameters: APPROVED_ATHLETE_LESSON_V1 });
+  // Rule 7, evaluated 2026-03-20, delivered 2026-03-23 (as gapOutcome.test.ts); every reading is made up.
+  const gapInput = {
+    gapId: 'gap-1',
+    detectedFrom: 'deterministic_rule:load_up_wellness_down',
+    detectionData: { energy_recent_avg: 2 },
+    evaluationDay: '2026-03-20',
+    deliveredDay: '2026-03-23',
+    readings: [
+      ...['2026-03-05', '2026-03-07', '2026-03-09', '2026-03-11', '2026-03-13'].map((d, i) => ({ observedAt: d, value: [3, 1, 1, 1, 1][i] })),
+      ...['2026-03-24', '2026-03-26', '2026-03-28', '2026-03-30', '2026-04-01'].map((d, i) => ({ observedAt: d, value: [2, 4, 4, 4, 4][i] })),
+    ],
+  };
+
+  test('none ratified, or none in force, is null: the bar is off and the outcome abstains', () => {
+    expect(gapOutcomeVerdictInForce([])).toBeNull();
+    expect(gapOutcomeVerdictInForce([v1Row])).toBeNull();
+    expect(gapOutcomeVerdictInForce([row({ status: 'superseded' })])).toBeNull();
+    expect(assessGapOutcome(gapInput, gapOutcomeVerdictInForce([v1Row]))).toMatchObject({
+      outcome: 'unassessed', reasons: ['NO_RATIFIED_V2_BAR'], thresholds: null,
+    });
+  });
+
+  test('a stored ratification reaches the reader as ratified, and judges a Rule 7 energy gap at 0.96 / 0.9', () => {
+    const ratified = gapOutcomeVerdictInForce([v1Row, row()]);
+    expect(ratified).toEqual({
+      policyVersion: APPROVED_GAP_OUTCOME_VERDICT_V2.version,
+      ratifiedByAccountId: 'account-fixture',
+      ratifiedByRole: 'organization_admin',
+      ratifiedAt: '2026-12-24T09:30:00.000Z',
+      bar: APPROVED_GAP_OUTCOME_VERDICT_V2,
+      citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+    });
+    const conversion = convertGapOutcomeVerdictBar(ratified, RULE_7_ENERGY);
+    expect(conversion.state).toBe('converted');
+    const result = assessGapOutcome(gapInput, ratified);
+    expect(result).toMatchObject({ outcome: 'improvement_supported', reasons: [] });
+    expect(result.thresholds).toMatchObject({ minimumNonoverlap: 0.96, maximumBaselineTrend: 0.9, significanceLevel: 0.05 });
+  });
+
+  test('the reader still refuses it outside its scope, or dated before the approval', () => {
+    const ratified = gapOutcomeVerdictInForce([row()]);
+    expect(convertGapOutcomeVerdictBar(ratified, { ...RULE_7_ENERGY, rule: 'readiness_falling' }))
+      .toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: rule'] });
+    expect(convertGapOutcomeVerdictBar(ratified, { ...RULE_7_ENERGY, use: 'behaviour_lesson' }))
+      .toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: use'] });
+    const early = gapOutcomeVerdictInForce([row({ ratified_at: new Date('2026-12-23T18:00:00Z') as unknown as string })]);
+    expect(convertGapOutcomeVerdictBar(early, RULE_7_ENERGY)).toEqual({ state: 'refused', reasons: ['RATIFIED_BEFORE_APPROVAL'] });
+    const unreadable = gapOutcomeVerdictInForce([row({ ratified_at: 'not a time' })]);
+    expect(convertGapOutcomeVerdictBar(unreadable, RULE_7_ENERGY)).toEqual({ state: 'refused', reasons: ['NOT_RATIFIED_BY_ORGANIZATION_ADMIN'] });
+  });
+
+  test('the newest version in force is the one read', () => {
+    const newer = row({ policy_id: 'policy-gap-2', version: 2, ratified_at: new Date('2026-12-25T09:30:00Z') as unknown as string });
+    expect(gapOutcomeVerdictInForce([row({ status: 'superseded' }), newer])?.ratifiedAt).toBe('2026-12-25T09:30:00.000Z');
   });
 });

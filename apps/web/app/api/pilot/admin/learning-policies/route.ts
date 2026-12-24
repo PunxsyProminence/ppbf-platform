@@ -15,7 +15,10 @@ export const runtime = 'nodejs';
 // learningPolicyApprovedV1.ts). Staff read the bars in force so a coach can
 // see what the app's words rest on. Ratifying is the organization admin's
 // alone (Jason 2026-10-18, "A: Gym admin only (Rec.)"), on a
-// Microsoft-authenticated session. A bar names no athlete.
+// Microsoft-authenticated session. A bar names no athlete. The same route
+// ratifies the gap-outcome verdict bar (kind gap_outcome_verdict,
+// OD-2026-12-23-001; D5 of OD-2026-12-20-004), under the same role rule, and
+// only as approved (learningPolicies.ts assertApprovedBar).
 
 const READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 const RATIFY_ROLES = ['organization_admin'] as const;
