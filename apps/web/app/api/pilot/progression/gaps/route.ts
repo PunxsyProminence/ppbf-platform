@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { createProgressionGap, getAthleteGaps } from '@/src/server/pilot/progression';
+import { databaseNow } from '@/src/server/pilot/databaseClock';
 import { withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
 import {
@@ -105,7 +106,7 @@ export async function POST(request: NextRequest) {
         );
         // One instant, taken once the lock is held: the re-check reads as of it
         // and the stamp is its gym day, so the two cannot fall on two days.
-        const asOf = new Date();
+        const asOf = await databaseNow(client);
         await assertSuggestionStillConfirmable({
           organizationId: principal.organizationId,
           athleteId: body.athlete_id!,

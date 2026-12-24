@@ -32,12 +32,19 @@ jest.mock('./http', () => {
   return { ...actual, requirePrincipal: jest.fn() };
 });
 
+// The real database clock, except where a test pins the instant it reads.
+jest.mock('./databaseClock', () => {
+  const actual = jest.requireActual('./databaseClock');
+  return { databaseNow: jest.fn(actual.databaseNow) };
+});
+
 import { NextRequest } from 'next/server';
 
 import { gymDayIso } from '../../lib/gymTime';
 import { POST } from '../../../app/api/pilot/progression/gaps/route';
 import { GET as SUGGESTIONS } from '../../../app/api/pilot/progression/suggestions/route';
 import type { PilotPrincipal } from './auth';
+import { databaseNow } from './databaseClock';
 import { closePool, query } from './db';
 import { getDatedTransferReadout } from './falseProgress';
 import { requirePrincipal } from './http';
@@ -162,6 +169,27 @@ async function filed(athleteId: string): Promise<number> {
   );
   return rows[0].count;
 }
+
+const realDatabaseNow = jest.requireActual<typeof import('./databaseClock')>('./databaseClock').databaseNow;
+
+/** Every clock but Date stays real, so the database connection still runs. */
+const ONLY_DATE_FAKED = {
+  doNotFake: [
+    'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
+    'setInterval', 'clearInterval', 'hrtime', 'performance',
+  ] as const,
+};
+
+/** Fakes the clock and has the database read it too, to choose the board's instant. */
+function setBothClocks(now: Date): void {
+  jest.useFakeTimers({ now, doNotFake: [...ONLY_DATE_FAKED.doNotFake] });
+  (databaseNow as jest.Mock).mockImplementation(async () => new Date());
+}
+
+afterEach(() => {
+  jest.useRealTimers();
+  (databaseNow as jest.Mock).mockImplementation(realDatabaseNow);
+});
 
 beforeEach(() => {
   (requirePrincipal as jest.Mock).mockResolvedValue({
@@ -391,13 +419,7 @@ it('board and confirm agree on work due today, in the evening and after gym midn
     });
   };
 
-  jest.useFakeTimers({
-    now: new Date('2026-11-11T01:30:00Z'), // 8:30pm Nov 10 at the gym.
-    doNotFake: [
-      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
-      'setInterval', 'clearInterval', 'hrtime', 'performance',
-    ],
-  });
+  setBothClocks(new Date('2026-11-11T01:30:00Z')); // 8:30pm Nov 10 at the gym.
   try {
     expect(await confirm('ATH-EVENING', { stalled_count: 1 })).toBe(201);
     jest.setSystemTime(new Date('2026-11-11T05:00:01Z')); // 00:00:01 Nov 11 at the gym.
@@ -509,13 +531,7 @@ it('judges a hold and a minor\'s limits at the board\'s instant, either side of 
     return items.find((item) => item.athlete_id === 'ATH-WARN')!.warnings.join(' ');
   };
 
-  jest.useFakeTimers({
-    now: new Date('2026-11-11T04:59:59Z'),
-    doNotFake: [
-      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
-      'setInterval', 'clearInterval', 'hrtime', 'performance',
-    ],
-  });
+  setBothClocks(new Date('2026-11-11T04:59:59Z'));
   try {
     const before = await warnings();
     expect(before).toContain('Training hold on file (contact only)');
@@ -559,13 +575,7 @@ it('keeps a hold on the board whose instant came before another request swept it
 
   await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-SWEPT', boardInstant))
     .resolves.toMatchObject({ hold_id: 'hold-swept' });
-  jest.useFakeTimers({
-    now: boardInstant,
-    doNotFake: [
-      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
-      'setInterval', 'clearInterval', 'hrtime', 'performance',
-    ],
-  });
+  setBothClocks(boardInstant);
   try {
     const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
     const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
@@ -606,6 +616,44 @@ it('expires nothing early when the application clock is ahead of the database cl
   // ... and the stored hold still follows the database clock.
   expect(await holdStatus('hold-ahead')).toBe('active');
   await expect(getActiveTrainingHold(ORG_ID, 'ATH-AHEAD')).resolves.toMatchObject({ hold_id: 'hold-ahead' });
+});
+
+// The application's clock two hours out, either way. The database stamped these
+// holds and expires them, and the board follows it.
+it.each([
+  ['ahead', 7_200_000],
+  ['behind', -7_200_000],
+])('shows the holds the database holds with the application clock %s', async (name, skew) => {
+  const running = `ATH-SKEW-${name}`;
+  const over = `ATH-SKEW-OVER-${name}`;
+  await seedStalledAthlete(running);
+  await seedStalledAthlete(over);
+  await placeHoldRow(running, `hold-${running}`, fromNow(-60_000), fromNow(3_600_000));
+  await placeHoldRow(over, `hold-${over}`, fromNow(-86_400_000), fromNow(-3_600_000));
+  await expect(getActiveTrainingHold(ORG_ID, running)).resolves.not.toBeNull();
+  await expect(getActiveTrainingHold(ORG_ID, over)).resolves.toBeNull();
+
+  jest.useFakeTimers({ now: fromNow(skew), doNotFake: [...ONLY_DATE_FAKED.doNotFake] });
+  const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+  const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
+  const warned = (athleteId: string) => items.find((item) => item.athlete_id === athleteId)!.warnings.join(' ');
+  expect(warned(running)).toContain('Training hold on file');
+  expect(warned(over)).not.toContain('Training hold');
+});
+
+it('stamps the database\'s gym day when the application clock is days out', async () => {
+  await seedStalledAthlete('ATH-STAMP');
+  const card = await shownCard('ATH-STAMP');
+  const before = gymDayIso(new Date());
+  jest.useFakeTimers({ now: fromNow(3 * 86_400_000), doNotFake: [...ONLY_DATE_FAKED.doNotFake] });
+  expect(await send(card)).toBe(201);
+  jest.useRealTimers();
+  const { rows } = await seededClient.query<{ day: string }>(
+    `select detection_data->>'evaluated_on' as day from pilot.progression_gaps
+      where organization_id = $1 and athlete_id = 'ATH-STAMP' and detected_from = 'deterministic_rule:assignments_stalled'`,
+    [ORG_ID],
+  );
+  expect([before, gymDayIso(new Date())]).toContain(rows[0].day);
 });
 
 // More confirms than the pool has connections (10): each must hold only its

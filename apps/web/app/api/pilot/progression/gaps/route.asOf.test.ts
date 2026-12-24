@@ -24,6 +24,10 @@ jest.mock('@/src/server/pilot/http', () => ({
   ...jest.requireActual('@/src/server/pilot/http'),
   requirePrincipal: jest.fn(),
 }));
+// No database here: its clock reads what this process's (faked) clock reads.
+jest.mock('@/src/server/pilot/databaseClock', () => ({
+  databaseNow: jest.fn(async () => new Date()),
+}));
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),

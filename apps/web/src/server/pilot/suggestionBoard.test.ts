@@ -8,6 +8,7 @@ import { readCapForEntry } from './athleteContactCaps';
 import { readAthleteMinorLimits } from './athleteMinorLimits';
 import { readOnClient } from './db';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
+import { databaseNow } from './databaseClock';
 import { deriveFromInputs, readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
 import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
 import { getTrainingHoldAsOf } from './trainingHolds';
@@ -21,6 +22,7 @@ jest.mock('./progressionSuggestions', () => {
   const actual = jest.requireActual('./progressionSuggestions');
   return { ...actual, readSuggestionInputs: jest.fn() };
 });
+jest.mock('./databaseClock', () => ({ databaseNow: jest.fn() }));
 jest.mock('./trainingHolds', () => ({ getTrainingHoldAsOf: jest.fn() }));
 jest.mock('./medicalRestrictions', () => ({ findBlockingMedicalRestriction: jest.fn() }));
 jest.mock('./athleteContactCaps', () => ({ readCapForEntry: jest.fn() }));
@@ -44,6 +46,8 @@ const adult = {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // No database here: its clock reads what this process's (faked) clock reads.
+  (databaseNow as jest.Mock).mockImplementation(async () => new Date());
   holdRead.mockResolvedValue(null);
   restrictionRead.mockResolvedValue(null);
   capRead.mockResolvedValue({ state: 'none', cap: null });

@@ -4,6 +4,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import type { ActorIdentity } from './access';
 import { readCapForEntry } from './athleteContactCaps';
 import { MINOR_LIMIT_TYPES, readAthleteMinorLimits, type MinorLimitType } from './athleteMinorLimits';
+import { databaseNow } from './databaseClock';
 import { readOnClient } from './db';
 import { ConflictError } from './errors';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
@@ -199,7 +200,7 @@ export async function getSuggestionBoard(
   if (athleteIds.length === 0) return [];
   // One instant for the rule reads, as at confirm, so the board and the
   // re-check judge "overdue" and "this week" by the same gym day.
-  const asOf = new Date();
+  const asOf = await databaseNow();
   const today = gymDayIso(asOf) ?? '';
   const inputs = await readSuggestionInputs(actor.organizationId, athleteIds, asOf);
   const confirmable = deriveFromInputs(actor.organizationId, inputs, asOf);
