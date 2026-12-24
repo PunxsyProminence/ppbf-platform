@@ -434,20 +434,12 @@ describe('POST /api/pilot/progression/gaps evaluation-day stamp', () => {
     },
   );
 
-  it('re-checks again when midnight passes during the re-check, and stamps the day of that pass', async () => {
+  it('gives the re-check the instant the stamp is derived from', async () => {
     jest.setSystemTime(new Date('2026-12-24T04:59:59Z'));
     mockRecheck.mockImplementationOnce(async () => { jest.setSystemTime(new Date('2026-12-24T05:00:01Z')); });
     expect((await post(SUGGESTED, { energy_recent_avg: 2 })).status).toBe(201);
-    expect(mockRecheck).toHaveBeenCalledTimes(2);
-    expect(filed()).toEqual({ energy_recent_avg: 2, evaluated_on: '2026-12-24' });
-  });
-
-  it('files nothing when the suggestion no longer holds on the new day', async () => {
-    jest.setSystemTime(new Date('2026-12-24T04:59:59Z'));
-    mockRecheck
-      .mockImplementationOnce(async () => { jest.setSystemTime(new Date('2026-12-24T05:00:01Z')); })
-      .mockRejectedValueOnce(new ConflictError('Not filed.', 'SUGGESTION_NOT_CURRENT'));
-    expect((await post(SUGGESTED, { energy_recent_avg: 2 })).status).toBe(409);
-    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+    expect(mockRecheck.mock.calls[0][0].asOf).toEqual(new Date('2026-12-24T04:59:59Z'));
+    expect(filed()).toEqual({ energy_recent_avg: 2, evaluated_on: '2026-12-23' });
   });
 });

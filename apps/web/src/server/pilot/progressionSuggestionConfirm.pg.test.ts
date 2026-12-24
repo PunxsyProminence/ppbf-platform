@@ -41,7 +41,7 @@ import { closePool, query } from './db';
 import { getDatedTransferReadout } from './falseProgress';
 import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
-import { getGapSuggestions, readSuggestionInputs } from './progressionSuggestions';
+import { getGapSuggestions, getStalledAssignments, readSuggestionInputs } from './progressionSuggestions';
 
 jest.setTimeout(180_000);
 
@@ -333,6 +333,29 @@ it('reads the newest record day behind each rule from the real schema', async ()
   expect(inputs.loadCoverage.find((row) => row.week_index === 0)?.newest_day).toBe(day(4));
   const transfer = await getDatedTransferReadout(ORG_ID, 'ATH-DATES');
   expect(transfer.find((row) => row.metric_kind === 'rounds')?.newest_day).toBe(day(3));
+});
+
+// SHADOW U5 design 7.2: the two reads that used the database clock take the
+// re-check's instant.
+it('judges overdue work and the transfer window as of a given instant', async () => {
+  await seedStalledAthlete('ATH-ASOF');
+  // The seeded work is due 2026-10-01. 23:59:59 at the gym that day is already
+  // Oct 2 in UTC: not overdue yet. A day later it is.
+  const onDueDay = new Date('2026-10-02T03:59:59Z');
+  const stalled = async (asOf: Date) =>
+    (await getStalledAssignments(ORG_ID, ['ATH-ASOF'], asOf))[0]?.newest_due_date;
+  expect(await stalled(onDueDay)).toBeUndefined();
+  expect(await stalled(new Date(onDueDay.getTime() + 86_400_000))).toBe('2026-10-01');
+
+  await seededClient.query(
+    `insert into pilot.training_attempts (organization_id, athlete_id, attempt_id, context_type, metric_kind, direction,
+       target_value, achieved_value, made, recorded_by_account_id, attempted_at)
+     values ($1, 'ATH-ASOF', gen_random_uuid(), 'drill_assignment', 'rounds', 'at_least', 3, 4, true, $2, now() - interval '59 days')`,
+    [ORG_ID, COACH_ID],
+  );
+  const read = async (asOf?: Date) => (await getDatedTransferReadout(ORG_ID, 'ATH-ASOF', 60, asOf)).length;
+  expect(await read()).toBe(1);
+  expect(await read(new Date(Date.now() + 2 * 86_400_000))).toBe(0);
 });
 
 // More confirms than the pool has connections (10): each must hold only its

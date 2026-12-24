@@ -103,21 +103,19 @@ export async function POST(request: NextRequest) {
           `select pg_advisory_xact_lock(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`,
           [principal.organizationId, body.athlete_id],
         );
-        // The stamp is the gym day the evidence was read on. If midnight passed
-        // during the re-check, its reads may span two days, so it runs again.
-        let evaluatedOn: string;
-        do {
-          evaluatedOn = gymDayIso()!;
-          await assertSuggestionStillConfirmable({
-            organizationId: principal.organizationId,
-            athleteId: body.athlete_id!,
-            detectedFrom: body.detected_from!,
-            gapType: body.gap_type!,
-            gapDescription: body.gap_description!,
-            detectionData: body.detection_data,
-          }, client);
-        } while (gymDayIso() !== evaluatedOn);
-        return create(client, { ...body.detection_data, evaluated_on: evaluatedOn });
+        // One instant, taken once the lock is held: the re-check reads as of it
+        // and the stamp is its gym day, so the two cannot fall on two days.
+        const asOf = new Date();
+        await assertSuggestionStillConfirmable({
+          organizationId: principal.organizationId,
+          athleteId: body.athlete_id!,
+          detectedFrom: body.detected_from!,
+          gapType: body.gap_type!,
+          gapDescription: body.gap_description!,
+          detectionData: body.detection_data,
+          asOf,
+        }, client);
+        return create(client, { ...body.detection_data, evaluated_on: gymDayIso(asOf)! });
       })
       : await create();
 

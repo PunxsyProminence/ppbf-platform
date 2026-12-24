@@ -92,6 +92,7 @@ export async function getDatedTransferReadout(
   organizationId: string,
   athleteId: string,
   windowDays: number = TRANSFER_WINDOW_DAYS,
+  asOf?: Date,
 ): Promise<(MetricTransferReadout & { newest_day?: string })[]> {
   const rows = await query<{
     metric_kind: string;
@@ -120,13 +121,13 @@ export async function getDatedTransferReadout(
      from pilot.v_training_attempts_effective v
      where organization_id = $1 and athlete_id = $2
        and effective_made is not null
-       and attempted_at >= now() - make_interval(days => $3)
+       and attempted_at >= coalesce($6::timestamptz, now()) - make_interval(days => $3)
        -- A coach's correction replaces the partly-done mark (ATTREAD-1).
        and (v.review_state = 'corrected' or not exists (select 1 from pilot.training_attempt_partials p
                         where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id))
      group by metric_kind
      order by metric_kind`,
-    [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS]],
+    [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS], asOf?.toISOString() ?? null],
   );
 
   return rows.map((row) => {

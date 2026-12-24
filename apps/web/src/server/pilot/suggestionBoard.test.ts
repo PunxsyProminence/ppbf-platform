@@ -340,7 +340,7 @@ describe('assertSuggestionStillConfirmable', () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
     await check('assignments_stalled', 'mental');
     expect(readOnClient).toHaveBeenCalledWith(client, expect.any(Function));
-    expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a']);
+    expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a'], undefined);
   });
 
   it('passes while the rule still speaks, without reading any gate', async () => {

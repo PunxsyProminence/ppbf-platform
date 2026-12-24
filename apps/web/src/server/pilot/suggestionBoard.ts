@@ -249,10 +249,12 @@ export async function assertSuggestionStillConfirmable(input: {
   gapType: string;
   gapDescription: string;
   detectionData?: Record<string, unknown>;
+  /** The instant every time-dependent read below is made as of. */
+  asOf?: Date;
 }, client: PoolClient): Promise<void> {
   const rule = ruleFromDetectedFrom(input.detectedFrom);
-  const inputs = await readOnClient(client, () => readSuggestionInputs(input.organizationId, [input.athleteId]));
-  const current = deriveFromInputs(input.organizationId, inputs);
+  const inputs = await readOnClient(client, () => readSuggestionInputs(input.organizationId, [input.athleteId], input.asOf));
+  const current = deriveFromInputs(input.organizationId, inputs, input.asOf);
   const card = current.find((s) =>
     s.rule === rule
     && s.gap_type === input.gapType
@@ -267,7 +269,7 @@ export async function assertSuggestionStillConfirmable(input: {
   }
 
   const waiting = rule === 'load_jumped' || rule === 'load_up_wellness_down'
-    ? blockedLoadCards(inputs, gymDayIso() ?? '')[0]
+    ? blockedLoadCards(inputs, gymDayIso(input.asOf) ?? '')[0]
     : undefined;
   throw new ConflictError(
     waiting

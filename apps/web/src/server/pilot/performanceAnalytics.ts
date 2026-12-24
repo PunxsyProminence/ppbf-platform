@@ -146,13 +146,14 @@ export async function getPerformanceRollup(
   organizationId: string,
   athleteIds: readonly string[],
   windowDays: number,
+  asOf: Date = new Date(),
 ): Promise<AthletePerformanceRow[]> {
   if (athleteIds.length === 0) return [];
 
   // ONE CUTOFF for every count: gym-local calendar days. A window of N days is
   // today and the N-1 days before it, so a 7-day window is exactly 7 days.
   // Calendar arithmetic on the day string, so a DST change cannot move it.
-  const today = gymDayIso();
+  const today = gymDayIso(asOf);
   if (!today) throw new Error('performance rollup: could not read the gym day');
   const startDay = shiftDay(today, -(windowDays - 1));
   const midDay = shiftDay(startDay, Math.floor(windowDays / 2));

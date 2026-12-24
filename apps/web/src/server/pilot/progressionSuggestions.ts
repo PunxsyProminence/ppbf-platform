@@ -509,6 +509,7 @@ function deriveLoadUpWellnessDown(
 export async function getStalledAssignments(
   organizationId: string,
   athleteIds: readonly string[],
+  asOf?: Date,
 ): Promise<StalledAssignmentRow[]> {
   if (athleteIds.length === 0) return [];
   return query<StalledAssignmentRow>(
@@ -519,10 +520,11 @@ export async function getStalledAssignments(
      from pilot.drill_assignments
      where organization_id = $1 and athlete_id = any($2::text[])
        and status in ('assigned', 'in_progress')
-       and due_date is not null and due_date < now()::date
+       and due_date is not null and due_date < coalesce($3::date, now()::date)
        and completion_percentage < 100
      group by athlete_id`,
-    [organizationId, [...athleteIds]],
+    // With an asOf, "overdue" is judged by its gym day; without, by the database's date.
+    [organizationId, [...athleteIds], asOf ? gymDayIso(asOf) : null],
   );
 }
 
@@ -624,11 +626,12 @@ export async function getClosedGapDays(
 async function getTransferFailures(
   organizationId: string,
   athleteIds: readonly string[],
+  asOf?: Date,
 ): Promise<TransferFailureRow[]> {
   if (athleteIds.length === 0) return [];
   const perAthlete = await Promise.all(
     athleteIds.map(async (athleteId) => {
-      const readouts = await getDatedTransferReadout(organizationId, athleteId);
+      const readouts = await getDatedTransferReadout(organizationId, athleteId, TRANSFER_WINDOW_DAYS, asOf);
       return readouts
         .filter((readout) => readout.state === 'not_transferring')
         .map((readout) => ({
@@ -647,18 +650,18 @@ async function getTransferFailures(
 
 /** Everything the rules read, fetched once: the rules here and the board's
  * blocked cards and ordering (suggestionBoard.ts) see the same reads. */
-export async function readSuggestionInputs(organizationId: string, athleteIds: readonly string[]) {
+export async function readSuggestionInputs(organizationId: string, athleteIds: readonly string[], asOf?: Date) {
   const [rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage, closedGapDays] = await Promise.all([
-    getPerformanceRollup(organizationId, athleteIds, PERFORMANCE_WINDOW_DAYS_DEFAULT),
-    getStalledAssignments(organizationId, athleteIds),
+    getPerformanceRollup(organizationId, athleteIds, PERFORMANCE_WINDOW_DAYS_DEFAULT, asOf),
+    getStalledAssignments(organizationId, athleteIds, asOf),
     getOpenGapTypes(organizationId, athleteIds),
-    getTransferFailures(organizationId, athleteIds),
+    getTransferFailures(organizationId, athleteIds, asOf),
     getCompetitionLosses(organizationId, athleteIds),
-    getWeeklySessionLoads(organizationId, athleteIds),
-    getWellnessWindows(organizationId, athleteIds),
+    getWeeklySessionLoads(organizationId, athleteIds, asOf),
+    getWellnessWindows(organizationId, athleteIds, asOf),
     // Which weeks are complete enough for Rule 6 (and so Rule 7) to speak:
     // attended vs rated sessions and the coach's rest/away marks (R6-b2).
-    getWeeklyLoadCoverage(organizationId, athleteIds),
+    getWeeklyLoadCoverage(organizationId, athleteIds, asOf),
     getClosedGapDays(organizationId, athleteIds),
   ]);
   return { rollup, stalled, openGaps, transferFailures, competitionLosses, weeklyLoads, wellnessWindows, loadCoverage, closedGapDays };
@@ -666,16 +669,17 @@ export async function readSuggestionInputs(organizationId: string, athleteIds: r
 
 export type SuggestionInputs = Awaited<ReturnType<typeof readSuggestionInputs>>;
 
-export function deriveFromInputs(organizationId: string, inputs: SuggestionInputs): GapSuggestion[] {
+export function deriveFromInputs(organizationId: string, inputs: SuggestionInputs, asOf?: Date): GapSuggestion[] {
   return deriveSuggestions(
     inputs.rollup,
     inputs.stalled,
     inputs.openGaps,
     inputs.transferFailures,
     inputs.competitionLosses,
-    readLoadJumps(organizationId, inputs.weeklyLoads, inputs.loadCoverage),
+    readLoadJumps(organizationId, inputs.weeklyLoads, inputs.loadCoverage, asOf?.toISOString()),
     readWellnessDeclines(inputs.wellnessWindows),
     inputs.closedGapDays,
+    gymDayIso(asOf) ?? '',
   );
 }
 
