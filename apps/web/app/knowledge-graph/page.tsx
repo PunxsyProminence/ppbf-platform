@@ -5,6 +5,8 @@ import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
+import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
+import KnowledgeLadderCard, { ladderSubjects } from './KnowledgeLadderCard';
 
 interface ShadowKnowledgeNode {
   type: 'Observation' | 'Pattern' | 'Finding' | 'Validated Lesson';
@@ -44,6 +46,8 @@ const PROJECTION_READ_LIMIT = 120;
 export default function KnowledgeGraphPage() {
   const [nodes, setNodes] = useState<ShadowKnowledgeNode[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
+  // Present only when the server sends it: staff, with the knowledge ladder reader switched on.
+  const [ladder, setLadder] = useState<KnowledgeLadderRead | null>(null);
   // Before the projection resolved, this page asserted "No SHADOW knowledge
   // projection data exists for this organization yet" -- a claim about the
   // organization made while the request was still open. Same fix /research
@@ -64,11 +68,13 @@ export default function KnowledgeGraphPage() {
           throw new Error('Unable to load SHADOW knowledge projection.');
         }
 
-        const payload = (await response.json()) as { items?: ShadowKnowledgeNode[] };
+        const payload = (await response.json()) as { items?: ShadowKnowledgeNode[]; ladder?: KnowledgeLadderRead };
         setNodes(payload.items ?? []);
+        setLadder(payload.ladder ?? null);
         setErrorMessage('');
       } catch (error) {
         setNodes([]);
+        setLadder(null);
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load SHADOW knowledge projection.');
       } finally {
         setProjectionLoading(false);
@@ -85,6 +91,9 @@ export default function KnowledgeGraphPage() {
     };
   }, [nodes]);
 
+  const patterns = useMemo(() => ladderSubjects(ladder?.items ?? []), [ladder]);
+  const shownCount = nodes.length + patterns.length;
+
   /* NOT 'Node Count'. This plaque row renders above the loading and error
      sections below, so String(nodes.length) put a measured-looking NODE COUNT:
      0 on screen while the request was still open AND after it failed -- and
@@ -98,7 +107,7 @@ export default function KnowledgeGraphPage() {
     { label: 'Source', value: 'SHADOW Projection' },
     {
       label: 'Nodes Shown',
-      value: !projectionLoading && !errorMessage ? String(nodes.length) : '--',
+      value: !projectionLoading && !errorMessage ? String(shownCount) : '--',
     },
     { label: 'Mode', value: 'Read Model' },
   ];
@@ -163,7 +172,7 @@ export default function KnowledgeGraphPage() {
           </section>
         ) : null}
 
-        {!errorMessage && !projectionLoading && nodes.length === 0 ? (
+        {!errorMessage && !projectionLoading && shownCount === 0 ? (
           <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
             <p className="font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]">Empty State</p>
             <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
@@ -191,7 +200,16 @@ export default function KnowledgeGraphPage() {
                   read that answered. Under a failed read every column was
                   empty by construction and said so four times beneath the
                   alert (the #991 class). */}
-              {group.items.length === 0 ? (
+              {group.title === 'Pattern' && patterns.length > 0 ? (
+                <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                  {patterns.map((subject) => (
+                    <KnowledgeLadderCard key={subject.key} subject={subject} />
+                  ))}
+                  {ladder?.truncated ? (
+                    <p className="t-muted">Only the most recent pattern records are shown. Older ones may be missing.</p>
+                  ) : null}
+                </div>
+              ) : group.items.length === 0 ? (
                 errorMessage ? (
                   <p className="t-muted mt-[var(--s3)]">Not available.</p>
                 ) : projectionLoading ? null : (
