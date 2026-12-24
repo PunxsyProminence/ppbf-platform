@@ -9,10 +9,11 @@ Pinned `main`: `efe4f1f4706e310810afb0f3a551118a24cc282f` (OBSERVED, `git rev-pa
 ## Summary
 
 - **What is done:** 248 of 464 features are built (53.4%). 140 are partly built, 39 are not built, and 37 are rules rather than features. Counting a partly built one as half, that is 68.5%.
-- **What works:** an automated test covers 410 of the 464 (88.4%), and all 410 of those are in the live code. 16 are named in a written record as seen working (3.4%), up from 5.
-- **Who saw those 16:** the owner himself for 6 (sign-in as a whole and each of its three doors, the activation code, and an alert email that arrived). The other 10 rest only on a signed-in check done by an AI session, most of them in one walk of the staging site on 2026-12-23. Only 5 of the 16 records are in this repo; the rest are in the App Overwatch working folder and are summarised under "W4 records used".
-- **What changed in nine days:** 180 changes merged. 22 rows changed status: 2 from new work (SHADOW can now draft a coach's reply to a parent; it is switched off), 1 from an owner ruling, 11 from written sightings, and 8 from misreadings in the last count put right (3 up, 5 down). The 5 down are two things the last count took as working: the coach's readiness board, which cannot show a colour for any score the app can write (3 rows), and the class behaviour taps, which need a behaviour name that no screen can add (2 rows).
-- **So:** 372 of the 388 built or partly built features are not counted as seen working (at least 16 of them were seen in part, and say so on the row), and only 6 are counted on a sighting by a person. The walk plan at the end of this file takes the 40 a gym leans on most and says who signs in, what to tap and what must show.
+- **What works:** an automated test covers 410 of the 464 (88.4%), and all 410 of those are in the live code. 15 are named in a written record as seen working (3.2%), up from 5. That 15 is the historical combined measure: it adds what a person saw to what an AI session checked in a signed-in browser. **A person saw 5 of them; the other 10 were checked by an AI only.**
+- **The two parts of W4:** *human-observed* (5): the owner himself saw sign-in as a whole, the emailed link, Microsoft sign-in, the activation code, and an alert email that arrived. *AI-observed* (10): only an AI session in a signed-in browser saw it, most of them in one walk of the staging site on 2026-12-23; no person is recorded as having seen these.
+- **Where the records are:** 5 of the 15 can be checked from records in this repo; 10 are reported from records outside it, which a reader of the repo cannot check. Only 2 rows (CAP-A-004 and AA-006) are both seen by a person and checkable from the repo. Every row is listed under "W4 records used".
+- **What changed in nine days:** 180 changes merged. 21 rows changed status: 2 from new work (SHADOW can now draft a coach's reply to a parent; it is switched off), 1 from an owner ruling, 10 from written sightings, and 8 from misreadings in the last count put right (3 up, 5 down). The 5 down are two things the last count took as working: the coach's readiness board, which cannot show a colour for any score the app can write (3 rows), and the class behaviour taps, which need a behaviour name that no screen can add (2 rows).
+- **So:** 373 of the 388 built or partly built features are not counted as seen working (at least 17 of them were seen in part, and say so on the row), and only 5 are counted on a sighting by a person. The walk plan at the end of this file takes the 40 a gym leans on most and says who signs in, what to tap and what must show.
 - **Waiting on content or a switch:** 186 rows carry a Needs data note: content to load (drill library, workout templates, research library), records someone must enter first, a switch that is off, or optional data. The table names each one.
 
 ### The ten biggest gaps, in gym words
@@ -41,17 +42,19 @@ This list is a judgment from the not-built rows (INFERRED), not a ranking the co
 | Weighted built (PARTLY counts half) | 318 | 68.5% |
 | WORKS W2 or higher (automated test passed) | 410 | 88.4% |
 | WORKS W3 or higher (also in the live code) | 410 | 88.4% |
-| WORKS W4 (seen working, written record) | 16 | 3.4% |
-| of the W4 rows: record is in this repo | 5 | 1.1% |
-| of the W4 rows: seen by the owner himself | 6 | 1.3% |
+| WORKS W4, historical combined measure (a person or a signed-in AI check, written record) | 15 | 3.2% |
+| W4 (human): a person saw it | 5 | 1.1% |
+| W4 (AI): checked only by an AI in a signed-in browser | 10 | 2.2% |
+| of the combined W4: verifiable in the repo | 5 | 1.1% |
+| of the combined W4: reported from records outside the repo | 10 | 2.2% |
 
-W1 to W3 are not proof that a person can use a feature; only W4 is. The W rungs count every row including PARTLY and RULE rows: for a PARTLY row the rung covers only the part that exists. Like for like with 2026-12-15, which counted records in this repo only, W4 is 5 to 5.
+W1 to W3 are not proof that a person can use a feature. Within W4, only the W4 (human) rows record a person using it; a W4 (AI) row records an AI session doing it in a signed-in browser. The W rungs count every row including PARTLY and RULE rows: for a PARTLY row the rung covers only the part that exists. The combined W4 figure is kept so that it compares with 2026-12-15, which used the same combined definition (5). Like for like with 2026-12-15, which counted records in this repo only, W4 is 5 to 5.
 
 ## Area table
 
-| Area | Name | Built of total | Partly | Not built | Rule | W2+ | W3+ | W4 |
+| Area | Name | Built of total | Partly | Not built | Rule | W2+ | W3+ | W4 (combined) |
 |---|---|---|---|---|---|---|---|---|
-| A | Identity, access and organizational structure | 15 of 18 | 0 | 0 | 3 | 18 | 18 | 8 |
+| A | Identity, access and organizational structure | 15 of 18 | 0 | 0 | 3 | 18 | 18 | 7 |
 | B | Athlete longitudinal operating record | 15 of 21 | 5 | 0 | 1 | 21 | 21 | 2 |
 | C | Intake, goals and development routing | 6 of 12 | 5 | 1 | 0 | 11 | 11 | 1 |
 | D | Physical development | 14 of 29 | 9 | 6 | 0 | 22 | 22 | 0 |
@@ -79,7 +82,7 @@ W1 to W3 are not proof that a person can use a feature; only W4 is. The W rungs 
 | AA | Communications | 7 of 9 | 0 | 0 | 2 | 9 | 9 | 1 |
 | AB | Multi-organization platform operations | 6 of 12 | 3 | 1 | 2 | 11 | 11 | 0 |
 | AD | Program-level organizational learning | 0 of 10 | 5 | 3 | 2 | 7 | 7 | 0 |
-| **All** | | **248 of 464** | 140 | 39 | 37 | 410 | 410 | 16 |
+| **All** | | **248 of 464** | 140 | 39 | 37 | 410 | 410 | 15 |
 
 ## Compared with MEASURE-3 (2026-12-15, at ccd81fe7)
 
@@ -92,13 +95,13 @@ W1 to W3 are not proof that a person can use a feature; only W4 is. The W rungs 
 | Weighted built | 317.5 | 318.0 | +0.5 |
 | W2 or higher | 405 | 410 | +5 |
 | W3 or higher | 405 | 410 | +5 |
-| W4 | 5 | 16 | +11 |
+| W4 (historical combined measure) | 5 | 15 | +10 |
 
 A changed number can be new work, a written sighting, an owner ruling or a misreading put right; the table under "Changes since 2026-12-15" says which, row by row. New work alone moved BUILT by +2 and NOT BUILT by -2; the misreadings put right moved BUILT by -3.
 
 | Area | Built 12-15 | Built 12-24 | Partly 12-15 | Partly 12-24 | Not built 12-15 | Not built 12-24 | Rule 12-15 | Rule 12-24 | W4 12-15 | W4 12-24 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| A | 15 | 15 | 0 | 0 | 0 | 0 | 3 | 3 | 3 | 8 |
+| A | 15 | 15 | 0 | 0 | 0 | 0 | 3 | 3 | 3 | 7 |
 | B | 17 | 15 | 3 | 5 | 0 | 0 | 1 | 1 | 0 | 2 |
 | C | 6 | 6 | 5 | 5 | 1 | 1 | 0 | 0 | 0 | 1 |
 | D | 13 | 14 | 10 | 9 | 6 | 6 | 0 | 0 | 0 | 0 |
@@ -131,7 +134,7 @@ Rows whose built verdict differs from 2026-12-15: CAP-B-008 BUILT to PARTLY; CAP
 
 ## Changes since 2026-12-15
 
-22 rows changed status (the built verdict, the Works rung, or both). "Misreading corrected" means the code was already like this on 2026-12-15 and the last count read it wrongly; it is not new work and not a regression.
+21 rows changed status (the built verdict, the Works rung, or both). "Misreading corrected" means the code was already like this on 2026-12-15 and the last count read it wrongly; it is not new work and not a regression.
 
 | Row | Old status | New status | Why it changed | Evidence | PR |
 |---|---|---|---|---|---|
@@ -146,17 +149,16 @@ Rows whose built verdict differs from 2026-12-15: CAP-B-008 BUILT to PARTLY; CAP
 | CAP-J-006 Behavior patterns | BUILT W3 | PARTLY W3 | Misreading corrected | The class taps need a behaviour name, and no screen or loader adds one: the list read is BehaviourSampleWindow.tsx:107, the empty state :345, and the only writer sits behind POST coach/behaviour-keys (route.ts:32; behaviourObservations.ts:158), which no page calls. Code older than 2026-12-15; found by a walk step writer and a reviewer. | none |
 | CAP-O-014 Readiness | BUILT W3 | PARTLY W3 | Misreading corrected | No colour can show for a staff-typed readiness score: the coach home shows one only for a method marked established and nothing in the app can mark one (readinessProvenance.ts:46-53; CoachWorkspace.tsx:2305-2320; intake.ts:951-952). The score shows only as a dated number on the Passbook. Code older than 2026-12-15. | none |
 | CAP-AD-010 Program/cohort learning may rank options but not silently change individual plans | RULE W1 | RULE W3 | Test now read (misreading corrected); one new test | The 2026-12-15 row had not read a test. Tests of the create-as-provisional, decide and confirm paths exist and are live (shadowRecommendations.test.ts:78, :155, :175; progression-intelligence/page.test.tsx:381; progressionSuggestionConfirm.pg.test.ts:232, the last new in #2975). | #2975 |
-| CAP-A-001 Authentication | BUILT W3 | BUILT W4 | New written record | Written sighting: the owner and signed-in checks, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-A-002 PIN login | BUILT W3 | BUILT W4 | New written record | Written sighting: the owner on the live site, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-A-010 Role permissions | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-A-013 Guardian relationships | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-A-018 Account lifecycle / activation | BUILT W3 | BUILT W4 | New written record | Written sighting: the owner on the live site, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-B-007 Attendance | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-B-009 Self-report | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-C-002 Routing | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-Q-001 Classes | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-Q-016 Session execution | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
-| CAP-W-003 Role permissions | BUILT W3 | BUILT W4 | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-A-001 Authentication | BUILT W3 | BUILT W4 (human) | New written record | Written sighting: the owner and signed-in checks, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-A-010 Role permissions | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-A-013 Guardian relationships | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-A-018 Account lifecycle / activation | BUILT W3 | BUILT W4 (human) | New written record | Written sighting: the owner on the live site, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-B-007 Attendance | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-B-009 Self-report | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-C-002 Routing | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-Q-001 Classes | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-Q-016 Session execution | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
+| CAP-W-003 Role permissions | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 
 ### Rows whose words changed with no change of status (48)
 
@@ -222,7 +224,7 @@ The sentence, the Missing cell, the Needs data cell or the Live probe cell was c
 5. **Review.** Two fresh reviewers, told to find faults, re-checked a random sample of 30 rows (`random.Random(20261224).sample(sorted_ids, 30)`) and every status change. Their verdicts and what was fixed are under "Reviewers' verdicts".
 6. **Walk plan.** Five step writers read the screens' code for the 40 walk rows. Every button, heading and message they quote (848 labels) was checked by script against the file and line it cites.
 
-**Definitions (unchanged).** BUILT = code on main and a page, route caller or registered loader reaches it. PARTLY = part of it is missing. NOT BUILT. RULE = a rule for the owner, not a feature. W0 no evidence it runs; W1 reachable code; W2 an automated test exercises its main path and passed at the pin; W3 also in the live commit's code; W4 also seen working by a person or signed-in check, per a written record. Each rung counts only if the rungs below hold. A feature behind a switch that is off by default still counts as BUILT when a page or route reaches it; the Needs data cell says so.
+**Definitions (unchanged; only the two-part reporting of W4 is new).** BUILT = code on main and a page, route caller or registered loader reaches it. PARTLY = part of it is missing. NOT BUILT. RULE = a rule for the owner, not a feature. W0 no evidence it runs; W1 reachable code; W2 an automated test exercises its main path and passed at the pin; W3 also in the live commit's code; W4 also seen working by a person or signed-in check, per a written record. W4 is reported in two parts: **W4 (human)**, a record shows a person doing the row's principal action and seeing the result; **W4 (AI)**, the only records of it are of an AI session in a signed-in browser (a record that does not name who looked is counted here). The two added together are the historical combined measure. Each rung counts only if the rungs below hold. A feature behind a switch that is off by default still counts as BUILT when a page or route reaches it; the Needs data cell says so.
 
 **CI at the pin** (OBSERVED, run 51569652256 of workflow `ci`, REST check-runs): classify, static, unit, pg (1) to pg (8) and validate all completed with success. The e2e job was skipped at the pin because the pin's own change touches no screen; e2e passed on the commit before it, `cc6607d9`, in `ci` run 51506415640 and in the scheduled `merged-main-e2e` run 51521894584.
 
@@ -233,7 +235,9 @@ The sentence, the Missing cell, the Needs data cell or the Live probe cell was c
 - **CAP-D-016 and D-018 moved PARTLY to BUILT.** Both old Missing lines were false as written (see the changes table). A taper written into a startable plan, and a cool-down written into an issued workout that the athlete logs, are counted the way the 2026-12-15 third check counted the warm-up row (CAP-D-017). If only a taper or cool-down planner built by the app should count, both are PARTLY again; that is a reading for the owner.
 - **CAP-U-011 and AA-004 are BUILT although the draft is switched off and covers replies only.** The plan for this capability (docs/current/PMD1_PLAN.md) scopes it to a reply in a family thread. The switch and the missing family-facing line are in the Needs data cell.
 - **CAP-AA-008 moved W0 to W3** on the owner's ruling OD-2026-12-15-001, which closes the gap that held it at W0; the same ruling is now written into CAP-W-013.
-- **The W4 rule, written down.** A row is W4 when a written record shows a signed-in person or check doing the row's principal action (what the row is named for) and seeing its result; parts of the sentence that were not seen are listed on the row. This is how 2026-12-15 treated CAP-A-009 (adding people was seen; signing out and switching off were not). A row stays W3, with a "Partial only" note, when the record shows the page but not the action; one side only of an action that needs two roles; only an action that is counted under another row (CAP-Q-013: the one thing seen, putting a one-off class on the calendar, is counted under CAP-Q-001; the weekly repeat, cover, cancel and restore were not seen); or, for a row that is a view of several things, fewer than half of what the sentence says it shows. Two rows named for the same thing may both count from one sighting (CAP-A-010 and W-003 are both Role permissions). On that rule 16 rows carry a partial note and are not counted: CAP-B-001, CAP-B-010, CAP-B-013, CAP-C-005, CAP-L-001, CAP-L-003, CAP-O-001, CAP-Q-006, CAP-Q-008, CAP-Q-013, CAP-R-001, CAP-U-007, CAP-V-001, CAP-V-002, CAP-V-003, CAP-V-010.
+- **The W4 rule, written down.** A row is W4 when a written record shows a signed-in person or check doing the row's principal action (what the row is named for) and seeing its result; parts of the sentence that were not seen are listed on the row. This is how 2026-12-15 treated CAP-A-009 (adding people was seen; signing out and switching off were not). A row stays W3, with a "Partial only" note, when the record shows the page but not the action; one side only of an action that needs two roles; only an action that is counted under another row (CAP-Q-013: the one thing seen, putting a one-off class on the calendar, is counted under CAP-Q-001; the weekly repeat, cover, cancel and restore were not seen); or, for a row that is a view of several things, fewer than half of what the sentence says it shows. Two rows named for the same thing may both count from one sighting (CAP-A-010 and W-003 are both Role permissions). On that rule 17 rows carry a partial note and are not counted: CAP-A-002, CAP-B-001, CAP-B-010, CAP-B-013, CAP-C-005, CAP-L-001, CAP-L-003, CAP-O-001, CAP-Q-006, CAP-Q-008, CAP-Q-013, CAP-R-001, CAP-U-007, CAP-V-001, CAP-V-002, CAP-V-003, CAP-V-010.
+- **CAP-A-002 PIN login stays W3.** The row is named for the sign-in method, and no cited record names it: athletes are recorded as signed in, not how. The activation page can also sign an athlete in (app/activate/page.tsx:164-171), so being signed in does not show that the PIN sign-in was used.
+- **CAP-A-001 Authentication stays W4 (human), on a narrower reading.** Two of its three sign-in methods are named in records (emailed link, Microsoft). Athletes are recorded as signing in, but the method is not named, so this file does not claim the ID and PIN door was seen. The row's principal action, signing in, was seen. 2026-12-15 held the row partial while the athlete door had no written check at all; a reader who requires every door named would put it at W3, making the combined figure 14 and W4 (human) 4.
 - **Kept at the 2026-12-15 reading despite a doubt** (each is noted on its row): CAP-AB-008, F-001, G-008, J-001, J-015, Q-006, Q-013 (its sentence now says cover records whoever presses it), Q-015, S-014, X-009.
 
 ### Reviewers' verdicts
@@ -260,16 +264,48 @@ Two fresh reviewers (r1 and r2), each told to find faults, re-checked the same 5
 
 **Round 3** (confirmation). Both confirmed that the round-2 fixes are in the files and that the totals recount. Both still said SHIP WITH FIXES, for wording only: how this section states the stricter W4 counts, its claim that the rule had been applied to every row, the reason given for CAP-Q-013 in the rule, and one leftover label in the evidence file. Those are made, in the reviewers' own words where they gave them, and CAP-V-002 now carries the partial note r2 pointed to. r2 said no further review was needed.
 
-**Left open.** The 16 rests on the written rule: the row's principal action seen, unseen parts listed. r1's first-round verdicts would have made it 13; r1 also noted that the same reading drops CAP-A-009, and that a stricter one would drop CAP-A-010, W-003, C-002, B-007 and Q-016 as well, leaving 7. r2 noted that if every part of a row's sentence had to be seen, no more than 4 of the 16 would count. The reviewers checked 52 rows and the rows their findings led to; every other row was read by one checker. The partial notes are not a sweep either: some rows with an older record of a part-sighting described in their evidence (for example CAP-A-015, Y-007, AA-009, U-001, U-014) carry no "Partial only" label.
+**Left open.** (Counts in this section up to here are those of the first draft.) The combined 15 rests on the written rule: the row's principal action seen, unseen parts listed. r1's first-round verdicts would have made it 13; r1 also noted that the same reading drops CAP-A-009, and that a stricter one would drop CAP-A-010, W-003, C-002, B-007 and Q-016 as well, leaving 7. r2 noted, of the first draft's 16, that if every part of a row's sentence had to be seen, no more than 4 would count. The reviewers checked 52 rows and the rows their findings led to; every other row was read by one checker. The partial notes are not a sweep either: some rows with an older record of a part-sighting described in their evidence (for example CAP-A-015, Y-007, AA-009, U-001, U-014) carry no "Partial only" label.
+
+**Independent review of the first push (ChatGPT, relayed on the PR).** It found no error in the arithmetic and four in how W4 was presented; all are changed here. W4 is now reported in two parts (human and AI), CAP-A-002 went back to W3 (combined 16 to 15), the records are split into those in this repo and those outside it, and the walk steps record roles only.
 
 ## W4 records used
 
-What each record says is given here in plain words, with no names, addresses or ids. "REPORTED" means this file repeats what the record says; nothing was re-run.
+What each record says is given here in plain words, with no names, addresses or ids. "REPORTED" means this file repeats what the record says; nothing was re-run. "Verifiable in the repo" means a record at the pinned commit, cited by path, is enough for the row to count. "Reported from records outside the repo" means the count depends on a record a reader of the repo cannot open.
 
-- **In this repo (carried from 2026-12-15):** `docs/current/OWNER_DECISIONS.md` OD-2026-11-22-003 (staging parent and staff accounts made through Gym Office, each signed in once by emailed link, Parent Hub and Staff workspace seen); `docs/current/ACTIVE_WORK.md` rows "Production release of 76c0797" (owner's staging check: Microsoft sign-in works), "Production release of 4f77642a" (organization-admin staging check: /activate signed out, Gym Office search, role filter, codes row, Passbook record links) and "Production release of c23d25c8" (the owner's test: a family alert email arrived).
-- **Outside this repo, the signed-in staging walk of 2026-12-23** (App Overwatch working folder, `reviews/uiux-walk-2026-12-23.md`; REPORTED). A UI/UX lane drove five signed-in browsers on staging: the gym admin, a test coach, an adult and a minor test athlete, and a test parent. Its "checked and passed" list says: an athlete and a parent opening staff pages were sent back to their own home, and their calls for other people's records were refused; the athlete saved a check-in; the athlete started and ended a training session; the gym admin scheduled a class, both athletes and the parent saw it, registered and marked themselves or the child here, and the admin's Schedule and Attendance pages showed it; the coach started a session for that class and recorded it completed; the coach added a gap and assigned a drill, and the athlete saw both. It also lists 22 findings, none a privacy leak; five were fixed in #2989, after the walk.
-- **Outside this repo, App Overwatch's status log and browser map of 2026-12-23** (working folder, `STATUS.md` and `BROWSERS.md`; REPORTED). They say: the owner signed in to staging with Microsoft and the gym admin session showed; the owner signed in an adult and a minor test athlete, a test parent (by emailed link) and a coach on the live site; an activation code was issued for the minor test athlete on the live site and the owner redeemed it; App Overwatch signed in the two staging test athletes with test values. The log does not name the athlete sign-in method.
-- **Counted only in part:** 16 rows shown only in part carry a "W4 record: Partial only" note and stay W3 (see "Calls settled"). This was not a sweep of every row.
+### The 15 W4 rows
+
+| Row | Kind | Where the record is | Record |
+|---|---|---|---|
+| CAP-A-001 | W4 (human) | Reported from records outside the repo | Microsoft (owner) and emailed link are in the repo (ACTIVE_WORK release of 76c0797; OD-2026-11-22-003); that athletes sign in is from: App Overwatch status log and browser map, 2026-12-23 |
+| CAP-A-003 | W4 (human) | Verifiable in the repo | OD-2026-11-22-003 (an AI session's sighting); the person's sighting is outside the repo: App Overwatch status log and browser map, 2026-12-23 |
+| CAP-A-004 | W4 (human) | Verifiable in the repo | ACTIVE_WORK release of 76c0797 |
+| CAP-A-009 | W4 (AI) | Verifiable in the repo | OD-2026-11-22-003; ACTIVE_WORK release of 4f77642a |
+| CAP-A-010 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-A-013 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-A-018 | W4 (human) | Reported from records outside the repo | App Overwatch status log and browser map, 2026-12-23 |
+| CAP-B-007 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-B-009 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-C-002 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-Q-001 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-Q-016 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-W-003 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
+| CAP-Y-001 | W4 (AI) | Verifiable in the repo | ACTIVE_WORK release of 4f77642a (does not name who looked; counted as AI) |
+| CAP-AA-006 | W4 (human) | Verifiable in the repo | ACTIVE_WORK release of c23d25c8 |
+
+| | Verifiable in the repo | Reported from outside | Total |
+|---|---|---|---|
+| W4 (human) | 3 (the person's own sighting is in the repo for 2) | 2 | 5 |
+| W4 (AI) | 2 | 8 | 10 |
+| Combined | 5 | 10 | 15 |
+
+(CAP-A-003 is in the "verifiable in the repo" column for the row, but what the repo verifies is the AI sighting; its human sighting is outside the repo. So as whole rows, a person's sighting can be checked from the repo for CAP-A-004 and AA-006 only. CAP-A-001 is counted as reported from outside: the repo shows the owner's Microsoft check and AI emailed-link sign-ins, but its athlete sign-ins are recorded only outside it, and 2026-12-15 held the row partial on the repo records alone.)
+
+### The records
+
+- **Verifiable in the repo** (at the pinned commit; carried from 2026-12-15): `docs/current/OWNER_DECISIONS.md` OD-2026-11-22-003 (staging parent and staff accounts made through Gym Office, each signed in once by emailed link, Parent Hub and Staff workspace seen); `docs/current/ACTIVE_WORK.md` rows "Production release of 76c0797" (owner's staging check: Microsoft sign-in works), "Production release of 4f77642a" (organization-admin staging check: /activate signed out, Gym Office search, role filter, codes row, Passbook record links) and "Production release of c23d25c8" (the owner's test: a family alert email arrived).
+- **Outside this repo, the signed-in staging walk of 2026-12-23** (App Overwatch walk record, 2026-12-23; REPORTED). A UI/UX lane drove five signed-in browsers on staging: the gym admin, a test coach, an adult and a minor test athlete, and a test parent. Its "checked and passed" list says: an athlete and a parent opening staff pages were sent back to their own home, and their calls for other people's records were refused; the athlete saved a check-in; the athlete started and ended a training session; the gym admin scheduled a class, both athletes and the parent saw it, registered and marked themselves or the child here, and the admin's Schedule and Attendance pages showed it; the coach started a session for that class and recorded it completed; the coach added a gap and assigned a drill, and the athlete saw both. It also lists 22 findings, none a privacy leak; five were fixed in #2989, after the walk.
+- **Outside this repo, App Overwatch's status log and browser map of 2026-12-23** (App Overwatch working folder; REPORTED). They say: the owner signed in to staging with Microsoft and the gym admin session showed; the owner signed in an adult and a minor test athlete, a test parent (by emailed link) and a coach on the live site; an activation code was issued for the minor test athlete on the live site and the owner redeemed it; App Overwatch signed in the two staging test athletes with test values. The log does not name the athlete sign-in method.
+- **Counted only in part:** 17 rows shown only in part carry a "W4 record: Partial only" note and stay W3 (see "Calls settled"). This was not a sweep of every row.
 - **Not counted:** the blanket owner sign-off of 47 module files (2026-08-28; not an inspection of each); "assumed done" staging walkthroughs (OD-2026-12-02-004 says they are not signed off); release checks that only fetched signed-out pages; the releases whose signed-in look was waived (OD-2026-12-20-005, OD-2026-12-20-009).
 
 ## What this did not check
@@ -278,7 +314,7 @@ What each record says is given here in plain words, with no names, addresses or 
 - **No test was run here** (also so on 2026-12-15, and the laptop was short of memory this time). W2 rests on CI at the pin and on reading the test.
 - **Live probe answers are expectations read from code.** App Overwatch runs the signed-out GETs.
 - **The walk steps were read from code and not run.** Staging's data (which drills, templates, plans, behaviour names and research sources it holds) was not read; the plan says where that matters.
-- **The W4 records outside this repo could not be checked by anyone without that folder.** The 2026-12-23 walk saw the build before #2989, which then changed wording on four of the screens it had walked.
+- **The W4 records outside this repo (10 of the 15 rows depend on them) could not be checked by anyone without that folder.** The 2026-12-23 walk saw the build before #2989, which then changed wording on four of the screens it had walked.
 - **Reading risk.** One checker read each row and the reviewers sampled 30. The cross-group readiness finding shows a shared misreading can survive a count; expect a few more rows to read differently on a second look, in either direction (INFERRED).
 - No row reverses a ruling; no CONFLICT is raised.
 
@@ -294,7 +330,7 @@ What each record says is given here in plain words, with no names, addresses or 
 
 ## W4 walk plan
 
-**What this is.** The 40 built features a boxing gym leans on most, grouped so that one sign-in walks several of them, with the taps to make and what must show. A row becomes W4 when a person does its main action on the staging site, sees the result, and writes it down.
+**What this is.** The 40 built features a boxing gym leans on most, grouped so that one sign-in walks several of them, with the taps to make and what must show. A row becomes W4 (human) when a person does its main action on the staging site, sees the result, and writes it down; the same done by an AI session in a signed-in browser is W4 (AI).
 
 **How the 40 were picked.** Every BUILT and PARTLY row was ranked by how much a coach, an athlete, a parent or the gym admin depends on it on an ordinary training day (the gym runs through the app; coaches review; the AI educates and coaches decide). The ranking is a judgment (INFERRED); the code cannot prove it. Getting in the door, being counted here, running the class, safety holds and pain reports come first; office and reporting screens later.
 
@@ -302,7 +338,7 @@ What each record says is given here in plain words, with no names, addresses or 
 
 **Who walks.** A person. An AI session can drive the test coach, athlete and parent browsers as it did on 2026-12-23, but that is a signed-in check, not a person's walk, and the record must say which. The gym admin steps need the owner's own Microsoft sign-in.
 
-**What counts as the written record (proposed; App Overwatch and the owner decide where it lives).** One line per row in a dated walk-record file in this repo (suggested name `docs/current/W4_WALK_RECORD_<date>.md`), holding: the row id; the date and time; the site (staging) and the commit deployed there; who walked it (the role, and whether a person or an AI session); the row's fill-in line below, completed with the words that were on screen; and pass, fail or not walked, with why. No names, addresses or ids. At the next measurement a row counts as W4 when its line shows the row's main action and its visible result. A fail is worth as much as a pass: it goes to the build list.
+**What counts as the written record (proposed; App Overwatch and the owner decide where it lives).** One line per row in a dated walk-record file in this repo (suggested name `docs/current/W4_WALK_RECORD_<date>.md`), holding: the row id; the date and time; the site (staging) and the commit deployed there; who walked it (the role, and whether a person or an AI session); the row's fill-in line below, completed with the words that were on screen; and pass, fail or not walked, with why. No names, addresses or ids. **Role only:** wherever a screen shows a person's name, a label made from a sign-in address, an email address, a sign-in ID, a record ID or a code, the walker records the role and whether it showed (for example "the covering coach's name shows, not an address"), never the text itself. IDs and codes noted to carry out a step are working notes and are not copied into the record. At the next measurement a row counts as W4 when its line shows the row's main action and its visible result. A fail is worth as much as a pass: it goes to the build list.
 
 **Staging as set up** (REPORTED by App Overwatch's notes of 2026-12-23, not re-checked): the gym admin signs in with Microsoft; one test coach and one test parent sign in by emailed link; an adult and a minor test athlete sign in with ID and PIN; the test parent is linked to one test child record; all are in the gym's own organization; the coach's drill picker held 12 drills. A staging-only development sign-in exists in code (docs/current/STAGING_DEV_SIGN_IN.md); whether it is open is UNVERIFIED, and using it would skip the sign-in rows themselves.
 
@@ -320,24 +356,24 @@ What each record says is given here in plain words, with no names, addresses or 
 
 | Rank | Row | What it is | Walk | Now | Written sighting so far |
 |---|---|---|---|---|---|
-| 1 | CAP-A-002 | PIN login | Walk B | BUILT W4 | seen by the owner |
-| 2 | CAP-B-007 | Attendance | Walk B | BUILT W4 | seen by a signed-in check only (no person) |
+| 1 | CAP-A-002 | PIN login | Walk B | BUILT W3 | signed in by the owner and by an AI check, method not named; not counted |
+| 2 | CAP-B-007 | Attendance | Walk B | BUILT W4 (AI) | seen by a signed-in check only (no person) |
 | 3 | CAP-V-001 | Athlete dashboard | Walk B | BUILT W3 | partly seen by a signed-in check, not counted |
-| 4 | CAP-Q-016 | Session execution | Walk C | BUILT W4 | seen by a signed-in check only (no person) |
+| 4 | CAP-Q-016 | Session execution | Walk C | BUILT W4 (AI) | seen by a signed-in check only (no person) |
 | 5 | CAP-Q-006 | Attendance | Walk C | BUILT W3 | partly seen by a signed-in check, not counted |
 | 6 | CAP-O-001 | Coach dashboard | Walk C | BUILT W3 | partly seen by a signed-in check, not counted |
 | 7 | CAP-B-010 | Check-ins | Walk B | BUILT W3 | partly seen by a signed-in check, not counted |
 | 8 | CAP-K-005 | Human-imposed training restriction / hold tracking | Walk C | BUILT W3 | no written sighting |
 | 9 | CAP-K-002 | Pain/symptom flags | Walk B | BUILT W3 | no written sighting |
-| 10 | CAP-Q-001 | Classes | Walk A | BUILT W4 | seen by a signed-in check only (no person) |
+| 10 | CAP-Q-001 | Classes | Walk A | BUILT W4 (AI) | seen by a signed-in check only (no person) |
 | 11 | CAP-B-013 | Progression decisions | Walk C | BUILT W3 | partly seen by a signed-in check, not counted |
-| 12 | CAP-C-002 | Routing | Walk B | BUILT W4 | seen by a signed-in check only (no person) |
+| 12 | CAP-C-002 | Routing | Walk B | BUILT W4 (AI) | seen by a signed-in check only (no person) |
 | 13 | CAP-O-004 | Coach Cards | Walk C | PARTLY W3 | no written sighting |
 | 14 | CAP-B-001 | Athlete profile | Walk C | BUILT W3 | partly seen by a signed-in check, not counted |
-| 15 | CAP-A-003 | Magic-link login | Walk C | BUILT W4 | seen by the owner and by a signed-in check |
+| 15 | CAP-A-003 | Magic-link login | Walk C | BUILT W4 (human) | seen by the owner and by a signed-in check |
 | 16 | CAP-L-001 | Guardian dashboard | Walk D | BUILT W3 | partly seen by a signed-in check, not counted |
 | 17 | CAP-L-007 | Family communication | Walk D | BUILT W3 | no written sighting |
-| 18 | CAP-A-013 | Guardian relationships | Walk D | BUILT W4 | seen by a signed-in check only (no person) |
+| 18 | CAP-A-013 | Guardian relationships | Walk D | BUILT W4 (AI) | seen by a signed-in check only (no person) |
 | 19 | CAP-K-012 | Contact/sparring context | Walk C | BUILT W3 | no written sighting |
 | 20 | CAP-E-007 | Sparring/contact restriction | Walk C | BUILT W3 | no written sighting |
 | 21 | CAP-K-011 | Sparring clearance evidence and human authorization | Walk C | BUILT W3 | no written sighting |
@@ -348,9 +384,9 @@ What each record says is given here in plain words, with no names, addresses or 
 | 26 | CAP-O-017 | Attempt review | Walk C | BUILT W3 | no written sighting |
 | 27 | CAP-B-008 | Coach observations | Walk C | PARTLY W3 | no written sighting |
 | 28 | CAP-Q-013 | Scheduling | Walk A | BUILT W3 | partly seen by a signed-in check, not counted |
-| 29 | CAP-A-004 | Microsoft login | Walk A | BUILT W4 | seen by the owner |
-| 30 | CAP-A-009 | Organization administration | Walk A | BUILT W4 | seen by a signed-in check only (no person) |
-| 31 | CAP-A-018 | Account lifecycle / activation | Walk A | BUILT W4 | seen by the owner |
+| 29 | CAP-A-004 | Microsoft login | Walk A | BUILT W4 (human) | seen by the owner |
+| 30 | CAP-A-009 | Organization administration | Walk A | BUILT W4 (AI) | seen by a signed-in check only (no person) |
+| 31 | CAP-A-018 | Account lifecycle / activation | Walk A | BUILT W4 (human) | seen by the owner |
 | 32 | CAP-B-002 | Participant master record | Walk A | BUILT W3 | no written sighting |
 | 33 | CAP-K-013 | Escalation | Walk A | BUILT W3 | no written sighting |
 | 34 | CAP-V-010 | Attendance reporting | Walk A | BUILT W3 | partly seen by a signed-in check, not counted |
@@ -381,7 +417,7 @@ What each record says is given here in plain words, with no names, addresses or 
 
 Sign-in: Microsoft, by the owner himself. Start of the evening, then again at the end for the last two rows.
 
-#### CAP-A-004 Microsoft login (rank 29; BUILT W4; seen by the owner)
+#### CAP-A-004 Microsoft login (rank 29; BUILT W4 (human); seen by the owner)
 
 - **The row says:** Gym administrators and board members sign in with their Microsoft work account.
 - **Who:** gym admin. **Where (staging):** `/login`, `/admin/people`.
@@ -392,7 +428,7 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
   3. Gym admin: let the Microsoft page send you back to the app.
 - **Working looks like:** The app opens on the page headed 'Gym Office', signed in as gym admin.
 - **Not shown by these steps:** A board member signing in with Microsoft (App Overwatch's notes name no board test account on staging; UNVERIFIED). What an account that is not invited sees.
-- **Record line:** Owner pressed Continue With Microsoft on staging on ____ at ____ and landed on Gym Office: yes / no. Anything unexpected: ____.
+- **Record line:** Owner pressed Continue With Microsoft on staging on ____ at ____ and landed on Gym Office: yes / no. Anything unexpected: ____. Roles only: no name or address in "Anything unexpected".
 - **Cannot walk as set up:** Only the owner can do this sign-in (it needs his Microsoft work account). The board-member half of the sentence cannot be walked: App Overwatch's notes name no board test account on staging (UNVERIFIED).
 - **Not settled from code (UNVERIFIED):** The Microsoft sign-in pages are not app code. Staging sign-in was last reported working on 2026-12-23 (REPORTED, not re-checked).
 - **Labels read at:** SignInPanel.tsx:944, :952; admin/people/page.tsx:1714
@@ -413,7 +449,7 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
 - **Record line:** Athlete record made with name, birth date, weight class, contact note and coach: yes / no. Weight class changed and still there after reload: yes / no.
 - **Labels read at:** admin/people/page.tsx:1855, :2958, :2974, :2988, :3004, :3031, :3051, :3185; buildingMap.ts:181; admin/athletes/page.tsx:796, :863, :901, :945, :1092, :1181
 
-#### CAP-A-018 Account lifecycle / activation (rank 31; BUILT W4; seen by the owner)
+#### CAP-A-018 Account lifecycle / activation (rank 31; BUILT W4 (human); seen by the owner)
 
 - **The row says:** A new athlete turns on their account with a one-time code and picks a PIN; an administrator issues codes and can switch an account off or back on.
 - **Who:** gym admin; also needs athlete. **Where (staging):** `/admin/people`, `/activate`, `/login`.
@@ -446,10 +482,10 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
   5. Gym admin: under 'Past and cancelled' find that class, press 'Restore class', then 'Press again to restore'.
 - **Working looks like:** (1) After step 1 a 'Done' message reads 'Class scheduled successfully.' and the class is listed under 'Class Schedule'. (2) After step 2 the message reads '2 weekly classes scheduled.' and both classes are listed. (3) After step 3 the message reads 'Coach cover assignment updated.' and the row shows a 'Cover:' line. The name on it may not be the gym admin's: the page knows only coaches' names, so for another account it shows a name made from the sign-in address or 'coach name not available'. (4) After step 4 the message reads 'Class cancelled.' and the row moves under 'Past and cancelled' marked 'Cancelled'. (5) After step 5 the message reads 'Class restored.' and the class is back in the upcoming list.
 - **Not shown by these steps:** A coach doing the same presses, and that a coach is not offered Restore class. A repeat that ends on a chosen date. Changing the class coach with Edit class.
-- **Record line:** One-off class made: yes / no. Two-week repeat made two classes: yes / no. A Cover line appeared after Cover Class: yes / no (what it showed, as a label only: ____). Cancel then restore worked: yes / no.
+- **Record line:** One-off class made: yes / no. Two-week repeat made two classes: yes / no. A Cover line appeared after Cover Class: yes / no (whose name showed, as a role only, for example "the covering coach's name shows, not an address"; never the name or address: ____). Cancel then restore worked: yes / no.
 - **Labels read at:** app/schedule/page.tsx:548, :549, :1645, :1813, :1825, :1858, :1862, :1874, :1879, :1920, :1925, :2043, :2076, :2100, :2112, :2141, :2154, :2166, :2180, :2192, :2209, :2243, :2254, :2331
 
-#### CAP-Q-001 Classes (rank 10; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-Q-001 Classes (rank 10; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** A coach or the office puts a class on the schedule, covers or cancels it, and families register athletes into it.
 - **Who:** gym admin; also needs athlete, parent. **Where (staging):** `/schedule`, `/athlete/dashboard`.
@@ -471,7 +507,7 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
 - **Who:** gym admin; also needs athlete, coach, parent. **Where (staging):** `/notices`, `/athlete/dashboard`, `/coach/environment/intake-router`, `/parent/dashboard`, `/operations`.
 - **Before:** Signed in as gym admin. Post the notice at the start of the evening so each reader meets it on their first visit.
 - **Steps:**
-  1. Gym admin: open /notices; under 'Write' type a short test message in the box that shows 'What should this surface say?', set 'Placement' to 'Everywhere', type a name in 'Your name', then press 'Publish'.
+  1. Gym admin: open /notices; under 'Write' type a short test message in the box that shows 'What should this surface say?', set 'Placement' to 'Everywhere', type the role words 'Gym admin' (not a person's name) in 'Your name', then press 'Publish'.
   2. Athlete: on Today press 'Gym today' and read 'Gym Notices'.
   3. Coach: on the coach home read 'Gym Notices'.
   4. Parent: on the Parent Hub read 'Gym announcements'.
@@ -482,7 +518,7 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
 - **Not settled from code (UNVERIFIED):** The athlete step is written for a phone or computer browser; on a tablet marked for gym check-in the Gym today block is not drawn on arrival.
 - **Labels read at:** app/notices/page.tsx:215, :303, :337, :342, :347, :402, :453, :457; AnnouncementBanner.tsx:33; AthleteWorkspace.tsx:4169, :4183; CoachWorkspace.tsx:4038; ParentHub.tsx:1506; app/operations/page.tsx:217
 
-#### CAP-A-009 Organization administration (rank 30; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-A-009 Organization administration (rank 30; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** A gym administrator adds coaches, staff, volunteers and parents, signs people out, and switches accounts off, from one office screen.
 - **Who:** gym admin; also needs athlete. **Where (staging):** `/admin/people`.
@@ -536,7 +572,7 @@ Sign-in: Microsoft, by the owner himself. Start of the evening, then again at th
 
 Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym tablet. Use the new test athlete the gym admin adds in Walk A.
 
-#### CAP-A-002 PIN login (rank 1; BUILT W4; seen by the owner)
+#### CAP-A-002 PIN login (rank 1; BUILT W3; signed in by the owner and by an AI check, method not named; not counted)
 
 - **The row says:** An athlete signs in with their gym ID and a personal PIN, and is locked out after repeated wrong tries.
 - **Who:** athlete; also needs gym admin. **Where (staging):** `/activate`, `/login`, `/athlete/dashboard`.
@@ -571,7 +607,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
 - **Record line:** CAP-V-001: home opened (yes/no) ___; goal saved and listed (yes/no) ___; corner goal line read ___; coach note read (yes/no) ___.
 - **Labels read at:** AthleteWorkspace.tsx:153, :155, :156, :163, :165; AthleteImHere.tsx:377; PersonalGoalBoard.tsx:167, :265, :274, :314, :352; AthleteCorner.tsx:220, :228, :229; FromYourCoach.tsx:61, :69
 
-#### CAP-B-007 Attendance (rank 2; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-B-007 Attendance (rank 2; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** Athletes tap 'I'm here' (or a coach marks them), and attendance shows on their record and in the gym's attendance summary.
 - **Who:** athlete; also needs coach, gym admin. **Where (staging):** `/athlete/dashboard`, `/schedule`, `/coach/environment/intake-router`, `/admin/attendance`.
@@ -585,7 +621,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
   6. Gym admin: open /admin/attendance. In the 'Attendance' table the athlete row counts the class under 'Present' and 'Last marked' shows today.
 - **Working looks like:** (1) Athlete card: 'You are marked here. Your coach can see it.' (2) Athlete record row: 'Present' with 'self check-in'. (3) Coach: 'Attendance saved.' (4) Gym admin table: the class counted under 'Present'.
 - **Not shown by these steps:** Marking absent or excused, walk-in marks, and a parent checking a child in.
-- **Record line:** CAP-B-007: self check-in (yes/no) ___; row on the athlete record list read ___; coach mark saved (yes/no) ___; attendance table Present count ___.
+- **Record line:** CAP-B-007: self check-in (yes/no) ___; row on the athlete record list read (the mark and method only, no name) ___; coach mark saved (yes/no) ___; attendance table Present count ___.
 - **Labels read at:** AthleteWorkspace.tsx:155, :179, :5401; AthleteImHere.tsx:377, :405, :415, :442; app/schedule/page.tsx:187, :2413, :2463, :2487, :2554, :2567, :2631; attendanceMethodWords.ts:9; CoachWorkspace.tsx:4374; AthleteAttendancePanel.tsx:55; admin/attendance/page.tsx:455, :554, :558
 
 #### CAP-B-010 Check-ins (rank 7; BUILT W3; partly seen by a signed-in check, not counted)
@@ -601,7 +637,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
   5. Coach: on the same panel read 'Attendance (coaches only)' for the rest of the day.
 - **Working looks like:** (1) Athlete: 'Saved for today'. (2) Coach: 'Today's report for' the athlete shows the same answers and note.
 - **Not shown by these steps:** The after-training answers the athlete gives at End training, and earlier days.
-- **Record line:** CAP-B-010: check-in saved (yes/no) ___; coach saw the report with the same answers (yes/no) ___; differences ___.
+- **Record line:** CAP-B-010: check-in saved (yes/no) ___; coach saw the report with the same answers (yes/no) ___; differences ___. In "differences" name the field that differed, not what was typed or who.
 - **Labels read at:** AthleteCheckInPanel.tsx:610, :612, :686, :728, :775, :784, :828, :881, :900; wellnessScales.ts:63, :69, :88, :106; CoachWorkspace.tsx:4374, :4698, :4829, :4868, :4882; AthleteAttendancePanel.tsx:55
 
 #### CAP-N-001 Bodyweight (rank 39; BUILT W3; no written sighting)
@@ -638,7 +674,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
 - **Record line:** CAP-K-002: pain saved (yes/no) ___; coach saw it under Athlete Pain Reports (yes/no) ___; after-sparring check appeared (yes/no) ___; coach saw Sparring symptoms (yes/no) ___.
 - **Labels read at:** AthleteWorkspace.tsx:155, :156, :1310, :3456, :3894, :4374, :4405, :4414, :4442, :5610, :5613, :5638, :5721; AthleteCorner.tsx:157, :160, :195; PainReportsPanel.tsx:39, :147, :191, :253, :259, :271; CoachWorkspace.tsx:666, :672, :3802; sessionTypes.ts:17, :26; sparringSymptoms.ts:14, :33, :44; SparringSymptomCheck.tsx:213
 
-#### CAP-C-002 Routing (rank 12; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-C-002 Routing (rank 12; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** A coach puts a drill on an athlete's path, and the athlete (and parent) can see the plan the coach set.
 - **Who:** athlete; also needs coach, parent. **Where (staging):** `/coach/progression-intelligence`, `/athlete/dashboard`, `/athlete/progression-intelligence`, `/parent/dashboard`, `/parent/progression-visibility`.
@@ -704,7 +740,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
   4. Athlete: without sources it reads 'No verified Library evidence matched this question.' (sometimes with 'Passed to the gym administrator.'); if the model cannot be reached it reads 'SHADOW is temporarily unavailable. No generated guidance was returned.'
 - **Working looks like:** (1) A written answer with a 'Sources' line under it. (2) An answer with 'No verified Library evidence matched this question.' shows asking and answering, but not the sources.
 - **Not shown by these steps:** Staff and parents asking (only the athlete is walked), and the guarded answers given to high-risk questions.
-- **Record line:** CAP-U-001: question asked ___; written answer appeared (yes/no) ___; sources shown (yes/no, count) ___; message shown instead ___.
+- **Record line:** CAP-U-001: question asked ___; written answer appeared (yes/no) ___; sources shown (yes/no, count) ___; message shown instead ___. No names in the question or the message.
 - **Cannot walk as set up:** The sources part cannot be walked unless the research library on staging holds approved, verified, indexed sources (not checked); without them the answer carries the unsourced line.
 - **Not settled from code (UNVERIFIED):** Whether the research library and the AI model are set up on staging.
 - **Labels read at:** AthleteWorkspace.tsx:186, :188, :189; ShadowChatButton.tsx:38; app/shadow/page.tsx:372, :2045, :2072, :2080, :2195, :2343; shadow/chat/route.ts:192
@@ -713,7 +749,7 @@ Sign-in: athlete ID and PIN, on a phone or computer that is not set up as a gym 
 
 Sign-in: emailed link, as the test coach. The walker must be able to read the mailbox that link goes to.
 
-#### CAP-A-003 Magic-link login (rank 15; BUILT W4; seen by the owner and by a signed-in check)
+#### CAP-A-003 Magic-link login (rank 15; BUILT W4 (human); seen by the owner and by a signed-in check)
 
 - **The row says:** A parent or staff member asks for a sign-in link by email, clicks it once within 15 minutes, and is signed in.
 - **Who:** coach; also needs a mailbox the walker can read that receives the sign-in email of the test coach account. **Where (staging):** `/login`, `/auth/link`, `/coach/environment/intake-router`.
@@ -745,11 +781,11 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   7. Coach: press the tab 'Your Growth' and read 'Current Certifications': either the credential rows of this coach, or 'Your organization has no active credential types configured, so there is nothing to hold against your name yet.'
 - **Working looks like:** (1) The athlete who tapped in is named on the 'On the floor now: ' line and the pain report is listed under 'Athlete Pain Reports'. (2) 'Readiness Alerts', 'Open Reviews', 'Cards to verify' and 'Current Certifications' each show a number, a list or a plain empty line, not an error.
 - **Not shown by these steps:** No green, yellow or red readiness band: no validated readiness method exists at the pin, so the tile gives counts only and the roster word stays Not tracked. A staff-typed score from the last 24 hours would only add the line staff judgement(s) recorded but not counted. Credential status is on the Your Growth tab, not on the Dashboard.
-- **Record line:** Coach home: floor line named ___ (yes/no) ; pain report listed ___ ; readiness tile showed ___ ; roster word ___ ; Open Reviews ___ ; Cards to verify ___ ; credentials block showed ___ .
+- **Record line:** Coach home: floor line named the test athlete (yes/no) ___ ; test athlete's pain report listed (yes/no) ___ ; readiness tile showed ___ ; roster word ___ ; Open Reviews ___ ; Cards to verify ___ ; credentials block showed (rows, empty line or error; no names) ___ .
 - **Not settled from code (UNVERIFIED):** Whether any athlete on staging has a staff-typed readiness score from the last 24 hours; Whether credential types are configured for the gym on staging; If the class has not started yet the floor line can read Nobody is counted on the floor right now.
 - **Labels read at:** CoachWorkspace.tsx:283, :284, :1174, :3550, :3559, :3594, :3633, :4097, :4101, :4113, :4158, :4374, :5153, :5170, :5171; CoachNeedsYouStrip.tsx:171; OnTheFloorStaffLine.tsx:63, :64; CoachFloorFocus.tsx:241, :275; PainReportsPanel.tsx:191; words.ts:102, :110, :125
 
-#### CAP-Q-016 Session execution (rank 4; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-Q-016 Session execution (rank 4; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** A coach starts a session for today's class, runs it live on the tablet, and finishes it as completed or abandoned.
 - **Who:** coach; also needs gym admin (test class today with the test coach as class coach), athlete (registered for it, tapped I am here). **Where (staging):** `/coach/class`.
@@ -780,7 +816,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   5. Coach: back on /schedule press 'Attendance Dashboard'; on the page 'Attendance' find the athlete row with the columns 'Present', 'Absent' and 'Excused'.
 - **Working looks like:** Each save answers 'Attendance saved.', and the last mark set is what the coach home and the 'Attendance' page show.
 - **Not shown by these steps:** Marking a whole class at once (no screen does it). A walk-in mark for an athlete not registered for the class (present only).
-- **Record line:** Marked Absent, Excused, then Present: saves confirmed ___ ; home roster read ___ ; attendance page counts ___ .
+- **Record line:** Marked Absent, Excused, then Present: saves confirmed ___ ; home roster read (the mark only) ___ ; attendance page counts ___ .
 - **Not settled from code (UNVERIFIED):** The attendance page shows a coach only the athletes registered for classes that coach runs, scheduled or covers.
 - **Labels read at:** app/schedule/page.tsx:1991, :2004, :2413, :2463, :2487, :2488, :2489, :2554, :2567, :2631; CoachWorkspace.tsx:4374; admin/attendance/page.tsx:455, :554, :555, :556
 
@@ -797,7 +833,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   5. Coach: open /coach/passbook ('Passbook'), choose the athlete under 'Which athlete'; under 'Behaviour reports' find the rows reading 'Shown' and 'Not shown'.
 - **Working looks like:** After the window is closed, both taps are listed under 'Behaviour reports' in the Passbook of the athlete.
 - **Not shown by these steps:** That athletes and parents never see these reports is not proven by the walk; in code only the coach Passbook draws the list.
-- **Record line:** Behaviour names offered ___ ; taps saved ___ ; Passbook listed ___ .
+- **Record line:** Behaviour names offered ___ ; taps saved ___ ; Passbook listed (the taps only; any author by role) ___ .
 - **Cannot walk as set up:** Needs an active behaviour name already stored for the gym on staging: no screen at the pin creates one (only POST /api/pilot/coach/behaviour-keys, which no screen calls). Whether staging holds one is UNVERIFIED.
 - **Not settled from code (UNVERIFIED):** Whether the gym on staging holds an active behaviour name.
 - **Labels read at:** BehaviourSampleWindow.tsx:219, :284, :318, :326, :332, :342, :345, :361, :365, :370, :395, :403; coach/passbook/page.tsx:201, :210; BehaviourReportsList.tsx:123, :140
@@ -816,7 +852,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   6. Coach: check that the gap made in the first step still reads 'Assigned': verifying did not move it on by itself.
 - **Working looks like:** (1) 'Verify' and 'Dispute' change the words on the log at once. (2) A suggested gap becomes a gap only when the coach presses 'Confirm as gap', and the first gap keeps its status until a coach moves it.
 - **Not shown by these steps:** A coach moving a gap to a finished status. Drills issued as part of a workout.
-- **Record line:** Drill assigned ___ ; athlete logged ___ ; Verify and Dispute showed ___ ; suggestion shown ___ and decided ___ ; status of the first gap ___ .
+- **Record line:** Drill assigned ___ ; athlete logged ___ ; Verify and Dispute showed ___ ; suggestion shown (its reason only, athlete by role) ___ and decided ___ ; status of the first gap ___ .
 - **Not settled from code (UNVERIFIED):** Whether any drill on staging needs a cue before it can be assigned (pick another if so).
 - **Labels read at:** coach/progression-intelligence/page.tsx:103, :244, :250, :251, :252, :1271, :1288, :1346, :1394, :1401, :1439, :1447, :1475, :1482, :1493, :1504, :1518, :1592, :1605, :1681, :1822, :2091, :2104; AthleteWorkspace.tsx:163, :4243; athlete/progression-intelligence/page.tsx:929, :1067, :1100
 
@@ -834,7 +870,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   6. Athlete: reload 'Attempts'; under 'Your attempts' the attempt shows 'Coach disputed this attempt' and the reason.
 - **Working looks like:** Confirm, correct and dispute each change the coach line, the athlete numbers are never overwritten, and the athlete sees the latest review.
 - **Not shown by these steps:** An attempt the coach records for an athlete, and the partly done mark.
-- **Record line:** Athlete attempt saved ___ ; confirm shown ___ , correct ___ , dispute ___ ; history entries ___ ; athlete saw ___ .
+- **Record line:** Athlete attempt saved ___ ; confirm shown ___ , correct ___ , dispute ___ ; history entries (a count; reviewers by role) ___ ; athlete saw (the status and reason; coach by role) ___ .
 - **Labels read at:** AthleteWorkspace.tsx:163, :167; AthleteAttemptLog.tsx:30, :134, :350, :364, :379, :395, :426, :430, :435; coach/attempt-log/page.tsx:143, :255, :277, :281, :288, :303, :304, :305, :306, :313, :323, :328, :342, :350, :758, :780
 
 #### CAP-O-004 Coach Cards (rank 13; PARTLY W3; no written sighting)
@@ -885,7 +921,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   6. Coach: press 'Clear cap' so the later steps are not flagged.
 - **Working looks like:** The saved cap reads back on the panel, and the session over it saves with the warning 'Over the coach-set cap'.
 - **Not shown by these steps:** A day limit above 0 reached by sparring on several days (one walk day can only go over a limit of 0).
-- **Record line:** Cap saved and read back ___ ; over-cap segment saved ___ ; warnings shown ___ ; cap cleared ___ .
+- **Record line:** Cap saved and read back (values; "Set by" as a role only, never the name) ___ ; over-cap segment saved ___ ; warnings shown ___ ; cap cleared ___ .
 - **Labels read at:** coach/sparring-exposure/page.tsx:239, :241, :243, :246, :739, :847, :852, :1001, :1007, :1070, :1112; ContactCapPanel.tsx:54, :57, :273, :309, :316, :323, :338, :381, :385; drillPresentation.ts:11, :13; athleteContactCaps.ts:288
 
 #### CAP-K-011 Sparring clearance evidence and human authorization (rank 21; BUILT W3; no written sighting)
@@ -902,7 +938,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   6. Coach: on 'Sparring and Limits' fill the same 'Hard' segment and press 'Save segment' again: 'Saved.'
 - **Working looks like:** The hard segment is refused while no release is recorded, and the same segment saves after 'Record release'.
 - **Not shown by these steps:** Open sparring picked as its own stage, and a segment with no contact stage (both go through the same check).
-- **Record line:** Restriction recorded ___ ; hard segment refused ___ ; release recorded ___ ; segment then saved ___ .
+- **Record line:** Restriction recorded ___ ; hard segment refused ___ ; release recorded ___ ; segment then saved ___ . Who recorded or released is written as a role only.
 - **Labels read at:** coach/athlete-safety/page.tsx:799, :832, :984; MedicalRestrictionsPanel.tsx:66, :74, :76, :612, :622, :675, :682, :689, :693, :707, :716; medicalRestrictionWords.ts:31; coach/sparring-exposure/page.tsx:239, :739, :847, :1070; drillPresentation.ts:13; medicalRestrictions.ts:621, :890
 
 #### CAP-K-005 Human-imposed training restriction / hold tracking (rank 8; BUILT W3; no written sighting)
@@ -938,7 +974,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   5. Coach: after the note to this athlete has been written (later step), open 'Passbook' again, choose the same athlete and read 'Corner'.
 - **Working looks like:** (1) The athlete name, weight class line and gym status show at the top of the page. (2) 'Attendance' shows the date of the test class with the mark made on it (for example 'PRESENT'). (3) 'Progression gaps' shows the gap the coach added, with its type and description, its severity and status, and 'opened' with a date. (4) 'Corner' shows the note written to this athlete with its type and date (after the note step). (5) 'Sessions', 'Readiness' and 'Goals' show either entries or 'Nothing recorded.', which is the empty state and not a fault.
 - **Not shown by these steps:** Readiness and Goals are likely empty for a newly added athlete: the How I feel check-in does not write to the readiness table the Passbook reads (apps/web/src/server/pilot/athleteCheckIns.ts:19), and no step in the storyline makes a goal. The record links and the panels below the Passbook sections are not walked.
-- **Record line:** I opened the Passbook for the test athlete and saw: name and status ___; attendance ___; sessions ___; readiness ___; goals ___; corner notes ___; progression gaps ___.
+- **Record line:** I opened the Passbook for the test athlete and saw: the test athlete's name shows (yes/no) and status ___; attendance ___; sessions ___; readiness ___; goals ___; corner notes ___; progression gaps ___. Coaches and authors by role only; no names.
 - **Not settled from code (UNVERIFIED):** Whether the test coach sees the new athlete in the Which athlete list depends on the coach access rule for that record; Whether any earlier step writes a row under Sessions (the athlete starting a training session does; the class attendance path was not traced).
 - **Labels read at:** CoachWorkspace.tsx:117, :177, :4374, :4565; buildingMap.ts:534; coach/passbook/page.tsx:86, :201, :210, :253, :261, :272, :299, :309, :337, :359, :365; passbook.ts:191
 
@@ -978,7 +1014,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
   8. Athlete: under 'Completion History' read the new entry: the date, the status 'pending' and the reps.
 - **Working looks like:** (1) After the edit the page shows 'Saved as version' with a number. (2) The issue result starts 'Issued to' with the athlete name and the number of Coach Cards, with the line 'The athlete sees this as one workout'. (3) The athlete 'Floor' tab shows the template as one 'Workout' panel with its steps in order. (4) 'Completion History' shows the saved log marked 'pending'.
 - **Not shown by these steps:** Issuing from a class plan, issuing to an athlete under a training hold, and the coach checking the completion (another row) are not walked. Only one template and one athlete are used. The coach result line says the athlete sees the step note, but the athlete is sent no step note (apps/web/src/server/pilot/workoutIssues.ts:301-330), so do not expect one on the athlete side.
-- **Record line:** I opened template ___, changed ___, saw version ___, issued it to the test athlete and saw ___; on the athlete side the workout appeared yes/no and my log showed as ___.
+- **Record line:** I opened template ___, changed ___, saw version ___, issued it to the test athlete and saw (the result line, with the athlete's name replaced by "test athlete") ___; on the athlete side the workout appeared yes/no and my log showed as ___.
 - **Cannot walk as set up:** Cannot be walked if no templates are loaded on staging: the page then says No workout templates are loaded in this environment yet. A failed read is different: This is a failure to load, not an empty catalog of templates. Whether staging holds templates is UNVERIFIED. A template with a sparring step is refused for this athlete because of the medical restriction (apps/web/src/server/pilot/workoutIssues.ts:94-105).
 - **Not settled from code (UNVERIFIED):** Whether workout templates are loaded for this gym on staging; Whether the loaded templates include one with no sparring step and no step the issue would refuse.
 - **Labels read at:** CoachWorkspace.tsx:118, :197; coach/workout-templates/page.tsx:494, :506, :529, :559, :603, :630, :1163, :1346, :1440, :1458, :1473, :1540; TemplateEditForm.tsx:29, :30, :434; AthleteWorkspace.tsx:153, :157, :358, :364, :475, :4737, :4834; DrillLevels.tsx:328; athlete/progression-intelligence/page.tsx:188, :727, :1072, :1100, :1144
@@ -1008,7 +1044,7 @@ Sign-in: emailed link, as the test coach. The walker must be able to read the ma
 
 Sign-in: emailed link, as the test parent, who is linked to one test child.
 
-#### CAP-A-013 Guardian relationships (rank 18; BUILT W4; seen by a signed-in check only (no person))
+#### CAP-A-013 Guardian relationships (rank 18; BUILT W4 (AI); seen by a signed-in check only (no person))
 
 - **The row says:** A parent is linked to their child, so the parent sees only that child's information and the gym knows who the guardian is.
 - **Who:** parent; also needs gym admin. **Where (staging):** `/admin/people`, `/login`, `/parent/dashboard`, `/api/pilot/parent/body-mass`.
@@ -1023,7 +1059,7 @@ Sign-in: emailed link, as the test parent, who is linked to one test child.
   7. Parent: do the same with the record ID of the linked child. The answer starts with 'body_mass' and there is no refusal.
 - **Working looks like:** (1) 'Gym Office' shows that the test parent row 'Sees' the linked child. (2) The 'Parent Hub' tiles name only the linked child and there is no 'Which child' switch. (3) Opening /admin/people as the parent ends on 'Parent Hub'. (4) The address for the athlete who is not linked shows 'Forbidden: parent not linked to athlete'; the address for the linked child answers without that refusal.
 - **Not shown by these steps:** Making the link (the guardian invite on Gym Office or the athlete intake form) is not walked, because the link already exists. Only the weigh-in read is tried as the direct check for another child; other parent reads are not tried one by one.
-- **Record line:** Parent link: Gym Office showed the test parent seeing ___; Parent Hub named ___ child(ren); /admin/people sent the parent to ___; the other athlete address showed ___; the linked child address showed ___.
+- **Record line:** Parent link: Gym Office showed the test parent seeing (role and relationship only, for example "the linked child, as guardian") ___; Parent Hub named ___ child(ren) (a count); /admin/people sent the parent to ___; the other athlete address showed (refused yes/no) ___; the linked child address showed (answered yes/no) ___. No names or record IDs, and no weights from the answer.
 - **Cannot walk as set up:** Nothing blocks it. The Gym admin steps can only be done by the owner (Microsoft sign-in).
 - **Not settled from code (UNVERIFIED):** Which athlete record is the linked test child (the minor test athlete or a separate record) is not settled from code.
 - **Labels read at:** admin/people/page.tsx:338, :1714, :1853, :1854, :2026, :2709, :2796; SignInPanel.tsx:732, :742, :810; auth/link/page.tsx:166, :212; ParentHub.tsx:1475; RoleSummaryPanels.tsx:379, :390, :437; FamilyChildPicker.tsx:65; RoleSessionGate.tsx:144; access.ts:422; parent/body-mass/route.ts:32
@@ -1068,7 +1104,7 @@ Sign-in: emailed link, as the test parent, who is linked to one test child.
   8. Coach: open the child on the Decision Loop again and read both answers: one under 'Messages from the family', one under 'On the family’s page'.
 - **Working looks like:** (1) 'Sent. The coach’s reply will show under it.' shows and the parent message is listed with the coach reply under it. (2) The note home shows on the parent 'Messages' tab, and the coach screen said 'Posted to the family's page.' (3) The parent follow-up shows under 'Messages from the family' and the reply to the note under 'On the family’s page'.
 - **Not shown by these steps:** A due date on a note home and ticking it Done, a second guardian and an adult athlete are not walked. These messages send no email or push (apps/web/app/api/pilot/parent/family-threads/route.ts), so each side sees them only by opening the app.
-- **Record line:** The parent wrote ___, the coach replied, the parent saw the reply yes/no, the note home arrived yes/no, and the coach saw the parent answer yes/no.
+- **Record line:** The parent wrote ___, the coach replied, the parent saw the reply yes/no, the note home arrived yes/no, and the coach saw the parent answer yes/no. Senders by role only.
 - **Cannot walk as set up:** Not part of this row: the SHADOW reply draft on the coach screen, off unless PPBF_SHADOW_FAMILY_REPLY_DRAFT is true (apps/web/src/server/pilot/shadowFamilyReplyDraft.ts:21). If the parent hub reads No children found the account is not linked; if the child is not in the coach Athlete list the coach cannot answer (UNVERIFIED on staging).
 - **Not settled from code (UNVERIFIED):** Whether the test coach can see the test child in the Decision Loop Athlete list; Whether the test child record is under 18, which the reply box and the note home form require.
 - **Labels read at:** ParentHub.tsx:393, :2095, :2135, :2142, :2165; ParentFamilyThreads.tsx:165, :308, :321, :330, :339, :378, :393, :408; CoachFloorFocus.tsx:842; coach/decision-loop/page.tsx:1164, :1318, :1748, :1763, :1781; FamilyThreadsForStaff.tsx:360, :408, :462, :541; FamilyNotesPosted.tsx:294
@@ -1088,7 +1124,7 @@ Sign-in: emailed link, as the test parent, who is linked to one test child.
   7. Gym admin: open /admin/athlete-consent ('Media Consent Audit'), press 'All athletes' and find the child. The row has a count ending in 'consented', a line starting 'On file: ' that includes 'video: ' followed by yes, and the status 'Consent on file'.
 - **Working looks like:** (1) After 'Grant Consent' the parent sees 'Consent granted.', the badge 'Consent on file', and 'On file since' with 'photos and video'. (2) On the safety page 'Photo & media' reads 'Signed'. (3) 'Media Consent Audit' shows the child as 'Consent on file'.
 - **Not shown by these steps:** Playback is not walked (no video upload). From the code, for videos the child is filed under or tagged in: with video included, consent does not refuse playback; after photos only or a withdrawal, new play links are refused and published clips are taken down, while a link already issued can still play for up to an hour; no answer at all does not refuse playback. Also not walked: an adult athlete answering on their own dashboard, staff recording a signed paper form with Record on the audit page, and publishing.
-- **Record line:** Consent: after Grant the card showed ___; after Withdraw it showed ___; granted again yes/no; the safety page showed Photo and media as ___; Media Consent Audit showed the child as ___.
+- **Record line:** Consent: after Grant the card showed ___; after Withdraw it showed ___; granted again yes/no; the safety page showed Photo and media as ___; Media Consent Audit showed the child as ___. Write "child" or "parent" wherever the card or line shows a name.
 - **Cannot walk as set up:** What changes for playback cannot be seen without a video of the child. The staff side can be checked by the owner as Gym admin (Microsoft sign-in) or by the test coach, who can open the same audit page.
 - **Not settled from code (UNVERIFIED):** Whether staging already holds an answer for the test child is not known from code; If the child has a second guardian on file, every guardian must answer before the safety page reads Signed; the consent card then says how many still need to; Whether the child has any video on staging is not known.
 - **Labels read at:** ParentHub.tsx:1475, :1681, :1684; parent/consent/page.tsx:54, :56, :152, :180, :224, :295, :349, :417, :427; parent/safety/page.tsx:62, :84, :85, :100, :414; mediaConsentWords.ts:90, :91; admin/athlete-consent/page.tsx:109, :437, :489, :532, :545, :612
@@ -1108,43 +1144,43 @@ Sign-in: emailed link, as the test parent, who is linked to one test child.
   7. Parent: reload the safety page. It says 'No training hold on file right now.' and the row 'Active Training Hold' reads 'No training hold'.
 - **Working looks like:** (1) With the hold: the Hub card names the 'active training hold', and the safety page shows 'Contact work is paused right now', 'TRAINING HOLD' and the typed sentence. (2) After lifting: 'No training hold on file right now.' and the 'Waivers' rows for the child.
 - **Not shown by these steps:** The all training choice (its headline says training is paused) is not walked; a medical restriction block appears only while a restriction is in force; other safety checks appear only if staging has evaluated them; with one linked child only one child card is shown.
-- **Record line:** Safety page with a hold: headline ___, coach sentence shown yes/no; after lifting: ___; waivers: General ___, Medical release ___, Photo and media ___, Travel ___.
+- **Record line:** Safety page with a hold: headline ___, coach sentence shown yes/no; after lifting: ___; waivers: General ___, Medical release ___, Photo and media ___, Travel ___. Write "the child" or "the coach" wherever a name shows.
 - **Not settled from code (UNVERIFIED):** Whether the linked child already has an active hold on staging is not known from code (the board would then show it instead of the place button); Which waivers are on file for the child depends on staging data.
 - **Labels read at:** coach/sports-medicine/page.tsx:116, :1032, :1441, :1444, :1455, :1468, :1483, :1495, :1542, :1610; ParentHub.tsx:357, :388, :1475, :1670, :1681; parent/safety/page.tsx:60, :61, :62, :63, :84, :90, :133, :159, :163, :190, :207, :285, :392, :414; RefusalStamp.tsx:94, :189, :192, :196; MyInjuries.tsx:141, :147
 
 ## All 464 rows
 
-Works is the highest rung with every lower rung true. Area is the domain code from `PRODUCT_CAPABILITIES.json`. The evidence for each row, in the same order, is in `COMPLETION_MEASUREMENT_2026-12-24_EVIDENCE.md`.
+Works is the highest rung with every lower rung true. A W4 cell says which kind it is: W4 (human), a person saw it; W4 (AI), checked by an AI in a signed-in browser only. Area is the domain code from `PRODUCT_CAPABILITIES.json`. The evidence for each row, in the same order, is in `COMPLETION_MEASUREMENT_2026-12-24_EVIDENCE.md`.
 
 | ID | Name | Area | What it does | Built | Missing (PARTLY) | Works | Needs data | Live probe |
 |---|---|---|---|---|---|---|---|---|
-| CAP-A-001 | Authentication | A | People sign in to the gym app: athletes with an ID and PIN, parents and staff with an emailed link (a parent can also set a password and use it), administrators with Microsoft. | BUILT |  | W4 |  | GET /login -> 200 (public page) |
-| CAP-A-002 | PIN login | A | An athlete signs in with their gym ID and a personal PIN, and is locked out after repeated wrong tries. | BUILT |  | W4 |  | GET /login -> 200 (public page) |
-| CAP-A-003 | Magic-link login | A | A parent or staff member asks for a sign-in link by email, clicks it once within 15 minutes, and is signed in. | BUILT |  | W4 |  | GET /auth/link -> 200 (public page) ; GET /api/pilot/auth/magic-link/consume -> 405 (POST only, tested) |
-| CAP-A-004 | Microsoft login | A | Gym administrators and board members sign in with their Microsoft work account. | BUILT |  | W4 |  | GET /api/pilot/auth/microsoft/start -> 307 redirect to Microsoft sign-in (INFERRED) ; GET /login -> 200 (public page) |
+| CAP-A-001 | Authentication | A | People sign in to the gym app: athletes with an ID and PIN, parents and staff with an emailed link (a parent can also set a password and use it), administrators with Microsoft. | BUILT |  | W4 (human) |  | GET /login -> 200 (public page) |
+| CAP-A-002 | PIN login | A | An athlete signs in with their gym ID and a personal PIN, and is locked out after repeated wrong tries. | BUILT |  | W3 |  | GET /login -> 200 (public page) |
+| CAP-A-003 | Magic-link login | A | A parent or staff member asks for a sign-in link by email, clicks it once within 15 minutes, and is signed in. | BUILT |  | W4 (human) |  | GET /auth/link -> 200 (public page) ; GET /api/pilot/auth/magic-link/consume -> 405 (POST only, tested) |
+| CAP-A-004 | Microsoft login | A | Gym administrators and board members sign in with their Microsoft work account. | BUILT |  | W4 (human) |  | GET /api/pilot/auth/microsoft/start -> 307 redirect to Microsoft sign-in (INFERRED) ; GET /login -> 200 (public page) |
 | CAP-A-005 | Server-side sessions | A | The app keeps each person signed in on its own records for a day, so a stolen or old sign-in can be cut off. | BUILT |  | W3 |  | GET /login -> 200 |
 | CAP-A-006 | Session revocation | A | A person can sign out of every device, and an administrator can sign someone out, which ends their open sessions at once. | BUILT |  | W3 |  | no safe GET probe (action only) |
 | CAP-A-007 | Organization isolation | A | A rule: one gym can never see another gym's records, because every read and write is tied to the gym on the person's sign-in. | RULE |  | W3 |  |  |
 | CAP-A-008 | Platform-owner functions | A | The platform owner sets up gyms, names each gym's administrator, and can close a gym, without being able to open athlete records. | BUILT |  | W3 |  | GET /api/pilot/platform/organizations -> 401 (requirePrincipal then platform_owner) ; GET /admin/platform -> 200 shell (page has no gate of its own; its data call returns 401) |
-| CAP-A-009 | Organization administration | A | A gym administrator adds coaches, staff, volunteers and parents, signs people out, and switches accounts off, from one office screen. | BUILT |  | W4 |  | GET /admin/people -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) ; GET /api/pilot/admin/staff -> 401 |
-| CAP-A-010 | Role permissions | A | Each kind of user (athlete, parent, coach, staff, volunteer, administrator, board) can open only the screens and records their role allows, and the administrator picks the role when inviting someone. | BUILT |  | W4 |  | GET /api/pilot/admin/staff -> 401 ; GET /api/pilot/board/summary -> 401 |
+| CAP-A-009 | Organization administration | A | A gym administrator adds coaches, staff, volunteers and parents, signs people out, and switches accounts off, from one office screen. | BUILT |  | W4 (AI) |  | GET /admin/people -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) ; GET /api/pilot/admin/staff -> 401 |
+| CAP-A-010 | Role permissions | A | Each kind of user (athlete, parent, coach, staff, volunteer, administrator, board) can open only the screens and records their role allows, and the administrator picks the role when inviting someone. | BUILT |  | W4 (AI) |  | GET /api/pilot/admin/staff -> 401 ; GET /api/pilot/board/summary -> 401 |
 | CAP-A-011 | Coach assignment | A | A gym administrator sets which coach looks after each athlete, and coaches see their own athletes first. | BUILT |  | W3 |  | GET /admin/athletes -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) |
 | CAP-A-012 | Temporary coach coverage | A | A gym administrator lets one coach cover another's athletes for a set period, and ends the cover when needed. | BUILT |  | W3 |  | GET /api/pilot/admin/coach-coverage -> 401 ; GET /admin/coach-coverage -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) |
-| CAP-A-013 | Guardian relationships | A | A parent is linked to their child, so the parent sees only that child's information and the gym knows who the guardian is. | BUILT |  | W4 |  | GET /parent/dashboard -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles parent) ; GET /api/pilot/admin/staff -> 401 |
+| CAP-A-013 | Guardian relationships | A | A parent is linked to their child, so the parent sees only that child's information and the gym knows who the guardian is. | BUILT |  | W4 (AI) |  | GET /parent/dashboard -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles parent) ; GET /api/pilot/admin/staff -> 401 |
 | CAP-A-014 | Board aggregate-only boundary | A | A rule: board members see only gym-wide totals, never an individual athlete, and small groups are hidden. | RULE |  | W3 |  | GET /api/pilot/board/summary -> 401 ; GET /board -> 200 shell, then client redirect to /login (e2e expectLoginRedirect) |
 | CAP-A-015 | Staff/volunteer permissions | A | Staff and volunteers get their own workspace showing today's classes with exact head-counts, and cannot open coaching records. | BUILT |  | W3 |  | GET /api/pilot/on-the-floor/classes -> 401 (tested) ; GET /workspace -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles staff, volunteer) |
 | CAP-A-016 | Cross-organization isolation | A | A rule: a person's sign-in and every lookup are tied to one gym, so a coach in one gym gets nothing from another gym. | RULE |  | W3 |  |  |
 | CAP-A-017 | Audit events | A | Important actions (sign-ins, changes) are written to a trail that an administrator or coach can open and read. | BUILT |  | W3 |  | GET /audit -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles admin, coach) |
-| CAP-A-018 | Account lifecycle / activation | A | A new athlete turns on their account with a one-time code and picks a PIN; an administrator issues codes and can switch an account off or back on. | BUILT |  | W4 |  | GET /activate -> 200 (public page) |
+| CAP-A-018 | Account lifecycle / activation | A | A new athlete turns on their account with a one-time code and picks a PIN; an administrator issues codes and can switch an account off or back on. | BUILT |  | W4 (human) |  | GET /activate -> 200 (public page) |
 | CAP-B-001 | Athlete profile | B | A coach opens one athlete's record and sees who they are, attendance, sessions, readiness, goals, notes and open gaps in one place. | BUILT |  | W3 |  | GET /api/pilot/passbook?athlete_id=x -> 401 ; GET /coach/passbook -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) |
 | CAP-B-002 | Participant master record | B | The gym keeps one master record per person (name, birth date, weight class, contacts, coach) that staff can create and correct. | BUILT |  | W3 |  | GET /admin/athletes -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) |
 | CAP-B-003 | Roster/participation | B | A gym administrator sees the full roster and enrolls athletes in programs with a scholarship discount. | BUILT |  | W3 |  | GET /api/pilot/athletes/list -> 401 ; GET /api/pilot/admin/memberships -> 401 |
 | CAP-B-004 | Goals | B | Athletes set goals with a category and progress, write goals in their own words and mark them reached; coaches and guardians read them. | BUILT |  | W3 |  | GET /api/pilot/goals/list -> 401 ; GET /api/pilot/goals/personal -> 401 |
 | CAP-B-005 | Development history | B | An athlete's and coach's list of development blocks over time, including finished and cancelled ones. | PARTLY | No single development timeline per athlete: blocks, session outcomes and the Passbook are separate screens; Passbook carries no development blocks. | W3 |  | GET /api/pilot/athlete/development-blocks -> 401 ; GET /athlete/development-blocks -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles athlete) |
 | CAP-B-006 | Training history | B | Coaches and athletes can page back through everything an athlete has attempted and every session they have been in. | BUILT |  | W3 |  | GET /api/pilot/training-attempts -> 401 ; GET /coach/attempt-log -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles coach, admin) |
-| CAP-B-007 | Attendance | B | Athletes tap 'I'm here' (or a coach marks them), and attendance shows on their record and in the gym's attendance summary. | BUILT |  | W4 |  | GET /api/pilot/scheduler/attendance-summary -> 401 ; GET /admin/attendance -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles admin, coach) |
+| CAP-B-007 | Attendance | B | Athletes tap 'I'm here' (or a coach marks them), and attendance shows on their record and in the gym's attendance summary. | BUILT |  | W4 (AI) |  | GET /api/pilot/scheduler/attendance-summary -> 401 ; GET /admin/attendance -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) (allowedRoles admin, coach) |
 | CAP-B-008 | Coach observations | B | Coaches tap quick observations about behaviour during class, and these show on the athlete's record for staff only. | PARTLY | No screen adds a behaviour name. The class taps need at least one active name; the add route (POST /api/pilot/coach/behaviour-keys) has no page caller and no loader seeds one, so in a gym with no names the window reads 'This gym has no active behaviour name yet, so a window cannot be opened.' OD-2026-10-17-022 ruling 1 says coaches pick from the list or add a new name there; the adding has no screen. | W3 | At least one active behaviour name for the gym, added through the route directly (no screen or loader adds one). | GET /api/pilot/coach/behaviour-observations -> 401 |
-| CAP-B-009 | Self-report | B | Athletes record how they feel (sleep, soreness, mood and similar) from their own dashboard. | BUILT |  | W4 |  | GET /api/pilot/athlete/check-in -> 401 |
+| CAP-B-009 | Self-report | B | Athletes record how they feel (sleep, soreness, mood and similar) from their own dashboard. | BUILT |  | W4 (AI) |  | GET /api/pilot/athlete/check-in -> 401 |
 | CAP-B-010 | Check-ins | B | Athletes do a daily check-in and the coach reads it with the rest of the athlete's day. | BUILT |  | W3 |  | GET /api/pilot/athlete/check-in -> 401 ; GET /api/pilot/coach/athlete-check-in -> 401 |
 | CAP-B-011 | Interventions | B | A coach files a plan for something they try with an athlete, records what was actually done, and reviews the result later. | BUILT |  | W3 |  | GET /api/pilot/coach/intervention-executions -> 401 ; GET /coach/intervention-protocols -> 200 shell, then client redirect to /login (RoleSessionGate; no server 302) |
 | CAP-B-012 | Attempts | B | Coaches and athletes record attempts at a skill with the real result, including misses, and the log keeps them. | BUILT |  | W3 |  | GET /api/pilot/training-attempts -> 401 |
@@ -1158,7 +1194,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-B-020 | Viewpoint separation and disagreement history | B | The athlete's, coach's and family's own views of the same event are kept apart, and a coach can confirm, correct or dispute an attempt and the disagreement stays visible. | PARTLY | Confirm and dispute with visible history exist only for training attempts; a correction that keeps the athlete's own earlier version on screen also exists for the athlete's food log, day numbers, supplement entries and dose amounts. Drill completions show only the latest verified or disputed status (the earlier one goes to the audit log), and goals, observations, check-ins and family notes have no disagreement trail. | W3 |  | GET /api/pilot/training-attempts/review?attempt_id=x -> 401 |
 | CAP-B-021 | Correction without destruction of decision/outcome history | B | A rule: fixing a mistake adds a new record and never erases the earlier one. | RULE |  | W3 |  |  |
 | CAP-C-001 | Goal intake | C | An athlete or a parent writes down a goal, and the coach sees it when they open that athlete. | BUILT |  | W3 |  | GET /api/pilot/goals/personal?athlete_id=x -> 401 ; GET /athlete/dashboard -> 307 redirect to /login (server page guard) |
-| CAP-C-002 | Routing | C | A coach puts a drill on an athlete's path, and the athlete (and parent) can see the plan the coach set. | BUILT |  | W4 |  | GET /api/pilot/progression/assignments?athlete_id=x -> 401 ; GET /athlete/development-blocks -> 200 (static page; role gate sends a signed-out visitor to /login in the browser) |
+| CAP-C-002 | Routing | C | A coach puts a drill on an athlete's path, and the athlete (and parent) can see the plan the coach set. | BUILT |  | W4 (AI) |  | GET /api/pilot/progression/assignments?athlete_id=x -> 401 ; GET /athlete/development-blocks -> 200 (static page; role gate sends a signed-out visitor to /login in the browser) |
 | CAP-C-003 | Development route factory | C | A coach starts an athlete on one of the gym's set training plans, and it lays out dated blocks for that athlete to follow. | BUILT |  | W3 | Training plans (the six listed tracks) must exist in the gym's database; loaded by the training-tracks migration and plan imports. | GET /coach/class-plans -> 200 (static page; role gate sends a signed-out visitor to /login in the browser) |
 | CAP-C-004 | Program-lane routing | C | The office puts an athlete on a program track (non-contact, USA Boxing, amateur-to-pro and others) and a coach places an athlete on a pathway stage and lane; the athlete sees their tracks. | PARTLY | The track, stage and lane are stored labels (the athlete sees the tracks; the stage and lane are staff-only); none of them changes which drills, plans or limits the athlete gets. The lane has only two choices (standard, non-contact). | W3 | Placing an athlete on a stage needs the stage list of the gym loaded (adultPathway.ts:401 refuses a stage not in it). | GET /api/pilot/admin/track-assignments -> 401 ; GET /admin/athletes -> 200 (static page; role gate sends a signed-out visitor to /login in the browser) |
 | CAP-C-005 | Skill/assignment routing | C | When an athlete has a skill gap, the coach confirms it and assigns a drill for it; the app suggests gaps from the athlete's recent records for the coach to confirm. | BUILT |  | W3 |  | GET /api/pilot/progression/suggestions -> 401 ; GET /coach/progression-intelligence -> 200 (static page; role gate sends a signed-out visitor to /login in the browser) |
@@ -1382,7 +1418,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-P-013 | Intervention as explicit hypothesis | P | The coaching idea is recorded as a testable guess: expected result, what would disprove it, how it will be judged. | BUILT |  | W3 |  | GET /coach/intervention-protocols -> 200 page shell; client RoleSessionGate sends signed-out visitor to /login ; GET /api/pilot/coach/intervention-protocols -> 401 |
 | CAP-P-014 | Planned versus actual intervention | P | A coach sees what was planned beside what was actually done, with deviations named. | BUILT |  | W3 |  | GET /coach/intervention-executions -> 200 page shell; client RoleSessionGate sends signed-out visitor to /login ; GET /api/pilot/coach/intervention-executions -> 401 |
 | CAP-P-015 | Failed intervention as retained evidence | P | A failed intervention stays on record; nothing is deleted, only marked or replaced with history kept. | BUILT |  | W3 |  | GET /coach/intervention-review -> 200 page shell; client RoleSessionGate sends signed-out visitor to /login ; GET /api/pilot/coach/intervention-executions -> 401 |
-| CAP-Q-001 | Classes | Q | A coach or the office puts a class on the schedule, covers or cancels it, and families register athletes into it. | BUILT |  | W4 |  | GET /api/pilot/scheduler -> 401 ; GET /schedule -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
+| CAP-Q-001 | Classes | Q | A coach or the office puts a class on the schedule, covers or cancels it, and families register athletes into it. | BUILT |  | W4 (AI) |  | GET /api/pilot/scheduler -> 401 ; GET /schedule -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-002 | Program definitions | Q | The office sets up the gym's programs and can archive them, so athletes can be enrolled and coaches can give a program a card. | BUILT |  | W3 | programs must be created by the office (no seeded list) | GET /api/pilot/admin/programs -> 401 ; GET /admin/memberships -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-003 | Program phases | Q | The office declares which phase a program is in (for example a season) and ends it later; past phases keep their dates. | BUILT |  | W3 | programs must exist first (phase is picked from the program list) | GET /api/pilot/admin/program-phases -> 401 ; GET /admin/program-phases -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-004 | Group assignment | Q | A coach puts each athlete who showed up into a group for the day, and takes them out again. | BUILT |  | W3 |  | GET /api/pilot/coach/floor-groups -> 401 ; GET /coach/floor-groups -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
@@ -1397,7 +1433,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-Q-013 | Scheduling | Q | A coach or the office puts classes on the calendar (one-off or repeating weekly), takes cover of a class (whoever presses Cover is recorded as the covering coach) and cancels a class; only the office restores a cancelled one. | BUILT |  | W3 |  | GET /api/pilot/scheduler -> 401 ; GET /schedule -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-014 | Memberships | Q | The office records which athletes are enrolled in which program, with start date, status and any scholarship percent (no billing). | BUILT |  | W3 | programs must exist first | GET /api/pilot/admin/memberships -> 401 ; GET /admin/memberships -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-015 | Program participation | Q | The office sees who is enrolled in each program and in what standing, coaches see how many active members each program has, and a lapsed or ended enrolment is flagged when that athlete signs up for a class. | BUILT |  | W3 | programs and enrolments must be entered by the office | GET /api/pilot/admin/memberships -> 401 ; GET /admin/memberships -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
-| CAP-Q-016 | Session execution | Q | A coach starts a session for today's class, runs it live on the tablet, and finishes it as completed or abandoned. | BUILT |  | W4 | session plans (a class plan or an open-gym plan) must be written or loaded; docs/current/PRODUCTION_STATE.json records the reference session plans loaded on production on 2026-08-24, after the seed fix (#545); its older staging note of a blocked load is dated 2026-08-15 (no database checked) | GET /api/pilot/session-scripts/runs -> 401 ; GET /coach/class -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
+| CAP-Q-016 | Session execution | Q | A coach starts a session for today's class, runs it live on the tablet, and finishes it as completed or abandoned. | BUILT |  | W4 (AI) | session plans (a class plan or an open-gym plan) must be written or loaded; docs/current/PRODUCTION_STATE.json records the reference session plans loaded on production on 2026-08-24, after the seed fix (#545); its older staging note of a blocked load is dated 2026-08-15 (no database checked) | GET /api/pilot/session-scripts/runs -> 401 ; GET /coach/class -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-017 | Group and Individual Floor Cards | Q | A coach issues a drill card to one athlete or to a whole program at once; the cards page lists each issue with who it went to. | PARTLY | No card tied to the day's plan on the floor and no record of a coach departing from it; the card here is a drill assignment, not the Floor Card the owner's requirements describe. | W3 | drills (drill library) must be loaded to issue a card | GET /api/pilot/coach/cards -> 401 ; GET /coach/cards -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-018 | Curriculum versioning and outcome learning | Q | A coach or the office proposes a change to a drill; a reviewer adopts it as a new version while the old one is kept with its history. | PARTLY | The record meant to show how each drill version turned out has no reader or writer in the app, so there is no learning from outcomes. | W3 | reference drill library must be loaded and adopted by the gym | GET /coach/drills -> 200 page shell, then client RoleSessionGate sends a signed-out visitor to /login |
 | CAP-Q-019 | Human-controlled group/cohort changes | Q | A rule that only a person moves athletes between groups or cohorts; the system never regroups anyone on its own. | RULE |  | W0 |  |  |
@@ -1496,7 +1532,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-V-016 | Human review for material external/public/grant/board AI-drafted reports | V | A rule that a person must review any AI-written report before it goes to the public, a funder or the board. | RULE |  | W0 |  |  |
 | CAP-W-001 | App governance | W | The admin has a switchboard page that records which features are live for the gym, but switching one does not turn anything on or off. | PARTLY | The registry is record-only: no feature reads it, so it governs nothing (the page itself says so). | W3 |  | GET /api/pilot/admin/capabilities -> 401 ; GET /admin -> 200 page shell, client gate redirects to /login |
 | CAP-W-002 | Human approval | W | Key actions wait for a person to approve them: a coach decides on AI recommendations, an admin approves sources, a coach publishes cleared footage. | BUILT |  | W3 |  | GET /api/pilot/shadow/evidence/review -> 401 ; GET /coach/decision-loop -> 200 page shell, client gate redirects to /login |
-| CAP-W-003 | Role permissions | W | Each person can only open what their role allows, and the admin sets up staff roles and logins. | BUILT |  | W4 |  | GET /api/pilot/profile/roster -> 401 ; GET /admin/people -> 200 page shell, client gate redirects to /login |
+| CAP-W-003 | Role permissions | W | Each person can only open what their role allows, and the admin sets up staff roles and logins. | BUILT |  | W4 (AI) |  | GET /api/pilot/profile/roster -> 401 ; GET /admin/people -> 200 page shell, client gate redirects to /login |
 | CAP-W-004 | Privacy tiers | W | Information is kept at privacy levels (own circle, coach, board totals, public wall), each enforced by its own rule. | PARTLY | The tier registry is read only by tests, not at runtime; each tier is enforced by separate code with no field-level lookup. Read as: sensitivity tiers applied across data. | W3 |  | GET /api/pilot/parent/safety -> 401 ; GET /api/pilot/profile/roster -> 401 |
 | CAP-W-005 | Change logs | W | An admin or coach opens a page listing who changed what and when across the gym's records. | BUILT |  | W3 | Needs activity to have been recorded (audit events are written as people use the app). | GET /audit -> 200 page shell, client gate redirects to /login |
 | CAP-W-006 | Source control | W | Research sources register as unreviewed and only become usable once an admin approves and verifies them. | PARTLY | No screen to see or edit a source's rights or versions, and the older source-control pages are deleted. Read as: control over where evidence comes from. | W3 | Needs sources registered via import or curator load. | GET /api/pilot/shadow/library/sources -> 401 ; GET /evidence -> 200 page shell, client gate redirects to /login |
@@ -1527,7 +1563,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-X-012 | Nonprofit operating evidence | X | The admin can see grant deadlines, attendance, compliance violations and the board's totals, but not finance, budgets or a packaged evidence export. | PARTLY | No finance, budget or communications evidence and no single packaged export of operating evidence. | W3 |  | GET /api/pilot/scheduler/attendance-summary -> 401 ; GET /api/pilot/admin/grant-obligations -> 401 |
 | CAP-X-013 | Board aggregate-only athlete boundary | X | A rule that the board can see gym totals only and never an individual athlete's record. | RULE |  | W3 |  | GET /board/aggregates -> 200 page shell, client BoardRoleGate redirects to /login ; GET /api/pilot/board/volunteer-summary -> 401 |
 | CAP-X-014 | Identifiable impact stories require publication permission | X | A rule that a story about an identifiable child is not published without permission; today this is enforced only for footage. | RULE | Enforced only for footage publication; no text impact-story or testimonial feature exists, so no gate for them. | W3 |  | no safe GET probe (action only) |
-| CAP-Y-001 | Staff records | Y | The gym office sees everyone with a login at the gym (coaches, staff, volunteers, parents, athletes), adds people and fixes staff names. | BUILT |  | W4 |  | GET /api/pilot/admin/staff -> 401 ; GET /admin/people -> 200 shell then client redirect to /login (RoleSessionGate) |
+| CAP-Y-001 | Staff records | Y | The gym office sees everyone with a login at the gym (coaches, staff, volunteers, parents, athletes), adds people and fixes staff names. | BUILT |  | W4 (AI) |  | GET /api/pilot/admin/staff -> 401 ; GET /admin/people -> 200 shell then client redirect to /login (RoleSessionGate) |
 | CAP-Y-002 | Volunteer management | Y | The gym office keeps a list of volunteers, adds new ones and marks them active or not, with their role focus, availability and background-check status. | BUILT |  | W3 |  | GET /api/admin/volunteers -> 401 ; GET /admin/volunteer-management -> 200 shell then client redirect to /login (RoleSessionGate) |
 | CAP-Y-003 | Credentials | Y | Coaches and staff upload their clearance papers, the office checks them and marks each approved or sent back, and everyone can see who is cleared. | BUILT |  | W3 | The gym's clearance types (loaded when a gym is created) | GET /api/pilot/admin/credentials -> 401 ; GET /api/pilot/coach/credentials -> 401 |
 | CAP-Y-004 | Clearances | Y | The gym keeps a register of the clearances its people must hold (for example background checks) and who holds which, set by the office. | BUILT |  | W3 | The gym's clearance types (loaded when a gym is created) | GET /api/pilot/admin/credentials -> 401 |
@@ -1556,7 +1592,7 @@ Works is the highest rung with every lower rung true. Area is the domain code fr
 | CAP-AA-003 | Coach messages | AA | A coach writes a note to an athlete; the athlete reads it under 'From your coach' and the parents of a young athlete get a copy. | BUILT |  | W3 |  | GET /api/pilot/coach/athlete-messages?athlete_id=x -> 401 ; GET /api/pilot/athlete/coach-messages -> 401 |
 | CAP-AA-004 | Parent-message drafting assistance | AA | A coach can have SHADOW draft a reply to a guardian in a family message thread; the coach checks and edits the draft and is the one who sends it. | BUILT |  | W3 | Switch off by default: PPBF_SHADOW_FAMILY_REPLY_DRAFT must be exactly true and PPBF_SHADOW_FAMILY_REPLY_FROM a past date-time (shadowFamilyReplyDraft.ts:31-40), and nothing in .github or infra sets either; SHADOW AI model configured; a guardian message written after that date-time. The family-facing line that the plan ties to switching it on (docs/current/PMD1_PLAN.md point 11) is not on main; it is open as draft #2960. | GET /api/pilot/shadow/family-reply-draft?athlete_id=x -> 401 |
 | CAP-AA-005 | Notices | AA | Staff and board post notices with a date window and a place (sign-in page, home, board), and can edit or retire them. | BUILT |  | W3 |  | GET /notices -> 200 shell then client redirect to /login (RoleSessionGate) |
-| CAP-AA-006 | Possibly outbound mail integration | AA | The platform sends real email (sign-in links and opt-in alerts) from the gym's mailbox. | BUILT |  | W4 | Outbound mailbox and its mail permission configured by the platform owner | no safe GET probe (action only) |
+| CAP-AA-006 | Possibly outbound mail integration | AA | The platform sends real email (sign-in links and opt-in alerts) from the gym's mailbox. | BUILT |  | W4 (human) | Outbound mailbox and its mail permission configured by the platform owner | no safe GET probe (action only) |
 | CAP-AA-007 | Appropriate privacy boundaries | AA | A parent sees only their own linked children's messages and a coach sees only children they may reach; each gym's messages stay in that gym. | RULE |  | W3 |  |  |
 | CAP-AA-008 | Human review of individualized AI-drafted external communications | AA | A rule that nothing the AI writes reaches a family unless a person sends it; coach drafts follow this (preview first, sent by a person), and SHADOW answering a parent directly in chat with nobody checking first is accepted by the owner (OD-2026-12-15-001). | RULE |  | W3 |  |  |
 | CAP-AA-009 | Configured automation for routine notices | AA | The gym admin ticks which events (notice, family note, coach message, parent reply and so on) send an opt-in 'open the app' email, and it goes out on its own. | BUILT |  | W3 | Outbound mailbox configured; people must opt in | GET /api/pilot/email-alerts/gym -> 401 ; GET /admin/customize -> UNVERIFIED (no guard seen on the page file) |
