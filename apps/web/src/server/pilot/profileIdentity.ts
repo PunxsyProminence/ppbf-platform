@@ -306,6 +306,12 @@ export interface FightCard {
   readonly coachAccountId: string | null;
   readonly coachPhotoAvailable: boolean;
   readonly coachInitials: string | null;
+  /**
+   * True only on a staff member's OWN card: the screen and the sheet then leave
+   * out the coach-of-record and program lines, which are about an athlete
+   * (UI walk 2026-12-23, U-09).
+   */
+  readonly staffOwnCard?: true;
   readonly timeAtGym: string | null;
   readonly photoAvailable: boolean;
   /** The card subject's portrait, relative to the API base. See cardSubjectQuery. */
@@ -399,6 +405,12 @@ export function buildFightCard(input: FightCardInput, now: Date): FightCard {
     coachAccountId: family ? null : input.coachAccountId,
     coachPhotoAvailable: input.coachPhotoAvailable,
     coachInitials: coachName ? initialsFor(coachName) : null,
+    // Own card, a staff role, and no athlete record. A parent's and an
+    // athlete's cards are as before, and so is anyone's view of someone else.
+    // The key is absent on every other card, so those payloads are unchanged.
+    ...(!family && input.athleteId === null && input.accountId === input.viewerAccountId
+      ? { staffOwnCard: true as const }
+      : {}),
     timeAtGym: timeAtGym(input.memberSince, now),
     photoAvailable: input.photoAvailable,
     portraitPath: query === null ? null : `/api/pilot/profile/card/photo${query}`,
