@@ -1,3 +1,5 @@
+import { announceRedirectSignInStart } from '@/src/lib/sessionChanged';
+
 export function getMicrosoftStartUrl(apiBaseUrl: string): string {
   const startPath = '/api/pilot/auth/microsoft/start';
 
@@ -25,6 +27,8 @@ export function signInWithMicrosoft(apiBaseUrl: string): void {
     return;
   }
 
+  // The callback replaces the session cookie (SignedInName holds the name).
+  announceRedirectSignInStart();
   window.location.assign(getMicrosoftStartUrl(apiBaseUrl));
 }
 
