@@ -2,7 +2,10 @@
 // gym admin's ratification is version 1, the next supersedes it, each kind has
 // its own chain and one bar in force, and another gym's admin cannot sign this
 // gym's bar. It ratifies the approved v1 bars (learningPolicyApprovedV1.ts),
-// the way a gym admin will.
+// the way a gym admin will. The gap-outcome verdict bar (OD-2026-12-23-001)
+// is ratified through the real route: exact bar and sources only, the
+// organization admin of the session's gym only, and read back as its reader
+// (gapOutcome.ts) takes it.
 //
 // Spins up the disposable local-only embedded Postgres the other suites use.
 // It NEVER connects to production or staging.
@@ -15,15 +18,40 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
+import type { PilotPrincipal } from './auth';
 import { closePool } from './db';
+import { assessGapOutcome } from './gapOutcome';
+import {
+  APPROVED_GAP_OUTCOME_VERDICT_V2,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+} from './gapOutcomeVerdictApprovedV2';
+import { convertGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
+import { requirePrincipal } from './http';
 import {
   APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { standingBars } from './patterns/fromStore';
+
+// The session is mocked, and only the session: the route, the save and the
+// database are real (the gap-outcome kind is ratified through the route below).
+jest.mock('./http', () => {
+  const actual = jest.requireActual('./http');
+  const requirePrincipal = jest.fn();
+  const requireMicrosoftAuthenticatedPrincipal = jest.fn(async (request: unknown) => {
+    const principal = await requirePrincipal(request);
+    if (principal.authProvider !== 'microsoft' || principal.signInMethod !== 'microsoft') {
+      throw new Error('Forbidden: Microsoft-authenticated session required');
+    }
+    return principal;
+  });
+  return { ...actual, requirePrincipal, requireMicrosoftAuthenticatedPrincipal };
+});
 
 jest.setTimeout(240_000);
 
@@ -49,6 +77,7 @@ let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let db: Client;
 let writer: typeof import('./learningPolicies');
+let route: typeof import('../../../app/api/pilot/admin/learning-policies/route');
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -135,6 +164,7 @@ beforeAll(async () => {
   // db.ts only honors this when NODE_ENV is exactly 'test' (Jest sets it).
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   writer = await import('./learningPolicies');
+  route = await import('../../../app/api/pilot/admin/learning-policies/route');
 });
 
 afterAll(async () => {
@@ -204,5 +234,161 @@ describe('ratifying a bar', () => {
       .rejects.toThrow('Only the approved numbers');
     await expect(ratify({ citations: [{ source: 'x' }] })).rejects.toThrow('Only the approved cited sources');
     expect((await writer.listLearningPolicies(ORG)).length).toBe(4);
+  });
+});
+
+describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23-001; D5 of OD-2026-12-20-004)', () => {
+  const GAP = 'gap_outcome_verdict';
+  const URL_BASE = 'http://localhost/api/pilot/admin/learning-policies';
+  const mockRequirePrincipal = requirePrincipal as jest.Mock;
+  const as = (over: Partial<PilotPrincipal> = {}) => mockRequirePrincipal.mockResolvedValue({
+    accountId: OFFICE, role: 'organization_admin', organizationId: ORG, athleteId: null, sessionToken: 'token',
+    authProvider: 'microsoft', signInMethod: 'microsoft', ...over,
+  } as PilotPrincipal);
+  // As the page sends it: the approved set, through JSON.
+  const sent = () => JSON.parse(JSON.stringify({
+    kind: GAP, parameters: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+  })) as { kind: string; parameters: Record<string, Record<string, unknown>>; citations: Record<string, unknown>[] };
+  // An unmodified NextRequest, read by the route's own parser (route.ts parses the body in its own realm).
+  const post = async (body: unknown) => {
+    const request = new NextRequest(URL_BASE, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const response = await route.POST(request);
+    return { status: response.status, body: await response.json() as { ok: boolean; error?: string; policy?: { policy_id: string } } };
+  };
+  const NOT_THE_SET = 'Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001)';
+  const gapRows = async (organizationId: string) => (await writer.listLearningPolicies(organizationId))
+    .filter((row) => row.policy_kind === GAP);
+  // Rule 7, evaluated 2026-03-20, delivered 2026-03-23; every reading is made up.
+  const gapInput = {
+    gapId: 'gap-1',
+    detectedFrom: 'deterministic_rule:load_up_wellness_down',
+    detectionData: { energy_recent_avg: 2 },
+    evaluationDay: '2026-03-20',
+    deliveredDay: '2026-03-23',
+    readings: [
+      ...['2026-03-05', '2026-03-07', '2026-03-09', '2026-03-11', '2026-03-13'].map((d, i) => ({ observedAt: d, value: [3, 1, 1, 1, 1][i] })),
+      ...['2026-03-24', '2026-03-26', '2026-03-28', '2026-03-30', '2026-04-01'].map((d, i) => ({ observedAt: d, value: [2, 4, 4, 4, 4][i] })),
+    ],
+  };
+  const RULE_7_ENERGY = {
+    use: 'gap_outcome', rule: 'load_up_wellness_down', measure: 'energy', better: 'increase',
+    scale: { minimum: 1, maximum: 5, wholeNumbers: true }, baselineVariant: 'exclude_trigger', baselinePoints: 5, afterPoints: 5,
+  } as const;
+
+  afterEach(() => mockRequirePrincipal.mockReset());
+
+  test('until it is ratified the bar is off: nothing stored, nothing in force, the outcome abstains', async () => {
+    expect(await gapRows(ORG)).toEqual([]);
+    const inForce = writer.gapOutcomeVerdictInForce(await writer.listActiveLearningPolicies(ORG));
+    expect(inForce).toBeNull();
+    expect(assessGapOutcome(gapInput, inForce)).toMatchObject({ outcome: 'unassessed', reasons: ['NO_RATIFIED_V2_BAR'] });
+  });
+
+  test('a looser, altered-scope or wrong-source bar is refused as a 400 and never reaches the table', async () => {
+    as();
+    const looser = sent();
+    looser.parameters.mannWhitneyNap.minimumNonoverlap = 0.94;
+    const trend = sent();
+    trend.parameters.mannWhitneyNap.maximumBaselineTrend = 1;
+    const soreness = sent();
+    soreness.parameters.scope.measure = 'soreness';
+    const otherRule = sent();
+    otherRule.parameters.scope.rule = 'readiness_falling';
+    const lesson = sent();
+    lesson.parameters.scope.use = 'behaviour_lesson';
+    const fewer = sent();
+    fewer.citations = fewer.citations.slice(1);
+    const padded = sent();
+    padded.citations[0].source = ` ${String(padded.citations[0].source)} `;
+    const extra = sent();
+    extra.citations[0].url = 'https://example.invalid';
+    const v1Sources = { ...sent(), citations: APPROVED_CITATIONS_V1.athlete_lesson };
+    const v1Bar = { ...sent(), parameters: APPROVED_ATHLETE_LESSON_V1 };
+    const cases: [unknown, string][] = [
+      [looser, NOT_THE_SET], [trend, NOT_THE_SET], [soreness, NOT_THE_SET], [otherRule, NOT_THE_SET], [lesson, NOT_THE_SET],
+      [v1Bar, NOT_THE_SET], [fewer, NOT_THE_SET], [padded, NOT_THE_SET], [extra, NOT_THE_SET], [v1Sources, NOT_THE_SET],
+      [{ ...sent(), citations: [] }, NOT_THE_SET],
+      // The gap bar sent under a v1 kind is that kind's wrong shape.
+      [{ ...sent(), kind: 'athlete_lesson' }, 'parameters must be exactly baselinePoints'],
+    ];
+    for (const [body, reason] of cases) {
+      const { status, body: answer } = await post(body);
+      expect(status).toBe(400);
+      expect(answer.error).toContain(reason);
+    }
+    expect(await gapRows(ORG)).toEqual([]);
+  });
+
+  test('the platform owner, a coach and the legacy admin role are refused, and nothing is saved', async () => {
+    for (const role of ['platform_owner', 'coach', 'admin'] as const) {
+      as({ role, accountId: role === 'coach' ? COACH : OFFICE });
+      expect((await post(sent())).status).toBe(403);
+    }
+    expect(await gapRows(ORG)).toEqual([]);
+  });
+
+  test('the organization admin ratifies the exact approved set through an unmodified request: 201, stored as the approved set, for the session\'s gym only; the v1 bars stay as they were', async () => {
+    const before = (await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind !== GAP);
+    as();
+    const { status, body } = await post({ ...sent(), organizationId: OTHER_ORG, organization_id: OTHER_ORG });
+    expect(status).toBe(201);
+    const stored = await gapRows(ORG);
+    expect(stored).toEqual([expect.objectContaining({
+      policy_id: body.policy?.policy_id, version: 1, status: 'active', supersedes_policy_id: null,
+      ratified_by_account_id: OFFICE, ratified_by_role: 'organization_admin',
+      parameters: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+    })]);
+    const [{ organization_id: storedIn }] = (await db.query<{ organization_id: string }>(
+      `select organization_id from pilot.learning_policies where policy_id = $1`, [body.policy?.policy_id],
+    )).rows;
+    expect(storedIn).toBe(ORG);
+    expect(await gapRows(OTHER_ORG)).toEqual([]);
+    expect((await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind !== GAP)).toEqual(before);
+    // The pattern standing reads its own bars, as before; the gap bar is not one of them.
+    const bars = standingBars(await writer.listActiveLearningPolicies(ORG));
+    expect(bars.bars.pattern?.version).toBe(2);
+    expect(bars.notEvaluated).toBeNull();
+  });
+
+  test('what is stored is what the reader sees: in force for this gym, judging a Rule 7 energy gap at 0.96 / 0.9', async () => {
+    const inForce = writer.gapOutcomeVerdictInForce(await writer.listActiveLearningPolicies(ORG));
+    expect(inForce).toEqual(expect.objectContaining({
+      policyVersion: APPROVED_GAP_OUTCOME_VERDICT_V2.version, ratifiedByAccountId: OFFICE, ratifiedByRole: 'organization_admin',
+      bar: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+    }));
+    expect(convertGapOutcomeVerdictBar(inForce, RULE_7_ENERGY).state).toBe('converted');
+    const result = assessGapOutcome(gapInput, inForce);
+    expect(result).toMatchObject({ outcome: 'improvement_supported', reasons: [] });
+    expect(result.thresholds).toMatchObject({ minimumNonoverlap: 0.96, maximumBaselineTrend: 0.9, significanceLevel: 0.05 });
+    // Another gym has none in force.
+    expect(writer.gapOutcomeVerdictInForce(await writer.listActiveLearningPolicies(OTHER_ORG))).toBeNull();
+  });
+
+  test('ratifying again supersedes the last; another gym\'s admin ratifies for that gym alone', async () => {
+    as();
+    expect((await post(sent())).status).toBe(201);
+    expect((await gapRows(ORG)).map((row) => [row.version, row.status])).toEqual([[2, 'active'], [1, 'superseded']]);
+    as({ accountId: OTHER_OFFICE, organizationId: OTHER_ORG });
+    expect((await post({ ...sent(), organizationId: ORG })).status).toBe(201);
+    expect((await gapRows(OTHER_ORG)).map((row) => [row.version, row.status])).toEqual([[1, 'active']]);
+    expect((await gapRows(ORG)).map((row) => row.version)).toEqual([2, 1]);
+  });
+
+  test('a v1 bar sent as the page sends it, through the same route and parser, is ratified: 201, stored as approved', async () => {
+    as({ accountId: OTHER_OFFICE, organizationId: OTHER_ORG });
+    const body = JSON.parse(JSON.stringify({
+      kind: 'athlete_lesson', parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson,
+    })) as unknown;
+    const { status, body: answer } = await post(body);
+    expect(status).toBe(201);
+    const stored = (await writer.listLearningPolicies(OTHER_ORG)).filter((row) => row.policy_kind === 'athlete_lesson');
+    expect(stored).toEqual([expect.objectContaining({
+      policy_id: answer.policy?.policy_id, version: 1, status: 'active',
+      ratified_by_account_id: OTHER_OFFICE, ratified_by_role: 'organization_admin',
+      parameters: APPROVED_ATHLETE_LESSON_V1,
+    })]);
+    expect((await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind === 'athlete_lesson').length).toBe(1);
   });
 });

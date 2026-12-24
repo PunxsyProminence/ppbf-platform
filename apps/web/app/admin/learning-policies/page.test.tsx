@@ -11,6 +11,10 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from '@/src/server/pilot/learningPolicyApprovedV1';
+import {
+  APPROVED_GAP_OUTCOME_VERDICT_V2,
+  APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+} from '@/src/server/pilot/gapOutcomeVerdictApprovedV2';
 
 import LearningBarsPage from './page';
 
@@ -214,5 +218,64 @@ describe('review fixes on #2102', () => {
     render(<LearningBarsPage />);
     expect(screen.getByText('Reading the bars…')).toBeInTheDocument();
     expect(screen.queryByText('Not in force')).toBeNull();
+  });
+});
+
+// SHADOW U5 step 4: the gap-outcome verdict bar (OD-2026-12-23-001), put in
+// force here by the organization admin (D5 of OD-2026-12-20-004).
+describe('the gap-outcome verdict bar', () => {
+  const gapSection = () => screen.getByRole('region', { name: 'Gap readings before and after' });
+
+  test('it is shown with its numbers, its scope and every cited source, and is off until put in force', async () => {
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => gapSection());
+    expect(await within(region).findByText('Not in force')).toBeInTheDocument();
+    expect(within(region).getByText(
+      /Only "Load up, wellness down" gaps raised on energy: the last 5 energy check-ins \(1 to 5\) before the start day, leaving out the days that raised the gap, and the first 5 after\./,
+    )).toBeInTheDocument();
+    expect(within(region).getByText(/Check 1: 96%\+ of before\/after pairs .*\(ties count half\).*at 0\.05.*\(\|tau\| above 0\.9\)/)).toBeInTheDocument();
+    expect(within(region).getByText(/Check 2: the conservative dual criterion \(a 0\.25 SD margin, alpha 0\.05.*first 3 after readings\).*\(above 0\.85\)/))
+      .toBeInTheDocument();
+    expect(within(region).getByText('Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).')).toBeInTheDocument();
+    expect(within(region).getByText('Nothing in the app reads this bar yet.')).toBeInTheDocument();
+    expect(within(region).getByText('mannWhitneyNap.minimumNonoverlap: 0.96')).toBeInTheDocument();
+    expect(within(region).getByText('scope.rule: load_up_wellness_down')).toBeInTheDocument();
+    for (const citation of APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS) {
+      expect(within(region).getByText(citation.source)).toBeInTheDocument();
+    }
+    // The words the U5 copy never uses (SHADOW_U5_DID_IT_WORK_DESIGN.md 4.5), outside the cited sources.
+    const words = within(region).getAllByRole('listitem')
+      .filter((item) => !APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS.some((c) => item.textContent?.includes(c.source)))
+      .map((item) => item.textContent ?? '').join(' ');
+    // As whole words: "approved" is not "proved".
+    for (const word of ['worked', "didn't work", 'failed', 'regressed', 'declined', 'no effect', 'ineffective', 'proved', 'caused']) {
+      expect(words.toLowerCase()).not.toMatch(new RegExp(`\\b${word}\\b`));
+    }
+  });
+
+  test('the organization admin on Microsoft confirms, and the approved v2 bar and sources are sent exactly as approved', async () => {
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => gapSection());
+    fireEvent.click(await within(region).findByRole('button', { name: 'Put in force' }));
+    fireEvent.click(within(region).getByRole('button', { name: 'Yes, put Gap readings before and after in force' }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1));
+    const [, init] = fetchMock.mock.calls.find(([, call]) => call?.method === 'POST')!;
+    expect(JSON.parse(String(init.body))).toEqual({
+      kind: 'gap_outcome_verdict',
+      parameters: APPROVED_GAP_OUTCOME_VERDICT_V2,
+      citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
+    });
+  });
+
+  test('in force, it shows its version and offers no second "Put in force"', async () => {
+    withPolicies([{
+      policy_id: 'p-gap', policy_kind: 'gap_outcome_verdict', version: 1, status: 'active',
+      ratified_at: '2026-12-24T15:00:00.000Z', parameters: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: [],
+    }]);
+    render(<LearningBarsPage />);
+    const region = await waitFor(() => gapSection());
+    await waitFor(() => expect(within(region).getByText(/In force: version 1/)).toBeInTheDocument());
+    expect(within(region).queryByRole('button', { name: /Put in force/ })).toBeNull();
+    expect(within(section('pattern_formation')).getByText('Not in force')).toBeInTheDocument();
   });
 });

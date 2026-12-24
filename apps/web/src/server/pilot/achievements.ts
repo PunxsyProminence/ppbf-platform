@@ -865,6 +865,46 @@ export async function listMentorshipsForAthlete(
   );
 }
 
+/**
+ * WHAT A FAMILY IS SENT ABOUT A PAIRING (audit F-11).
+ *
+ * A pairing row names two children. An athlete or parent reading one of them
+ * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
+ * athlete is denied other athlete records, a parent unrelated ones). So the
+ * other child's athlete id is not sent, and neither is the coach's note on the
+ * pairing. The names and dates stay: the screen shows them, and whether the
+ * other child's full name should stay is a question with the owner. The asked-
+ * about child's own id stays in whichever column is theirs, which is how the
+ * screen tells which side of the pairing it is on.
+ *
+ * Named fields, never a spread (the contract familyRecordView.ts states): a
+ * column a later change adds to the row reaches a family only if it is
+ * written in here.
+ */
+export interface FamilyMentorship {
+  mentorship_id: string;
+  mentor_athlete_id: string | null;
+  mentor_name: string;
+  mentee_athlete_id: string | null;
+  mentee_name: string;
+  started_on: string;
+  ended_on: string | null;
+  note: null;
+}
+
+export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMentorship {
+  return {
+    mentorship_id: row.mentorship_id,
+    mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
+    mentor_name: row.mentor_name,
+    mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
+    mentee_name: row.mentee_name,
+    started_on: row.started_on,
+    ended_on: row.ended_on,
+    note: null,
+  };
+}
+
 const UNIQUE_VIOLATION = '23505';
 
 export class MentorshipAlreadyOpenError extends Error {
