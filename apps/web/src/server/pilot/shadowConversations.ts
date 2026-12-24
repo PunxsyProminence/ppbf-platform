@@ -1582,28 +1582,35 @@ interface RecordedNames {
 }
 
 /**
+ * A typed name with an "@" joined to text on both sides reads like a login address. In this app
+ * an account id IS the login address, so this list never prints such a name: it reads as not
+ * recorded. Only this response applies it; the rule for what may be typed is not changed here.
+ */
+const LOGIN_SHAPED_NAME = /\S@\S/;
+
+/**
  * One name from the recorded ones: the athlete record, then the typed staff name (read through
- * bareTypedStaffName, as every staff list reads it), then the parent record. Null when none is
- * recorded; the screen then says so beside the role.
+ * bareTypedStaffName, as every staff list reads it, and dropped when it is login-shaped), then
+ * the parent record. Null when none is recorded; the screen then says so beside the role.
  */
 function recordedReviewPersonName(names: RecordedNames): string | null {
   const athlete = names.athlete_name?.trim();
   if (athlete) return athlete;
   const staff = bareTypedStaffName(names.staff_name);
-  if (staff) return staff;
+  if (staff && !LOGIN_SHAPED_NAME.test(staff)) return staff;
   return names.parent_name?.trim() || null;
 }
 
+/** The ticket's own columns as the list selects them: no account_id, and reviewed_by only as a yes/no. */
 type HumanReviewRow = {
   review_id: string;
   conversation_id: string | null;
-  account_id: string;
   category: string;
   severity: 'moderate' | 'high' | 'critical';
   summary: string;
   status: ShadowReviewStatus;
   metadata: Record<string, unknown> | null;
-  reviewed_by: string | null;
+  reviewed: boolean;
   reviewed_at: Date | string | null;
   created_at: Date | string;
 };
@@ -1612,29 +1619,59 @@ type PersonColumns<P extends string> = {
   [K in `${P}_role` | `${P}_athlete_name` | `${P}_staff_name` | `${P}_parent_name`]: string | null;
 };
 
+/** How far before its ticket the words behind it can be, when nothing stored says when they were. */
+const REVIEW_WORDS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The instant the list reads a ticket's age band at. ONE RULE: the earliest instant the words
+ * behind the ticket can have been written, because age only goes up, so the earliest instant
+ * gives the younger reading and a minor's words never read adult.
+ *  1. The answer the ticket names, when it is still stored: its own time, exactly as
+ *     loadHumanReviewExchange reads it, so the list and the exchange panel agree.
+ *  2. Otherwise (the ticket names no answer, or the answer is gone), the start of the ticket's
+ *     conversation, when its row is still stored: no words in it are older than that.
+ *  3. Otherwise (the chat was cleared before the ticket was written, or purged since), 24 hours
+ *     before the ticket. The ticket is written at the end of the same request or job that wrote
+ *     the words (chat/route.ts, shadowJobProcessor.ts), seconds later; 24 hours is far past that.
+ * The cost, in the direction OD-2026-10-04-010 sets (unknown age is treated as a minor's): a
+ * ticket with no stored answer, written within a day of an 18th birthday or in a conversation
+ * begun before it, reads under 18.
+ */
+function reviewTicketWordsInstant(
+  answerAt: Date | string | null,
+  conversationAt: Date | string | null,
+  ticketAt: Date | string,
+): Date {
+  if (answerAt !== null) return new Date(answerAt);
+  if (conversationAt !== null) return new Date(conversationAt);
+  return new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
+}
+
 /**
  * The age band of the person a ticket is about, when their record carries a date of birth: only
  * an athlete record does. Read as loadHumanReviewExchange reads it (isMinor; a missing date of
- * birth is 'age_not_on_record', never adult) and AT THE SAME INSTANT: the time of the answer the
- * ticket names, so the list and the exchange panel never disagree about the same words. The
- * ticket is written after that answer, so on the night before an 18th birthday the ticket's own
- * time can already read adult for a minor's words. Only a ticket that names no stored answer
- * falls back to its own time. An athlete login whose record cannot be read here (none, or
- * deleted) is 'age_not_on_record' too, which the screen reads as under 18 (OD-2026-10-04-010).
- * Null for anyone else (a guardian, a coach).
+ * birth is 'age_not_on_record', never adult), at the instant reviewTicketWordsInstant gives. An
+ * athlete login whose record cannot be read here (none, or deleted) is 'age_not_on_record' too,
+ * which the screen reads as under 18 (OD-2026-10-04-010). Null for anyone else (a guardian, a
+ * coach).
  */
 function reviewTicketAgeBand(
   role: string | null,
   athleteName: string | null,
   dob: string | null,
-  at: Date | string,
+  at: Date,
 ): ShadowReviewSubjectAgeBand | null {
   if (athleteName === null) return role === 'athlete' ? 'age_not_on_record' : null;
   if (!dob) return 'age_not_on_record';
-  return isMinor(dob, new Date(at)) ? 'under_18' : 'adult';
+  return isMinor(dob, at) ? 'under_18' : 'adult';
 }
 
-/** A ticket as the review screen reads it: the row, plus who it is about and who last touched it, by recorded name and role. */
+/**
+ * A ticket as the review screen reads it. EXPLICIT ALLOWLIST: listHumanReviews sets each of
+ * these fields by name and nothing else. In this app an account id is the login address, so
+ * neither the ticket's account_id nor reviewed_by is sent: the person and whoever last touched
+ * the ticket are given by recorded name and role, and `reviewed` says whether anyone has.
+ */
 export interface ShadowHumanReviewListItem extends HumanReviewRow {
   account_name: string | null;
   account_role: string | null;
@@ -1675,14 +1712,19 @@ export async function listHumanReviews(
   const rows = await query<
     HumanReviewRow
     & PersonColumns<'person'>
-    & { person_athlete_dob: string | null; answer_created_at: Date | string | null }
+    & {
+      person_athlete_dob: string | null;
+      answer_created_at: Date | string | null;
+      conversation_created_at: Date | string | null;
+    }
     & PersonColumns<'reviewer'>
   >(
     // answer_created_at: the answer the ticket names, found exactly as loadHumanReviewExchange
     // finds it (the metadata's assistantMessageId, only when it is uuid-shaped, in the ticket's
-    // own conversation and organization), for the age band (reviewTicketAgeBand).
-    `select q.review_id, q.conversation_id, q.account_id, q.category, q.severity, q.summary,
-            q.status, q.metadata, q.reviewed_by, q.reviewed_at, q.created_at,
+    // own conversation and organization); conversation_created_at: that conversation's start, in
+    // the same organization. Both only for the age band (reviewTicketWordsInstant).
+    `select q.review_id, q.conversation_id, q.category, q.severity, q.summary,
+            q.status, q.metadata, q.reviewed_by is not null as reviewed, q.reviewed_at, q.created_at,
             (select ans.created_at
                from pilot.shadow_chat_messages ans
               where ans.message_id = case when q.metadata->>'assistantMessageId' ~* $5
@@ -1690,6 +1732,10 @@ export async function listHumanReviews(
                 and ans.conversation_id = q.conversation_id
                 and ans.organization_id = q.organization_id
                 and ans.role = 'assistant') as answer_created_at,
+            (select conv.created_at
+               from pilot.shadow_chat_sessions conv
+              where conv.conversation_id = q.conversation_id
+                and conv.organization_id = q.organization_id) as conversation_created_at,
             ${reviewPersonColumnsSql('account_id', 'person')},
             ${reviewPersonColumnsSql('reviewed_by', 'reviewer')}
      from pilot.shadow_human_review_queue q
@@ -1706,31 +1752,35 @@ export async function listHumanReviews(
      limit ${SHADOW_REVIEW_PAGE_SIZE}`,
     [organizationId, status, allowance, after, UUID_SHAPE.source],
   );
-  return rows.map((row) => {
-    const {
-      answer_created_at,
-      person_role, person_athlete_name, person_athlete_dob, person_staff_name, person_parent_name,
-      reviewer_role, reviewer_athlete_name, reviewer_staff_name, reviewer_parent_name,
-      ...review
-    } = row;
-    const touched = review.reviewed_by !== null;
-    return {
-      ...review,
-      account_name: recordedReviewPersonName({
-        athlete_name: person_athlete_name, staff_name: person_staff_name, parent_name: person_parent_name,
-      }),
-      account_role: person_role,
-      account_age_band: reviewTicketAgeBand(
-        person_role, person_athlete_name, person_athlete_dob, answer_created_at ?? review.created_at,
-      ),
-      reviewer_name: touched
-        ? recordedReviewPersonName({
-          athlete_name: reviewer_athlete_name, staff_name: reviewer_staff_name, parent_name: reviewer_parent_name,
-        })
-        : null,
-      reviewer_role: touched ? reviewer_role : null,
-    };
-  });
+  // Field by field (ShadowHumanReviewListItem): nothing the row carries is passed on unnamed.
+  return rows.map((row): ShadowHumanReviewListItem => ({
+    review_id: row.review_id,
+    conversation_id: row.conversation_id,
+    category: row.category,
+    severity: row.severity,
+    summary: row.summary,
+    status: row.status,
+    metadata: row.metadata,
+    reviewed: row.reviewed === true,
+    reviewed_at: row.reviewed_at,
+    created_at: row.created_at,
+    account_name: recordedReviewPersonName({
+      athlete_name: row.person_athlete_name, staff_name: row.person_staff_name, parent_name: row.person_parent_name,
+    }),
+    account_role: row.person_role,
+    account_age_band: reviewTicketAgeBand(
+      row.person_role,
+      row.person_athlete_name,
+      row.person_athlete_dob,
+      reviewTicketWordsInstant(row.answer_created_at, row.conversation_created_at, row.created_at),
+    ),
+    reviewer_name: row.reviewed === true
+      ? recordedReviewPersonName({
+        athlete_name: row.reviewer_athlete_name, staff_name: row.reviewer_staff_name, parent_name: row.reviewer_parent_name,
+      })
+      : null,
+    reviewer_role: row.reviewed === true ? row.reviewer_role : null,
+  }));
 }
 
 export type ShadowReviewSubjectAgeBand = 'under_18' | 'adult' | 'age_not_on_record';
@@ -1755,7 +1805,8 @@ export interface ShadowReviewExchangeMessage {
 export type ShadowReviewExchange =
   | {
       recorded: true;
-      subject: { accountId: string; role: string | null; ageBand: ShadowReviewSubjectAgeBand };
+      /** No account id: in this app it is the login address. The audit row keeps it (subjectAccountId). */
+      subject: { role: string | null; ageBand: ShadowReviewSubjectAgeBand };
       userMessage: ShadowReviewExchangeMessage | null;
       assistantMessage: ShadowReviewExchangeMessage & { responseState: ShadowStoredResponseState | null };
     }
@@ -1903,7 +1954,7 @@ export async function loadHumanReviewExchange(input: {
 
     return {
       recorded: true,
-      subject: { accountId: row.account_id, role: subjectRow?.role ?? null, ageBand },
+      subject: { role: subjectRow?.role ?? null, ageBand },
       userMessage: userRow
         ? { messageId: userRow.message_id, content: userRow.content, createdAt: userRow.created_at.toISOString() }
         : null,

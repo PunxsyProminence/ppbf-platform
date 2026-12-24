@@ -57,7 +57,8 @@ import { roleWords } from '@/src/shared/roleWords';
  * WHO A TICKET IS ABOUT is printed by the name the gym recorded and the role, both resolved by
  * the server in the session's gym (listHumanReviews), and the age band when the person's athlete
  * record gives one; with no recorded name, the role and "name not recorded". The same, without
- * an age band, for whoever last touched it. No login or account id is printed.
+ * an age band, for whoever last touched it. No login or account id is printed, and the server
+ * sends none (in this app the account id is the login address).
  *
  * ORDERING is the server's, not this page's: listHumanReviews sorts
  * critical -> high -> moderate, then oldest first within a severity. The oldest
@@ -88,13 +89,13 @@ type Severity = 'critical' | 'high' | 'moderate';
 interface HumanReview {
   review_id: string;
   conversation_id: string | null;
-  account_id: string;
   category: string;
   severity: Severity;
   summary: string;
   status: ReviewStatus;
   metadata: Record<string, unknown> | null;
-  reviewed_by: string | null;
+  /** Whether anyone has touched the ticket. The server sends no account id: in this app it is the login. */
+  reviewed: boolean;
   reviewed_at: string | null;
   created_at: string;
   /** The recorded name and role of the person the ticket is about, resolved by the server in the session's gym. */
@@ -117,7 +118,7 @@ interface ExchangeMessage {
 type ReviewExchange =
   | {
       recorded: true;
-      subject: { accountId: string; role: string | null; ageBand: 'under_18' | 'adult' | 'age_not_on_record' };
+      subject: { role: string | null; ageBand: 'under_18' | 'adult' | 'age_not_on_record' };
       userMessage: ExchangeMessage | null;
       assistantMessage: ExchangeMessage & { responseState: 'ok' | 'filtered' | null };
     }
@@ -545,7 +546,7 @@ function ShadowReviewsConsole() {
                   <dt className="t-eyebrow">Person</dt>
                   <dd className="t-body">{personLabel(review.account_name, review.account_role, review.account_age_band)}</dd>
                 </div>
-                {review.reviewed_by && (
+                {review.reviewed && (
                   <div>
                     <dt className="t-eyebrow">Last touched by</dt>
                     <dd className="t-data">

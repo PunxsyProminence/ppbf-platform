@@ -403,9 +403,9 @@ describe('listOwnRememberedFacts: a person reads their own SHADOW memory', () =>
 
 describe('listHumanReviews: who a ticket is about, by recorded name and role (U-14)', () => {
   const row = (overrides: Record<string, unknown> = {}) => ({
-    review_id: 'r-1', conversation_id: null, account_id: 'login-a@example.test', category: 'c', severity: 'high',
-    summary: 's', status: 'open', metadata: {}, reviewed_by: null, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
-    answer_created_at: null,
+    review_id: 'r-1', conversation_id: null, category: 'c', severity: 'high',
+    summary: 's', status: 'open', metadata: {}, reviewed: false, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
+    answer_created_at: null, conversation_created_at: null,
     person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
     reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
     ...overrides,
@@ -435,11 +435,35 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     expect(sql.match(/deleted_account\.account_id = q\.reviewed_by/g)).toHaveLength(3);
   });
 
+  it('sends an explicit allowlist: no account_id and no reviewed_by, which in this app are logins', async () => {
+    mockedQuery.mockResolvedValueOnce([]);
+    await listHumanReviews('org-a', 'open');
+    const [sql] = mockedQuery.mock.calls[0] as [string, unknown[]];
+    // Neither login column is selected as a column; reviewed_by only as a yes/no.
+    expect(sql).toMatch(/select q\.review_id, q\.conversation_id, q\.category,/);
+    expect(sql).toContain('q.reviewed_by is not null as reviewed');
+
+    // Even a row that carried them (a widened select) passes neither on.
+    mockedQuery.mockResolvedValueOnce([
+      row({ account_id: 'login-a@example.test', reviewed_by: 'office-b@example.test', reviewed: true, reviewer_role: 'admin' }),
+    ]);
+    const [review] = await listHumanReviews('org-a', 'in_review');
+    expect(Object.keys(review).sort()).toEqual([
+      'account_age_band', 'account_name', 'account_role', 'category', 'conversation_id', 'created_at', 'metadata',
+      'review_id', 'reviewed', 'reviewed_at', 'reviewer_name', 'reviewer_role', 'severity', 'status', 'summary',
+    ]);
+    expect(review.reviewed).toBe(true);
+    expect(JSON.stringify(review)).not.toContain('@example.test');
+  });
+
   it('names a person by the athlete record, else the typed staff name, else the parent record, else nothing', async () => {
     mockedQuery.mockResolvedValueOnce([
       row({ review_id: 'athlete', person_athlete_name: ' Sample Athlete ', person_staff_name: 'Sample Staff', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'staff', person_role: 'coach', person_staff_name: 'Coach Sample Coach', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'title-only', person_role: 'coach', person_staff_name: 'Coach', person_parent_name: 'Sample Guardian' }),
+      // A typed staff name shaped like a login address is not printed here: it reads as not recorded.
+      row({ review_id: 'login-shaped', person_role: 'coach', person_staff_name: 'Coach typed.name@example.test' }),
+      row({ review_id: 'at-sign-spaced', person_role: 'coach', person_staff_name: 'Sam @ Front Desk' }),
       row({ review_id: 'parent', person_role: 'parent', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'none', person_role: 'parent', person_parent_name: '   ' }),
       row({ review_id: 'no-role', person_role: null }),
@@ -449,13 +473,14 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['athlete', 'Sample Athlete', 'athlete'],
       ['staff', 'Sample Coach', 'coach'],
       ['title-only', 'Sample Guardian', 'coach'],
+      ['login-shaped', null, 'coach'],
+      ['at-sign-spaced', 'Sam @ Front Desk', 'coach'],
       ['parent', 'Sample Guardian', 'parent'],
       ['none', null, 'parent'],
       ['no-role', null, null],
     ]);
     for (const review of reviews) {
       expect(Object.keys(review).filter((key) => /^person_|_(athlete|staff|parent)_name$|_dob$/.test(key))).toEqual([]);
-      expect(review.account_name ?? '').not.toContain('login-a');
     }
   });
 
@@ -483,26 +508,40 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         answer_created_at: new Date('2026-06-01T03:59:00Z'),
         created_at: new Date('2026-06-01T04:01:00Z'),
       }),
-      // A ticket that names no stored answer falls back to its own time.
-      row({
-        review_id: 'no-answer',
-        person_athlete_name: 'Sample Athlete',
-        person_athlete_dob: '2008-06-01',
-        answer_created_at: null,
-        created_at: new Date('2026-06-01T04:01:00Z'),
-      }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
-    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
-      ['edge', 'under_18'],
-      ['no-answer', 'adult'],
-    ]);
+    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([['edge', 'under_18']]);
     expect(Object.keys(reviews[0])).not.toContain('answer_created_at');
   });
 
-  it('gives the age band only from an athlete record, at the time of the ticket when it names no answer, and a missing date of birth is never adult', async () => {
+  it('with no stored answer, reads the band at the earliest instant the words can be: the conversation start, else 24 h before the ticket', async () => {
+    // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone). Every ticket here names no stored answer.
+    const edge = (review_id: string, overrides: Record<string, unknown>) => row({
+      review_id, person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', answer_created_at: null, ...overrides,
+    });
     mockedQuery.mockResolvedValueOnce([
-      // 18 on 2026-06-01: a minor when the ticket was written, whatever the date today.
+      // The conversation is still stored: no words in it are older than its start.
+      edge('conversation-before', { conversation_created_at: new Date('2026-05-31T20:00:00Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
+      edge('conversation-after', { conversation_created_at: new Date('2026-06-01T04:00:30Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
+      // Cleared or purged: nothing stored says when, so 24 hours before the ticket.
+      edge('gone-within-a-day', { created_at: new Date('2026-06-01T04:01:00Z') }),
+      edge('gone-just-within', { created_at: new Date('2026-06-02T03:59:59Z') }),
+      edge('gone-past-a-day', { created_at: new Date('2026-06-02T04:00:01Z') }),
+    ]);
+    const reviews = await listHumanReviews('org-a', 'open');
+    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
+      ['conversation-before', 'under_18'],
+      ['conversation-after', 'adult'],
+      ['gone-within-a-day', 'under_18'],
+      ['gone-just-within', 'under_18'],
+      ['gone-past-a-day', 'adult'],
+    ]);
+    expect(Object.keys(reviews[0])).not.toContain('conversation_created_at');
+  });
+
+  it('gives the age band only from an athlete record, and a missing date of birth is never adult', async () => {
+    mockedQuery.mockResolvedValueOnce([
+      // 18 on 2026-06-01: a minor when the words were written, whatever the date today.
       row({ review_id: 'minor-then', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', created_at: new Date('2026-05-31T16:00:00Z') }),
       row({ review_id: 'adult', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2000-01-01' }),
       row({ review_id: 'no-dob', person_athlete_name: 'Sample Athlete', person_athlete_dob: null }),
@@ -523,14 +562,16 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
 
   it('names the last reviewer the same way, and nobody when no one has touched the ticket', async () => {
     mockedQuery.mockResolvedValueOnce([
-      row({ review_id: 'touched', reviewed_by: 'office-b@example.test', reviewer_role: 'organization_admin', reviewer_staff_name: 'Sample Office' }),
-      row({ review_id: 'unnamed', reviewed_by: 'office-b@example.test', reviewer_role: 'admin' }),
+      row({ review_id: 'touched', reviewed: true, reviewer_role: 'organization_admin', reviewer_staff_name: 'Sample Office' }),
+      row({ review_id: 'unnamed', reviewed: true, reviewer_role: 'admin' }),
+      row({ review_id: 'login-shaped', reviewed: true, reviewer_role: 'admin', reviewer_staff_name: 'office.b@example.test' }),
       row({ review_id: 'untouched', reviewer_role: 'admin', reviewer_staff_name: 'Should Not Show' }),
     ]);
     const reviews = await listHumanReviews('org-a', 'in_review');
     expect(reviews.map((r) => [r.review_id, r.reviewer_name, r.reviewer_role])).toEqual([
       ['touched', 'Sample Office', 'organization_admin'],
       ['unnamed', null, 'admin'],
+      ['login-shaped', null, 'admin'],
       ['untouched', null, null],
     ]);
   });
@@ -595,7 +636,7 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
 
     expect(result).toEqual({
       recorded: true,
-      subject: { accountId: 'athlete-9', role: 'athlete', ageBand: 'under_18' },
+      subject: { role: 'athlete', ageBand: 'under_18' },
       userMessage: { messageId: USER_ID, content: 'my chest hurts when i skip', createdAt: '2026-08-01T12:00:00.000Z' },
       assistantMessage: {
         messageId: ASSISTANT_ID,

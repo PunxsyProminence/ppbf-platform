@@ -279,7 +279,12 @@ describe('Overflow B: the overflow write and the two staff lists (OD-2026-12-20-
     expect((await patch('resolved')).status).toBe(200);
     const resolved = (await list('?list=overflow&status=resolved')).body.reviews ?? [];
     expect(ids(resolved)).toEqual([reviewId]);
-    expect(resolved[0]?.reviewed_by).toBe(ADMIN_A);
+    // Touched, and by whom in role only: the response carries no account id (in this app, the login).
+    expect(resolved[0]).toEqual(expect.objectContaining({ reviewed: true, reviewer_role: 'organization_admin' }));
+    expect(resolved[0]).not.toHaveProperty('reviewed_by');
+    expect(resolved[0]).not.toHaveProperty('account_id');
+    expect(JSON.stringify(resolved)).not.toContain(ADMIN_A);
+    expect(JSON.stringify(resolved)).not.toContain(MEMBER_A);
     // Handling it does not move it onto the normal list.
     expect(ids((await list('?status=resolved')).body.reviews)).toEqual([]);
 
@@ -398,6 +403,18 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
   const DEPARTED = 'acct-names-departed-coach';
   const DELETED_GUARDIAN = 'acct-names-deleted-guardian';
   const DELETED_ADMIN = 'acct-names-deleted-admin';
+  const LOGIN_SHAPED_COACH = 'acct-names-login-shaped-coach';
+  const SEEDED_ACCOUNTS = [
+    MEMBER_A, MEMBER_B, ADMIN_A, ADMIN_B, ATHLETE, DELETED_ATHLETE, COACH, OTHER_GYM_TYPED, OTHER_GYM_GUARDIAN,
+    LOGIN_ONLY, REROLED, DEPARTED, DELETED_GUARDIAN, DELETED_ADMIN, LOGIN_SHAPED_COACH,
+  ];
+
+  /** In this app an account id is the login address: no response text carries either. */
+  function expectNoLoginOrAccountId(body: unknown): void {
+    const text = JSON.stringify(body);
+    expect(text).not.toContain('@example.test');
+    for (const account of SEEDED_ACCOUNTS) expect(text).not.toContain(account);
+  }
 
   async function seedPeople(client: Client): Promise<void> {
     await client.query(
@@ -450,6 +467,21 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
          ($1, 'par-names-3', $5, 'Sample Second Guardian'), ($1, 'par-names-4', $6, 'Deleted Guardian Name')`,
       [ORG_A, ORG_B, MEMBER_A, OTHER_GYM_GUARDIAN, REROLED, DELETED_GUARDIAN],
     );
+    // A coach whose typed name is shaped like a login address.
+    await client.query(
+      `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider)
+       values ($1, 'login.shaped.coach@example.test', 'coach', $2, 'microsoft')`,
+      [LOGIN_SHAPED_COACH, ORG_A],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      [LOGIN_SHAPED_COACH, ORG_A],
+    );
+    await client.query(
+      `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
+       values ($1, $2, 'Coach typed.name@example.test')`,
+      [ORG_A, LOGIN_SHAPED_COACH],
+    );
   }
 
   test("each ticket carries the person's recorded name and role from the caller's gym, and never a login", async () => {
@@ -459,6 +491,7 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       [ATHLETE, 'athlete'], [MEMBER_A, 'guardian'], [COACH, 'coach'], [DELETED_ATHLETE, 'deleted athlete'],
       [OTHER_GYM_TYPED, 'typed elsewhere'], [OTHER_GYM_GUARDIAN, 'guardian elsewhere'], [LOGIN_ONLY, 'login only'],
       [REROLED, 'reroled'], [DEPARTED, 'departed'], [DELETED_GUARDIAN, 'deleted guardian'],
+      [LOGIN_SHAPED_COACH, 'login-shaped name'],
     ] as const) {
       await queueHumanReview(ticket(ORG_A, account, summary));
     }
@@ -488,6 +521,8 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       reroled: { name: 'Sample Second Guardian', role: 'parent', band: null },
       // A coach who has left is not named by the name the gym once typed (storedStaffNameSql's gate).
       departed: { name: null, role: 'coach', band: null },
+      // A typed name shaped like a login address is not printed: the role and "name not recorded".
+      'login-shaped name': { name: null, role: 'coach', band: null },
     });
     for (const row of page.body.reviews ?? []) {
       expect({ reviewer: row.reviewer_name, role: row.reviewer_role }).toEqual({ reviewer: null, role: null });
@@ -501,6 +536,14 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(text).not.toContain('Typed Departed Coach');
     expect(text).not.toContain('Deleted Guardian Name');
     expect(text).not.toContain('Child Of Reroled Login');
+    expect(text).not.toContain('typed.name');
+    // No login and no account id anywhere in the response, for any ticket.
+    expectNoLoginOrAccountId(page.body);
+    for (const row of page.body.reviews ?? []) {
+      expect(row).not.toHaveProperty('account_id');
+      expect(row).not.toHaveProperty('reviewed_by');
+      expect(row.reviewed).toBe(false);
+    }
     // The raw name columns are not sent alongside the resolved one.
     expect(Object.keys(page.body.reviews?.[0] ?? {}).filter((key) => /^person_|_(athlete|staff|parent)_name$|_dob$/.test(key))).toEqual([]);
   });
@@ -542,8 +585,91 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(row).toEqual(expect.objectContaining({ review_id: reviewId, account_age_band: 'under_18' }));
     expect(Object.keys(row ?? {})).not.toContain('answer_created_at');
 
-    const exchange = await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`));
-    expect((await exchange.json()).exchange.subject.ageBand).toBe('under_18');
+    const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`))).json();
+    expect(exchange.exchange.subject).toEqual({ role: 'athlete', ageBand: 'under_18' });
+    expectNoLoginOrAccountId(exchange);
+    // The audit row still records whose words were read.
+    const audit = await client.query(
+      `select details->>'subjectAccountId' as subject from pilot.audit_events where event_type = 'shadow_review_exchange_read'`,
+    );
+    expect(audit.rows).toEqual([{ subject: ATHLETE }]);
+  });
+
+  test('with the answer cleared or purged, the band is read at the earliest instant the words can be', async () => {
+    // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone, EDT). The tickets are written at 04:01Z.
+    const client = await freshDatabase('review_names_birthday_gone');
+    await seedPeople(client);
+    await client.query(
+      `update pilot.athletes set dob = '2008-06-01' where organization_id = $1 and athlete_id = $2`,
+      [ORG_A, ATHLETE_ID],
+    );
+    const conversation = (conversationId: string, startedAt: string) => client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+       values ($1, $2, $3, 'chat', $4)`,
+      [conversationId, ORG_A, ATHLETE, startedAt],
+    );
+    const stamp = (reviewId: string, at: string) => client.query(
+      'update pilot.shadow_human_review_queue set created_at = $2 where review_id = $1',
+      [reviewId, at],
+    );
+
+    // Purged: the conversation and its answer are deleted after the ticket; the ticket keeps no conversation.
+    const purgedConversation = '00000000-0000-4000-8000-00000000d001';
+    const purgedAnswer = '00000000-0000-4000-8000-0000000000d1';
+    await conversation(purgedConversation, '2026-05-31 20:00:00+00');
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ($1, $2, $3, $4, 'assistant', 'the answer', 'ok', '2026-06-01 03:59:00+00')`,
+      [purgedAnswer, purgedConversation, ORG_A, ATHLETE],
+    );
+    const purged = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'purged', { metadata: { assistantMessageId: purgedAnswer } }),
+      conversationId: purgedConversation,
+    });
+    await client.query('delete from pilot.shadow_chat_sessions where conversation_id = $1', [purgedConversation]);
+
+    // Cleared before the ticket was written: the ticket is kept without the chat.
+    const cleared = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'cleared', { metadata: { assistantMessageId: '00000000-0000-4000-8000-0000000000d2' } }),
+      conversationId: '00000000-0000-4000-8000-00000000d002',
+    });
+
+    // The conversation is kept and the ticket names no answer: read at the conversation's start.
+    await conversation('00000000-0000-4000-8000-00000000d003', '2026-05-31 20:00:00+00');
+    const begunBefore = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'conversation begun before'), conversationId: '00000000-0000-4000-8000-00000000d003',
+    });
+    await conversation('00000000-0000-4000-8000-00000000d004', '2026-06-01 04:00:30+00');
+    const begunAfter = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'conversation begun after'), conversationId: '00000000-0000-4000-8000-00000000d004',
+    });
+    for (const reviewId of [purged, cleared, begunBefore, begunAfter]) await stamp(reviewId, '2026-06-01 04:01:00+00');
+
+    // Nothing stored, and the ticket a day and a second past the birthday: adult.
+    const late = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, a day later'));
+    await stamp(late, '2026-06-02 04:00:01+00');
+
+    const stored = await client.query(
+      'select summary, conversation_id from pilot.shadow_human_review_queue where review_id = any($1::uuid[]) order by summary',
+      [[purged, cleared]],
+    );
+    expect(stored.rows).toEqual([
+      { summary: 'cleared', conversation_id: null },
+      { summary: 'purged', conversation_id: null },
+    ]);
+
+    signIn(ADMIN_A, ORG_A);
+    const page = await list('?status=open');
+    expect(page.status).toBe(200);
+    expect(Object.fromEntries((page.body.reviews ?? []).map((row) => [row.summary, row.account_age_band]))).toEqual({
+      purged: 'under_18',
+      cleared: 'under_18',
+      'conversation begun before': 'under_18',
+      'conversation begun after': 'adult',
+      'gone, a day later': 'adult',
+    });
+    expect(Object.keys(page.body.reviews?.[0] ?? {})).not.toContain('conversation_created_at');
+    expectNoLoginOrAccountId(page.body);
   });
 
   test('whoever last touched a ticket is named the same way', async () => {
@@ -564,12 +690,15 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       account_role: 'athlete',
       reviewer_name: 'Sample Office',
       reviewer_role: 'organization_admin',
+      reviewed: true,
     }));
+    expectNoLoginOrAccountId(row);
 
     // A reviewer who has since been deleted is named by nothing; the role stays.
     await client.query('update pilot.shadow_human_review_queue set reviewed_by = $1 where review_id = $2', [DELETED_ADMIN, reviewId]);
     const [after] = (await list('?status=in_review')).body.reviews ?? [];
     expect(after).toEqual(expect.objectContaining({ reviewer_name: null, reviewer_role: 'organization_admin' }));
     expect(JSON.stringify(after)).not.toContain('Typed Deleted Admin');
+    expectNoLoginOrAccountId(after);
   });
 });

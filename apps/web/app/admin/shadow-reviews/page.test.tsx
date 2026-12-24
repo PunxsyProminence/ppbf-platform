@@ -44,13 +44,12 @@ function ticket(overrides: Record<string, unknown> = {}) {
   return {
     review_id: 'rev-1',
     conversation_id: 'conv-1',
-    account_id: 'acct-9',
     category: 'urgent_personal_symptom',
     severity: 'critical',
     summary: 'A SHADOW chat request was withheld by the pre-generation safety boundary.',
     status: 'open',
     metadata: { classification: 'urgent_personal_symptom', safetyReasons: ['chest_pain'] },
-    reviewed_by: null,
+    reviewed: false,
     reviewed_at: null,
     created_at: '2026-08-01T12:00:00.000Z',
     ...overrides,
@@ -249,7 +248,7 @@ test('a triage decision is sent as the transition the route accepts, then the qu
 
 test('nothing on the page re-opens a ticket', async () => {
   fetchMock.mockResolvedValueOnce(
-    jsonResponse({ reviews: [ticket({ status: 'in_review', reviewed_by: 'acct-admin' })] }),
+    jsonResponse({ reviews: [ticket({ status: 'in_review', reviewed: true })] }),
   );
 
   render(<ShadowReviewsPage />);
@@ -263,7 +262,7 @@ test('nothing on the page re-opens a ticket', async () => {
 
 test('a closed ticket carries no controls', async () => {
   fetchMock.mockResolvedValueOnce(
-    jsonResponse({ reviews: [ticket({ status: 'resolved', reviewed_by: 'acct-admin' })] }),
+    jsonResponse({ reviews: [ticket({ status: 'resolved', reviewed: true })] }),
   );
 
   render(<ShadowReviewsPage />);
@@ -275,48 +274,44 @@ test('a closed ticket carries no controls', async () => {
 /**
  * U-14 (UI walk 2026-12-23): a ticket named its person only by the raw login in a code box. It
  * now prints the name the gym recorded and the role, both resolved by the server; with no
- * recorded name, the role and "name not recorded". The login and the account id are never
- * printed, for the person or for whoever last touched the ticket. The logins below are
- * synthetic and email-shaped, as live logins are.
+ * recorded name, the role and "name not recorded". The server sends no login or account id at
+ * all (shadowReviewOverflowList.pg.test.ts checks the route's response); whether anyone has
+ * touched a ticket comes as `reviewed`.
  */
 describe('who a ticket is about', () => {
-  const PERSON_LOGIN = 'member-login-a@example.test';
-  const REVIEWER_LOGIN = 'office-login-b@example.test';
-
   function personCell(row: HTMLElement, term: string): string {
     const dt = within(row).getByText(term);
     return dt.nextElementSibling?.textContent ?? '';
   }
 
-  test('the person is named by the recorded name and role, and the login is not printed', async () => {
+  test('the person is named by the recorded name and role, with no code box', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
-      reviews: [ticket({ account_id: PERSON_LOGIN, account_name: 'Sample Athlete', account_role: 'athlete' })],
+      reviews: [ticket({ account_name: 'Sample Athlete', account_role: 'athlete' })],
     }));
     const { container } = render(<ShadowReviewsPage />);
     const row = await screen.findByRole('listitem');
 
     expect(personCell(row, 'Person')).toBe('Sample Athlete · Athlete');
-    expect(container.textContent).not.toContain(PERSON_LOGIN);
-    expect(container.textContent).not.toContain('member-login-a');
     expect(container.querySelector('code')).toBeNull();
+    // Nobody has touched it.
+    expect(within(row).queryByText('Last touched by')).toBeNull();
   });
 
-  test('with no recorded name, the role and "name not recorded" are shown, never the login', async () => {
+  test('with no recorded name, the role and "name not recorded" are shown', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
       reviews: [
-        ticket({ review_id: 'rev-a', account_id: PERSON_LOGIN, account_name: null, account_role: 'athlete' }),
-        ticket({ review_id: 'rev-b', account_id: PERSON_LOGIN, account_name: '   ', account_role: 'parent' }),
-        ticket({ review_id: 'rev-c', account_id: PERSON_LOGIN, account_name: null, account_role: null }),
+        ticket({ review_id: 'rev-a', account_name: null, account_role: 'athlete' }),
+        ticket({ review_id: 'rev-b', account_name: '   ', account_role: 'parent' }),
+        ticket({ review_id: 'rev-c', account_name: null, account_role: null }),
       ],
     }));
-    const { container } = render(<ShadowReviewsPage />);
+    render(<ShadowReviewsPage />);
     await screen.findAllByRole('listitem');
     const rows = screen.getAllByRole('listitem');
 
     expect(personCell(rows[0], 'Person')).toBe('Athlete · name not recorded');
     expect(personCell(rows[1], 'Person')).toBe('Parent · name not recorded');
     expect(personCell(rows[2], 'Person')).toBe('Role not recorded · name not recorded');
-    expect(container.textContent).not.toContain('member-login-a');
   });
 
   test('the age band is added when the athlete record gives one, worded as the exchange panel words it', async () => {
@@ -336,39 +331,35 @@ describe('who a ticket is about', () => {
     expect(personCell(rows[2], 'Person')).toBe('Sample Guardian · Parent');
   });
 
-  test('whoever last touched the ticket is named the same way, and their login is not printed', async () => {
+  test('whoever last touched the ticket is named the same way', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
       reviews: [
         ticket({
           review_id: 'rev-a',
           status: 'in_review',
-          account_id: PERSON_LOGIN,
           account_name: 'Sample Athlete',
           account_role: 'athlete',
-          reviewed_by: REVIEWER_LOGIN,
+          reviewed: true,
           reviewer_name: 'Sample Office Admin',
           reviewer_role: 'organization_admin',
         }),
         ticket({
           review_id: 'rev-b',
           status: 'in_review',
-          account_id: PERSON_LOGIN,
           account_name: 'Sample Athlete',
           account_role: 'athlete',
-          reviewed_by: REVIEWER_LOGIN,
+          reviewed: true,
           reviewer_name: null,
           reviewer_role: 'admin',
         }),
       ],
     }));
-    const { container } = render(<ShadowReviewsPage />);
+    render(<ShadowReviewsPage />);
     await screen.findAllByRole('listitem');
     const rows = screen.getAllByRole('listitem');
 
     expect(personCell(rows[0], 'Last touched by')).toMatch(/^Sample Office Admin · Gym Admin · /);
     expect(personCell(rows[1], 'Last touched by')).toMatch(/^Gym Admin · name not recorded · /);
-    expect(container.textContent).not.toContain('office-login-b');
-    expect(container.textContent).not.toContain('member-login-a');
   });
 });
 
@@ -497,7 +488,7 @@ test('the page uses the shared admin shell and design-system components, not cla
 describe('the flagged exchange behind a ticket', () => {
   const EXCHANGE = {
     recorded: true,
-    subject: { accountId: 'acct-9', role: 'athlete', ageBand: 'under_18' },
+    subject: { role: 'athlete', ageBand: 'under_18' },
     userMessage: { messageId: 'u1', content: 'my chest hurts when i skip', createdAt: '2026-08-01T12:00:00.000Z' },
     assistantMessage: {
       messageId: 'a1',
@@ -549,7 +540,7 @@ describe('the flagged exchange behind a ticket', () => {
       .mockResolvedValueOnce(jsonResponse({ reviews: [ticket()] }))
       .mockResolvedValueOnce(jsonResponse({
         success: true,
-        exchange: { ...EXCHANGE, subject: { accountId: 'acct-9', role: 'athlete', ageBand: 'age_not_on_record' } },
+        exchange: { ...EXCHANGE, subject: { role: 'athlete', ageBand: 'age_not_on_record' } },
       }));
     render(<ShadowReviewsPage />);
     await screen.findByText(/withheld by the pre-generation safety boundary/);
@@ -563,7 +554,7 @@ describe('the flagged exchange behind a ticket', () => {
       .mockResolvedValueOnce(jsonResponse({ reviews: [ticket()] }))
       .mockResolvedValueOnce(jsonResponse({
         success: true,
-        exchange: { ...EXCHANGE, subject: { accountId: 'acct-9', role: 'coach', ageBand: 'age_not_on_record' } },
+        exchange: { ...EXCHANGE, subject: { role: 'coach', ageBand: 'age_not_on_record' } },
       }));
     render(<ShadowReviewsPage />);
     await screen.findByText(/withheld by the pre-generation safety boundary/);
@@ -597,7 +588,7 @@ describe('the flagged exchange behind a ticket', () => {
   });
 
   test('a closed ticket offers no door to the exchange', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ status: 'resolved', reviewed_by: 'acct-admin', reviewed_at: '2026-08-02T09:00:00.000Z' })] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ reviews: [ticket({ status: 'resolved', reviewed: true, reviewed_at: '2026-08-02T09:00:00.000Z' })] }));
     render(<ShadowReviewsPage />);
     await screen.findByText(/withheld by the pre-generation safety boundary/);
     expect(screen.queryByRole('button', { name: /read the flagged exchange/i })).toBeNull();
@@ -899,7 +890,7 @@ test('a read still in flight when the tab changes cannot refill a cleared panel'
       success: true,
       exchange: {
         recorded: true,
-        subject: { accountId: 'acct-9', role: 'athlete', ageBand: 'under_18' },
+        subject: { role: 'athlete', ageBand: 'under_18' },
         userMessage: { messageId: 'u1', content: 'my chest hurts when i skip', createdAt: '2026-08-01T12:00:00.000Z' },
         assistantMessage: { messageId: 'a1', content: 'Tell a coach now.', createdAt: '2026-08-01T12:00:00.001Z', responseState: 'filtered' },
       },
