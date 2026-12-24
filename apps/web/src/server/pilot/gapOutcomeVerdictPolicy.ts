@@ -29,6 +29,10 @@ import {
 // by field at every depth, as its own plain properties, with no other key.
 // Anything else is refused, so the caller abstains.
 //
+// ONE GATE (round 5, ending ChatGPT F7-F10): the policy accepts only JSON data;
+// anything else is refused before inspection (jsonCopy below). Every entry
+// point passes each input through it once and uses only the copy.
+//
 // ONE GUARDED OPERATION (ChatGPT review F1, #2983): judgeGapOutcome converts
 // and judges together, so no caller can hand it a policy built or changed
 // elsewhere. The converted policy is also deeply frozen, and nothing exported
@@ -146,23 +150,19 @@ export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdi
 
 /**
  * As assertApprovedBar: refused unless the bar and its cited provenance are
- * exactly an approved set, by the same strict check as the scope (ChatGPT
- * review round 3 F6): own keys exact, hidden and symbol keys included, data
- * properties only, at every depth. Records may be plain or null-prototype.
- * A Proxy anywhere, or an inspection that fails, throws ValidationError.
+ * exactly an approved set. Both go through the JSON gate first, so a hidden,
+ * symbol or getter field, a Proxy, an exotic object or a failed inspection
+ * anywhere throws ValidationError like any other mismatch.
  */
 export function assertApprovedGapOutcomeVerdictBar(bar: unknown, citations: unknown): ApprovedGapOutcomeVerdictSet {
-  let approved: ApprovedGapOutcomeVerdictSet | undefined;
-  try {
-    approved = APPROVED_GAP_OUTCOME_VERDICT_SETS.find(
-      (set) => exactData(bar, set.bar, true) && exactData(citations, set.citations, true),
-    );
-  } catch {
-    // An inspection that fails (round 4 F8) is a refusal, never another error.
-    approved = undefined;
-  }
+  const approved = approvedSetFor(jsonCopy(bar), jsonCopy(citations));
   if (!approved) throw new ValidationError('Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001).');
   return approved;
+}
+
+/** The approved set these JSON copies equal, if any. NOT_JSON is not an object, so it equals none. */
+function approvedSetFor(bar: unknown, citations: unknown): ApprovedGapOutcomeVerdictSet | undefined {
+  return APPROVED_GAP_OUTCOME_VERDICT_SETS.find((set) => sameData(bar, set.bar) && sameData(citations, set.citations));
 }
 
 function refuse(reasons: string[]): { readonly state: 'refused'; readonly reasons: readonly string[] } {
@@ -182,16 +182,29 @@ function canonicalUtc(value: unknown): number | null {
   return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
 }
 
-const NOT_PLAIN: unique symbol = Symbol('not plain data');
+const NOT_JSON: unique symbol = Symbol('not JSON data');
 
 /**
- * PROXY GUARD (ChatGPT review round 4 F7): a Proxy can answer reflection one
- * way and ordinary reads another, so no Proxy is inspected at all. Where the
- * runtime offers no util.types.isProxy, every object counts as one: nothing
- * passes (fail closed).
+ * Objects whose kind lives in an internal slot (round 5 F9): a Proxy answers
+ * reflection one way and reads another (round 4 F7), and a boxed primitive,
+ * Date, Map or typed array keeps its kind whatever prototype it is given. They
+ * are judged by util.types, never by prototype or Symbol.toStringTag.
  */
-const isProxy: (value: unknown) => boolean = typeof types?.isProxy === 'function'
-  ? (value) => types.isProxy(value)
+const SLOT_PREDICATES = [
+  'isProxy',
+  'isBoxedPrimitive',
+  'isDate', 'isRegExp', 'isNativeError', 'isPromise',
+  'isMap', 'isSet', 'isWeakMap', 'isWeakSet', 'isMapIterator', 'isSetIterator',
+  'isTypedArray', 'isArrayBuffer', 'isAnyArrayBuffer', 'isDataView',
+  'isGeneratorObject', 'isArgumentsObject', 'isModuleNamespaceObject', 'isExternal',
+] as const;
+const slotTypes = (types ?? {}) as unknown as Readonly<Record<string, ((value: unknown) => boolean) | undefined>>;
+const slotChecks = SLOT_PREDICATES.map((name) => slotTypes[name]);
+// isWeakRef where the runtime has it (Node 22 does not).
+const optionalChecks = [slotTypes.isWeakRef].filter((check) => typeof check === 'function');
+/** Where util.types lacks any predicate above, every object counts as exotic: nothing passes (fail closed). */
+const hasInternalSlots: (value: object) => boolean = slotChecks.every((check) => typeof check === 'function')
+  ? (value) => [...slotChecks, ...optionalChecks].some((check) => check?.(value))
   : () => true;
 
 /**
@@ -201,6 +214,9 @@ const isProxy: (value: unknown) => boolean = typeof types?.isProxy === 'function
  */
 const MAX_DATA_DEPTH = 8;
 
+/** NODE BUDGET (round 5 F10): values below the top, counted as each object's keys are listed; a real ratification has about 50. */
+const MAX_DATA_NODES = 1000;
+
 /** Own keys no record here may carry, at any depth (ChatGPT review round 3 F4). */
 const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototype'];
 
@@ -208,106 +224,78 @@ const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototyp
 const RATIFICATION_FIELDS = ['policyVersion', 'ratifiedByAccountId', 'ratifiedByRole', 'ratifiedAt', 'bar', 'citations'] as const;
 
 /**
- * READ ONCE (Claude review N1, #2983): a copy of plain data, reading each
- * property exactly once and never calling a getter. Records (plain or null
- * prototype), arrays, strings, numbers, booleans, null and undefined are
- * copied; anything else (a Proxy, checked before any reflection, an
- * accessor, a hidden or symbol key, a '__proto__', 'constructor' or
- * 'prototype' key, another prototype such as a Date, a cycle, nesting deeper
- * than MAX_DATA_DEPTH) is NOT_PLAIN. An array must be exactly its elements: every
- * index below its length an own data property, no hole and no other key
- * (round 3 F5), so the copy has the original's length. Records are copied
- * onto null-prototype objects with defineProperty, so no key can set a
- * prototype or reach a setter (round 3 F4). Everything after entry checks and
- * judges the copy, so the caller's object cannot answer one way to the check
- * and another way to the judge.
+ * THE JSON GATE: the policy accepts only JSON data; anything else is refused
+ * before inspection. Returns a read-once copy (Claude review N1), or NOT_JSON.
+ * Allowed: null, booleans, finite numbers, strings, plain arrays and plain
+ * records, nothing else. In order, for each object: no internal slot
+ * (util.types, before any reflection), no deeper than MAX_DATA_DEPTH, never
+ * seen before anywhere in this value (a shared or cyclic reference is
+ * refused, round 5 F10), then an array with prototype Array.prototype whose
+ * own keys are exactly its indices (round 3 F5), or a record with prototype
+ * Object.prototype or null. Every key a string data property, enumerable, not
+ * '__proto__', 'constructor' or 'prototype' (round 3 F4); no getter ever runs.
+ * At most MAX_DATA_NODES values below the top in all. Records are copied onto
+ * null-prototype objects with defineProperty, so no key can set a prototype or
+ * reach a setter. An inspection that throws (a revoked proxy, a throwing trap)
+ * is NOT_JSON too (round 4 F8).
  */
-function plainCopy(value: unknown, ancestors: readonly object[] = []): unknown {
-  if (value === null || value === undefined || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return value;
-  }
-  if (typeof value !== 'object' || isProxy(value)) return NOT_PLAIN;
-  if (ancestors.length > MAX_DATA_DEPTH || ancestors.includes(value)) return NOT_PLAIN;
-  const isArray = Array.isArray(value);
-  const prototype: unknown = Object.getPrototypeOf(value);
-  if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return NOT_PLAIN;
-  const keys = Reflect.ownKeys(value).filter((key) => !(isArray && key === 'length'));
-  let length = 0;
-  if (isArray) {
-    const lengthProperty = Object.getOwnPropertyDescriptor(value, 'length');
-    length = lengthProperty && 'value' in lengthProperty && typeof lengthProperty.value === 'number' ? lengthProperty.value : Number.NaN;
-    if (keys.length !== length) return NOT_PLAIN;
-  }
-  const copy: object = isArray ? [] : Object.create(null);
-  for (const key of keys) {
-    const property = Object.getOwnPropertyDescriptor(value, key);
-    if (typeof key !== 'string' || !property || !('value' in property) || !property.enumerable) return NOT_PLAIN;
-    if (FORBIDDEN_KEYS.includes(key)) return NOT_PLAIN;
-    const index = Number(key);
-    if (isArray && !(Number.isInteger(index) && index >= 0 && index < length && String(index) === key)) return NOT_PLAIN;
-    const inner = plainCopy(property.value, [...ancestors, value]);
-    if (inner === NOT_PLAIN) return NOT_PLAIN;
-    Object.defineProperty(copy, key, { value: inner, enumerable: true, writable: true, configurable: true });
-  }
-  return copy;
-}
-
-/** plainCopy that never throws: an inspection that fails (round 4 F8) is NOT_PLAIN too. */
-function copyOnce(value: unknown): unknown {
+function jsonCopy(value: unknown): unknown {
+  const seen = new Set<object>();
+  let nodes = 0;
+  const copy = (item: unknown, ancestors: readonly object[]): unknown => {
+    if (item === null || typeof item === 'string' || typeof item === 'boolean') return item;
+    if (typeof item === 'number') return Number.isFinite(item) ? item : NOT_JSON;
+    if (typeof item !== 'object' || hasInternalSlots(item) || ancestors.length > MAX_DATA_DEPTH || seen.has(item)) return NOT_JSON;
+    seen.add(item);
+    const isArray = Array.isArray(item);
+    const prototype: unknown = Object.getPrototypeOf(item);
+    if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return NOT_JSON;
+    const length = isArray ? (item as readonly unknown[]).length : 0;
+    const keys = Reflect.ownKeys(item).filter((key) => !(isArray && key === 'length'));
+    nodes += keys.length;
+    if (nodes > MAX_DATA_NODES || (isArray && keys.length !== length)) return NOT_JSON;
+    const result: object = isArray ? [] : Object.create(null);
+    for (const key of keys) {
+      if (typeof key !== 'string' || FORBIDDEN_KEYS.includes(key)) return NOT_JSON;
+      const index = Number(key);
+      if (isArray && !(Number.isInteger(index) && index >= 0 && index < length && String(index) === key)) return NOT_JSON;
+      const property = Object.getOwnPropertyDescriptor(item, key);
+      if (!property || !('value' in property) || !property.enumerable) return NOT_JSON;
+      const inner = copy(property.value, [...ancestors, item]);
+      if (inner === NOT_JSON) return NOT_JSON;
+      Object.defineProperty(result, key, { value: inner, enumerable: true, writable: true, configurable: true });
+    }
+    return result;
+  };
   try {
-    return plainCopy(value);
+    return copy(value, []);
   } catch {
-    return NOT_PLAIN;
+    return NOT_JSON;
   }
 }
 
-/**
- * Exactly the expected data, at every depth: the same prototype (or, with
- * nullRecords, a null one for a record), the same own keys and no other
- * (hidden and symbol keys included), every one a data property exactly as
- * enumerable as expected (an array's length is not), never a getter. Nothing
- * inherited counts.
- */
-function exactData(given: unknown, expected: unknown, nullRecords = false): boolean {
+/** Equal JSON data: the same own keys and values at every depth, an array only where one is expected. */
+function sameData(given: unknown, expected: unknown): boolean {
   if (expected === null || typeof expected !== 'object') return Object.is(given, expected);
-  if (given === null || typeof given !== 'object' || isProxy(given) || Array.isArray(given) !== Array.isArray(expected)) return false;
-  const prototype: unknown = Object.getPrototypeOf(given);
-  if (prototype !== Object.getPrototypeOf(expected) && !(nullRecords && prototype === null && !Array.isArray(given))) return false;
-  const expectedKeys = Reflect.ownKeys(expected);
-  const givenKeys = Reflect.ownKeys(given);
-  return givenKeys.length === expectedKeys.length && expectedKeys.every((key) => {
-    const property = givenKeys.includes(key) ? Object.getOwnPropertyDescriptor(given, key) : undefined;
-    const wanted = Object.getOwnPropertyDescriptor(expected, key);
-    return property !== undefined && wanted !== undefined && 'value' in property && property.enumerable === wanted.enumerable
-      && exactData(property.value, wanted.value, nullRecords);
-  });
+  if (given === null || typeof given !== 'object' || Array.isArray(given) !== Array.isArray(expected)) return false;
+  const record = given as Readonly<Record<string, unknown>>;
+  const keys = Object.keys(expected);
+  return Object.keys(record).length === keys.length
+    && keys.every((key) => Object.hasOwn(record, key) && sameData(record[key], (expected as Readonly<Record<string, unknown>>)[key]));
 }
 
 /**
- * The scope fields the request does not match exactly, then its other keys,
- * then 'prototype' if it is not a plain record. A Proxy request, or one whose
- * inspection fails, is 'request' alone.
+ * The scope fields the request does not match exactly, then its other keys.
+ * A request that is not JSON data is 'request' alone.
  */
 function scopeMisfits(request: unknown, scope: Readonly<Record<string, unknown>>): string[] {
-  try {
-    return requestMisfits(request, scope);
-  } catch {
-    return ['request'];
-  }
-}
-
-function requestMisfits(request: unknown, scope: Readonly<Record<string, unknown>>): string[] {
+  const given = jsonCopy(request);
+  if (given === NOT_JSON) return ['request'];
   const fields = Object.keys(scope);
-  if (request === null || typeof request !== 'object') return fields;
-  if (isProxy(request)) return ['request'];
-  const givenKeys = Reflect.ownKeys(request);
-  const misfits = fields.filter((field) => {
-    const property = givenKeys.includes(field) ? Object.getOwnPropertyDescriptor(request, field) : undefined;
-    return property === undefined || !('value' in property) || !property.enumerable || !exactData(property.value, scope[field]);
-  });
-  const extra = givenKeys.filter((key) => typeof key !== 'string' || !fields.includes(key)).map(String);
-  const prototype = Object.getPrototypeOf(request) === Object.prototype ? [] : ['prototype'];
-  return [...misfits, ...extra, ...prototype];
+  if (given === null || typeof given !== 'object' || Array.isArray(given)) return fields;
+  const record = given as Readonly<Record<string, unknown>>;
+  const misfits = fields.filter((field) => !Object.hasOwn(record, field) || !sameData(record[field], scope[field]));
+  return [...misfits, ...Object.keys(record).filter((key) => !fields.includes(key))];
 }
 
 /** Never throws. Reads only the frozen approved sets. Inspection only: judgeGapOutcome is the one that judges. */
@@ -315,12 +303,13 @@ export function convertGapOutcomeVerdictBar(
   input: RatifiedGapOutcomeVerdictBar | null | undefined,
   request: GapOutcomeVerdictRequest,
 ): GapOutcomeVerdictConversion {
-  return convertCopy(copyOnce(input), request);
+  // No ratification at all (undefined) is the same as null: none stored.
+  return convertCopy(jsonCopy(input ?? null), request);
 }
 
-/** The conversion, on a copy plainCopy already made. */
+/** The conversion, on a copy the JSON gate already made. */
 function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOutcomeVerdictConversion {
-  if (copied === NOT_PLAIN) return refuse(['RATIFICATION_NOT_PLAIN_DATA']);
+  if (copied === NOT_JSON) return refuse(['RATIFICATION_NOT_PLAIN_DATA']);
   const input = copied as Partial<RatifiedGapOutcomeVerdictBar> | null;
   if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') return refuse(['NO_RATIFIED_BAR']);
   // Every field the record's own (round 3 F4): nothing is taken from a prototype.
@@ -332,12 +321,8 @@ function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOut
     return refuse(['NOT_RATIFIED_BY_ORGANIZATION_ADMIN']);
   }
   if (!Array.isArray(input.citations) || input.citations.length === 0) return refuse(['PROVENANCE_MISSING']);
-  let approved: ApprovedGapOutcomeVerdictSet;
-  try {
-    approved = assertApprovedGapOutcomeVerdictBar(input.bar, input.citations);
-  } catch {
-    return refuse(['NOT_APPROVED']);
-  }
+  const approved = approvedSetFor(input.bar, input.citations);
+  if (!approved) return refuse(['NOT_APPROVED']);
   const { bar } = approved;
   if (input.policyVersion !== bar.version) return refuse(['VERSION_MISMATCH']);
   const approvedAt = canonicalUtc(approved.approvedAt);
@@ -377,9 +362,10 @@ function convertCopy(copied: unknown, request: GapOutcomeVerdictRequest): GapOut
  * Converts and judges in one step: ruling C on one gap outcome's phases, with
  * the thresholds it used, or a refusal. It takes the stored ratification,
  * never a policy object, so nothing built or changed outside the converter
- * can be judged by. The ratification and both series are copied once on entry
- * and only the copies are used; a series copy exists only for an exact array
- * and keeps its length, so checking the copy's length checks the original's.
+ * can be judged by. The ratification and both series pass the JSON gate once
+ * on entry and only the copies are used; a series copy exists only for an
+ * exact array and keeps its length, so checking the copy's length checks the
+ * original's.
  * The series must be exactly the scope's points in each phase, every value on
  * its scale: the bar was simulated at exactly 5 and 5, so 6 is not "at least 5".
  * Never throws: hostile input is a refusal.
@@ -390,14 +376,14 @@ export function judgeGapOutcome(
   baseline: readonly number[],
   after: readonly number[],
 ): GapOutcomeJudgement {
-  const record = copyOnce(input);
-  const before = copyOnce(baseline);
-  const later = copyOnce(after);
+  const record = jsonCopy(input ?? null);
+  const before = jsonCopy(baseline);
+  const later = jsonCopy(after);
   const conversion = convertCopy(record, request);
   if (conversion.state === 'refused') return conversion;
   const { scope, verdictPolicy, dualCriterionRule } = conversion.policy;
   const { scale } = scope;
-  const onScale = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+  const onScale = (value: unknown): value is number => typeof value === 'number'
     && value >= scale.minimum && value <= scale.maximum && (!scale.wholeNumbers || Number.isInteger(value));
   if (!Array.isArray(before) || !Array.isArray(later)
       || before.length !== scope.baselinePoints || later.length !== scope.afterPoints
