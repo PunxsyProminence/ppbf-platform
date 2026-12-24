@@ -82,14 +82,16 @@ function LadderStanding({ label, state }: Readonly<{ label: string; state: Knowl
 }
 
 export default function KnowledgeLadderCard({ subject }: Readonly<{ subject: LadderSubject }>) {
+  // Named by behaviour and athlete record id, so two athletes' cards for one behaviour do not share a name.
   const titleId = useId();
+  const athleteLineId = useId();
   return (
-    <article aria-labelledby={titleId} className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
+    <article aria-labelledby={`${titleId} ${athleteLineId}`} className="relative mat-paper rounded-[var(--r-sm)] p-[var(--s4)]">
       <span className="pin pin--brass" aria-hidden="true" />
       <p id={titleId} className="t-typed text-[length:var(--t-sm)] font-bold">{subject.behaviourKey.replaceAll('_', ' ')}</p>
       {subject.pattern ? <LadderStanding label="Pattern" state={subject.pattern} /> : null}
       {subject.lesson ? <LadderStanding label="Lesson" state={subject.lesson} /> : null}
-      <p className="t-data mt-[var(--s2)]">
+      <p id={athleteLineId} className="t-data mt-[var(--s2)]">
         <span className="text-[color:var(--hide-800)]">athlete / {subject.athleteId}</span>
       </p>
     </article>

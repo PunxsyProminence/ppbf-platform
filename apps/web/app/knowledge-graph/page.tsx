@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import { subscribeRoleSession } from '@/components/roleSession';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
 import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
@@ -54,14 +55,29 @@ export default function KnowledgeGraphPage() {
   // already carries.
   const [projectionLoading, setProjectionLoading] = useState(true);
 
+  /* What is on screen belongs to the session that asked for it. A change of the role session in this tab, a restore from
+     the back-forward cache, or a return to the window (another tab may have signed someone else in) drops it and asks
+     again, so the server checks access again. Only the newest request's answer is used. */
   useEffect(() => {
-    void (async () => {
+    let latest = 0;
+    let controller: AbortController | null = null;
+
+    const load = async () => {
+      const mine = ++latest;
+      controller?.abort();
+      controller = new AbortController();
+      setNodes([]);
+      setLadder(null);
+      setErrorMessage('');
+      setProjectionLoading(true);
       try {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/knowledge-projection`, {
-        credentials: 'include',
+          credentials: 'include',
+          cache: 'no-store',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ limit: PROJECTION_READ_LIMIT }),
+          signal: controller.signal,
         });
 
         if (!response.ok) {
@@ -69,17 +85,36 @@ export default function KnowledgeGraphPage() {
         }
 
         const payload = (await response.json()) as { items?: ShadowKnowledgeNode[]; ladder?: KnowledgeLadderRead };
+        if (mine !== latest) return;
         setNodes(payload.items ?? []);
         setLadder(payload.ladder ?? null);
-        setErrorMessage('');
       } catch (error) {
-        setNodes([]);
-        setLadder(null);
+        if (mine !== latest) return;
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load SHADOW knowledge projection.');
-      } finally {
-        setProjectionLoading(false);
       }
-    })();
+      setProjectionLoading(false);
+    };
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void load();
+    };
+    const unsubscribe = subscribeRoleSession(() => void load());
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onReturn);
+    void load();
+
+    return () => {
+      latest += 1;
+      controller?.abort();
+      unsubscribe();
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
   }, []);
 
   const grouped = useMemo(() => {

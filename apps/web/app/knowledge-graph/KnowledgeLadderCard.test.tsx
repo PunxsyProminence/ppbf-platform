@@ -6,9 +6,10 @@
 // unrecognised one falls back to a plain sentence, and without a `ladder` in the answer the page is as it was.
 
 import type { ReactNode } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 
 import KnowledgeGraphPage from './page';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import KnowledgeLadderCard, { LADDER_REASON_SENTENCES, ladderSubjects } from './KnowledgeLadderCard';
 import { KNOWLEDGE_LADDER_REASONS, type KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
 
@@ -75,7 +76,7 @@ test('a counted record says so, with its level, and several reasons are all show
   const first = card(record());
   expect(screen.getByRole('group', { name: 'Pattern' }).textContent).toContain('Pattern: Counted');
   expect(lines()).toEqual(['Level: Established', COUNTED]);
-  expect(screen.getByRole('article', { name: 'drops lead hand' })).toBeTruthy();
+  expect(screen.getByRole('article', { name: 'drops lead hand athlete / ath-1' })).toBeTruthy();
   first.unmount();
 
   card(record({ counted: false, tier: 'emerging', reasons: ['TIER_NOT_ESTABLISHED', 'SUPERSEDED'] }));
@@ -140,7 +141,7 @@ test('a projection Pattern item stays on screen beside the ladder cards, and bot
   const { container } = render(<KnowledgeGraphPage />);
 
   expect(await screen.findByText('PROJECTED_PATTERN')).toBeTruthy();
-  expect(screen.getByRole('article', { name: 'drops lead hand' })).toBeTruthy();
+  expect(screen.getByRole('article', { name: 'drops lead hand athlete / ath-1' })).toBeTruthy();
   expect(container.textContent).toContain('NODES SHOWN: 2');
 });
 
@@ -159,4 +160,81 @@ test('with no ladder in the answer (switch off, or not staff) the page shows no 
   expect(screen.queryAllByRole('group')).toEqual([]);
   expect(container.textContent).not.toMatch(/Counted|Level:/);
   expect(container.textContent).toContain('NODES SHOWN: 0');
+});
+
+test('two athletes with the same behaviour have different card names', () => {
+  const subjects = ladderSubjects([record(), record({ snapshot_id: 's2', athlete_id: 'ath-2' })]);
+  render(<>{subjects.map((subject) => <KnowledgeLadderCard key={subject.key} subject={subject} />)}</>);
+  expect(screen.getByRole('article', { name: 'drops lead hand athlete / ath-1' })).toBeTruthy();
+  expect(screen.getByRole('article', { name: 'drops lead hand athlete / ath-2' })).toBeTruthy();
+});
+
+const staffAnswer = { ok: true, json: async () => ({ ok: true, items: [], ladder: { items: [record()], truncated: false } }) } as Response;
+const plainAnswer = { ok: true, json: async () => ({ ok: true, items: [] }) } as Response;
+const refusedAnswer = { ok: false, json: async () => ({}) } as Response;
+
+/** Each projection request waits for the test to answer it, in any order. Abort is ignored on purpose. */
+function heldReads() {
+  const reads: Array<(response: Response) => void> = [];
+  global.fetch = jest.fn((url: unknown) => (
+    String(url).includes('/api/pilot/shadow/knowledge-projection')
+      ? new Promise<Response>((resolve) => { reads.push(resolve); })
+      : Promise.resolve({ ok: true, json: async () => ({ authenticated: false }) } as Response)
+  )) as unknown as typeof fetch;
+  return reads;
+}
+
+const answerRead = (reads: Array<(response: Response) => void>, index: number, response: Response) => act(async () => {
+  reads[index](response);
+});
+
+const boundaries: ReadonlyArray<readonly [string, () => void]> = [
+  ['sign-out', () => clearRoleSession()],
+  ['another sign-in', () => { createPersistentRoleSession('athlete'); }],
+  ['restore from the back-forward cache', () => {
+    const event = new Event('pageshow');
+    Object.defineProperty(event, 'persisted', { value: true });
+    window.dispatchEvent(event);
+  }],
+  ['window focus', () => { window.dispatchEvent(new Event('focus')); }],
+  ['tab visible again', () => { document.dispatchEvent(new Event('visibilitychange')); }],
+];
+
+test.each(boundaries)('%s: the ladder leaves the screen at once and access is asked again', async (_name, cross) => {
+  for (const next of [plainAnswer, refusedAnswer]) {
+    const reads = heldReads();
+    const { unmount } = render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+
+    act(cross);
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    expect(reads).toHaveLength(2);
+
+    await answerRead(reads, 1, next);
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    expect(screen.queryByText('drops lead hand')).toBeNull();
+    unmount();
+    act(() => clearRoleSession());
+  }
+});
+
+test('an answer to an outdated request is dropped, whether it arrives before or after the newer one', async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const reads = heldReads();
+    const { unmount } = render(<KnowledgeGraphPage />);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    for (const index of order) await answerRead(reads, index, index === 0 ? staffAnswer : plainAnswer);
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    expect(screen.getAllByText('No items.')).toHaveLength(4);
+    unmount();
+  }
+});
+
+test('a page shown for the first time (not restored) does not ask twice', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  act(() => { window.dispatchEvent(new Event('pageshow')); });
+  expect(reads).toHaveLength(1);
+  await answerRead(reads, 0, staffAnswer);
 });
