@@ -60,6 +60,27 @@ describe('athlete progression empty state', () => {
   });
 });
 
+// The floor room's photograph is brightest behind the heading (UI walk U-11), so
+// the heading block sits on an opaque leather panel. jsdom paints nothing, so
+// this pins the panel and what is inside it, not a measured ratio.
+describe('athlete progression heading panel', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('the back link and the intro line sit on a leather panel', async () => {
+    global.fetch = mockFetch(emptyOk) as unknown as typeof fetch;
+
+    render(<AthleteProgressionIntelligencePage />);
+
+    const panel = screen.getByTestId('progression-header-panel');
+    expect(panel.classList.contains('mat-leather')).toBe(true);
+    expect(panel.contains(screen.getByRole('link', { name: /^Back to/ }))).toBe(true);
+    expect(panel.contains(screen.getByText(/What your coach wants you working on/))).toBe(true);
+    await screen.findByText('No progression gaps assigned');
+  });
+});
+
 // A gap card names two vocabulary terms -- its gap type and its severity -- and
 // a lesson is stored against a term, never against the card. These pin that the
 // card asks for both, that an athlete reads the gym's coaching as the gym's

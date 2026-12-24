@@ -716,7 +716,10 @@ export default function AthleteProgressionIntelligencePage() {
   return (
     <RoleStandaloneView roleLabel="Athlete Workspace" routeLabel="/athlete/progression-intelligence" allowedRoles={['athlete']} showShellHeader={false} room="floor">
       <div className="max-w-5xl mx-auto">
-        <div className="mb-[var(--s6)]">
+        {/* A leather panel behind the heading block: the floor room's photograph
+            is brightest right here (the ceiling lamp), and light type straight
+            on it could not be read (UI walk U-11). */}
+        <div className="mat-leather mb-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="progression-header-panel">
           {/* The h1 was already right. Above it sat the capability's register
               name -- "Closed-Loop Progression Intelligence" -- which is what
               this is called in /operations, where the people who build it
