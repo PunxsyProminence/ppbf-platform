@@ -9,8 +9,9 @@
  *   check-ins and session load -> a suggested gap -> a confirmed gap -> the gap outcome under the v2 bar   (track B)
  *
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
- * through the route and read back by the app's own reader) and SIA-07 by #3009 (the lesson bar is refused); their cases
- * below are ordinary assertions now.
+ * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
+ * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
+ * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
@@ -1099,7 +1100,7 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main has no evaluation day, start day or caller for them', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, and has no writer of the start day and no caller', () => {
   test('the stored gap is one the outcome adapter recognizes: rule 7, raised on energy', async () => {
     const gap = await storedGap();
     const outcome = assessGapOutcome({
@@ -1109,39 +1110,33 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
     expect(outcome).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
   });
 
-  test('SIA-08 today: the confirmed gap carries no evaluation day, so the adapter can only answer EVALUATION_DAY_UNKNOWN', async () => {
-    const gap = await storedGap();
-    expect(gap.detection_data).not.toHaveProperty('evaluated_on');
-  });
-
-  test.failing('SIA-08: the server stamps the evaluation day on a confirmed suggestion (U5 design 7.2)', async () => {
+  test('the server stamped the evaluation day on the confirmed suggestion: the gym\'s day at confirm (U5 design 7.2)', async () => {
+    // SIA-08, closed on main by #2992. The body the board sent carried no such key (the card's evidence keys are pinned
+    // above); the route writes it.
     const gap = await storedGap();
     expect(gap.detection_data?.evaluated_on).toBe(TODAY);
   });
 
-  test('SIA-09 today: a gap has nowhere to keep the coach-recorded start day', async () => {
-    expect(await rows(
-      `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
-    )).toEqual([]);
-  });
-
-  test.failing('SIA-09: the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
+  test('the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
+    // SIA-09: the storage is on main since #2994. The finding stays open for the rest: no route writes the column and
+    // no screen has the control (shadowChainWiring.test.ts).
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
   });
 
-  // From here the test supplies what main cannot: the evaluation day (SIA-08), the start day (SIA-09) and a caller that
-  // reads the gap, the check-ins and the bar in force and passes them on (SIA-11). The bar itself is the app's: ratified
-  // through the route and read back by its own reader (both since #3003, which closed SIA-10 and SIA-12). The day the
-  // suggestion was confirmed is today; the work "starts" today.
+  // From here the test supplies what main still cannot: the start day (its column is on main since #2994 and nothing
+  // writes it, SIA-09) and a caller that reads the gap, the check-ins and the bar in force and passes them on (SIA-11).
+  // The evaluation day is the one the server stamped at confirm (since #2992, which closed SIA-08). The bar itself is
+  // the app's: ratified through the route and read back by its own reader (both since #3003, which closed SIA-10 and
+  // SIA-12). The suggestion was confirmed today; the work "starts" today.
   const barInForce = async () => gapOutcomeVerdictInForce(await listActiveLearningPolicies(ORG));
   const gapBarsOnFile = () => count(`select count(*)::int as n from pilot.learning_policies where organization_id = $1 and policy_kind = 'gap_outcome_verdict'`, [ORG]);
   const judge = async (ratified: RatifiedGapOutcomeVerdictBar | null) => {
     const gap = await storedGap();
     return assessGapOutcome({
       gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data,
-      evaluationDay: TODAY, deliveredDay: TODAY, readings: await energyReadings(),
+      evaluationDay: gap.detection_data?.evaluated_on as string, deliveredDay: TODAY, readings: await energyReadings(),
     }, ratified);
   };
 
@@ -1199,7 +1194,7 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 });
 
-describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the rest of the board the gym\'s day', () => {
+describe('track B, one day (SIA-13, closed on main by #2992): rule 3 calls work overdue by the gym\'s day, whatever date the database connection is on', () => {
   /** The gym's hours from UTC right now: -5 in winter, -4 in summer. */
   const gymOffsetHours = (now = new Date()): number => {
     const part = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -1253,14 +1248,11 @@ describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the r
     expect(await withDatabaseZone(GYM_TIME_ZONE, overdueCards)).toMatchObject(counted(1));
   });
 
-  test('SIA-13 today: with the database\'s date a day ahead of the gym\'s, rule 3 also calls the work due today overdue', async () => {
-    expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(2));
-  });
-
-  // What this can show is that rule 3 stopped following the database connection's date. It cannot tell the gym's day from
-  // another fixed day: a rule pinned to the UTC date turns this pair red too, and on a server kept on UTC that rule
-  // behaves as before. So when this pair goes red, read the change before calling SIA-13 fixed.
-  test.failing('SIA-13: what rule 3 calls overdue no longer moves with the database connection\'s date (the fix judges it by the gym\'s day)', async () => {
+  // SIA-13, closed on main by #2992. What this case shows is that rule 3 does not follow the database connection's date.
+  // It cannot tell the gym's day from another fixed day, such as the UTC date, so the change was read as well: the board
+  // takes one instant from the database's clock, and rule 3 compares due dates with that instant's gym day
+  // (suggestionBoard.ts, and getStalledAssignments in progressionSuggestions.ts).
+  test('with the database\'s date a day ahead of the gym\'s, rule 3 still counts only the work due yesterday', async () => {
     // The same answer as on the gym's own day. A change that merely stops reporting these rows fails the case above.
     expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(1));
   });
