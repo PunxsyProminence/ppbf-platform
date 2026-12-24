@@ -279,15 +279,16 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // over it, and a newer one always may.
   const clearanceReadSeq = useRef(0);
   const clearanceShownSeq = useRef(0);
-  // When each reading was last answered (null: never), for "not checked since".
+  // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
+  // slept with a read out must not date the reading from when it woke.
   const [holdAnsweredAt, setHoldAnsweredAt] = useState<number | null>(null);
   const [clearanceAnsweredAt, setClearanceAnsweredAt] = useState<number | null>(null);
   // Since when each reading has been asked for with nothing back (null: not waiting).
   const holdWaitingSince = useRef<number | null>(null);
   const clearanceWaitingSince = useRef<number | null>(null);
-  const showClearance = useCallback((reading: ClearanceReading) => {
+  const showClearance = useCallback((reading: ClearanceReading, askedAt: number) => {
     clearanceWaitingSince.current = null;
-    if (reading.clearance !== 'unavailable') setClearanceAnsweredAt(Date.now());
+    if (reading.clearance !== 'unavailable') setClearanceAnsweredAt(askedAt);
     // An unread re-read keeps the end date it was waiting on, so it goes on being asked.
     setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
       ? { ...reading, ends_at: shown.ends_at }
@@ -296,14 +297,17 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const readBoth = useCallback(async (signal: AbortSignal) => {
     clearanceReadSeq.current += 1;
     const seq = clearanceReadSeq.current;
-    holdWaitingSince.current ??= Date.now();
-    clearanceWaitingSince.current ??= Date.now();
+    const askedAt = Date.now();
+    holdWaitingSince.current ??= askedAt;
+    clearanceWaitingSince.current ??= askedAt;
     const holdOverdue = setTimeout(() => {
       if (!signal.aborted) setHold('unavailable');
     }, waitLeft(holdWaitingSince.current));
     const clearanceOverdue = setTimeout(() => {
       // Not when an end-date read as new as this one has already answered.
       if (signal.aborted || clearanceShownSeq.current >= seq) return;
+      // Nor may an older one, answering late, put a "cleared" back that this read was sent to check.
+      clearanceShownSeq.current = seq - 1;
       setClearance((shown) => ({ ...CLEARANCE_UNREAD, ends_at: shown?.ends_at ?? null }));
     }, waitLeft(clearanceWaitingSince.current));
     signal.addEventListener('abort', () => {
@@ -314,7 +318,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       if (signal.aborted) return;
       clearTimeout(holdOverdue);
       holdWaitingSince.current = null;
-      if (found !== 'unavailable') setHoldAnsweredAt(Date.now());
+      if (found !== 'unavailable') setHoldAnsweredAt(askedAt);
       setHold(found);
     };
     const holdRead = readActiveHold(athleteId).then(showHold, () => showHold('unavailable'));
@@ -324,7 +328,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       clearTimeout(clearanceOverdue);
       if (seq <= clearanceShownSeq.current) return;
       clearanceShownSeq.current = seq;
-      showClearance(reading);
+      showClearance(reading, askedAt);
     });
     await Promise.all([holdRead, clearanceRead]);
   }, [athleteId, showClearance]);
@@ -342,6 +346,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const cancel = whenPassed(endsAt, () => {
       clearanceReadSeq.current += 1;
       const seq = clearanceReadSeq.current;
+      const askedAt = Date.now();
       // Unanswered after the wait, and nothing as new has answered: unread,
       // keeping the end date so it goes on being asked. Its answer, if it
       // comes later, is still shown.
@@ -355,7 +360,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         overdues.delete(overdue);
         if (!live || seq <= clearanceShownSeq.current) return;
         clearanceShownSeq.current = seq;
-        showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading);
+        showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading, askedAt);
       });
     });
     return () => {

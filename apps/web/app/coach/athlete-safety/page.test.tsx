@@ -1589,6 +1589,93 @@ describe('Athlete Safety (lane AS-5)', () => {
         expect(within(section()).getByText(HOLD_SINCE)).toBeTruthy();
       });
 
+      test('the time is the newest answer\'s, and a second silence gets its own 15 seconds', async () => {
+        await comeBack(); // answered at 1:00 PM
+        jest.setSystemTime(new Date('2026-10-01T18:00:00.000Z'));
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        await advance(14_000);
+        expect(badgeText()).toBe('✓cleared');
+        expect(within(section()).getByText('TRAINING HOLD')).toBeTruthy();
+        await advance(1_000);
+        expect(within(section()).getByText('Training hold not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+        expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+      });
+
+      test('an answer held while the tablet slept is dated from when it was asked, not from when the tablet woke', async () => {
+        const releases: Array<() => void> = [];
+        global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+          await new Promise<void>((resolve) => { releases.push(resolve); });
+          return (answering as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+        }) as unknown as typeof fetch;
+        await comeBack(); // asked at 1:00 PM
+        jest.setSystemTime(new Date('2026-10-02T12:00:00.000Z'));
+        releases.forEach((release) => release());
+        await advance(0);
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        await advance(15_000);
+        expect(within(section()).getByText('Training hold not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+        expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+      });
+
+      describe('with an end date passing', () => {
+        const until = (expires: string) => ({ ...CLEARED_NOW, status: { ...CLEARED_NOW.status, expires_at: expires } });
+        /** Replies to each clearance read in turn after `ms` (null: never); past the list, never. */
+        const clearanceReplies = (...replies: Array<[number | null, unknown]>) => {
+          let n = 0;
+          global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+            if (!String(url).includes('/medical-status')) return (answering as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+            const [ms, body] = replies[n] ?? [null, null];
+            n += 1;
+            if (ms === null) return new Promise<Response>(() => undefined);
+            await new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+            return { ok: true, status: 200, json: async () => body } as Response;
+          }) as unknown as typeof fetch;
+        };
+        // 1:01 PM and 1:02 PM at the gym.
+        const FIRST_END = '2026-10-01 17:01:00+00';
+        const NEXT_END = '2026-10-01 17:02:00+00';
+        beforeEach(async () => {
+          clearanceReply = until(FIRST_END);
+          await comeBack();
+        });
+
+        test('an end-date answer moves the time on, and the next silence says it', async () => {
+          clearanceReplies([1_000, until(NEXT_END)]);
+          await advance(60_000);
+          await advance(1_000);
+          expect(badgeText()).toBe('✓cleared');
+          // Its own end date is asked about next, a minute on, with no answer.
+          await advance(60_000);
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:01 PM.')).toBeTruthy();
+        });
+
+        test('a silent return read does not take down a newer end-date answer', async () => {
+          await advance(55_000);
+          clearanceReplies([null, null], [1_000, until('2026-12-01 17:00:00+00')]);
+          await comeBack();
+          await advance(5_000);
+          await advance(1_000);
+          await advance(15_000);
+          expect(badgeText()).toBe('✓cleared');
+        });
+
+        test('an older end-date read answering late does not put "cleared" back once a newer return read is overdue', async () => {
+          clearanceReplies([25_000, until('2026-12-01 17:00:00+00')]);
+          await advance(60_000);
+          await advance(5_000);
+          await comeBack();
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          await advance(0);
+          expect(badgeText()).toBe('▲unavailable');
+        });
+      });
+
       test('a re-read that fails says since when, too', async () => {
         holdsStatus = 500;
         clearanceStatus = 500;
