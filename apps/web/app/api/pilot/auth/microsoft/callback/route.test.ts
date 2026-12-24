@@ -133,6 +133,9 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
     const setCookie = res.cookies.get('ppbf_pilot_session');
     expect(setCookie?.value).toBe('ms-token');
     expect(setCookie?.maxAge).toBe(SESSION_ABSOLUTE_LIFETIME_SECONDS);
+    // The mark the landing page's header reads: script-readable, and nobody's.
+    expect(res.cookies.get('ppbf_session_changed')).toMatchObject({ value: '1', path: '/', maxAge: 300 });
+    expect(res.cookies.get('ppbf_session_changed')?.httpOnly).toBeFalsy();
   });
 
   test('redirects to login without setting a session cookie when the identity is not invited', async () => {
@@ -140,6 +143,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
     const res = await GET(request());
     expect(res.status).toBe(307);
     expect(res.cookies.get('ppbf_pilot_session')).toBeUndefined();
+    expect(res.cookies.get('ppbf_session_changed')).toBeUndefined();
   });
 
   test.each([

@@ -42,7 +42,8 @@ it('tells this tab and posts to the others, with nothing about anybody', () => {
 
   expect(listener).toHaveBeenCalledTimes(1);
   expect(posted).toEqual(['changed']);
-  expect(window.localStorage.length).toBe(0);
+  // Written too, for a tab that could set up no channel. Nothing but the time.
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
 });
 
 it('hears another tab, until it unsubscribes', () => {
@@ -159,4 +160,40 @@ it('holds across tabs without BroadcastChannel too', () => {
   expect(sessionChanging()).toBe(true);
   hear('end:one 2');
   expect(sessionChanging()).toBe(false);
+});
+
+const throwingChannel = class { constructor() { throw new Error('blocked'); } };
+const hear = (newValue: string) => window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue }));
+
+it('a channel that cannot be set up falls back to storage, both ways', () => {
+  setChannel(throwingChannel);
+  const listener = jest.fn();
+  expect(() => subscribeSessionChange(listener)).not.toThrow();
+  expect(sessionChanging()).toBe(false);
+  hear('changed 1');
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  announceSessionChange();
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
+});
+
+it('with neither, it reports a change for good, and recovers on a new page', () => {
+  setChannel(throwingChannel);
+  const read = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+  subscribeSessionChange(jest.fn());
+  expect(sessionChanging()).toBe(true);
+
+  read.mockRestore();
+  resetSessionChangedForTests();
+  expect(sessionChanging()).toBe(false);
+});
+
+it('a failed post or write does not stop the change being announced', async () => {
+  setChannel(class extends FakeChannel { postMessage() { throw new Error('closed'); } });
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  await changingSession(Promise.resolve());
+
+  expect(listener).toHaveBeenCalledTimes(2);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^end:/);
 });

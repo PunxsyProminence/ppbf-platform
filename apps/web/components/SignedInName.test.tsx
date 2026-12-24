@@ -9,7 +9,12 @@
 import { act, cleanup, render } from '@testing-library/react';
 
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
-import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
+import {
+  announceRedirectSignInEnd,
+  announceSessionChange,
+  changingSession,
+  resetSessionChangedForTests,
+} from '@/src/lib/sessionChanged';
 
 import SignedInName from './SignedInName';
 
@@ -320,4 +325,88 @@ it('asks again 15 seconds after a change that never ends', async () => {
   expect(fetchMock).toHaveBeenCalledTimes(2);
   await answer(1, { name: 'Test Person B' });
   expect(shown()).toBe('Signed in as Test Person B');
+});
+
+// Two windows: this one shows the name; the other is a second copy of the
+// notice module, reached only through BroadcastChannel.
+it('another window signing in with Microsoft takes the name down until the page it lands on says so', async () => {
+  let channels: FakeChannel[] = [];
+  class FakeChannel {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor() { channels.push(this); }
+    postMessage(data: unknown) { channels.filter((other) => other !== this).forEach((other) => other.onmessage?.({ data })); }
+    close() { channels = channels.filter((other) => other !== this); }
+  }
+  const owner = window as unknown as { BroadcastChannel?: unknown };
+  const real = owner.BroadcastChannel;
+  owner.BroadcastChannel = FakeChannel;
+  try {
+    await named();
+    let other!: typeof import('@/src/lib/sessionChanged');
+    let signIn!: (base: string) => void;
+    jest.isolateModules(() => {
+      other = jest.requireActual('@/src/lib/sessionChanged');
+      signIn = jest.requireActual('@/src/client/loginPageHelpers').signInWithMicrosoft;
+    });
+    // jsdom does not navigate, and says so on the console.
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => { signIn(''); });
+
+    expect(element()).toBeNull();
+    await blur();
+    await focus();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    document.cookie = 'ppbf_session_changed=1; Path=/';
+    await act(async () => { other.announceRedirectSignInEnd(); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await answer(1, { name: 'Test Person B' });
+    expect(shown()).toBe('Signed in as Test Person B');
+    other.resetSessionChangedForTests();
+  } finally {
+    owner.BroadcastChannel = real;
+  }
+});
+
+it('says nothing about a sign-in the callback did not mark', async () => {
+  await named();
+  await act(async () => { announceRedirectSignInEnd(); });
+
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(shown()).toBe('Signed in as Test Person A');
+});
+
+// Where neither way of hearing other windows can be set up, no name shows.
+const noChannel = () => {
+  const owner = window as unknown as { BroadcastChannel?: unknown };
+  const real = owner.BroadcastChannel;
+  owner.BroadcastChannel = class { constructor() { throw new Error('blocked'); } };
+  return () => { owner.BroadcastChannel = real; };
+};
+
+it('shows no name and asks for none when no notice could ever be heard', async () => {
+  const restore = noChannel();
+  jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+  try {
+    render(bar());
+    await focus();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(element()).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
+it('with a channel that cannot be set up, still shows the name and hears storage', async () => {
+  const restore = noChannel();
+  try {
+    await named();
+    await fire(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue: 'start:one 1' }));
+
+    expect(element()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    restore();
+  }
 });

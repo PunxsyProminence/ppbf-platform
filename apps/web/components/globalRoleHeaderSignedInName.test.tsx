@@ -66,6 +66,17 @@ it('puts the name before the role, in the same group, and drops it on a new page
   expect(shown()?.textContent).toBe('Signed in as Test Coach');
 });
 
+it('on the page Microsoft sign-in lands on, takes the mark once and asks again', async () => {
+  createPersistentRoleSession('coach');
+  document.cookie = 'ppbf_session_changed=1; Path=/';
+  const view = render(<GlobalRoleHeader />);
+
+  expect(document.cookie).not.toContain('ppbf_session_changed');
+  expect(names).toHaveLength(2);
+  view.rerender(<GlobalRoleHeader />);
+  expect(names).toHaveLength(2);
+});
+
 it('asks for no name when nobody is signed in', () => {
   render(<GlobalRoleHeader />);
 
