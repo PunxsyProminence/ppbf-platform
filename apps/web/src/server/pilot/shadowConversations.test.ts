@@ -478,8 +478,10 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       row({ review_id: 'minor-then', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', created_at: new Date('2026-05-31T16:00:00Z') }),
       row({ review_id: 'adult', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2000-01-01' }),
       row({ review_id: 'no-dob', person_athlete_name: 'Sample Athlete', person_athlete_dob: null }),
-      // No athlete record (a guardian, a coach, a deleted athlete): no band at all.
+      // No athlete record for a guardian or a coach: no band at all.
       row({ review_id: 'no-record', person_role: 'parent', person_parent_name: 'Sample Guardian', person_athlete_dob: '2012-01-01' }),
+      // An athlete login whose record cannot be read (none, or deleted) is never read as adult.
+      row({ review_id: 'athlete-no-record', person_role: 'athlete' }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
     expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
@@ -487,6 +489,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['adult', 'adult'],
       ['no-dob', 'age_not_on_record'],
       ['no-record', null],
+      ['athlete-no-record', 'age_not_on_record'],
     ]);
   });
 

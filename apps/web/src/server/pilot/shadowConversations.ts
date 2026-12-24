@@ -1615,15 +1615,17 @@ type PersonColumns<P extends string> = {
 /**
  * The age band of the person a ticket is about, when their record carries a date of birth: only
  * an athlete record does. Read as loadHumanReviewExchange reads it (isMinor; a missing date of
- * birth is 'age_not_on_record', never adult), at the moment the ticket was written. Null for
- * anyone with no athlete record here (a guardian, a coach, a deleted athlete).
+ * birth is 'age_not_on_record', never adult), at the moment the ticket was written. An athlete
+ * login whose record cannot be read here (none, or deleted) is 'age_not_on_record' too, which the
+ * screen reads as under 18 (OD-2026-10-04-010). Null for anyone else (a guardian, a coach).
  */
 function reviewTicketAgeBand(
+  role: string | null,
   athleteName: string | null,
   dob: string | null,
   createdAt: Date | string,
 ): ShadowReviewSubjectAgeBand | null {
-  if (athleteName === null) return null;
+  if (athleteName === null) return role === 'athlete' ? 'age_not_on_record' : null;
   if (!dob) return 'age_not_on_record';
   return isMinor(dob, new Date(createdAt)) ? 'under_18' : 'adult';
 }
@@ -1698,7 +1700,7 @@ export async function listHumanReviews(
         athlete_name: person_athlete_name, staff_name: person_staff_name, parent_name: person_parent_name,
       }),
       account_role: person_role,
-      account_age_band: reviewTicketAgeBand(person_athlete_name, person_athlete_dob, review.created_at),
+      account_age_band: reviewTicketAgeBand(person_role, person_athlete_name, person_athlete_dob, review.created_at),
       reviewer_name: touched
         ? recordedReviewPersonName({
           athlete_name: reviewer_athlete_name, staff_name: reviewer_staff_name, parent_name: reviewer_parent_name,

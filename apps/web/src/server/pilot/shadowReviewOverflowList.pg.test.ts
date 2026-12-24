@@ -476,8 +476,8 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       guardian: { name: 'Sample Guardian', role: 'parent', band: null },
       // Read through bareTypedStaffName, as every staff list reads a typed name: the title comes off.
       coach: { name: 'Sample Coach', role: 'coach', band: null },
-      // Deletion Scope B: a deleted person is named by nothing.
-      'deleted athlete': { name: null, role: 'athlete', band: null },
+      // Deletion Scope B: a deleted person is named by nothing. An athlete login still reads as a minor's.
+      'deleted athlete': { name: null, role: 'athlete', band: 'age_not_on_record' },
       'deleted guardian': { name: null, role: 'parent', band: null },
       // Another gym's records are never read for this gym's ticket.
       'typed elsewhere': { name: null, role: 'coach', band: null },
@@ -502,7 +502,7 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(text).not.toContain('Deleted Guardian Name');
     expect(text).not.toContain('Child Of Reroled Login');
     // The raw name columns are not sent alongside the resolved one.
-    expect(Object.keys(page.body.reviews?.[0] ?? {}).filter((key) => /_(athlete|staff|parent)_name$/.test(key))).toEqual([]);
+    expect(Object.keys(page.body.reviews?.[0] ?? {}).filter((key) => /^person_|_(athlete|staff|parent)_name$|_dob$/.test(key))).toEqual([]);
   });
 
   test('whoever last touched a ticket is named the same way', async () => {
