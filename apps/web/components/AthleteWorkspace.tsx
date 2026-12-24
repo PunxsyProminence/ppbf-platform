@@ -1299,14 +1299,14 @@ function EndTrainingControl({ children, failure, note }: { children: ReactNode; 
     if (open) questionsRef.current?.focus({ preventScroll: true });
   }, [open]);
   return (
-    <div className="space-y-[var(--s4)]">
+    <div className="locker-controls space-y-[var(--s4)]">
       {note ? <p className="t-body" role="status">{note}</p> : null}
       {open ? (
         <div ref={questionsRef} tabIndex={-1} role="group" aria-label="End training" className="space-y-[var(--s4)]">
           {children}
         </div>
       ) : (
-        <button type="button" onClick={() => setOpen(true)} className="btn btn--kiosk">
+        <button type="button" onClick={() => setOpen(true)} className="btn btn--main btn--kiosk">
           End training
         </button>
       )}
@@ -3889,7 +3889,7 @@ export default function AthleteWorkspace() {
         type="button"
         onClick={() => void handleCheckOut()}
         disabled={isCheckingOut || parsedMinutes.status === 'invalid'}
-        className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
+        className="btn btn--main btn--kiosk disabled:opacity-50 disabled:grayscale"
       >
         {isCheckingOut ? 'Ending…' : 'End training'}
       </button>

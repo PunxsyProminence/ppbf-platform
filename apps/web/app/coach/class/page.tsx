@@ -502,7 +502,7 @@ function ClassScreen() {
 
         {/* With the live-session check failed, Start shows but stays off, as the alert above says. */}
         {!liveRun && liveRunCheck !== 'loading' && (
-          <section aria-label="Start a session" className="mt-[var(--s6)]">
+          <section aria-label="Start a session" className="mt-[var(--s6)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.35)] bg-[var(--hide-950)] p-[var(--s5)]">
             <SessionClassPicker key={classReads} value={classChoice} onChange={onClassChoice} holding={starting} />
             {/* A status region that stays while the line comes and goes, so the line is announced
                 when it appears, not only when it changes (reviewer O on #2241). */}

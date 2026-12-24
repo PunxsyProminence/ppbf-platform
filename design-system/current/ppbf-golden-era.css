@@ -5988,3 +5988,30 @@
 .t-label.ach-paper-label {
   color: #4A3B26;
 }
+
+/* HOW I FEEL AND END TRAINING (UI walk U-05). The locker's steel faces and its
+   10%-brass ghost edge vanish into the steel and leather these two forms stand
+   on, so their controls could not be told from the panel (WCAG 1.4.11 asks
+   3:1) and Save and End training did not read as the main action. Every control
+   in `.locker-controls` takes a bone edge; a chosen answer keeps the pressed
+   brass with that edge; `.btn--main` is the brass face. Last in the file so it
+   wins over the locker and corner rules of equal weight. Looks only. */
+.ge-locker .locker-controls :is(.btn, .input, .select, .textarea) {
+  border: 2px solid var(--bone-400);
+}
+.ge-locker .locker-controls .btn:hover { border-color: var(--bone-100); }
+.ge-locker .locker-controls .btn[aria-pressed="true"] {
+  background-image: linear-gradient(180deg,
+    var(--brass-600) 0%, var(--brass-700) 30%, var(--brass-800) 100%);
+  border-color: var(--bone-100);
+  color: var(--bone-100);
+}
+.ge-locker .locker-controls .btn.btn--main,
+.ge-locker .locker-controls .btn.btn--main:hover {
+  background-color: var(--brass-300);
+  background-image: linear-gradient(180deg, var(--brass-200), var(--brass-300) 55%, var(--brass-400));
+  border-color: var(--brass-200);
+  color: var(--hide-950);
+  text-shadow: none;
+  font-weight: 800;
+}

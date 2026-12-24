@@ -354,12 +354,12 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
             {working.map((goal) => (
               <li
                 key={goal.goal_id}
-                className="rounded-[var(--r-md)] border-2 border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] p-[var(--s4)]"
+                className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] p-[var(--s4)]"
               >
-                <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">{goal.title}</p>
+                <p className="text-[length:var(--t-md)] text-[color:var(--card-ink)]">{goal.title}</p>
                 {goal.why_it_matters && (
                   <p
-                    className="mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]"
+                    className="mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--card-ink-muted)]"
                     style={{ fontFamily: 'var(--font-hand)' }}
                   >
                     {goal.why_it_matters}
@@ -395,7 +395,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
               <li
                 key={goal.goal_id}
                 className={
-                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-600)] bg-[rgba(0,0,0,.3)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]'
+                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--card-ink)]'
                   + (pressed === `goal:${goal.goal_id}` ? ' tcard-seal-slot--pressed' : '')
                 }
               >
@@ -411,7 +411,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
                       onClick={() => void undoReached(goal.goal_id)}
                       disabled={undoing.has(`${athleteId}:${goal.goal_id}`)}
                       aria-label={`Undo "${goal.title}"`}
-                      className="btn btn--ghost min-h-[var(--tap)] disabled:opacity-60"
+                      className="btn min-h-[var(--tap)] disabled:opacity-60"
                     >
                       {undoing.has(`${athleteId}:${goal.goal_id}`) ? 'Undoing…' : 'Undo'}
                     </button>

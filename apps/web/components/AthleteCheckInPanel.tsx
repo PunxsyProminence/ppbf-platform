@@ -895,7 +895,7 @@ export default function AthleteCheckInPanel({
               type="button"
               onClick={handleSubmit}
               disabled={saving}
-              className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
+              className="btn btn--main btn--kiosk disabled:opacity-50 disabled:grayscale"
             >
               {saving ? 'Saving…' : 'Save how I feel'}
             </button>
@@ -919,7 +919,7 @@ export default function AthleteCheckInPanel({
 // Kept local rather than imported: AthleteWorkspace declares the same string
 // as a module-private constant, and exporting it from a 3,000-line component
 // to share four words would couple this file to that one's internals.
-const PANEL_RAISED_CLASS = 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]';
+const PANEL_RAISED_CLASS = 'locker-controls mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]';
 
 const BASELINE_FAILED_LINE = 'Your check-in is saved. Today\'s baseline did not save.';
 
