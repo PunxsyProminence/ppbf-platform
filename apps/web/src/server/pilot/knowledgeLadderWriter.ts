@@ -27,13 +27,20 @@
 //      report revised after the mark (the guard), or a bar ratified mid-write (the guard): up to LADDER_ATTEMPTS times. Then
 //      that behaviour is `busy`; the request answers 409 "Nothing was saved" only when no behaviour was written.
 //
-// THE FRESHNESS POINT is the snapshot's own created_at (the guard sets it to clock_timestamp() under the subject lock,
-// knowledge_ladder migration:228-230; ladder_sequence orders snapshots, :45-46). A saved snapshot is the evidence as it stood
-// at created_at: the read is earlier, and the mark read after the insert, later, found nothing changed in between. Evidence
-// committed after created_at is new evidence for the next run, as is evidence that arrives after COMMIT. THE REMAINING WINDOW:
-// a change committed after the last mark statement starts and before COMMIT is not seen by this write; it is after
-// created_at, so it is new evidence for the next run, which reads it. (A report's own created_at is its transaction's start,
-// not its commit, so a report may carry a time before the snapshot's and still be new to it: commit order decides.)
+// WHAT A SNAPSHOT RECORDS (#2987 reviews F1-A, F6, L1). An evaluation against the evidence visible to the final validation
+// read: the mark read last, after the insert's guards and immediately before COMMIT, found exactly the evidence the
+// evaluation was computed from (EVIDENCE_MARK is an exact comparison, not a sample). That is all it claims.
+//   - It is NOT a reproducible record of every gym-wide input. It stores the subject's admitted reports, both bars by id and
+//     version, the cutoff and the engine version; it does not store the calibration inputs (the teammates' reports that
+//     calibrated the coaches) or the open-window exclusions, and later revisions and de-identifications change that set. A
+//     snapshot cannot be rebuilt from the database later, from created_at or anything else.
+//   - Evidence committed after that final read, or by a transaction that began earlier but committed later, is evaluated by
+//     the next run. created_at and ladder_sequence order snapshots; they do not say which evidence a snapshot saw (a report's
+//     created_at is its transaction's start, not its commit).
+//   - A change that comes and goes between the reads (A, then B, then A again) is not seen: the snapshot records A and makes
+//     no claim about B.
+// Stored provenance (the calibration inputs, a stored mark) is a later decision, item 16's or a migration's; none is stored
+// here.
 //
 // LESSON ROWS ARE REFUSED HERE (D2, D5; OD-2026-12-20-001). Until item 15 ratifies the v2 lesson bar, this writer saves no
 // athlete_lesson row at all, not even the unlabelled, abstaining one the database's lesson hold would take.
@@ -242,33 +249,38 @@ export interface LadderWriterOptions {
 interface Subject { readonly organizationId: string; readonly athleteId: string; readonly behaviourKey: string; readonly asOf: string }
 
 // What the evaluation depends on, as one string, read three times: in the read's snapshot, under the subject lock, and last
-// before COMMIT. Three parts:
-//   REPORTS: the effective evidence, as listBehaviourReadingsForEvaluation projects it (behaviourObservations.ts) and the
+// before COMMIT. An EXACT comparison (#2987 review F7): each part is its row count and the SHA-256 of its rows in a canonical
+// order, each row a JSON array (so no two different row lists give the same text). sha256() is core PostgreSQL (11 and later;
+// production and staging run 16.15, docs/current/CAPDEL_PLAN.md:66-70), no extension. Three parts:
+//   REPORTS: the effective evidence, as readBehaviourReadingsForEvaluation projects it (behaviourObservations.ts) and the
 //   engine admits it: every report of this behaviour in this gym, every athlete's (the subject's own and the teammates' that
 //   calibrate the coaches: tiers.ts admits both at asOf, :284 and admitCalibrationReadings), observed by the cutoff, not
 //   de-identified, and not replaced by a revision, whenever that revision was observed (the read's anti-join has no cutoff:
-//   a revision observed later still takes its report out). Its count, id sum and observer count move on a new report or
-//   revision, a de-identification, a purge's delete, or an observer's set-null. observed_at never changes, so the cutoff holds
-//   a report in or out for good, and today's taps (after the review point) move nothing. Columns: learning_loop
-//   migration:131-138 (no updated_at; the update guard, :203-240, lets only the observer set-null, the de-identification and
-//   the note scrub change a row, and the engine reads no note).
-//   WINDOWS: the behaviour's sampled windows, whose open episodes the read leaves out: opened, closed, or their chances
-//   (behaviour_sample_windows migration:28-32).
-//   BARS: the gym's pattern and calibration bars in force, by id and version, or none (learningPolicies.ts
+//   a revision observed later still takes its report out). Each row is its observation_id and observer_account_id, in
+//   observation_id order. That pair IS the row as the read returns it: while a report is counted, nothing else of it can
+//   change. The update guard (learning_loop migration:203-242) lets only three updates through: the observer's foreign-key
+//   set-null, the purge's de-identification (which takes the report out of this set) and the note scrub (the engine reads
+//   no note); a direct delete is refused (:196-199). The pg test pins this: every other column the read returns is refused.
+//   (Hashing every column instead measured 69.7 ms against 25.7 ms at 20,068 reports.) observed_at never changes, so the
+//   cutoff holds a report in or out for good, and today's taps (after the review point) move nothing.
+//   WINDOWS: the behaviour's sampled windows, as openWindowEpisodes reads them: window_id, chances and whether it is still
+//   open, in window_id order (behaviour_sample_windows migration:28-32).
+//   BARS: the gym's pattern and calibration bars in force, by kind, id and version, or none (learningPolicies.ts
 //   listActiveLearningPolicies); a bar row changes only from active to superseded (learning_loop migration:398-405).
-const REPORTS_MARK = `(select count(*) || '/' || coalesce(sum(hashtextextended(o.observation_id::text, 0)), 0) || '/' || count(o.observer_account_id)
+const digest = (row: string, order: string) => `count(*) || '/' || encode(sha256(convert_to(coalesce(
+         string_agg(array_to_json(array[${row}])::text, ',' order by ${order}), ''), 'UTF8')), 'hex')`;
+const REPORTS_MARK = `(select ${digest('o.observation_id::text, o.observer_account_id', 'o.observation_id')}
      from pilot.behaviour_observations o
     where o.organization_id = $1 and o.behaviour_key = $2 and o.observed_at <= $3::timestamptz and o.deidentified_at is null
       and not exists (select 1 from pilot.behaviour_observations s
                        where s.organization_id = o.organization_id and s.supersedes_observation_id = o.observation_id))`;
-const WINDOWS_MARK = `(select count(*) || '/' || coalesce(sum(hashtextextended(w.window_id::text || '/' || w.chances, 0)), 0) || '/'
-       || count(w.closed_at) || '/' || coalesce(extract(epoch from max(w.opened_at))::text, '-') || '/'
-       || coalesce(extract(epoch from max(w.closed_at))::text, '-')
+const WINDOWS_MARK = `(select ${digest('w.window_id::text, w.chances::text, (w.closed_at is null)::text', 'w.window_id')}
      from pilot.behaviour_observations_windows w where w.organization_id = $1 and w.behaviour_key = $2)`;
 const BARS_MARK = `(select coalesce(string_agg(p.policy_kind || ':' || p.policy_id || ':' || p.version, ',' order by p.policy_kind), 'no bars')
      from pilot.learning_policies p
     where p.organization_id = $1 and p.status = 'active' and p.policy_kind in ('pattern_formation', 'observer_calibration'))`;
-const EVIDENCE_MARK = (windows: boolean) => `select ${REPORTS_MARK} || '|' || ${windows ? WINDOWS_MARK : "'no windows'"} || '|' || ${BARS_MARK} as mark`;
+/** The mark's one statement ($1 gym, $2 behaviour, $3 cutoff); exported for the pg test, which recomputes it independently. */
+export const EVIDENCE_MARK = (windows: boolean) => `select ${REPORTS_MARK} || '|' || ${windows ? WINDOWS_MARK : "'no windows'"} || '|' || ${BARS_MARK} as mark`;
 // The database clock before the read's snapshot, in ISO 8601 UTC to the microsecond (a JS Date would drop the microseconds; ISO
 // reads back the same under any DateStyle).
 const READ_CLOCK = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as read_at`;
@@ -378,8 +390,9 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
         await options.beforeInsert?.(attempt);
         const snapshotId = await insertLadderSnapshot(client, row);
         for (const earlier of current) await client.query(SUPERSEDE, [subject.organizationId, earlier.snapshot_id, snapshotId]);
-        // The last check, after the insert's guards and immediately before COMMIT (F1-A): anything committed since the read,
-        // the insert's own wait for the guards included, rolls the attempt back. Past this point see THE REMAINING WINDOW above.
+        // The final validation read, after the insert's guards and immediately before COMMIT (F1-A): evidence that differs from
+        // the read's, the insert's own wait for the guards included, rolls the attempt back. What this read did not see is the
+        // next run's (WHAT A SNAPSHOT RECORDS, above).
         const [last] = (await client.query<{ mark: string }>(markSql, markParams)).rows;
         if (last.mark !== mark) throw new LadderRetry('evidence_moved');
         write = { behaviourKey: subject.behaviourKey, outcome: 'written', superseded: current.length };

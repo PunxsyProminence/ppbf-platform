@@ -8,7 +8,8 @@
 // Spins up the disposable local embedded Postgres the other suites use. It NEVER connects to production or staging.
 
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,9 +90,9 @@ async function connect(): Promise<Client> {
 /** One stored report, written straight to the table as the report writer would leave it. */
 async function report(input: {
   athleteId: string; coach: string; day: string; episodeId?: string; polarity?: 'occurrence' | 'counterexample';
-  organizationId?: string; behaviourKey?: string; supersedes?: string; note?: string; observedAt?: string;
+  organizationId?: string; behaviourKey?: string; supersedes?: string; note?: string; observedAt?: string; via?: Client;
 }): Promise<string> {
-  const result = await db.query<{ observation_id: string }>(
+  const result = await (input.via ?? db).query<{ observation_id: string }>(
     `insert into pilot.behaviour_observations
        (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
         polarity, attribution_target, attribution_certainty, source_type, source_quality, interpretation,
@@ -813,29 +814,46 @@ describe('with both bars in force', () => {
         .toEqual({ observer_account_id: null });
     });
 
-    test('one snapshot for the mark and the read (F1-C): a report inserted after the mark and gone again before the lock is never admitted', async () => {
+    /** Only a purge's cascade deletes a report; the tests stand in for it with the triggers off on their own connection. */
+    const removeReport = async (observationId: string) => {
+      await db.query("set session_replication_role = 'replica'");
+      try {
+        await db.query('delete from pilot.behaviour_observations where organization_id = $1 and observation_id = $2', [ORG, observationId]);
+      } finally {
+        await db.query("set session_replication_role = 'origin'");
+      }
+    };
+
+    // A, then B, then A again between the reads: the documented limit (#2987 review F1-A). The final validation read sees A, so
+    // the snapshot records A; the report that existed for a moment (B) is not in it, and the snapshot makes no claim about it.
+    test.each<[string, 'first mark to lock' | 'second mark to final read']>([
+      ['between the first mark and the lock (the read is one snapshot, F1-C)', 'first mark to lock'],
+      ['between the second mark and the final read', 'second mark to final read'],
+    ])('A, B, A %s: a report added and removed again: no retry, and the snapshot records A, without it', async (_name, where) => {
+      expect((await write(ATHLETE, [KEY])).writes[0].outcome).toBe('written');
+      const [a] = await ladder(ATHLETE, KEY);
       let ghost = '';
       const reasons: string[] = [];
       const result = await write(ATHLETE, [KEY], {
         afterFirstMark: async (attempt) => {
-          if (attempt === 1) ghost = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-19' });
+          if (attempt === 1 && where === 'first mark to lock') ghost = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-19' });
         },
         beforeTransaction: async (attempt) => {
-          if (attempt !== 1) return;
-          // Only a purge's cascade deletes a report; the test stands in for it with the triggers off on its own connection.
-          await db.query("set session_replication_role = 'replica'");
-          try {
-            await db.query('delete from pilot.behaviour_observations where organization_id = $1 and observation_id = $2', [ORG, ghost]);
-          } finally {
-            await db.query("set session_replication_role = 'origin'");
-          }
+          if (attempt === 1 && where === 'first mark to lock') await removeReport(ghost);
+        },
+        beforeInsert: async (attempt) => {
+          if (attempt !== 1 || where !== 'second mark to final read') return;
+          ghost = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-19' });
+          await removeReport(ghost);
         },
         onRetry: (_attempt, reason) => { reasons.push(reason); },
       });
-      // The read did not see it (it came after the read's snapshot), and the marks agree: saved first time, without it.
+      expect(ghost).not.toBe('');
       expect(reasons).toEqual([]);
       expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
-      expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).not.toContain(ghost);
+      const [saved] = await ladder(ATHLETE, KEY);
+      expect(saved.admitted_observation_ids).not.toContain(ghost);
+      expect([...saved.admitted_observation_ids].sort()).toEqual([...a.admitted_observation_ids].sort());
       expect(await count('select count(*)::int as n from pilot.behaviour_observations where observation_id = $1', [ghost])).toBe(0);
     });
 
@@ -864,7 +882,7 @@ describe('with both bars in force', () => {
       expect(rows).toEqual([{ calibration_policy_id: calibration, calibration_policy_version: 1 }]);
     });
 
-    test('the remaining window: a report committed after the last mark and before COMMIT is new evidence, after the snapshot\'s freshness point, for the next run', async () => {
+    test('the remaining window: a report committed after the final read and before COMMIT is not in the snapshot, and the next run evaluates it', async () => {
       let late = '';
       const reasons: string[] = [];
       const result = await write(ATHLETE, [KEY], {
@@ -877,7 +895,9 @@ describe('with both bars in force', () => {
       expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
       const [saved] = await ladder(ATHLETE, KEY);
       expect(saved.admitted_observation_ids).not.toContain(late);
-      // Identifiably newer: the report's own time is after the snapshot's freshness point (its created_at).
+      // Here the report's transaction began after the snapshot's insert (beforeCommit runs after it), so its created_at is also
+      // later than the snapshot's. That holds for this setup only: created_at is when a transaction began, not when it
+      // committed, so it cannot show what a snapshot saw (the next test: a report begun before the snapshot, committed after).
       expect((await db.query<{ newer: boolean }>(
         `select o.created_at > s.created_at as newer from pilot.behaviour_observations o, pilot.knowledge_ladder_snapshots s
           where o.observation_id = $1 and s.snapshot_id = $2`, [late, saved.snapshot_id],
@@ -885,6 +905,92 @@ describe('with both bars in force', () => {
       // The next run reads it.
       expect((await write(ATHLETE, [KEY])).writes[0].outcome).toBe('written');
       expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).toContain(late);
+    });
+
+    test('a report whose transaction began before the snapshot and committed after it: not in the snapshot, though its created_at is earlier, and the next run evaluates it (#2987 review F6)', async () => {
+      const other = await connect();
+      let late = '';
+      try {
+        await other.query('begin');
+        late = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-22', via: other });
+        // The write does not wait for it: an uncommitted report is simply not visible to any of its reads.
+        expect((await write(ATHLETE, [KEY])).writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+        await other.query('commit');
+      } finally {
+        await other.query('rollback').catch(() => undefined);
+        await other.end();
+      }
+      const [saved] = await ladder(ATHLETE, KEY);
+      expect(saved.admitted_observation_ids).not.toContain(late);
+      // created_at cannot say what a snapshot saw: this report's is earlier than the snapshot's, and the snapshot never saw it.
+      expect((await db.query<{ earlier: boolean }>(
+        `select o.created_at < s.created_at as earlier from pilot.behaviour_observations o, pilot.knowledge_ladder_snapshots s
+          where o.observation_id = $1 and s.snapshot_id = $2`, [late, saved.snapshot_id],
+      )).rows[0].earlier).toBe(true);
+      const reasons: string[] = [];
+      expect((await write(ATHLETE, [KEY], { onRetry: (_attempt, reason) => { reasons.push(reason); } })).writes[0].outcome).toBe('written');
+      expect(reasons).toEqual([]);
+      expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).toContain(late);
+    });
+
+    test('the evidence mark is exact: each part is its count and the SHA-256 of its rows in canonical order, as recomputed here (#2987 review F7)', async () => {
+      const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+      const part = (rows: unknown[][]) => `${rows.length}/${sha256(rows.map((row) => JSON.stringify(row)).join(','))}`;
+      const cutoff = '2026-07-01T00:00:00.000999Z';
+      // One window left open while the mark is read, beside the closed ones, so both states are in it.
+      const openId = await openWindow();
+      try {
+        const reports = (await db.query<{ id: string; observer: string | null }>(
+          `select o.observation_id::text as id, o.observer_account_id as observer from pilot.behaviour_observations o
+            where o.organization_id = $1 and o.behaviour_key = $2 and o.observed_at <= $3 and o.deidentified_at is null
+              and o.observation_id not in (select r.supersedes_observation_id from pilot.behaviour_observations r where r.supersedes_observation_id is not null)`,
+          [ORG, KEY, cutoff],
+        )).rows.sort((x, y) => (x.id < y.id ? -1 : 1));
+        expect(reports.some((row) => row.observer === null)).toBe(true);
+        const windows = (await db.query<{ id: string; chances: number; open: boolean }>(
+          'select window_id::text as id, chances, closed_at is null as open from pilot.behaviour_observations_windows where organization_id = $1 and behaviour_key = $2',
+          [ORG, KEY],
+        )).rows.sort((x, y) => (x.id < y.id ? -1 : 1));
+        expect(new Set(windows.map((window) => window.open))).toEqual(new Set([true, false]));
+        const bars = (await db.query<{ policy_kind: string; policy_id: string; version: number }>(
+          `select policy_kind, policy_id, version from pilot.learning_policies where organization_id = $1 and status = 'active' order by policy_kind`, [ORG],
+        )).rows;
+        const expected = [
+          part(reports.map((row) => [row.id, row.observer])),
+          part(windows.map((window) => [window.id, String(window.chances), String(window.open)])),
+          bars.map((bar) => `${bar.policy_kind}:${bar.policy_id}:${bar.version}`).join(','),
+        ].join('|');
+        const [{ mark }] = (await db.query<{ mark: string }>(writer.EVIDENCE_MARK(true), [ORG, KEY, cutoff])).rows;
+        expect(mark).toBe(expected);
+      } finally {
+        await closeWindow(openId);
+      }
+    });
+
+    test('the mark hashes a report\'s id and observer only because nothing else of a counted report can change: the update guard refuses every other column the evidence read returns', async () => {
+      // The columns readBehaviourReadingsForEvaluation selects, read from its source, so a column added there is covered here.
+      const source = fs.readFileSync(path.resolve(__dirname, 'behaviourObservations.ts'), 'utf8');
+      const select = /export async function readBehaviourReadingsForEvaluation[\s\S]*?`select ([\s\S]*?)\s+from pilot\.behaviour_observations o\b/.exec(source);
+      const columns = (select?.[1] ?? '').split(',').map((column) => column.trim().replace(/^o\./, ''));
+      expect(columns).toEqual(expect.arrayContaining(['observation_id', 'observer_account_id', 'polarity', 'observed_at', 'supersedes_observation_id']));
+      const types = new Map((await db.query<{ column_name: string; data_type: string }>(
+        `select column_name, data_type from information_schema.columns where table_schema = 'pilot' and table_name = 'behaviour_observations'`,
+      )).rows.map((row) => [row.column_name, row.data_type]));
+      const [{ observation_id: id }] = (await db.query<{ observation_id: string }>(
+        `select observation_id from pilot.behaviour_observations
+          where organization_id = $1 and athlete_id = $2 and deidentified_at is null and observer_account_id is not null limit 1`, [ORG, ATHLETE],
+      )).rows;
+      const refused: Record<string, string | undefined> = {};
+      // Every column the read returns, the observer included (only the foreign key's own set-null may change it), and the
+      // de-identification flag that keeps a report counted.
+      for (const column of [...columns, 'deidentified_at']) {
+        const type = types.get(column) ?? '';
+        const value = type === 'uuid' ? 'gen_random_uuid()' : type.startsWith('timestamp') ? `coalesce(${column}, now()) + interval '1 second'` : `coalesce(${column}, '') || 'x'`;
+        refused[column] = (await refusal(db.query(
+          `update pilot.behaviour_observations set ${column} = ${value} where organization_id = $1 and observation_id = $2`, [ORG, id],
+        )))?.message;
+      }
+      expect(refused).toEqual(Object.fromEntries([...columns, 'deidentified_at'].map((column) => [column, 'BEHAVIOUR_OBSERVATION_IS_NOT_CHANGED'])));
     });
   });
 
