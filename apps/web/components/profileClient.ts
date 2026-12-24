@@ -38,12 +38,16 @@ export interface FightCardPayload {
   portraitPath: string | null;
   /** The coach line's portrait, relative to apiBase(); cardPhotoUrl. */
   coachPortraitPath: string | null;
+  /** Present only on a staff member's own card (buildFightCard). */
+  staffOwnCard?: boolean;
 }
 
 export interface ProfileSettingsPayload {
   nickname: string | null;
   nickname_cleared: boolean;
   nickname_locked: boolean;
+  /** The caller's own identity is an athlete's. */
+  has_athlete_record: boolean;
   corner: CornerChoice;
   program: ProgramChoice;
   photo_review_state: 'pending_review' | 'released' | 'blocked' | 'removed';

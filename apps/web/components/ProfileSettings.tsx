@@ -18,6 +18,7 @@ import {
   type ProfileSettingsPayload,
   type ProgramChoice,
 } from './profileClient';
+import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -354,10 +355,19 @@ export default function ProfileSettings() {
       {/* ----------------------------------------------------- RING NAME -- */}
       <section className={PANEL} aria-labelledby="ring-heading">
         <h2 id="ring-heading" className={HEADING}>Your ring name</h2>
+        {/* Says what the server does: POST /api/pilot/profile/nickname/clear and
+            resolveRelationship. Staff and parents have no coach or guardian
+            relationship, so only a gym administrator can clear theirs. */}
         <p className={HELP}>
-          What the gym calls you. Your coaches and your guardians can see it. It never appears
-          on a public page or in front of another family. Your coach or an administrator can
-          clear it, and if they do you will need to talk to them before setting a new one.
+          {settings.has_athlete_record
+            ? 'What the gym calls you. Your coaches and your guardians can see it. It never appears '
+              + 'on a public page or in front of another family. Any coach at the gym, a gym '
+              + 'administrator or, while you are under 18, a parent or guardian linked to you can '
+              + 'clear it'
+            : 'What the gym calls you. Gym coaches, staff and administrators can see it. If you '
+              + 'coach, so can the athletes you are coach of record for and their guardians. It '
+              + 'never appears on a public page. Only a gym administrator can clear it'}
+          , and if it is cleared you cannot set a new one for {NICKNAME_LOCK_HOURS} hours.
         </p>
         <label className="field">
           <span className="sr-only">Ring name</span>
@@ -434,6 +444,9 @@ export default function ProfileSettings() {
       </section>
 
       {/* ----------------------------------------------------- PROGRAMME -- */}
+      {/* A staff member's own card carries no program line (FightCard,
+          PrintableFightCard), so a choice made here would show nowhere. */}
+      {!card?.staffOwnCard && (
       <section className={PANEL} aria-labelledby="programme-heading">
         <h2 id="programme-heading" className={HEADING}>Your program</h2>
         <p className={HELP}>
@@ -455,6 +468,7 @@ export default function ProfileSettings() {
           ))}
         </div>
       </section>
+      )}
 
       {/* -------------------------------------------------- EMAIL ALERTS -- */}
       {/* Staff, parents and adult athletes; it renders nothing for anyone else (EM-2, EM-2b-3). */}

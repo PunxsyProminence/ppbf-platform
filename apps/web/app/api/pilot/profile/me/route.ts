@@ -59,6 +59,9 @@ export async function GET(request: NextRequest) {
         nickname_locked: isNicknameLocked(profile.nicknameClearedAt, now),
         corner: profile.corner,
         program: profile.program,
+        // Who may see and clear a ring name turns on this (resolveRelationship):
+        // the settings screen says which.
+        has_athlete_record: Boolean(identity?.athleteId),
         photo_review_state: profile.photoReviewState,
         has_photo: profile.photoBlobPath !== null,
         // The photo a Remove names, and whether a removal is still to finish
