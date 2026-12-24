@@ -109,6 +109,7 @@ describe.each(READS)('POST /api/pilot/%s', (route, handler, body) => {
   test('a coach sees the same answer for a record whose athlete is gone and an unused id', async () => {
     (requirePrincipal as jest.Mock).mockResolvedValue(as('coach'));
     const gone = await seen(await call(handler, body(GONE)));
+    expectLoggedReason(route, /^Forbidden: athlete does not belong to organization$/);
     const unused = await seen(await call(handler, body(UNUSED)));
 
     expect(gone).toEqual(unused);
@@ -156,6 +157,25 @@ test('intake/cases/get: a parent sees the same answer for another family\'s case
   const own = await call(intakeCasesGetPOST, { intake_case_id: MINE });
   expect((await own.json()).found).toBe(true);
 });
+
+// goals checks the athlete named in the body first, so its stored-owner check
+// is the second live-athlete read; goals/update checks the stored owner first.
+test.each([['goals', goalsPOST, 2], ['goals/update', goalsUpdatePOST, 1]] as Array<[string, Handler, number]>)(
+  '%s: a stored-owner check that could not run is an error, and nothing is written', async (_route, handler, failingRead) => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const normal = mockQueryOne.getMockImplementation()!;
+    let reads = 0;
+    mockQueryOne.mockImplementation((async (sql: string, params: string[]) => {
+      if (sql.includes('from pilot.athletes') && (reads += 1) === failingRead) throw new Error('connection reset');
+      return normal(sql, params);
+    }) as never);
+
+    expect((await call(handler, goalBody(MINE))).status).toBe(500);
+    expect(reads).toBe(failingRead);
+    expect(goalWrites()).toHaveLength(0);
+    quiet.mockRestore();
+  },
+);
 
 describe('POST /api/pilot/goals/update', () => {
   // ath-3 in the body: the payload athlete is not checked before the stored
