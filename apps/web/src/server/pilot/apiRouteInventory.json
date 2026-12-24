@@ -13279,7 +13279,7 @@
     "id": "app/api/pilot/progression/assignments/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/assignments",
-    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(DRILL_ASSIGNER_ROLES) + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -13301,7 +13301,7 @@
         "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
-        "admin,coach,organization_admin"
+        "<[...DRILL_ASSIGNER_ROLES]>"
       ]
     }
   },
