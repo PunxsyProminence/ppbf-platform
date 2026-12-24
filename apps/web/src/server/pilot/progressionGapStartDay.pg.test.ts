@@ -6,13 +6,14 @@
 // pending or applied attempt per request in a gym, and a new pending once the earlier one is closed; the fingerprint and the row's
 // identity written once; a closed attempt never returning to pending, and closed once; the result version exactly the expected
 // version plus one; the attempts going with their gap and their athlete; an attempt naming only a gap of its own gym and athlete;
-// a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed (a regrouped check, a
-// narrowed or conditional trigger, an emptied guard among them); the runner taking the parent's lock before the gaps' and giving
-// up on a held one with nothing applied; the file refusing to run before the progression migration; and no family read gaining
-// the fields. Spins up the disposable local embedded Postgres
+// a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed (a regrouped check, an
+// index predicate that differs inside a literal, an invalid index, a narrowed or conditional trigger, an emptied guard among
+// them); the runner locking the athletes, then the gaps, then the attempts, giving up on a held lock with nothing applied, and
+// never holding a lock below the athletes while the retention purge waits on it or it waits on the purge; the file refusing to
+// run before the progression migration; and no family read gaining the fields. Spins up the disposable local embedded Postgres
 // the other migration suites use. It never connects to production or staging.
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -58,6 +59,8 @@ const BORN_PENDING = 'pilot_progression_gap_start_day_attempts_born_pending';
 const RESULT = 'pilot_progression_gap_start_day_attempts_result_check';
 const NOT_READY = 'PROGRESSION_GAP_START_DAY_NOT_READY';
 const REFERENCE = 'pilot.progression_gap_start_day_readiness_reference';
+const ONE_OPEN = 'pilot_progression_gap_start_day_attempts_one_open_per_request';
+const CLEANUP_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/pilot-cleanup-deleted-data.mjs');
 
 type Apply = (client: Client, sql: string) => Promise<void>;
 
@@ -199,6 +202,30 @@ async function migrationPresent(client: Client): Promise<{ has_table: boolean; h
   )).rows[0];
 }
 
+/** The retention purge script itself (scripts/pilot-cleanup-deleted-data.mjs), applied to one test database; its last JSON line. */
+function runCleanupScript(database: string): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [CLEANUP_SCRIPT_PATH], {
+      env: {
+        ...process.env,
+        AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(database),
+        PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+        PPBF_EXPECTED_POSTGRES_DATABASE: database,
+        PPBF_POSTGRES_DISABLE_SSL: 'true',
+        PPBF_RETENTION_STORAGE_ACCOUNT_URL: '',
+        PPBF_RETENTION_APPLY: 'true',
+      },
+    }, (_error, stdout, stderr) => {
+      const line = `${stdout}${stderr}`.split('\n').filter((entry) => entry.trim().startsWith('{"event":"retention.cleanup.')).pop();
+      if (!line) {
+        reject(new Error(`No JSON output. stdout=${stdout} stderr=${stderr}`));
+        return;
+      }
+      resolve(JSON.parse(line) as Record<string, unknown>);
+    });
+  });
+}
+
 beforeAll(async () => {
   PG_PORT = await findFreePort();
   serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
@@ -318,6 +345,10 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
 
   test.each<[string, string | RegExp, string, string]>([
     ['the partial unique index without its WHERE', "where status in ('pending', 'applied');", ';', 'gap_start_day_attempts_one_open_per_request_index_ready'],
+    ['the partial unique index matching a status with a trailing space', "where status in ('pending', 'applied');", "where status in ('pending ', 'applied');",
+      'gap_start_day_attempts_one_open_per_request_index_ready'],
+    ['the one-open index without UNIQUE', 'create unique index if not exists pilot_progression_gap_start_day_attempts_one_open_per_request',
+      'create index if not exists pilot_progression_gap_start_day_attempts_one_open_per_request', 'gap_start_day_attempts_one_open_per_request_index_ready'],
     ['the gap key without its cascade', 'references pilot.progression_gaps(gap_id, organization_id, athlete_id) on delete cascade',
       'references pilot.progression_gaps(gap_id, organization_id, athlete_id)', 'gap_start_day_attempts_gap_fk_ready'],
     ['the guard on insert only', 'before insert or update on', 'before insert on', 'attempts_guard_ready'],
@@ -383,14 +414,32 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
   /** Polls until the backend `pid` waits for a lock on `relation`; then returns every lock it holds or waits for. */
   async function waitingOn(observer: Client, pid: number, relation: string): Promise<Array<{ relation: string; mode: string; granted: boolean }>> {
     for (let tries = 0; tries < 200; tries += 1) {
-      const locks = (await observer.query<{ relation: string; mode: string; granted: boolean }>(
-        `select relation::regclass::text as relation, mode, granted from pg_locks where pid = $1 and locktype = 'relation'
-          and relation in ('pilot.athletes'::regclass, 'pilot.progression_gaps'::regclass, to_regclass('${ATTEMPTS}'))`, [pid],
-      )).rows;
+      const locks = await relationLocks(observer, pid);
       if (locks.some((lock) => lock.relation === relation && !lock.granted)) return locks;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error(`backend ${pid} never waited on ${relation}`);
+  }
+
+  /** Every relation lock `pid` holds or waits for on the athletes, the gaps or the attempts. */
+  async function relationLocks(observer: Client, pid: number): Promise<Array<{ relation: string; mode: string; granted: boolean }>> {
+    return (await observer.query<{ relation: string; mode: string; granted: boolean }>(
+      `select relation::regclass::text as relation, mode, granted from pg_locks where pid = $1 and locktype = 'relation'
+        and relation in ('pilot.athletes'::regclass, 'pilot.progression_gaps'::regclass, to_regclass('${ATTEMPTS}'))`, [pid],
+    )).rows;
+  }
+
+  /** Polls until some backend other than `besides` waits for a lock on `relation`; returns its pid. */
+  async function waiterOn(observer: Client, relation: string, besides: number[]): Promise<number> {
+    for (let tries = 0; tries < 1200; tries += 1) {
+      const found = (await observer.query<{ pid: number }>(
+        `select pid from pg_locks where locktype = 'relation' and relation = $1::regclass and not granted and pid <> all($2::int[])`,
+        [relation, besides],
+      )).rows[0];
+      if (found) return found.pid;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`no backend waited on ${relation}`);
   }
 
   test('a first apply waits for the athletes table before it locks the gaps; a held athlete write times it out with nothing applied', async () => {
@@ -420,23 +469,182 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     }
   });
 
-  test('a re-run takes the attempt table before the gaps: behind an open attempt write it holds nothing on the gaps, then applies', async () => {
-    const client = await freshDatabase('gsd_lock_rerun');
-    const holder = await connect('gsd_lock_rerun');
-    const observer = await connect('gsd_lock_rerun');
+  test('a re-run locks the athletes, then the gaps, then the attempts: behind an open attempt write it holds the first two and waits', async () => {
+    const client = await freshDatabase('gsd_lock_order');
+    const holder = await connect('gsd_lock_order');
+    const observer = await connect('gsd_lock_order');
     try {
       await holder.query('begin');
-      const held = await addAttempt(holder); // an attempt write in flight, as the route's registration makes one
+      await holder.query(`lock table ${ATTEMPTS} in row exclusive mode`); // the table lock an attempt write holds
       const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
       const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
-      expect(await waitingOn(observer, pid, ATTEMPTS)).toEqual([{ relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false }]);
-      await observer.query("set statement_timeout = '2s'");
-      await observer.query('update pilot.progression_gaps set gap_description = gap_description where gap_id = $1', [SECOND_GAP]);
-      await holder.query('commit');
+      const locks = (await waitingOn(observer, pid, ATTEMPTS)).sort((a, b) => a.relation.localeCompare(b.relation));
+      expect(locks).toEqual([
+        { relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: true },
+        { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false },
+        { relation: 'pilot.progression_gaps', mode: 'AccessExclusiveLock', granted: true },
+      ]);
+      await holder.query('rollback');
       expect(await run).toBeNull();
-      expect(await attemptById(client, held.attempt_id)).toEqual(held);
     } finally {
       await Promise.all([client.end(), holder.end(), observer.end()]);
+    }
+  });
+
+  /** A deleted athlete past retention, as the purge lists one, with an attempt on their gap; and an attempt that must stay. */
+  async function purgeable(client: Client): Promise<{ gone: Attempt; kept: Attempt }> {
+    const gone = await addAttempt(client, { athlete: OTHER_ATHLETE, gap: OTHER_ATHLETE_GAP });
+    const kept = await addAttempt(client);
+    await client.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years'
+      where organization_id = $1 and athlete_id = $2`, [ORG, OTHER_ATHLETE]);
+    return { gone, kept };
+  }
+
+  async function purged(client: Client, { gone, kept }: { gone: Attempt; kept: Attempt }): Promise<void> {
+    expect(await attemptById(client, gone.attempt_id)).toBeUndefined();
+    expect((await client.query('select gap_id from pilot.progression_gaps where organization_id = $1 and athlete_id = $2', [ORG, OTHER_ATHLETE])).rows).toEqual([]);
+    expect(await attemptById(client, kept.attempt_id)).toEqual(kept);
+  }
+
+  test("a re-run behind the purge's athlete delete (its own statements, held open) waits on the athletes holding nothing below, then applies", async () => {
+    const client = await freshDatabase('gsd_purge_held');
+    const purge = await connect('gsd_purge_held');
+    const observer = await connect('gsd_purge_held');
+    try {
+      const rows = await purgeable(client);
+      const key = [ORG, OTHER_ATHLETE];
+      await purge.query('begin');
+      // pilot-cleanup-deleted-data.mjs:1625-1631, then :1718-1721: the athlete row locked, then deleted, its gaps and attempts
+      // going by cascade.
+      await purge.query(`select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2
+        and deleted_at is not null and deleted_at < (now() - interval '2 years') for update`, key);
+      expect((await purge.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id', key)).rowCount).toBe(1);
+      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
+      expect(await waitingOn(observer, pid, 'pilot.athletes')).toEqual([{ relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: false }]);
+      await purge.query('commit');
+      expect(await run).toBeNull();
+      await purged(client, rows);
+    } finally {
+      await Promise.all([client.end(), purge.end(), observer.end()]);
+    }
+  });
+
+  test('the real retention purge, run while a re-run holds its locks, waits at the athletes holding nothing below them; both then finish', async () => {
+    const client = await freshDatabase('gsd_purge_real');
+    const observer = await connect('gsd_purge_real');
+    try {
+      const rows = await purgeable(client);
+      const runnerPid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      // The re-run, paused once the file has run and holds every lock, before readiness.
+      let reach!: () => void;
+      let release!: () => void;
+      const reached = new Promise<void>((resolve) => { reach = resolve; });
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      const paused = {
+        query: async (text: string) => {
+          if (text === 'savepoint progression_gap_start_day_reference') { reach(); await released; }
+          return client.query(text);
+        },
+      };
+      const run = applyRunner(paused as unknown as Client, migrationSql).then(() => null, (error: unknown) => error);
+      await reached;
+      const purge = runCleanupScript('gsd_purge_real');
+      const purgePid = await waiterOn(observer, 'pilot.athletes', [runnerPid]);
+      const purgeLocks = await relationLocks(observer, purgePid);
+      expect(purgeLocks.filter((lock) => lock.relation !== 'pilot.athletes')).toEqual([]);
+      expect(purgeLocks).toContainEqual({ relation: 'pilot.athletes', mode: 'RowExclusiveLock', granted: false });
+      release();
+      expect(await run).toBeNull();
+      const event = await purge;
+      expect({ event: event.event, athletes: event.athletes, blocked: event.blocked }).toEqual({ event: 'retention.cleanup.completed', athletes: 1, blocked: 0 });
+      await purged(client, rows);
+    } finally {
+      await Promise.all([client.end(), observer.end()]);
+    }
+  });
+
+  test("a same-named partial index already in place whose predicate differs only inside a literal: readiness refuses it, nothing changes", async () => {
+    const client = await freshDatabase('gsd_literal');
+    try {
+      const definition = async () => (await client.query<{ def: string }>(
+        `select pg_get_indexdef('pilot.${ONE_OPEN}'::regclass) as def`)).rows[0].def;
+      const migrations = await definition();
+      await client.query(`drop index pilot.${ONE_OPEN}`);
+      await client.query(`create unique index ${ONE_OPEN} on ${ATTEMPTS} (organization_id, request_id) where status in ('pending ', 'applied')`);
+      const spaced = await definition();
+      expect(spaced).not.toBe(migrations);
+      // Round 2 compared the two with spaces and parentheses removed, literals included, and read them as one.
+      expect((await client.query<{ same: boolean }>(
+        `select regexp_replace($1::text, '[[:space:]()]+', '', 'g') = regexp_replace($2::text, '[[:space:]()]+', '', 'g') as same`, [spaced, migrations],
+      )).rows[0].same).toBe(true);
+      // It is weaker: two pending attempts of one request both go in.
+      const requestId = randomUUID();
+      await addAttempt(client, { requestId });
+      await addAttempt(client, { requestId });
+      const before = await catalogOf(client);
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(`^${NOT_READY}: gap_start_day_attempts_one_open_per_request_index_ready$`));
+      expect(await catalogOf(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a same-named index already in place on the gaps, with the attempt index\'s columns: readiness refuses it, nothing commits', async () => {
+    const client = await freshDatabase('gsd_elsewhere');
+    try {
+      await withoutMigration(client);
+      await client.query('create index idx_progression_gap_start_day_attempts_gap on pilot.progression_gaps (organization_id, athlete_id, gap_id)');
+      const before = await catalogOf(client);
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(`^${NOT_READY}: gap_start_day_attempts_gap_index_ready$`));
+      expect(await catalogOf(client)).toEqual(before);
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+    } finally {
+      await client.end();
+    }
+  });
+
+  const flags = async (client: Client, index: string) => (await client.query<{ indisvalid: boolean; indisready: boolean; indislive: boolean }>(
+    `select indisvalid, indisready, indislive from pg_index where indexrelid = 'pilot.${index}'::regclass`)).rows[0];
+
+  test('a same-named index left invalid by a failed concurrent build: readiness refuses it, nothing changes', async () => {
+    const client = await freshDatabase('gsd_invalid');
+    try {
+      await client.query(`drop index pilot.${ONE_OPEN}`);
+      const requestId = randomUUID();
+      await addAttempt(client, { requestId });
+      await addAttempt(client, { requestId });
+      // The migration's own definition, built concurrently over two open attempts of one request: the build fails and leaves
+      // the index behind, invalid, where CREATE INDEX IF NOT EXISTS finds its name and keeps it.
+      expect(await refusal(client.query(`create unique index concurrently ${ONE_OPEN} on ${ATTEMPTS} (organization_id, request_id)
+        where status in ('pending', 'applied')`))).toMatchObject({ code: UNIQUE });
+      expect((await flags(client, ONE_OPEN)).indisvalid).toBe(false);
+      const before = await catalogOf(client);
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(`^${NOT_READY}: gap_start_day_attempts_one_open_per_request_index_ready$`));
+      expect(await catalogOf(client)).toEqual(before);
+      expect((await flags(client, ONE_OPEN)).indisvalid).toBe(false);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['pilot_progression_gaps_gap_athlete_scope', 'indisvalid', 'gaps_gap_athlete_scope_index_ready'],
+    [ONE_OPEN, 'indisvalid', 'gap_start_day_attempts_one_open_per_request_index_ready'],
+    ['idx_progression_gap_start_day_attempts_pending', 'indisvalid', 'gap_start_day_attempts_pending_index_ready'],
+    ['idx_progression_gap_start_day_attempts_gap', 'indisvalid', 'gap_start_day_attempts_gap_index_ready'],
+    ['idx_progression_gap_start_day_attempts_pending', 'indisready', 'gap_start_day_attempts_pending_index_ready'],
+    ['idx_progression_gap_start_day_attempts_pending', 'indislive', 'gap_start_day_attempts_pending_index_ready'],
+  ])('readiness refuses %s with %s false (set in the catalog of a disposable copy), and nothing changes', async (index, flag, missing) => {
+    const client = await freshDatabase('gsd_flag');
+    try {
+      await client.query(`update pg_index set ${flag} = false where indexrelid = 'pilot.${index}'::regclass`);
+      const before = await catalogOf(client);
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(`^${NOT_READY}: ${missing}$`));
+      expect(await catalogOf(client)).toEqual(before);
+      expect((await flags(client, index))[flag as 'indisvalid']).toBe(false);
+    } finally {
+      await client.end();
     }
   });
 

@@ -18,24 +18,22 @@ function sslConfig() {
 const GAPS = 'pilot.progression_gaps';
 const ATTEMPTS = 'pilot.progression_gap_start_day_attempts';
 
-// Keys and indexes are compared with whitespace and parentheses removed on both sides, so a PostgreSQL version that prints them
-// with other spacing or bracketing (production runs 16, the test harness 18) still matches, and one that keys other columns,
-// cascades differently or drops a WHERE does not. None of them holds an AND or an OR, whose grouping that removal would hide;
-// the checks, which do, are compared another way (CHECKS below).
-const normalized = (sql) => `regexp_replace(${sql}, '[[:space:]()]+', '', 'g')`;
+// No text is removed before a comparison: spaces, parentheses and literals stay as PostgreSQL prints them. A key prints no
+// expression, so it is compared exactly with pg_get_constraintdef's text (the same on 16.16 and 18.4, the suite's two versions).
+// Checks and indexes carry expressions and literals: each is built again from the runner's copy (CHECKS, INDEXES) on a reference
+// table, inside a savepoint that is rolled back before the commit, and the two are compared as the same server prints them, so a
+// regrouped AND or OR, or another literal, refuses on any server version.
 const literal = (text) => `'${text.replace(/'/g, "''")}'`;
 
-// A key by name ON its table, of this kind, validated, defined as this migration defines it.
+// A key by name ON its table, of this kind, validated, printed as this migration defines it.
 const constraintReady = (table, name, type, definition) => `exists (
       select 1 from pg_constraint c
        where c.conrelid = to_regclass('${table}') and c.conname = '${name}' and c.contype = '${type}' and c.convalidated
-         and ${normalized('pg_get_constraintdef(c.oid)')} = ${normalized(literal(definition))}
+         and pg_get_constraintdef(c.oid) = ${literal(definition)}
     )`;
 
-// Each check, written as the migration writes it, is also built on a reference table inside a savepoint that is rolled back
-// before the commit, and the two are compared as the same server prints them, unaltered: a regrouped AND or OR, which
-// prints differently, refuses, whatever the server's version.
 const REFERENCE = 'pilot.progression_gap_start_day_readiness_reference';
+// A check by name ON its table, validated, printed as its reference prints.
 const checkReady = (table, name) => `exists (
       select 1 from pg_constraint c
         join pg_constraint r on r.conrelid = to_regclass('${REFERENCE}') and r.conname = c.conname
@@ -53,7 +51,14 @@ const columnsReady = (table, columns, names = null) => `coalesce((
          ${names ? `and a.attname in (${names.map(literal).join(', ')})` : ''}
     ), '') = ${literal(columns)}`;
 
-const indexReady = (name, definition) => `coalesce(${normalized(`pg_get_indexdef(to_regclass('pilot.${name}'))`)}, '') = ${normalized(literal(definition))}`;
+// An index by name ON its table; valid, ready and live (a failed build leaves an index that CREATE INDEX IF NOT EXISTS keeps);
+// unique exactly when its reference is; and the same method, columns and predicate as its reference prints after USING.
+const indexReady = (name, table, reference) => `exists (
+      select 1 from pg_index i join pg_index r on r.indexrelid = to_regclass('pilot.${reference}')
+       where i.indexrelid = to_regclass('pilot.${name}') and i.indrelid = to_regclass('${table}')
+         and i.indisvalid and i.indisready and i.indislive and i.indisunique = r.indisunique
+         and substring(pg_get_indexdef(i.indexrelid) from ' USING .*$') = substring(pg_get_indexdef(r.indexrelid) from ' USING .*$')
+    )`;
 
 const TS = 'timestamp with time zone';
 // By name: the six this migration adds to pilot.progression_gaps. The table's other columns belong to other migrations.
@@ -81,24 +86,25 @@ const CHECKS = [
   [ATTEMPTS, 'pilot_progression_gap_start_day_attempts_result_check', "expected_start_day_version >= 0 and (status = 'applied') = (result_version is not null)"
     + ' and (result_version is null or result_version = expected_start_day_version + 1)'],
 ];
-// The columns the checks read, with the migration's types (a check prints its casts from them).
+// Each index as the migration writes it after its table, and the name its reference is built under.
+const INDEXES = [
+  ['pilot_progression_gaps_gap_athlete_scope', GAPS, 'unique', '(gap_id, organization_id, athlete_id)', 'progression_gap_start_day_reference_scope'],
+  ['pilot_progression_gap_start_day_attempts_one_open_per_request', ATTEMPTS, 'unique', "(organization_id, request_id) where status in ('pending', 'applied')",
+    'progression_gap_start_day_reference_one_open'],
+  ['idx_progression_gap_start_day_attempts_pending', ATTEMPTS, '', "(organization_id, athlete_id, created_at) where status = 'pending'",
+    'progression_gap_start_day_reference_pending'],
+  ['idx_progression_gap_start_day_attempts_gap', ATTEMPTS, '', '(organization_id, athlete_id, gap_id)', 'progression_gap_start_day_reference_gap'],
+];
+// The columns the checks and indexes read, with the migration's types (a check prints its casts from them).
 const REFERENCE_SQL = `create table ${REFERENCE} (delivered_on date, start_day_recorded_by_account_id text, start_day_recorded_by_role text,
     start_day_recorded_at timestamptz, start_day_changed boolean, start_day_version integer, status text, result_version integer,
-    expected_start_day_version integer);
-  ${CHECKS.map(([, name, source]) => `alter table ${REFERENCE} add constraint ${name} check (${source});`).join('\n  ')}`;
+    expected_start_day_version integer, gap_id text, organization_id text, athlete_id text, request_id uuid, created_at timestamptz);
+  ${CHECKS.map(([, name, source]) => `alter table ${REFERENCE} add constraint ${name} check (${source});`).join('\n  ')}
+  ${INDEXES.map(([, , unique, source, reference]) => `create ${unique} index ${reference} on ${REFERENCE} ${source};`).join('\n  ')}`;
 
 // md5 of the guard function's body, the text between its dollar quotes, carriage returns removed. A change to the guard changes
 // this too, on purpose: readiness then refuses until it is updated here.
 const GUARD_BODY_MD5 = 'ab582dd4ab6574ff9728b184e4b6aaf4';
-
-const INDEXES = [
-  ['pilot_progression_gaps_gap_athlete_scope', `CREATE UNIQUE INDEX pilot_progression_gaps_gap_athlete_scope ON ${GAPS} USING btree (gap_id, organization_id, athlete_id)`],
-  ['pilot_progression_gap_start_day_attempts_one_open_per_request', 'CREATE UNIQUE INDEX pilot_progression_gap_start_day_attempts_one_open_per_request'
-    + ` ON ${ATTEMPTS} USING btree (organization_id, request_id) WHERE (status = ANY (ARRAY['pending'::text, 'applied'::text]))`],
-  ['idx_progression_gap_start_day_attempts_pending', 'CREATE INDEX idx_progression_gap_start_day_attempts_pending'
-    + ` ON ${ATTEMPTS} USING btree (organization_id, athlete_id, created_at) WHERE (status = 'pending'::text)`],
-  ['idx_progression_gap_start_day_attempts_gap', `CREATE INDEX idx_progression_gap_start_day_attempts_gap ON ${ATTEMPTS} USING btree (organization_id, athlete_id, gap_id)`],
-];
 
 // Readiness asserts the result, not the attempt. Each name says which object failed. The guard trigger fires in ordinary sessions,
 // BEFORE (2) each ROW (1) on INSERT (4) and UPDATE (16), not on DELETE (8), on an update of any column (no column list) and with
@@ -109,7 +115,7 @@ const READINESS_QUERY = `
     ${columnsReady(ATTEMPTS, ATTEMPT_COLUMNS)} as attempt_columns_ready,
     ${CONSTRAINTS.map(([table, name, type, definition]) => `${constraintReady(table, name, type, definition)} as ${name.replace(/^pilot_progression_/, '')}_ready`).join(',\n    ')},
     ${CHECKS.map(([table, name]) => `${checkReady(table, name)} as ${name.replace(/^pilot_progression_/, '')}_ready`).join(',\n    ')},
-    ${INDEXES.map(([name, definition]) => `${indexReady(name, definition)} as ${name.replace(/^(pilot|idx)_progression_/, '')}_index_ready`).join(',\n    ')},
+    ${INDEXES.map(([name, table, , , reference]) => `${indexReady(name, table, reference)} as ${name.replace(/^(pilot|idx)_progression_/, '')}_index_ready`).join(',\n    ')},
     exists (
       select 1 from pg_trigger t
        where t.tgrelid = to_regclass('${ATTEMPTS}') and t.tgname = 'trg_progression_gap_start_day_attempts_guard'
@@ -127,13 +133,15 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // Locks, parent first: the order the athlete purge takes them (the athlete row, pilot-cleanup-deleted-data.mjs:1625-1631, then
-    // its delete and the cascade to its gaps, :1718-1721) and the write route will (design 7.3: athlete, attempt, gap). The file
-    // takes the parent before anything touches pilot.progression_gaps: a first apply SHARE ROW EXCLUSIVE on pilot.athletes, for
-    // the attempt table's athlete key (athlete writes wait, reads and row locks do not); a re-run ACCESS EXCLUSIVE on the attempt
-    // table, whose trigger it drops and creates again. Only then does its ALTER take ACCESS EXCLUSIVE on pilot.progression_gaps
-    // (gap reads and writes wait). So while the run waits for the parent it holds nothing on the gaps. Every lock is held to
-    // commit. Two bounds, local to this transaction, as the composite-set-null-scope runner sets them:
+    // Locks, parent first, on every run: the file's first statement takes SHARE ROW EXCLUSIVE on pilot.athletes (athlete writes
+    // wait; reads, row locks and other tables' key checks do not), then ACCESS EXCLUSIVE on pilot.progression_gaps, then, once it
+    // exists, on the attempt table (their reads and writes wait). The athlete purge locks the athlete row and then deletes it,
+    // its gaps and attempts going by cascade (pilot-cleanup-deleted-data.mjs:1625-1631, :1718-1721): a run that waits for the
+    // athletes holds nothing below them, and a purge that reaches its delete while a run holds them waits before it takes any
+    // child, so the two cannot each hold what the other needs. A gap insert under way finishes: its key check on its athlete
+    // takes a lock the run's does not block. A writer that locks an attempt before its gap, as the start-day write is designed
+    // (SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3), can meet a run in the other order; PostgreSQL then ends one of the two (40P01) and
+    // that one writes nothing. Every lock is held to commit. Two bounds, local to this transaction, as the composite-set-null-scope runner sets them:
     //  - lock_timeout: a wait for any one lock that reaches 10 s gives up (55P03) rather than queue behind a long transaction,
     //    with that table's traffic queued behind this one;
     //  - statement_timeout: no statement runs past 30 s, its waits and its work (a check's scan of the gaps) together.
@@ -143,7 +151,7 @@ export async function applyMigrationTransaction(client, sql) {
     await client.query(sql);
     // pg_get_constraintdef leaves out `pilot.` when pilot is on the search_path; read with only the catalog on it.
     await client.query('set local search_path to pg_catalog');
-    // The reference checks (CHECKS) exist only inside this savepoint: readiness reads them, then they are rolled back.
+    // The reference checks and indexes exist only inside this savepoint: readiness reads them, then they are rolled back.
     await client.query('savepoint progression_gap_start_day_reference');
     await client.query(REFERENCE_SQL);
     const readiness = await client.query(READINESS_QUERY);
