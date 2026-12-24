@@ -627,18 +627,41 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       ...ticket(ORG_A, ATHLETE, 'delayed answer', { metadata: { assistantMessageId } }),
       conversationId,
     });
+    // An answer stored with no question row, in a conversation begun before the birthday: read
+    // at the conversation's start, not at the answer's time.
+    const loneConversationId = '00000000-0000-4000-8000-00000000d1a8';
+    const loneAnswerId = '00000000-0000-4000-8000-0000000000e3';
     await client.query(
-      `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:02:00+00' where review_id = $1`,
-      [reviewId],
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+       values ($1, $2, $3, 'chat', '2026-05-31 20:00:00+00')`,
+      [loneConversationId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ($1, $2, $3, $4, 'assistant', 'the lone answer', 'ok', '2026-06-01 04:01:00+00')`,
+      [loneAnswerId, loneConversationId, ORG_A, ATHLETE],
+    );
+    const loneId = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'answer without its question', { metadata: { assistantMessageId: loneAnswerId } }),
+      conversationId: loneConversationId,
+    });
+    await client.query(
+      `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:02:00+00' where review_id = any($1::uuid[])`,
+      [[reviewId, loneId]],
     );
 
     signIn(ADMIN_A, ORG_A);
-    const [row] = (await list('?status=open')).body.reviews ?? [];
-    expect(row).toEqual(expect.objectContaining({ review_id: reviewId, account_age_band: 'under_18' }));
-    expect(Object.keys(row ?? {})).not.toContain('question_created_at');
-    const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`))).json();
-    expect(exchange.exchange.subject).toEqual({ role: 'athlete', ageBand: 'under_18' });
-    expectNoLoginOrAccountId(exchange);
+    const reviews = (await list('?status=open')).body.reviews ?? [];
+    expect(Object.fromEntries(reviews.map((row) => [row.summary, row.account_age_band]))).toEqual({
+      'delayed answer': 'under_18',
+      'answer without its question': 'under_18',
+    });
+    expect(Object.keys(reviews[0] ?? {})).not.toContain('question_created_at');
+    for (const id of [reviewId, loneId]) {
+      const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${id}`))).json();
+      expect({ id, subject: exchange.exchange.subject }).toEqual({ id, subject: { role: 'athlete', ageBand: 'under_18' } });
+      expectNoLoginOrAccountId(exchange);
+    }
   });
 
   test('with the answer cleared or purged, the band is read at the earliest instant the words can be', async () => {

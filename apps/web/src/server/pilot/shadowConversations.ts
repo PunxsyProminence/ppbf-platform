@@ -1641,9 +1641,9 @@ const REVIEW_WORDS_WINDOW_MS = (168 + 1) * 60 * 60 * 1000;
  * behind the ticket can have been written, because age only goes up, so the earliest instant
  * gives the younger reading and a minor's words never read adult.
  *  1. The answer the ticket names, when it is still stored: the time of the question paired with
- *     it (the latest 'user' row of the conversation at or before the answer), else the answer's
- *     own time, exactly as loadHumanReviewExchange reads it, so the list and the exchange panel
- *     agree. On the synchronous path the question is one microsecond before its answer; on the
+ *     it (the latest 'user' row of the conversation at or before the answer); with no question
+ *     row, the conversation's start (no question in it is older), else the answer's own time;
+ *     exactly as loadHumanReviewExchange reads it, so the list and the exchange panel agree. On the synchronous path the question is one microsecond before its answer; on the
  *     background Heavy Bag path the answer is stored when the job finishes, which can be up to
  *     the job's life after the question, so the answer's own time could read adult for a
  *     question asked before an 18th birthday.
@@ -1662,7 +1662,7 @@ function reviewTicketWordsInstant(
   conversationAt: Date | string | null,
   ticketAt: Date | string,
 ): Date {
-  if (answerAt !== null) return new Date(questionAt ?? answerAt);
+  if (answerAt !== null) return new Date(questionAt ?? conversationAt ?? answerAt);
   if (conversationAt !== null) return new Date(conversationAt);
   return new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
 }
@@ -1957,8 +1957,9 @@ export async function loadHumanReviewExchange(input: {
     // the age WHEN THE QUESTION WAS SENT, not at the time of reading: a
     // 17-year-old's words read after their birthday are still a minor's, and
     // a background answer stored after the birthday answers a minor's
-    // question (reviewTicketWordsInstant). With no question row, the answer's
-    // own time.
+    // question (reviewTicketWordsInstant). With no question row, the start
+    // of the ticket's conversation (no question in it is older), read in the
+    // ticket's own conversation and organization; else the answer's own time.
     const subject = await client.query<{ role: string; dob: string | null }>(
       `select a.role, to_char(ath.dob, 'YYYY-MM-DD') as dob
        from pilot.accounts a
@@ -1969,8 +1970,17 @@ export async function loadHumanReviewExchange(input: {
       [row.account_id, input.organizationId],
     );
     const subjectRow = subject.rows[0];
+    let wordsAt: Date = userRow?.created_at ?? assistantRow.created_at;
+    if (!userRow) {
+      const conversation = await client.query<{ created_at: Date }>(
+        `select created_at from pilot.shadow_chat_sessions
+         where conversation_id = $1 and organization_id = $2`,
+        [row.conversation_id, input.organizationId],
+      );
+      wordsAt = conversation.rows[0]?.created_at ?? assistantRow.created_at;
+    }
     const ageBand: ShadowReviewSubjectAgeBand = subjectRow?.dob
-      ? (isMinor(subjectRow.dob, userRow?.created_at ?? assistantRow.created_at) ? 'under_18' : 'adult')
+      ? (isMinor(subjectRow.dob, wordsAt) ? 'under_18' : 'adult')
       : 'age_not_on_record';
 
     await writePilotAuditEvent({
