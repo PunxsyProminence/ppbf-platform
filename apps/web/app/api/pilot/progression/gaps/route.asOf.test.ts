@@ -186,7 +186,8 @@ test('the board reads everything as of one instant, as confirm does', async () =
   mockQuery.mockImplementation(async (sql: string, params: unknown[]) => {
     reads.push({ sql, params });
     jest.setSystemTime(new Date(Date.now() + 86_400_000));
-    return [];
+    // The board's instant and its holds come back from one statement.
+    return sql.includes('clock_timestamp') ? [{ as_of: new Date(instant), athlete_id: null }] : [];
   });
   await getSuggestionBoard({ accountId: 'acct-1', role: 'coach', organizationId: 'org-1' } as never, ['ath-1']);
   expect(read('as week_load')[3]).toBe(instant);

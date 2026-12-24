@@ -38,6 +38,12 @@ jest.mock('./databaseClock', () => {
   return { databaseNow: jest.fn(actual.databaseNow) };
 });
 
+// Likewise the board's instant, which comes with its holds from one statement.
+jest.mock('./trainingHolds', () => {
+  const actual = jest.requireActual('./trainingHolds');
+  return { ...actual, readBoardInstant: jest.fn(actual.readBoardInstant) };
+});
+
 import { NextRequest } from 'next/server';
 
 import { gymDayIso } from '../../lib/gymTime';
@@ -51,7 +57,7 @@ import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
 import { getPerformanceRollup } from './performanceAnalytics';
 import { deriveFromInputs, getGapSuggestions, getStalledAssignments, readSuggestionInputs } from './progressionSuggestions';
-import { getActiveTrainingHold, getTrainingHoldAsOf } from './trainingHolds';
+import { getActiveTrainingHold, getTrainingHoldAsOf, readBoardInstant } from './trainingHolds';
 
 jest.setTimeout(180_000);
 
@@ -172,6 +178,8 @@ async function filed(athleteId: string): Promise<number> {
 
 const realDatabaseNow = jest.requireActual<typeof import('./databaseClock')>('./databaseClock').databaseNow;
 
+const realBoardInstant = jest.requireActual<typeof import('./trainingHolds')>('./trainingHolds').readBoardInstant;
+
 /** Every clock but Date stays real, so the database connection still runs. */
 const ONLY_DATE_FAKED = {
   doNotFake: [
@@ -184,11 +192,15 @@ const ONLY_DATE_FAKED = {
 function setBothClocks(now: Date): void {
   jest.useFakeTimers({ now, doNotFake: [...ONLY_DATE_FAKED.doNotFake] });
   (databaseNow as jest.Mock).mockImplementation(async () => new Date());
+  (readBoardInstant as jest.Mock).mockImplementation(async (organizationId: string, athleteIds: string[]) => (
+    { ...(await realBoardInstant(organizationId, athleteIds)), asOf: new Date() }
+  ));
 }
 
 afterEach(() => {
   jest.useRealTimers();
   (databaseNow as jest.Mock).mockImplementation(realDatabaseNow);
+  (readBoardInstant as jest.Mock).mockImplementation(realBoardInstant);
 });
 
 beforeEach(() => {
@@ -620,15 +632,45 @@ it('expires nothing early when the application clock is ahead of the database cl
 // Committed after the board took its instant, before the board read holds.
 it('warns of a hold placed after the board took its instant', async () => {
   await seedStalledAthlete('ATH-LATE');
-  (databaseNow as jest.Mock).mockImplementationOnce(async () => {
-    const instant = await realDatabaseNow();
-    await placeHoldRow('ATH-LATE', 'hold-late', new Date(instant.getTime() + 20), null);
-    return instant;
+  (readBoardInstant as jest.Mock).mockImplementationOnce(async (organizationId: string, athleteIds: string[]) => {
+    const board = await realBoardInstant(organizationId, athleteIds);
+    await placeHoldRow('ATH-LATE', 'hold-late', new Date(board.asOf.getTime() + 20), null);
+    return board;
   });
   const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
   const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
   expect(items.find((item) => item.athlete_id === 'ATH-LATE')!.warnings.join(' '))
     .toContain('Training hold on file (contact only)');
+});
+
+// A lift stamps lifted_at with its transaction's start. This one begins before
+// the board's instant and commits after the board's snapshot.
+it('warns of a hold whose lift had not committed at the board\'s instant', async () => {
+  await seedStalledAthlete('ATH-LIFTING');
+  await placeHoldRow('ATH-LIFTING', 'hold-lifting', fromNow(-3_600_000), null);
+  const lifter = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+  await lifter.connect();
+  try {
+    await lifter.query('begin');
+    await lifter.query(
+      `update pilot.training_holds set status = 'lifted', lifted_by_account_id = $2, lifted_at = now()
+       where organization_id = $1 and hold_id = 'hold-lifting'`,
+      [ORG_ID, COACH_ID],
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    (readBoardInstant as jest.Mock).mockImplementationOnce(async (organizationId: string, athleteIds: string[]) => {
+      const board = await realBoardInstant(organizationId, athleteIds);
+      await lifter.query('commit');
+      return board;
+    });
+    const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+    const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
+    expect(await holdStatus('hold-lifting')).toBe('lifted');
+    expect(items.find((item) => item.athlete_id === 'ATH-LIFTING')!.warnings.join(' '))
+      .toContain('Training hold on file (contact only)');
+  } finally {
+    await lifter.end();
+  }
 });
 
 it('ends a hold at its expiry instant, not after it', async () => {

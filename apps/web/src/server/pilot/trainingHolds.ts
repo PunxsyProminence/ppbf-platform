@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import { lockCompetitionSafety } from './competitionSafetyLock';
 import { type ContactFlagInput, contactEvidenceMetadata, recordsContact, sparringEntryLabel } from './contactClearanceGate';
+import { databaseNow } from './databaseClock';
 import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { fileEscalation } from './escalationLadder';
@@ -396,6 +397,37 @@ export async function getTrainingHoldAsOf(
       throw error;
     }
     return null;
+  }
+}
+
+/**
+ * The board's instant and the holds in force at it, in ONE statement, so both
+ * come from one snapshot. A lift stamps lifted_at with its transaction's START,
+ * so one that began before the instant and commits after it looks, to a later
+ * read, as if the hold had already ended; this snapshot still has it active.
+ * The board warns if this or getTrainingHoldAsOf shows a hold. `holds` is null
+ * when they could not be read.
+ */
+export async function readBoardInstant(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<{ asOf: Date; holds: Map<string, TrainingHoldScope> | null }> {
+  try {
+    const rows = await query<{ as_of: Date; athlete_id: string | null; scope: TrainingHoldScope }>(
+      `select t.as_of, h.athlete_id, h.scope
+       from (select clock_timestamp() as as_of) t
+       left join pilot.training_holds h
+         on h.organization_id = $1 and h.athlete_id = any($2::text[])
+        and h.status = 'active' and (h.expires_at is null or h.expires_at > now())`,
+      [organizationId, athleteIds],
+    );
+    return {
+      asOf: rows[0].as_of,
+      holds: new Map(rows.flatMap((row) => (row.athlete_id ? [[row.athlete_id, row.scope] as const] : []))),
+    };
+  } catch (error) {
+    // The board still needs its instant; a missing table reads as no holds.
+    return { asOf: await databaseNow(), holds: isMissingTableError(error) ? new Map() : null };
   }
 }
 
