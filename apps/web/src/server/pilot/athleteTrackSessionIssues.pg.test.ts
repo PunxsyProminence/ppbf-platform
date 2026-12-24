@@ -413,6 +413,39 @@ describe('locks', () => {
     expect(await tableExists(client)).toBe(true);
   });
 
+  test('a first apply waits for an open write to the blocks holding no lock on the issues, then applies', async () => {
+    const client = await database('ats_order', { migrated: false });
+    const writer = await connect('ats_order');
+    await writer.query('begin');
+    await writer.query(`update pilot.athlete_development_blocks set title = title where block_id = '${START_ONE}'`);
+    const pid = (await client.query('select pg_backend_pid() as pid')).rows[0].pid;
+    const applying = applyMigrationTransaction(client, migrationSql);
+    // Read as a result, so a failure while the poll below runs is not an unhandled rejection.
+    const outcome = applying.then(() => 'applied', (error: Error) => error.message);
+
+    const locks = async () => (await writer.query(
+      `select relation::regclass::text as relation, mode, granted from pg_locks
+        where pid = $1 and relation in ('pilot.athlete_development_blocks'::regclass, 'pilot.workout_issues'::regclass)`,
+      [pid],
+    )).rows;
+    let held = await locks();
+    for (const until = Date.now() + 8_000; held.length === 0 && Date.now() < until; held = await locks()) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(held).toEqual([{ relation: 'pilot.athlete_development_blocks', mode: 'ShareRowExclusiveLock', granted: false }]);
+
+    await writer.query('commit');
+    expect(await outcome).toBe('applied');
+    expect(await tableExists(client)).toBe(true);
+  });
+
+  test('every wait and statement of an apply is bounded', async () => {
+    const client = await database('ats_bounds');
+    await client.query('create table public.seen (lock_timeout text, statement_timeout text)');
+    await applyMigrationTransaction(client, "insert into public.seen values (current_setting('lock_timeout'), current_setting('statement_timeout'))");
+    expect((await client.query('select * from public.seen')).rows).toEqual([{ lock_timeout: '10s', statement_timeout: '30s' }]);
+  });
+
   test('gives up with nothing applied after the last attempt, and does not retry another failure', async () => {
     const client = await database('ats_held', { migrated: false });
     const writer = await connect('ats_held');
