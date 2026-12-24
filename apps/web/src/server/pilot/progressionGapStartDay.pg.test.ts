@@ -64,6 +64,8 @@ const ONE_OPEN = 'pilot_progression_gap_start_day_attempts_one_open_per_request'
 const CLEANUP_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/pilot-cleanup-deleted-data.mjs');
 
 type Apply = (client: Client, sql: string) => Promise<void>;
+type Retry = { attempts?: number; delayMs?: () => number; onRetry?: (attempt: number, error: { code?: string }) => Promise<void> | void };
+type ApplyWithRetry = (client: Client, sql: string, options?: Retry) => Promise<number>;
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -72,6 +74,8 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyRunner: Apply;
+let applyWithRetry: ApplyWithRetry;
+let lockRetry: { attempts: number; delayMs: () => number };
 let migrationSql: string;
 
 const connectionStringFor = (database: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${database}`;
@@ -262,6 +266,8 @@ beforeAll(async () => {
   const applyFullSchema = fullSchema.applyFullSchema as (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
   const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
   applyRunner = runner.applyMigrationTransaction as Apply;
+  applyWithRetry = runner.applyMigrationWithRetry as ApplyWithRetry;
+  lockRetry = runner.LOCK_RETRY as typeof lockRetry;
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
   const admin = await connect('postgres');
@@ -470,27 +476,89 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     }
   });
 
-  const byRelation = (locks: Array<{ relation: string; mode: string; granted: boolean }>) =>
-    [...locks].sort((a, b) => a.relation.localeCompare(b.relation));
+  const LOCK_BUSY = '55P03';
+  const settled = (promise: Promise<unknown>) => promise.then(() => 'done', (error: { code?: string }) => error.code ?? String(error));
+  const backend = async (client: Client) => (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
 
-  test('a re-run locks the athletes, then the attempts, then the gaps: behind an open gap write it holds the first two and waits', async () => {
+  /** Polls until backend `pid` waits for a lock, or `outcome` settles first. */
+  async function waitsOrSettles(observer: Client, pid: number, outcome: Promise<unknown>): Promise<void> {
+    let done = false;
+    void outcome.finally(() => { done = true; });
+    for (let tries = 0; tries < 200 && !done; tries += 1) {
+      if ((await observer.query('select 1 from pg_locks where pid = $1 and not granted', [pid])).rowCount) return;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (!done) throw new Error(`backend ${pid} neither waited nor finished`);
+  }
+
+  test('a re-run takes the athletes, then the attempts, then the gaps, the last two without waiting: each held one ends the attempt at once, nothing changes', async () => {
     const client = await freshDatabase('gsd_lock_order');
-    const holder = await connect('gsd_lock_order');
-    const observer = await connect('gsd_lock_order');
+    const attemptWriter = await connect('gsd_lock_order');
+    const gapWriter = await connect('gsd_lock_order');
     try {
-      await holder.query('begin');
-      await holder.query('lock table pilot.progression_gaps in row exclusive mode'); // the table lock a gap write holds
-      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
-      const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
-      expect(byRelation(await waitingOn(observer, pid, 'pilot.progression_gaps'))).toEqual([
-        { relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: true },
-        { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: true },
-        { relation: 'pilot.progression_gaps', mode: 'AccessExclusiveLock', granted: false },
-      ]);
-      await holder.query('rollback');
-      expect(await run).toBeNull();
+      const before = await catalogOf(client);
+      await attemptWriter.query('begin');
+      await attemptWriter.query(`lock table ${ATTEMPTS} in row exclusive mode`); // the table lock an attempt write holds
+      await gapWriter.query('begin');
+      await gapWriter.query('lock table pilot.progression_gaps in row exclusive mode'); // and a gap write's
+      const started = Date.now();
+      // NOWAIT's own message, which names the relation as the LOCK statement does; a lock_timeout's message does not.
+      const refused = async () => applyRunner(client, migrationSql)
+        .then(() => null, (error: { code?: string; message: string }) => [error.code, error.message.replace('"pilot.', '"')]);
+      expect(await refused()).toEqual([LOCK_BUSY, 'could not obtain lock on relation "progression_gap_start_day_attempts"']);
+      await attemptWriter.query('rollback');
+      expect(await refused()).toEqual([LOCK_BUSY, 'could not obtain lock on relation "progression_gaps"']);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await catalogOf(client)).toEqual(before);
+      await gapWriter.query('rollback');
+      await applyRunner(client, migrationSql);
     } finally {
-      await Promise.all([client.end(), holder.end(), observer.end()]);
+      await Promise.all([client.end(), attemptWriter.end(), gapWriter.end()]);
+    }
+  });
+
+  test('behind an open gap write a first apply gives way at once with nothing applied; the runner retries the whole transaction and applies once it is gone', async () => {
+    const client = await freshDatabase('gsd_retry');
+    await withoutMigration(client);
+    const gapWriter = await connect('gsd_retry');
+    try {
+      await gapWriter.query('begin');
+      await gapWriter.query('lock table pilot.progression_gaps in row exclusive mode');
+      const retries: string[] = [];
+      const attempts = await applyWithRetry(client, migrationSql, {
+        delayMs: () => 100,
+        onRetry: async (attempt, error) => {
+          retries.push(`${attempt} ${error.code}`);
+          expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+          if (attempt === 2) await gapWriter.query('rollback');
+        },
+      });
+      expect({ attempts, retries }).toEqual({ attempts: 3, retries: [`1 ${LOCK_BUSY}`, `2 ${LOCK_BUSY}`] });
+      expect(await migrationPresent(client)).toEqual({ has_table: true, has_column: true });
+    } finally {
+      await Promise.all([client.end(), gapWriter.end()]);
+    }
+  });
+
+  test('a lock still held after the last attempt fails the run with a plain message and nothing applied; the release runs 5 attempts 2 to 5 s apart', async () => {
+    const client = await freshDatabase('gsd_busy');
+    await withoutMigration(client);
+    const gapWriter = await connect('gsd_busy');
+    try {
+      await gapWriter.query('begin');
+      await gapWriter.query('lock table pilot.progression_gaps in row exclusive mode');
+      let retries = 0;
+      const count = { delayMs: () => 50, onRetry: () => { retries += 1; } };
+      await expect(applyWithRetry(client, migrationSql, { attempts: 3, ...count }))
+        .rejects.toThrow(/^PROGRESSION_GAP_START_DAY_LOCK_BUSY: a lock was still held after 3 attempts \(could not obtain lock on relation "(pilot\.)?progression_gaps"\)/);
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+      // Only a busy lock is tried again: any other failure (here readiness) ends the run at once.
+      await expect(applyWithRetry(client, 'select 1', { attempts: 3, ...count })).rejects.toThrow(new RegExp(`^${NOT_READY}: `));
+      expect(retries).toBe(2);
+      const delays = Array.from({ length: 200 }, () => lockRetry.delayMs());
+      expect({ attempts: lockRetry.attempts, min: Math.min(...delays) >= 2_000, max: Math.max(...delays) <= 5_000 }).toEqual({ attempts: 5, min: true, max: true });
+    } finally {
+      await Promise.all([client.end(), gapWriter.end()]);
     }
   });
 
@@ -506,7 +574,7 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     ['registration: the attempt insert, whose key check then reads the gap',
       (writer) => writer.query(`lock table ${ATTEMPTS} in row exclusive mode`),
       (writer) => addAttempt(writer, { day: '2026-12-06' })],
-  ])('a re-run beside %s waits on the attempts holding nothing on the gaps, and both finish with no deadlock', async (_label, first, then) => {
+  ])('a re-run beside %s gives way at once, the writer finishes, and the next re-run applies', async (_label, first, then) => {
     const client = await freshDatabase('gsd_part_b');
     const writer = await connect('gsd_part_b');
     const observer = await connect('gsd_part_b');
@@ -516,21 +584,68 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
       await writer.query("set local lock_timeout = '2s'");
       await writer.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null for share', [ORG, ATHLETE]);
       await first(writer, attempt.attempt_id);
-      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
-      const run = applyRunner(client, migrationSql).then(() => null, (error: { code?: string }) => error.code ?? error);
-      const locks = byRelation(await waitingOn(observer, pid, ATTEMPTS));
-      const step = await then(writer).then(() => 'done', (error: { code?: string }) => error.code ?? error);
+      const runnerPid = await backend(client);
+      const run = settled(applyRunner(client, migrationSql));
+      await waitsOrSettles(observer, runnerPid, run);
+      const step = await settled(then(writer));
       await writer.query(step === 'done' ? 'commit' : 'rollback');
-      expect({ locks, step, run: await run }).toEqual({
-        locks: [
-          { relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: true },
-          { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false },
-        ],
-        step: 'done',
-        run: null,
-      });
+      expect({ step, run: await run }).toEqual({ step: 'done', run: LOCK_BUSY });
+      await applyRunner(client, migrationSql);
     } finally {
       await Promise.all([client.end(), writer.end(), observer.end()]);
+    }
+  });
+
+  // Three transactions (ChatGPT review, comment 8038591816): the soft delete as deleteAthleteRecord runs it (dataDeletion.ts:371-387:
+  // the athlete row FOR UPDATE, then its update), gap creation as createProgressionGap runs it (progression.ts:271-275) inside a
+  // transaction (one insert, whose key check on its athlete comes at the end of the statement), and one attempt of a re-run.
+  // Before NOWAIT, with the gap for the athlete being deleted, the insert waited on the delete's row lock holding the gaps, the
+  // run waited on the gaps holding the athletes, and the delete's update waited on the run: a cycle, ended by aborting whichever
+  // waiter's deadlock_timeout ran out first. With the spacing, each wait is checked before the next one starts.
+  test.each<[string, string, number]>([
+    ['for the athlete being deleted, back to back', ATHLETE, 0],
+    ['for the athlete being deleted, each step after the last wait passed deadlock_timeout', ATHLETE, 1_500],
+    ['for another athlete', OTHER_ATHLETE, 0],
+  ])('a soft delete, a gap insert %s, and a re-run between them: no deadlock, the re-run gives way at once', async (_label, gapAthlete, spacing) => {
+    const client = await freshDatabase('gsd_three');
+    const deleter = await connect('gsd_three');
+    const creator = await connect('gsd_three');
+    const observer = await connect('gsd_three');
+    const pause = () => new Promise((resolve) => setTimeout(resolve, spacing));
+    const finish = async (session: Client, outcome: Promise<string>) => {
+      const result = await outcome;
+      await session.query(result === 'done' ? 'commit' : 'rollback');
+      return result;
+    };
+    try {
+      const before = await catalogOf(client);
+      const [creatorPid, runnerPid] = [await backend(creator), await backend(client)]; // asked first: a busy session queues its queries
+      await deleter.query('begin');
+      await deleter.query('select athlete_id, deleted_at::text as deleted_at from pilot.athletes where athlete_id = $1 and organization_id = $2 for update',
+        [ATHLETE, ORG]);
+      await creator.query('begin');
+      const gapId = `gap_three_${randomUUID().substring(0, 8)}`;
+      const insert = settled(creator.query(
+        `insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description,
+           severity, detected_from, detected_from_id, detection_data, status)
+         values ($1, $2, $3, $4, 'recovery', 'Three-way', 'medium', 'coach_observation', null, '{}', 'identified') returning gap_id`,
+        [gapId, ORG, gapAthlete, COACH]));
+      await waitsOrSettles(observer, creatorPid, insert);
+      await pause();
+      const run = settled(applyRunner(client, migrationSql));
+      await waitsOrSettles(observer, runnerPid, run);
+      await pause();
+      const update = settled(deleter.query(
+        'update pilot.athletes set deleted_at = now(), updated_at = now() where athlete_id = $1 and organization_id = $2 returning deleted_at::text as deleted_at',
+        [ATHLETE, ORG]));
+      const [deleted, created, ran] = await Promise.all([finish(deleter, update), finish(creator, insert), run]);
+      expect({ deleted, created, ran }).toEqual({ deleted: 'done', created: 'done', ran: LOCK_BUSY });
+      expect((await client.query(`select (select deleted_at is not null from pilot.athletes where organization_id = $1 and athlete_id = $2) as deleted,
+        exists (select 1 from pilot.progression_gaps where gap_id = $3) as gap`, [ORG, ATHLETE, gapId])).rows).toEqual([{ deleted: true, gap: true }]);
+      expect(await catalogOf(client)).toEqual(before);
+      await applyRunner(client, migrationSql);
+    } finally {
+      await Promise.all([client.end(), deleter.end(), creator.end(), observer.end()]);
     }
   });
 

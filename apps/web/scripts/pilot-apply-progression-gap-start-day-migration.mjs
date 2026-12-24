@@ -133,15 +133,14 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // Locks, the athletes first, on every run: the file's first statement takes SHARE ROW EXCLUSIVE on pilot.athletes (athlete
-    // writes wait; reads, row locks and other tables' key checks do not), then ACCESS EXCLUSIVE on the attempt table once it
-    // exists, then on pilot.progression_gaps (their reads and writes wait). The athlete purge locks the athlete row and then
-    // deletes it, its gaps and attempts going by cascade (pilot-cleanup-deleted-data.mjs:1625-1631, :1718-1721): a run that waits
-    // for the athletes holds nothing below them, and a purge that reaches its delete while a run holds them waits before it takes
-    // any child, whichever child its cascade reaches first. The start-day write and its registration hold the athlete FOR SHARE,
-    // which this does not block, and take the attempt before the gap (SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3), as this does, so
-    // neither holds the gap while waiting on a run that holds the attempts. A gap insert under way finishes: its key check on
-    // its athlete takes a lock the run's does not block. Every lock is held to commit. Two bounds, local to this transaction, as the composite-set-null-scope runner sets them:
+    // Locks, on every run: the file's first statement takes SHARE ROW EXCLUSIVE on pilot.athletes, holding nothing while it
+    // waits (athlete writes then wait; reads, row locks and other tables' key checks do not). Then ACCESS EXCLUSIVE on the
+    // attempt table once it exists, then on pilot.progression_gaps, both NOWAIT, in the start-day write's order (design 7.3).
+    // So a run never waits while it holds a lock and is never part of a deadlock: one that meets a busy lock ends this attempt
+    // (55P03) and rolls back whole, and applyMigrationWithRetry runs the whole transaction again. Without NOWAIT, a soft delete
+    // holding its athlete row, a gap insert for that athlete waiting on it, and a run waiting on that insert's gap lock made a
+    // cycle (the three-transaction test). Every lock is held to commit. Two bounds, local to this transaction, as the
+    // composite-set-null-scope runner sets them:
     //  - lock_timeout: a wait for any one lock that reaches 10 s gives up (55P03) rather than queue behind a long transaction,
     //    with that table's traffic queued behind this one;
     //  - statement_timeout: no statement runs past 30 s, its waits and its work (a check's scan of the gaps) together.
@@ -168,6 +167,26 @@ export async function applyMigrationTransaction(client, sql) {
   }
 }
 
+// A busy lock (55P03, from a NOWAIT or the athletes' lock_timeout) ends one attempt with nothing applied; the release tries the
+// whole transaction 5 times, 2 to 5 s apart, then fails with the lock's message.
+export const LOCK_RETRY = { attempts: 5, delayMs: () => 2_000 + Math.floor(Math.random() * 3_001) };
+
+export async function applyMigrationWithRetry(client, sql, { attempts = LOCK_RETRY.attempts, delayMs = LOCK_RETRY.delayMs, onRetry = () => {} } = {}) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await applyMigrationTransaction(client, sql);
+      return attempt;
+    } catch (error) {
+      if (error?.code !== '55P03') throw error;
+      if (attempt >= attempts) {
+        throw new Error(`PROGRESSION_GAP_START_DAY_LOCK_BUSY: a lock was still held after ${attempts} attempts (${error.message}); nothing was applied, re-run in a quiet window`);
+      }
+      await onRetry(attempt, error);
+      await new Promise((resolve) => setTimeout(resolve, delayMs()));
+    }
+  }
+}
+
 export async function run() {
   const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING?.trim();
   if (!connectionString) throw new Error('MISSING_AZURE_POSTGRES_CONNECTION_STRING');
@@ -181,7 +200,10 @@ export async function run() {
   const client = new Client({ connectionString, ssl: sslConfig() });
   await client.connect();
   try {
-    await applyMigrationTransaction(client, sql);
+    const attempts = await applyMigrationWithRetry(client, sql, {
+      onRetry: (attempt, error) => console.error(`lock busy on attempt ${attempt} of ${LOCK_RETRY.attempts}, nothing applied, retrying: ${error.message}`),
+    });
+    console.log(`attempts: ${attempts}`);
   } finally {
     await client.end();
   }

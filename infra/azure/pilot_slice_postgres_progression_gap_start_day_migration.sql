@@ -51,7 +51,8 @@
 
 -- Locks, the athletes first, on every run (the runner gives the order and why): the athletes, for the
 -- attempt table's athlete key; then, once it exists, the attempt table, whose trigger is dropped and created
--- again; then the gaps. Attempt before gap is the start-day write's own order.
+-- again; then the gaps, those two without waiting (a busy one ends this attempt). Attempt before gap is the
+-- start-day write's own order.
 do $progression_gap_start_day_ready$
 begin
   if to_regclass('pilot.progression_gaps') is null then
@@ -59,9 +60,9 @@ begin
   end if;
   lock table pilot.athletes in share row exclusive mode;
   if to_regclass('pilot.progression_gap_start_day_attempts') is not null then
-    lock table pilot.progression_gap_start_day_attempts in access exclusive mode;
+    lock table pilot.progression_gap_start_day_attempts in access exclusive mode nowait;
   end if;
-  lock table pilot.progression_gaps in access exclusive mode;
+  lock table pilot.progression_gaps in access exclusive mode nowait;
 end
 $progression_gap_start_day_ready$;
 
