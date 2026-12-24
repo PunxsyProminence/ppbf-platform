@@ -4,7 +4,6 @@ import { GET, PATCH, POST } from './route';
 import {
   DrillNameTakenError,
   DrillRestoreRefusedError,
-  assertDrillMeetsCueRule,
   createDrill,
   getDrill,
   listDrills,
@@ -13,7 +12,7 @@ import {
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { queryOne } from '@/src/server/pilot/db';
+import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { reinstateDrillVersion } from '@/src/server/pilot/drillVersioning';
 import { setDrillHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
 import { ConflictError, NotFoundError } from '@/src/server/pilot/errors';
@@ -32,9 +31,6 @@ jest.mock('@/src/server/pilot/drills', () => {
     createDrill: jest.fn(),
     getDrill: jest.fn(),
     updateDrill: jest.fn(),
-    // The rule itself runs for real (it is pure until it needs the reference
-    // drill); only the reference read behind it is stubbed.
-    assertDrillMeetsCueRule: jest.fn(actual.assertDrillMeetsCueRule),
   };
 });
 
@@ -63,7 +59,6 @@ const mockListDrills = listDrills as jest.Mock;
 const mockCreateDrill = createDrill as jest.Mock;
 const mockUpdateDrill = updateDrill as jest.Mock;
 const mockGetDrill = getDrill as jest.Mock;
-const mockCueRule = assertDrillMeetsCueRule as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockReinstate = reinstateDrillVersion as jest.Mock;
 const mockSetHomeSafe = setDrillHomeSafe as jest.Mock;
@@ -427,7 +422,37 @@ describe('the cue rule on a new drill', () => {
   });
 });
 
+// The rule is judged inside updateDrill, on the row it locks, so these run the
+// real writer over a stand-in database: mockGetDrill is the locked row, and
+// `writes` counts the UPDATE statements that reached it.
 describe('the cue rule on an edit', () => {
+  const actualDrills = jest.requireActual<typeof import('@/src/server/pilot/drills')>('@/src/server/pilot/drills');
+  let writes = 0;
+
+  const run = async (text: string) => {
+    if (!text.startsWith('update pilot.drills')) return [];
+    writes += 1;
+    return [drill()];
+  };
+
+  beforeEach(() => {
+    writes = 0;
+    mockUpdateDrill.mockImplementation(actualDrills.updateDrill);
+    (query as jest.Mock).mockImplementation(run);
+    (withTransaction as jest.Mock).mockImplementation(async (fn: (client: unknown) => Promise<unknown>) => fn({
+      query: async (text: string, values: unknown[]) => {
+        if (text.startsWith('select organization_id')) return { rows: [await mockGetDrill()] };
+        if (text.startsWith('select discipline')) return { rows: [await queryOne(text, values)] };
+        return { rows: await run(text) };
+      },
+    }));
+  });
+
+  afterEach(() => {
+    (query as jest.Mock).mockImplementation(async () => []);
+    (withTransaction as jest.Mock).mockReset();
+  });
+
   test('refuses blanking the cues of a technique drill in use, and writes nothing', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: true }));
@@ -436,7 +461,7 @@ describe('the cue rule on an edit', () => {
 
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe('DRILL_CUE_REQUIRED');
-    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(writes).toBe(0);
   });
 
   test('refuses restoring a retired technique drill that has no cue', async () => {
@@ -447,13 +472,12 @@ describe('the cue rule on an edit', () => {
 
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe('DRILL_CUE_REQUIRED');
-    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(writes).toBe(0);
   });
 
   test('restoring a retired cue-less technique drill succeeds when the same request brings its cues (F-068)', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: false, cues: [] }));
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: true, cues: ['Chin down'] }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', active: true, cues: ['Chin down'] }));
 
@@ -470,13 +494,12 @@ describe('the cue rule on an edit', () => {
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', active: true, cues: ['   '] }));
 
     expect(res.status).toBe(409);
-    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(writes).toBe(0);
   });
 
   test('restoring a retired conditioning drill with no cue is allowed (the exemption)', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: false, cues: [], category: 'conditioning' }));
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: true, cues: [], category: 'conditioning' }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', active: true }));
 
@@ -485,46 +508,42 @@ describe('the cue rule on an edit', () => {
 
   test('retiring a cue-less technique drill is allowed: the rule governs use, not history', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: false, cues: [] }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', active: false }));
 
     expect(res.status).toBe(200);
     expect(mockGetDrill).not.toHaveBeenCalled();
-    expect(mockCueRule).not.toHaveBeenCalled();
+    expect(writes).toBe(1);
   });
 
   test('an edit that touches neither cues nor category leaves an existing cue-less drill alone', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
-    mockUpdateDrill.mockResolvedValueOnce(drill({ cues: [], focus: 'Reworded.' }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', focus: 'Reworded.' }));
 
     expect(res.status).toBe(200);
     expect(mockGetDrill).not.toHaveBeenCalled();
-    expect(mockCueRule).not.toHaveBeenCalled();
+    expect(writes).toBe(1);
   });
 
   test('active: true on a drill that is already active is not a restore, and is not judged', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: true, cues: [] }));
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: true, cues: [] }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', active: true }));
 
     expect(res.status).toBe(200);
-    expect(mockCueRule).not.toHaveBeenCalled();
+    expect(writes).toBe(1);
   });
 
   test('resending the category a drill already has is not a change, and is not judged', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: true, cues: [], category: 'Striking' }));
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: true, cues: [], category: 'striking' }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', category: ' striking ' }));
 
     expect(res.status).toBe(200);
-    expect(mockCueRule).not.toHaveBeenCalled();
+    expect(writes).toBe(1);
   });
 
   test('moving a cue-less drill from conditioning to a technique category is refused', async () => {
@@ -535,7 +554,7 @@ describe('the cue rule on an edit', () => {
 
     expect(res.status).toBe(409);
     expect((await res.json()).code).toBe('DRILL_CUE_REQUIRED');
-    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(writes).toBe(0);
   });
 
   test("an adopted drill is judged by its reference drill's discipline, not its category word (Q-A)", async () => {
@@ -546,14 +565,13 @@ describe('the cue rule on an edit', () => {
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', cues: [] }));
 
     expect(res.status).toBe(409);
-    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(writes).toBe(0);
   });
 
   test('a drill adopted from a conditioning reference drill is exempt by that discipline', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockGetDrill.mockResolvedValueOnce(drill({ active: true, cues: [], category: 'strength', reference_drill_id: 'drl_ref' }));
     (queryOne as jest.Mock).mockResolvedValueOnce({ discipline: 'conditioning' });
-    mockUpdateDrill.mockResolvedValueOnce(drill({ active: true, cues: [], category: 'strength', reference_drill_id: 'drl_ref' }));
 
     const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', cues: [] }));
 

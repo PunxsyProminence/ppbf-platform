@@ -451,6 +451,26 @@ const NUTRITION_RECOVERY_RULE_RUN_TIER: FieldTierEntry = {
 };
 
 /**
+ * The SHADOW knowledge ladder, pilot.knowledge_ladder_snapshots and _supersessions (build item 13, reader item 16).
+ * One entry, shared by every column of both tables.
+ */
+const KNOWLEDGE_LADDER_TIER: FieldTierEntry = {
+  tier: 'organization',
+  enforcedBy: [
+    'knowledgeLadderReader.ts#readKnowledgeLadderStates',
+    'knowledgeLadderReader.ts#KNOWLEDGE_LADDER_READ_ROLES',
+    '../../../app/api/pilot/shadow/knowledge-projection/route.ts#isKnowledgeLadderReader',
+  ],
+  note:
+    'A child\'s saved pattern and lesson evaluations: ids, tiers, verdicts and reason codes, no free text (#2967 release gate (a)). '
+    + 'STAFF ONLY: the one reader (knowledgeLadderReader.ts, item 16) refuses all but coach and organization admin before it reads, '
+    + 'takes the gym from the session, and leaves out a soft-deleted athlete; athletes, guardians, the board and platform_owner are refused. '
+    + 'It returns states and reason codes only: never the lesson label, ruling C\'s or either test\'s verdict, the evaluation JSON, '
+    + 'the admitted report ids or the bar ids. Behind PPBF_KNOWLEDGE_LADDER_READER_ENABLED, off by default. Append-only; deleted with the '
+    + 'athlete (ON DELETE CASCADE), not de-identified. The public-surface denylist entry pilot.knowledge_ladder stays.',
+};
+
+/**
  * Field-level sensitivity -- the registry that did not exist anywhere until
  * #200. Before this map, the platform's only field-level statements were
  * two denylists inside wall test files, scoped to the wall. A guardian
@@ -1313,6 +1333,34 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'before selecting: self, linked guardian, any coach of the athlete\'s gym (issue #1480), org admin. '
       + 'Writes are self-only. The text is kept out of audit details.',
   },
+  // The SHADOW knowledge ladder (build items 13 and 16): every column of both tables, one rule.
+  'knowledge_ladder_snapshots.organization_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.snapshot_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.athlete_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.behaviour_key': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.policy_kind': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.policy_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.policy_version': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.calibration_policy_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.calibration_policy_version': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.evidence_cutoff': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.algorithm_version': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.admitted_observation_ids': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.tier': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.intervention_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.outcome_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.pattern_snapshot_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.lesson_label': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.ruling_c_verdict': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.mann_whitney_nap_verdict': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.dual_criterion_verdict': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.evaluation': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.created_at': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_snapshots.ladder_sequence': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_supersessions.organization_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_supersessions.superseded_snapshot_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_supersessions.superseding_snapshot_id': KNOWLEDGE_LADDER_TIER,
+  'knowledge_ladder_supersessions.recorded_at': KNOWLEDGE_LADDER_TIER,
 };
 
 /**
