@@ -6,6 +6,7 @@ import { ContentImportRefusal } from '../refusal';
 import { rootFileSpec } from '../specs';
 import type { ColumnSpec, DatasetName, DatasetSpec, FileSpec, Finding, ParsedFile, ParsedRow, RowValues } from '../types';
 import { newIdKindOf, rowKey, type MintedIds, type ValidationResult } from '../validate';
+import { fieldChanges, rowChanges, type UnitChanges } from '../unitChanges';
 import { integerText, normalizeCell, numberText, parseBoolean, splitList } from '../values';
 import { VOCABULARIES } from '../vocabularies';
 import { isTableContent, overlayStoredLabels, withStoredLabels, writeItemLabels } from './contentLabels';
@@ -124,6 +125,8 @@ export interface VersionedDatasetConfig {
    */
   head: 'not_superseded' | 'highest_version';
   children: readonly ChildTable[];
+  /** A revision carries what differs for the preview (UnitPlan.detail): a child row is named `noun` and its ordinal. */
+  showChanges?: { noun: string };
   /** Root columns that are lifecycle, not content: excluded from the content hash. */
   lifecycleColumns?: readonly string[];
   /** Only rows for which this holds occupy their name (a partial unique index); undefined = every row. */
@@ -442,6 +445,29 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       const id = value === undefined ? undefined : idOf.get(value);
       return id === undefined || id === value ? cells : link.write(cells, id);
     });
+  }
+
+  function itemChanges(
+    noun: string,
+    before: { root: Cells; children: ReadonlyMap<FileSpec, Cells[]> },
+    after: { root: Cells; children: ReadonlyMap<FileSpec, Cells[]> },
+    drills: ReadonlyMap<string, DrillHead>,
+  ): UnitChanges {
+    // A step's drill by name as well as id, and a sibling link by the step it names.
+    const shown = (field: string, value: string) => {
+      const drill = field === 'drill_id' ? drills.get(value) : undefined;
+      return drill ? `${drill.name} (${value})` : value.replace(/"within_item_id":"key:/, `"within_item_id":"${noun} `);
+    };
+    return {
+      changes: fieldChanges(rootSpec, before.root, after.root, shown),
+      rows: config.children.flatMap((child) => rowChanges(
+        child.spec,
+        linksByKey(child, before.children.get(child.spec) ?? []),
+        linksByKey(child, after.children.get(child.spec) ?? []),
+        (cells) => `${noun} ${integerText(String(cells.ordinal))}`,
+        shown,
+      )),
+    };
   }
 
   /** The ids a unit planned as new / new_version would be written under. Decided here so apply writes what the plan checked. */
@@ -829,6 +855,14 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         items.push(item);
       }
       await refuseTakenChildIds(ctx, items, childRowAt, rootFile?.path, findings);
+      if (config.showChanges) {
+        for (const item of items) {
+          const { unit, head, root, children } = item;
+          if (unit.outcome !== 'new_version' || !head || !root || !children) continue;
+          const stored = new Map(config.children.map((child) => [child.spec, storedChildren.get(child.spec)?.get(head.id) ?? []]));
+          unit.detail = itemChanges(config.showChanges.noun, { root: rootCells(head.row, columns), children: stored }, { root, children }, drillHeads);
+        }
+      }
 
       // A lineage the database holds that the ROOT file does not name. A
       // package of child rows only is not a statement about which templates

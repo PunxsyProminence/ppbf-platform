@@ -45,6 +45,7 @@ import { sessionScriptLineageHeads } from './contentImport/lineage';
 import { type ImportPlan, planImport } from './contentImport/plan';
 import { packageRewritesFor } from './contentImport/prepare';
 import { ContentImportRefusal } from './contentImport/refusal';
+import { planView } from './contentImport/upload';
 import { renderingFromBlocks } from './sessionScriptRendering';
 import { issueOrder } from './workoutTemplates';
 import { insertLegacyGoldenRows, LEGACY_GOLDEN_TABLES, legacyGoldenFiles, legacyGoldenRows } from '../../testing/legacyLoaderGolden';
@@ -1131,6 +1132,63 @@ describe('workout templates', () => {
     const minted = same.blocking.find((finding) => finding.code === 'minted_id_exists');
     expect(minted?.message).toContain('If these files were imported already, that import made it');
     expect(minted?.message).toContain(`write ${template} in place of new:again-day`);
+  });
+});
+
+// 27A-F1: what the preview (upload.ts planView) lists for a revision.
+describe('the preview of a revision', () => {
+  it('a changed template lists each changed field and step, before and after; a link that only moved to new ids is not one', async () => {
+    const admin = await createGymWithDisciplines('gym_preview');
+    const jab = fixtureDrillId('preview:jab');
+    const cross = fixtureDrillId('preview:cross');
+    await insertDrill('gym_preview', jab, { name: 'Fixture Jab' });
+    await insertDrill('gym_preview', cross, { name: 'Fixture Cross' });
+    const template = `wtp_${hex14('fixture template:preview')}`;
+    const [first, third] = [MINT.templateItem(template, '1'), MINT.templateItem(template, '3')];
+    const inside = JSON.stringify({ within_item_id: first });
+    const items = [
+      itemRow(template, 1, jab, { item_id: first }),
+      itemRow(template, 2, cross, { item_id: MINT.templateItem(template, '2'), coach_note: 'Old note.' }),
+      itemRow(template, 3, cross, { item_id: third, details: inside }),
+    ];
+    await applyCommitted('gym_preview', admin, templatePackage([templateRow(template)], items));
+    // v2, so the stored link names v2's ids while the file still names v1's.
+    await applyCommitted('gym_preview', admin, templatePackage([templateRow(template, { intent: 'Second.' })], items));
+
+    const files = templatePackage(
+      [templateRow(template, { intent: 'Third.' })],
+      [items[0], { ...items[1], drill_id: jab, coach_note: '' }, items[2], itemRow(template, 4, '', { free_text_drill: 'Walk it off.' })],
+    );
+    const [unit] = planView(await plan('gym_preview', admin, files), files).units;
+
+    expect(unit).toMatchObject({ outcome: 'new_version', changes: [{ field: 'intent', before: 'Second.', after: 'Third.' }] });
+    expect(unit.row_changes?.map((row) => [row.row, row.change])).toEqual([['step 2', 'changed'], ['step 4', 'added']]);
+    expect(unit.row_changes?.[0].fields).toEqual([
+      { field: 'drill_id', before: `Fixture Cross (${cross})`, after: `Fixture Jab (${jab})` },
+      { field: 'coach_note', before: 'Old note.', after: '' },
+    ]);
+    expect(unit.row_changes?.[1].fields).toContainEqual({ field: 'free_text_drill', before: '', after: 'Walk it off.' });
+
+    const dropped = templatePackage([templateRow(template, { intent: 'Second.' })], [items[0], items[1]]);
+    const [shorter] = planView(await plan('gym_preview', admin, dropped), dropped).units;
+    expect(shorter.changes).toEqual([]);
+    expect(shorter.row_changes?.map((row) => [row.row, row.change])).toEqual([['step 3', 'removed']]);
+    expect(shorter.row_changes?.[0].fields).toContainEqual({ field: 'details', before: '{"within_item_id":"step 1"}', after: '' });
+    // A removed step lists only what it said: nothing is shown as becoming a default.
+    expect(shorter.row_changes?.[0].fields.filter((change) => change.after !== '')).toEqual([]);
+  });
+
+  it('a changed session script carries no detail: the page says it changed without them', async () => {
+    const admin = await createGymWithDisciplines('gym_preview_script');
+    const script = `scr_${hex14('fixture script:preview')}`;
+    const files = (theme: string) => scriptPackage([scriptRow(script, { theme })], [blockRow(script, 1)], [renderingRow(script, 'class_plan', 'Say 1')]);
+    await applyCommitted('gym_preview_script', admin, files('See first'));
+
+    const [unit] = planView(await plan('gym_preview_script', admin, files('Move first')), files('Move first')).units;
+
+    expect(unit.outcome).toBe('new_version');
+    expect(unit).not.toHaveProperty('changes');
+    expect(unit).not.toHaveProperty('row_changes');
   });
 });
 
