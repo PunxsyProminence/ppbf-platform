@@ -142,6 +142,14 @@ export default function JobBar({ variant }: { readonly variant: JobBarVariant })
       seen.add(key);
       drawn.push({ ...section, key: `${section.label}:${key}` });
     }
+    /* A seat holder whose seat is unconfirmed here gets Board Hub from this
+       bar, while the session bar's "Home" opens their seat. It is named for
+       where it goes, never a second "Home" (UI walk U-17). */
+    if (role === 'board' && landingSeat) {
+      return drawn.map((section) =>
+        section.label === 'Home' && section.items[0].href === '/board' ? { ...section, label: 'Board hub' } : section,
+      );
+    }
     return drawn;
   }, [role, landingSeat, heldSeats]);
 
