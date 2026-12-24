@@ -630,20 +630,32 @@ export async function listBehaviourReadingsForEvaluation(
 ): Promise<StoredBehaviourReading[]> {
   return withTransaction(async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
-    const hidden = await openWindowEpisodes(client, organizationId, { behaviourKey });
-    const rows = await client.query<StoredBehaviourReading>(
-      `select o.observation_id, o.organization_id, o.athlete_id, o.behaviour_key, o.episode_id, o.session_key, o.task_context_key,
-              o.task_constraint, o.fatigue_context, o.polarity, o.attribution_target, o.attribution_certainty,
-              o.source_type, o.source_quality, o.interpretation, o.observer_account_id, o.supersedes_observation_id,
-              o.observed_at
-         from pilot.behaviour_observations o
-        where o.organization_id = $1 and o.behaviour_key = $2 and o.deidentified_at is null and o.episode_id <> all($3::text[])
-          and not exists (
-            select 1 from pilot.behaviour_observations s
-             where s.organization_id = o.organization_id and s.supersedes_observation_id = o.observation_id)
-        order by o.observed_at, o.observation_id`,
-      [organizationId, behaviourKey, hidden],
-    );
-    return rows.rows;
+    return readBehaviourReadingsForEvaluation(client, organizationId, behaviourKey);
   });
+}
+
+/**
+ * The same read on a client the caller holds inside its own REPEATABLE READ transaction, so other reads can share its one
+ * snapshot (the knowledge ladder's writer reads its evidence mark and the gym's bars in it: knowledgeLadderWriter.ts).
+ */
+export async function readBehaviourReadingsForEvaluation(
+  client: PoolClient,
+  organizationId: string,
+  behaviourKey: string,
+): Promise<StoredBehaviourReading[]> {
+  const hidden = await openWindowEpisodes(client, organizationId, { behaviourKey });
+  const rows = await client.query<StoredBehaviourReading>(
+    `select o.observation_id, o.organization_id, o.athlete_id, o.behaviour_key, o.episode_id, o.session_key, o.task_context_key,
+            o.task_constraint, o.fatigue_context, o.polarity, o.attribution_target, o.attribution_certainty,
+            o.source_type, o.source_quality, o.interpretation, o.observer_account_id, o.supersedes_observation_id,
+            o.observed_at
+       from pilot.behaviour_observations o
+      where o.organization_id = $1 and o.behaviour_key = $2 and o.deidentified_at is null and o.episode_id <> all($3::text[])
+        and not exists (
+          select 1 from pilot.behaviour_observations s
+           where s.organization_id = o.organization_id and s.supersedes_observation_id = o.observation_id)
+      order by o.observed_at, o.observation_id`,
+    [organizationId, behaviourKey, hidden],
+  );
+  return rows.rows;
 }

@@ -1,0 +1,346 @@
+// SHADOW build item 14, without a database: the payload restriction on `evaluation` (#2967 release gate 1), the lesson hold in
+// the writer (D2, D5), the switch, and the review point. The database half is knowledgeLadderWriter.pg.test.ts.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { LESSON_LABELS } from './learningPolicies';
+import {
+  assertLadderEvaluation,
+  insertLadderSnapshot,
+  isKnowledgeLadderWriterEnabled,
+  KNOWLEDGE_LADDER_WRITER_ENV,
+  ladderEvaluation,
+  lastClosedReviewPoint,
+  PATTERN_ALGORITHM_VERSION,
+  PATTERN_ENGINE_FINGERPRINTS,
+  PATTERN_ENGINE_VERSION,
+  writePatternSnapshots,
+  type LadderSnapshotRow,
+} from './knowledgeLadderWriter';
+import type { PatternTierEvaluation } from './patterns/tiers';
+
+jest.mock('./db', () => ({
+  withPoolClient: jest.fn(() => { throw new Error('no connection may be taken'); }),
+  query: jest.fn(() => { throw new Error('nothing may be read'); }),
+}));
+
+const ID = '0b5d1c8e-7a7e-4f53-9d0e-2f6a4c1b9e01';
+const OTHER_ID = '6f1c2b3a-4d5e-4f60-8a1b-2c3d4e5f6a7b';
+
+/** An engine answer carrying everything the snapshot must NOT keep: counts, coach pairs, account ids. */
+const engine = {
+  organizationId: 'org-1', athleteId: 'ath-1', behaviourKey: 'bk_a', tier: 'emerging',
+  standings: {
+    emerging: { met: true, shortfalls: [] },
+    pattern: { met: false, shortfalls: ['sessions', 'observers'] },
+    established: { met: false, shortfalls: ['sessions', 'span', 'lapsed'] },
+  },
+  counts: { sessions: 3, codedChances: 5, occurrences: 4, share: 0.8, contexts: 1, spanDays: 9, coaches: 1, doubleCodedShare: 0, trailingMisses: 0 },
+  withheld: ['VIDEO_CONTRADICTS_OBSERVER'],
+  disputed: { attempts: 1, observationIds: [ID] },
+  uncountedDissent: { attempts: 0, observationIds: [] },
+  heldForRulingConflict: { attempts: 0, observationIds: [] },
+  singleObserver: true,
+  calibrationBarInForce: true,
+  unverifiedObservationIds: [OTHER_ID],
+  unverifiedCounts: { codedChances: 1, occurrences: 1 },
+  pairCalibrations: [{ observers: ['Coach.Name@example.org', 'acct-b'], calibrated: true }],
+  attribution: { athlete: 3 },
+  asOf: '2026-07-01T00:00:00.000Z',
+  humanReviewRequired: true,
+} as unknown as PatternTierEvaluation;
+
+// The snapshot's admitted reports: every listed id must be one of them.
+const ADMITTED = [ID, OTHER_ID];
+const good = () => JSON.parse(JSON.stringify(ladderEvaluation(engine))) as Record<string, unknown>;
+const refused = (value: unknown) => expect(() => assertLadderEvaluation(value, ADMITTED)).toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+
+describe('evaluation holds ids, reason codes and yes/no flags only', () => {
+  test('the snapshot keeps the codes, flags and listed ids, and nothing else of the engine\'s answer', () => {
+    const payload = good();
+    expect(payload).toEqual({
+      standings: engine.standings,
+      withheld: ['VIDEO_CONTRADICTS_OBSERVER'],
+      singleObserver: true,
+      disputedObservationIds: [ID],
+      uncountedDissentObservationIds: [],
+      heldForRulingConflictObservationIds: [],
+      unverifiedObservationIds: [OTHER_ID],
+    });
+    expect(() => assertLadderEvaluation(payload, ADMITTED)).not.toThrow();
+    const text = JSON.stringify(payload);
+    for (const absent of ['Coach.Name@example.org', 'acct-b', 'counts', 'share', 'pairCalibrations', 'attribution', 'org-1', 'ath-1', 'bk_a']) {
+      expect(text).not.toContain(absent);
+    }
+  });
+
+  test.each([...LESSON_LABELS, 'effect', 'effect_supported', 'no_effect', 'no_effect_detected'])(
+    'the word %s can be stored nowhere: not as a code, an id, a flag, a key or a nested key',
+    (word) => {
+      const asShortfall = good();
+      (asShortfall.standings as Record<string, { shortfalls: string[] }>).pattern.shortfalls.push(word);
+      refused(asShortfall);
+      refused({ ...good(), withheld: [word] });
+      refused({ ...good(), unverifiedObservationIds: [word] });
+      refused({ ...good(), singleObserver: word });
+      refused({ ...good(), [word]: true });
+      refused({ ...good(), standings: { ...(good().standings as object), [word]: { met: true, shortfalls: [] } } });
+      const nested = good();
+      (nested.standings as Record<string, Record<string, unknown>>).emerging[word] = 'effect';
+      refused(nested);
+    },
+  );
+
+  test('free text, names, account ids, numbers, missing or extra keys and non-objects are refused', () => {
+    refused({ ...good(), withheld: ['Coach saw it twice'] });
+    refused({ ...good(), disputedObservationIds: ['Coach.Name@example.org'] });
+    refused({ ...good(), disputedObservationIds: [ID.toUpperCase()] });
+    refused({ ...good(), singleObserver: 1 });
+    refused({ ...good(), note: 'x' });
+    const missing = good();
+    delete missing.withheld;
+    refused(missing);
+    const shortStanding = good();
+    delete (shortStanding.standings as Record<string, unknown>).established;
+    refused(shortStanding);
+    const counted = good();
+    (counted.standings as Record<string, Record<string, unknown>>).emerging.met = 0.8;
+    refused(counted);
+    refused([good()]);
+    refused(null);
+    refused(JSON.stringify(good()));
+    refused(Object.assign(Object.create({ inherited: true }), good()));
+  });
+
+  test('every listed id is one of the snapshot\'s admitted reports, in a dense list', () => {
+    // Another report, another gym's or athlete's, or a UUID-shaped account id: well formed, not admitted.
+    refused({ ...good(), disputedObservationIds: ['11111111-2222-4333-8444-555555555555'] });
+    refused({ ...good(), unverifiedObservationIds: ['c0ffee00-0000-4000-8000-000000000001'] });
+    expect(() => assertLadderEvaluation(good(), [ID])).toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+    refused({ ...good(), disputedObservationIds: [ID, , OTHER_ID] });
+    refused({ ...good(), withheld: Object.assign(['VIDEO_CONTRADICTS_OBSERVER'], { note: 'Jane Doe' }) });
+  });
+});
+
+describe('the writer refuses every lesson row until item 15 (D2, D5)', () => {
+  const pattern: LadderSnapshotRow = {
+    organizationId: 'org-1', athleteId: 'ath-1', behaviourKey: 'bk_a', policyKind: 'pattern_formation', policyId: ID, policyVersion: 1,
+    calibrationPolicyId: null, calibrationPolicyVersion: null, evidenceCutoff: '2026-07-01T00:00:00.000999Z', algorithmVersion: 'tiers@unreleased',
+    admittedObservationIds: ADMITTED, tier: null, lesson: null, evaluation: ladderEvaluation(engine),
+  };
+  const abstaining = { rulingC: 'insufficient_evidence', mannWhitneyNap: 'effect_supported', dualCriterion: 'too_few_points' };
+
+  test.each([
+    ['an unlabelled lesson with no verdict', { ...pattern, policyKind: 'athlete_lesson' as const, lesson: { interventionId: 'exec-1', outcomeId: null, patternSnapshotId: null, label: null, verdicts: null } }],
+    ['an abstaining lesson carrying a component effect_supported', { ...pattern, policyKind: 'athlete_lesson' as const, lesson: { interventionId: 'exec-1', outcomeId: 'rev-1', patternSnapshotId: null, label: null, verdicts: abstaining } }],
+    ['a labelled lesson', { ...pattern, policyKind: 'athlete_lesson' as const, lesson: { interventionId: 'exec-1', outcomeId: 'rev-1', patternSnapshotId: OTHER_ID, label: 'likely_worked', verdicts: abstaining } }],
+    ['a lesson kind with no lesson columns', { ...pattern, policyKind: 'athlete_lesson' as const }],
+    ['lesson columns on a pattern row', { ...pattern, lesson: { interventionId: 'exec-1', outcomeId: null, patternSnapshotId: null, label: null, verdicts: null } }],
+  ])('%s: refused before any SQL', async (_name, row) => {
+    const client = { query: jest.fn() };
+    await expect(insertLadderSnapshot(client, row)).rejects.toThrow('KNOWLEDGE_LADDER_LESSON_ROWS_HELD');
+    expect(client.query).not.toHaveBeenCalled();
+  });
+
+  test('a pattern row whose evaluation carries a label word is refused before any SQL', async () => {
+    const client = { query: jest.fn() };
+    await expect(insertLadderSnapshot(client, { ...pattern, evaluation: { ...good(), withheld: ['likely_worked'] } }))
+      .rejects.toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+    expect(client.query).not.toHaveBeenCalled();
+  });
+
+  test('what is checked is what is stored: a toJSON or a hole cannot slip past the check', async () => {
+    const smuggled = [
+      // An id list whose JSON is free text.
+      { ...good(), disputedObservationIds: Object.assign([ID], { toJSON: () => ['Jane Doe, age 12, see note'] }) },
+      // A whole payload whose JSON is a label word.
+      { ...good(), toJSON: () => ({ ...good(), withheld: ['likely_worked'] }) },
+      // A hole, stored as null.
+      { ...good(), unverifiedObservationIds: [OTHER_ID, , ID] },
+      // Nothing to store.
+      undefined,
+    ];
+    for (const evaluation of smuggled) {
+      const client = { query: jest.fn() };
+      await expect(insertLadderSnapshot(client, { ...pattern, evaluation })).rejects.toThrow('KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES');
+      expect(client.query).not.toHaveBeenCalled();
+    }
+    const query = jest.fn(async () => ({ rows: [{ snapshot_id: 'snap-1' }] }));
+    await expect(insertLadderSnapshot({ query } as unknown as Parameters<typeof insertLadderSnapshot>[0], pattern)).resolves.toBe('snap-1');
+    const stored = (query.mock.calls[0] as unknown as [string, unknown[]])[1][19];
+    expect(typeof stored).toBe('string');
+    expect(JSON.parse(stored as string)).toEqual(good());
+  });
+
+  test('a payload that passes as an object but serializes to something else: what is stored is what was checked', async () => {
+    const asStored = async (evaluation: unknown) => {
+      const query = jest.fn(async () => ({ rows: [{ snapshot_id: 'snap-1' }] }));
+      const client = { query } as unknown as Parameters<typeof insertLadderSnapshot>[0];
+      const outcome = await insertLadderSnapshot(client, { ...pattern, evaluation }).then(() => 'stored', (error: Error) => error.message);
+      return { outcome, json: query.mock.calls.length ? String((query.mock.calls[0] as unknown as [string, unknown[]])[1][19]) : null };
+    };
+    // An id list whose own keys are only its items, with a toJSON it inherits: the object passes every check.
+    const inherited = Object.setPrototypeOf([ID], Object.create(Array.prototype, { toJSON: { value: () => ['Jane Doe, age 12'] } })) as string[];
+    const viaPrototype = { ...good(), disputedObservationIds: inherited };
+    expect(() => assertLadderEvaluation(viaPrototype, ADMITTED)).not.toThrow();
+    expect(await asStored(viaPrototype)).toEqual({ outcome: 'KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES', json: null });
+    // A getter that answers a code the first time and free text after: whatever is stored is the reading that was checked.
+    let reads = 0;
+    const flipping = good();
+    Object.defineProperty(flipping, 'withheld', {
+      enumerable: true, get: () => (reads++ === 0 ? ['VIDEO_CONTRADICTS_OBSERVER'] : ['Jane Doe, age 12']),
+    });
+    const { outcome, json } = await asStored(flipping);
+    expect(outcome).toBe('stored');
+    expect(json).not.toContain('Jane');
+    expect(() => assertLadderEvaluation(JSON.parse(json!), ADMITTED)).not.toThrow();
+  });
+});
+
+describe('the switch is off by default', () => {
+  test('only exactly "true" turns it on', () => {
+    expect(isKnowledgeLadderWriterEnabled({})).toBe(false);
+    for (const value of ['TRUE', '1', 'yes', ' true', 'true ']) expect(isKnowledgeLadderWriterEnabled({ [KNOWLEDGE_LADDER_WRITER_ENV]: value })).toBe(false);
+    expect(isKnowledgeLadderWriterEnabled({ [KNOWLEDGE_LADDER_WRITER_ENV]: 'true' })).toBe(true);
+  });
+
+  test('off: refused before any read or connection', async () => {
+    await expect(writePatternSnapshots({ organizationId: 'org-1', athleteId: 'ath-1', behaviourKeys: ['bk_a'], asOf: '2026-07-01T00:00:00.000Z' }, { env: {} }))
+      .rejects.toThrow('KNOWLEDGE_LADDER_WRITER_OFF');
+    const db = jest.requireMock('./db') as { withPoolClient: jest.Mock; query: jest.Mock };
+    expect(db.withPoolClient).not.toHaveBeenCalled();
+    expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('the engine version saved in algorithm_version', () => {
+  // Every snapshot names the engine that computed it. HISTORY is append-only: never edit an entry. A changed engine is a new
+  // version, added here and to PATTERN_ENGINE_FINGERPRINTS together.
+  const HISTORY: Record<string, string> = {
+    'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
+    // The fingerprint now also covers the bars' selection, PATTERN_TIERS and the window episode ids (#2987 review F3, round 2).
+    'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
+  };
+
+  const WEB = path.resolve(__dirname, '../../..');
+  type Reader = (file: string) => string;
+  const fromDisk: Reader = (file) => fs.readFileSync(path.join(WEB, file), 'utf8').replace(/\r\n/g, '\n');
+  // A top-level declaration's source, from `from` to the closing brace that ends the declaration starting at `through`.
+  const region = (text: string, from: string, through = from) => {
+    const start = text.indexOf(from);
+    const at = text.indexOf(through, start);
+    const end = text.indexOf('\n}\n', at);
+    if (start < 0 || at < 0 || end < 0 || text.indexOf(from, start + 1) >= 0) throw new Error(`engine source not found once: ${from}`);
+    return text.slice(start, end + 3);
+  };
+  // A top-level statement's source, from `from` to the first `;` that ends a line after it (a constant).
+  const statement = (text: string, from: string) => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(';\n', start);
+    if (start < 0 || end < 0 || text.indexOf(from, start + 1) >= 0) throw new Error(`engine source not found once: ${from}`);
+    return text.slice(start, end + 2);
+  };
+  // Outside patterns/: what the engine imports (checked below to be all it imports), the bars it is given and the evidence read
+  // that feeds it (#2987 review F3, rounds 1 and 2).
+  const OUTSIDE: Record<string, (text: string) => string> = {
+    'src/lib/gymTime.ts': (text) => text,
+    'src/server/pilot/learningPolicies.ts': (text) => [
+      statement(text, 'export const PATTERN_TIERS = '),
+      region(text, '\nfunction fail(', 'export function barFor('),
+      // Which bars are in force, and the columns the engine is given of them.
+      statement(text, 'const FIELDS = '),
+      region(text, 'export async function listActiveLearningPolicies('),
+    ].join('\n'),
+    'src/server/pilot/behaviourObservations.ts': (text) => [
+      region(text, 'export function uuidV5('),
+      statement(text, 'const WINDOW_EPISODE_NAMESPACE = '),
+      region(text, 'export function windowEpisodeId('),
+      region(text, 'async function openWindowEpisodes('),
+      region(text, 'export async function readBehaviourReadingsForEvaluation('),
+    ].join('\n'),
+  };
+  const PATTERNS = 'src/server/pilot/patterns/';
+
+  function engine(read: Reader = fromDisk) {
+    const files = new Set<string>();
+    const imported = new Set<string>();
+    const visit = (file: string) => {
+      if (files.has(file)) return;
+      files.add(file);
+      const text = read(file);
+      const resolve = (spec: string) => path.posix.normalize(path.posix.join(path.posix.dirname(file), `${spec}.ts`));
+      for (const [, spec] of text.matchAll(/from '(\.[^']*)'/g)) {
+        if (resolve(spec).startsWith(PATTERNS)) visit(resolve(spec));
+      }
+      // Value imports leaving patterns/ (type-only ones change no behaviour).
+      for (const [, spec] of text.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?\bfrom '(\.[^']*)';/gm)) {
+        if (!resolve(spec).startsWith(PATTERNS)) imported.add(resolve(spec));
+      }
+    };
+    visit(`${PATTERNS}fromStore.ts`);
+    const hash = createHash('sha256');
+    for (const file of [...files].sort()) hash.update(`${file}\0${read(file)}\0`);
+    for (const [file, part] of Object.entries(OUTSIDE)) hash.update(`${file}\0${part(read(file))}\0`);
+    return { files: [...files].sort(), imported: [...imported].sort(), fingerprint: hash.digest('hex') };
+  }
+  const refusedVersion = (fingerprint: string) => fingerprint !== PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION];
+  const changed = (file: string, edit: (text: string) => string): Reader => (name) => (name === file ? edit(fromDisk(name)) : fromDisk(name));
+
+  test('the fingerprint covers the patterns/ files fromStore.ts reaches and every value import leaving them', () => {
+    const { files, imported } = engine();
+    expect(files).toEqual(['episodes.ts', 'evidence.ts', 'fromStore.ts', 'inference/reliability.ts', 'tiers.ts', 'types.ts'].map((f) => PATTERNS + f));
+    // A new dependency outside patterns/ fails here until it is added to OUTSIDE.
+    expect(imported).toEqual(['src/lib/gymTime.ts', 'src/server/pilot/learningPolicies.ts']);
+    for (const file of imported) expect(Object.keys(OUTSIDE)).toContain(file);
+  });
+
+  test('the current version names the current fingerprint, and the saved version carries it', () => {
+    const { fingerprint } = engine();
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@2', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@2+${fingerprint.slice(0, 12)}`);
+    expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
+  });
+
+  test('history is append-only: no version\'s hash changes, the newest is current, no two share a hash', () => {
+    expect(PATTERN_ENGINE_FINGERPRINTS).toEqual(HISTORY);
+    expect(Object.isFrozen(PATTERN_ENGINE_FINGERPRINTS)).toBe(true);
+    expect(Object.keys(PATTERN_ENGINE_FINGERPRINTS).at(-1)).toBe(PATTERN_ENGINE_VERSION);
+    expect(new Set(Object.values(HISTORY)).size).toBe(Object.keys(HISTORY).length);
+  });
+
+  test.each([
+    ['tiers.ts', `${PATTERNS}tiers.ts`, (text: string) => `${text}\n// changed`],
+    ['gymTime.ts', 'src/lib/gymTime.ts', (text: string) => `${text}\n// changed`],
+    ['barFor', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('return raw as LearningBar;', 'return (raw) as LearningBar;')],
+    ['the evidence read', 'src/server/pilot/behaviourObservations.ts',
+      (text: string) => text.replace('order by o.observed_at, o.observation_id', 'order by o.observed_at desc, o.observation_id')],
+    ['the window episode namespace', 'src/server/pilot/behaviourObservations.ts',
+      (text: string) => text.replace("WINDOW_EPISODE_NAMESPACE = '5d0c3a2e-", "WINDOW_EPISODE_NAMESPACE = '6d0c3a2e-")],
+    ['the window episode id', 'src/server/pilot/behaviourObservations.ts', (text: string) => text.replace('bytes[6] = (bytes[6] & 0x0f) | 0x50;', 'bytes[6] = (bytes[6] & 0x0f) | 0x40;')],
+    ['PATTERN_TIERS', 'src/server/pilot/learningPolicies.ts',
+      (text: string) => text.replace("PATTERN_TIERS = ['emerging', 'pattern', 'established']", "PATTERN_TIERS = ['emerging', 'established', 'pattern']")],
+    ['the bars in force', 'src/server/pilot/learningPolicies.ts',
+      (text: string) => text.replace("where organization_id = $1 and status = 'active'\n      order by policy_kind", "where organization_id = $1\n      order by policy_kind")],
+    ['the bar columns', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('const FIELDS = `policy_id, policy_kind, version, parameters,', 'const FIELDS = `policy_id, policy_kind, version, citations as parameters,')],
+  ])('a change to %s without a new version is refused', (_name, file, edit) => {
+    expect(refusedVersion(engine().fingerprint)).toBe(false);
+    expect(fromDisk(file)).not.toBe(edit(fromDisk(file)));
+    expect(refusedVersion(engine(changed(file, edit)).fingerprint)).toBe(true);
+  });
+
+  test('a change outside what the engine runs does not move the fingerprint', () => {
+    expect(engine(changed('src/server/pilot/learningPolicies.ts', (text) => `${text}\n// changed`)).fingerprint).toBe(engine().fingerprint);
+  });
+});
+
+describe('the review point', () => {
+  test('the end of the last gym day that has ended, never today', () => {
+    // 2026-12-23 15:00 UTC is 10:00 on 2026-12-23 at the gym (America/New_York); the last closed day is 2026-12-22.
+    expect(lastClosedReviewPoint(new Date('2026-12-23T15:00:00.000Z'))).toEqual({ reviewDate: '2026-12-22', asOf: '2026-12-23T04:59:59.999Z' });
+    // Just after the gym's midnight, the day that just ended is the review date.
+    expect(lastClosedReviewPoint(new Date('2026-12-23T05:00:00.001Z'))?.reviewDate).toBe('2026-12-22');
+    expect(lastClosedReviewPoint(new Date('2026-12-23T04:59:59.000Z'))?.reviewDate).toBe('2026-12-21');
+  });
+});
