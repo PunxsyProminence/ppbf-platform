@@ -150,7 +150,9 @@ describe('POST /api/pilot/intake/cases/get', () => {
 
     const response = await POST(caseRequest({ intake_case_id: 'case-1' }));
 
-    expect(response.status).toBe(403);
+    // F-10: refused with the answer a case that does not exist gets.
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ found: false });
     expect(mockAggregate).not.toHaveBeenCalled();
   });
 
@@ -187,7 +189,7 @@ describe('POST /api/pilot/intake/cases/get', () => {
     jest.clearAllMocks();
     mockAggregate.mockResolvedValue({ intake_case: {}, documents: [] });
     withDatabase({ ...promoted, coachAssigned: ['ath-1'], inOrganization: ['ath-other'] });
-    expect((await POST(caseRequest({ intake_case_id: 'case-1' }))).status).toBe(403);
+    expect(await (await POST(caseRequest({ intake_case_id: 'case-1' }))).json()).toEqual({ found: false });
     expect(mockAggregate).not.toHaveBeenCalled();
 
     // A coach of another gym, even with ath-1 live in org-real.
@@ -197,7 +199,7 @@ describe('POST /api/pilot/intake/cases/get', () => {
       principal({ accountId: 'acct-away-coach', role: 'coach', organizationId: 'org-elsewhere' }),
     );
     withDatabase({ ...promoted, inOrganization: ['ath-1'] });
-    expect((await POST(caseRequest({ intake_case_id: 'case-1' }))).status).toBe(403);
+    expect(await (await POST(caseRequest({ intake_case_id: 'case-1' }))).json()).toEqual({ found: false });
     expect(mockAggregate).not.toHaveBeenCalled();
   });
 
