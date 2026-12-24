@@ -249,14 +249,11 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
   const sent = () => JSON.parse(JSON.stringify({
     kind: GAP, parameters: APPROVED_GAP_OUTCOME_VERDICT_V2, citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
   })) as { kind: string; parameters: Record<string, Record<string, unknown>>; citations: Record<string, unknown>[] };
-  // Under Jest, NextRequest.json() parses in Node's own realm, not the test's: its objects do not have
-  // this realm's Object.prototype (OBSERVED in this lane), and the gap bar's JSON gate admits only plain
-  // data of this realm. A Next.js server runs the route and the body parser in one realm (INFERRED), so
-  // the body is parsed here, in the test's realm. `nativeJson` keeps the real parser, to show the refusal.
-  const post = async (body: unknown, nativeJson = false) => {
-    const text = JSON.stringify(body);
-    const request = new NextRequest(URL_BASE, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
-    if (!nativeJson) Object.defineProperty(request, 'json', { value: async () => JSON.parse(text) as unknown });
+  // An unmodified NextRequest, read by the route's own parser (route.ts parses the body in its own realm).
+  const post = async (body: unknown) => {
+    const request = new NextRequest(URL_BASE, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
     const response = await route.POST(request);
     return { status: response.status, body: await response.json() as { ok: boolean; error?: string; policy?: { policy_id: string } } };
   };
@@ -324,14 +321,6 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     expect(await gapRows(ORG)).toEqual([]);
   });
 
-  test('the approved set parsed in another realm is refused by the gate, not let through (it fails closed)', async () => {
-    as();
-    const { status, body } = await post(sent(), true);
-    expect(status).toBe(400);
-    expect(body.error).toContain(NOT_THE_SET);
-    expect(await gapRows(ORG)).toEqual([]);
-  });
-
   test('the platform owner, a coach and the legacy admin role are refused, and nothing is saved', async () => {
     for (const role of ['platform_owner', 'coach', 'admin'] as const) {
       as({ role, accountId: role === 'coach' ? COACH : OFFICE });
@@ -340,7 +329,7 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     expect(await gapRows(ORG)).toEqual([]);
   });
 
-  test('the organization admin ratifies the exact approved set, for the session\'s gym only, and the v1 bars stay as they were', async () => {
+  test('the organization admin ratifies the exact approved set through an unmodified request: 201, stored as the approved set, for the session\'s gym only; the v1 bars stay as they were', async () => {
     const before = (await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind !== GAP);
     as();
     const { status, body } = await post({ ...sent(), organizationId: OTHER_ORG, organization_id: OTHER_ORG });
@@ -385,5 +374,21 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     expect((await post({ ...sent(), organizationId: ORG })).status).toBe(201);
     expect((await gapRows(OTHER_ORG)).map((row) => [row.version, row.status])).toEqual([[1, 'active']]);
     expect((await gapRows(ORG)).map((row) => row.version)).toEqual([2, 1]);
+  });
+
+  test('a v1 bar sent as the page sends it, through the same route and parser, is ratified: 201, stored as approved', async () => {
+    as({ accountId: OTHER_OFFICE, organizationId: OTHER_ORG });
+    const body = JSON.parse(JSON.stringify({
+      kind: 'athlete_lesson', parameters: APPROVED_ATHLETE_LESSON_V1, citations: APPROVED_CITATIONS_V1.athlete_lesson,
+    })) as unknown;
+    const { status, body: answer } = await post(body);
+    expect(status).toBe(201);
+    const stored = (await writer.listLearningPolicies(OTHER_ORG)).filter((row) => row.policy_kind === 'athlete_lesson');
+    expect(stored).toEqual([expect.objectContaining({
+      policy_id: answer.policy?.policy_id, version: 1, status: 'active',
+      ratified_by_account_id: OTHER_OFFICE, ratified_by_role: 'organization_admin',
+      parameters: APPROVED_ATHLETE_LESSON_V1,
+    })]);
+    expect((await writer.listLearningPolicies(ORG)).filter((row) => row.policy_kind === 'athlete_lesson').length).toBe(1);
   });
 });

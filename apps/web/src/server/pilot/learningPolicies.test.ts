@@ -1,3 +1,5 @@
+import { runInNewContext } from 'node:vm';
+
 import { assessGapOutcome } from './gapOutcome';
 import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
@@ -341,6 +343,16 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
     expect(() => assertApprovedBar(GAP, withGetter, gapSources())).toThrow(NOT_APPROVED_GAP);
     expect(() => assertApprovedBar(GAP, new Proxy(gapBar(), {}), gapSources())).toThrow(NOT_APPROVED_GAP);
     expect(() => assertApprovedBar(GAP, gapBar(), new Proxy(gapSources(), {}))).toThrow(NOT_APPROVED_GAP);
+  });
+
+  // The route parses the body in its own realm (route.ts), so these never arrive there; if they did, nothing is let through.
+  test('the approved set made in another realm is refused, not let through (both checks fail closed)', () => {
+    const elsewhere = <T>(value: T): T => runInNewContext('JSON.parse(text)', { text: JSON.stringify(value) }) as T;
+    expect(Object.getPrototypeOf(elsewhere(gapBar()))).not.toBe(Object.prototype);
+    expect(() => assertApprovedBar(GAP, elsewhere(gapBar()), gapSources())).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar(GAP, gapBar(), elsewhere(gapSources()))).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar('pattern_formation', elsewhere(APPROVED_PATTERN_FORMATION_V1), citationsFrom(APPROVED_CITATIONS_V1.pattern_formation)))
+      .toThrow('Only the approved numbers');
   });
 
   test('the gap bar is not any v1 kind\'s bar, and no v1 bar is the gap bar', () => {
