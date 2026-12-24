@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:40, assertActorCanAccessAthlete :47 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions).",
+    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -132,7 +132,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :59 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :72-73; createMentorship + audit event.",
+    "notes": "requireRole :69 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :82-83; createMentorship + audit event.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -162,7 +162,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "requireRole :109; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
+    "notes": "requireRole :119; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -3683,13 +3683,13 @@
     "rolesAdmitted": [
       "any-authenticated"
     ],
-    "athleteData": false,
+    "athleteData": true,
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing.",
+    "notes": "With ?name=1 returns the caller's own display_name (sessionDisplayName.ts; not on a starting PIN). session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing.",
     "mechanical": {
       "sessionGates": [
         "resolvePrincipal"
@@ -13279,7 +13279,7 @@
     "id": "app/api/pilot/progression/assignments/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/assignments",
-    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(DRILL_ASSIGNER_ROLES) + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -13301,7 +13301,7 @@
         "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
-        "admin,coach,organization_admin"
+        "<[...DRILL_ASSIGNER_ROLES]>"
       ]
     }
   },

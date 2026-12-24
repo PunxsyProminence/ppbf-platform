@@ -682,7 +682,7 @@ export default function AthleteCheckInPanel({
   return (
     <div className="space-y-6 panel-settle">
       {readFailed}
-      <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
+      <div className={`locker-controls ${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>
         <h3 ref={headingRef} tabIndex={-1} className="t-label">How I feel today</h3>
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-300)' }}>
           Tell your coach how you feel. Every question is optional — you can save without
@@ -895,7 +895,7 @@ export default function AthleteCheckInPanel({
               type="button"
               onClick={handleSubmit}
               disabled={saving}
-              className="btn btn--kiosk disabled:opacity-50 disabled:grayscale"
+              className="btn btn--main btn--kiosk disabled:opacity-50 disabled:grayscale"
             >
               {saving ? 'Saving…' : 'Save how I feel'}
             </button>

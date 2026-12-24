@@ -1,4 +1,5 @@
 import { apiBase } from '@/lib/apiBase';
+import { changingSession } from './sessionChanged';
 
 /**
  * Sign-outs this page sent that have not answered yet (SIGNOUT-3). Their
@@ -46,11 +47,11 @@ export async function signOutsAnswered(): Promise<void> {
 
 async function sendSignOut(fetcher: typeof fetch): Promise<boolean> {
   try {
-    const response = await fetcher(`${apiBase()}/api/pilot/auth/logout`, {
+    const response = await changingSession(fetcher(`${apiBase()}/api/pilot/auth/logout`, {
       method: 'POST',
       credentials: 'include',
       keepalive: true,
-    });
+    }));
     return response.ok || response.status === 401;
   } catch {
     return false;
