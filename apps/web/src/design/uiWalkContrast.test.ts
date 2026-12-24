@@ -76,8 +76,8 @@ describe('U-03: the athlete paper cards', () => {
     const solid = tile.match(/bg-\[var\((--[a-z0-9-]+)\)\]/)?.[1];
     const grounds = solid ? [token(solid)] : SHELL.map((s) => s.map((c) => c * (1 - wash)) as Rgb);
     const inks = [
-      board.match(/text-\[color:var\((--[a-z0-9-]+)\)\]">\{goal\.title\}/)![1],
-      board.match(/className="mt-\[var\(--s2\)\] text-\[length:var\(--t-md\)\] text-\[color:var\((--[a-z0-9-]+)\)\]"/)![1],
+      board.match(/text-\[color:var\((--[a-z0-9-]+)\)\][^"]*">\{goal\.title\}/)![1],
+      board.match(/className="mt-\[var\(--s2\)\] text-\[length:var\(--t-md\)\] text-\[color:var\((--[a-z0-9-]+)\)\][^"]*"/)![1],
     ];
     for (const ink of inks) {
       for (const ground of grounds) expect(contrast(token(ink), ground)).toBeGreaterThanOrEqual(4.5);
@@ -275,6 +275,20 @@ describe('the programme buttons under the card ageing overlay', () => {
   });
 });
 
+describe('the chosen programme', () => {
+  const states = read('components/AthleteAchievements.tsx').match(/\+ \(program === option\s*\? '([^']*)'\s*: '([^']*)'\)/)!;
+
+  it('is marked by a ring as well as its fill, at 3:1 or better against that fill', () => {
+    const [, selected, unselected] = states;
+    const ring = selected.match(/shadow-\[inset_0_0_0_3px_var\((--[a-z0-9-]+)\)\]/)?.[1];
+    expect(ring).toBeDefined();
+    expect(unselected).not.toContain('shadow-[');
+    expect(selected).toContain(`border-[color:var(${ring})]`);
+    const face = selected.match(/bg-\[var\((--[a-z0-9-]+)\)\]/)![1];
+    expect(contrast(token(ring!), token(face))).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe('the goal card on the floor', () => {
   const board = read('components/PersonalGoalBoard.tsx');
 
@@ -282,6 +296,15 @@ describe('the goal card on the floor', () => {
     const undo = board.match(/aria-label=\{`Undo "\$\{goal\.title\}"`\}\s*className="([^"]*)"/)![1];
     expect(undo.split(' ')).toContain('btn');
     expect(undo).not.toContain('btn--ghost');
+  });
+
+  /* jsdom lays nothing out, so the class is what can be held. */
+  it('lets an athlete\'s own words wrap, however long one word is', () => {
+    const wraps = '[overflow-wrap:anywhere]';
+    const title = board.match(/<p className="([^"]*)">\{goal\.title\}<\/p>/)![1];
+    const why = board.match(/className="([^"]*)"\s*style=\{\{ fontFamily: 'var\(--font-hand\)' \}\}\s*>\s*\{goal\.why_it_matters\}/)![1];
+    const done = board.match(/className=\{\s*'([^']*)'\s*\+ \(pressed === `goal:/)![1];
+    for (const classes of [title, why, done]) expect(classes.split(' ')).toContain(wraps);
   });
 
   it('sets no type below --t-md: the athlete pages are a kiosk surface (Law 5)', () => {
