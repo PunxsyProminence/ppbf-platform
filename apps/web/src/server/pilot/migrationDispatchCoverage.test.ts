@@ -559,5 +559,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // pilot.learning_policies, which learning-loop creates; its SQL refuses to
     // run without the table.
     expect(at('learning-policy-gap-outcome-verdict-kind')).toBeGreaterThan(at('learning-loop'));
+    // progression-gap-start-day adds columns and a unique index to
+    // pilot.progression_gaps, which progression creates, and keys its attempt
+    // table onto it; its SQL refuses to run without the table.
+    expect(at('progression-gap-start-day')).toBeGreaterThan(at('progression'));
   });
 });
