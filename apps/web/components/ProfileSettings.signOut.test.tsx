@@ -17,6 +17,7 @@ import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import ProfileSettings from './ProfileSettings';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 const replace = jest.fn();
 jest.mock('next/navigation', () => ({
@@ -68,10 +69,14 @@ async function renderCorner(onLogoutAll: () => Response): Promise<jest.Mock> {
 
 test('posts to logout-all with the cookie and NO body, clears the client session and goes to /login', async () => {
   const fetchMock = await renderCorner(() => jsonResponse({ ok: true }));
+  const told = jest.fn();
+  const off = subscribeSessionChange(told);
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
 
   await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+  expect(told).toHaveBeenCalledTimes(2);
+  off();
   const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/auth/logout-all')) as [string, RequestInit];
   expect(call[1].method).toBe('POST');
   expect(call[1].credentials).toBe('include');
@@ -163,6 +168,8 @@ describe('SIGNOUT-4: a 401 from logout-all is never reported as done', () => {
 
   test('a 401 says this device was already signed out, and stays on the page', async () => {
     await renderCorner(unauthorized);
+    const told = jest.fn();
+    const off = subscribeSessionChange(told);
 
     fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
 
@@ -170,6 +177,9 @@ describe('SIGNOUT-4: a 401 from logout-all is never reported as done', () => {
     expect(alert).toHaveTextContent(ALREADY_OUT);
     expect(alert.textContent).not.toMatch(/every device (is|was|has been) signed out|signed out everywhere/i);
     expect(screen.getByRole('button', { name: 'Sign in again' })).toBeInTheDocument();
+    // The bar is told: this device's session has ended.
+    expect(told).toHaveBeenCalledTimes(2);
+    off();
     expect(replace).not.toHaveBeenCalled();
     expect(clearRoleSession).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Sign out of every device' })).toBeEnabled();

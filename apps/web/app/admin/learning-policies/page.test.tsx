@@ -48,10 +48,10 @@ jest.mock('@/components/BackHome', () => ({
   default: () => null,
 }));
 
-const KINDS = ['pattern_formation', 'athlete_lesson', 'observer_calibration'] as const;
+// The lesson bar is not offered (SIA-07; D5 of OD-2026-12-20-004): it waits for D2 and the converter.
+const KINDS = ['pattern_formation', 'observer_calibration'] as const;
 const TITLES: Record<(typeof KINDS)[number], string> = {
   pattern_formation: 'Pattern labels',
-  athlete_lesson: 'Lesson results',
   observer_calibration: 'Coach calibration',
 };
 
@@ -75,7 +75,7 @@ beforeEach(() => {
 });
 
 describe('reading the bars', () => {
-  test('each of the three approved bars is shown with its cited sources, and nothing in force says so', async () => {
+  test('each approved v1 bar on offer is shown with its cited sources, and nothing in force says so', async () => {
     render(<LearningBarsPage />);
     expect(await screen.findByRole('heading', { level: 1, name: 'Learning Bars' })).toBeInTheDocument();
     for (const kind of KINDS) {
@@ -98,7 +98,7 @@ describe('reading the bars', () => {
     const region = await waitFor(() => section('pattern_formation'));
     await waitFor(() => expect(within(region).getByText(/In force: version 2/)).toBeInTheDocument());
     expect(within(region).queryByRole('button', { name: /Put in force/ })).toBeNull();
-    expect(within(section('athlete_lesson')).getByRole('button', { name: /Put in force/ })).toBeInTheDocument();
+    expect(within(section('observer_calibration')).getByRole('button', { name: /Put in force/ })).toBeInTheDocument();
   });
 
   test('a failed read says the bars could not be read, and never "Not in force"', async () => {
@@ -145,7 +145,7 @@ describe('who may put a bar in force (OD-2026-10-18-003)', () => {
 
   test('cancel sends nothing', async () => {
     render(<LearningBarsPage />);
-    const region = await waitFor(() => section('athlete_lesson'));
+    const region = await waitFor(() => section('pattern_formation'));
     fireEvent.click(await within(region).findByRole('button', { name: 'Put in force' }));
     fireEvent.click(within(region).getByRole('button', { name: 'Cancel' }));
     expect(within(region).getByRole('button', { name: 'Put in force' })).toBeInTheDocument();
@@ -177,10 +177,10 @@ describe('review fixes on #2102', () => {
 
   test('every number the admin puts in force is listed, taken from the bar itself', async () => {
     render(<LearningBarsPage />);
-    const lesson = await waitFor(() => section('athlete_lesson'));
-    expect(within(lesson).getByText('effectRule.shiftSd: 0.25')).toBeInTheDocument();
-    expect(within(lesson).getByText('followUpWeeks: 1, 4, 12')).toBeInTheDocument();
-    expect(within(section('observer_calibration')).getByText('belowBar: stop_counting')).toBeInTheDocument();
+    const calibration = await waitFor(() => section('observer_calibration'));
+    expect(within(calibration).getByText('minimumPairedJudgments: 30')).toBeInTheDocument();
+    expect(within(calibration).getByText('belowBar: stop_counting')).toBeInTheDocument();
+    expect(within(section('pattern_formation')).getByText('tiers.established.lapseAfterMisses: 2')).toBeInTheDocument();
     expect(within(section('pattern_formation')).getByText('tiers.pattern.observers.orDoubleCodedShare: 0.2')).toBeInTheDocument();
   });
 
@@ -195,7 +195,7 @@ describe('review fixes on #2102', () => {
     fireEvent.click(await within(region).findByRole('button', { name: 'Put in force' }));
     fireEvent.click(within(region).getByRole('button', { name: 'Yes, put Pattern labels in force' }));
     expect(await within(region).findByRole('button', { name: 'Saving…' })).toBeDisabled();
-    expect(within(section('athlete_lesson')).getByRole('button', { name: 'Put in force' })).toBeDisabled();
+    expect(within(section('observer_calibration')).getByRole('button', { name: 'Put in force' })).toBeDisabled();
     finishSave({ ok: true, status: 201, json: () => Promise.resolve({ ok: true, policy: {
       policy_kind: 'pattern_formation', version: 1, status: 'active', ratified_at: '2026-11-22T16:00:00.000Z',
     } }) } as Response);
@@ -277,5 +277,28 @@ describe('the gap-outcome verdict bar', () => {
     await waitFor(() => expect(within(region).getByText(/In force: version 1/)).toBeInTheDocument());
     expect(within(region).queryByRole('button', { name: /Put in force/ })).toBeNull();
     expect(within(section('pattern_formation')).getByText('Not in force')).toBeInTheDocument();
+  });
+});
+
+// SIA-07 (App Overwatch, #3002 comment 8036829339): D5 of OD-2026-12-20-004,
+// "the lesson bar waits for D2 and the converter". The page does not offer it,
+// and says so in one line; the save refuses it too (learningPolicies.pg.test.ts).
+describe('the lesson bar is not offered (SIA-07)', () => {
+  test('no lesson card and no button for it, even with a lesson row in force; one line says it waits', async () => {
+    withPolicies([{
+      policy_id: 'p-lesson', policy_kind: 'athlete_lesson', version: 1, status: 'active',
+      ratified_at: '2026-12-01T15:00:00.000Z', parameters: {}, citations: [],
+    }]);
+    render(<LearningBarsPage />);
+    await waitFor(() => expect(within(section('pattern_formation')).getByText('Not in force')).toBeInTheDocument());
+    expect(screen.getByText('The lesson results bar is not offered yet: it waits for its final numbers (D2) and the converter.'))
+      .toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Lesson results' })).toBeNull();
+    expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-labelledby'))).toEqual([
+      'bar-pattern_formation', 'bar-observer_calibration', 'bar-gap_outcome_verdict',
+    ]);
+    expect(screen.getAllByRole('button', { name: 'Put in force' })).toHaveLength(3);
+    expect(screen.queryByText(/lesson that worked/)).toBeNull();
+    expect(screen.queryByText('effectRule.shiftSd: 0.25')).toBeNull();
   });
 });

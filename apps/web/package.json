@@ -338,6 +338,7 @@
     "test:migrations:pain-report-notes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/painReportNotes.pg.test.ts --testTimeout=300000",
     "test:migrations:learning-loop": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/learningLoopMigration.pg.test.ts --testTimeout=180000",
     "test:migrations:intervention-execution-request-key": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/interventionExecutionRequestKey.pg.test.ts --testTimeout=180000",
+    "test:migrations:session-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionDisplayName.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayName.pg.test.ts --testTimeout=180000",
     "test:migrations:attendance-reconciled-cancelled": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/attendanceReconciledCancelled.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name-write": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayNameWrite.pg.test.ts --testTimeout=180000",

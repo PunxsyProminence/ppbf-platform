@@ -14,6 +14,7 @@ import {
   createRecognitionOnce,
   deriveCoachDisplayName,
   getAthleteProgram,
+  getCoachDisplayName,
   listRecognitionsForAthlete,
   markPersonalGoalReached,
   setAthleteProgram,
@@ -33,6 +34,14 @@ function lastSql(): string {
   const calls = mockQuery.mock.calls;
   return String(calls[calls.length - 1]?.[0] ?? '').replace(/\s+/g, ' ');
 }
+
+describe('the name a recognition is signed with', () => {
+  it("is not the signer's own account id, even when that is stored as their name", async () => {
+    mockQueryOne.mockResolvedValueOnce({ login_email: 'dana.k@gym.example', staff_display_name: 'acct-coach-7' });
+
+    await expect(getCoachDisplayName('org-1', 'acct-coach-7')).resolves.toBe('Coach Dana K');
+  });
+});
 
 describe('recognition', () => {
   it('refuses anything outside the closed positive vocabulary', async () => {

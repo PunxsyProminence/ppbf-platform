@@ -5,14 +5,17 @@ import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
   APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
 } from './gapOutcomeVerdictApprovedV2';
+import { query, withTransaction } from './db';
 import { convertGapOutcomeVerdictBar, type GapOutcomeVerdictRequest } from './gapOutcomeVerdictPolicy';
 import {
   assertApprovedBar,
   barFor,
   citationsFrom,
   gapOutcomeVerdictInForce,
+  HELD_KINDS,
   POLICY_KINDS,
   RATIFIABLE_KINDS,
+  ratifyLearningPolicy,
   type LearningPolicyRow,
 } from './learningPolicies';
 import {
@@ -21,6 +24,9 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+
+// No database here: the save's transaction is a mock, so a test can see whether it was reached.
+jest.mock('./db', () => ({ ...jest.requireActual('./db'), query: jest.fn(), withTransaction: jest.fn() }));
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -436,5 +442,49 @@ describe('what the gap-outcome reader is given', () => {
   test('the newest version in force is the one read', () => {
     const newer = row({ policy_id: 'policy-gap-2', version: 2, ratified_at: new Date('2026-12-25T09:30:00Z') as unknown as string });
     expect(gapOutcomeVerdictInForce([row({ status: 'superseded' }), newer])?.ratifiedAt).toBe('2026-12-25T09:30:00.000Z');
+  });
+});
+
+// SIA-07 (App Overwatch, #3002 comment 8036829339: "refuse it"). D5 of
+// OD-2026-12-20-004: "the lesson bar waits for D2 and the converter".
+describe('the lesson bar is held until D2 and the converter exist (SIA-07)', () => {
+  const mockTransaction = withTransaction as jest.Mock;
+  const mockQuery = query as jest.Mock;
+  const ratifyAs = (kind: string, parameters: unknown, citations: unknown) => ratifyLearningPolicy({
+    organizationId: 'org-fixture', kind, parameters, citations,
+    ratifiedByAccountId: 'account-fixture', ratifiedByRole: 'organization_admin',
+  });
+
+  beforeEach(() => {
+    mockTransaction.mockReset();
+    mockQuery.mockReset();
+  });
+
+  test('the approved v1 lesson bar, exactly as approved, is refused as a 409 before the save is reached', async () => {
+    expect(HELD_KINDS).toEqual(['athlete_lesson']);
+    await expect(ratifyAs('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), clone(APPROVED_CITATIONS_V1.athlete_lesson)))
+      .rejects.toMatchObject({
+        status: 409,
+        code: 'LESSON_BAR_HELD',
+        message: 'The lesson bar cannot be put in force yet: it waits for D2 and the converter (D5 of OD-2026-12-20-004).',
+      });
+    // Held whatever is sent with it: the hold comes before the shape and approved-bar checks.
+    await expect(ratifyAs('athlete_lesson', {}, [])).rejects.toMatchObject({ status: 409, code: 'LESSON_BAR_HELD' });
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('only the lesson bar is held: the pattern, calibration and gap-outcome bars still reach the save; an unknown kind is still a 400', async () => {
+    mockTransaction.mockResolvedValue({ policy_id: 'policy-fixture' });
+    const cases: [string, unknown, unknown][] = [
+      ['pattern_formation', APPROVED_PATTERN_FORMATION_V1, APPROVED_CITATIONS_V1.pattern_formation],
+      ['observer_calibration', APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_CITATIONS_V1.observer_calibration],
+      [GAP, APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS],
+    ];
+    for (const [kind, parameters, citations] of cases) {
+      await expect(ratifyAs(kind, clone(parameters), clone(citations))).resolves.toEqual({ policy_id: 'policy-fixture' });
+    }
+    expect(mockTransaction).toHaveBeenCalledTimes(3);
+    await expect(ratifyAs('lesson', {}, [])).rejects.toMatchObject({ status: 400 });
   });
 });

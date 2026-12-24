@@ -6,6 +6,7 @@ import EmailAlertSwitch, { type EmailAlertSwitchStyles } from './EmailAlertSwitc
 import FightCard from './FightCard';
 import PushAlertSwitch from './PushAlertSwitch';
 import { requiresDocumentLoad } from './cameraDocuments';
+import { changingSession } from '@/src/lib/sessionChanged';
 import { clearRoleSession } from './roleSession';
 import {
   CORNER_OPTIONS,
@@ -229,10 +230,10 @@ export default function ProfileSettings() {
     setSignOutEverywhereError(null);
     setSignInAgainOffered(false);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/logout-all`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/logout-all`, {
         method: 'POST',
         credentials: 'include',
-      });
+      }));
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       /* Review 21G-F4: the route now answers ok once the sessions are revoked,
          even if its audit row was lost, so an error answer here means the
