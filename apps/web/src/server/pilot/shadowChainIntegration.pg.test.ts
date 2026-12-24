@@ -8,6 +8,9 @@
  *     -> a ladder snapshot -> the ladder read                                                              (track A)
  *   check-ins and session load -> a suggested gap -> a confirmed gap -> the gap outcome under the v2 bar   (track B)
  *
+ * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
+ * through the route and read back by the app's own reader); their cases below are ordinary assertions now.
+ *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
  *   test.failing    states the behaviour the named design asks for. Jest reports it green while it fails. When the break
@@ -29,14 +32,15 @@
  * for the same behaviour). Not real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
- *   - the parse of a request's body, which is done in this file's own realm (see `call`, SIA-16);
+ *   - the parse of a request's body where a route reads it with request.json(): done in this file's own realm (see
+ *     `call`). The bars route reads the request's text and parses it itself (since #3003, which closed SIA-16), so every
+ *     ratification below goes through the route's own parser; with the replacement taken out the file passes all the same;
  *   - the clock, where a step must happen on another day: only `Date` is replaced (see `at`); timers and the database's
  *     own clock run as they are. So a class "on" an earlier day has that day only in its reports' observed time, which is
  *     all the tier engine reads; its session, presence mark and window rows carry the database's today. A session's
  *     date is in its request body, as the app sends it;
- *   - five values written by SQL because the app has no writer for what the next stage reads, each marked at the
- *     statement (the ledger's two keys and its start time, SIA-05; a v2 bar's ratification, SIA-10; one drill assignment,
- *     SIA-13);
+ *   - four values written by SQL because the app has no writer for what the next stage reads, each marked at the
+ *     statement (the ledger's two keys and its start time, SIA-05; one drill assignment, SIA-13);
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
  *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
  *     cannot be called without one.
@@ -107,7 +111,7 @@ import {
 import { convertGapOutcomeVerdictBar, judgeGapOutcome, type RatifiedGapOutcomeVerdictBar } from './gapOutcomeVerdictPolicy';
 import { KNOWLEDGE_LADDER_READER_SWITCH, type KnowledgeLadderRead, type KnowledgeLadderState } from './knowledgeLadderReader';
 import { KNOWLEDGE_LADDER_WRITER_ENV, lastClosedReviewPoint } from './knowledgeLadderWriter';
-import { listActiveLearningPolicies } from './learningPolicies';
+import { gapOutcomeVerdictInForce, listActiveLearningPolicies } from './learningPolicies';
 import {
   APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
@@ -226,10 +230,12 @@ async function call<C = undefined>(
     : { method: send.method ?? 'POST', body: JSON.stringify(body) });
   if (body !== undefined) {
     // Under Jest, request.json() hands back objects made outside this file's realm, so their prototype is not this
-    // realm's Object.prototype (measured 2026-12-24). learningPolicies.ts assertApprovedBar compares with
-    // isDeepStrictEqual, prototypes included, and so refuses the approved bar itself when it arrives that way. One Node
-    // process has one realm, so the same JSON parsed here stands in for a server. Inferred, not seen: no test in this
-    // repository sends a parsed body through that check (SIA-16).
+    // realm's Object.prototype (measured 2026-12-24). The bars route compares what it is sent with the approved bar,
+    // prototypes included, and until #3003 it read its body with request.json(), so it refused the approved bar itself
+    // (SIA-16). Since #3003 that route reads the request's text and parses it in its own realm, so this line no longer
+    // touches it: every ratification in this file goes through the route's own parser. It stays for the other routes,
+    // which read request.json() (kept on App Overwatch's word, PR #3002 comment 8036829339). With this line taken out the
+    // whole file still passes (measured 2026-12-24, main with #3003 merged in), so nothing below depends on it.
     request.json = async () => JSON.parse(JSON.stringify(body));
   }
   const response = await handler(request, send.context as C);
@@ -733,8 +739,10 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(stored.map((row) => row.episode_id)).size).toBe(1);
   });
 
-  // The last two cases of this track take the main behaviour's tier away, so they come after everything that needs it.
-  // No expected failure: what a pair's standing should be when kappa has no value needs a ruling (the audit, SIA-20).
+  // The last cases of this track take the main behaviour's tier away, so they come after everything that needs it.
+  // Ruled by App Overwatch on PR #3002 (comment 8036829339, 2026-12-24): when kappa has no value because both coaches gave
+  // the same answer on every judgment in the latest 30, the pair keeps the standing from its most recent window in which
+  // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now. A build item after the audit.
   test('SIA-20 today: once the pair\'s latest thirty judgments are all "shown", its calibration and the tier are gone', async () => {
     // The fixture sits on the edge: its only two "not shown" are the two oldest of exactly thirty paired judgments.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
@@ -748,6 +756,13 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(await standingOf(behaviour.main)).toMatchObject({
       tier: null, calibrationBarInForce: true, counts: { sessions: 0, codedChances: 0, coaches: 0 }, unverifiedCounts: { codedChances: 32 },
     });
+  });
+
+  test.failing('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
+    // The window before this one (judgments 2 to 31) still held one agreed "not shown": kappa 1, agreement 1, calibrated.
+    expect((await pairOf(behaviour.main)).calibrated).toBe(true);
+    // With the pair counting, the record is 32 chances, 30 shown, on nine days in three settings.
+    expect((await standingOf(behaviour.main)).tier).toBe('established');
   });
 
   test('SIA-20 today, on the ladder: the next save replaces the established snapshot with one that does not count', async () => {
@@ -943,23 +958,43 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
-  test('SIA-04 today: no lesson policy set is approved, so a ratified lesson bar converts to nothing', async () => {
+  // The approved v1 lesson bar as a ratification would hand it to the converter. Built here, not read from the table, so
+  // this case does not depend on whether the route will store a lesson bar (SIA-07, below).
+  test('SIA-04 today: no lesson policy set is approved, so the approved lesson bar converts to nothing', () => {
     expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
-    // SIA-07: D5 says the lesson bar waits, yet the route puts the approved v1 lesson bar in force today.
-    const saved = await ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
-    expectStatus(saved, 201);
-    const stored = (await listActiveLearningPolicies(ORG)).find((policy) => policy.policy_kind === 'athlete_lesson')!;
-    // No evaluator reads that row. Handed to the converter as it is stored, it is refused: the engine's fields are missing.
+    // The only bar the save accepts is the approved one, exactly. Handed to the converter, it is refused: the engine's
+    // fields are missing.
     expect(convertLessonBar({
-      policyVersion: String(stored.version),
-      ratifiedByAccountId: stored.ratified_by_account_id,
-      ratifiedAt: new Date(stored.ratified_at).toISOString(),
-      bar: stored.parameters as typeof APPROVED_ATHLETE_LESSON_V1,
+      policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString(), bar: APPROVED_ATHLETE_LESSON_V1,
     })).toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
   });
 
   test.failing('SIA-04: at least one lesson policy set is approved', () => {
     expect(APPROVED_LESSON_POLICY_SETS.length).toBeGreaterThan(0);
+  });
+
+  // SIA-07. D5: "the lesson bar waits for D2 and the converter". Ruled by App Overwatch on PR #3002 (comment 8036829339,
+  // 2026-12-24): the app refuses it. The fix is #3009 (open when this was written): a 409 with code LESSON_BAR_HELD
+  // before any write. When #3009 is on main this pair goes red: delete the "today" case, remove `.failing`.
+  const ratifyLessonBar = () => ratify('athlete_lesson', APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1.athlete_lesson);
+
+  test('SIA-07 today: the route puts the approved v1 lesson bar in force, and what it stores no evaluator can use', async () => {
+    expectStatus(await ratifyLessonBar(), 201);
+    const stored = (await listActiveLearningPolicies(ORG)).filter((policy) => policy.policy_kind === 'athlete_lesson');
+    expect(stored).toHaveLength(1);
+    // As stored, the row is refused by the converter for the same reason.
+    expect(convertLessonBar({
+      policyVersion: String(stored[0].version),
+      ratifiedByAccountId: stored[0].ratified_by_account_id,
+      ratifiedAt: new Date(stored[0].ratified_at).toISOString(),
+      bar: stored[0].parameters as typeof APPROVED_ATHLETE_LESSON_V1,
+    })).toMatchObject({ state: 'refused' });
+  });
+
+  test.failing('SIA-07: the route refuses to put the lesson bar in force until D2 and the converter exist (ruled 2026-12-24)', async () => {
+    const refused = await ratifyLessonBar();
+    expectStatus(refused, 409);
+    expect(refused.json.code).toBe('LESSON_BAR_HELD');
   });
 });
 
@@ -1037,7 +1072,7 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main has no evaluation day, start day, ratification or caller for them', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main has no evaluation day, start day or caller for them', () => {
   test('the stored gap is one the outcome adapter recognizes: rule 7, raised on energy', async () => {
     const gap = await storedGap();
     const outcome = assessGapOutcome({
@@ -1069,22 +1104,12 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
     )).toEqual([{ column_name: 'delivered_on' }]);
   });
 
-  test('SIA-10 today: the route refuses to put the approved v2 gap-outcome bar in force', async () => {
-    const refused = await ratify('gap_outcome_verdict', APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS);
-    expectStatus(refused, 400);
-    expect(String(refused.json.error)).toContain('kind must be one of: pattern_formation, athlete_lesson, observer_calibration');
-    expect(await count(`select count(*)::int as n from pilot.learning_policies where organization_id = $1 and policy_kind = 'gap_outcome_verdict'`, [ORG])).toBe(0);
-  });
-
-  test.failing('SIA-10: the organization admin puts the approved v2 gap-outcome bar in force through the route (D5)', async () => {
-    // A first-ever ratification answers 201; after one exists the answer is still 201 (a new version), so this holds on a re-run.
-    const saved = await ratify('gap_outcome_verdict', APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS);
-    expectStatus(saved, 201);
-  });
-
-  // From here the test supplies what main cannot: the evaluation day (SIA-08), the start day (SIA-09), a caller that
-  // reads the gap and the check-ins and passes them on (SIA-11) and the ratification (SIA-10). The day the suggestion was
-  // confirmed is today; the work "starts" today.
+  // From here the test supplies what main cannot: the evaluation day (SIA-08), the start day (SIA-09) and a caller that
+  // reads the gap, the check-ins and the bar in force and passes them on (SIA-11). The bar itself is the app's: ratified
+  // through the route and read back by its own reader (both since #3003, which closed SIA-10 and SIA-12). The day the
+  // suggestion was confirmed is today; the work "starts" today.
+  const barInForce = async () => gapOutcomeVerdictInForce(await listActiveLearningPolicies(ORG));
+  const gapBarsOnFile = () => count(`select count(*)::int as n from pilot.learning_policies where organization_id = $1 and policy_kind = 'gap_outcome_verdict'`, [ORG]);
   const judge = async (ratified: RatifiedGapOutcomeVerdictBar | null) => {
     const gap = await storedGap();
     return assessGapOutcome({
@@ -1093,12 +1118,13 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
     }, ratified);
   };
 
-  test('fed both days, the check-in rows give the two phases: five before (the firing week left out) and five after', async () => {
+  test('fed both days with no gap bar in force, the check-in rows give the two phases and the adapter abstains', async () => {
     // Five later check-ins through the route, the clock set to each of the next five days.
     for (const { day, energy } of LATER_ENERGY) {
       expect(await at(middayAtGym(dayFromToday(day)), () => checkInThroughRoute(energy))).toMatchObject({ status: 200, json: { item: { checked_in_on: dayFromToday(day), energy } } });
     }
-    expect(await judge(null)).toMatchObject({
+    expect(await barInForce()).toBeNull();
+    expect(await judge(await barInForce())).toMatchObject({
       outcome: 'unassessed',
       // Today's answer falls on the start day, so it is in neither phase.
       reasons: ['NO_RATIFIED_V2_BAR', 'STRADDLING_POINT_EXCLUDED'],
@@ -1110,52 +1136,33 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
     });
   });
 
-  test('SIA-12: a v2 ratification stored in the bars table judges only once its row is mapped to the judge\'s own shape', async () => {
-    const storedBar = async () => (await listActiveLearningPolicies(ORG)).find((policy) => (policy.policy_kind as string) === 'gap_outcome_verdict');
-    // The table admits the kind (the gap_outcome_verdict migration); the app's save does not (SIA-10), so the row is
-    // written past the app. Once SIA-10 is fixed and its case ratifies through the route, that row is the one used here.
-    if (!(await storedBar())) {
-      await db.query(
-        `insert into pilot.learning_policies (organization_id, policy_kind, version, parameters, citations, ratified_by_account_id, ratified_by_role)
-         values ($1, 'gap_outcome_verdict', 1, $2::jsonb, $3::jsonb, $4, 'organization_admin')`,
-        [ORG, JSON.stringify(APPROVED_GAP_OUTCOME_VERDICT_V2), JSON.stringify(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS), OFFICE],
-      );
-    }
-    // The app's own read of the bars in force returns it, typed as one of three kinds it is not.
-    const stored = (await storedBar())!;
-    expect(stored).toMatchObject({ status: 'active', ratified_by_role: 'organization_admin', ratified_by_account_id: OFFICE });
-    // The row declares ratified_at a string; the driver returns a Date.
-    expect(stored.ratified_at).toBeInstanceOf(Date);
+  test('the organization admin puts the approved v2 gap-outcome bar in force through the route (D5); a looser bar and a coach are refused', async () => {
+    // SIA-10, closed on main by #3003. The route's own parser reads the body (see `call`).
+    const looser = { ...APPROVED_GAP_OUTCOME_VERDICT_V2, mannWhitneyNap: { ...APPROVED_GAP_OUTCOME_VERDICT_V2.mannWhitneyNap, minimumNonoverlap: 0.9 } };
+    expectStatus(await ratify('gap_outcome_verdict', looser, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS), 400);
+    expectStatus(await ratify('gap_outcome_verdict', APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS, 'coach-a'), 403);
+    expect(await gapBarsOnFile()).toBe(0);
+    expectStatus(await ratify('gap_outcome_verdict', APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS), 201);
+    expect(await gapBarsOnFile()).toBe(1);
+  });
 
-    // The judge's own conversion, asked about the gap outcome the approved bar is scoped to.
+  test('the bar ratified through the route reaches the judge through the app\'s own reader, and ruling C runs on the check-in rows', async () => {
     const converts = (ratified: unknown) => convertGapOutcomeVerdictBar(ratified as RatifiedGapOutcomeVerdictBar, APPROVED_GAP_OUTCOME_VERDICT_V2.scope);
-    const refusedOutcome = { outcome: 'unassessed', reasons: ['V2_BAR_REFUSED', 'STRADDLING_POINT_EXCLUDED'] };
-
-    // 1. Handed over exactly as stored, the row is refused: it holds a Date, and its columns are not the judge's fields
-    //    (parameters, not bar; ratified_by_account_id, not ratifiedByAccountId).
+    // SIA-12, closed on main by #3003. The row as the table returns it is not the judge's shape (it holds a Date, and
+    // its columns are not the judge's fields) ...
+    const stored = (await listActiveLearningPolicies(ORG)).find((policy) => policy.policy_kind === 'gap_outcome_verdict')!;
+    expect(stored.ratified_at).toBeInstanceOf(Date);
     expect(converts(stored)).toEqual({ state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] });
-    expect(converts({ ...stored, ratified_at: new Date(stored.ratified_at).toISOString() })).toEqual({ state: 'refused', reasons: ['NO_RATIFIED_BAR'] });
-    expect(await judge(stored as unknown as RatifiedGapOutcomeVerdictBar)).toMatchObject(refusedOutcome);
-
-    const mapped: RatifiedGapOutcomeVerdictBar = {
-      policyVersion: (stored.parameters as unknown as { version: string }).version,
-      ratifiedByAccountId: stored.ratified_by_account_id,
-      ratifiedByRole: stored.ratified_by_role,
+    // ... and the app's reader makes the mapping: the bar's own version word, the signer, the time as text.
+    const inForce = (await barInForce())!;
+    expect(inForce).toMatchObject({
+      policyVersion: 'gap-outcome-verdict-v2-2026-12-23', ratifiedByAccountId: OFFICE, ratifiedByRole: 'organization_admin',
       ratifiedAt: new Date(stored.ratified_at).toISOString(),
-      bar: stored.parameters,
-      citations: stored.citations,
-    };
-    // 2. With the fields renamed, two values still do not fit: the row's version number is not the bar's version word,
-    //    and its timestamp as the driver returns it is not plain text.
-    expect(converts({ ...mapped, policyVersion: String(stored.version) })).toEqual({ state: 'refused', reasons: ['VERSION_MISMATCH'] });
-    expect(converts({ ...mapped, ratifiedAt: stored.ratified_at })).toEqual({ state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] });
-    expect(await judge({ ...mapped, policyVersion: String(stored.version) })).toMatchObject(refusedOutcome);
-
-    // 3. Mapped, the bar converts, and ruling C runs on the real check-in rows under the approved numbers.
-    expect(converts(mapped)).toMatchObject({ state: 'converted' });
+    });
+    expect(converts(inForce)).toMatchObject({ state: 'converted' });
     // The judge takes exactly the bar's five before and five after: four before is refused, not judged on less.
-    expect(judgeGapOutcome(mapped, APPROVED_GAP_OUTCOME_VERDICT_V2.scope, [2, 3, 3, 3], [5, 5, 4, 5, 5])).toMatchObject({ state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] });
-    expect(await judge(mapped)).toMatchObject({
+    expect(judgeGapOutcome(inForce, APPROVED_GAP_OUTCOME_VERDICT_V2.scope, [2, 3, 3, 3], [5, 5, 4, 5, 5])).toMatchObject({ state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] });
+    expect(await judge(inForce)).toMatchObject({
       outcome: 'improvement_supported',
       reasons: ['STRADDLING_POINT_EXCLUDED'],
       rulingC: { verdict: 'effect_supported', singleCase: { verdict: 'effect_supported' }, dualCriterion: { verdict: 'effect' } },
