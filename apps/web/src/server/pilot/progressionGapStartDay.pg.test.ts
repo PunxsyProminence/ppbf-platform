@@ -664,6 +664,9 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     expect(await attemptById(client, kept.attempt_id)).toEqual(kept);
   }
 
+  // A committing transaction frees its locks one lock-table partition at a time, waking each lock's waiters as it goes, so a run
+  // woken at the athletes can reach a NOWAIT while the purge still holds the attempt or gap table: that attempt then gives way at
+  // once (CI saw it at 82cc1650) and the next applies. So the release's runner retries; the test allows one retry.
   test("a re-run behind the purge's athlete delete (its own statements, held open) waits on the athletes holding nothing below, then applies", async () => {
     const client = await freshDatabase('gsd_purge_held');
     const purge = await connect('gsd_purge_held');
@@ -678,10 +681,14 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
         and deleted_at is not null and deleted_at < (now() - interval '2 years') for update`, key);
       expect((await purge.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id', key)).rowCount).toBe(1);
       const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
-      const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
+      const retries: string[] = [];
+      const run = applyWithRetry(client, migrationSql, { delayMs: () => 100, onRetry: (attempt, error) => { retries.push(`${error.code}`); } })
+        .then((attempts) => attempts, (error: unknown) => error);
       expect(await waitingOn(observer, pid, 'pilot.athletes')).toEqual([{ relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: false }]);
       await purge.query('commit');
-      expect(await run).toBeNull();
+      expect([1, 2]).toContain(await run);
+      expect(retries.every((code) => code === LOCK_BUSY)).toBe(true);
+      expect(await migrationPresent(client)).toEqual({ has_table: true, has_column: true });
       await purged(client, rows);
     } finally {
       await Promise.all([client.end(), purge.end(), observer.end()]);
