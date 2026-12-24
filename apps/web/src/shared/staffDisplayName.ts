@@ -1,3 +1,5 @@
+import { isOwnAccountId } from './coachDisplayName';
+
 /* The name a gym types for a coach or staff member (pilot.account_profiles.
    staff_display_name; parent-portal Q1 part B). Pure, so the people screen
    checks a name the same way the server does before it is sent. */
@@ -30,8 +32,11 @@ export type StaffDisplayNameInput =
  * trimmed: the database refuses a leading or trailing space and any control
  * character, and this is the friendlier version of the same rule. Length is
  * counted in characters (code points), as the database counts it.
+ *
+ * A sign-in is never a name (OD-2026-10-06-025): anything with "@" is refused,
+ * and so is the person's own account id when the caller passes it.
  */
-export function normalizeStaffDisplayName(raw: unknown): StaffDisplayNameInput {
+export function normalizeStaffDisplayName(raw: unknown, accountId?: string): StaffDisplayNameInput {
   if (raw === null || raw === undefined) return { ok: true, name: null };
   if (typeof raw !== 'string') return { ok: false, error: 'A display name must be text.' };
   const name = raw.normalize('NFC').replace(/\s+/gu, ' ').trim();
@@ -50,6 +55,12 @@ export function normalizeStaffDisplayName(raw: unknown): StaffDisplayNameInput {
   // nothing; the screens would then print a blank instead of the login's name.
   if (!/[^\p{M}\p{Cf}\p{Z}\s]/u.test(name)) {
     return { ok: false, error: 'A display name needs at least one visible character.' };
+  }
+  if (name.includes('@')) {
+    return { ok: false, error: 'A display name cannot contain "@". Type the person\'s name, not their sign-in.' };
+  }
+  if (isOwnAccountId(name, accountId)) {
+    return { ok: false, error: 'A display name cannot be the account ID. Type the person\'s name.' };
   }
   return { ok: true, name };
 }

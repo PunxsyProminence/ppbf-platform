@@ -303,7 +303,7 @@ export async function PATCH(request: NextRequest) {
     if (!accountId) throw new ValidationError('Missing account_id');
     if (!body || !('display_name' in body)) throw new ValidationError('Missing display_name (send an empty string to clear it)');
 
-    const input = normalizeStaffDisplayName(body.display_name);
+    const input = normalizeStaffDisplayName(body.display_name, accountId);
     if (!input.ok) throw new ValidationError(input.error);
 
     let written: boolean;

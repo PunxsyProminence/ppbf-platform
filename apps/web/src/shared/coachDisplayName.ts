@@ -72,6 +72,22 @@ export function deriveStaffDisplayName(loginEmail: string | null | undefined): s
    like one ("Coachman", "Coach's") is part of the name. */
 const LEADING_TITLES = /^(?:(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*)+/iu;
 
+const ONE_TITLE = /^(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*/iu;
+
+/** Whether a typed name is the person's own account id, with or without a leading title. */
+export function isOwnAccountId(name: string | null | undefined, accountId: string | null | undefined): boolean {
+  const id = accountId?.toLowerCase();
+  if (!id) return false;
+  // One title at a time: an id can itself begin with one ("coach-7").
+  let rest = (name ?? '').trim();
+  while (rest.toLowerCase() !== id) {
+    const next = rest.replace(ONE_TITLE, '').trim();
+    if (next === rest) return false;
+    rest = next;
+  }
+  return true;
+}
+
 /**
  * The name the gym typed (pilot.account_profiles.staff_display_name; Jason
  * 2026-10-19, Q1 part B) without a leading title. Null when nothing is left
@@ -89,8 +105,7 @@ export function bareTypedStaffName(
 ): string | null {
   const bare = (storedName ?? '').trim().replace(LEADING_TITLES, '').trim();
   if (!bare || bare.includes('@')) return null;
-  const id = accountId?.toLowerCase();
-  if (id && [bare, (storedName ?? '').trim()].some((value) => value.toLowerCase() === id)) return null;
+  if (isOwnAccountId(storedName, accountId)) return null;
   if (bare.split(/\s+/).every((part) => ROLE_WORDS.has(part.toLowerCase()))) return null;
   return bare;
 }
@@ -133,6 +148,7 @@ export function numberSameNames(entries: readonly { name: string; added: string 
 export function staffDisplayNameFor(
   storedName: string | null | undefined,
   loginEmail: string | null | undefined,
+  accountId?: string,
 ): string | null {
-  return bareTypedStaffName(storedName) ?? deriveStaffDisplayName(loginEmail);
+  return bareTypedStaffName(storedName, accountId) ?? deriveStaffDisplayName(loginEmail);
 }

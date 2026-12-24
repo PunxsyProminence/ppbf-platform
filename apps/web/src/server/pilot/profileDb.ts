@@ -266,7 +266,7 @@ export function staffDisplayName(
   // pass the reader's staff_display_name (storedStaffNameSql), or null.
   storedName: string | null,
 ): string {
-  const typed = bareTypedStaffName(storedName);
+  const typed = bareTypedStaffName(storedName, accountId);
   if (typed) return typed;
   const stem = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
   if (!stem) return accountId;
