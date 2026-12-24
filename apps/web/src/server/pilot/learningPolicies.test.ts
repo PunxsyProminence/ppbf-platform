@@ -10,6 +10,7 @@ import {
   citationsFrom,
   gapOutcomeVerdictInForce,
   POLICY_KINDS,
+  RATIFIABLE_KINDS,
   type LearningPolicyRow,
 } from './learningPolicies';
 import {
@@ -256,13 +257,13 @@ const RULE_7_ENERGY: GapOutcomeVerdictRequest = {
 const NOT_APPROVED_GAP = 'Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001).';
 
 describe('the gap-outcome verdict kind: the exact approved v2 bar and its sources only', () => {
-  test('it is a fourth kind beside the three v1 kinds', () => {
-    expect(POLICY_KINDS).toEqual(['pattern_formation', 'athlete_lesson', 'observer_calibration', 'gap_outcome_verdict']);
+  test('it is a fourth ratifiable kind; the learning loop keeps its three', () => {
+    expect(RATIFIABLE_KINDS).toEqual(['pattern_formation', 'athlete_lesson', 'observer_calibration', 'gap_outcome_verdict']);
+    expect(POLICY_KINDS).toEqual(['pattern_formation', 'athlete_lesson', 'observer_calibration']);
   });
 
   test('the approved bar and sources pass as a client sends them, and the approved set itself is what is stored', () => {
     const sent = gapBar();
-    expect(barFor(GAP, sent)).toBe(sent);
     const stored = assertApprovedBar(GAP, sent, gapSources());
     expect(stored.parameters).toBe(APPROVED_GAP_OUTCOME_VERDICT_V2);
     expect(stored.citations).toEqual(APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS);
@@ -285,9 +286,7 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
     ['another version', 'version', 'gap-outcome-verdict-v3'],
     ['another verdict test', 'verdictTest', 'mann_whitney_nap'],
   ])('%s is refused', (_label, path, value) => {
-    const bar = gapBarWith(path, value);
-    expect(() => barFor(GAP, bar)).toThrow('parameters must be exactly the approved gap-outcome verdict bar');
-    expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar(GAP, gapBarWith(path, value), gapSources())).toThrow(NOT_APPROVED_GAP);
   });
 
   // The scope is part of the bar: Rule 7 energy gap outcomes, 1-5 whole, exclude_trigger, 5 and 5.
@@ -302,9 +301,7 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
     ['6 before', 'scope.baselinePoints', 6],
     ['6 after', 'scope.afterPoints', 6],
   ])('a bar for %s is outside the scope and refused', (_label, path, value) => {
-    const bar = gapBarWith(path, value);
-    expect(() => barFor(GAP, bar)).toThrow('exactly the approved gap-outcome verdict bar');
-    expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
+    expect(() => assertApprovedBar(GAP, gapBarWith(path, value), gapSources())).toThrow(NOT_APPROVED_GAP);
   });
 
   test('a field added or left out, at any depth, is refused', () => {
@@ -314,7 +311,6 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
     const missing = gapBar();
     delete missing.dualCriterion;
     for (const bar of [extra, extraScope, missing, {}, [], null]) {
-      expect(() => barFor(GAP, bar)).toThrow('exactly the approved gap-outcome verdict bar');
       expect(() => assertApprovedBar(GAP, bar, gapSources())).toThrow(NOT_APPROVED_GAP);
     }
   });
@@ -352,7 +348,6 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
     expect(() => assertApprovedBar('athlete_lesson', gapBar(), citationsFrom(gapSources()))).toThrow('Only the approved numbers');
     expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), citationsFrom(gapSources())))
       .toThrow('Only the approved cited sources');
-    expect(() => barFor(GAP, clone(APPROVED_ATHLETE_LESSON_V1))).toThrow('exactly the approved gap-outcome verdict bar');
     expect(() => assertApprovedBar(GAP, clone(APPROVED_ATHLETE_LESSON_V1), clone(APPROVED_CITATIONS_V1.athlete_lesson)))
       .toThrow(NOT_APPROVED_GAP);
   });

@@ -260,7 +260,6 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     const response = await route.POST(request);
     return { status: response.status, body: await response.json() as { ok: boolean; error?: string; policy?: { policy_id: string } } };
   };
-  const NOT_THE_BAR = 'parameters must be exactly the approved gap-outcome verdict bar (OD-2026-12-23-001)';
   const NOT_THE_SET = 'Only the approved gap-outcome bar and its cited sources can be put in force (OD-2026-12-23-001)';
   const gapRows = async (organizationId: string) => (await writer.listLearningPolicies(organizationId))
     .filter((row) => row.policy_kind === GAP);
@@ -311,9 +310,9 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     const v1Sources = { ...sent(), citations: APPROVED_CITATIONS_V1.athlete_lesson };
     const v1Bar = { ...sent(), parameters: APPROVED_ATHLETE_LESSON_V1 };
     const cases: [unknown, string][] = [
-      [looser, NOT_THE_BAR], [trend, NOT_THE_BAR], [soreness, NOT_THE_BAR], [otherRule, NOT_THE_BAR], [lesson, NOT_THE_BAR],
-      [v1Bar, NOT_THE_BAR], [fewer, NOT_THE_SET], [padded, NOT_THE_SET], [extra, NOT_THE_SET], [v1Sources, NOT_THE_SET],
-      [{ ...sent(), citations: [] }, 'at least one cited source'],
+      [looser, NOT_THE_SET], [trend, NOT_THE_SET], [soreness, NOT_THE_SET], [otherRule, NOT_THE_SET], [lesson, NOT_THE_SET],
+      [v1Bar, NOT_THE_SET], [fewer, NOT_THE_SET], [padded, NOT_THE_SET], [extra, NOT_THE_SET], [v1Sources, NOT_THE_SET],
+      [{ ...sent(), citations: [] }, NOT_THE_SET],
       // The gap bar sent under a v1 kind is that kind's wrong shape.
       [{ ...sent(), kind: 'athlete_lesson' }, 'parameters must be exactly baselinePoints'],
     ];
@@ -325,11 +324,11 @@ describe('the gap-outcome verdict bar, ratified through the route (OD-2026-12-23
     expect(await gapRows(ORG)).toEqual([]);
   });
 
-  test('the approved set parsed in another realm is refused, not let through (the gate fails closed)', async () => {
+  test('the approved set parsed in another realm is refused by the gate, not let through (it fails closed)', async () => {
     as();
     const { status, body } = await post(sent(), true);
     expect(status).toBe(400);
-    expect(body.error).toContain('exactly the approved gap-outcome verdict bar');
+    expect(body.error).toContain(NOT_THE_SET);
     expect(await gapRows(ORG)).toEqual([]);
   });
 

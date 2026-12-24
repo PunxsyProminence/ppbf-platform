@@ -230,11 +230,13 @@ describe('the gap-outcome verdict bar', () => {
     render(<LearningBarsPage />);
     const region = await waitFor(() => gapSection());
     expect(await within(region).findByText('Not in force')).toBeInTheDocument();
-    expect(within(region).getByText(/Only "Load up, wellness down" gaps raised on energy: the last 5 energy check-ins \(1 to 5\)/))
+    expect(within(region).getByText(
+      /Only "Load up, wellness down" gaps raised on energy: the last 5 energy check-ins \(1 to 5\) before the start day, leaving out the days that raised the gap, and the first 5 after\./,
+    )).toBeInTheDocument();
+    expect(within(region).getByText(/Check 1: 96%\+ of before\/after pairs .*\(ties count half\).*at 0\.05.*\(\|tau\| above 0\.9\)/)).toBeInTheDocument();
+    expect(within(region).getByText(/Check 2: the conservative dual criterion \(a 0\.25 SD margin, alpha 0\.05.*first 3 after readings\).*\(above 0\.85\)/))
       .toBeInTheDocument();
-    expect(within(region).getByText(/Check 1: 96%\+ of before\/after pairs.*at 0\.05.*\(\|tau\| above 0\.9\)/)).toBeInTheDocument();
-    expect(within(region).getByText(/Check 2: the conservative dual criterion \(a 0\.25 SD margin, alpha 0\.05.*first 3 after readings\)/))
-      .toBeInTheDocument();
+    expect(within(region).getByText('Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).')).toBeInTheDocument();
     expect(within(region).getByText('mannWhitneyNap.minimumNonoverlap: 0.96')).toBeInTheDocument();
     expect(within(region).getByText('scope.rule: load_up_wellness_down')).toBeInTheDocument();
     for (const citation of APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS) {
@@ -244,8 +246,9 @@ describe('the gap-outcome verdict bar', () => {
     const words = within(region).getAllByRole('listitem')
       .filter((item) => !APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS.some((c) => item.textContent?.includes(c.source)))
       .map((item) => item.textContent ?? '').join(' ');
+    // As whole words: "approved" is not "proved".
     for (const word of ['worked', "didn't work", 'failed', 'regressed', 'declined', 'no effect', 'ineffective', 'proved', 'caused']) {
-      expect(words.toLowerCase()).not.toContain(word);
+      expect(words.toLowerCase()).not.toMatch(new RegExp(`\\b${word}\\b`));
     }
   });
 

@@ -117,13 +117,16 @@ const BARS: readonly Bar[] = [
     citations: APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
     lines: [
       `Only "Load up, wellness down" gaps raised on energy: the last ${gap.scope.baselinePoints} energy check-ins `
-        + `(${gap.scope.scale.minimum} to ${gap.scope.scale.maximum}) before the start day and the first ${gap.scope.afterPoints} after.`,
-      `Check 1: ${pct(gap.mannWhitneyNap.minimumNonoverlap)}+ of before/after pairs favor the after reading, with an exact `
-        + `chance test at ${gap.mannWhitneyNap.significanceLevel}; not judged if the earlier readings already trend steadily `
-        + `(|tau| above ${gap.mannWhitneyNap.maximumBaselineTrend}).`,
+        + `(${gap.scope.scale.minimum} to ${gap.scope.scale.maximum}) before the start day, leaving out the days that raised the gap, `
+        + `and the first ${gap.scope.afterPoints} after.`,
+      `Check 1: ${pct(gap.mannWhitneyNap.minimumNonoverlap)}+ of before/after pairs favor the after reading (ties count half), `
+        + `with an exact chance test at ${gap.mannWhitneyNap.significanceLevel}; not judged if the earlier readings already `
+        + `trend steadily (|tau| above ${gap.mannWhitneyNap.maximumBaselineTrend}).`,
       `Check 2: the conservative dual criterion (a ${gap.dualCriterion.shiftSd} SD margin, alpha ${gap.dualCriterion.alpha}, `
-        + `a step up over the first ${gap.dualCriterion.immediacyFirstPoints} after readings).`,
+        + `a step up over the first ${gap.dualCriterion.immediacyFirstPoints} after readings); not judged if the earlier `
+        + `readings were already improving (above ${gap.dualCriterion.baselineTrendScreenMaxNap}).`,
       'Both checks must agree, or nothing is claimed.',
+      'Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).',
     ],
   },
 ];
@@ -208,8 +211,8 @@ function LearningBars() {
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
             The numbers the app uses before it calls something a pattern, a lesson that worked, or a coach pair that
-            agrees, as the owner approved them, with the sources each rests on. A bar does nothing until it is put in
-            force.
+            agrees, as the owner approved them, and before it checks a gap&apos;s readings before and after, with the
+            sources each rests on. A bar does nothing until it is put in force.
           </p>
           {!policies && !readError && <p className="t-body mt-[var(--s3)]">Reading the bars…</p>}
           {!mayRatify && !session.loading && (
