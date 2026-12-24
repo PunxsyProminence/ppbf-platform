@@ -369,7 +369,8 @@ export function safetyChildSentence(child: SafetyChild): string | null {
 
 /* AS9-3 (FAM-03; Q2 = A): the ten tabs sit in one row that scrolls sideways
    on a phone instead of wrapping to five or six rows, so a tab never shrinks
-   or breaks its label. The child picker is FamilyChildPicker's buttons, not
+   or breaks its label. From xl (1280px) the row wraps instead (UI walk U-19):
+   on a desk the last tabs sat off the right edge. The child picker is FamilyChildPicker's buttons, not
    this tab style, so a child no longer looks like a tab. */
 /* Selected tab: a control in the "on" position is brass
    chassis, never a status colour (Laws 1 and 2). */
@@ -409,7 +410,7 @@ export default function ParentHub() {
      and the job bar's tab items open the tab, not Overview (app scrub FAM-06;
      lane AS4-4D4E). No value, or one the rail does not draw, opens Overview. */
   const [activeTab, setActiveTab] = useTabParam<TabID>(ADDRESSABLE_TABS, 'overview');
-  // The tab row scrolls sideways on a phone (AS9-3), so the open tab is
+  // The tab row scrolls sideways below xl (AS9-3), so the open tab is
   // brought into view in the row when it changes. Not on first paint, so
   // opening the hub never moves the page.
   const tabButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -1600,7 +1601,7 @@ export default function ParentHub() {
 
         {/* TAB NAVIGATION */}
         <div className="ge-family__rail mat-paper rounded-[var(--r-md)]">
-          <div className="flex flex-nowrap gap-[var(--s2)] overflow-x-auto p-[var(--s3)]">
+          <div className="flex flex-nowrap gap-[var(--s2)] overflow-x-auto p-[var(--s3)] xl:flex-wrap">
             {PARENT_HUB_TABS.map(tab => (
               <button
                 key={tab.id}

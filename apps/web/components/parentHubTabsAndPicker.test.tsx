@@ -6,7 +6,8 @@
  * AS-9 step AS9-3 (app scrub FAM-03, FAM-04, FAM-11, FAM-24).
  *
  * - All ten tabs stay, in one row that scrolls sideways instead of wrapping
- *   (FAM-03; Q2 = A).
+ *   (FAM-03; Q2 = A). From xl (1280px) the row wraps, so none sits off the
+ *   edge (UI walk U-19).
  * - The child picker is the family pages' one picker, FamilyChildPicker, with
  *   its labels from familyChildLabel (FAM-11): a child is not drawn as a tab,
  *   a child with no name reads "Your child", a roster row sent twice is one
@@ -92,7 +93,7 @@ const TEN_TABS = [
 ];
 
 describe('the tab row (FAM-03; Q2 = A)', () => {
-  test('keeps all ten tabs, in order, in one row that scrolls instead of wrapping', async () => {
+  test('keeps all ten tabs, in order, in one row that scrolls instead of wrapping below xl', async () => {
     installFetch();
     await renderHub();
 
@@ -105,6 +106,15 @@ describe('the tab row (FAM-03; Q2 = A)', () => {
     for (const tab of within(row).getAllByRole('button')) {
       expect(tab).toHaveClass('shrink-0', 'whitespace-nowrap');
     }
+  });
+
+  // jsdom lays nothing out, so the rule is held by the class that carries it.
+  test('wraps from 1280px (xl) so every tab shows on a desk (UI walk U-19)', async () => {
+    installFetch();
+    await renderHub();
+
+    const row = screen.getByRole('button', { name: 'Overview' }).parentElement as HTMLElement;
+    expect(row).toHaveClass('xl:flex-wrap');
   });
 });
 
