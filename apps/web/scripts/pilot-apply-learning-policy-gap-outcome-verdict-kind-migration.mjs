@@ -60,8 +60,9 @@ const READINESS_QUERY = `
     ) as policy_version_key_ready
 `;
 
-// Every CHECK on pilot.learning_policies that reads policy_kind, whatever its name or shape, with
-// its stored expression and whether policy_kind is the only column it reads (conkey).
+// Every CHECK on pilot.learning_policies that reads policy_kind, or the whole row (conkey holds 0;
+// round 3, R5), whatever its name or shape, with its stored expression and whether policy_kind is
+// the only column it reads (conkey).
 const POLICY_KIND_CHECKS = `
   select c.conname, pg_get_expr(c.conbin, c.conrelid) as expression,
          c.conkey = array[a.attnum]::int2[] as policy_kind_only
@@ -69,7 +70,7 @@ const POLICY_KIND_CHECKS = `
     join pg_attribute a on a.attrelid = c.conrelid and a.attname = 'policy_kind'
    where c.conrelid = to_regclass('pilot.learning_policies')
      and c.contype = 'c'
-     and a.attnum = any (c.conkey)
+     and (a.attnum = any (c.conkey) or 0 = any (c.conkey))
    order by c.conname
 `;
 
@@ -81,11 +82,16 @@ const POLICY_KIND_CHECKS = `
  * CHECK reads it (true or null passes). Any check that refuses a kind, or that cannot be
  * evaluated, fails readiness by name.
  *
- * Each check is evaluated inside its own savepoint, made READ ONLY first, and rolled back after,
- * so a function called in an expression can neither write nor take a sequence value, and leaves
- * nothing behind. A check that reads policy_kind with other columns (a per-kind rule on
- * parameters, say) cannot be evaluated without a whole row: it is named as not evaluated (a WARN
- * line) and does not fail readiness.
+ * Each check is evaluated inside its own savepoint, made READ ONLY first, and rolled back after
+ * (round 3, R6). READ ONLY refuses SQL writes to this database from a function in an expression:
+ * INSERT, UPDATE, DELETE, MERGE and COPY FROM on any table that is not temporary, every CREATE,
+ * ALTER and DROP, and nextval; such a check fails readiness (it fails closed). It is, in the PostgreSQL
+ * docs' words, a read-only notion that "does not prevent all writes to disk", and it does not stop
+ * effects outside this transaction: a write through dblink to another connection, a session
+ * advisory lock, or a signal to another backend would still happen. The expression is one the
+ * table's owner wrote, and the same function already runs on every insert. A check that reads
+ * policy_kind with other columns, or the whole row, cannot be evaluated without a whole row: it is
+ * named as not evaluated (a WARN line) and does not fail readiness.
  *
  * This was chosen over a savepoint insert (round 1): it reads only the catalog, so a re-run stays a
  * no-op that writes nothing; and a real insert would need a throwaway gym, account and membership
@@ -145,7 +151,7 @@ export async function applyMigrationTransaction(client, sql, { log = console.log
       log(`kind checks evaluated, each admits ${KINDS.join(', ')}: ${admission.evaluated.join(', ')}`);
     }
     if (admission.notEvaluated.length > 0) {
-      log(`WARN not evaluated, they read policy_kind with other columns: ${admission.notEvaluated.join(', ')}`);
+      log(`WARN not evaluated, they read policy_kind with other columns or the whole row: ${admission.notEvaluated.join(', ')}`);
     }
     const { kind_check_ready: kindCheckReady, ...others } = readiness.rows[0] ?? {};
     const row = { kind_check_ready: kindCheckReady, kind_check_admits: admission.refusals.length === 0, ...others };

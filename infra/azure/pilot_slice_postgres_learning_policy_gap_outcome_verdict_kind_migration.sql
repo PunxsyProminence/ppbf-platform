@@ -28,7 +28,8 @@
 -- nothing else in it (no AND, OR, NOT or function call). `shape` below is that recognizer. The
 -- runner's readiness uses the same pattern (KIND_CHECK_SHAPE), and the pg test holds them equal.
 --   in_place       recognized, validated, admits all four kinds (or more, from a later
---                  widening): returns at once, untouched. It keeps no lock; reading the
+--                  widening): returns at once, untouched, whatever other checks sit beside it
+--                  (the runner evaluates those; round 3, R4). It keeps no lock; reading the
 --                  definition briefly takes ACCESS SHARE on the table, so it may wait up to
 --                  lock_timeout behind a pending ACCESS EXCLUSIVE (round 2, R1).
 --   not_validated  recognized, NOT VALID, admits all four kinds or more: VALIDATE CONSTRAINT it
@@ -36,12 +37,13 @@
 --   original       recognized, validated, exactly the three v1 kinds (production today): drop
 --                  it and add the four-kind check.
 --   unexpected     anything else: no named check, an expression it does not recognize, a
---                  narrower or other set, the three kinds NOT VALID, or any other CHECK under a
---                  different name that reads policy_kind alone (conkey exactly {policy_kind}),
---                  whatever its shape, such as CHECK (policy_kind <> 'gap_outcome_verdict')
---                  (round 2, ChatGPT F5). It raises, quoting each definition it found, and the
---                  runner rolls back whole. A CHECK that reads policy_kind with other columns (a
---                  per-kind rule on parameters, say) is left to the runner, which names it.
+--                  narrower or other set, or the three kinds NOT VALID. And before it would
+--                  change anything (original, not_validated), any other CHECK under a different
+--                  name that reads policy_kind alone (conkey exactly {policy_kind}), whatever its
+--                  shape, such as CHECK (policy_kind <> 'gap_outcome_verdict') (round 2, ChatGPT
+--                  F5). It raises, quoting each definition it found, and the runner rolls back
+--                  whole. A CHECK that reads policy_kind with other columns or the whole row is
+--                  left to the runner, which names it.
 -- Before it changes anything it takes the lock that change needs (ACCESS EXCLUSIVE to replace,
 -- SHARE UPDATE EXCLUSIVE to validate) and reads the check again: if someone else put the four
 -- kinds in place meanwhile it returns, and if the check is otherwise no longer what it was it
@@ -93,8 +95,9 @@ begin
     end if;
 
     kind_state := case
-      when other_kind_checks is not null or kind_members is null then 'unexpected'
+      when kind_members is null then 'unexpected'
       when kind_members @> wanted_kinds and kind_validated then 'in_place'
+      when other_kind_checks is not null then 'unexpected'
       when kind_members @> wanted_kinds then 'not_validated'
       when kind_members = original_kinds and kind_validated then 'original'
       else 'unexpected'
