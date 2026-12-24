@@ -301,6 +301,18 @@ describe('getSuggestionBoard', () => {
     for (const warning of card.warnings) expect(warning).toContain('could not be read');
   });
 
+  it('says on every card that holds could not be read when the instant came without them', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01'), stalled('b', '2026-12-01')] }));
+    (readBoardInstant as jest.Mock).mockResolvedValue({ asOf: new Date('2026-12-24T12:00:00Z'), holds: null });
+    // The later read finds nothing, which must not read as "no hold".
+    holdRead.mockResolvedValue(null);
+    const board = await getSuggestionBoard(actor, ['a', 'b']);
+    expect(board).toHaveLength(2);
+    for (const card of board) {
+      expect(card.warnings).toEqual(['Training hold could not be read. Do not read this as none.']);
+    }
+  });
+
   it('puts gate-related first, then newest evidence, and waiting cards last', async () => {
     inputsRead.mockResolvedValue({
       ...waitingInputs(),

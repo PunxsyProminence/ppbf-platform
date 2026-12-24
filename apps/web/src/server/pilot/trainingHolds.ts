@@ -401,12 +401,16 @@ export async function getTrainingHoldAsOf(
 }
 
 /**
- * The board's instant and the holds in force at it, in ONE statement, so both
- * come from one snapshot. A lift stamps lifted_at with its transaction's START,
- * so one that began before the instant and commits after it looks, to a later
- * read, as if the hold had already ended; this snapshot still has it active.
- * The board warns if this or getTrainingHoldAsOf shows a hold. `holds` is null
- * when they could not be read.
+ * The athletes' active holds and the board's instant, in ONE statement. The
+ * statement's snapshot is the safety cutoff: a hold committed as active before
+ * it is returned, even if a lift then commits later (a lift stamps lifted_at
+ * with its transaction's START, so a later as-of read alone would take the hold
+ * to have ended already). as_of is clock_timestamp(), read just after the
+ * snapshot: the two are not the same instant. Accepted residual: a hold that is
+ * committed inside that gap and lifted by a transaction begun before as_of has
+ * a recorded life ending before as_of, and is not shown. The board warns if this
+ * or getTrainingHoldAsOf shows a hold. `holds` is null when they could not be
+ * read.
  */
 export async function readBoardInstant(
   organizationId: string,

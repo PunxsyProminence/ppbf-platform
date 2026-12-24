@@ -645,7 +645,7 @@ it('warns of a hold placed after the board took its instant', async () => {
 
 // A lift stamps lifted_at with its transaction's start. This one begins before
 // the board's instant and commits after the board's snapshot.
-it('warns of a hold whose lift had not committed at the board\'s instant', async () => {
+it('warns of a hold whose lift had not committed at the board\'s snapshot', async () => {
   await seedStalledAthlete('ATH-LIFTING');
   await placeHoldRow('ATH-LIFTING', 'hold-lifting', fromNow(-3_600_000), null);
   const lifter = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
