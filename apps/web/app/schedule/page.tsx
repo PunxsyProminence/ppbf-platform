@@ -596,6 +596,8 @@ const PREVIOUS_CHILD_SEND_FAILED =
 export default function SchedulerPage() {
   const [role, setRole] = useState<SchedulerRole | null>(null);
   const [athleteId, setAthleteId] = useState<string>('');
+  // The signed-in account, so a coach's own classes carry no coach line (UI walk U-10).
+  const [viewerAccountId, setViewerAccountId] = useState('');
   // An adult athlete on their own schedule: no parent-review box (the server decides; unknown is false).
   const [viewerIsAdult, setViewerIsAdult] = useState(false);
   const [athletes, setAthletes] = useState<AthleteRow[]>([]);
@@ -810,7 +812,7 @@ export default function SchedulerPage() {
 
     try {
       const authRes = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
-      const auth = (await authRes.json().catch(() => null)) as { authenticated?: boolean; role?: SchedulerRole; athlete_id?: string | null } | null;
+      const auth = (await authRes.json().catch(() => null)) as { authenticated?: boolean; role?: SchedulerRole; athlete_id?: string | null; account_id?: string } | null;
       // A reply that did not read is not "signed out" (UXB-09).
       if (!auth) throw new Error('Your sign-in could not be checked just now. Try again.');
       if (!authRes.ok || !auth.authenticated || !auth.role) {
@@ -819,6 +821,7 @@ export default function SchedulerPage() {
 
       setRole(auth.role);
       setAthleteId(auth.athlete_id ?? '');
+      setViewerAccountId(auth.account_id ?? '');
 
       // The last 14 gym days and on, unless the older classes were asked for (SCHEDWIN-1).
       const askedFrom = wantOlder.current ? null : gymDayIso(addGymDays(new Date(readAt), -SCHEDULE_RECENT_DAYS));
@@ -1821,7 +1824,10 @@ export default function SchedulerPage() {
           Seats: {item.registered_count ?? 0}/{item.capacity}
           {/* staffName() already reads as the coach ("Coach <name>", "Your coach" or
               "coach name not available"): no second "Coach:" (lane U1, SC2-5; dry-run line 34). */}
-          {item.coach_account_id ? ` | ${staffName(item.coach_account_id)}` : ''}
+          {/* A coach is not told who coaches their own class (UI walk U-10). */}
+          {item.coach_account_id && !(role === 'coach' && item.coach_account_id === viewerAccountId)
+            ? ` | ${staffName(item.coach_account_id)}`
+            : ''}
           {item.covering_coach_account_id ? ` | Cover: ${staffName(item.covering_coach_account_id)}` : ''}
         </p>
       </div>

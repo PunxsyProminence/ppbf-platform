@@ -1,4 +1,16 @@
-import { bareTypedStaffName, coachDisplayNameFor, staffDisplayNameFor } from './coachDisplayName';
+import { bareTypedStaffName, coachDisplayNameFor, deriveCoachDisplayName, staffDisplayNameFor } from './coachDisplayName';
+
+describe('a "+tag" in the login is not part of the name (UI walk U-06)', () => {
+  test('it is dropped, with everything after it', () => {
+    expect(deriveCoachDisplayName('dave.r+testing@ppbf.org')).toBe('Coach Dave R');
+    expect(staffDisplayNameFor(null, 'pat+a+b.c@ppbf.org')).toBe('Pat');
+  });
+
+  test('a role word with a tag still names nobody', () => {
+    expect(deriveCoachDisplayName('admin+coachtest@ppbf.org')).toBe('Your coach');
+    expect(staffDisplayNameFor(null, 'coach+jordan@ppbf.org')).toBeNull();
+  });
+});
 
 describe('coachDisplayNameFor: the name the gym typed comes first (Q1 part B)', () => {
   test('a typed name is titled once', () => {
