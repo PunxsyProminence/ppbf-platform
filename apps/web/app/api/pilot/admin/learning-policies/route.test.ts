@@ -90,13 +90,15 @@ test('a ratification is signed by the caller, in their role and gym', async () =
   expect((await POST(postRequest({ parameters: {} }))).status).toBe(400);
 });
 
-test('a body that is not an object is refused as a 400, not a 500', async () => {
+// The empty, cut-off and non-JSON bodies are #3003 review note N1 (comment 8037029096).
+test('a body that is not an object, is empty or is not JSON is refused as a 400, not a 500', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({}));
-  for (const raw of ['null', '7', '[]']) {
+  for (const raw of ['null', '7', '[]', '', '{', 'not json']) {
     const response = await POST(new NextRequest(URL_BASE, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: raw,
     }));
     expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('kind, parameters and citations are required.');
   }
   expect(mockRatify).not.toHaveBeenCalled();
 });
