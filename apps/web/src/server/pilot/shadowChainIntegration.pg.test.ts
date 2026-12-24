@@ -28,11 +28,12 @@
  *
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
- * that screen's, with its body: a second coach joins a window as their own class screen does (a session of their own, the
- * athlete marked here on it, then Open for the same behaviour). Five kinds of request here are sent by no screen, each
- * marked where it is made: adding a behaviour name (SIA-01), saving the ladder (SIA-02), the free-form report (SIA-26),
- * the pattern read asked for no day (to see its default), and the probes of what another coach's session answers
- * (SIA-18). Not real:
+ * that screen's: its route, and the body its code sends when nothing optional is filled in. A second coach joins a
+ * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
+ * behaviour). Seven kinds of request here are sent by no screen, each marked where it is made: adding a behaviour name
+ * (SIA-01), saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to see its
+ * default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
+ * emailed-link session, changed numbers), and the gap filed by hand for the SIA-13 fixture. Not real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
  *   - the parse of a request's body where a route reads it with request.json(): done in this file's own realm (see
@@ -50,10 +51,11 @@
  *     cannot be called without one;
  *   - the three cases marked "no database" (SIA-22, SIA-23, SIA-27): they run the engines on readings made up in this
  *     file, and SIA-22 on a made-up intervention and outcome as well.
- * Some readings are taken by calling a module, not a route, because no route gives them: the coach pair's agreement
- * numbers (patternStanding.ts), the bars in force and the gap bar's reader (learningPolicies.ts), the stored gap's rule
- * and evidence (progression.ts), the ledger reader (lessonLedgerInputs.ts, SIA-04), the gap outcome (gapOutcome.ts,
- * SIA-11), and the database's own date (db.ts, in the SIA-13 cases).
+ * Some readings are taken by calling a module, not a route: the coach pair's agreement numbers (patternStanding.ts),
+ * the bars in force (learningPolicies.ts; the bars route's GET returns them too) and the gap bar's reader, the stored
+ * gap's rule and evidence (progression.ts), the ledger reader (lessonLedgerInputs.ts, SIA-04), the gap outcome
+ * (gapOutcome.ts, SIA-11), and the database's own date (db.ts, in the SIA-13 cases). Apart from the bars, no route
+ * gives these.
  *
  * The calendar is read once, when this file loads. A run that crosses the gym's midnight can fail for that reason alone;
  * the last case says so.
@@ -279,9 +281,15 @@ const behaviour = { main: '', held: '', freeForm: '' };
 const runContext = (runId: string) => ({ context: { params: Promise.resolve({ runId }) } });
 const windowContext = (windowId: string) => ({ context: { params: Promise.resolve({ windowId }) } });
 const tap = (who: Who, windowId: string, body: unknown) => call(who, patchWindow, `${WINDOWS}/${windowId}`, body, { method: 'PATCH', ...windowContext(windowId) });
-// The bodies the live-session screen sends: Finish names how the session ended (SessionScriptLiveDelivery.tsx finishBody),
-// and a presence tap carries how long ago it was made, the page that kept it and its own key (SessionRunPresence.tsx).
-const finishRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, { action: 'finish', run_state: 'completed' }, { method: 'PATCH', ...runContext(runId) });
+// The bodies the live-session screen sends when nothing optional is typed. Finish names how the session ended, the count
+// it filled in from the marks, whom its contact-level list showed, and the tap's own key (SessionScriptLiveDelivery.tsx
+// finishBody and its kept save; SessionContactLevels.tsx contactLevelsBody). A presence tap carries how long ago it was
+// made, the page that kept it and its own key (SessionRunPresence.tsx).
+const finishRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, {
+  action: 'finish', run_state: 'completed', athletes_present: 1, levels_shown: [ATHLETE], request_key: randomUUID(),
+}, { method: 'PATCH', ...runContext(runId) });
+/** After a failed step only: end the session whatever was marked on it, so the next class can start. */
+const abandonRun = (who: Who, runId: string) => call(who, patchRun, `${RUNS}/${runId}`, { action: 'finish', run_state: 'abandoned' }, { method: 'PATCH', ...runContext(runId) });
 const markHere = (who: Who, runId: string) => call(who, postRunAthlete, `${RUNS}/${runId}/athletes`, {
   athlete_id: ATHLETE, present: true, tapped_ms_ago: 0, page_id: `page-sia-${who}`, request_key: randomUUID(),
 }, runContext(runId));
@@ -353,7 +361,7 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
         expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
       }
     } catch (error) {
-      for (const [who, sessionId] of [...sessions].reverse()) await finishRun(who, sessionId).catch(() => undefined);
+      for (const [who, sessionId] of [...sessions].reverse()) await abandonRun(who, sessionId).catch(() => undefined);
       throw error;
     }
     for (const [who, sessionId] of [...sessions].reverse()) expectStatus(await finishRun(who, sessionId), 200);
@@ -618,6 +626,8 @@ describe('track A: classes and taps to a ladder snapshot', () => {
   });
 
   test('the organization admin puts the approved pattern bar in force through the route (D5), on a Microsoft session only', async () => {
+    // Three requests in this case are probes of the route's refusals, sent by no screen: the bars page offers "Put in
+    // force" only to the organization admin on a Microsoft sign-in, and sends the approved bar as it is.
     // The Microsoft-session gate is the app's own (http.ts): the same admin signed in by emailed link is refused.
     const byLink = await ratify('pattern_formation', APPROVED_PATTERN_FORMATION_V1, APPROVED_CITATIONS_V1.pattern_formation, 'office-by-link');
     expectStatus(byLink, 403);
@@ -812,9 +822,12 @@ describe('track A, the lesson stage: held, and not fed', () => {
   };
 
   test('an intervention is logged, closed and reviewed through the ledger\'s routes, with the bodies the screens send', async () => {
+    // The protocol form's body (app/coach/intervention-protocols/page.tsx): every field of the form, the empty ones as
+    // empty text, the athlete, and no exposure filled in.
     const protocol = await call('coach-a', postProtocol, '/api/pilot/coach/intervention-protocols', {
-      athlete_id: ATHLETE, title: 'Fixture protocol (synthetic)', target_problem: 'fixture', hypothesis: 'fixture',
-      intervention_description: 'fixture', expected_outcome: 'fixture',
+      title: 'Fixture protocol (synthetic)', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture',
+      intended_task_context: '', expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',
+      athlete_id: ATHLETE, intended_exposure: {},
     });
     expectStatus(protocol, 200);
     // The start body of app/coach/intervention-executions/page.tsx: the athlete, the protocol and the tap's own key.
@@ -832,9 +845,10 @@ describe('track A, the lesson stage: held, and not fed', () => {
     }, { method: 'PATCH' });
     expectStatus(closed, 200);
     expect(closed.json.item).toMatchObject({ status: 'completed' });
+    // The review form's body (app/coach/intervention-review/page.tsx): a first review replaces none.
     const reviewed = await call('coach-a', postReview, '/api/pilot/coach/intervention-review', {
-      action: 'review_outcome', execution_id: executionId, performance_result: 'improved', performance_notes: 'fixture',
-      hypothesis_result: 'supported', learning_signal: 'prior_belief_strengthened',
+      action: 'review_outcome', execution_id: executionId, expected_review_id: null, performance_result: 'improved', performance_notes: 'fixture',
+      hypothesis_result: 'supported', learning_signal: 'prior_belief_strengthened', learning_notes: '',
     });
     expectStatus(reviewed, 200);
     const inputs = await readLessonLedgerInputs(ORG, executionId);
@@ -1164,7 +1178,8 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 
   test('the organization admin puts the approved v2 gap-outcome bar in force through the route (D5); a looser bar and a coach are refused', async () => {
-    // SIA-10, closed on main by #3003. The route's own parser reads the body (see `call`).
+    // SIA-10, closed on main by #3003. The route's own parser reads the body (see `call`). The looser bar and the
+    // coach's request are probes of the route's refusals, sent by no screen.
     const looser = { ...APPROVED_GAP_OUTCOME_VERDICT_V2, mannWhitneyNap: { ...APPROVED_GAP_OUTCOME_VERDICT_V2.mannWhitneyNap, minimumNonoverlap: 0.9 } };
     expectStatus(await ratify('gap_outcome_verdict', looser, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS), 400);
     expectStatus(await ratify('gap_outcome_verdict', APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS, 'coach-a'), 403);
@@ -1207,8 +1222,9 @@ describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the r
     return Math.round((Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute, part.second) - now.getTime()) / 3_600_000);
   };
   // A zone a whole day ahead of the gym, so the database's date is the gym's tomorrow whenever this runs. On a server
-  // kept on UTC the same thing happens for the last hours of every gym evening. (POSIX form: "UTC-19" is 19 hours ahead.)
-  const aDayAheadOfTheGym = () => `UTC${-(gymOffsetHours() + 24)}`;
+  // kept on UTC the same thing happens for the last hours of every gym evening. (POSIX form: "AHEAD-19" is a zone called
+  // AHEAD, 19 hours ahead of UTC. It is not called UTC: that would make the word mean this zone inside these sessions.)
+  const aDayAheadOfTheGym = () => `AHEAD${-(gymOffsetHours() + 24)}`;
   /** Runs `work` with the app's own database connections in the given time zone, set through its connection string. */
   async function withDatabaseZone<T>(zone: string, work: () => Promise<T>): Promise<T> {
     const plain = process.env.AZURE_POSTGRES_CONNECTION_STRING!;
@@ -1255,7 +1271,10 @@ describe('track B, two clocks (SIA-13): rule 3 reads the database\'s date, the r
     expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(2));
   });
 
-  test.failing('SIA-13: rule 3 judges "overdue" by the gym\'s day, whatever day the database is on', async () => {
+  // What this can show is that rule 3 stopped following the database connection's date. It cannot tell the gym's day from
+  // another fixed day: a rule pinned to the UTC date turns this pair red too, and on a server kept on UTC that rule
+  // behaves as before. So when this pair goes red, read the change before calling SIA-13 fixed.
+  test.failing('SIA-13: what rule 3 calls overdue no longer moves with the database connection\'s date (the fix judges it by the gym\'s day)', async () => {
     // The same answer as on the gym's own day. A change that merely stops reporting these rows fails the case above.
     expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(1));
   });
