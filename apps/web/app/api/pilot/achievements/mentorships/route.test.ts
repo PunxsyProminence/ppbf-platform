@@ -218,8 +218,9 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       expect(text).not.toContain('Sampleton');
     });
 
-    test('two other children with the same short form are kept apart by more letters, never the whole last word', async () => {
+    test('two other children with the same short form are numbered oldest pairing first, never given more letters', async () => {
       as(role);
+      // ROWS[0] started 2026-11-01, ROWS[1] 2026-10-01: the older pairing is (1).
       mockList.mockResolvedValue([
         { ...ROWS[0], mentor_name: 'Mentor Sampleton' },
         { ...ROWS[1], mentee_name: 'Mentor Sanderling' },
@@ -227,11 +228,20 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       const text = await (await read()).text();
       const { items } = JSON.parse(text);
       expect(items.map((link: { mentor_name: string; mentee_name: string }) => [link.mentor_name, link.mentee_name])).toEqual([
-        ['Mentor Sam.', 'Own Example'],
-        ['Own Example', 'Mentor San.'],
+        ['Mentor S. (2)', 'Own Example'],
+        ['Own Example', 'Mentor S. (1)'],
       ]);
+      for (const withheld of ['Sampleton', 'Sanderling', 'Mentor Sa']) {
+        expect(text).not.toContain(withheld);
+      }
+    });
+
+    test('a "Last, First" name reaches a family as first name and last initial', async () => {
+      as(role);
+      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: 'Sampleton, Mentor' }]);
+      const text = await (await read()).text();
+      expect(JSON.parse(text).items[0].mentor_name).toBe('Mentor S.');
       expect(text).not.toContain('Sampleton');
-      expect(text).not.toContain('Sanderling');
     });
   });
 

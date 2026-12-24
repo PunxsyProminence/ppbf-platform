@@ -11,7 +11,8 @@ import {
   type Mentorship,
 } from './achievements';
 
-// Jason 2026-12-24, F-11: "B: First + last initial". Made-up names only.
+// Jason 2026-12-24, F-11: "B: First + last initial". Collision numbering and
+// "Last, First" reading: App Overwatch 2026-12-24. Made-up names only.
 
 describe('familyPartnerName: first word, first letter of the last word, a period', () => {
   test.each([
@@ -25,6 +26,7 @@ describe('familyPartnerName: first word, first letter of the last word, a period
     ['an apostrophe stays inside the word', "Kit O'Testa", 'Kit O.'],
     ['a letter with an accent is one letter', 'Élan Ñampleton', 'Élan Ñ.'],
     ['a last word that is already an initial', 'Rowan S.', 'Rowan S.'],
+    ['one letter only, never more', 'Rowan Testerson', 'Rowan T.'],
   ])('%s', (_case, name, short) => {
     expect(familyPartnerName(name)).toBe(short);
   });
@@ -32,95 +34,112 @@ describe('familyPartnerName: first word, first letter of the last word, a period
   test.each([[''], ['   '], [null], [undefined]])('a missing name (%p) is empty, so the screen keeps its fallback', (name) => {
     expect(familyPartnerName(name)).toBe('');
   });
-
-  test('more letters on request, but never the whole last word', () => {
-    expect(familyPartnerName('Rowan Sampleton', 3)).toBe('Rowan Sam.');
-    expect(familyPartnerName('Rowan Sampleton', 99)).toBe('Rowan Sampleto.');
-    expect(familyPartnerName('Rowan Sampleton', 0)).toBe('Rowan S.');
-    expect(familyPartnerName('Rowan Si', 5)).toBe('Rowan S.');
-    expect(familyPartnerName('Rowan S', 5)).toBe('Rowan S.');
-  });
 });
 
-describe('familyPartnerNames: the collision rule over one response', () => {
-  test('two children whose short forms match get more letters until they differ', () => {
-    expect(
-      familyPartnerNames([
-        { id: 'ath-a', name: 'Rowan Sampleton' },
-        { id: 'ath-b', name: 'Rowan Sanderling' },
-        { id: 'ath-c', name: 'Mira Fixturely' },
-      ]),
-    ).toEqual(new Map([['ath-a', 'Rowan Sam.'], ['ath-b', 'Rowan San.'], ['ath-c', 'Mira F.']]));
+describe('familyPartnerName: a name with a comma is "Last, First"', () => {
+  test.each([
+    ['last, first', 'Sampleton, Rowan', 'Rowan S.'],
+    ['no space after the comma', 'Sampleton,Rowan', 'Rowan S.'],
+    ['extra spaces around the comma', '  Sampleton ,   Rowan  ', 'Rowan S.'],
+    ['two first names: the first word after the comma', 'Sampleton, Rowan Lee', 'Rowan S.'],
+    ['two last words: the first letter before the comma', 'Van Sampleton, Rowan', 'Rowan V.'],
+    ['a second comma does not stick to the first name', 'Sampleton, Rowan, Jr', 'Rowan S.'],
+    ['nothing before the comma: the first name alone', ', Rowan', 'Rowan'],
+  ])('%s', (_case, name, short) => {
+    expect(familyPartnerName(name)).toBe(short);
   });
 
-  test('the cap holds while the other one grows: never the whole last word', () => {
-    const short = familyPartnerNames([
-      { id: 'ath-a', name: 'Rowan Test' },
-      { id: 'ath-b', name: 'Rowan Testerson' },
-    ]);
-    expect(short).toEqual(new Map([['ath-a', 'Rowan Tes.'], ['ath-b', 'Rowan Test.']]));
-  });
+  test.each([['Sampleton,'], ['Sampleton,   '], [','], ['Sampleton, ,']])(
+    'nothing after the comma (%p) is a missing name, never the last name',
+    (name) => {
+      expect(familyPartnerName(name)).toBe('');
+    },
+  );
+});
 
-  test('names still equal at the cap keep the same form', () => {
+describe('familyPartnerNames: colliding children are numbered, never given more letters', () => {
+  test('numbered by pairing start date, oldest first', () => {
     expect(
       familyPartnerNames([
-        { id: 'ath-a', name: 'Rowan Testa' },
-        { id: 'ath-b', name: 'Rowan Testo' },
+        { id: 'ath-a', name: 'Rowan Testerson', startedOn: '2026-10-01' },
+        { id: 'ath-b', name: 'Rowan Testersen', startedOn: '2026-09-01' },
+        { id: 'ath-c', name: 'Mira Fixturely', startedOn: '2026-08-01' },
       ]),
-    ).toEqual(new Map([['ath-a', 'Rowan Test.'], ['ath-b', 'Rowan Test.']]));
+    ).toEqual(new Map([['ath-a', 'Rowan T. (2)'], ['ath-b', 'Rowan T. (1)'], ['ath-c', 'Mira F.']]));
   });
 
-  test('the same first and last word cannot be told apart by letters, so none are added', () => {
-    expect(
-      familyPartnerNames([
-        { id: 'ath-a', name: 'Rowan Sampleton' },
-        { id: 'ath-b', name: ' Rowan  Lee Sampleton' },
-        { id: 'ath-c', name: 'Rowan' },
-        { id: 'ath-d', name: 'Rowan' },
-        { id: 'ath-e', name: '' },
-        { id: 'ath-f', name: '' },
-      ]),
-    ).toEqual(
-      new Map([
-        ['ath-a', 'Rowan S.'],
-        ['ath-b', 'Rowan S.'],
-        ['ath-c', 'Rowan'],
-        ['ath-d', 'Rowan'],
-        ['ath-e', ''],
-        ['ath-f', ''],
-      ]),
-    );
+  test('a tie on the start date breaks on athlete id order', () => {
+    const partners = [
+      { id: 'ath-b', name: 'Rowan Sampleton', startedOn: '2026-09-01' },
+      { id: 'ath-a', name: 'Rowan Sanderling', startedOn: '2026-09-01' },
+    ];
+    expect(familyPartnerNames(partners)).toEqual(new Map([['ath-a', 'Rowan S. (1)'], ['ath-b', 'Rowan S. (2)']]));
   });
 
-  test('identical names grow only as far as a different name needs', () => {
+  test('the same child keeps one number and goes by its oldest pairing', () => {
     expect(
       familyPartnerNames([
-        { id: 'ath-a', name: 'Rowan Sampleton' },
-        { id: 'ath-b', name: 'Rowan Sampleton' },
-        { id: 'ath-c', name: 'Rowan Sanderling' },
+        { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-11-01' },
+        { id: 'ath-b', name: 'Rowan Sanderling', startedOn: '2026-09-01' },
+        { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-08-01' },
       ]),
-    ).toEqual(new Map([['ath-a', 'Rowan Sam.'], ['ath-b', 'Rowan Sam.'], ['ath-c', 'Rowan San.']]));
+    ).toEqual(new Map([['ath-a', 'Rowan S. (1)'], ['ath-b', 'Rowan S. (2)']]));
   });
 
-  test('the same child twice is one child: no extra letters', () => {
+  test('one child in two pairings is not a collision', () => {
     expect(
       familyPartnerNames([
-        { id: 'ath-a', name: 'Rowan Sampleton' },
-        { id: 'ath-a', name: 'Rowan Sampleton' },
+        { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-11-01' },
+        { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-08-01' },
       ]),
     ).toEqual(new Map([['ath-a', 'Rowan S.']]));
   });
 
+  test('the same full name on two children is numbered as well', () => {
+    expect(
+      familyPartnerNames([
+        { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-08-01' },
+        { id: 'ath-b', name: 'Rowan  Sampleton', startedOn: '2026-09-01' },
+        { id: 'ath-c', name: 'Rowan', startedOn: '2026-10-01' },
+        { id: 'ath-d', name: 'Rowan', startedOn: '2026-07-01' },
+      ]),
+    ).toEqual(
+      new Map([
+        ['ath-a', 'Rowan S. (1)'],
+        ['ath-b', 'Rowan S. (2)'],
+        ['ath-c', 'Rowan (2)'],
+        ['ath-d', 'Rowan (1)'],
+      ]),
+    );
+  });
+
+  test('a "Last, First" name collides with the same short form written the usual way', () => {
+    expect(
+      familyPartnerNames([
+        { id: 'ath-a', name: 'Sampleton, Rowan', startedOn: '2026-09-01' },
+        { id: 'ath-b', name: 'Rowan Sanderling', startedOn: '2026-08-01' },
+      ]),
+    ).toEqual(new Map([['ath-a', 'Rowan S. (2)'], ['ath-b', 'Rowan S. (1)']]));
+  });
+
+  test('missing names are never numbered', () => {
+    expect(
+      familyPartnerNames([
+        { id: 'ath-a', name: '', startedOn: '2026-08-01' },
+        { id: 'ath-b', name: 'Sampleton,', startedOn: '2026-09-01' },
+      ]),
+    ).toEqual(new Map([['ath-a', ''], ['ath-b', '']]));
+  });
+
   test('the order of the rows does not change the answer', () => {
     const partners = [
-      { id: 'ath-a', name: 'Rowan Sampleton' },
-      { id: 'ath-b', name: 'Rowan Sanderling' },
-      { id: 'ath-c', name: 'Rowan Sandown' },
+      { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-10-01' },
+      { id: 'ath-b', name: 'Rowan Sanderling', startedOn: '2026-08-01' },
+      { id: 'ath-c', name: 'Rowan Sandown', startedOn: '2026-10-01' },
     ];
-    const forward = familyPartnerNames(partners);
-    const backward = familyPartnerNames([...partners].reverse());
-    expect(Object.fromEntries(backward)).toEqual(Object.fromEntries(forward));
-    expect(Object.fromEntries(forward)).toEqual({ 'ath-a': 'Rowan Sam.', 'ath-b': 'Rowan Sande.', 'ath-c': 'Rowan Sando.' });
+    const forward = Object.fromEntries(familyPartnerNames(partners));
+    expect(Object.fromEntries(familyPartnerNames([...partners].reverse()))).toEqual(forward);
+    expect(forward).toEqual({ 'ath-a': 'Rowan S. (2)', 'ath-b': 'Rowan S. (1)', 'ath-c': 'Rowan S. (3)' });
   });
 });
 
@@ -147,7 +166,7 @@ describe('toFamilyMentorships: the asked-about child is unchanged, the other chi
     });
   });
 
-  test('the collision rule runs across the rows of one response', () => {
+  test('the numbering runs across the rows of one response', () => {
     const items = toFamilyMentorships(
       [
         row({}),
@@ -157,13 +176,14 @@ describe('toFamilyMentorships: the asked-about child is unchanged, the other chi
           mentor_name: 'Own Childexample',
           mentee_athlete_id: 'ath-other-2',
           mentee_name: 'Rowan Sanderling',
+          started_on: '2026-10-01',
         }),
       ],
       'ath-own',
     );
     expect(items.map((item) => [item.mentor_name, item.mentee_name])).toEqual([
-      ['Rowan Sam.', '  Own   Childexample '],
-      ['Own Childexample', 'Rowan San.'],
+      ['Rowan S. (2)', '  Own   Childexample '],
+      ['Own Childexample', 'Rowan S. (1)'],
     ]);
   });
 

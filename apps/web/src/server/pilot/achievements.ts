@@ -897,68 +897,77 @@ export interface FamilyMentorship {
 /**
  * The first word of the recorded name, a space, the first letter of the last
  * word and a period: "Rowan Sampleton" is "Rowan S.", "Mira Lee Fixturely" is
- * "Mira F.". A one-word name stays as it is. Whitespace is trimmed. A missing
- * or blank name is '', so the screen keeps its fallback for a missing name.
- * Only the name comes in, so nothing here can fall back to a login, an email
- * or an id.
- * `letters` is for the collision rule in familyPartnerNames: that many letters
- * of the last word, never all of it (at most its length minus 1, at least 1).
+ * "Mira F.". A name with a comma is read as "Last, First": the first name is
+ * the first word after the comma and the last initial is the first letter
+ * before it ("Sampleton, Rowan" is "Rowan S."); nothing after the comma is a
+ * missing name. A one-word name stays as it is. Whitespace is trimmed. A
+ * missing or blank name is '', so the screen keeps its fallback for a missing
+ * name. Only the name comes in, so nothing here can fall back to a login, an
+ * email or an id.
  */
-export function familyPartnerName(name: string | null | undefined, letters = 1): string {
-  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+export function familyPartnerName(name: string | null | undefined): string {
+  const recorded = (name ?? '').trim();
+  const comma = recorded.indexOf(',');
+  if (comma >= 0) {
+    const first = recorded.slice(comma + 1).split(/[\s,]+/).find(Boolean);
+    if (!first) return '';
+    const initial = Array.from(recorded.slice(0, comma).trim())[0];
+    return initial ? `${first} ${initial}.` : first;
+  }
+  const words = recorded.split(/\s+/).filter(Boolean);
   if (words.length < 2) return words[0] ?? '';
-  const last = Array.from(words[words.length - 1]);
-  const kept = Math.max(1, Math.min(letters, last.length - 1));
-  return `${words[0]} ${last.slice(0, kept).join('')}.`;
+  return `${words[0]} ${Array.from(words[words.length - 1])[0]}.`;
 }
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * The short form of every other child in ONE family response, by athlete id.
  *
- * COLLISION RULE: two different children (different athlete ids) whose short
- * forms match each get one more letter of the last word, one letter at a time,
- * until the forms differ ("Rowan Sampleton" and "Rowan Sanderling" are "Rowan
- * Sam." and "Rowan San."). Never the whole last word: at most its length
- * minus 1 letters, at least 1 ("Rowan Test" and "Rowan Testerson" end as
- * "Rowan Tes." and "Rowan Test."). Names still equal at that cap keep the same
- * form. Children with the same first and last word cannot be told apart by
- * letters, so a match among only such names adds none. The same id twice (a
- * past pairing and a new one) is one child with one form. The result depends
- * only on the children, not on the order of the rows. The ids are used here,
- * never sent.
+ * COLLISION RULE (App Overwatch 2026-12-24, within "B: First + last initial"):
+ * letters are never added. Different children (different athlete ids) whose
+ * short forms match keep that short form and each get a neutral number, in
+ * the order of their pairing start date, oldest first: "Rowan T. (1)", "Rowan
+ * T. (2)". A child in more than one pairing goes by its oldest start date. A
+ * tie breaks on athlete id order (the id is never sent). The same child keeps
+ * one number within a response. The numbering is per response: another
+ * response, with other pairings in it, can number the same child differently.
+ * A missing name ('') is never numbered, so the screen keeps its fallback. A
+ * numbered form cannot equal an unnumbered one (those end in "." or have no
+ * space), so the forms that come out are distinct.
  */
-export function familyPartnerNames(partners: readonly { id: string; name: string }[]): Map<string, string> {
-  const names = new Map<string, string>();
-  for (const { id, name } of partners) if (!names.has(id)) names.set(id, name);
-  const letters = new Map<string, number>([...names.keys()].map((id) => [id, 1]));
-  const form = (id: string) => familyPartnerName(names.get(id), letters.get(id));
-  const firstAndLast = (id: string) => {
-    const words = (names.get(id) ?? '').trim().split(/\s+/);
-    return `${words[0]} ${words[words.length - 1]}`;
-  };
-  for (let grew = true; grew; ) {
-    grew = false;
-    const byForm = new Map<string, string[]>();
-    for (const id of names.keys()) byForm.set(form(id), [...(byForm.get(form(id)) ?? []), id]);
-    for (const ids of byForm.values()) {
-      if (new Set(ids.map(firstAndLast)).size < 2) continue;
-      for (const id of ids) {
-        const before = form(id);
-        const had = letters.get(id) ?? 1;
-        letters.set(id, had + 1);
-        if (form(id) === before) letters.set(id, had);
-        else grew = true;
-      }
-    }
+export function familyPartnerNames(
+  partners: readonly { id: string; name: string; startedOn: string }[],
+): Map<string, string> {
+  const children = new Map<string, { short: string; since: string }>();
+  for (const { id, name, startedOn } of partners) {
+    const seen = children.get(id);
+    if (!seen) children.set(id, { short: familyPartnerName(name), since: startedOn });
+    else if (startedOn < seen.since) seen.since = startedOn;
   }
-  return new Map([...names.keys()].map((id) => [id, form(id)]));
+  const sameShort = new Map<string, string[]>();
+  for (const [id, { short }] of children) sameShort.set(short, [...(sameShort.get(short) ?? []), id]);
+  const names = new Map<string, string>();
+  for (const [short, ids] of sameShort) {
+    if (ids.length < 2 || short === '') {
+      for (const id of ids) names.set(id, short);
+      continue;
+    }
+    const since = (id: string) => children.get(id)?.since ?? '';
+    ids.sort((a, b) => byText(since(a), since(b)) || byText(a, b));
+    ids.forEach((id, at) => names.set(id, `${short} (${at + 1})`));
+  }
+  return names;
 }
 
-function otherChildren(rows: readonly Mentorship[], athleteId: string): { id: string; name: string }[] {
+function otherChildren(
+  rows: readonly Mentorship[],
+  athleteId: string,
+): { id: string; name: string; startedOn: string }[] {
   return rows.flatMap((row) =>
     [
-      { id: row.mentor_athlete_id, name: row.mentor_name },
-      { id: row.mentee_athlete_id, name: row.mentee_name },
+      { id: row.mentor_athlete_id, name: row.mentor_name, startedOn: row.started_on },
+      { id: row.mentee_athlete_id, name: row.mentee_name, startedOn: row.started_on },
     ].filter((side) => side.id !== athleteId),
   );
 }
@@ -982,7 +991,7 @@ export function toFamilyMentorship(
   };
 }
 
-/** A whole family response: the collision rule runs over every row in it. */
+/** A whole family response: the collision numbering runs over every row in it. */
 export function toFamilyMentorships(rows: readonly Mentorship[], athleteId: string): FamilyMentorship[] {
   const shortNames = familyPartnerNames(otherChildren(rows, athleteId));
   return rows.map((row) => toFamilyMentorship(row, athleteId, shortNames));
