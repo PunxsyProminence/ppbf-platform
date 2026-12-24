@@ -270,7 +270,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {!readOnly && (
         <div className="mt-[var(--s4)] space-y-[var(--s3)]">
-          <label htmlFor="own-goal" className="t-label">
+          <label htmlFor="own-goal" className="t-label card-ink-label">
             What do you want to be able to do?
           </label>
           <input
@@ -282,7 +282,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
             placeholder="Run a mile without stopping"
           />
 
-          <label htmlFor="own-goal-why" className="t-label">
+          <label htmlFor="own-goal-why" className="t-label card-ink-label">
             Why it matters — only if you want to say
           </label>
           <input
@@ -294,7 +294,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
             placeholder="Because I quit last time"
           />
 
-          <label htmlFor="own-goal-date" className="t-label">
+          <label htmlFor="own-goal-date" className="t-label card-ink-label">
             A date, if there is one. Most goals do not need one.
           </label>
           <input
@@ -349,7 +349,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {working.length > 0 && (
         <div className="mt-[var(--s5)]">
-          <h4 className="t-label">Working on</h4>
+          <h4 className="t-label card-ink-label">Working on</h4>
           <ul className="mt-[var(--s3)] space-y-[var(--s3)]" role="list">
             {working.map((goal) => (
               <li
@@ -389,7 +389,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
 
       {reached.length > 0 && (
         <div className="mt-[var(--s5)]">
-          <h4 className="t-label">Done</h4>
+          <h4 className="t-label card-ink-label">Done</h4>
           <ul className="mt-[var(--s3)] space-y-[var(--s2)]" role="list">
             {reached.map((goal) => (
               <li

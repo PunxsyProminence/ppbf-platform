@@ -613,7 +613,7 @@ export default function AthleteAchievements({
             </button>
           </div>
         ) : null}
-        {olderShown ? <p role="status" className="t-muted mt-[var(--s2)]">Older ones are shown.</p> : null}
+        {olderShown ? <p role="status" className={isFamily ? 't-muted mt-[var(--s2)]' : 'mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}>Older ones are shown.</p> : null}
       </div>
 
       {/* ------------------------------------------------------------------ */}

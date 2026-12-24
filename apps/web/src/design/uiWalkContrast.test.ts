@@ -96,6 +96,15 @@ describe('U-03: the athlete paper cards', () => {
     expect(buttons.filter((classes) => classes.includes('btn--ghost'))).toEqual([]);
   });
 
+  it('nor do Try again and Show older: the athlete arm of PAPER_BTN is the plain face', () => {
+    const source = SOURCES[0];
+    const [, family, athlete] = source.match(/function PAPER_BTN\(isFamily: boolean\): string \{\s*return isFamily \? '([^']*)' : '([^']*)';/)!;
+    expect(athlete.split(' ')).toEqual(['btn']);
+    expect(family).toContain('btn--ghost');
+    expect(source).toMatch(/onClick=\{\(\) => void load\(\)\} className=\{`\$\{PAPER_BTN\(isFamily\)\} [^`]*`\}>\s*Try again/);
+    expect(source).toMatch(/className=\{`\$\{PAPER_BTN\(isFamily\)\} [^`]*`\}\s*disabled=\{[^}]*\}\s*onClick=\{\(\) => void showOlder\(\)\}/);
+  });
+
   it('the face they do wear reads at 4.5:1 in the locker', () => {
     const face = rules('.ge-locker .btn');
     const ink = token(face.match(/(?:^|[;\s])color:\s*var\((--[a-z0-9-]+)\)/)![1]);
@@ -181,5 +190,52 @@ describe('the "More reads" link on the coach board', () => {
     const leather = hexes(rules('.coach-floor-focus__panel'));
     expect(leather.length).toBeGreaterThan(0);
     for (const ground of leather) expect(contrast(token(ink!), ground)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('the other words on the athlete paper cards', () => {
+  /* The darkest point of the paper card, as achievementsPaperLabelInk.test.ts takes it. */
+  const PAPER = rgb('#CFB88F');
+  const SHELL_FOOT = rgb('#EDE4CC');
+  const inkOf = (selector: string) => {
+    const found = [...CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+      .map((m) => m[2].match(/(?:^|[;\s])color:\s*var\((--[a-z0-9-]+)\)/)?.[1])
+      .filter(Boolean);
+    return token(found[found.length - 1]!);
+  };
+
+  it('"Older ones are shown." takes the muted card ink on the athlete card', () => {
+    const line = read('components/AthleteAchievements.tsx')
+      .match(/\{olderShown \? <p role="status" className=\{isFamily \? '[^']*' : '([^']*)'\}>Older ones are shown\./)![1];
+    const ink = line.match(/text-\[color:var\((--[a-z0-9-]+)\)\]/)![1];
+    expect(contrast(token(ink), SHELL_FOOT)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('"Reading the record..." reads on the card', () => {
+    expect(contrast(inkOf('.tcard .working'), PAPER)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the goal card headings and field labels wear the card ink', () => {
+    const board = read('components/PersonalGoalBoard.tsx');
+    const labels = [...board.matchAll(/<(?:label htmlFor="[^"]*"|h4) className="(t-label[^"]*)"/g)].map((m) => m[1]);
+    expect(labels).toHaveLength(5);
+    expect(labels.filter((classes) => !classes.split(' ').includes('card-ink-label'))).toEqual([]);
+    expect(contrast(inkOf('.t-label.card-ink-label'), PAPER)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('a focused check-in or check-out field', () => {
+  const border = (selector: string) => rules(selector).match(/border(?:-color)?:[^;]*var\((--[a-z0-9-]+)\)/)?.[1];
+
+  it('changes its border from the resting one and keeps the brass ring', () => {
+    const resting = border('.ge-locker .locker-controls :is(.btn, .input, .select, .textarea)');
+    const focused = border('.ge-locker .locker-controls :is(.input, .select, .textarea):focus');
+    expect(focused).toBeDefined();
+    expect(token(focused!)).not.toEqual(token(resting!));
+    for (const ground of [...hexes(rules('.ge-locker .mat-leather--raised')), ...hexes(rules('.athlete-corner__wide:not(.athlete-corner__panel):not(:empty)'))]) {
+      expect(contrast(token(focused!), ground)).toBeGreaterThanOrEqual(3);
+    }
+    expect(CSS).toMatch(/\.input:focus, \.select:focus, \.textarea:focus \{[^}]*box-shadow:[^;}]*var\(--focus\)/);
   });
 });

@@ -5989,6 +5989,15 @@
   color: #4A3B26;
 }
 
+/* The rest of the leather inks on the athlete's paper cards (PR #2995 review,
+   F2): the goal card's headings and field labels, and the achievements card's
+   "Reading the record" line. .working is bone-gold for leather; inside a
+   .tcard it is always on paper. */
+.t-label.card-ink-label,
+.tcard .working {
+  color: var(--card-ink);
+}
+
 /* HOW I FEEL AND END TRAINING (UI walk U-05). The locker's steel faces and its
    10%-brass ghost edge vanish into the steel and leather these two forms stand
    on, so their controls could not be told from the panel (WCAG 1.4.11 asks
@@ -5999,6 +6008,9 @@
 .ge-locker .locker-controls :is(.btn, .input, .select, .textarea) {
   border: 2px solid var(--bone-400);
 }
+/* The edge above outweighs `.input:focus`'s border colour, so a focused field
+   states its own; the sheet's brass focus ring still draws around it. */
+.ge-locker .locker-controls :is(.input, .select, .textarea):focus { border-color: var(--bone-100); }
 .ge-locker .locker-controls .btn:hover { border-color: var(--bone-100); }
 .ge-locker .locker-controls .btn[aria-pressed="true"] {
   background-image: linear-gradient(180deg,
