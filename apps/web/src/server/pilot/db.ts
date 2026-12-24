@@ -103,13 +103,15 @@ export function sanitizedPoolErrorLog(error: unknown): { event: string; code?: s
   };
 }
 
+const POOL_MAX = 10;
+
 function getPool(): Pool {
   if (!pool) {
     const connectionString = getAzurePostgresConnectionString();
     pool = new Pool({
       connectionString,
       ssl: resolveSslConfig({ connectionString }),
-      max: 10,
+      max: POOL_MAX,
     });
     // pg's Pool re-emits errors from idle clients (e.g. the server closing a
     // connection, a network blip). Without a listener here, that becomes an
@@ -199,6 +201,44 @@ export async function withPoolClient<T>(fn: (client: PoolClient) => Promise<T>):
     return await fn(client);
   } finally {
     client.release();
+  }
+}
+
+/**
+ * A read-only transaction for something nobody should wait for. Not run (null)
+ * when the pool has no connection to spare, or none arrives within acquireMs.
+ */
+export async function withSpareTransaction<T>(
+  acquireMs: number,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T | null> {
+  refuseInsideReadOnClient();
+  const spare = getPool();
+  if (spare.waitingCount > 0 || (spare.idleCount === 0 && spare.totalCount >= POOL_MAX)) return null;
+  const connecting = spare.connect();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), acquireMs);
+  });
+  const client = await Promise.race([connecting, tooLate]).finally(() => clearTimeout(timer));
+  if (!client) {
+    // Given back the moment it does arrive, unused.
+    connecting.then((late) => late.release(), () => {});
+    return null;
+  }
+  let broken = false;
+  try {
+    await client.query('BEGIN READ ONLY');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {
+      broken = true;
+    });
+    throw error;
+  } finally {
+    client.release(broken);
   }
 }
 

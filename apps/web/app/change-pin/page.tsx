@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 
 import { apiBase } from '@/lib/apiBase';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { requiresDocumentLoad } from '@/components/cameraDocuments';
 import { clearRoleSession } from '@/components/roleSession';
 import { CONTROL_EXIT } from '@/components/sessionBarControls';
@@ -86,6 +87,7 @@ export default function ChangePinPage() {
 
       // The server revoked every session for this account, including this
       // one, so there is nothing to navigate to while signed in.
+      announceSessionChange();
       setDone(true);
       setTimeout(() => router.push('/login'), 1800);
     } catch (submitError) {

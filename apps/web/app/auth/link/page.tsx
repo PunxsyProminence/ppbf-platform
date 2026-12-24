@@ -6,6 +6,7 @@ import Link from 'next/link';
 
 import { persistAuthoritativeRoleSession, loadAuthoritativeRoleSession } from '@/components/roleSession';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { apiBase } from '@/lib/apiBase';
 import { PASSWORD_RULE_SUMMARY } from '@/src/server/pilot/passwordPolicy';
 
@@ -92,6 +93,7 @@ function PasswordPrompt({ onDone }: { onDone: () => void }) {
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: unknown; code?: unknown };
 
       if (response.ok && payload.ok) {
+        announceSessionChange();
         setSaved(true);
         return;
       }
@@ -294,6 +296,8 @@ function LinkPageContent() {
           setError(REASON_COPY[payload.reason ?? ''] ?? 'That sign-in link did not work. Ask for a new one.');
           return;
         }
+
+        announceSessionChange();
 
         // The session cookie is set; ask the server who we are rather than
         // trusting the response body, the same way every other sign-in path

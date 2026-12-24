@@ -1,4 +1,5 @@
 import { apiBase } from '@/lib/apiBase';
+import { announceSessionChange } from './sessionChanged';
 
 /**
  * Sign-outs this page sent that have not answered yet (SIGNOUT-3). Their
@@ -26,6 +27,9 @@ const unanswered = new Set<Promise<boolean>>();
 export function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> {
   const ended = sendSignOut(fetcher);
   unanswered.add(ended);
+  void ended.then((done) => {
+    if (done) announceSessionChange();
+  });
   void ended.finally(() => unanswered.delete(ended));
   return ended;
 }

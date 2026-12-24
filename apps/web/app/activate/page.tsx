@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { apiBase } from '@/lib/apiBase';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { useFocusOnStepChange } from '@/src/lib/useFocusOnStepChange';
 import { DEFAULT_PIN_LENGTH, PIN_RULE_SUMMARY } from '@/src/server/pilot/pinPolicy';
 
@@ -165,6 +166,7 @@ function ActivatePageContent() {
       setStage('done');
 
       if (payload.signed_in) {
+        announceSessionChange();
         router.refresh();
       }
     } catch (submitError) {

@@ -15,6 +15,7 @@ import {
 import { createMicrosoftSignInHandler } from '@/src/client/loginPageHelpers';
 import { DEFAULT_PIN_LENGTH } from '@/src/server/pilot/pinPolicy';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { endThisSessionWithOutcome, SIGN_OUT_WORDS, signOutsAnswered, type SignOutOutcome } from '@/src/lib/signOut';
 
 /**
@@ -435,6 +436,7 @@ export default function SignInPanel({
 
       // A session now exists in this browser (SIGNOUT-3).
       dropSignOutFromAddress();
+      announceSessionChange();
 
       // The same ten seconds cover this request too: it carries the signal,
       // so a session check that never answers ends in the catch below and
@@ -531,6 +533,7 @@ export default function SignInPanel({
 
       // A session now exists in this browser (SIGNOUT-3).
       dropSignOutFromAddress();
+      announceSessionChange();
 
       const resolution = await loadAuthoritativeRoleSession(`${apiBase()}/api/pilot/auth/session`);
       if (!resolution.ok) {

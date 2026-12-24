@@ -6,6 +6,7 @@ import EmailAlertSwitch, { type EmailAlertSwitchStyles } from './EmailAlertSwitc
 import FightCard from './FightCard';
 import PushAlertSwitch from './PushAlertSwitch';
 import { requiresDocumentLoad } from './cameraDocuments';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { clearRoleSession } from './roleSession';
 import {
   CORNER_OPTIONS,
@@ -277,6 +278,7 @@ export default function ProfileSettings() {
       setSigningOutEverywhere(false);
       return;
     }
+    announceSessionChange();
     leaveSignedOut();
   }, [leaveSignedOut]);
 

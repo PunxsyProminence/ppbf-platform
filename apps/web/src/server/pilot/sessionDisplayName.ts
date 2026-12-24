@@ -10,7 +10,7 @@
 import { bareTypedStaffName, deriveStaffDisplayName } from '@/src/shared/coachDisplayName';
 
 import type { PilotPrincipal } from './auth';
-import { sanitizedSqlState, withTransaction } from './db';
+import { sanitizedSqlState, withSpareTransaction } from './db';
 import { storedStaffNameSql } from './staffDisplayNameRead';
 
 interface OwnNameRow {
@@ -19,6 +19,9 @@ interface OwnNameRow {
   staff_name: string | null;
   login_email: string | null;
 }
+
+// The label may wait this long for a pooled connection, then goes without.
+const ACQUIRE_MS = 500;
 
 /**
  * The person's own athlete or guardian record, else the typed staff name, else
@@ -36,8 +39,9 @@ export async function readSessionDisplayName(principal: PilotPrincipal): Promise
       // The role is beside the name, so "coach.dave@" reads "Dave" here.
       bareTypedStaffName(deriveStaffDisplayName(row?.login_email)),
     ].map((value) => value?.trim());
-    // Never an email address or the account id.
-    return names.find((name) => name && !name.includes('@') && name.toLowerCase() !== own) ?? null;
+    // Never an email address, and nothing with the account id (what a PIN
+    // sign-in types) anywhere in it.
+    return names.find((name) => name && !name.includes('@') && !(own && name.toLowerCase().includes(own))) ?? null;
   } catch (error) {
     const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
     const code = sanitizedSqlState(rawCode);
@@ -47,7 +51,7 @@ export async function readSessionDisplayName(principal: PilotPrincipal): Promise
 }
 
 function readOwnNameRow(principal: PilotPrincipal): Promise<OwnNameRow | null> {
-  return withTransaction(async (client) => {
+  return withSpareTransaction(ACQUIRE_MS, async (client) => {
     await client.query("set local lock_timeout = '500ms'");
     await client.query("set local statement_timeout = '1000ms'");
     // Athlete: only through the account's own binding in the session's gym.
