@@ -8,9 +8,10 @@
 // version plus one; the attempts going with their gap and their athlete; an attempt naming only a gap of its own gym and athlete;
 // a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed (a regrouped check, an
 // index predicate that differs inside a literal, an invalid index, a narrowed or conditional trigger, an emptied guard among
-// them); the runner locking the athletes, then the gaps, then the attempts, giving up on a held lock with nothing applied, and
-// never holding a lock below the athletes while the retention purge waits on it or it waits on the purge; the file refusing to
-// run before the progression migration; and no family read gaining the fields. Spins up the disposable local embedded Postgres
+// them); the runner locking the athletes, then the attempts, then the gaps, giving up on a held lock with nothing applied,
+// never holding a lock below the athletes while the retention purge waits on it or it waits on the purge, and not deadlocking
+// with the start-day write's designed order; the file refusing to run before the progression migration; and no family read
+// gaining the fields. Spins up the disposable local embedded Postgres
 // the other migration suites use. It never connects to production or staging.
 
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
@@ -469,25 +470,67 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     }
   });
 
-  test('a re-run locks the athletes, then the gaps, then the attempts: behind an open attempt write it holds the first two and waits', async () => {
+  const byRelation = (locks: Array<{ relation: string; mode: string; granted: boolean }>) =>
+    [...locks].sort((a, b) => a.relation.localeCompare(b.relation));
+
+  test('a re-run locks the athletes, then the attempts, then the gaps: behind an open gap write it holds the first two and waits', async () => {
     const client = await freshDatabase('gsd_lock_order');
     const holder = await connect('gsd_lock_order');
     const observer = await connect('gsd_lock_order');
     try {
       await holder.query('begin');
-      await holder.query(`lock table ${ATTEMPTS} in row exclusive mode`); // the table lock an attempt write holds
+      await holder.query('lock table pilot.progression_gaps in row exclusive mode'); // the table lock a gap write holds
       const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
       const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
-      const locks = (await waitingOn(observer, pid, ATTEMPTS)).sort((a, b) => a.relation.localeCompare(b.relation));
-      expect(locks).toEqual([
+      expect(byRelation(await waitingOn(observer, pid, 'pilot.progression_gaps'))).toEqual([
         { relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: true },
-        { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false },
-        { relation: 'pilot.progression_gaps', mode: 'AccessExclusiveLock', granted: true },
+        { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: true },
+        { relation: 'pilot.progression_gaps', mode: 'AccessExclusiveLock', granted: false },
       ]);
       await holder.query('rollback');
       expect(await run).toBeNull();
     } finally {
       await Promise.all([client.end(), holder.end(), observer.end()]);
+    }
+  });
+
+  // Stand-ins for the start-day write and its registration, which part b builds, in the order design 7.3 gives them
+  // (SHADOW_U5_DID_IT_WORK_DESIGN.md:181, :190, :198) and with its 2 s lock wait (:197): the athlete FOR SHARE, then the
+  // attempt, then the gap. Registration's attempt insert checks its gap key at the end of the same statement, so the stand-in
+  // holds that window open by taking the insert's own table lock first.
+  test.each<[string, (writer: Client, attemptId: string) => Promise<unknown>, (writer: Client) => Promise<unknown>]>([
+    ['the write: its attempt FOR UPDATE, then the gap FOR UPDATE',
+      (writer, attemptId) => writer.query(`select 1 from ${ATTEMPTS} where attempt_id = $1 for update`, [attemptId]),
+      (writer) => writer.query('select 1 from pilot.progression_gaps where gap_id = $1 and organization_id = $2 and athlete_id = $3 for update',
+        [GAP, ORG, ATHLETE])],
+    ['registration: the attempt insert, whose key check then reads the gap',
+      (writer) => writer.query(`lock table ${ATTEMPTS} in row exclusive mode`),
+      (writer) => addAttempt(writer, { day: '2026-12-06' })],
+  ])('a re-run beside %s waits on the attempts holding nothing on the gaps, and both finish with no deadlock', async (_label, first, then) => {
+    const client = await freshDatabase('gsd_part_b');
+    const writer = await connect('gsd_part_b');
+    const observer = await connect('gsd_part_b');
+    try {
+      const attempt = await addAttempt(client);
+      await writer.query('begin');
+      await writer.query("set local lock_timeout = '2s'");
+      await writer.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null for share', [ORG, ATHLETE]);
+      await first(writer, attempt.attempt_id);
+      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const run = applyRunner(client, migrationSql).then(() => null, (error: { code?: string }) => error.code ?? error);
+      const locks = byRelation(await waitingOn(observer, pid, ATTEMPTS));
+      const step = await then(writer).then(() => 'done', (error: { code?: string }) => error.code ?? error);
+      await writer.query(step === 'done' ? 'commit' : 'rollback');
+      expect({ locks, step, run: await run }).toEqual({
+        locks: [
+          { relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: true },
+          { relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false },
+        ],
+        step: 'done',
+        run: null,
+      });
+    } finally {
+      await Promise.all([client.end(), writer.end(), observer.end()]);
     }
   });
 

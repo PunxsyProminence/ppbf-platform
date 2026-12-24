@@ -49,19 +49,19 @@
 -- touched. No begin or commit: the runner, apps/web/scripts/pilot-apply-progression-gap-start-day-migration.mjs,
 -- opens the transaction and checks the result. Refuses to run before the progression migration.
 
--- Locks, parent first, on every run (the runner gives the order and why): the athletes, for the attempt
--- table's athlete key; then the gaps; then, once it exists, the attempt table, whose trigger is dropped and
--- created again.
+-- Locks, the athletes first, on every run (the runner gives the order and why): the athletes, for the
+-- attempt table's athlete key; then, once it exists, the attempt table, whose trigger is dropped and created
+-- again; then the gaps. Attempt before gap is the start-day write's own order.
 do $progression_gap_start_day_ready$
 begin
   if to_regclass('pilot.progression_gaps') is null then
     raise exception 'PROGRESSION_GAP_START_DAY_NOT_READY: pilot.progression_gaps does not exist, apply the progression migration first';
   end if;
   lock table pilot.athletes in share row exclusive mode;
-  lock table pilot.progression_gaps in access exclusive mode;
   if to_regclass('pilot.progression_gap_start_day_attempts') is not null then
     lock table pilot.progression_gap_start_day_attempts in access exclusive mode;
   end if;
+  lock table pilot.progression_gaps in access exclusive mode;
 end
 $progression_gap_start_day_ready$;
 

@@ -133,15 +133,15 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // Locks, parent first, on every run: the file's first statement takes SHARE ROW EXCLUSIVE on pilot.athletes (athlete writes
-    // wait; reads, row locks and other tables' key checks do not), then ACCESS EXCLUSIVE on pilot.progression_gaps, then, once it
-    // exists, on the attempt table (their reads and writes wait). The athlete purge locks the athlete row and then deletes it,
-    // its gaps and attempts going by cascade (pilot-cleanup-deleted-data.mjs:1625-1631, :1718-1721): a run that waits for the
-    // athletes holds nothing below them, and a purge that reaches its delete while a run holds them waits before it takes any
-    // child, so the two cannot each hold what the other needs. A gap insert under way finishes: its key check on its athlete
-    // takes a lock the run's does not block. A writer that locks an attempt before its gap, as the start-day write is designed
-    // (SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3), can meet a run in the other order; PostgreSQL then ends one of the two (40P01) and
-    // that one writes nothing. Every lock is held to commit. Two bounds, local to this transaction, as the composite-set-null-scope runner sets them:
+    // Locks, the athletes first, on every run: the file's first statement takes SHARE ROW EXCLUSIVE on pilot.athletes (athlete
+    // writes wait; reads, row locks and other tables' key checks do not), then ACCESS EXCLUSIVE on the attempt table once it
+    // exists, then on pilot.progression_gaps (their reads and writes wait). The athlete purge locks the athlete row and then
+    // deletes it, its gaps and attempts going by cascade (pilot-cleanup-deleted-data.mjs:1625-1631, :1718-1721): a run that waits
+    // for the athletes holds nothing below them, and a purge that reaches its delete while a run holds them waits before it takes
+    // any child, whichever child its cascade reaches first. The start-day write and its registration hold the athlete FOR SHARE,
+    // which this does not block, and take the attempt before the gap (SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3), as this does, so
+    // neither holds the gap while waiting on a run that holds the attempts. A gap insert under way finishes: its key check on
+    // its athlete takes a lock the run's does not block. Every lock is held to commit. Two bounds, local to this transaction, as the composite-set-null-scope runner sets them:
     //  - lock_timeout: a wait for any one lock that reaches 10 s gives up (55P03) rather than queue behind a long transaction,
     //    with that table's traffic queued behind this one;
     //  - statement_timeout: no statement runs past 30 s, its waits and its work (a check's scan of the gaps) together.
