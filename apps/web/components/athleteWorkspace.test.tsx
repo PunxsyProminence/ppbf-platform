@@ -921,6 +921,38 @@ describe('the opening screen (lane AS-8)', () => {
       });
       await waitFor(() => expect(marks()[0]).toBe("I'm here✓ Done"));
     });
+
+    test('the floor line is read again after I\'m here (UI walk U-08)', async () => {
+      todaysClass('open', null);
+      let counted = false;
+      const base = global.fetch;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+        String(input).includes('/api/pilot/on-the-floor')
+          ? jsonResponse({ ok: true, on_the_floor: counted })
+          : base(input, init)
+      )) as unknown as typeof fetch;
+      await renderAsOpened();
+      expect(await screen.findByText("You're not counted on the floor right now.")).toBeTruthy();
+
+      counted = true;
+      schedulerToday!.attendance = [{ class_id: 'cls_today', athlete_id: 'ath_test', status: 'present' }];
+      await act(async () => {
+        fireEvent.click(await screen.findByRole('button', { name: "I'm here" }));
+      });
+      expect(await screen.findByText("You're on the floor now.")).toBeTruthy();
+    });
+
+    test('a training session started today adds the Start training line under "not counted"', async () => {
+      storedSessions = [openSessionRow({ created_at: new Date().toISOString() })];
+      const base = global.fetch;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+        String(input).includes('/api/pilot/on-the-floor')
+          ? jsonResponse({ ok: true, on_the_floor: false })
+          : base(input, init)
+      )) as unknown as typeof fetch;
+      await renderAsOpened();
+      expect(await screen.findByText("Start training does not count you here.")).toBeTruthy();
+    });
   });
 
   test.each([['Dashboard'], ['Floor']])(

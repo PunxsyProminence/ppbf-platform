@@ -222,6 +222,8 @@ type ImHereProps = {
   readonly athleteId: string | null;
   readonly schedule: TodaySchedulerRead;
   readonly onReload: () => Promise<void>;
+  /** After the server takes an "I'm here": the caller re-reads what that mark changes. */
+  readonly onMarked?: () => void;
 };
 
 /**
@@ -231,7 +233,7 @@ type ImHereProps = {
  * Dashboard and the Floor, ARRIVAL-1 PR b), so a tab change mid-press neither
  * loses the answer nor frees the button for a second press.
  */
-export function useImHere({ athleteId, schedule, onReload }: ImHereProps) {
+export function useImHere({ athleteId, schedule, onReload, onMarked }: ImHereProps) {
   const [sendingClassId, setSendingClassId] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, Answer | null>>({});
   // A waitlisted class is full, so it leaves the list: its answer is said under the list.
@@ -279,6 +281,7 @@ export function useImHere({ athleteId, schedule, onReload }: ImHereProps) {
       if (result.recorded === false) {
         setAnswers((current) => ({ ...current, [classId]: { readAt: Number.POSITIVE_INFINITY, message: REGISTER_TAKEN } }));
       }
+      onMarked?.();
       await onReload();
     } catch {
       setAnswers((current) => ({ ...current, [classId]: { readAt: latestReadAt.current, message: COULD_NOT_SAVE } }));
@@ -382,7 +385,7 @@ export function ImHereCard({ athleteId, read, sendingClassId, waitlistNotice, im
         <>
         {read.classes.length === 0 ? (
           <p className="t-body mt-[var(--s3)]">
-            No class for you today. <Link href="/schedule" className="underline">Open Schedule</Link>.
+            No class booked for you today. <Link href="/schedule" className="underline">Open Schedule</Link>.
           </p>
         ) : null}
         {read.classes.length + read.open.length > 0 ? (

@@ -18,6 +18,7 @@ import {
   type DrillLibraryResponse,
   type PilotDrill,
 } from '@/src/server/pilot/drills';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -125,6 +126,31 @@ function nameTaken(error: DrillNameTakenError): NextResponse {
   return NextResponse.json({ error: error.message }, { status: 409 });
 }
 
+/**
+ * Marks the drills a new assignment would refuse for a missing cue, by asking
+ * the server's own rule (assertDrillMeetsCueRule, the one assignDrill applies),
+ * so the picker can say so before the coach presses Assign (UI walk U-02).
+ */
+async function markNeedsCue(organizationId: string, items: PilotDrill[]): Promise<DrillLibraryResponse['items']> {
+  const marked: DrillLibraryResponse['items'] = [];
+  for (const drill of items) {
+    try {
+      await assertDrillMeetsCueRule({
+        organizationId,
+        name: drill.name,
+        category: drill.category,
+        cues: drill.cues ?? [],
+        referenceDrillId: drill.reference_drill_id,
+      });
+      marked.push(drill);
+    } catch (error) {
+      if (!(error instanceof ConflictError)) throw error;
+      marked.push({ ...drill, needs_cue: true });
+    }
+  }
+  return marked;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -172,7 +198,7 @@ export async function GET(request: NextRequest) {
     const body: DrillLibraryResponse = {
       ok: true,
       organization_id: principal.organizationId,
-      items,
+      items: await markNeedsCue(principal.organizationId, items),
     };
     return NextResponse.json(body);
   } catch (error) {

@@ -182,7 +182,7 @@ test('two classes today: each has its own button, and marking one leaves the oth
 test('no open class today and none booked: no button, and the way to the schedule', async () => {
   serve({ ...REGISTERED, classes: [], registrations: [] });
   await mount();
-  expect(screen.getByText(/No class for you today/)).toBeTruthy();
+  expect(screen.getByText(/No class booked for you today/)).toBeTruthy();
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.getByRole('link', { name: 'Open Schedule' }).getAttribute('href')).toBe('/schedule');
 });
@@ -204,7 +204,7 @@ describe('a walk-in registers for an open class today', () => {
   test('the open class is listed with Register, no I\'m here yet, and the schedule link stays', async () => {
     serve(WALK_IN, registered);
     await mount();
-    expect(screen.getByText(/No class for you today/)).toBeTruthy();
+    expect(screen.getByText(/No class booked for you today/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open Schedule' }).getAttribute('href')).toBe('/schedule');
     expect(screen.getByText(/Youth Boxing/)).toBeTruthy();
     const button = screen.getByRole('button', { name: REGISTER });
@@ -226,7 +226,7 @@ describe('a walk-in registers for an open class today', () => {
     expect(posts(calls)[0].body).toEqual({ action: 'register_class', class_id: 'cls_today', athlete_id: 'ath_1' });
     expect(await screen.findByRole('button', { name: "I'm here" })).toBeTruthy();
     expect(screen.queryByRole('button', { name: REGISTER })).toBeNull();
-    expect(screen.queryByText(/No class for you today/)).toBeNull();
+    expect(screen.queryByText(/No class booked for you today/)).toBeNull();
     // Registering is not attendance: nothing marked the athlete here.
     expect(screen.queryByText('You are marked here. Your coach can see it.')).toBeNull();
   });
@@ -362,7 +362,7 @@ describe('a walk-in registers for an open class today', () => {
     await mount();
     expect(screen.getAllByRole('button', { name: "I'm here" })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: REGISTER })).toHaveLength(1);
-    expect(screen.queryByText(/No class for you today/)).toBeNull();
+    expect(screen.queryByText(/No class booked for you today/)).toBeNull();
   });
 });
 
@@ -401,7 +401,7 @@ test('a failed read says so, never "no class"', async () => {
   serve('fail');
   await mount();
   expect(screen.getByText(/could not be read/)).toBeTruthy();
-  expect(screen.queryByText(/No class for you today/)).toBeNull();
+  expect(screen.queryByText(/No class booked for you today/)).toBeNull();
   expect(screen.queryByRole('button')).toBeNull();
 });
 
@@ -433,8 +433,8 @@ describe('where it sits and what it is called', () => {
   test('on every Today tab of the athlete workspace', () => {
     // One card state, from the workspace's one Today read. Where it is drawn on each Today tab
     // (ARRIVAL-1 PR b) is pinned by the page itself in athleteWorkspace.test.tsx.
-    expect(read('components/AthleteWorkspace.tsx')).toContain(
-      'useImHere({ athleteId: backendAthleteId, schedule: todaySchedule.read, onReload: reloadTodaySchedule })',
+    expect(read('components/AthleteWorkspace.tsx')).toMatch(
+      /useImHere\(\{\s*athleteId: backendAthleteId,\s*schedule: todaySchedule\.read,\s*onReload: reloadTodaySchedule,/,
     );
   });
   test('the same write /schedule makes for a family', () => {

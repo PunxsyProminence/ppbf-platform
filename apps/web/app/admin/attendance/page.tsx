@@ -567,7 +567,8 @@ export default function AttendanceDashboardPage() {
                       <td>{item.excused_count}</td>
                       <td>
                         {item.attendance_rate === null ? (
-                          <span className="badge badge--monitor"><i>◉</i>Unavailable</span>
+                          // No rate: no mark is counted (cancelled or not live ones are left out), or every one is excused (U-18).
+                          <span className="badge badge--monitor"><i>◉</i>{item.present_count + item.absent_count + item.excused_count === 0 ? 'No counted marks.' : 'No rate'}</span>
                         ) : (
                           formatRate(item.attendance_rate)
                         )}

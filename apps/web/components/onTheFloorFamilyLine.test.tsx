@@ -11,7 +11,7 @@
 
 import { act, render, screen } from '@testing-library/react';
 
-import OnTheFloorFamilyLine, { ON_THE_FLOOR_FAMILY_WORDS } from './OnTheFloorFamilyLine';
+import OnTheFloorFamilyLine, { ON_THE_FLOOR_FAMILY_WORDS, OnTheFloorLine } from './OnTheFloorFamilyLine';
 
 const originalFetch = global.fetch;
 beforeEach(() => {
@@ -119,6 +119,18 @@ describe('an athlete', () => {
     render(athleteLine());
     expect(await screen.findByText(words)).toBeTruthy();
     expect(screen.getByRole('region', { name: 'On the floor' }).getAttribute('aria-busy')).toBe('false');
+  });
+
+  const STARTED = "Start training does not count you here.";
+
+  test.each([
+    ['not counted and training started', { state: 'read', onTheFloor: false } as const, true, 1],
+    ['not counted, no training today', { state: 'read', onTheFloor: false } as const, false, 0],
+    ['counted', { state: 'read', onTheFloor: true } as const, true, 0],
+    ['a failed read', { state: 'failed' } as const, true, 0],
+  ])('the Start training line: %s', (_label, read, started, shown) => {
+    render(<OnTheFloorLine reader="athlete" read={read} trainingStartedToday={started} />);
+    expect(screen.queryAllByText(STARTED)).toHaveLength(shown);
   });
 
   test('while the read is in progress it says it is checking, never "not counted"', () => {

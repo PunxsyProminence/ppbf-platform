@@ -11,6 +11,7 @@ import {
   formatGymClock24,
   formatGymCustom,
   formatGymDay,
+  formatGymDateShort,
   formatGymDateNumeric,
   formatGymStamp,
   formatGymTimeOfDay,
@@ -77,6 +78,7 @@ type CoachOption = {
   account_id: string;
   label: string;
   login: string;
+  addedAt?: string | null;
 };
 
 type SchedulerRegistration = {
@@ -550,17 +552,21 @@ function classesScheduledWords(count: number, planName: string | null): string {
 function coachOptionsFrom(members: unknown): CoachOption[] {
   if (!Array.isArray(members)) return [];
   const options = coachOptionRows(members);
-  // Two coaches whose names read the same are numbered, never told apart by
-  // their sign-in address (OD-2026-10-06-025).
+  // Two coaches whose names read the same are numbered, and dated by when the
+  // account was added so an admin can tell which is which (UI walk U-15);
+  // never told apart by their sign-in address (OD-2026-10-06-025).
   return options.map((option) => {
     const same = options.filter((other) => other.label === option.label);
-    return same.length > 1 ? { ...option, label: `${option.label} (${same.indexOf(option) + 1} of ${same.length})` } : option;
+    if (same.length < 2) return option;
+    const added = formatGymDateShort(option.addedAt);
+    const which = `${same.indexOf(option) + 1} of ${same.length}${added ? `, added ${added}` : ''}`;
+    return { ...option, label: `${option.label} (${which})` };
   });
 }
 
 function coachOptionRows(members: unknown[]): CoachOption[] {
   return members.flatMap((raw): CoachOption[] => {
-    const member = raw as { account_id?: unknown; login_email?: unknown; staff_display_name?: unknown; role?: unknown; active_flag?: unknown; membership_active?: unknown };
+    const member = raw as { account_id?: unknown; login_email?: unknown; staff_display_name?: unknown; role?: unknown; active_flag?: unknown; membership_active?: unknown; created_at?: unknown };
     if (
       member.role !== 'coach'
       || member.active_flag === false
@@ -574,7 +580,8 @@ function coachOptionRows(members: unknown[]): CoachOption[] {
     // Names only, never the sign-in address (OD-2026-10-06-025, "Show coach name, hide ID");
     // the name the gym typed first (Q1 part B).
     const typed = typeof member.staff_display_name === 'string' ? member.staff_display_name : null;
-    return [{ account_id: member.account_id, label: coachDisplayNameFor(typed, login), login }];
+    const addedAt = typeof member.created_at === 'string' ? member.created_at : null;
+    return [{ account_id: member.account_id, label: coachDisplayNameFor(typed, login), login, addedAt }];
   });
 }
 
