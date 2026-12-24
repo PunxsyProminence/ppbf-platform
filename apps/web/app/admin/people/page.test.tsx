@@ -1448,15 +1448,15 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
 /* Lane U1, SC2-5 (dry-run line 23): the Add Athlete coach picker showed a bare
    login email. It names each coach as the gym typed it, or as their login
-   reads when no name is typed; two coaches who read the same keep their login
-   after the name, so the admin can tell them apart. */
+   reads when no name is typed; two coaches who read the same are numbered,
+   never told apart by sign-in address or account id (OD-2026-10-06-025). */
 describe('the Add Athlete coach picker names coaches', () => {
   const coach = (account_id: string, login_email: string, staff_display_name: string | null) => ({
     account_id, login_email, staff_display_name, auth_provider: 'microsoft', role: 'coach',
     athlete_id: null, active_flag: true, has_pin: false, membership_active: true,
   });
 
-  test('by the typed name, never the bare login; a shared name keeps the login', async () => {
+  test('by the typed name, never the bare login; a shared name is numbered', async () => {
     global.fetch = fetchMock({
       roster: ROSTER,
       members: [
@@ -1473,9 +1473,26 @@ describe('the Add Athlete coach picker names coaches', () => {
     const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
     expect(labels).toContain('Jordan Rivera');
     expect(labels).toContain('Sam Ruiz');
-    expect(labels).toContain('Alex Kim (alex.one@example.com)');
-    expect(labels).toContain('Alex Kim (alex.two@example.com)');
-    expect(labels).not.toContain('jrivera@example.com');
+    expect(labels).toContain('Alex Kim (1 of 2)');
+    expect(labels).toContain('Alex Kim (2 of 2)');
+    expect(labels.join(' ')).not.toMatch(/@/);
+  });
+
+  test('a "+tag" login reads as a name, numbered if shared, never the tag or the account id (U-06)', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        coach('acct-1', 'pat.lee@example.com', null),
+        coach('acct-2', 'pat.lee+test@example.com', null),
+        coach('acct-3', 'admin+coachtest@example.com', null),
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Pat Lee (1 of 2)', 'Pat Lee (2 of 2)', 'Gym office']);
   });
 });
 
