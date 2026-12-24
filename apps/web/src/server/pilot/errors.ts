@@ -115,9 +115,10 @@ export type LoginHeldElsewhereReason = 'other_organization' | 'platform_owner';
 /**
  * A guard found that the login is another gym's, or the platform owner's.
  *
- * Deliberately NOT a PilotError: its message names the real reason, which only
- * a caller who works across gyms (the platform owner's routes) may be shown. A
- * gym-scoped route passes what it caught through `neutralLoginRefusal`.
+ * Deliberately NOT a PilotError: its message names the real reason. The staff
+ * and athlete-accounts admin routes pass what they catch through
+ * `neutralLoginRefusal`. The platform owner's route does not, and neither does
+ * intake promotion, which is gym-scoped and still answers with this message.
  */
 export class LoginHeldElsewhereError extends Error {
   constructor(message: string, readonly reason: LoginHeldElsewhereReason) {
