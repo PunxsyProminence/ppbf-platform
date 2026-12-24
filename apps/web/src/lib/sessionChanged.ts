@@ -21,8 +21,12 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 // Changes started and not yet ended.
 const running = new Set<string>();
-// Notices already heard: each comes once over each transport.
-const heard = new Set<string>();
+// The highest number heard from each sender: each sending comes once over each
+// transport, and a sender numbers its own in order.
+const heard = new Map<string, number>();
+// This page load, as a sender, and how many it has sent.
+let sender = '';
+let sent = 0;
 let channel: BroadcastChannel | null = null;
 let storageHeard = false;
 // No way to hear other tabs: the name then stays down.
@@ -31,14 +35,15 @@ let deaf = false;
 const tell = () => listeners.forEach((listener) => listener());
 
 /*
- * A message is "<notice> <number>": the notice is "changed", "start:<id>" or
- * "end:<id>", and the random number is that one sending's own.
+ * A message is "<notice> <sender>:<number>": the notice is "changed",
+ * "start:<id>" or "end:<id>"; the sender is a random id, the number its count.
  */
 function receive(message: unknown): void {
-  const [notice, number] = String(message).split(' ');
+  const [notice, stamp = ''] = String(message).split(' ');
+  const [from, number] = stamp.split(':');
   if (number) {
-    if (heard.has(number)) return;
-    heard.add(number);
+    if (Number(number) <= (heard.get(from) ?? 0)) return;
+    heard.set(from, Number(number));
   }
   const [phase, id] = notice.split(':');
   if (id && phase === 'start') running.add(id);
@@ -89,7 +94,10 @@ function listen(): void {
 
 function send(notice: string): void {
   if (typeof window === 'undefined') return;
-  const message = `${notice} ${Math.random().toString(36).slice(2)}`;
+  // randomUUID is missing outside a secure context.
+  sender ||= globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  sent += 1;
+  const message = `${notice} ${sender}:${sent}`;
   listen();
   receive(message);
   // Both ways, whatever this tab listens on: another tab may have only one.
@@ -166,5 +174,7 @@ export function resetSessionChangedForTests(): void {
   deaf = false;
   running.clear();
   heard.clear();
+  sender = '';
+  sent = 0;
   listeners.clear();
 }

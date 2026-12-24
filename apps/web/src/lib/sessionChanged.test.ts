@@ -41,7 +41,7 @@ it('tells this tab and posts to the others, with nothing about anybody', () => {
   announceSessionChange();
 
   expect(listener).toHaveBeenCalledTimes(1);
-  expect(posted).toEqual([expect.stringMatching(/^changed [0-9a-z]+$/)]);
+  expect(posted).toEqual([expect.stringMatching(/^changed [0-9a-z-]+:\d+$/)]);
   // Written too, for a tab that could set up no channel: the same message.
   expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toBe(posted[0]);
 });
@@ -65,7 +65,7 @@ it('without BroadcastChannel uses its own storage key, never the tablet\'s sign-
   listener.mockClear();
 
   expect(Object.keys(window.localStorage)).toEqual(['ppbf.sessionChangedAt']);
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z]+$/);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z-]+:\d+$/);
   window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt' }));
   window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }));
   expect(listener).toHaveBeenCalledTimes(1);
@@ -103,7 +103,7 @@ it('a change holds from its start until its own end, and posts nothing about any
   expect(sessionChanging()).toBe(false);
   expect(posted).toHaveLength(2);
   const [start, end] = posted as string[];
-  expect(start).toMatch(/^start:[0-9a-z]+ [0-9a-z]+$/);
+  expect(start).toMatch(/^start:[0-9a-z]+ [0-9a-z-]+:\d+$/);
   expect(end.split(' ')[0]).toBe(start.split(' ')[0].replace('start:', 'end:'));
   expect(end.split(' ')[1]).not.toBe(start.split(' ')[1]);
 });
@@ -172,18 +172,18 @@ it('hears a window that could set up no channel, and hears each notice once', ()
   const hear = (newValue: string) => window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue }));
 
   // A storage-only sender: nothing arrives on the channel.
-  hear('start:one n1');
+  hear('start:one a:1');
   expect(sessionChanging()).toBe(true);
-  hear('end:one n2');
+  hear('end:one a:2');
   expect(sessionChanging()).toBe(false);
   expect(listener).toHaveBeenCalledTimes(2);
 
   // A sender with both: the channel's copy, then storage's, late.
   const tab = other();
-  tab.postMessage('start:two n3');
-  tab.postMessage('end:two n4');
-  hear('start:two n3');
-  hear('end:two n4');
+  tab.postMessage('start:two b:1');
+  tab.postMessage('end:two b:2');
+  hear('start:two b:1');
+  hear('end:two b:2');
   expect(sessionChanging()).toBe(false);
   expect(listener).toHaveBeenCalledTimes(4);
 });
@@ -210,7 +210,7 @@ it('a channel that cannot be set up falls back to storage, both ways', () => {
   expect(listener).toHaveBeenCalledTimes(1);
 
   announceSessionChange();
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z]+$/);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z-]+:\d+$/);
 });
 
 it('with neither, it reports a change for good, and recovers on a new page', () => {
@@ -232,4 +232,42 @@ it('a failed post or write does not stop the change being announced', async () =
 
   expect(listener).toHaveBeenCalledTimes(2);
   expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^end:/);
+});
+
+it('drops only a sending it has heard: by sender and number together, never by the words', () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  const tab = other();
+  tab.postMessage('changed a:1');
+  tab.postMessage('changed a:2');
+  expect(listener).toHaveBeenCalledTimes(2);
+
+  // Another sender counts from the start too.
+  tab.postMessage('changed b:1');
+  expect(listener).toHaveBeenCalledTimes(3);
+
+  tab.postMessage('changed a:1');
+  tab.postMessage('changed a:2');
+  tab.postMessage('changed b:1');
+  expect(listener).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ['randomUUID', () => '11111111-2222-3333-4444-555555555555'],
+  ['no randomUUID', undefined],
+])('with %s, one sender id for the page load and a rising number', (_label, randomUUID) => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { randomUUID } });
+  try {
+    subscribeSessionChange(jest.fn());
+    announceSessionChange();
+    announceSessionChange();
+  } finally {
+    Object.defineProperty(globalThis, 'crypto', real);
+  }
+
+  const [first, second] = (posted as string[]).map((message) => message.split(' ')[1].split(':'));
+  expect(first[0]).toMatch(randomUUID ? /^11111111-/ : /^[0-9a-z]+-[0-9a-z]+$/);
+  expect(second[0]).toBe(first[0]);
+  expect([first[1], second[1]]).toEqual(['1', '2']);
 });

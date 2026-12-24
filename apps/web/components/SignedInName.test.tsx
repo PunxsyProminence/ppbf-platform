@@ -308,16 +308,14 @@ it.each([
   expect(shown()).toBe('Signed in as Test Person B');
 });
 
-it('asks on every focus while the sign-in mark is there', async () => {
+it('asks afresh on every return of focus', async () => {
   await named();
-  document.cookie = 'ppbf_session_changed=1; Path=/';
   await blur();
   await focus();
   await blur();
   await focus();
 
   expect(fetchMock).toHaveBeenCalledTimes(3);
-  document.cookie = 'ppbf_session_changed=; Max-Age=0; Path=/';
 });
 
 it('drops an answer asked before the change, however late it lands', async () => {
