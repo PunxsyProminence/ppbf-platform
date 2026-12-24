@@ -60,8 +60,9 @@ const DEMOTE_ROLES = [
 
 // The roles the memberships route accepts (MANAGEABLE_ROLES in
 // app/api/pilot/platform/organizations/memberships/route.ts) less its legacy
-// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395).
-const MEMBERSHIP_ROLES = [...INVITABLE_ROLES, { value: 'parent', label: 'Parent' }];
+// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395). No Parent: the route
+// refuses it (OVERWATCH, #3012), which leaves the invite list's own roles.
+const MEMBERSHIP_ROLES = INVITABLE_ROLES;
 
 type ArmedAction =
   | 'invite' | 'athlete' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'

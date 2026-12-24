@@ -124,7 +124,8 @@ describe('POST platform staff provisioning still works for the platform owner', 
   // Audit F-04: guardian invites belong to the gym's organization admin, so
   // the route refuses the role before provisioning is asked. The 18-or-over
   // refusal this case used to pin is still held for that admin's own invite
-  // (staffProvisioning.test.ts, guardianInviteLink.pg.test.ts).
+  // (route.parentRefusal.test.ts, staffProvisioning.test.ts,
+  // guardianInviteLink.pg.test.ts).
   test('a parent invite answers 403 without reaching provisioning, and audits nothing', async () => {
     const response = await POST(post({
       organization_id: 'gym-a',

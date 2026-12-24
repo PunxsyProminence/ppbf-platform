@@ -37,6 +37,12 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+// Only the session is faked, for the route cases at the end of this file.
+jest.mock('./http', () => ({
+  ...jest.requireActual('./http'),
+  requireMicrosoftAuthenticatedPrincipal: jest.fn(),
+}));
+
 jest.setTimeout(180_000);
 
 const PG_USER = 'postgres';
@@ -927,5 +933,80 @@ describe('lane GA: no new guardian link to an athlete 18 or over', () => {
 
     expect(result.guardianLink?.athleteId).toBe(TOMORROW);
     await expect(resolvedChildren(ORG_A, result.accountId)).resolves.toEqual([TOMORROW]);
+  });
+});
+
+// Audit F-04 (#3012). The two ways the platform owner's own routes could make a
+// parent login, run against the real routes and the real schema.
+describe('F-04: the platform owner cannot make a login a parent', () => {
+  type Route = { POST: (request: never) => Promise<Response> };
+
+  async function asPlatformOwner(route: Route, body: Record<string, unknown>): Promise<number> {
+    const { NextRequest } = await import('next/server');
+    const http = await import('./http');
+    jest.mocked(http.requireMicrosoftAuthenticatedPrincipal).mockResolvedValue({
+      accountId: 'f04-platform-owner', organizationId: ORG_B, role: 'platform_owner', authProvider: 'microsoft',
+    } as never);
+    const response = await route.POST(new NextRequest('http://localhost/api/pilot/platform', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }) as never);
+    return response.status;
+  }
+
+  // The role the login holds now, read back, decides what it may open.
+  async function childReadableBy(accountId: string): Promise<boolean> {
+    const account = await client.query<{ role: string }>('select role from pilot.accounts where account_id = $1', [accountId]);
+    const actor = { accountId, organizationId: ORG_A, role: account.rows[0].role } as never;
+    return access.assertActorCanAccessAthlete(actor, 'ath-a1').then(() => true, () => false);
+  }
+
+  test('a guardian re-roled to staff cannot be set back to parent, so the child stays closed to that login', async () => {
+    const staff = await import('@/app/api/pilot/platform/staff/route') as unknown as Route;
+    const memberships = await import('@/app/api/pilot/platform/organizations/memberships/route') as unknown as Route;
+    const email = 'f04-reroled@example.com';
+    await staffProvisioning.createOrUpdateMicrosoftStaffAccount({
+      loginEmail: email,
+      organizationId: ORG_A,
+      role: 'parent',
+      guardian: { athleteId: 'ath-a1', fullName: 'Rerole Parent', relationshipToAthlete: 'mother' },
+    });
+    await expect(childReadableBy(email)).resolves.toBe(true);
+
+    expect(await asPlatformOwner(staff, { organization_id: ORG_A, login_email: email, role: 'staff' })).toBe(200);
+    await expect(childReadableBy(email)).resolves.toBe(false);
+    // The link outlives the re-role, which is why the role must not come back.
+    await expect(resolvedChildren(ORG_A, email)).resolves.toEqual(['ath-a1']);
+
+    expect(await asPlatformOwner(memberships, {
+      organization_id: ORG_A, account_id: email, role: 'parent', active_flag: true,
+    })).toBe(403);
+    expect(await asPlatformOwner(staff, {
+      organization_id: ORG_A,
+      login_email: email,
+      role: 'parent',
+      guardian: { athlete_id: 'ath-a1', full_name: 'Rerole Parent', relationship_to_athlete: 'mother' },
+    })).toBe(403);
+    await expect(childReadableBy(email)).resolves.toBe(false);
+  });
+
+  test('a new staff login cannot be turned into a parent login', async () => {
+    const staff = await import('@/app/api/pilot/platform/staff/route') as unknown as Route;
+    const memberships = await import('@/app/api/pilot/platform/organizations/memberships/route') as unknown as Route;
+    const email = 'f04-two-step@example.com';
+    expect(await asPlatformOwner(staff, { organization_id: ORG_A, login_email: email, role: 'staff' })).toBe(200);
+
+    expect(await asPlatformOwner(memberships, {
+      organization_id: ORG_A, account_id: email, role: 'parent', active_flag: true,
+    })).toBe(403);
+
+    const roles = await client.query(
+      `select a.role as account_role, m.role as membership_role
+         from pilot.accounts a join pilot.organization_memberships m on m.account_id = a.account_id
+        where a.account_id = $1`,
+      [email],
+    );
+    expect(roles.rows).toEqual([{ account_role: 'staff', membership_role: 'staff' }]);
   });
 });

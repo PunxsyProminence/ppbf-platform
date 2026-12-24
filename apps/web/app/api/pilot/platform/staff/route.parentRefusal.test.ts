@@ -112,6 +112,7 @@ describe('F-04: the platform owner cannot create a parent login', () => {
   test.each([
     ['no guardian', { ...PARENT_INVITE, guardian: undefined }],
     ['spaces around the role', { ...PARENT_INVITE, role: ' parent ' }],
+    ["the caller's own gym", { ...PARENT_INVITE, organization_id: 'org-platform' }],
   ])('a parent invite with %s is refused the same way', async (_label, body) => {
     const response = await send(POST, body);
 
@@ -129,9 +130,9 @@ describe('what stays', () => {
     expect(statements).toEqual([]);
   });
 
-  test('the platform owner still provisions an organization admin in the gym named', async () => {
+  test.each(['organization_admin', 'coach', 'board', 'staff', 'volunteer'])('the platform owner still provisions %s in the gym named', async (role) => {
     const response = await send(POST, {
-      organization_id: 'org-b', login_email: 'new-admin@example.org', role: 'organization_admin',
+      organization_id: 'org-b', login_email: 'new-person@example.org', role,
     });
 
     expect(response.status).toBe(200);
@@ -148,5 +149,20 @@ describe('what stays', () => {
     expect(statements.some((sql) => sql.includes('from pilot.athletes'))).toBe(true);
     expect(statements.some((sql) => sql.startsWith('insert into pilot.accounts'))).toBe(true);
     expect(statements.some((sql) => sql.startsWith('insert into pilot.guardian_links'))).toBe(true);
+  });
+
+  // The answer route.test.ts used to pin on the platform route.
+  test("the organization admin's invite for an athlete 18 or over is still a 403 with GUARDIAN_LINK_ENDED, and no link", async () => {
+    as('organization_admin', 'org-b');
+    athleteRows = [{ athlete_id: 'ath-1', deleted: false, dob: '1990-01-01' }];
+
+    const response = await send(ORG_ADMIN_POST, PARENT_INVITE);
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: 'Forbidden: this athlete is 18 or older; guardian access has ended',
+      code: 'GUARDIAN_LINK_ENDED',
+    });
+    expect(statements.some((sql) => sql.startsWith('insert into pilot.guardian_links'))).toBe(false);
   });
 });
