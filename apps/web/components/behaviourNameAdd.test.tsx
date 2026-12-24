@@ -23,17 +23,17 @@ const ROW = {
 
 const respond = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body }) as Response;
 
-interface Call { url: string; method: string; body: Record<string, unknown> | null }
+interface Call { url: string; method: string; body: Record<string, unknown> | null; credentials?: string }
 let calls: Call[];
 
-interface Server { names?: unknown[]; skillCodes?: unknown; list?: () => Response; save?: () => Response | Promise<Response> }
+interface Server { names?: unknown[]; skillCodes?: unknown; list?: () => Response | Promise<Response>; save?: () => Response | Promise<Response> }
 
 /** The routes as the screen sees them: the saved name is on the list from the next read. */
 function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list, save }: Server = {}) {
   calls = [];
   let saved = false;
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const call: Call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null };
+    const call: Call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null, credentials: init?.credentials };
     calls.push(call);
     if (call.url === KEYS && call.method === 'POST') {
       const answer = await (save ? save() : respond({ ok: true, key: NEW }, 201));
@@ -80,6 +80,7 @@ test('with no active name yet, a coach adds one and can open a window and tap it
   await fill('Steps out after the cross', 'SK-STANCE-01');
   await press('Save the name');
   expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01' }]);
+  expect(posts()[0].credentials).toBe('include');
   expect(screen.getByText('Added: Steps out after the cross')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
@@ -147,7 +148,7 @@ test.each([
   expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
 });
 
-test('a second press while the save is out sends nothing more', async () => {
+test('while the save is out: no second save, no window opened on the old list, nothing typed or picked to lose', async () => {
   let answer: (response: Response) => void = () => {};
   serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
   await showList();
@@ -155,7 +156,13 @@ test('a second press while the save is out sends nothing more', async () => {
   await press('Save the name');
   await press('Save the name');
   expect(posts()).toHaveLength(1);
+  expect(screen.getByRole('button', { name: 'Open the window' })).toBeDisabled();
+  expect(screen.getByLabelText('Behaviour')).toBeDisabled();
+  expect(screen.getByLabelText('New behaviour name')).toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Skill')).toBeDisabled();
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
+  expect(screen.getByLabelText('Behaviour')).toBeEnabled();
   expect(screen.getByText(`Added: ${NEW.label}`)).toBeInTheDocument();
 });
 
@@ -170,6 +177,38 @@ test('an answer for a panel since hidden and opened again changes nothing on it'
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
   expect(screen.queryByText(/^Added:/)).toBeNull();
+  // The panel is not left busy by the dropped answer.
+  expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
+});
+
+test('a second read that lands after the panel was hidden and opened again changes nothing on it', async () => {
+  let land: (response: Response) => void = () => {};
+  let reads = 0;
+  serve({
+    list: () => {
+      reads += 1;
+      return reads === 1 ? new Promise<Response>((resolve) => { land = resolve; }) : respond({ ok: true, keys: [OLD, NEW], skillCodes: ['SK-JAB-01'] });
+    },
+  });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  await act(async () => land(respond({ ok: true, keys: [OLD, NEW] })));
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+});
+
+test('a name cannot be saved while a window is being opened', async () => {
+  serve();
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input) === WINDOWS && init?.method === 'POST'
+    ? new Promise<Response>(() => {})
+    : answered(input, init))) as unknown as typeof fetch;
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Open the window');
+  expect(screen.getByRole('button', { name: 'Save the name' })).toBeDisabled();
 });
 
 test('a caller the route refuses the list to is offered no form', async () => {

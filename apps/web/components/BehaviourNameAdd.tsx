@@ -13,14 +13,17 @@ import { apiBase } from '@/lib/apiBase';
 
 export interface AddedBehaviourName { behaviour_key: string; label: string; status: string }
 
-export default function BehaviourNameAdd({ skillCodes, onAdded }: {
+export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: {
   skillCodes: string[];
+  // The panel's own busy flag: while a name is saving, no window is opened or joined on the old list
+  // and nothing typed or picked can be replaced by the answer.
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
   onAdded: (name: AddedBehaviourName) => Promise<void>;
 }) {
   const [shown, setShown] = useState(false);
   const [label, setLabel] = useState('');
   const [skillId, setSkillId] = useState('');
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const id = useId();
   // The panel this form sits on can be hidden or moved on while a save is out: that answer is dropped.
@@ -32,7 +35,7 @@ export default function BehaviourNameAdd({ skillCodes, onAdded }: {
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    setBusy(true);
+    onBusy(true);
     setMessage('Saving…');
     const unknown = 'It is not known whether the name was added. Saving it again will not add it twice.';
     try {
@@ -53,8 +56,10 @@ export default function BehaviourNameAdd({ skillCodes, onAdded }: {
       }
     } catch {
       setMessage(unknown);
+    } finally {
+      // Released even when this form has gone: the flag belongs to the panel.
+      onBusy(false);
     }
-    setBusy(false);
   };
 
   return (
@@ -66,11 +71,11 @@ export default function BehaviourNameAdd({ skillCodes, onAdded }: {
       {shown ? (
         <form id={`${id}-add`} className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void save(event)}>
           <div className="flex flex-col"><label htmlFor={`${id}-label`}>New behaviour name</label>
-            <input id={`${id}-label`} className="input input--kiosk" type="text" value={label}
+            <input id={`${id}-label`} className="input input--kiosk" type="text" value={label} readOnly={busy}
               onChange={(event) => setLabel(event.target.value)} />
           </div>
           <div className="flex flex-col"><label htmlFor={`${id}-skill`}>Skill</label>
-            <select id={`${id}-skill`} className="select input--kiosk" value={skillId}
+            <select id={`${id}-skill`} className="select input--kiosk" value={skillId} disabled={busy}
               onChange={(event) => setSkillId(event.target.value)}>
               <option value="">Pick a skill</option>
               {skillCodes.map((code) => <option key={code} value={code}>{code}</option>)}

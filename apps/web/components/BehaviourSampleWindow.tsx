@@ -339,7 +339,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
               {view.names.some((name) => name.status === 'active') ? (
                 <form className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void open(event)}>
                   <div className="flex flex-col"><label htmlFor={`${id}-name`}>Behaviour</label>
-                    <select id={`${id}-name`} className="select input--kiosk" value={form.behaviourKey}
+                    <select id={`${id}-name`} className="select input--kiosk" value={form.behaviourKey} disabled={busy}
                       onChange={(event) => setForm({ ...form, behaviourKey: event.target.value })}>
                       {view.names.filter((name) => name.status === 'active').map((name) => (
                         <option key={name.behaviour_key} value={name.behaviour_key}>{name.label}</option>
@@ -367,7 +367,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
               ) : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
-              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} onAdded={nameAdded} /> : null}
+              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy} onBusy={setBusy} onAdded={nameAdded} /> : null}
             </>
           ) : null}
 
