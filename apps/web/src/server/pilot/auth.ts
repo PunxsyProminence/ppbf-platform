@@ -25,6 +25,7 @@ import { seedDefaultClearanceTypes } from './clearanceTypeSeeds';
 import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne, withTransaction } from './db';
+import { ownNameColumns, type OwnNameColumns } from './sessionDisplayName';
 import { ConflictError, ValidationError } from './errors';
 import { DEFAULT_FIRST_LOGIN_PIN, assertChosenPinAllowed, validatePinPolicy } from './pinPolicy';
 
@@ -103,6 +104,8 @@ export interface PilotPrincipal {
    * fixtures need not restate it.
    */
   signInMethod?: SignInMethod | null;
+  /** Only on a session resolved with the name columns (sessionDisplayName.ts). */
+  ownName?: OwnNameColumns;
 }
 
 /**
@@ -623,8 +626,8 @@ const labellingTokenHash = (token: string): string => `labelling:${hashToken(tok
  * `is distinct from` still admits a null method, and the query reads no
  * column the 4a-m migration added, so it runs before that migration too.
  */
-export async function resolvePrincipal(request: NextRequest): Promise<PilotPrincipal | null> {
-  return (await readSession(request, false))?.principal ?? null;
+export async function resolvePrincipal(request: NextRequest, withOwnName = false): Promise<PilotPrincipal | null> {
+  return (await readSession(request, false, withOwnName))?.principal ?? null;
 }
 
 /**
@@ -640,6 +643,7 @@ export async function resolveLabellingPrincipal(request: NextRequest): Promise<L
 async function readSession(
   request: NextRequest,
   admitLabelling: boolean,
+  withOwnName = false,
 ): Promise<{ principal: PilotPrincipal; labellingModeId: string | null; expiresAt: Date | null } | null> {
   const token = request.cookies.get(PILOT_SESSION_COOKIE)?.value;
   if (!token) {
@@ -668,7 +672,7 @@ async function readSession(
     sign_in_method: SignInMethod | null;
     labelling_mode_id: string | null;
     session_expires_at: Date | null;
-  }>(
+  } & OwnNameColumns>(
     `select
        ${admitLabelling
     ? 'st.labelling_mode_id, st.expires_at as session_expires_at'
@@ -702,7 +706,7 @@ async function readSession(
          from pilot.board_seats bs
          where bs.organization_id = coalesce(st.organization_id, a.organization_id)
            and bs.account_id = a.account_id
-       ) as holds_board_seat
+       ) as holds_board_seat${withOwnName ? ownNameColumns() : ''}
      from pilot.session_tokens st
      join pilot.accounts a on a.account_id = st.account_id
      left join pilot.organizations o on o.organization_id = coalesce(st.organization_id, a.organization_id)
@@ -811,6 +815,12 @@ async function readSession(
     // never asked the question and does not need the answer.
     pinAuthPermitted: row.auth_provider === 'ppbf_local',
     signInMethod: row.sign_in_method ?? null,
+    ...(withOwnName ? { ownName: {
+      own_athlete_name: row.own_athlete_name,
+      own_parent_name: row.own_parent_name,
+      own_staff_name: row.own_staff_name,
+      own_login_email: row.own_login_email,
+    } } : {}),
   };
   return { principal, labellingModeId, expiresAt: labellingModeId ? row.session_expires_at : null };
 }

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 import { apiBase } from '@/lib/apiBase';
-import { announceSessionChange } from '@/src/lib/sessionChanged';
+import { changingSession } from '@/src/lib/sessionChanged';
 import { useFocusOnStepChange } from '@/src/lib/useFocusOnStepChange';
 import { DEFAULT_PIN_LENGTH, PIN_RULE_SUMMARY } from '@/src/server/pilot/pinPolicy';
 
@@ -126,12 +126,12 @@ function ActivatePageContent() {
 
     setSubmitting(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/activate`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/activate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({ code, pin }),
-      });
+      }));
 
       const payload = (await response.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -166,7 +166,6 @@ function ActivatePageContent() {
       setStage('done');
 
       if (payload.signed_in) {
-        announceSessionChange();
         router.refresh();
       }
     } catch (submitError) {

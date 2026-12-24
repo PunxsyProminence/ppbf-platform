@@ -1,5 +1,5 @@
 import { apiBase } from '@/lib/apiBase';
-import { announceSessionChange } from './sessionChanged';
+import { changingSession } from './sessionChanged';
 
 /**
  * Sign-outs this page sent that have not answered yet (SIGNOUT-3). Their
@@ -27,9 +27,6 @@ const unanswered = new Set<Promise<boolean>>();
 export function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> {
   const ended = sendSignOut(fetcher);
   unanswered.add(ended);
-  void ended.then((done) => {
-    if (done) announceSessionChange();
-  });
   void ended.finally(() => unanswered.delete(ended));
   return ended;
 }
@@ -50,11 +47,11 @@ export async function signOutsAnswered(): Promise<void> {
 
 async function sendSignOut(fetcher: typeof fetch): Promise<boolean> {
   try {
-    const response = await fetcher(`${apiBase()}/api/pilot/auth/logout`, {
+    const response = await changingSession(fetcher(`${apiBase()}/api/pilot/auth/logout`, {
       method: 'POST',
       credentials: 'include',
       keepalive: true,
-    });
+    }));
     return response.ok || response.status === 401;
   } catch {
     return false;

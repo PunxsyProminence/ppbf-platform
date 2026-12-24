@@ -1,6 +1,7 @@
 /*
- * "Who is signed in on this browser may have changed." It says nothing about
- * anybody: no name, no account id. Whoever shows a person asks the server again.
+ * "Who is signed in on this browser may be changing." It says nothing about
+ * anybody: no name, no account id. A best-effort speed-up only: what keeps a
+ * wrong name off the screen is SignedInName's own focus rule.
  */
 const CHANNEL = 'ppbf-session-changed';
 // Written only where there is no BroadcastChannel. Deliberately not the gym
@@ -10,7 +11,6 @@ const FALLBACK_KEY = 'ppbf.sessionChangedAt';
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let channel: BroadcastChannel | null = null;
-let toldThisDocument = false;
 
 function openChannel(): BroadcastChannel | null {
   if (!channel && typeof BroadcastChannel === 'function') {
@@ -20,28 +20,31 @@ function openChannel(): BroadcastChannel | null {
   return channel;
 }
 
-/** Tells this tab (except `from`, who saw it) and every other tab. */
-export function announceSessionChange(from?: Listener): void {
+/** Tells this tab and every other tab. */
+export function announceSessionChange(): void {
   if (typeof window === 'undefined') return;
-  toldThisDocument = true;
-  listeners.forEach((listener) => {
-    if (listener !== from) listener();
-  });
+  listeners.forEach((listener) => listener());
   try {
     const open = openChannel();
     if (open) open.postMessage('changed');
     else window.localStorage.setItem(FALLBACK_KEY, String(Date.now()));
   } catch {
-    // Other tabs find out at their next focus or refresh.
+    // Other tabs ask again when they next gain focus.
   }
 }
 
 /**
- * The first signed-in answer of a freshly loaded page tells the others once:
- * a Microsoft sign-in is a server redirect, so this is its only sign.
+ * Wraps a request that may change who is signed in: says so as it goes out,
+ * and again however it ends, since a failed answer does not prove nothing
+ * changed (a gateway can fail after the server acted).
  */
-export function announceFirstAnswer(from?: Listener): void {
-  if (!toldThisDocument) announceSessionChange(from);
+export async function changingSession<T>(request: Promise<T>): Promise<T> {
+  announceSessionChange();
+  try {
+    return await request;
+  } finally {
+    announceSessionChange();
+  }
 }
 
 export function subscribeSessionChange(listener: Listener): () => void {
@@ -61,6 +64,5 @@ export function subscribeSessionChange(listener: Listener): () => void {
 export function resetSessionChangedForTests(): void {
   channel?.close();
   channel = null;
-  toldThisDocument = false;
   listeners.clear();
 }

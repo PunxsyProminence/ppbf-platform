@@ -326,7 +326,7 @@ export default function GlobalRoleHeader() {
               shorthand, which would beat the ladder size every other control on
               this bar uses. */}
           <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-[var(--s2)]">
-            <SignedInName role={session.role} pathname={pathname} />
+            <SignedInName key={`name:${session.role}:${pathname}`} role={session.role} />
             <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border border-[color:var(--brass-700)] bg-[rgba(0,0,0,.4)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--brass-200)] shadow-[inset_0_1px_0_rgb(var(--brass-300-rgb)_/_.16)]">
               {roleWords(session.role)}
             </span>

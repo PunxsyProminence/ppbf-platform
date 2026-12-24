@@ -6,7 +6,7 @@ import Link from 'next/link';
 
 import { persistAuthoritativeRoleSession, loadAuthoritativeRoleSession } from '@/components/roleSession';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
-import { announceSessionChange } from '@/src/lib/sessionChanged';
+import { changingSession } from '@/src/lib/sessionChanged';
 import { apiBase } from '@/lib/apiBase';
 import { PASSWORD_RULE_SUMMARY } from '@/src/server/pilot/passwordPolicy';
 
@@ -84,16 +84,15 @@ function PasswordPrompt({ onDone }: { onDone: () => void }) {
     let outcome = 'Could not save the password right now. You can skip this and try from a new link later.';
     let tooOld = false;
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/password/set`, {
+      const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/password/set`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
-      });
+      }));
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: unknown; code?: unknown };
 
       if (response.ok && payload.ok) {
-        announceSessionChange();
         setSaved(true);
         return;
       }
@@ -264,12 +263,12 @@ function LinkPageContent() {
 
     (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/auth/magic-link/consume`, {
+        const response = await changingSession(fetch(`${apiBase()}/api/pilot/auth/magic-link/consume`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token }),
-        });
+        }));
 
         const payload = (await response.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -296,8 +295,6 @@ function LinkPageContent() {
           setError(REASON_COPY[payload.reason ?? ''] ?? 'That sign-in link did not work. Ask for a new one.');
           return;
         }
-
-        announceSessionChange();
 
         // The session cookie is set; ask the server who we are rather than
         // trusting the response body, the same way every other sign-in path
