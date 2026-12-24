@@ -121,7 +121,7 @@ describe('an athlete', () => {
     expect(screen.getByRole('region', { name: 'On the floor' }).getAttribute('aria-busy')).toBe('false');
   });
 
-  const STARTED = 'Start training does not count you here. A class check-in counts once class starts; your coach can also mark you.';
+  const STARTED = "Start training does not count you here. A check-in for today's class counts once class starts, unless that class is cancelled. Your coach can also mark you.";
 
   test.each([
     ['not counted and training started', { state: 'read', onTheFloor: false } as const, true, 1],

@@ -51,7 +51,7 @@ export const ON_THE_FLOOR_FAMILY_WORDS = {
   youFailed: "Whether you're on the floor could not be checked just now.",
   /* Under youNot, only once training was started today (UI walk U-08): a
      started session is not a floor mark (onTheFloor.ts reads runs and the register). */
-  youStartedNotCounted: 'Start training does not count you here. A class check-in counts once class starts; your coach can also mark you.',
+  youStartedNotCounted: "Start training does not count you here. A check-in for today's class counts once class starts, unless that class is cancelled. Your coach can also mark you.",
 } as const;
 
 function answerFits(reader: Props['reader'], value: unknown): value is readonly string[] | boolean {

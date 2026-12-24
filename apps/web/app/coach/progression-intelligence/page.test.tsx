@@ -1075,7 +1075,78 @@ describe('assigning a drill requires an operational drill', () => {
       fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } });
     });
     await refuse();
-    expect(screen.getByText('Refused: no cue. (this was for athlete-001)')).toBeTruthy();
+    expect(screen.getByText('Refused: no cue. Drill: Rear-foot pivot (this was for athlete-001)')).toBeTruthy();
+  });
+
+  test('a refusal that lands after the coach left and came back is still said', async () => {
+    const refuse = await submitHeld();
+    for (const id of ['athlete-002', 'athlete-001']) {
+      await act(async () => {
+        fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: id } });
+      });
+    }
+    await refuse();
+    expect(screen.getByText('Refused: no cue. Drill: Rear-foot pivot (this was for athlete-001)')).toBeTruthy();
+  });
+
+  const OTHER = { ...DRILL, drill_id: 'drill-other', name: 'Other drill' };
+  const picker = () => screen.getByLabelText('Drill') as HTMLSelectElement;
+
+  /** The form open with a gap chosen and Rear-foot pivot picked; `drills` is what the next read answers. */
+  async function pickThenRefresh(drills: unknown[], posts: Array<Record<string, unknown>>) {
+    await renderWithAthlete(assignFetch(drills, posts));
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+    fireEvent.change(picker(), { target: { value: 'drill-pivot' } });
+    return async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+  }
+
+  test.each([
+    ['now blocked', [{ ...DRILL, needs_cue: true }, OTHER], '"Rear-foot pivot" was cleared: it now needs a coaching cue.'],
+    ['retired', [{ ...DRILL, active: false }, OTHER], '"Rear-foot pivot" was cleared: it is no longer in the gym\'s drill list.'],
+    ['missing', [OTHER], '"Rear-foot pivot" was cleared: it is no longer in the gym\'s drill list.'],
+  ])('a refresh that finds the picked drill %s clears it, says why, and sends nothing', async (_label, after, note) => {
+    const drills: unknown[] = [DRILL, OTHER];
+    const posts: Array<Record<string, unknown>> = [];
+    const refresh = await pickThenRefresh(drills, posts);
+    drills.splice(0, drills.length, ...after);
+    await refresh();
+
+    expect(picker().value).toBe('');
+    expect(screen.getByText(note).getAttribute('role')).toBe('status');
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+    expect(posts).toHaveLength(0);
+  });
+
+  test('a refresh that still offers the picked drill keeps it', async () => {
+    const drills: unknown[] = [{ ...DRILL, needs_cue: false }, { ...OTHER, needs_cue: true }];
+    const refresh = await pickThenRefresh(drills, []);
+    drills.splice(0, drills.length, DRILL, OTHER);
+    await refresh();
+
+    expect(picker().value).toBe('drill-pivot');
+    expect(screen.queryByText(/was cleared/)).toBeNull();
+  });
+
+  test('a blocked drill forced into the picker is not sent', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    await openAssignForm([DRILL, blocked], posts);
+    fireEvent.change(picker(), { target: { value: 'drill-nocue' } });
+    await act(async () => {
+      fireEvent.click(assignButton());
+    });
+    expect(posts).toHaveLength(0);
+    expect(picker().value).toBe('');
+    expect(screen.getByText('"No cue yet" was cleared: it now needs a coaching cue.')).toBeTruthy();
   });
 
   test('a gym with no drills gets a truthful empty state, not a form that can never submit', async () => {

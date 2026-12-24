@@ -460,6 +460,12 @@ export default function CoachProgressionIntelligencePage() {
   // the first mount; then the id or null until the roster answers.
   const arrivalAthleteRef = useRef<string | null | undefined>(undefined);
 
+  // The picked drill, for the two answers that arrive later: a drill read that no longer offers it,
+  // and an assign refusal for a form that has since closed or changed.
+  const selectedDrillRef = useRef<{ id: string; name: string } | null>(null);
+  const selectionEpochRef = useRef(0);
+  const [clearedDrillNote, setClearedDrillNote] = useState('');
+
   // A drill opened for one athlete's work is closed when the coach moves to
   // another athlete, so it cannot reappear, expanded and unasked, on the way
   // back -- and its read, if still in flight, is cancelled with it.
@@ -472,6 +478,8 @@ export default function CoachProgressionIntelligencePage() {
     setGapMoveFailure(null);
     setCancelNotice('');
     setAssignError(null);
+    setClearedDrillNote('');
+    selectionEpochRef.current += 1;
     setWatched(null);
     setWatchedFailure(null);
     setWatchedSavedEarlier(null);
@@ -555,6 +563,10 @@ export default function CoachProgressionIntelligencePage() {
   // Read on load, again on return to the page and when the assign form opens, so which drills need a cue
   // is current (UI walk U-02). A later read that fails keeps the list already shown.
   const drillsReadRef = useRef(false);
+  useEffect(() => {
+    const picked = drills.find((d) => d.drill_id === assignForm.drill_id);
+    selectedDrillRef.current = picked ? { id: picked.drill_id, name: picked.name } : null;
+  }, [drills, assignForm.drill_id]);
   const loadDrills = useCallback(async (signal: AbortSignal) => {
     try {
       const res = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include', signal });
@@ -562,7 +574,17 @@ export default function CoachProgressionIntelligencePage() {
       const data = (await res.json()) as { items?: DrillLibraryItem[] };
       if (signal.aborted) return;
       drillsReadRef.current = true;
-      setDrills((data.items ?? []).filter((d) => d.active !== false));
+      const next = (data.items ?? []).filter((d) => d.active !== false);
+      setDrills(next);
+      const selected = selectedDrillRef.current;
+      const found = selected ? next.find((d) => d.drill_id === selected.id) : undefined;
+      if (selected && (!found || found.needs_cue)) {
+        selectedDrillRef.current = null;
+        setAssignForm((prev) => ({ ...prev, drill_id: '' }));
+        setClearedDrillNote(found
+          ? `"${found.name}" was cleared: it now needs a coaching cue.`
+          : `"${selected.name}" was cleared: it is no longer in the gym's drill list.`);
+      }
       setDrillsLoaded(true);
       setDrillsLoadFailed(false);
     } catch {
@@ -873,7 +895,17 @@ export default function CoachProgressionIntelligencePage() {
       setAssignError({ athleteId: selectedAthlete, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message: 'Select a gap and a drill from this gym\'s library' });
       return;
     }
+    // Never send a drill the list no longer offers.
+    const chosenDrill = drills.find((d) => d.drill_id === assignForm.drill_id);
+    if (!chosenDrill || chosenDrill.needs_cue) {
+      setAssignForm((prev) => ({ ...prev, drill_id: '' }));
+      setClearedDrillNote(chosenDrill
+        ? `"${chosenDrill.name}" was cleared: it now needs a coaching cue.`
+        : 'The chosen drill was cleared: it is no longer in the gym\'s drill list.');
+      return;
+    }
     const athleteId = selectedAthlete;
+    const submittedEpoch = selectionEpochRef.current;
     setBusy(true);
     try {
       // drill_id and nothing that names the drill in words -- the server
@@ -925,8 +957,14 @@ export default function CoachProgressionIntelligencePage() {
       await reloadAthleteData(athleteId);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to assign drill';
-      if (selectedAthleteRef.current === athleteId) setAssignError({ athleteId, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message });
-      else setErrorMessage(failureFor(athleteId, message));
+      // Beside the button only while the form that sent it is still there with that drill. Otherwise
+      // (another athlete, away and back, or the drill cleared) it is said at the top, naming both.
+      if (selectionEpochRef.current === submittedEpoch && selectedDrillRef.current?.id === chosenDrill.drill_id) {
+        setAssignError({ athleteId, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message });
+      } else {
+        const name = roster.find((row) => row.athlete_id === athleteId)?.full_name || athleteId;
+        setErrorMessage(`${message} Drill: ${chosenDrill.name} (this was for ${name})`);
+      }
     } finally {
       setBusy(false);
     }
@@ -1377,6 +1415,7 @@ export default function CoachProgressionIntelligencePage() {
                         instruction.close({ returnFocus: false });
                       }
                       setAssignError(null);
+                      setClearedDrillNote('');
                       if (!showAssignForm) reloadDrills();
                       setShowAssignForm((v) => !v);
                       if (!showAssignForm && openGaps.length === 1) {
@@ -1540,7 +1579,7 @@ export default function CoachProgressionIntelligencePage() {
                     <select
                       id="library-pick"
                       value={assignForm.drill_id}
-                      onChange={(e) => { setAssignError(null); onLibraryPick(e.target.value); }}
+                      onChange={(e) => { setAssignError(null); setClearedDrillNote(''); onLibraryPick(e.target.value); }}
                       className="select"
                       required
                       disabled={busy}
@@ -1553,6 +1592,7 @@ export default function CoachProgressionIntelligencePage() {
                         </option>
                       ))}
                     </select>
+                    {clearedDrillNote && <p role="status" className="t-body font-semibold">{clearedDrillNote}</p>}
                     {blockedDrills.length > 0 && (
                       <p id="assign-blocked-drills" className="t-muted text-[length:var(--t-xs)]">
                         {allDrillsBlocked ? 'No drill can be assigned yet. Each needs' : `Cannot be assigned until ${blockedDrills.length === 1 ? 'it has' : 'they have'}`}{' '}

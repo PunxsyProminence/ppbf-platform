@@ -942,6 +942,21 @@ describe('the opening screen (lane AS-8)', () => {
       expect(await screen.findByText("You're on the floor now.")).toBeTruthy();
     });
 
+    test('no Start training line when today\'s only class is cancelled', async () => {
+      todaysClass('cancelled', null);
+      storedSessions = [openSessionRow({ created_at: new Date().toISOString() })];
+      const base = global.fetch;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+        String(input).includes('/api/pilot/on-the-floor')
+          ? jsonResponse({ ok: true, on_the_floor: false })
+          : base(input, init)
+      )) as unknown as typeof fetch;
+      await renderAsOpened();
+      expect(await screen.findByText('This class is cancelled.')).toBeTruthy();
+      expect(await screen.findByText("You're not counted on the floor right now.")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByText(/Start training does not count you here/)).toBeNull());
+    });
+
     test('a training session started today adds the Start training line under "not counted"', async () => {
       storedSessions = [openSessionRow({ created_at: new Date().toISOString() })];
       const base = global.fetch;
@@ -951,7 +966,7 @@ describe('the opening screen (lane AS-8)', () => {
           : base(input, init)
       )) as unknown as typeof fetch;
       await renderAsOpened();
-      expect(await screen.findByText('Start training does not count you here. A class check-in counts once class starts; your coach can also mark you.')).toBeTruthy();
+      expect(await screen.findByText("Start training does not count you here. A check-in for today's class counts once class starts, unless that class is cancelled. Your coach can also mark you.")).toBeTruthy();
     });
   });
 

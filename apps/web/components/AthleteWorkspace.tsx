@@ -3576,7 +3576,12 @@ export default function AthleteWorkspace() {
      false after a check-out. */
   const gymToday = gymDayIso(new Date());
   const checkedOutToday = storedSessions.some((session) => session.completed && gymDayIso(session.createdAt) === gymToday);
-  const trainingStartedToday = storedSessions.some((session) => gymDayIso(session.createdAt) === gymToday);
+  /* The floor line's "Start training does not count you here" sentence (U-08): after a start today,
+     and not where the only class today is cancelled, which no check-in can count. */
+  const onlyClassCancelled = imHereState.read.state === 'read' && imHereState.read.open.length === 0
+    && imHereState.read.classes.length > 0 && imHereState.read.classes.every((klass) => klass.status === 'cancelled');
+  const trainingStartedToday = !onlyClassCancelled
+    && storedSessions.some((session) => gymDayIso(session.createdAt) === gymToday);
   /* When the latest of today's check-outs happened: checked_out_at, the same
      stamp the session details show. updated_at is not it -- an auto-close
      writes updated_at at the sweep time. A session with no checked_out_at
