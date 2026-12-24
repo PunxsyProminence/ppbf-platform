@@ -10,26 +10,27 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - Nothing was found that works while signed out beyond the public pages and the routes with their own credential (TV pairing code, emailed link, research-bridge token), which are in the table.
 - No path was found by which a member of one gym reads the CONTENT of another gym's records. Three findings give a gym admin one bit about another gym (an account id or email address has a login somewhere: F-06, F-13; F-08 likewise for a coach), and the platform-owner findings (F-04, F-05, F-14) are that role writing into a gym it names. One question (section 5) is a staging-fenced export that an account with master SHADOW access can read for every gym.
 - The two CRITICAL findings are inside one gym: a family or athlete receiving another child's name and id (F-01, F-11).
-- By the letter of the brief F-04 is also CRITICAL; it is graded HIGH with the reason given, and was posted to App Overwatch as a CRITICAL question so the grade is theirs to set.
+- By the letter of the brief F-04 is also CRITICAL; it was graded HIGH with the reason given and posted to App Overwatch as a CRITICAL question. App Overwatch answered: HIGH.
+- App Overwatch has ruled on F-02, F-03, F-04, F-05, F-11, F-14 and the platform-owner half of F-12: each is "ruled; fix owed", not accepted, and the fixes are separate work, not this pull request. F-07 and the board half of F-12 are with the owner. F-01 has no answer yet. The answers are PR comments on #2997; each finding quotes its own.
 - The staging-only development sign-in refuses production (section 6).
 - Feature switches: every switch found is off when unset except four, all listed in section 6: SHADOW personalization (F-07), the wall name mode (initials, F-12), the per-gym email-alert tick (sends nothing by itself) and one Library quality gate that is on by design and opens nothing.
 
-| ID | Severity | Route | What | Test |
-|---|---|---|---|---|
-| F-01 | CRITICAL | `POST /api/pilot/coach/one-percent-club` | An athlete login reads another athlete's full name and 1% Club standing through the nominate action | yes |
-| F-02 | HIGH | `GET /api/pilot/shadow/evidence/review` | The platform owner is sent gym-shelf documents filed against an athlete (document name and athlete id) | yes |
-| F-03 | HIGH | `PATCH /api/pilot/shadow/evidence/review` | The platform owner can approve, reject or complete indexing of a gym document filed against an athlete | yes |
-| F-04 | HIGH | `POST /api/pilot/platform/staff` | The platform owner can create a parent login linked to a named athlete in any gym | yes |
-| F-05 | HIGH | `POST /api/pilot/platform/athlete-shell` | The platform owner binds a login to an athlete record in any gym and learns whether the athlete id exists and already has a login | yes |
-| F-06 | MEDIUM | `POST /api/pilot/safety-flags` | An organization admin can file a safety flag naming an account of another gym; the answer tells whether an account id exists anywhere | no (below HIGH) |
-| F-07 | MEDIUM | `GET /api/pilot/shadow/unlocks`<br>`POST /api/pilot/shadow/unlocks` | SHADOW personalization is on by default for a gym and switches itself on per account | no (below HIGH) |
-| F-08 | LOW | `POST /api/pilot/coach/floor-groups` | add_group stores a coach account id from the request without checking it is a coach of the gym | no (below HIGH) |
-| F-09 | LOW | `POST /api/pilot/shadow/formulas/observations` | A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row | no (below HIGH) |
-| F-10 | LOW | `POST /api/pilot/goals/get`<br>`POST /api/pilot/sessions/get`<br>`POST /api/pilot/intake/cases/get`<br>`POST /api/pilot/goals/update`<br>`POST /api/pilot/goals` | Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else | no (below HIGH) |
-| F-11 | CRITICAL | `GET /api/pilot/achievements/mentorships` | A parent or athlete reading their own mentorship pairings is sent the other child's athlete id, full name and the coach's pairing note | yes |
-| F-12 | MEDIUM | `GET /api/pilot/wall-of-names` | Every signed-in role, board and platform owner included, is sent one entry per child of the gym: initials, the year they joined and whether they still train | no (below HIGH) |
-| F-13 | MEDIUM | `POST /api/pilot/admin/staff`<br>`POST /api/pilot/admin/athlete-accounts` | An organization admin learns whether an email address or account id already holds a login at another gym | no (below HIGH) |
-| F-14 | MEDIUM | `POST /api/pilot/admin/gym-capabilities` | The platform owner can overwrite any gym's capability switches by naming the gym in the request | no (below HIGH) |
+| ID | Severity | Route | What | Test | Status |
+|---|---|---|---|---|---|
+| F-01 | CRITICAL | `POST /api/pilot/coach/one-percent-club` | An athlete login reads another athlete's full name and 1% Club standing through the nominate action | yes | OPEN |
+| F-02 | HIGH | `GET /api/pilot/shadow/evidence/review` | The platform owner is sent gym-shelf documents filed against an athlete (document name and athlete id) | yes | RULED; FIX OWED |
+| F-03 | HIGH | `PATCH /api/pilot/shadow/evidence/review` | The platform owner can approve, reject or complete indexing of a gym document filed against an athlete | yes | RULED; FIX OWED |
+| F-04 | HIGH | `POST /api/pilot/platform/staff` | The platform owner can create a parent login linked to a named athlete in any gym | yes | RULED; FIX OWED |
+| F-05 | HIGH | `POST /api/pilot/platform/athlete-shell` | The platform owner binds a login to an athlete record in any gym and learns whether the athlete id exists and already has a login | yes | RULED; FIX OWED |
+| F-06 | MEDIUM | `POST /api/pilot/safety-flags` | An organization admin can file a safety flag naming an account of another gym; the answer tells whether an account id exists anywhere | no (below HIGH) | not asked |
+| F-07 | MEDIUM | `GET /api/pilot/shadow/unlocks`<br>`POST /api/pilot/shadow/unlocks` | SHADOW personalization is on by default for a gym and switches itself on per account | no (below HIGH) | OPEN; WITH THE OWNER |
+| F-08 | LOW | `POST /api/pilot/coach/floor-groups` | add_group stores a coach account id from the request without checking it is a coach of the gym | no (below HIGH) | not asked |
+| F-09 | LOW | `POST /api/pilot/shadow/formulas/observations` | A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row | no (below HIGH) | not asked |
+| F-10 | LOW | `POST /api/pilot/goals/get`<br>`POST /api/pilot/sessions/get`<br>`POST /api/pilot/intake/cases/get`<br>`POST /api/pilot/goals/update`<br>`POST /api/pilot/goals` | Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else | no (below HIGH) | not asked |
+| F-11 | CRITICAL | `GET /api/pilot/achievements/mentorships` | A parent or athlete reading their own mentorship pairings is sent the other child's athlete id, full name and the coach's pairing note | yes | RULED; FIX OWED |
+| F-12 | MEDIUM | `GET /api/pilot/wall-of-names` | Every signed-in role, board and platform owner included, is sent one entry per child of the gym: initials, the year they joined and whether they still train | no (below HIGH) | PART RULED, PART OPEN |
+| F-13 | MEDIUM | `POST /api/pilot/admin/staff`<br>`POST /api/pilot/admin/athlete-accounts` | An organization admin learns whether an email address or account id already holds a login at another gym | no (below HIGH) | not asked |
+| F-14 | MEDIUM | `POST /api/pilot/admin/gym-capabilities` | The platform owner can overwrite any gym's capability switches by naming the gym in the request | no (below HIGH) | RULED; FIX OWED |
 
 ## 2. Scope, method and limits
 
@@ -63,6 +64,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** For an athlete caller, answer only `{ nomination_id, status }` (no name, no `source`, no `milestone_key`), and replace the three refusal texts with one neutral line for that role. Peer nomination stays as designed. What this does not close: an id that is not a live athlete of the gym still answers 404 where a real one answers 200 or 409, so the route still says whether an athlete id exists; closing that too means answering an athlete caller the same way in both cases.
 - **Rule it meets:** `ORGANIZATION_ROLE_MODEL.md` (Athlete: "Denied: other athlete records"). No entry found in `docs/current/OWNER_DECISIONS.md` for the athlete path (searched "1% Club", "one-percent", "one percent", "peer nominat"); OD-2026-10-08-003 R1 covers the coach reads of this route only.
 - **Notes:** Why CRITICAL: the brief's definition (a person can read another family's data, or a minor's data beyond the rules). Limits: it needs the other athlete's id. That id is typed by hand by an admin when the record is created (`apps/web/app/api/pilot/athletes/route.ts:26-34`), so it is not a random token, and F-11 hands a paired athlete the other child's id directly; what real ids look like is UNVERIFIED (no data was read). No rate limit was found on this route. It works only inside the caller's gym; no page calls this route for an athlete today (a search of `apps/web/app` and `apps/web/components` found the coach page only). Posted on the PR as "QUESTION FOR App Overwatch: CRITICAL F-01" when confirmed.
+- **Status with App Overwatch:** OPEN. Posted as a CRITICAL question; no answer when this file was last updated.
 - **Test:** `apps/web/app/api/pilot/coach/one-percent-club/route.authzAudit.test.ts`, `test.failing` named F-01, with passing controls beside it. Two failing cases (the name; the milestone signal). The three refusal sentences are not covered: they are thrown inside the helper the test replaces.
 
 ### F-02 (HIGH): The platform owner is sent gym-shelf documents filed against an athlete (document name and athlete id)
@@ -83,6 +85,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** In the GET, for `platform_owner` on the gym shelf, leave out documents whose `subject_id` is not null (in the route, or by a flag to `listShadowLibraryReviewQueue` that adds `and d.subject_id is null`).
 - **Rule it meets:** `ORGANIZATION_ROLE_MODEL.md` ("Never write a `platform_owner` exemption into an athlete-scoped route"); OD-2026-09-28-005. OD-2026-10-02-013 answer 5A keeps the platform owner as an approver of a SOURCE "before SHADOW may cite it"; it does not name documents filed against an athlete. If App Overwatch reads 5A as covering them, F-02 and F-03 become a recorded exception.
 - **Notes:** Which gym the platform owner's account sits in on staging or production is UNKNOWN (deployed state; not checked, and not checkable from here), and so is whether that gym holds any athlete-filed document. The finding applies to whichever gym that is. Why HIGH and not CRITICAL: it is the platform owner only, on a route a ruling (5A) keeps that role on, and what is sent is the document's name and the athlete id, not the document text (no other path was found that gives the platform owner the text). If the athlete is a minor, a strict reading of the brief makes it CRITICAL; that call is left to App Overwatch.
+- **Status with App Overwatch:** RULED; FIX OWED. App Overwatch: option A. OD-2026-09-28-005 says the platform account "sees de-identified, aggregate data across gyms and never an individual athlete's file"; a document filed against an athlete is that athlete's file. OD-2026-10-02-013 answer 5A covers the gym shelf only.
 - **Test:** `apps/web/app/api/pilot/shadow/evidence/review/route.authzAudit.test.ts`, `test.failing` named F-02, with passing controls beside it.
 
 ### F-03 (HIGH): The platform owner can approve, reject or complete indexing of a gym document filed against an athlete
@@ -100,6 +103,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   3. Answer 200; the athlete-filed document is now approved and verified by the platform owner.
 - **Smallest fix:** In the two document branches of the PATCH, for `platform_owner` on the gym shelf, answer the route's existing 404 when the document's `subject_id` is not null (one lookup by `organization_id` and `document_id` before the write).
 - **Rule it meets:** As F-02.
+- **Status with App Overwatch:** RULED; FIX OWED. As F-02.
 - **Test:** `apps/web/app/api/pilot/shadow/evidence/review/route.authzAudit.test.ts`, `test.failing` named F-03, with passing controls beside it.
 
 ### F-04 (HIGH): The platform owner can create a parent login linked to a named athlete in any gym
@@ -121,6 +125,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** In `platform/staff` POST, refuse role `parent` (any `body.guardian`) with 403 for the platform owner; guardian invites stay with the gym's own admin route (`/api/pilot/admin/staff`). No helper change. The existing test at `apps/web/app/api/pilot/platform/staff/route.test.ts:127-140` exercises the parent invite and changes with the fix.
 - **Rule it meets:** OD-2026-09-28-005 (the platform account never opens an athlete's record); `ORGANIZATION_ROLE_MODEL.md` (platform owner allowed list: "assign organization admin"; "Never write a `platform_owner` exemption into an athlete-scoped route"). No ruling found that grants this write (searched "platform/staff", "platform_owner_provision_staff", "platform owner" with guardian and parent).
 - **Notes:** **By the letter of the brief this is CRITICAL** ("change another gym's or another family's data"): both reviewers read it that way, and it was posted on the PR as "QUESTION FOR App Overwatch: CRITICAL F-04". The grade here is HIGH, argued: it is one role, the platform owner, who may already appoint a gym's organization admin (an equal or wider grant), and no record content is returned to the caller. The reader who found it graded it MEDIUM for that reason; it is raised to HIGH here because it writes a guardian link on a gym-private athlete record, which the role model does not give this role. App Overwatch decides the grade and whether it is an accepted exception.
+- **Status with App Overwatch:** RULED; FIX OWED. App Overwatch: option A, graded HIGH (not CRITICAL). `platform/staff` will refuse role `parent`; guardian invites stay with the gym's own organization admin. Applies OD-2026-09-28-005 and the role-model line. Queued as a separate fix PR.
 - **Test:** `apps/web/app/api/pilot/platform/staff/route.authzAudit.test.ts`, `test.failing` named F-04, with passing controls beside it.
 
 ### F-05 (HIGH): The platform owner binds a login to an athlete record in any gym and learns whether the athlete id exists and already has a login
@@ -138,6 +143,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Record the route as a platform-owner exception in `OWNER_DECISIONS.md`, or take `platform_owner` off it (the gym admin route `/api/pilot/admin/athlete-accounts` does the same job in its own gym).
 - **Rule it meets:** `ORGANIZATION_ROLE_MODEL.md` (platform owner allowed list); OD-2026-09-28-005. No ruling found that permits the route (searched "athlete-shell", "shell", "Prepare An Athlete Account").
 - **Notes:** HIGH by this audit's own definition (a role changes something neither the role model nor a ruling gives it), the same reasoning as F-04 and the same shape: any gym, ids from the body. First graded MEDIUM because no record content is read and the shell cannot sign in; raised after review. The route is deliberate, tested (`apps/web/app/api/pilot/platform/athlete-shell/route.test.ts`) and has a screen, so it is also a question for App Overwatch.
+- **Status with App Overwatch:** RULED; FIX OWED. App Overwatch: option A. Preparing an athlete login in a gym is gym work: OD-2026-10-02-015 D3 ("platform for platform, gym for gym"), applied route by route in OD-2026-10-07-011 ruling 2, OD-2026-10-08-003 R2/PLAN-3 and OD-2026-10-10-004 ruling 3; OD-2026-09-28-005 also applies. An earlier App Overwatch comment called this finding MEDIUM; this file grades it HIGH and App Overwatch has not commented on the grade.
 - **Test:** `apps/web/app/api/pilot/platform/athlete-shell/route.authzAudit.test.ts`, `test.failing` named F-05, with passing controls beside it.
 
 ### F-06 (MEDIUM): An organization admin can file a safety flag naming an account of another gym; the answer tells whether an account id exists anywhere
@@ -156,6 +162,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** In the POST, when `person_account_id` is set, require that account to be homed in or an active member of `principal.organizationId`, and answer one fixed 404 otherwise.
 - **Rule it meets:** Organization separation in code stays (OD-2026-10-06-018); the route comment at `route.ts:204-211` covers coaches only. No ruling found for an admin flagging an account outside the gym.
 - **Notes:** MEDIUM: one bit about another gym (an account id exists), no content. With one gym on the platform today (OD-2026-10-06-018) there is no second gym to probe. INFERRED from the constraint text, not executed: the stored row would also make a hard delete of that account fail (`on delete set null` would leave both subject columns null, which the table's subject check refuses).
+- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-07 (MEDIUM): SHADOW personalization is on by default for a gym and switches itself on per account
@@ -174,6 +181,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Change the default `activationMode` of `strong_personalization` to `'observation'` (one word in `DEFAULT_THRESHOLD_CONFIG`), or record a ruling that it is meant to be on.
 - **Rule it meets:** The brief's check "feature switches default off". No ruling found for or against (searched "personalization", "personalisation", "remembered fact", "strong_personalization"; the nearest text, `OWNER_DECISIONS.md:8182-8189`, does not settle it).
 - **Notes:** MEDIUM: own data only, and it fails closed when unreadable. Raised because it is the one switch found that is on when nobody has set it.
+- **Status with App Overwatch:** OPEN; WITH THE OWNER. App Overwatch found no ruling and has put it to him. Today's behaviour is unchanged until he answers.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-08 (LOW): add_group stores a coach account id from the request without checking it is a coach of the gym
@@ -189,6 +197,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. If `acct-x` exists anywhere the group is saved naming it; if not, the request fails. The difference says whether the id exists.
 - **Smallest fix:** In the `add_group` branch, when the field is given, require the account to be an active coach or admin of the session gym and refuse otherwise. The existing `assertActiveCoachAccount` (`apps/web/src/server/pilot/access.ts:183-195`) is the nearest helper, but it accepts only an account whose home gym is this one and whose home role is `coach`, so used as it is it would refuse an organization admin or a coach who belongs through a membership; whether those may run a station is a product point.
 - **Rule it meets:** None found (searched "floor group", "coach_account_id").
+- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-09 (LOW): A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row
@@ -203,6 +212,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. 409 with the body-mass or check-in sentence if it is one of those; 404 otherwise. No value is returned and nothing is written for `ath-2`.
 - **Smallest fix:** Add `and athlete_id = $3` (the body's athlete id, already access-checked) to the lookup at `route.ts:376-378`, as the later lookup at `route.ts:432-434` does.
 - **Rule it meets:** None found; the handler's own rule at `route.ts:381-384` states the intent.
+- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-10 (LOW): Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else
@@ -221,6 +231,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. The difference says the id exists. No content of the other record is returned.
 - **Smallest fix:** In the three read routes, catch the Forbidden from the access check and answer the same `{found:false}` (or `hiddenNotFound()` in both cases) for athlete and parent callers. In the two goal write routes, answer the stored-owner refusal with the same status and text as the missing-record case.
 - **Rule it meets:** None found. The inventory row for `goals/get` carries the same note.
+- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-11 (CRITICAL): A parent or athlete reading their own mentorship pairings is sent the other child's athlete id, full name and the coach's pairing note
@@ -241,6 +252,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** For a parent or athlete caller, map each row to `{ mentorship_id, direction, other_name, started_on, ended_on }`: no athlete id of the other child, no note. The screen reads `direction` in place of comparing ids. Whether `other_name` stays the full name is the question for App Overwatch.
 - **Rule it meets:** `ORGANIZATION_ROLE_MODEL.md` (Athlete and Parent: own record or linked children; "Denied: other athlete records"). No ruling found for or against sharing a paired child's name with the other family (searched "mentor", "mentorship", "Who you train with"; the only hit, `OWNER_DECISIONS.md:5462`, renames a heading).
 - **Notes:** Found by the first reviewer; this audit had it as a question with verdict OK and raised it after re-reading the code. Why CRITICAL: the brief's definition (another family's data; a minor's data beyond the rules), the same class as F-01, and it hands an athlete the id F-01 needs. Limits: one gym; only a child a coach has paired with the caller's child; whether any pairing exists on staging or production is UNKNOWN. The test asserts only that the id and the note go; it leaves the name alone because the name is the open question. Posted on the PR as "QUESTION FOR App Overwatch: CRITICAL F-11".
+- **Status with App Overwatch:** RULED; FIX OWED. App Overwatch: option A, fixed in a separate PR. For a parent or athlete caller the answer keeps the other child's name and the dates, drops the other child's athlete id and the coach's note, and keeps the caller's own child's id. Whether the name becomes initials only is with the owner; until he rules the name stays.
 - **Test:** `apps/web/app/api/pilot/achievements/mentorships/route.authzAudit.test.ts`, `test.failing` named F-11, with passing controls beside it.
 
 ### F-12 (MEDIUM): Every signed-in role, board and platform owner included, is sent one entry per child of the gym: initials, the year they joined and whether they still train
@@ -258,6 +270,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Add a role list (members of the gym: athlete, parent, coach, organization admin) so board and the platform owner are refused, or record a ruling that the wall is for every signed-in role.
 - **Rule it meets:** `ORGANIZATION_ROLE_MODEL.md`: board is aggregate only; the platform owner is off gym-private athlete records. OD-2026-10-07-008 does not cover the page. No ruling found for the route (searched "wall of names", "wall-of-names", "lineage").
 - **Notes:** MEDIUM: initials and a year, with hashed ids, inside one gym. Raised from a question after review because it fails the board aggregate-only check and no ruling was found. Whether parents and athletes should see every child's initials is part of the same question.
+- **Status with App Overwatch:** PART RULED, PART OPEN. Platform-owner half: RULED; FIX OWED (App Overwatch: option A; each child's initials, join year and whether they still train are individual, not aggregate, so OD-2026-09-28-005 applies). Board half: OPEN; WITH THE OWNER (no ruling found). Today's behaviour is unchanged until he answers.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-13 (MEDIUM): An organization admin learns whether an email address or account id already holds a login at another gym
@@ -274,6 +287,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Keep the guards; answer both cases with one neutral refusal ("This address cannot be invited here") and log the real reason server-side.
 - **Rule it meets:** Organization separation in code stays (OD-2026-10-06-018). No ruling found on these texts.
 - **Notes:** MEDIUM, the same class as F-06: one bit about another gym, no content. Raised from two questions after review; the email case is the stronger one because an address identifies a person. With one gym on the platform today there is no second gym to probe.
+- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-14 (MEDIUM): The platform owner can overwrite any gym's capability switches by naming the gym in the request
@@ -290,6 +304,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Admit the platform owner only for a gym that has no capability row yet (the wizard case), or move the wizard's first write into the gym-creation route; otherwise record the carve-out as ruled.
 - **Rule it meets:** OD-2026-10-10-004 ruling 3, as quoted. No owner words were found for the wizard carve-out.
 - **Notes:** MEDIUM: switches, not personal data, and the ruling itself keeps "anything that is truly platform-level"; what has no source is the width (any gym, any time). Found by the second reviewer; the first pass had the row as plain OK.
+- **Status with App Overwatch:** RULED; FIX OWED. App Overwatch: option A. OD-2026-10-10-004 ruling 3 kept "anything that is truly platform-level": seeding a new gym's switches in the wizard is platform-level; overwriting a running gym's switches is not.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### About the tests
