@@ -393,6 +393,20 @@ function roleLabel(role: string): string {
 }
 
 /**
+ * The name a roster row has, or null: the athlete's roster name, else for an
+ * adult what staffListNameFor reads (the typed staff name, else the name the
+ * login gives). An athlete is never named from a login. Never the sign-in
+ * address or the account id (OD-2026-10-06-025).
+ */
+function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
+  const rosterName = athlete?.full_name?.trim();
+  if (rosterName) return rosterName;
+  if (member.role === 'athlete') return null;
+  const name = staffListNameFor(member);
+  return name === STAFF_LIST_NAME_FLOOR ? null : name;
+}
+
+/**
  * Describes whether a person can actually sign in AND see the thing their role
  * exists for, which is the question an admin is really asking when they look
  * at this list. A row can exist and still be unusable in several very
@@ -823,28 +837,33 @@ function PeopleConsoleContent({
       : null;
 
   const rosterById = useMemo(() => new Map(roster.map((athlete) => [athlete.athlete_id, athlete])), [roster]);
-  // The athlete's roster name for a login row, else the login id (F-110).
-  /* A person by name in this page's lines and labels, never by account id
-     (UXB-12). An athlete is named from the roster; an adult by the address
-     they sign in with, the only name this page holds for them. PROPOSED
-     fallback wording. */
-  const personLabel = (accountId: string): string => {
-    const member = members.find((item) => item.account_id === accountId);
-    // A roster that could not be read leaves the athlete's login id: on an
-    // account action it is the only thing that tells two athletes apart (F-110, #1693).
-    if (member?.athlete_id) return rosterById.get(member.athlete_id)?.full_name?.trim() || member.account_id;
-    return member?.login_email || 'Account with no sign-in address';
-  };
+  /* A person in this page's rows, lines and control labels: their name, else
+     their role and that no name is held. Never the sign-in address or the
+     account id (OD-2026-10-06-025). Rows that read the same are numbered, and
+     dated by when the account was added (numberSameNames). */
+  const personLabels = useMemo(() => {
+    const labels = numberSameNames(members.map((member) => {
+      const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+      // A roster that could not be read is not a name nobody recorded.
+      const missing = member.role === 'athlete' && !rosterAvailable ? 'name could not be read' : 'name not recorded';
+      return {
+        name: recordedNameFor(member, athlete) ?? `${roleLabel(member.role)}, ${missing}`,
+        added: formatGymDateShort(member.created_at),
+      };
+    }));
+    return new Map(members.map((member, index) => [member.account_id, labels[index]]));
+  }, [members, rosterById, rosterAvailable]);
+  const personLabel = (accountId: string): string => personLabels.get(accountId) ?? 'Name not recorded';
 
   /*
    * FIND A PERSON ON THE ROSTER (lane AS-10, PR AS10-2a; app scrub OFF-06): a
    * box and a role filter, in Athlete Records' own pattern. They only narrow
    * what is shown; nothing is re-read.
    *
-   * The box searches what the row itself shows -- the person's name or sign-in
-   * address and the staff name the gym typed -- plus a PIN athlete's sign-in
-   * ID, which is what the athlete types at the tablet. It does not search an
-   * id or address the row does not show.
+   * The box searches the person's name and the staff name the gym typed, an
+   * adult's sign-in address (not shown on the row), and a PIN athlete's sign-in
+   * ID, which is what the athlete types at the tablet. A row with no name is
+   * not found by the words standing in for one.
    */
   // The roles present, by the Role column's own words ("Gym Admin" covers both
   // admin names), in the roster's order.
@@ -856,8 +875,9 @@ function PeopleConsoleContent({
     const needle = find.trim().toLowerCase();
     if (!needle) return true;
     const shown: Array<string | null | undefined> = [member.staff_display_name];
-    // Not the "no sign-in address" stand-in: that is not something to find a person by.
-    if (member.athlete_id || member.login_email) shown.push(personLabel(member.account_id));
+    const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+    if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
+    if (!member.athlete_id) shown.push(member.login_email);
     if (member.auth_provider === 'ppbf_local' && member.role === 'athlete') shown.push(member.account_id);
     return shown.some((text) => typeof text === 'string' && text.toLowerCase().includes(needle));
   };
@@ -1251,13 +1271,12 @@ function PeopleConsoleContent({
         throw new Error(payload.error || 'Could not move that guardian');
       }
 
-      const oldLogin = personLabel(accountId);
       const movedTo = moveEmail.trim();
       setPendingMove(null);
       setMoveEmail('');
       setNotice(
         `Moved to ${movedTo}. Nothing was sent to them: tell the family to ask for a sign-in link at that address.`
-        + (payload.old_login_switched_off ? ` The old sign-in${oldLogin.includes('@') ? `, ${oldLogin},` : ''} is switched off.` : ''),
+        + (payload.old_login_switched_off ? ' The old sign-in is switched off.' : ''),
       );
       await load();
     } catch (moveError) {
@@ -1895,7 +1914,7 @@ function PeopleConsoleContent({
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                   {strandedGuardians.map((guardian) => (
                     <li key={guardian.account_id} className="t-data truncate">
-                      {guardian.login_email || guardian.account_id}
+                      {personLabel(guardian.account_id)}
                     </li>
                   ))}
                 </ul>
