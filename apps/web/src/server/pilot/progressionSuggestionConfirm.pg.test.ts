@@ -44,6 +44,7 @@ import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
 import { getPerformanceRollup } from './performanceAnalytics';
 import { deriveFromInputs, getGapSuggestions, getStalledAssignments, readSuggestionInputs } from './progressionSuggestions';
+import { getActiveTrainingHold, getTrainingHoldAsOf } from './trainingHolds';
 
 jest.setTimeout(180_000);
 
@@ -457,17 +458,27 @@ it('counts nothing dated after the asOf', async () => {
     `gen_random_uuid(), 'session', 'rounds', 'at_least', 3, 4, true, $2, $3`,
     [COACH_ID, new Date(asOf.getTime() + 60_000).toISOString()]);
 
+  // One assignment given before the instant; the seeded one (0 percent) is after it.
+  await seededClient.query(
+    `insert into pilot.drill_assignments
+       (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description,
+        assigned_at, completion_percentage)
+     values ('asg-before', $1, 'gap-ATH-AFTER', 'ATH-AFTER', $2, 'Guard', 'Mirror work', $3, 40)`,
+    [ORG_ID, COACH_ID, new Date(asOf.getTime() - 86_400_000).toISOString()],
+  );
+
   const counts = async (at?: Date) => {
     const [row] = await getPerformanceRollup(ORG_ID, ['ATH-AFTER'], 28, at);
     return {
       sessions: row.sessions_total,
       readiness: row.readiness_count,
       attendance: row.training_days_recorded,
+      completion: row.avg_assignment_completion,
       attempts: (await getDatedTransferReadout(ORG_ID, 'ATH-AFTER', 60, at)).length,
     };
   };
-  expect(await counts()).toEqual({ sessions: 1, readiness: 1, attendance: 1, attempts: 1 });
-  expect(await counts(asOf)).toEqual({ sessions: 0, readiness: 0, attendance: 0, attempts: 0 });
+  expect(await counts()).toEqual({ sessions: 1, readiness: 1, attendance: 1, completion: 20, attempts: 1 });
+  expect(await counts(asOf)).toEqual({ sessions: 0, readiness: 0, attendance: 0, completion: 40, attempts: 0 });
 });
 
 // The board's warnings are judged at the board's instant. The database clock is
@@ -516,6 +527,85 @@ it('judges a hold and a minor\'s limits at the board\'s instant, either side of 
   } finally {
     jest.useRealTimers();
   }
+});
+
+async function placeHoldRow(athleteId: string, holdId: string, placedAt: Date, expiresAt: Date | null): Promise<void> {
+  await seededClient.query(
+    `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation,
+       placed_by_account_id, placed_by_role, placed_at, expires_at)
+     values ($1, $2, $3, 'contact_only', 'administrative', 'Paperwork first.', $4, 'coach', $5, $6)`,
+    [ORG_ID, holdId, athleteId, COACH_ID, placedAt.toISOString(), expiresAt?.toISOString() ?? null],
+  );
+}
+
+async function holdStatus(holdId: string): Promise<string> {
+  const { rows } = await seededClient.query<{ status: string }>(
+    'select status from pilot.training_holds where organization_id = $1 and hold_id = $2', [ORG_ID, holdId],
+  );
+  return rows[0].status;
+}
+
+const fromNow = (ms: number) => new Date(Date.now() + ms);
+
+it('keeps a hold on the board whose instant came before another request swept it', async () => {
+  await seedStalledAthlete('ATH-SWEPT');
+  const expiresAt = fromNow(-60_000);
+  await placeHoldRow('ATH-SWEPT', 'hold-swept', fromNow(-86_400_000), expiresAt);
+  const boardInstant = new Date(expiresAt.getTime() - 1_000);
+
+  // Another request, on its own pool connection, sweeps and commits first.
+  await expect(getActiveTrainingHold(ORG_ID, 'ATH-SWEPT')).resolves.toBeNull();
+  expect(await holdStatus('hold-swept')).toBe('expired');
+
+  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-SWEPT', boardInstant))
+    .resolves.toMatchObject({ hold_id: 'hold-swept' });
+  jest.useFakeTimers({
+    now: boardInstant,
+    doNotFake: [
+      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
+      'setInterval', 'clearInterval', 'hrtime', 'performance',
+    ],
+  });
+  try {
+    const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+    const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
+    expect(items.find((item) => item.athlete_id === 'ATH-SWEPT')!.warnings.join(' '))
+      .toContain('Training hold on file (contact only)');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('reads a hold by when it was placed and lifted', async () => {
+  await seedStalledAthlete('ATH-LIFT');
+  const placedAt = fromNow(-3_600_000);
+  await placeHoldRow('ATH-LIFT', 'hold-lift', placedAt, null);
+  const liftedAt = fromNow(-60_000);
+  await seededClient.query(
+    `update pilot.training_holds set status = 'lifted', lifted_by_account_id = $2, lifted_at = $3
+     where organization_id = $1 and hold_id = 'hold-lift'`,
+    [ORG_ID, COACH_ID, liftedAt.toISOString()],
+  );
+  const at = async (instant: Date) => (await getTrainingHoldAsOf(ORG_ID, 'ATH-LIFT', instant))?.hold_id ?? null;
+
+  expect(await at(new Date(placedAt.getTime() - 1))).toBeNull();
+  expect(await at(placedAt)).toBe('hold-lift');
+  expect(await at(new Date(liftedAt.getTime() - 1))).toBe('hold-lift');
+  expect(await at(liftedAt)).toBeNull();
+});
+
+it('expires nothing early when the application clock is ahead of the database clock', async () => {
+  await seedStalledAthlete('ATH-AHEAD');
+  const expiresAt = fromNow(3_600_000);
+  await placeHoldRow('ATH-AHEAD', 'hold-ahead', fromNow(-3_600_000), expiresAt);
+
+  // The warning is judged at the instant asked about ...
+  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-AHEAD', new Date(expiresAt.getTime() - 1_000)))
+    .resolves.toMatchObject({ hold_id: 'hold-ahead' });
+  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-AHEAD', fromNow(7_200_000))).resolves.toBeNull();
+  // ... and the stored hold still follows the database clock.
+  expect(await holdStatus('hold-ahead')).toBe('active');
+  await expect(getActiveTrainingHold(ORG_ID, 'ATH-AHEAD')).resolves.toMatchObject({ hold_id: 'hold-ahead' });
 });
 
 // More confirms than the pool has connections (10): each must hold only its

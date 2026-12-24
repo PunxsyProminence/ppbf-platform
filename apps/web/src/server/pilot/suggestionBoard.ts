@@ -17,7 +17,7 @@ import {
   type SuggestionInputs,
   type SuggestionRule,
 } from './progressionSuggestions';
-import { getActiveTrainingHold } from './trainingHolds';
+import { getTrainingHoldAsOf } from './trainingHolds';
 import { readLoadWaiting } from './weeklySessionLoad';
 import { readWellnessDeclines, WELLNESS_TREND_ITEMS } from './wellnessTrend';
 
@@ -161,7 +161,7 @@ async function readWarnings(
   const unread: string[] = [];
   const couldNot = (what: string) => unread.push(`${what} could not be read. Do not read this as none.`);
   await Promise.all([
-    getActiveTrainingHold(actor.organizationId, athleteId, asOf).then(
+    getTrainingHoldAsOf(actor.organizationId, athleteId, asOf).then(
       (hold) => {
         if (hold) active.push(`Training hold on file (${hold.scope.replace('_', ' ')}). Warning only.`);
       },

@@ -134,7 +134,6 @@ async function sweepExpiredHolds(
   organizationId: string,
   athleteId: string | undefined,
   client: PoolClient | undefined,
-  asOf?: Date,
 ): Promise<void> {
   // F-069: the escalation a hold files is a notice that the hold was placed.
   // The hold's end (here, a lapse) resolves it in the SAME statement, so it
@@ -145,8 +144,7 @@ async function sweepExpiredHolds(
        set status = 'expired', updated_at = now()
        where organization_id = $1
          and ($2::text is null or athlete_id = $2)
-         -- least(): an asOf can only make this expire less, never ahead of the database clock.
-         and status = 'active' and expires_at is not null and expires_at <= least(coalesce($3::timestamptz, now()), now())
+         and status = 'active' and expires_at is not null and expires_at <= now()
        returning hold_id
      )
      update pilot.safety_escalations
@@ -156,7 +154,7 @@ async function sweepExpiredHolds(
      where organization_id = $1 and source_type = 'training_hold'
        and source_id in (select hold_id from swept)
        and status in ('open', 'acknowledged')`;
-  const params = [organizationId, athleteId ?? null, asOf?.toISOString() ?? null];
+  const params = [organizationId, athleteId ?? null];
   if (client) {
     await client.query(sql, params);
   } else {
@@ -345,18 +343,49 @@ export async function liftTrainingHold(
 export async function getActiveTrainingHold(
   organizationId: string,
   athleteId: string,
-  /** Judge expiry as of this instant; without it, the database clock. */
-  asOf?: Date,
 ): Promise<TrainingHoldRow | null> {
   try {
-    await sweepExpiredHolds(organizationId, athleteId, undefined, asOf);
+    await sweepExpiredHolds(organizationId, athleteId, undefined);
     return await queryOne<TrainingHoldRow>(
       `select ${HOLD_COLUMNS}
        from pilot.training_holds
        where organization_id = $1 and athlete_id = $2 and status = 'active'
-         and (expires_at is null or expires_at > coalesce($3::timestamptz, now()))
+         and (expires_at is null or expires_at > now())
        limit 1`,
-      [organizationId, athleteId, asOf?.toISOString() ?? null],
+      [organizationId, athleteId],
+    );
+  } catch (error) {
+    if (!isMissingTableError(error)) {
+      throw error;
+    }
+    return null;
+  }
+}
+
+/**
+ * The hold that was in force at `asOf`, for a WARNING on a board read as of
+ * that instant. It goes by the row's own times -- placed_at, expires_at,
+ * lifted_at -- never by status, so a sweep or a lift that lands after the
+ * instant cannot take the warning off that board. The sweep still runs, on the
+ * database clock only. The row's status is today's, not the status at `asOf`.
+ */
+export async function getTrainingHoldAsOf(
+  organizationId: string,
+  athleteId: string,
+  asOf: Date,
+): Promise<TrainingHoldRow | null> {
+  try {
+    await sweepExpiredHolds(organizationId, athleteId, undefined);
+    return await queryOne<TrainingHoldRow>(
+      `select ${HOLD_COLUMNS}
+       from pilot.training_holds
+       where organization_id = $1 and athlete_id = $2
+         and placed_at <= $3::timestamptz
+         and (expires_at is null or expires_at > $3::timestamptz)
+         and (lifted_at is null or lifted_at > $3::timestamptz)
+       order by placed_at desc
+       limit 1`,
+      [organizationId, athleteId, asOf.toISOString()],
     );
   } catch (error) {
     if (!isMissingTableError(error)) {

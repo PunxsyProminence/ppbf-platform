@@ -10,7 +10,7 @@ import { readOnClient } from './db';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
 import { deriveFromInputs, readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
 import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
-import { getActiveTrainingHold } from './trainingHolds';
+import { getTrainingHoldAsOf } from './trainingHolds';
 import { readLoadWaiting, type WeeklyCoverageRow, type WeeklyLoadRow } from './weeklySessionLoad';
 
 jest.mock('./db', () => ({
@@ -21,7 +21,7 @@ jest.mock('./progressionSuggestions', () => {
   const actual = jest.requireActual('./progressionSuggestions');
   return { ...actual, readSuggestionInputs: jest.fn() };
 });
-jest.mock('./trainingHolds', () => ({ getActiveTrainingHold: jest.fn() }));
+jest.mock('./trainingHolds', () => ({ getTrainingHoldAsOf: jest.fn() }));
 jest.mock('./medicalRestrictions', () => ({ findBlockingMedicalRestriction: jest.fn() }));
 jest.mock('./athleteContactCaps', () => ({ readCapForEntry: jest.fn() }));
 jest.mock('./athleteMinorLimits', () => ({
@@ -30,7 +30,7 @@ jest.mock('./athleteMinorLimits', () => ({
 }));
 
 const inputsRead = readSuggestionInputs as jest.Mock;
-const holdRead = getActiveTrainingHold as jest.Mock;
+const holdRead = getTrainingHoldAsOf as jest.Mock;
 const restrictionRead = findBlockingMedicalRestriction as jest.Mock;
 const capRead = readCapForEntry as jest.Mock;
 const limitsRead = readAthleteMinorLimits as jest.Mock;
