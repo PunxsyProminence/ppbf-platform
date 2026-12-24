@@ -23,8 +23,9 @@
 import { assertActorCanAccessAthlete, isOrganizationAdminRole, type ActorIdentity } from './access';
 import { query, queryOne } from './db';
 import { accountNotDeletedSql } from './deletedAthletes';
+import { ValidationError } from './errors';
 import { storedStaffNameSql } from './staffDisplayNameRead';
-import { bareTypedStaffName } from '@/src/shared/coachDisplayName';
+import { bareTypedStaffName, isOwnAccountId } from '@/src/shared/coachDisplayName';
 import { guardianLinkEnded } from './guardianAccess';
 import {
   normalizeCorner,
@@ -472,6 +473,9 @@ export async function setProgram(
  * gym by sending their account id. Touches the name and updated_at only; a row
  * created here has every other column at its default, which is what
  * emptyProfile reads anyway.
+ *
+ * Refuses, before writing, a name that is the person's own account id: a
+ * sign-in is not a name (OD-2026-10-06-025).
  */
 export async function setStaffDisplayName(
   organizationId: string,
@@ -479,6 +483,9 @@ export async function setStaffDisplayName(
   name: string | null,
   roles: readonly string[],
 ): Promise<boolean> {
+  if (isOwnAccountId(name, accountId)) {
+    throw new ValidationError('A display name cannot be the account ID. Type the person\'s name.');
+  }
   const row = await queryOne<{ account_id: string }>(
     `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
      select om.organization_id, om.account_id, $3

@@ -3,9 +3,13 @@
 import { NextRequest } from 'next/server';
 
 import { PATCH } from './route';
-import { setStaffDisplayName } from '@/src/server/pilot/profileDb';
+import { queryOne } from '@/src/server/pilot/db';
 
-jest.mock('@/src/server/pilot/profileDb', () => ({ setStaffDisplayName: jest.fn(async () => true) }));
+// The real writer (profileDb.setStaffDisplayName) over a mocked database.
+jest.mock('@/src/server/pilot/db', () => ({
+  ...jest.requireActual('@/src/server/pilot/db'),
+  queryOne: jest.fn(async () => ({ account_id: 'Coach-Login-7' })),
+}));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn(async () => undefined) }));
 jest.mock('@/src/server/pilot/http', () => ({
   ...jest.requireActual('@/src/server/pilot/http'),
@@ -34,12 +38,12 @@ test.each([
 
   expect(response.status).toBe(400);
   expect((await response.json()).error).toBe(message);
-  expect(setStaffDisplayName).not.toHaveBeenCalled();
+  expect(queryOne).not.toHaveBeenCalled();
 });
 
 test('an ordinary name still saves', async () => {
   const response = await save('Dana Fox');
 
   expect(response.status).toBe(200);
-  expect(jest.mocked(setStaffDisplayName).mock.calls[0].slice(0, 3)).toEqual(['org-1', 'Coach-Login-7', 'Dana Fox']);
+  expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(0, 3)).toEqual(['org-1', 'Coach-Login-7', 'Dana Fox']);
 });
