@@ -2,6 +2,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as nodeUtil from 'node:util';
 
 import {
   APPROVED_GAP_OUTCOME_VERDICT_V2,
@@ -18,6 +19,7 @@ import {
   type GapOutcomeVerdictRequest,
   type RatifiedGapOutcomeVerdictBar,
 } from './gapOutcomeVerdictPolicy';
+import { ValidationError } from './errors';
 import { citationsFrom } from './learningPolicies';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
 import { exactConditionalMannWhitneyP, nonoverlapOfAllPairs } from './patterns/inference/singleCase';
@@ -225,8 +227,11 @@ describe('convertGapOutcomeVerdictBar: fail-closed', () => {
     if (result.state === 'refused') expect(result.reasons[0]).toContain('ENGINE_REFUSED');
   });
 
-  it('holds no numeric literal of its own beyond 0', () => {
-    const source = readFileSync(join(__dirname, 'gapOutcomeVerdictPolicy.ts'), 'utf8')
+  it('holds no numeric literal of its own beyond 0, except the structural depth cap', () => {
+    const raw = readFileSync(join(__dirname, 'gapOutcomeVerdictPolicy.ts'), 'utf8');
+    // The one structural number (round 4 F8): not a threshold; real data is 3 objects deep.
+    expect(raw.match(/^const MAX_DATA_DEPTH = (\d+);$/m)?.[1]).toBe('8');
+    const source = raw.replace(/^const MAX_DATA_DEPTH = \d+;$/m, '')
       .split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n').replace(/'[^']*'/g, "''");
     expect((source.match(/(?<![\w.])\d+(?:\.\d+)?(?![\w])/g) ?? []).filter((n) => n !== '0')).toEqual([]);
   });
@@ -416,7 +421,7 @@ describe('review fixes (#2983 round 2)', () => {
     expect(convertGapOutcomeVerdictBar(JSON.parse(JSON.stringify(ratified())), REQUEST).state).toBe('converted');
   });
 
-  it('N1: a series is read once: an accessor element is refused, and a proxy cannot pass 1-5 then be judged as 99', () => {
+  it('N1: a series is read once: an accessor element is refused, and a proxy cannot pass 1-5 then be judged as 99 (round 4: it is not read at all)', () => {
     let reads = 0;
     const accessor = [...AT_FLOOR.baseline];
     Object.defineProperty(accessor, 0, { get: () => { reads += 1; return reads === 1 ? 3 : 99; }, enumerable: true, configurable: true });
@@ -443,11 +448,9 @@ describe('review fixes (#2983 round 2)', () => {
         return Reflect.get(target, key, receiver);
       },
     });
-    const plain = judgeGapOutcome(ratified(), REQUEST, AT_FLOOR.baseline, AT_FLOOR.after);
-    const proxied = judgeGapOutcome(ratified(), REQUEST, fickle(AT_FLOOR.baseline), AT_FLOOR.after);
-    expect(proxied).toEqual(plain);
-    expect(proxied).toMatchObject({ state: 'judged', assessment: { verdict: 'effect_supported' } });
-    expect([...counts.values()].every((seen) => seen === 1)).toBe(true);
+    // Round 4 (F7): a proxy is refused before any reflection, so no element is read at all.
+    expect(judgeGapOutcome(ratified(), REQUEST, fickle(AT_FLOOR.baseline), AT_FLOOR.after)).toEqual({ state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] });
+    expect(counts.size).toBe(0);
   });
 });
 
@@ -550,6 +553,140 @@ describe('review fixes (#2983 round 3)', () => {
     for (const value of [hiddenInScope, hiddenInCitation, symbolInNap, getterFloor, quietFloor]) {
       expect(approved(value)).toThrow(/OD-2026-12-23-001/);
     }
+  });
+});
+
+describe('review fixes (#2983 round 4)', () => {
+  const NOT_PLAIN = { state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] };
+  const SERIES_REFUSED = { state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] };
+  const REQUEST_REFUSED = { state: 'refused', reasons: ['OUT_OF_SCOPE: request'] };
+  /** A Proxy whose reflection shows `shown` while ordinary reads see `target`. */
+  const lying = <T extends object>(target: T, shown: object): T => new Proxy(target, {
+    getOwnPropertyDescriptor(real, key) {
+      const shownProperty = Reflect.getOwnPropertyDescriptor(shown, key);
+      const realProperty = Reflect.getOwnPropertyDescriptor(real, key);
+      if (!shownProperty) return realProperty;
+      return { ...shownProperty, writable: true, configurable: realProperty ? realProperty.configurable : true };
+    },
+    ownKeys: () => Reflect.ownKeys(shown),
+  });
+  const revoked = (): object => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    return proxy;
+  };
+  const throwing = (): object => new Proxy({}, {
+    getPrototypeOf() { throw new Error('trap'); },
+    ownKeys() { throw new Error('trap'); },
+    getOwnPropertyDescriptor() { throw new Error('trap'); },
+  });
+  const nested = (levels: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = {};
+    for (let level = 1; level < levels; level += 1) value = { inner: value };
+    return value;
+  };
+  /** The policy module as it would load with util.types replaced (fail-closed and detection-miss runtimes). */
+  const policyModuleWithTypes = (types: Partial<typeof nodeUtil.types>): typeof verdictModule => {
+    let loaded: typeof verdictModule | undefined;
+    jest.isolateModules(() => {
+      jest.doMock('node:util', () => ({ ...jest.requireActual<typeof nodeUtil>('node:util'), types }));
+      loaded = jest.requireActual<typeof verdictModule>('./gapOutcomeVerdictPolicy');
+    });
+    jest.dontMock('node:util');
+    if (!loaded) throw new Error('module not loaded');
+    return loaded;
+  };
+
+  it('F7 (1): a role that reflection shows as organization_admin but reads as coach is refused', () => {
+    const record = lying({ ...ratified(), ratifiedByRole: 'coach' }, ratified());
+    expect(record.ratifiedByRole).toBe('coach');
+    expect(Object.getOwnPropertyDescriptor(record, 'ratifiedByRole')?.value).toBe('organization_admin');
+    expect(convertGapOutcomeVerdictBar(record, REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome(record, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+  });
+
+  it.each(['baseline', 'after'] as const)('F7 (2): a sparse six-element %s whose proxy reports length 5 is refused', (phase) => {
+    const six = [...AT_FLOOR[phase]];
+    six.length = 6;
+    const shown = lying(six, [...AT_FLOOR[phase]]);
+    expect(shown.length).toBe(6);
+    expect(Object.getOwnPropertyDescriptor(shown, 'length')?.value).toBe(5);
+    const series = { ...AT_FLOOR, [phase]: shown };
+    expect(judgeGapOutcome(ratified(), REQUEST, series.baseline, series.after)).toEqual(SERIES_REFUSED);
+  });
+
+  it('F7 (3): the exported check refuses a proxied bar that holds NAP 0.94 and measure sleep', () => {
+    const real = { ...BAR, scope: { ...BAR.scope, measure: 'sleep' }, mannWhitneyNap: { ...BAR.mannWhitneyNap, minimumNonoverlap: 0.94 } };
+    const bar = lying(real, BAR);
+    expect(bar.mannWhitneyNap.minimumNonoverlap).toBe(0.94);
+    expect(bar.scope.measure).toBe('sleep');
+    expect(() => assertApprovedGapOutcomeVerdictBar(bar, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+    expect(convertGapOutcomeVerdictBar(ratified({ bar }), REQUEST)).toEqual(NOT_PLAIN);
+    const proxiedCitations = lying([...APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS], APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS);
+    expect(() => assertApprovedGapOutcomeVerdictBar(BAR, proxiedCitations)).toThrow(ValidationError);
+    const proxiedScope = { ...BAR, scope: new Proxy({ ...BAR.scope }, {}) };
+    expect(() => assertApprovedGapOutcomeVerdictBar(proxiedScope, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+  });
+
+  it('F7 (4): a proxied request naming a behaviour lesson does not pass the Rule 7 scope check', () => {
+    const request = lying({ ...REQUEST, use: 'behaviour_lesson' as const }, REQUEST);
+    expect(request.use).toBe('behaviour_lesson');
+    expect(convertGapOutcomeVerdictBar(ratified(), request)).toEqual(REQUEST_REFUSED);
+    expect(judgeGapOutcome(ratified(), request, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(REQUEST_REFUSED);
+    const proxiedScale = { ...REQUEST, scale: new Proxy({ ...REQUEST.scale }, {}) };
+    expect(convertGapOutcomeVerdictBar(ratified(), proxiedScale)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: scale'] });
+  });
+
+  it('F7: a proxy at any depth of the record or a series is refused, even a transparent one', () => {
+    expect(convertGapOutcomeVerdictBar(new Proxy(ratified(), {}), REQUEST)).toEqual(NOT_PLAIN);
+    const citations = [new Proxy({ ...APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS[0] }, {}), ...APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS.slice(1)];
+    expect(convertGapOutcomeVerdictBar(ratified({ citations }), REQUEST)).toEqual(NOT_PLAIN);
+    expect(convertGapOutcomeVerdictBar(ratified({ bar: { ...BAR, scope: new Proxy({ ...BAR.scope }, {}) } }), REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome(ratified(), REQUEST, new Proxy([...AT_FLOOR.baseline], {}), AT_FLOOR.after)).toEqual(SERIES_REFUSED);
+  });
+
+  it('F8: a revoked proxy or a throwing trap is a structured refusal, and the exported check throws ValidationError', () => {
+    for (const hostile of [revoked, throwing]) {
+      expect(convertGapOutcomeVerdictBar(hostile() as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+      expect(judgeGapOutcome(hostile() as RatifiedGapOutcomeVerdictBar, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+      expect(judgeGapOutcome(ratified(), REQUEST, hostile() as number[], AT_FLOOR.after)).toEqual(SERIES_REFUSED);
+      expect(convertGapOutcomeVerdictBar(ratified(), hostile() as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
+      expect(() => assertApprovedGapOutcomeVerdictBar(hostile(), APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+      expect(() => assertApprovedGapOutcomeVerdictBar(BAR, hostile())).toThrow(ValidationError);
+    }
+  });
+
+  it('F8: nesting is capped at 8 objects below the record: 8 converts, 9 and 20,000 are refused', () => {
+    expect(convertGapOutcomeVerdictBar({ ...ratified(), note: nested(8) } as RatifiedGapOutcomeVerdictBar, REQUEST).state).toBe('converted');
+    for (const levels of [9, 20_000]) {
+      const record = { ...ratified(), note: nested(levels) } as RatifiedGapOutcomeVerdictBar;
+      expect(convertGapOutcomeVerdictBar(record, REQUEST)).toEqual(NOT_PLAIN);
+      expect(judgeGapOutcome(record, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+    }
+    const deepScope = { ...BAR, scope: { ...BAR.scope, note: nested(20_000) } };
+    expect(() => assertApprovedGapOutcomeVerdictBar(deepScope, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+    expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, scale: { ...REQUEST.scale, note: nested(20_000) } } as GapOutcomeVerdictRequest))
+      .toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: scale'] });
+  });
+
+  it('F8: if proxy detection missed, a revoked proxy, a throwing trap or deep nesting is still a refusal, never a throw', () => {
+    const missed = policyModuleWithTypes({ ...nodeUtil.types, isProxy: () => false });
+    // The miss is real in this module: a transparent proxy record gets through detection.
+    expect(missed.convertGapOutcomeVerdictBar(new Proxy(ratified(), {}), REQUEST).state).toBe('converted');
+    for (const hostile of [revoked, throwing]) {
+      expect(missed.convertGapOutcomeVerdictBar(hostile() as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+      expect(missed.judgeGapOutcome(ratified(), REQUEST, hostile() as number[], AT_FLOOR.after)).toEqual(SERIES_REFUSED);
+      expect(missed.convertGapOutcomeVerdictBar(ratified(), hostile() as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
+      expect(() => missed.assertApprovedGapOutcomeVerdictBar(hostile(), APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(/OD-2026-12-23-001/);
+    }
+    expect(missed.convertGapOutcomeVerdictBar(ratified(), REQUEST).state).toBe('converted');
+  });
+
+  it('F7: where util.types.isProxy is missing, every object counts as a proxy and nothing passes (fail closed)', () => {
+    const blind = policyModuleWithTypes({});
+    expect(blind.convertGapOutcomeVerdictBar(ratified(), REQUEST)).toEqual(NOT_PLAIN);
+    expect(blind.judgeGapOutcome(ratified(), REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+    expect(() => blind.assertApprovedGapOutcomeVerdictBar(BAR, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(/OD-2026-12-23-001/);
   });
 });
 
