@@ -36,6 +36,7 @@ import { NextRequest } from 'next/server';
 
 import { gymDayIso } from '../../lib/gymTime';
 import { POST } from '../../../app/api/pilot/progression/gaps/route';
+import { GET as SUGGESTIONS } from '../../../app/api/pilot/progression/suggestions/route';
 import type { PilotPrincipal } from './auth';
 import { closePool, query } from './db';
 import { getDatedTransferReadout } from './falseProgress';
@@ -356,6 +357,52 @@ it('judges overdue work and the transfer window as of a given instant', async ()
   const read = async (asOf?: Date) => (await getDatedTransferReadout(ORG_ID, 'ATH-ASOF', 60, asOf)).length;
   expect(await read()).toBe(1);
   expect(await read(new Date(Date.now() + 2 * 86_400_000))).toBe(0);
+});
+
+// The board and the confirm judge "overdue" by the same gym day. Only the app's
+// clock is faked; the database's stays real and past the due dates used here,
+// so a read that falls back to now()::date calls today's work overdue.
+it('board and confirm agree on work due today, in the evening and after gym midnight', async () => {
+  const DUE = '2026-11-10';
+  for (const athleteId of ['ATH-EVENING', 'ATH-MIDNIGHT']) {
+    await seedStalledAthlete(athleteId);
+    await assignDrill({
+      organizationId: ORG_ID, gapId: `gap-${athleteId}`, athleteId, assignedByAccountId: COACH_ID,
+      drillId: DRILL_ID, repCount: 30, durationMinutes: 15, dueDate: DUE,
+    });
+  }
+  const stalledCard = async (athleteId: string) => {
+    const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+    expect(res.status).toBe(200);
+    const { items } = (await res.json()) as { items: (Awaited<ReturnType<typeof getGapSuggestions>>[number])[] };
+    return items.find((item) => item.athlete_id === athleteId && item.rule === 'assignments_stalled')!;
+  };
+  const confirm = async (athleteId: string, expected: Record<string, unknown>) => {
+    const card = await stalledCard(athleteId);
+    expect(card.evidence).toMatchObject(expected);
+    return send({
+      athlete_id: athleteId,
+      gap_type: card.gap_type,
+      gap_description: card.suggested_description,
+      detected_from: `deterministic_rule:${card.rule}`,
+      detection_data: card.evidence,
+    });
+  };
+
+  jest.useFakeTimers({
+    now: new Date('2026-11-11T01:30:00Z'), // 8:30pm Nov 10 at the gym.
+    doNotFake: [
+      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
+      'setInterval', 'clearInterval', 'hrtime', 'performance',
+    ],
+  });
+  try {
+    expect(await confirm('ATH-EVENING', { stalled_count: 1 })).toBe(201);
+    jest.setSystemTime(new Date('2026-11-11T05:00:01Z')); // 00:00:01 Nov 11 at the gym.
+    expect(await confirm('ATH-MIDNIGHT', { stalled_count: 2 })).toBe(201);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 // More confirms than the pool has connections (10): each must hold only its

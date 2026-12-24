@@ -196,9 +196,12 @@ export async function getSuggestionBoard(
   athleteIds: readonly string[],
 ): Promise<BoardSuggestion[]> {
   if (athleteIds.length === 0) return [];
-  const today = gymDayIso() ?? '';
-  const inputs = await readSuggestionInputs(actor.organizationId, athleteIds);
-  const confirmable = deriveFromInputs(actor.organizationId, inputs);
+  // One instant for the rule reads, as at confirm, so the board and the
+  // re-check judge "overdue" and "this week" by the same gym day.
+  const asOf = new Date();
+  const today = gymDayIso(asOf) ?? '';
+  const inputs = await readSuggestionInputs(actor.organizationId, athleteIds, asOf);
+  const confirmable = deriveFromInputs(actor.organizationId, inputs, asOf);
   const cards = [
     ...confirmable.map((s) => ({ ...s, blocked: [] as string[] })),
     ...blockedLoadCards(inputs, today),

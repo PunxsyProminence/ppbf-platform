@@ -18,7 +18,7 @@ import {
   getStalledAssignments,
   type SuggestionInputs,
 } from '@/src/server/pilot/progressionSuggestions';
-import { assertSuggestionStillConfirmable } from '@/src/server/pilot/suggestionBoard';
+import { assertSuggestionStillConfirmable, getSuggestionBoard } from '@/src/server/pilot/suggestionBoard';
 
 jest.mock('@/src/server/pilot/http', () => ({
   ...jest.requireActual('@/src/server/pilot/http'),
@@ -169,4 +169,22 @@ test('the rules judge "today" by the asOf, not the clock', () => {
   const spoken = (asOf: string) => deriveFromInputs('org-1', inputs, new Date(asOf)).length;
   expect(spoken('2026-03-11T17:00:00Z')).toBe(0);
   expect(spoken('2026-03-12T17:00:00Z')).toBe(1);
+});
+
+test('the board reads everything as of one instant, as confirm does', async () => {
+  const instant = '2026-12-24T01:30:00.000Z'; // 8:30pm Dec 23 at the gym.
+  jest.setSystemTime(new Date(instant));
+  // No cards, so no warning reads; the clock still moves a day on after each read.
+  mockQuery.mockImplementation(async (sql: string, params: unknown[]) => {
+    reads.push({ sql, params });
+    jest.setSystemTime(new Date(Date.now() + 86_400_000));
+    return [];
+  });
+  await getSuggestionBoard({ accountId: 'acct-1', role: 'coach', organizationId: 'org-1' } as never, ['ath-1']);
+  expect(read('as week_load')[3]).toBe(instant);
+  expect(read('window_days')[3]).toBe(instant);
+  expect(read('energy_recent_avg')[2]).toBe(instant);
+  expect(read('v_training_attempts_effective')[5]).toBe(instant);
+  expect(read('stalled_count')[2]).toBe('2026-12-23');
+  expect(read('sessions_total')[2]).toBe(dayShift('2026-12-23', -27));
 });
