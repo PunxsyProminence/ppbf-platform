@@ -84,7 +84,7 @@ test('a phase cannot begin before the phase it replaces -- the timeline never ru
   const response = await POST(bodyRequest('POST', { ...PHASE, started_on: '2025-01-01' }));
   expect(response.status).toBe(400);
   const payload = await response.json();
-  expect(payload.error).toMatch(/must start after the current phase began/);
+  expect(payload.error).toMatch(/must start after the current and upcoming phases begin/);
   expect(mockAudit).not.toHaveBeenCalled();
 });
 

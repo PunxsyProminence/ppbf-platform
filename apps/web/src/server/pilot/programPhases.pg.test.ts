@@ -47,6 +47,8 @@ jest.mock('./db', () => ({
   }),
 }));
 
+import { gymDayIso } from '@/src/lib/gymTime';
+
 import { endPhase, getPhase, listPhases, startPhase } from './programPhases';
 
 jest.setTimeout(180_000);
@@ -463,6 +465,97 @@ describe('the real program-phase lifecycle against real rows', () => {
     } finally {
       await client.end();
     }
+  });
+});
+
+// A future start must not end the running phase early or show as current
+// (26D-F11). Days are counted from the real gym day, which is what the module reads.
+describe('a phase that starts later, today, or in the past', () => {
+  const today = gymDayIso(new Date()) as string;
+  const fromToday = (days: number) =>
+    new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+  const start = (phaseName: string, startedOn: string) => startPhase({
+    organizationId: ORG_ID, programName: 'Youth Boxing', phaseName, startedOn, createdByAccountId: ADMIN_ID,
+  });
+  const states = async () => (await listPhases(ORG_ID)).map((p) => [p.phase_name, p.state, p.ended_on]);
+
+  async function withRunningPhase(dbName: string, run: () => Promise<void>) {
+    const client = await freshDatabase(dbName);
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await seedPrograms(client);
+      await insertPhase(client, 'ph-running', { phase_name: 'Running', started_on: fromToday(-30) });
+      await run();
+    } finally {
+      await client.end();
+    }
+  }
+
+  test('future start: the running phase stays current until the day before, the new one reads upcoming', async () => {
+    await withRunningPhase('phases_future', async () => {
+      await expect(start('Next', fromToday(10))).resolves.toMatchObject({ state: 'upcoming', ended_on: null });
+      await expect(states()).resolves.toEqual([
+        ['Running', 'current', fromToday(9)],
+        ['Next', 'upcoming', null],
+      ]);
+    });
+  });
+
+  test('start tomorrow: the running phase has today as its last day and is still current', async () => {
+    await withRunningPhase('phases_tomorrow', async () => {
+      await start('Next', fromToday(1));
+      await expect(states()).resolves.toEqual([['Running', 'current', today], ['Next', 'upcoming', null]]);
+    });
+  });
+
+  test('start today: the new phase is current and the running one closed yesterday', async () => {
+    await withRunningPhase('phases_today', async () => {
+      await expect(start('Next', today)).resolves.toMatchObject({ state: 'current' });
+      await expect(states()).resolves.toEqual([['Next', 'current', null], ['Running', 'closed', fromToday(-1)]]);
+    });
+  });
+
+  test('past start: the new phase is current and the running one closed the day before it began', async () => {
+    await withRunningPhase('phases_past', async () => {
+      await expect(start('Next', fromToday(-5))).resolves.toMatchObject({ state: 'current' });
+      await expect(states()).resolves.toEqual([['Next', 'current', null], ['Running', 'closed', fromToday(-6)]]);
+    });
+  });
+
+  test('a second future phase must start after the upcoming one, and leaves the running phase alone', async () => {
+    await withRunningPhase('phases_two_future', async () => {
+      await start('Next', fromToday(10));
+      await expect(start('Too soon', today)).resolves.toBeNull();
+      await expect(start('Same day', fromToday(10))).resolves.toBeNull();
+      await start('After', fromToday(20));
+      await expect(states()).resolves.toEqual([
+        ['Running', 'current', fromToday(9)],
+        ['After', 'upcoming', null],
+        ['Next', 'upcoming', fromToday(19)],
+      ]);
+    });
+  });
+
+  test('an upcoming phase given an end date still holds its place: nothing can start beneath it', async () => {
+    await withRunningPhase('phases_ended_upcoming', async () => {
+      const next = await start('Next', fromToday(10));
+      await endPhase({ organizationId: ORG_ID, phaseId: next!.phase_id, endedOn: fromToday(12) });
+      await expect(start('Under it', today)).resolves.toBeNull();
+      await expect(states()).resolves.toEqual([
+        ['Running', 'current', fromToday(9)],
+        ['Next', 'upcoming', fromToday(12)],
+      ]);
+    });
+  });
+
+  test('a phase with an end date still ahead is cut short by the one that replaces it', async () => {
+    await withRunningPhase('phases_end_ahead', async () => {
+      await endPhase({ organizationId: ORG_ID, phaseId: 'ph-running', endedOn: fromToday(30) });
+      await start('Next', today);
+      await expect(states()).resolves.toEqual([['Next', 'current', null], ['Running', 'closed', fromToday(-1)]]);
+    });
   });
 });
 

@@ -7,7 +7,7 @@
 // disappearing), starting a phase posts the declared facts, and an
 // incomplete declaration never leaves the page.
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import ProgramPhasesPage from './page';
 
@@ -19,11 +19,11 @@ jest.mock('@/components/RoleSessionGate', () => ({
 const PHASES = [
   {
     phase_id: 'ph-2', program_name: 'Youth Boxing', phase_name: 'Competition prep',
-    focus: 'live rounds', started_on: '2026-03-01', ended_on: null, notes: '',
+    focus: 'live rounds', started_on: '2026-03-01', ended_on: null, notes: '', state: 'current',
   },
   {
     phase_id: 'ph-1', program_name: 'Youth Boxing', phase_name: 'Foundation',
-    focus: '', started_on: '2026-01-01', ended_on: '2026-02-28', notes: '',
+    focus: '', started_on: '2026-01-01', ended_on: '2026-02-28', notes: '', state: 'closed',
   },
 ];
 
@@ -115,4 +115,31 @@ test('an unreadable program list says so and does not pass for an empty one', as
 
   expect(screen.getByText(/program list could not be read/)).toBeTruthy();
   expect(screen.queryByText(/No programs yet/)).toBeNull();
+});
+
+// The server decides the state from the gym day; a missing end date is not "current" (26D-F11).
+test('an upcoming phase is not badged current, and the running one stays current with its last day', async () => {
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes('/admin/programs')) return { ok: true, json: async () => ({ items: PROGRAMS }) } as Response;
+    return {
+      ok: true,
+      json: async () => ({
+        items: [
+          { ...PHASES[0], ended_on: '2099-05-31' },
+          { ...PHASES[0], phase_id: 'ph-3', phase_name: 'Off season', started_on: '2099-06-01', state: 'upcoming' },
+        ],
+      }),
+    } as Response;
+  }) as unknown as typeof fetch;
+
+  await act(async () => {
+    render(<ProgramPhasesPage />);
+  });
+
+  const running = screen.getByText(/Youth Boxing — Competition prep/).closest('li') as HTMLElement;
+  const next = screen.getByText(/Youth Boxing — Off season/).closest('li') as HTMLElement;
+  expect(within(running).getByText('current')).toBeTruthy();
+  expect(within(next).getByText('upcoming')).toBeTruthy();
+  expect(within(next).queryByText('current')).toBeNull();
+  expect(within(running).queryByRole('button', { name: 'End phase' })).toBeNull();
 });

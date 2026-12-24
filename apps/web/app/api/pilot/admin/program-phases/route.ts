@@ -58,10 +58,10 @@ export async function POST(request: NextRequest) {
       notes: typeof body.notes === 'string' ? body.notes : undefined,
       createdByAccountId: principal.accountId,
     });
-    // null means the requested start would predate the open phase it
-    // replaces -- a timeline cannot run backwards.
+    // null means the requested start is not after a current or upcoming phase
+    // of this program -- a timeline cannot run backwards.
     if (!item) {
-      throw new ValidationError('A new phase must start after the current phase began.');
+      throw new ValidationError('A new phase must start after the current and upcoming phases begin.');
     }
 
     await audit(principal, item.phase_id, {

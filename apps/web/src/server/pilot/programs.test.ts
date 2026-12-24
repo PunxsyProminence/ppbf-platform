@@ -90,9 +90,9 @@ describe('phases name only programs in the list (26D-F7)', () => {
       .mockResolvedValueOnce(ACTIVE) // resolve
       .mockResolvedValueOnce({ phase_id: 'p' }) // insert
       .mockResolvedValueOnce({ phase_id: 'p' }); // getPhase
-    mockQuery.mockResolvedValueOnce([]); // no open phase
+    mockQuery.mockResolvedValueOnce([]); // no running phase
     await startPhase(input);
-    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'Junior Boxing']);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'Junior Boxing', expect.any(String)]);
     expect(mockQueryOne.mock.calls[1][1][2]).toBe('Junior Boxing');
   });
 });

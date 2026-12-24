@@ -8,8 +8,9 @@ import BackHome from '@/components/BackHome';
 // Program phases (module 129): which block each program is in, declared
 // by a human. Starting a new phase closes the current one -- the old
 // phase stays on the record with its dates, so past sessions keep the
-// context they actually happened in. Nothing here decides anything about
-// an athlete.
+// context they actually happened in. A phase that starts later shows as
+// upcoming, and the current one stays current until then. Nothing here
+// decides anything about an athlete.
 
 interface PhaseRow {
   phase_id: string;
@@ -19,6 +20,8 @@ interface PhaseRow {
   started_on: string;
   ended_on: string | null;
   notes: string;
+  // Worked out by the server from the dates, on the gym's day.
+  state: 'current' | 'upcoming' | 'closed';
 }
 
 // The gym's program list (pilot.programs): a phase names a program picked
@@ -155,8 +158,8 @@ export default function ProgramPhasesPage() {
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Program Phases</h1>
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Which block each program is in, stated by a person — foundation, competition prep,
-              off season. Starting a new phase closes the current one and keeps it on the record,
-              so past work keeps the context it actually happened in. A phase decides nothing about
+              off season. A new phase replaces the current one on the day it starts and keeps it
+              on the record, so past work keeps the context it actually happened in. A phase decides nothing about
               any athlete.
             </p>
           </header>
@@ -242,8 +245,10 @@ export default function ProgramPhasesPage() {
               {items.map((phase) => (
                 <li key={phase.phase_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
                   <div className="flex flex-wrap items-center gap-[var(--s3)]">
-                    {phase.ended_on === null ? (
+                    {phase.state === 'current' ? (
                       <span className="badge badge--cleared"><i aria-hidden="true">●</i>current</span>
+                    ) : phase.state === 'upcoming' ? (
+                      <span className="badge badge--filed"><i aria-hidden="true">○</i>upcoming</span>
                     ) : (
                       <span className="badge badge--filed"><i aria-hidden="true">▣</i>closed</span>
                     )}
