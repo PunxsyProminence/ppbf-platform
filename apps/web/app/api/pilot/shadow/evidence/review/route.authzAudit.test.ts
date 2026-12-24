@@ -89,6 +89,8 @@ const approveAthleteDocument = {
   entityType: 'document', entityId: 'doc_athlete', action: 'review', approvalState: 'approved',
 };
 
+const completeIndexingOfAthleteDocument = { entityType: 'document', entityId: 'doc_athlete', action: 'complete_indexing' };
+
 function documentWrites(): unknown[][] {
   return mockQueryOne.mock.calls.filter(([sql]) => /update\s+pilot\.shadow_library_documents/i.test(String(sql)));
 }
@@ -123,22 +125,54 @@ test('control: an organization admin may approve the athlete-filed document, wri
   expect(documentWrites()[0][1]).toEqual(expect.arrayContaining(['doc_athlete', 'org-a']));
 });
 
+test('control: an organization admin may complete indexing of the athlete-filed document', async () => {
+  as('organization_admin');
+  const response = await patch(completeIndexingOfAthleteDocument);
+  expect(response.status).toBe(200);
+});
+
+// The platform owner stays an approver of the gym shelf (OD-2026-10-02-013
+// answer 5A). These two controls hold that, so the failing cases below cannot
+// be turned green by simply taking the role off the route.
+test('control: the platform owner is sent the gym shelf queue', async () => {
+  as('platform_owner');
+  const response = await getQueue();
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain('doc_gym');
+});
+
+test('control: the platform owner may approve a gym-wide document', async () => {
+  as('platform_owner');
+  mockQueryOne.mockResolvedValue({ ...GYM_DOCUMENT, organization_id: 'org-a' } as never);
+  const response = await patch({ ...approveAthleteDocument, entityId: 'doc_gym' });
+  expect(response.status).toBe(200);
+});
+
 test.failing('F-02: the platform owner is not sent a document filed against an athlete (name or athlete id)', async () => {
   as('platform_owner');
   const response = await getQueue();
+  // Still answered, still holding the gym-wide document: an error answer is
+  // not the fix.
+  expect(response.status).toBe(200);
   const text = await response.text();
+  expect(text).toContain('doc_gym');
   expect(text).not.toContain('ath-1');
   expect(text).not.toContain('athlete-filed-document.pdf');
 });
 
+// A refusal (4xx) with nothing written. A 500 is not a refusal.
+function expectRefusedWithoutWrite(response: Response): void {
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(response.status).toBeLessThan(500);
+  expect(documentWrites()).toHaveLength(0);
+}
+
 test.failing('F-03: the platform owner cannot approve a document filed against an athlete', async () => {
   as('platform_owner');
-  const response = await patch(approveAthleteDocument);
-  expect(response.status).not.toBe(200);
+  expectRefusedWithoutWrite(await patch(approveAthleteDocument));
 });
 
 test.failing('F-03: the platform owner cannot complete indexing of a document filed against an athlete', async () => {
   as('platform_owner');
-  const response = await patch({ entityType: 'document', entityId: 'doc_athlete', action: 'complete_indexing' });
-  expect(response.status).not.toBe(200);
+  expectRefusedWithoutWrite(await patch(completeIndexingOfAthleteDocument));
 });

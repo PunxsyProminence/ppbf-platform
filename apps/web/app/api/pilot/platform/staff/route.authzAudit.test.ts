@@ -13,7 +13,8 @@
 //
 // `test.failing` is jest's expected failure: the case asserts the fixed
 // behaviour and fails today, so CI is green. If the path is closed jest
-// reports "Failing test passed": delete `.failing` then. If the owner rules
+// reports "Failing test passed": delete `.failing` then, and delete the
+// first control below, which pins the hole as it stands today. If the owner rules
 // that the path stays, delete this file and record the ruling.
 
 import { NextRequest } from 'next/server';
@@ -60,8 +61,20 @@ beforeEach(() => {
   mockProvision.mockResolvedValue({ accountId: 'acct-new-parent', created: true } as never);
 });
 
-// Positive control: a role the platform owner does provision (the role
-// model's "assign organization admin") goes through, for the gym named.
+// Control 1: the request the failing case sends is, today, accepted and
+// reaches provisioning with the gym and the athlete taken from the body. So
+// the failing case below fails because of that and nothing else.
+test('control (the hole as it stands): the parent invite reaches provisioning for the gym and athlete named in the body', async () => {
+  const response = await post(PARENT_INVITE_FOR_ANOTHER_GYM);
+  expect(response.status).toBe(200);
+  expect(mockProvision).toHaveBeenCalledWith(expect.objectContaining({
+    organizationId: 'org-b', role: 'parent', guardian: expect.objectContaining({ athleteId: 'ath-1' }),
+  }));
+});
+
+// Control 2: a role the platform owner does provision (the role model's
+// "assign organization admin") goes through, so the fix is not "refuse
+// everything".
 test('control: the platform owner provisions an organization admin in the gym named', async () => {
   const response = await post({ organization_id: 'org-b', login_email: 'new-admin@example.org', role: 'organization_admin' });
   expect(response.status).toBe(200);
@@ -70,6 +83,8 @@ test('control: the platform owner provisions an organization admin in the gym na
 
 test.failing('F-04: the platform owner cannot write a guardian link to a named athlete', async () => {
   const response = await post(PARENT_INVITE_FOR_ANOTHER_GYM);
-  expect(response.status).toBe(403);
+  // Any refusal (400, 403 or 404) counts; a 500 does not.
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(response.status).toBeLessThan(500);
   expect(mockProvision).not.toHaveBeenCalled();
 });

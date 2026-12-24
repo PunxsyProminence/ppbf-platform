@@ -95,14 +95,35 @@ test('control: an athlete nominating a peer is answered 200 and the nomination i
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
     athleteId: 'ath-peer', nominatorRole: 'athlete', nominatorAthleteId: 'ath-self',
   }));
-  expect((await response.json()).item.nomination_id).toBe('nom-1');
 });
 
 test.failing("F-01: an athlete who nominates a peer does not get the peer's name or record fields back", async () => {
   const response = await nominate('ath-peer');
-  const text = await response.text();
   // Whatever the fixed answer looks like (a bare receipt, or a refusal), it
-  // must not carry another athlete's name.
+  // must not carry another athlete's name. A 500 is not a fix.
+  expect(response.status).toBeLessThan(500);
+  const text = await response.text();
   expect(text).not.toContain('Peer Athlete');
   expect(text).not.toContain('athlete_name');
 });
+
+// The route also passes `milestone_key` through for an athlete (route.ts:107),
+// and the row's `source` comes back as 'milestone_surfaced' only when the
+// NOMINEE has really earned that milestone (onePercentClub.ts:303-308). So the
+// answer tells an athlete whether a peer earned it.
+test.failing("F-01: an athlete who names a milestone for a peer is not told whether the peer earned it", async () => {
+  mockCreate.mockResolvedValue({ ...PEER_ROW, source: 'milestone_surfaced', milestone_key: 'first_session' });
+  const response = await POST(new NextRequest('http://localhost/api/pilot/coach/one-percent-club', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'nominate', athlete_id: 'ath-peer', milestone_key: 'first_session' }),
+  }));
+  expect(response.status).toBeLessThan(500);
+  const text = await response.text();
+  expect(text).not.toContain('milestone_surfaced');
+  expect(text).not.toContain('first_session');
+});
+
+// Not covered here: the three refusal sentences (already a member, already
+// open, closed recently). They are thrown inside createNomination, which this
+// file replaces; the audit lists them under F-01.
