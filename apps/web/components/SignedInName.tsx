@@ -80,9 +80,8 @@ export default function SignedInName({ role }: Readonly<{ role: RoleSession['rol
     };
 
     again();
-    const timer = window.setInterval(() => {
-      if (present()) again();
-    }, REFRESH_MS);
+    // check() hides and asks nothing while the window is away.
+    const timer = window.setInterval(again, REFRESH_MS);
     const unsubscribe = subscribeSessionChange(again);
     window.addEventListener('focus', again);
     window.addEventListener('blur', leave);
