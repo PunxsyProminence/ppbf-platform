@@ -87,6 +87,11 @@ describe('GET /api/pilot/goals/active-count refuses exactly as goals/list refuse
     ['the gym admin, for an athlete not in the gym', as('organization_admin'), '?athlete_id=ath-a', false, 403],
     ['a board member', as('board'), '?athlete_id=ath-a', true, 403],
     ['a volunteer', as('volunteer'), '?athlete_id=ath-a', true, 403],
+    // With no athlete named, only the role gate can answer 403.
+    ['a volunteer naming no athlete', as('volunteer'), '', true, 403],
+    ['staff naming no athlete', as('staff'), '', true, 403],
+    ['the platform owner naming no athlete', as('platform_owner'), '', true, 403],
+    ['a role nobody has named, naming no athlete', as('bogus'), '', true, 403],
     ['a coach naming no athlete', as('coach'), '', true, 400],
   ])('%s', async (_who, principal, search, inGym, status) => {
     mockPrincipal.mockResolvedValue(principal);

@@ -496,6 +496,7 @@ describe('goals/active-count: no goal is too old to be counted', () => {
     await insertGoals(GYM, 'old-own-active-', 'own_words', 'active', 2, '2026-01-01T12:00:00Z');
     await insertGoals(GYM, 'old-own-case-', 'own_words', 'Active', 1, '2026-01-01T12:00:00Z');
     await insertGoals(GYM, 'old-own-done-', 'own_words', 'completed', 4, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'old-smart-case-', 'smart', 'Active', 1, '2026-01-01T12:00:00Z');
     await insertGoals(GYM, 'old-smart-done-', 'smart', 'completed', 5, '2026-01-01T12:00:00Z');
     await insertGoals(GYM, 'new-smart-active-', 'smart', 'active', 200, '2026-06-01T12:00:00Z');
     // The same athlete id in the other gym, whose goals must not be added in.
@@ -510,7 +511,7 @@ describe('goals/active-count: no goal is too old to be counted', () => {
     expect(page.items).toHaveLength(200);
     expect(page.items.filter((row) => row.goal_kind === 'own_words')).toEqual([]);
 
-    const expected = { status: 200, body: { smart_active: 200, own_words_active: 3, own_words_total: 7 } };
+    const expected = { status: 200, body: { smart_active: 201, own_words_active: 3, own_words_total: 7 } };
     expect(await countsAs(asBusyAthlete())).toEqual(expected);
     expect(await countsAs(asGymCoach())).toEqual(expected);
   });
@@ -519,11 +520,17 @@ describe('goals/active-count: no goal is too old to be counted', () => {
     expect(await countsAs(asOtherCoach())).toEqual({ status: 200, body: { smart_active: 0, own_words_active: 11, own_words_total: 11 } });
   });
 
+  test('a gym named in the address is ignored: the count is for the signed-in gym', async () => {
+    mockRequirePrincipal.mockResolvedValue(asGymCoach());
+    const response = await activeCountGET(get(`/api/pilot/goals/active-count?athlete_id=${BUSY}&organization_id=${OTHER_GYM}`));
+    expect(await response.json()).toEqual({ smart_active: 201, own_words_active: 3, own_words_total: 7 });
+  });
+
   test.each([
     ['the guardian', asGuardian],
     ['the gym admin', asGymAdmin],
   ])('%s is sent the SMART number and no own-words number', async (_who, as) => {
-    expect(await countsAs(as())).toEqual({ status: 200, body: { smart_active: 200 } });
+    expect(await countsAs(as())).toEqual({ status: 200, body: { smart_active: 201 } });
   });
 
   test.each([
