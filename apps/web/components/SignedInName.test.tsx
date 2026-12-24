@@ -6,6 +6,7 @@
 // The name is asked for each time and kept nowhere; a wrong name is never shown.
 
 import { act, cleanup, render } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
 import {
@@ -181,6 +182,41 @@ it('a new page takes the name down with no room held, and A to B to A brings not
   expect(shown()).toBeNull();
   await answer(2, { name: 'Test Person B' });
   expect(shown()).toBe('Signed in as Test Person B');
+});
+
+// A navigation is committed before its effects run; an answer for the page just
+// left can land in that gap, where neither the abort nor the counter has acted.
+it('never shows the last page\'s answer, even one landing as the new page is drawn', async () => {
+  const environment = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean };
+  environment.IS_REACT_ACT_ENVIRONMENT = false;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const drawn = () => new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+    observer.observe(host, { childList: true, subtree: true });
+  });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  try {
+    root.render(bar('coach', '/a'));
+    await settled();
+    pending[0]({ name: 'Test Person A' });
+    await settled();
+    later();
+    window.dispatchEvent(new Event('focus'));
+    await settled();
+
+    const newPage = drawn();
+    root.render(bar('coach', '/b'));
+    await newPage;
+    pending[1]({ name: 'Test Person A' });
+    await settled();
+
+    expect(host.textContent).not.toContain('Test Person A');
+  } finally {
+    root.unmount();
+    host.remove();
+    environment.IS_REACT_ACT_ENVIRONMENT = true;
+  }
 });
 
 it('tells the others once on a page\'s first signed-in answer, and not for the same person again', async () => {
