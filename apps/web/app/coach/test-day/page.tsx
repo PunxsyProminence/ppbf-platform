@@ -24,9 +24,11 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // this form no longer carries. A 409 means an earlier press landed with other
 // numbers: the first numbers are kept, the boxes clear and nothing is resent.
 // A refusal (4xx) drops the key only if no earlier press on it went unanswered.
-// The key belongs to one test date (25D-F8): a press on another date is that
-// date's own save, under a new key, because the server's save ids do not hold
-// the date and would answer it from the first date's save.
+// Each test date has its own key (25D-F8): a press on another date is that
+// date's own save, because the server's save ids do not hold the date and would
+// answer it from the first date's save. An unanswered date keeps its key while
+// other dates are pressed, so going back to it is still the same save, and a
+// save on another date says that the unanswered one may have saved too.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -126,21 +128,23 @@ function boundsProblem(key: FieldKey, value: number): string | null {
 // that went unanswered is still the same save afterwards. Per-tab, best effort:
 // storage can be missing or refuse, and then the key lives in memory only.
 const PENDING_STORE = 'ppbf.testDay.pendingSave';
-type Pending = { key: string; uncertain: boolean; date: string } | null;
-function readPending(): Pending {
+type Pending = { key: string; uncertain: boolean };
+/** One entry per test date (YYYY-MM-DD) whose save is not settled. */
+type PendingByDate = Record<string, Pending>;
+function readPending(): PendingByDate {
   try {
-    if (typeof window === 'undefined') return null;
-    const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Pending;
-    // A record from before the date was kept matches no date, so it is not reused.
-    return parsed && typeof parsed.key === 'string' && typeof parsed.uncertain === 'boolean'
-      && typeof parsed.date === 'string' ? parsed : null;
+    if (typeof window === 'undefined') return {};
+    const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Record<string, Partial<Pending> | null> | null;
+    // A record from before dates were kept holds no entry of this shape, so it is not reused.
+    return Object.fromEntries(Object.entries(parsed ?? {}).filter((entry): entry is [string, Pending] =>
+      typeof entry[1]?.key === 'string' && typeof entry[1].uncertain === 'boolean'));
   } catch {
-    return null;
+    return {};
   }
 }
-function writePending(value: Pending): void {
+function writePending(value: PendingByDate): void {
   try {
-    if (value) window.sessionStorage.setItem(PENDING_STORE, JSON.stringify(value));
+    if (Object.keys(value).length > 0) window.sessionStorage.setItem(PENDING_STORE, JSON.stringify(value));
     else window.sessionStorage.removeItem(PENDING_STORE);
   } catch {
     // Memory only; nothing else depends on it.
@@ -182,12 +186,15 @@ function TestDayForm() {
   const [date, setDate] = useState(() => gymDayIso() ?? '');
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
-  // The save in progress: its key, its test date, and whether any press on it went unanswered.
-  const pending = useRef<Pending>(readPending());
-  const setPending = (value: Pending) => {
-    pending.current = value;
-    writePending(value);
+  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; note?: string; also?: string[] } | null>(null);
+  // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
+  const pending = useRef<PendingByDate>(readPending());
+  const setPending = (day: string, value: Pending | null) => {
+    const next = { ...pending.current };
+    if (value) next[day] = value;
+    else delete next[day];
+    pending.current = next;
+    writePending(next);
   };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until
@@ -314,12 +321,11 @@ function TestDayForm() {
       return;
     }
     // The date input is disabled while a save is on its way, so `date` is the date sent.
-    const retry = pending.current?.date === date ? pending.current : null;
-    const key = retry?.key ?? newKey();
-    setPending({ key, uncertain: retry?.uncertain ?? false, date });
+    const key = pending.current[date]?.key ?? newKey();
+    setPending(date, { key, uncertain: pending.current[date]?.uncertain ?? false });
     setBusy(true);
     const unknown = () => {
-      setPending({ key, uncertain: true, date });
+      setPending(date, { key, uncertain: true });
       setMessage({
         kind: 'refused',
         text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
@@ -334,7 +340,7 @@ function TestDayForm() {
       });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (response.ok && payload?.ok === true && typeof payload.written === 'number') {
-        setPending(null);
+        setPending(date, null);
         const written = payload.written;
         const already = typeof payload.already_saved === 'number' ? payload.already_saved : 0;
         const earlier = Array.isArray(payload.earlier_not_on_form)
@@ -342,10 +348,15 @@ function TestDayForm() {
           : [];
         const when = formatGymDateNumeric(`${date}T12:00:00Z`) ?? date;
         const total = written + already;
+        const unanswered = Object.keys(pending.current).filter((day) => pending.current[day].uncertain).sort()
+          .map((day) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day);
         setMessage({
           kind: 'saved',
           text: `Test day for ${when} saved: ${total} result${total === 1 ? '' : 's'}`
             + (already > 0 ? ` (${already} of them from an earlier press).` : '.'),
+          note: unanswered.length > 0
+            ? `An earlier press for ${unanswered.join(', ')} got no answer and may also have saved. Check that date.`
+            : undefined,
           also: earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`),
         });
         setCells({});
@@ -354,7 +365,7 @@ function TestDayForm() {
       if (response.status === 409) {
         // An earlier press landed with other numbers. Those are kept; resending
         // this form under a new key would save the whole group twice.
-        setPending(null);
+        setPending(date, null);
         setCells({});
         // The boxes are cleared, so a narrowed list would hide whoever has a missing box: everyone again.
         setClassId('');
@@ -368,7 +379,7 @@ function TestDayForm() {
       if (response.status >= 400 && response.status < 500) {
         // Nothing from THIS press was written. Keep the key if an earlier press
         // went unanswered, so the next try is still the same save.
-        if (!pending.current?.uncertain) setPending(null);
+        if (!pending.current[date]?.uncertain) setPending(date, null);
         setMessage({
           kind: 'refused',
           text: refusalWords({ error: payload?.error, status: response.status }, {}, 'Nothing from this press was saved. Check the boxes and try again.'),
@@ -493,6 +504,7 @@ function TestDayForm() {
       {message && (
         <div role={message.kind === 'refused' ? 'alert' : 'status'} className="t-body space-y-[var(--s1)]">
           <p>{message.text}</p>
+          {message.note ? <p>{message.note}</p> : null}
           {message.also && message.also.length > 0 && (
             <>
               <p>Still saved from an earlier press, though not on this form:</p>

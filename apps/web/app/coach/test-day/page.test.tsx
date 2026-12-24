@@ -393,10 +393,34 @@ describe('the save key belongs to one test date', () => {
     expect([first.date, second.date, third.date]).toEqual(['2026-09-01', '2026-09-02', '2026-09-02']);
     expect(second.key).not.toBe(first.key);
     expect(third.key).toBe(second.key);
-    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\./);
+    // The first date's press is still unanswered, so the saved line says it may be there too.
+    expect(screen.getByRole('status').textContent)
+      .toMatch(/saved: 1 result\.An earlier press for 0?9\/0?1\/2026 got no answer and may also have saved/);
   });
 
-  test('the new date does not inherit "went unanswered": a refusal on it was its only press, so its key is dropped', async () => {
+  test.each([
+    ['refused', () => respond(400, { error: 'No.' })],
+    ['signed out', () => respond(401, { error: 'Unauthorized' })],
+    ['unanswered', () => new Error('network')],
+    ['saved', () => respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })],
+    ['a conflict', () => respond(409, { error: 'Other numbers.' })],
+  ])('going back to an unanswered date after a press on another date (%s) is still the first save', async (_word, answer) => {
+    saveAnswers = [new Error('network'), answer()];
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    pickDate('2026-09-02');
+    await pressSave();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    const [first, second, third] = sent();
+    expect(second.key).not.toBe(first.key);
+    expect(third).toEqual(first);
+  });
+
+  test('the new date does not inherit "went unanswered": a refusal on it drops its key and leaves the first date\'s', async () => {
     saveAnswers = [new Error('network'), respond(400, { error: 'No.' })];
     await renderPage();
     pickDate('2026-09-01');
@@ -404,7 +428,8 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-02');
     await pressSave();
-    expect(window.sessionStorage.getItem('ppbf.testDay.pendingSave')).toBeNull();
+    expect(JSON.parse(window.sessionStorage.getItem('ppbf.testDay.pendingSave') ?? 'null'))
+      .toEqual({ '2026-09-01': { key: sent()[0].key, uncertain: true } });
   });
 
   test('a date changed and put back before the retry is still the same save', async () => {
