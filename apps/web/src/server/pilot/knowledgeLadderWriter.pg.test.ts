@@ -89,7 +89,7 @@ async function connect(): Promise<Client> {
 /** One stored report, written straight to the table as the report writer would leave it. */
 async function report(input: {
   athleteId: string; coach: string; day: string; episodeId?: string; polarity?: 'occurrence' | 'counterexample';
-  organizationId?: string; behaviourKey?: string; supersedes?: string; note?: string;
+  organizationId?: string; behaviourKey?: string; supersedes?: string; note?: string; observedAt?: string;
 }): Promise<string> {
   const result = await db.query<{ observation_id: string }>(
     `insert into pilot.behaviour_observations
@@ -102,7 +102,7 @@ async function report(input: {
     [
       input.organizationId ?? ORG, input.athleteId, input.behaviourKey ?? KEY, input.episodeId ?? `ep:${randomUUID()}`,
       `day:${input.day}`, input.polarity ?? 'occurrence', input.coach, input.note ?? 'a note the ladder must not keep',
-      `${input.day}T22:00:00.000Z`, input.supersedes ?? null,
+      input.observedAt ?? `${input.day}T22:00:00.000Z`, input.supersedes ?? null,
     ],
   );
   return result.rows[0].observation_id;
@@ -390,8 +390,8 @@ describe('with both bars in force', () => {
                 : /^insert into pilot\.knowledge_ladder_supersessions /i.test(s) ? 'supersession'
                   : /^commit\b/i.test(s) ? 'commit' : `other: ${s}`));
     for (const [index, key] of [KEY, OTHER_KEY].entries()) {
-      expect(kinds(ladder[index])).toEqual(['begin read committed', 'lock timeout', 'subject lock', 'evidence mark', 'current snapshots', 'snapshot', 'supersession', 'commit']);
-      // The mark under the lock is the one read before the evidence, for this gym's behaviour at this cutoff.
+      expect(kinds(ladder[index])).toEqual(['begin read committed', 'lock timeout', 'subject lock', 'evidence mark', 'current snapshots', 'snapshot', 'supersession', 'evidence mark', 'commit']);
+      // The marks under the lock and before COMMIT are the one read with the evidence, for this gym's behaviour at this cutoff.
       const mark = ladder[index].find((s) => s.startsWith('select (select count(*)'))!;
       expect(mark).toContain(JSON.stringify([ORG, key, '2026-07-01T00:00:00.000999Z']));
       // One subject: every parameterised ladder statement names this athlete and this behaviour of this gym.
@@ -404,17 +404,28 @@ describe('with both bars in force', () => {
       expect(statements.filter((s) => /\b(insert\s+into|update|delete\s+from)\s+pilot\.(?!knowledge_ladder_)/i.test(s))).toEqual([]);
       expect(statements.filter((s) => /\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b/i.test(s))).toEqual([]);
     }
-    // The evidence (the reports) was read in transactions of their own, before, with no ladder statement in them.
+    // The read: one REPEATABLE READ READ ONLY transaction per subject, before, with no ladder statement in it, holding the first
+    // mark, the gym's bars in force and the reports, so all three are one snapshot (#2987 review F1-C).
     const reads = transactions.filter((statements) => statements.some((s) => s.startsWith('select o.observation_id, o.organization_id')));
-    expect(reads.length).toBeGreaterThanOrEqual(2);
-    for (const statements of reads) expect(statements.some((s) => s.includes('knowledge_ladder'))).toBe(false);
-    // Per subject: the database clock, then the mark, both outside any transaction, then the evidence read, then the ladder
-    // transaction, whose mark is read again under the lock.
+    expect(reads).toHaveLength(2);
+    for (const statements of reads) {
+      expect(statements.some((s) => s.includes('knowledge_ladder'))).toBe(false);
+      expect(statements[1]).toMatch(/^set transaction isolation level repeatable read, read only/);
+      expect(statements.filter((s) => s.startsWith('select (select count(*)'))).toHaveLength(1);
+      expect(statements.some((s) => /from pilot\.learning_policies\s+where organization_id = \$1 and status = 'active'/.test(s))).toBe(true);
+    }
+    // Per subject: the database clock outside any transaction; the read (mark, then reports); the ladder transaction, with the
+    // mark again under the lock and last before COMMIT.
     const step = (s: string) => (/^select to_char\(clock_timestamp\(\)/.test(s) ? 'clock' : /^select \(select count\(\*\)/.test(s) ? 'mark'
-      : /^select o\.observation_id, o\.organization_id/.test(s) ? 'evidence' : /^begin isolation level read committed/.test(s) ? 'ladder' : null);
-    expect(sequence.map(step).filter((s) => s !== null)).toEqual(['clock', 'mark', 'evidence', 'ladder', 'mark', 'clock', 'mark', 'evidence', 'ladder', 'mark']);
+      : /^select o\.observation_id, o\.organization_id/.test(s) ? 'evidence' : /^begin isolation level read committed/.test(s) ? 'ladder'
+        : /^commit\b/i.test(s) ? 'commit' : null);
+    expect(sequence.map(step).filter((s) => s !== null)).toEqual([
+      'clock', 'mark', 'evidence', 'commit', 'ladder', 'mark', 'mark', 'commit',
+      'clock', 'mark', 'evidence', 'commit', 'ladder', 'mark', 'mark', 'commit',
+    ]);
     for (const s of sequence.filter((statement) => step(statement) === 'clock')) expect(transactions.some((t) => t.includes(s))).toBe(false);
-    expect(transactions.filter((t) => t.some((s) => step(s) === 'mark')).every((t) => t.some((s) => s.includes('knowledge_ladder_lock')))).toBe(true);
+    expect(transactions.filter((t) => t.some((s) => step(s) === 'mark'))
+      .every((t) => t.some((s) => s.includes('knowledge_ladder_lock')) || reads.includes(t))).toBe(true);
   });
 
   test('55P03: the whole transaction is tried again and writes; held past every try, a 409 and nothing written', async () => {
@@ -594,6 +605,49 @@ describe('with both bars in force', () => {
   });
 
   describe('fresh or nothing: an older read never replaces a newer one (#2987 review F1)', () => {
+    const COACH_C = 'acct-lw-coach-c';
+    let coachCReport = '';
+    beforeAll(async () => {
+      // A run the athlete is marked present on and a drill, for sampled windows (behaviour_sample_windows migration; as its own pg test).
+      await db.query(
+        `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+         values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [ORG],
+      );
+      await db.query(
+        `insert into pilot.drill_library (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose,
+           standard_setup, execution, what_good_looks_like, what_bad_looks_like, contact_level, skill_id)
+         values ($1, 'drill-lw-1', 'lineage-lw-1', 'Fixture drill', 'technical', 'b', 'p', 's', 'e', 'g', 'bad', 'none', 'SK-JAB-01')`, [ORG],
+      );
+      await db.query(
+        `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+           run_state, started_at, ended_at)
+         values ($1, 'run-lw-1', null, null, $2, current_date, 'in_progress', now() - interval '1 hour', null)`, [ORG, COACH_A],
+      );
+      await db.query(
+        `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
+         values ($1, 'run-lw-1', $2, $3, 'coach')`, [ORG, ATHLETE, COACH_A],
+      );
+      // A third coach with one report of the teammate, whose account can go (its reports' observer is set null).
+      await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [COACH_C, ORG]);
+      await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [COACH_C, ORG]);
+      coachCReport = await report({ athleteId: TEAMMATE, coach: COACH_C, day: '2026-06-12' });
+    });
+    const openWindow = async () => (await db.query<{ window_id: string }>(
+      `insert into pilot.behaviour_observations_windows (organization_id, athlete_id, behaviour_key, run_id, context_kind, context_id,
+         task_constraint, opened_by_account_id, opened_by_role)
+       values ($1, $2, $3, 'run-lw-1', 'drill', 'drill-lw-1', 'controlled', $4, 'coach') returning window_id`, [ORG, ATHLETE, KEY, COACH_A],
+    )).rows[0].window_id;
+    const closeWindow = (windowId: string) => db.query(
+      'update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [ORG, windowId],
+    );
+    /** One of the teammate's live reports by this coach, to revise. */
+    const teammateReport = async (coach: string) => (await db.query<{ observation_id: string; episode_id: string; polarity: 'occurrence' | 'counterexample' }>(
+      `select o.observation_id, o.episode_id, o.polarity from pilot.behaviour_observations o
+        where o.organization_id = $1 and o.athlete_id = $2 and o.behaviour_key = $3 and o.observer_account_id = $4 and o.observed_at <= $5
+          and not exists (select 1 from pilot.behaviour_observations r where r.organization_id = o.organization_id and r.supersedes_observation_id = o.observation_id)
+        order by o.observation_id limit 1`, [ORG, TEAMMATE, KEY, coach, AS_OF],
+    )).rows[0];
+
     test('two writers released together on one subject: both write, one current snapshot, a straight chain (probe A)', async () => {
       const before = await chain(ATHLETE, KEY);
       const holder = await connect();
@@ -701,41 +755,136 @@ describe('with both bars in force', () => {
       expect(await count('select count(*)::int as n from pilot.behaviour_observations where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE])).toBe(athletes);
     });
     test('a sampled window of this behaviour closed mid-write: its reports can now count, so the mark moved and the writer reads again', async () => {
-      // A run the athlete is marked present on, a drill, and an open window (behaviour_sample_windows migration; as its own pg test).
-      await db.query(
-        `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
-         values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [ORG],
-      );
-      await db.query(
-        `insert into pilot.drill_library (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose,
-           standard_setup, execution, what_good_looks_like, what_bad_looks_like, contact_level, skill_id)
-         values ($1, 'drill-lw-1', 'lineage-lw-1', 'Fixture drill', 'technical', 'b', 'p', 's', 'e', 'g', 'bad', 'none', 'SK-JAB-01')`, [ORG],
-      );
-      await db.query(
-        `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
-           run_state, started_at, ended_at)
-         values ($1, 'run-lw-1', null, null, $2, current_date, 'in_progress', now() - interval '1 hour', null)`, [ORG, COACH_A],
-      );
-      await db.query(
-        `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
-         values ($1, 'run-lw-1', $2, $3, 'coach')`, [ORG, ATHLETE, COACH_A],
-      );
-      const windowId = (await db.query<{ window_id: string }>(
-        `insert into pilot.behaviour_observations_windows (organization_id, athlete_id, behaviour_key, run_id, context_kind, context_id,
-           task_constraint, opened_by_account_id, opened_by_role)
-         values ($1, $2, $3, 'run-lw-1', 'drill', 'drill-lw-1', 'controlled', $4, 'coach') returning window_id`, [ORG, ATHLETE, KEY, COACH_A],
-      )).rows[0].window_id;
+      const windowId = await openWindow();
       const reasons: string[] = [];
       const result = await write(ATHLETE, [KEY], {
         beforeTransaction: async (attempt) => {
-          if (attempt === 1) {
-            await db.query('update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [ORG, windowId]);
-          }
+          if (attempt === 1) await closeWindow(windowId);
         },
         onRetry: (_attempt, reason) => { reasons.push(reason); },
       });
       expect(reasons).toEqual(['evidence_moved']);
       expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+    });
+
+    // F1-A: each committed after the second mark, while the writer holds the subject lock: the mark read last before COMMIT
+    // sees it, and the attempt is rolled back and run again. Each case's setup runs before the write and returns the change.
+    test.each<[string, () => Promise<() => Promise<unknown>>]>([
+      ['a teammate\'s calibration report revised', async () => {
+        const original = await teammateReport(COACH_B);
+        return () => report({
+          athleteId: TEAMMATE, coach: COACH_B, day: '2026-06-12', episodeId: original.episode_id, supersedes: original.observation_id,
+          polarity: original.polarity === 'occurrence' ? 'counterexample' : 'occurrence',
+        });
+      }],
+      ['a late report for a past day', async () => () => report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-18' })],
+      ['an observer\'s account removed (its reports lose their observer)', async () => () => db.query('delete from pilot.accounts where account_id = $1', [COACH_C])],
+      ['a sampled window closed', async () => {
+        const windowId = await openWindow();
+        return () => closeWindow(windowId);
+      }],
+      // F1-C: a revision observed after the cutoff is not evidence itself, but it takes its earlier report out of the read.
+      ['a teammate\'s report revised by a report observed after the cutoff', async () => {
+        const original = await teammateReport(COACH_A);
+        // Same session (the guard holds an episode to one), a later time: the database's revision guard does not keep the time.
+        return () => report({
+          athleteId: TEAMMATE, coach: COACH_A, day: '2026-06-12', observedAt: '2026-07-05T22:00:00.000Z', episodeId: original.episode_id,
+          supersedes: original.observation_id,
+        });
+      }],
+    ])('after the second mark: %s rolls the attempt back, and the writer reads again', async (_name, setup) => {
+      const change = await setup();
+      const before = await chain(ATHLETE, KEY);
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        beforeInsert: async (attempt) => {
+          if (attempt === 1) await change();
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual(['evidence_moved']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+      // The first attempt left nothing: one new snapshot, one new supersession.
+      expect(await chain(ATHLETE, KEY)).toEqual({ snapshots: before.snapshots + 1, supersessions: before.supersessions + 1 });
+    });
+
+    test('the observer\'s set-null really landed on the report the mark reads', async () => {
+      expect((await db.query('select observer_account_id from pilot.behaviour_observations where observation_id = $1', [coachCReport])).rows[0])
+        .toEqual({ observer_account_id: null });
+    });
+
+    test('one snapshot for the mark and the read (F1-C): a report inserted after the mark and gone again before the lock is never admitted', async () => {
+      let ghost = '';
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        afterFirstMark: async (attempt) => {
+          if (attempt === 1) ghost = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-19' });
+        },
+        beforeTransaction: async (attempt) => {
+          if (attempt !== 1) return;
+          // Only a purge's cascade deletes a report; the test stands in for it with the triggers off on its own connection.
+          await db.query("set session_replication_role = 'replica'");
+          try {
+            await db.query('delete from pilot.behaviour_observations where organization_id = $1 and observation_id = $2', [ORG, ghost]);
+          } finally {
+            await db.query("set session_replication_role = 'origin'");
+          }
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      // The read did not see it (it came after the read's snapshot), and the marks agree: saved first time, without it.
+      expect(reasons).toEqual([]);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+      expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).not.toContain(ghost);
+      expect(await count('select count(*)::int as n from pilot.behaviour_observations where observation_id = $1', [ghost])).toBe(0);
+    });
+
+    test('a first calibration bar ratified after the second mark (F1-B): the bars, absent included, are in the mark, so the writer reads again and saves under it', async () => {
+      // Another gym with a pattern bar and no calibration bar yet; its one report of the behaviour.
+      const office = 'acct-lw-other-office';
+      await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'organization_admin', $2, 'microsoft')`, [office, OTHER_ORG]);
+      await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'organization_admin', true)`, [office, OTHER_ORG]);
+      const ratifyThere = (kind: 'pattern_formation' | 'observer_calibration') => policies.ratifyLearningPolicy({
+        organizationId: OTHER_ORG, kind, parameters: kind === 'pattern_formation' ? APPROVED_PATTERN_FORMATION_V1 : APPROVED_OBSERVER_CALIBRATION_V1,
+        citations: APPROVED_CITATIONS_V1[kind], ratifiedByAccountId: office, ratifiedByRole: 'organization_admin',
+      });
+      await ratifyThere('pattern_formation');
+      let calibration = '';
+      const reasons: string[] = [];
+      const result = await writer.writePatternSnapshots({ organizationId: OTHER_ORG, athleteId: OTHER_GYM_ATHLETE, behaviourKeys: [KEY], asOf: AS_OF }, {
+        env: ON,
+        beforeInsert: async (attempt) => {
+          if (attempt === 1) calibration = (await ratifyThere('observer_calibration')).policy_id;
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual(['evidence_moved']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 0 }]);
+      const rows = (await db.query('select calibration_policy_id, calibration_policy_version from pilot.knowledge_ladder_snapshots where organization_id = $1', [OTHER_ORG])).rows;
+      expect(rows).toEqual([{ calibration_policy_id: calibration, calibration_policy_version: 1 }]);
+    });
+
+    test('the remaining window: a report committed after the last mark and before COMMIT is new evidence, after the snapshot\'s freshness point, for the next run', async () => {
+      let late = '';
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        beforeCommit: async (attempt) => {
+          if (attempt === 1) late = await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-21' });
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual([]);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+      const [saved] = await ladder(ATHLETE, KEY);
+      expect(saved.admitted_observation_ids).not.toContain(late);
+      // Identifiably newer: the report's own time is after the snapshot's freshness point (its created_at).
+      expect((await db.query<{ newer: boolean }>(
+        `select o.created_at > s.created_at as newer from pilot.behaviour_observations o, pilot.knowledge_ladder_snapshots s
+          where o.observation_id = $1 and s.snapshot_id = $2`, [late, saved.snapshot_id],
+      )).rows[0].newer).toBe(true);
+      // The next run reads it.
+      expect((await write(ATHLETE, [KEY])).writes[0].outcome).toBe('written');
+      expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).toContain(late);
     });
   });
 
@@ -765,10 +914,10 @@ describe('with both bars in force', () => {
       }
     });
 
-    test('a bar ratified mid-write: the guard refuses, the writer reads the new bar and saves under it; ratified on every try, a 409 and nothing saved', async () => {
+    test('a bar ratified after the second mark: the guard refuses, the writer reads the new bar and saves under it; ratified on every try, a 409 and nothing saved', async () => {
       const reasons: string[] = [];
       const result = await write(ATHLETE, [KEY], {
-        beforeTransaction: async (attempt) => {
+        beforeInsert: async (attempt) => {
           if (attempt === 1) await ratify('observer_calibration');
         },
         onRetry: (_attempt, reason) => { reasons.push(reason); },
@@ -785,11 +934,22 @@ describe('with both bars in force', () => {
       const before = await chain(ATHLETE, KEY);
       const tries: string[] = [];
       expect(await refusal(write(ATHLETE, [KEY], {
-        beforeTransaction: async () => { await ratify('observer_calibration'); },
+        beforeInsert: async () => { await ratify('observer_calibration'); },
         onRetry: (_attempt, reason) => { tries.push(reason); },
       }))).toMatchObject({ status: 409, code: 'KNOWLEDGE_LADDER_BUSY' });
       expect(tries).toEqual(['pilot_knowledge_ladder_snapshots_bar_in_force', 'pilot_knowledge_ladder_snapshots_bar_in_force']);
       expect(await chain(ATHLETE, KEY)).toEqual(before);
+    });
+
+    test('a bar ratified before the lock: the bars are in the mark, so the writer reads again before the guard is reached', async () => {
+      const reasons: string[] = [];
+      await write(ATHLETE, [KEY], {
+        beforeTransaction: async (attempt) => {
+          if (attempt === 1) await ratify('observer_calibration');
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual(['evidence_moved']);
     });
   });
 

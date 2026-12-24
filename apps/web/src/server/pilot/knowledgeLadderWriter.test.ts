@@ -220,6 +220,8 @@ describe('the engine version saved in algorithm_version', () => {
   // version, added here and to PATTERN_ENGINE_FINGERPRINTS together.
   const HISTORY: Record<string, string> = {
     'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
+    // The fingerprint now also covers the bars' selection, PATTERN_TIERS and the window episode ids (#2987 review F3, round 2).
+    'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
   };
 
   const WEB = path.resolve(__dirname, '../../..');
@@ -233,14 +235,30 @@ describe('the engine version saved in algorithm_version', () => {
     if (start < 0 || at < 0 || end < 0 || text.indexOf(from, start + 1) >= 0) throw new Error(`engine source not found once: ${from}`);
     return text.slice(start, end + 3);
   };
-  // Outside patterns/: what the engine imports (checked below to be all it imports), and the evidence read that feeds it.
+  // A top-level statement's source, from `from` to the first `;` that ends a line after it (a constant).
+  const statement = (text: string, from: string) => {
+    const start = text.indexOf(from);
+    const end = text.indexOf(';\n', start);
+    if (start < 0 || end < 0 || text.indexOf(from, start + 1) >= 0) throw new Error(`engine source not found once: ${from}`);
+    return text.slice(start, end + 2);
+  };
+  // Outside patterns/: what the engine imports (checked below to be all it imports), the bars it is given and the evidence read
+  // that feeds it (#2987 review F3, rounds 1 and 2).
   const OUTSIDE: Record<string, (text: string) => string> = {
     'src/lib/gymTime.ts': (text) => text,
-    'src/server/pilot/learningPolicies.ts': (text) => region(text, '\nfunction fail(', 'export function barFor('),
+    'src/server/pilot/learningPolicies.ts': (text) => [
+      statement(text, 'export const PATTERN_TIERS = '),
+      region(text, '\nfunction fail(', 'export function barFor('),
+      // Which bars are in force, and the columns the engine is given of them.
+      statement(text, 'const FIELDS = '),
+      region(text, 'export async function listActiveLearningPolicies('),
+    ].join('\n'),
     'src/server/pilot/behaviourObservations.ts': (text) => [
+      region(text, 'export function uuidV5('),
+      statement(text, 'const WINDOW_EPISODE_NAMESPACE = '),
       region(text, 'export function windowEpisodeId('),
       region(text, 'async function openWindowEpisodes('),
-      region(text, 'export async function listBehaviourReadingsForEvaluation('),
+      region(text, 'export async function readBehaviourReadingsForEvaluation('),
     ].join('\n'),
   };
   const PATTERNS = 'src/server/pilot/patterns/';
@@ -280,8 +298,8 @@ describe('the engine version saved in algorithm_version', () => {
 
   test('the current version names the current fingerprint, and the saved version carries it', () => {
     const { fingerprint } = engine();
-    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@1', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
-    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@1+${fingerprint.slice(0, 12)}`);
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@2', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@2+${fingerprint.slice(0, 12)}`);
     expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
   });
 
@@ -298,6 +316,14 @@ describe('the engine version saved in algorithm_version', () => {
     ['barFor', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('return raw as LearningBar;', 'return (raw) as LearningBar;')],
     ['the evidence read', 'src/server/pilot/behaviourObservations.ts',
       (text: string) => text.replace('order by o.observed_at, o.observation_id', 'order by o.observed_at desc, o.observation_id')],
+    ['the window episode namespace', 'src/server/pilot/behaviourObservations.ts',
+      (text: string) => text.replace("WINDOW_EPISODE_NAMESPACE = '5d0c3a2e-", "WINDOW_EPISODE_NAMESPACE = '6d0c3a2e-")],
+    ['the window episode id', 'src/server/pilot/behaviourObservations.ts', (text: string) => text.replace('bytes[6] = (bytes[6] & 0x0f) | 0x50;', 'bytes[6] = (bytes[6] & 0x0f) | 0x40;')],
+    ['PATTERN_TIERS', 'src/server/pilot/learningPolicies.ts',
+      (text: string) => text.replace("PATTERN_TIERS = ['emerging', 'pattern', 'established']", "PATTERN_TIERS = ['emerging', 'established', 'pattern']")],
+    ['the bars in force', 'src/server/pilot/learningPolicies.ts',
+      (text: string) => text.replace("where organization_id = $1 and status = 'active'\n      order by policy_kind", "where organization_id = $1\n      order by policy_kind")],
+    ['the bar columns', 'src/server/pilot/learningPolicies.ts', (text: string) => text.replace('const FIELDS = `policy_id, policy_kind, version, parameters,', 'const FIELDS = `policy_id, policy_kind, version, citations as parameters,')],
   ])('a change to %s without a new version is refused', (_name, file, edit) => {
     expect(refusedVersion(engine().fingerprint)).toBe(false);
     expect(fromDisk(file)).not.toBe(edit(fromDisk(file)));
