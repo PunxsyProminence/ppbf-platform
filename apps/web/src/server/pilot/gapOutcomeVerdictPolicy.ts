@@ -154,8 +154,9 @@ export const APPROVED_GAP_OUTCOME_VERDICT_SETS: readonly ApprovedGapOutcomeVerdi
 /**
  * As assertApprovedBar: refused unless the bar and its cited provenance are
  * exactly an approved set. Both go through the JSON gate first, so a hidden,
- * symbol or getter field, a Proxy, an exotic object or a failed inspection
- * anywhere throws ValidationError like any other mismatch.
+ * symbol or getter field, a Proxy, an internal-slot kind detected by
+ * util.types or a failed inspection anywhere throws ValidationError like any
+ * other mismatch. Any other object is judged only by its JSON-compatible copy.
  */
 export function assertApprovedGapOutcomeVerdictBar(bar: unknown, citations: unknown): ApprovedGapOutcomeVerdictSet {
   const approved = approvedSetFor(jsonCopy(bar), jsonCopy(citations));
@@ -232,11 +233,13 @@ const RATIFICATION_FIELDS = ['policyVersion', 'ratifiedByAccountId', 'ratifiedBy
  * proxies, coercion and non-JSON values are refused before inspection. Objects
  * whose kind Node cannot detect are judged only by that copy.
  * Returns that read-once copy (Claude review N1), or NOT_JSON. Copied: null,
- * booleans, finite numbers, strings, plain arrays and plain records, nothing
- * else. The util.types checks are defence in depth: a WeakRef,
- * FinalizationRegistry, array iterator or Intl object given Object.prototype
- * passes them, and only its own data properties are copied and judged. In order, for each object: no internal slot
- * (util.types, before any reflection), no deeper than MAX_DATA_DEPTH, never
+ * booleans, finite numbers, strings, arrays and records, nothing else. The
+ * util.types checks are defence in depth: they refuse the internal-slot kinds
+ * util.types detects. Any other object (a WeakRef, FinalizationRegistry, array
+ * iterator or Intl object given Object.prototype) is judged only by its
+ * JSON-compatible copy of its own data properties. In order, for each object:
+ * not an internal-slot kind detected by util.types (checked before any
+ * reflection), no deeper than MAX_DATA_DEPTH, never
  * seen before anywhere in this value (a shared or cyclic reference is
  * refused, round 5 F10), then an array with prototype Array.prototype whose
  * own keys are exactly its indices (round 3 F5), or a record with prototype

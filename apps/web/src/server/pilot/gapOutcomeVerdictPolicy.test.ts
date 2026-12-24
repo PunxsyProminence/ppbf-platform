@@ -817,14 +817,27 @@ describe('review fixes (#2983 round 6)', () => {
     expect(() => assertApprovedGapOutcomeVerdictBar(ownPrototype, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
   });
 
-  it('L2: an array longer than the budget is refused before its keys are listed: 5,000,000 elements, every path, under 100 ms', () => {
+  it('L2: an array longer than the budget is refused before its keys are listed: 5,000,000 elements, every path, its keys never listed', () => {
     const huge = new Array<number>(5_000_000).fill(0);
+    // Round 7 (Claude L3, ChatGPT F13): deterministic, not timed. The gate lists keys only with Reflect.ownKeys.
+    const ownKeys = jest.spyOn(Reflect, 'ownKeys');
+    const keys = jest.spyOn(Object, 'keys');
     const started = performance.now();
-    expect(convertGapOutcomeVerdictBar({ ...ratified(), note: huge } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
-    expect(judgeGapOutcome(ratified(), REQUEST, huge, AT_FLOOR.after)).toEqual(SERIES_REFUSED);
-    expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, note: huge } as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
-    expect(() => assertApprovedGapOutcomeVerdictBar({ ...BAR, note: huge }, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
-    expect(performance.now() - started).toBeLessThan(100);
+    try {
+      expect(convertGapOutcomeVerdictBar({ ...ratified(), note: huge } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+      expect(judgeGapOutcome(ratified(), REQUEST, huge, AT_FLOOR.after)).toEqual(SERIES_REFUSED);
+      expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, note: huge } as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
+      expect(() => assertApprovedGapOutcomeVerdictBar({ ...BAR, note: huge }, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+      // The spy is live (the record around it was listed), and the array's keys never were.
+      expect(ownKeys).toHaveBeenCalled();
+      expect(ownKeys.mock.calls.filter(([target]) => target === huge)).toHaveLength(0);
+      expect(keys.mock.calls.filter(([target]) => target === huge)).toHaveLength(0);
+    } finally {
+      ownKeys.mockRestore();
+      keys.mockRestore();
+    }
+    // Secondary only: a loose bound against a pathological slowdown.
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('L2: a record with more keys than the budget is refused once its key count is known, before any value is copied', () => {
