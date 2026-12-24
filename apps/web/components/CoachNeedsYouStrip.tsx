@@ -184,7 +184,7 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
           Cross-link now"): The Morning Read is every read, most urgent
           first. Copy PROPOSED. */}
       <p className="coach-floor-focus__label">
-        <Link href="/coach/intelligence" className={`inline-flex min-h-[var(--tap)] items-center text-[color:var(--brass-200)] underline ${FOCUS}`}>More reads: The Morning Read</Link>
+        <Link href="/coach/intelligence" className={`inline-flex min-h-[var(--tap)] items-center text-[color:var(--bone-100)] underline ${FOCUS}`}>More reads: The Morning Read</Link>
       </p>
 
       {/* `absolute!`: `.coach-floor-focus__panel > * { position: relative }` loads after `.sr-only` and

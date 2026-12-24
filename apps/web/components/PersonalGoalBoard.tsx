@@ -359,7 +359,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
                 <p className="text-[length:var(--t-md)] text-[color:var(--card-ink)]">{goal.title}</p>
                 {goal.why_it_matters && (
                   <p
-                    className="mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--card-ink-muted)]"
+                    className="mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]"
                     style={{ fontFamily: 'var(--font-hand)' }}
                   >
                     {goal.why_it_matters}
@@ -395,7 +395,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
               <li
                 key={goal.goal_id}
                 className={
-                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--card-ink)]'
+                  'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink)]'
                   + (pressed === `goal:${goal.goal_id}` ? ' tcard-seal-slot--pressed' : '')
                 }
               >

@@ -77,7 +77,7 @@ describe('U-03: the athlete paper cards', () => {
     const grounds = solid ? [token(solid)] : SHELL.map((s) => s.map((c) => c * (1 - wash)) as Rgb);
     const inks = [
       board.match(/text-\[color:var\((--[a-z0-9-]+)\)\]">\{goal\.title\}/)![1],
-      board.match(/className="mt-\[var\(--s2\)\] text-\[length:var\(--t-sm\)\] text-\[color:var\((--[a-z0-9-]+)\)\]"/)![1],
+      board.match(/className="mt-\[var\(--s2\)\] text-\[length:var\(--t-md\)\] text-\[color:var\((--[a-z0-9-]+)\)\]"/)![1],
     ];
     for (const ink of inks) {
       for (const ground of grounds) expect(contrast(token(ink), ground)).toBeGreaterThanOrEqual(4.5);
@@ -162,34 +162,25 @@ describe('U-05: How I feel and End training', () => {
     }
   });
 
-  it('keeps a chosen answer readable', () => {
+  it('keeps a chosen answer readable on the gradient the sheet actually paints', () => {
     const body = rules('.ge-locker .locker-controls .btn[aria-pressed="true"]');
-    const ink = token('--bone-100');
-    expect(body).toMatch(/color:\s*var\(--bone-100\)/);
-    for (const stop of [token('--brass-600'), token('--brass-700'), token('--brass-800')]) {
-      expect(contrast(ink, stop)).toBeGreaterThanOrEqual(4.5);
-    }
+    const ink = token(body.match(/(?:^|[;\s])color:\s*var\((--[a-z0-9-]+)\)/)![1]);
+    const gradient = body.match(/linear-gradient\([^;]*;/)![0];
+    const stops = [...gradient.matchAll(/var\((--[a-z0-9-]+)\)|(#[0-9a-fA-F]{6})\b/g)].map((m) => (m[1] ? token(m[1]) : rgb(m[2])));
+    expect(stops.length).toBeGreaterThanOrEqual(2);
+    for (const stop of stops) expect(contrast(ink, stop)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('is worn by the two forms and their main actions', () => {
     const panel = read('components/AthleteCheckInPanel.tsx');
     const workspace = read('components/AthleteWorkspace.tsx');
-    expect(panel).toMatch(/PANEL_RAISED_CLASS = 'locker-controls /);
+    /* The open form only: the saved card's body-mass and baseline controls share PANEL_RAISED_CLASS. */
+    expect(panel.match(/locker-controls/g)).toHaveLength(1);
+    expect(panel).toMatch(/<div className=\{`locker-controls \$\{PANEL_RAISED_CLASS\} [^`]*`\}>\s*<h3 ref=\{headingRef\}/);
     expect(panel).toMatch(/className="btn btn--main btn--kiosk[^"]*"\s*>\s*\{saving \?/);
     expect(workspace).toMatch(/<div className="locker-controls [^"]*">\s*\{note \?/);
     expect(workspace).toMatch(/className="btn btn--main btn--kiosk">\s*End training/);
     expect(workspace).toMatch(/className="btn btn--main btn--kiosk[^"]*"\s*>\s*\{isCheckingOut \?/);
-  });
-});
-
-describe('the "More reads" link on the coach board', () => {
-  it('wears an ink that reads on the board leather, not the desk link brass', () => {
-    const link = read('components/CoachNeedsYouStrip.tsx').match(/href="\/coach\/intelligence" className=\{`([^`]*)`\}/)![1];
-    const ink = link.match(/text-\[color:var\((--[a-z0-9-]+)\)\]/)?.[1];
-    expect(ink).toBeDefined();
-    const leather = hexes(rules('.coach-floor-focus__panel'));
-    expect(leather.length).toBeGreaterThan(0);
-    for (const ground of leather) expect(contrast(token(ink!), ground)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -237,5 +228,65 @@ describe('a focused check-in or check-out field', () => {
       expect(contrast(token(focused!), ground)).toBeGreaterThanOrEqual(3);
     }
     expect(CSS).toMatch(/\.input:focus, \.select:focus, \.textarea:focus \{[^}]*box-shadow:[^;}]*var\(--focus\)/);
+  });
+});
+
+/** Every translucent `rgba()` in a rule, as [colour, alpha]. */
+const washes = (body: string) => [...body.matchAll(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d*\.?\d+)\s*\)/g)]
+  .map((m) => ({ colour: [Number(m[1]), Number(m[2]), Number(m[3])] as Rgb, alpha: Number(m[4]) }));
+
+describe('the "More reads" link on the coach board', () => {
+  it('reads on the board leather with its highlight laid over the lightest stop', () => {
+    const link = read('components/CoachNeedsYouStrip.tsx').match(/href="\/coach\/intelligence" className=\{`([^`]*)`\}/)![1];
+    const ink = link.match(/text-\[color:var\((--[a-z0-9-]+)\)\]/)?.[1];
+    expect(ink).toBeDefined();
+    const panel = rules('.coach-floor-focus__panel');
+    const leather = hexes(panel);
+    /* Only a wash lighter than the leather can lower the ratio of a light ink. */
+    const highlights = washes(panel.match(/background-image:[^;]*;/)![0]).filter((w) => luminance(w.colour) > 0.5);
+    expect(leather.length).toBeGreaterThan(0);
+    expect(highlights.length).toBeGreaterThan(0);
+    for (const stop of leather) {
+      const lit = highlights.reduce((ground, w) => ground.map((c, i) => c * (1 - w.alpha) + w.colour[i] * w.alpha) as Rgb, stop);
+      expect(contrast(token(ink!), lit)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe('the programme buttons under the card ageing overlay', () => {
+  /* .age-1::before multiplies over the whole card, ink and face alike. Each of its
+     gradients is taken at its strongest stop, the two together: the aged corner. */
+  const overlay = [...rules('.age-1::before').matchAll(/(?:radial|linear)-gradient\((?:[^()]|\([^()]*\))*\)/g)]
+    .map((layer) => washes(layer[0]).sort((a, b) => b.alpha - a.alpha)[0]);
+  const aged = (colour: Rgb) => overlay.reduce(
+    (under, w) => under.map((c, i) => c * (1 - w.alpha + (w.alpha * w.colour[i]) / 255)) as Rgb, colour);
+  const source = read('components/AthleteAchievements.tsx');
+  const states = source.match(/\+ \(program === option\s*\? '([^']*)'\s*: '([^']*)'\)/)!;
+
+  it('finds the two overlay gradients', () => {
+    expect(overlay.map((w) => w.alpha)).toEqual([0.26, 0.16]);
+  });
+
+  it.each([['selected', 1], ['unselected', 2]])('%s reads at 4.5:1 after the overlay', (_name, index) => {
+    const classes = states[index as number];
+    const ink = token(classes.match(/text-\[color:var\((--[a-z0-9-]+)\)\]/)![1]);
+    const face = token(classes.match(/bg-\[var\((--[a-z0-9-]+)\)\]/)![1]);
+    expect(contrast(aged(ink), aged(face))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('the goal card on the floor', () => {
+  const board = read('components/PersonalGoalBoard.tsx');
+
+  it('gives Undo the plain face, not the leather ghost', () => {
+    const undo = board.match(/aria-label=\{`Undo "\$\{goal\.title\}"`\}\s*className="([^"]*)"/)![1];
+    expect(undo.split(' ')).toContain('btn');
+    expect(undo).not.toContain('btn--ghost');
+  });
+
+  it('sets no type below --t-md: the athlete pages are a kiosk surface (Law 5)', () => {
+    expect(read('app/athlete/layout.tsx')).toContain('data-surface="kiosk"');
+    expect(board.match(/var\(--t-(?:sm|xs)\)|\btext-(?:xs|sm|base)\b/g)).toBeNull();
+    expect(board.match(/text-\[length:var\(--t-md\)\]/g)!.length).toBeGreaterThanOrEqual(3);
   });
 });

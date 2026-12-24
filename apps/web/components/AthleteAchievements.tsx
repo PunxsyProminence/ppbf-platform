@@ -709,7 +709,7 @@ export default function AthleteAchievements({
                 className={
                   'inline-flex min-h-[var(--tap)] items-center rounded-[var(--r-md)] border-2 px-[var(--s4)] font-mono text-[length:var(--t-md)] font-bold uppercase tracking-[0.08em] transition focus-visible:outline-none focus-visible:shadow-[var(--focus)] '
                   + (program === option
-                    ? 'border-[color:var(--brass-600)] bg-[var(--brass-500)] text-[color:var(--hide-950)]'
+                    ? 'border-[color:var(--brass-600)] bg-[var(--brass-400)] text-[color:var(--hide-950)]'
                     : 'border-[color:var(--card-ink-muted)] bg-[var(--paper-2)] text-[color:var(--card-ink)]')
                 }
               >
