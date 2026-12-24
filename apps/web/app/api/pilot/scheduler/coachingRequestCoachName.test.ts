@@ -197,6 +197,27 @@ describe('GET: the family reads the name of the coach who took the request', () 
     logged.mockRestore();
   });
 
+  test("a coach whose stored name is their own account id is not named by it (the real name read)", async () => {
+    mockRequirePrincipal.mockResolvedValue(athlete());
+    mockListStore.mockResolvedValue({
+      classes: [],
+      registrations: [],
+      coaching_requests: [request('req-approved', 'approved', 'acct-coach-7')],
+      attendance: [],
+    });
+    mockCoachNames.mockImplementation(jest.requireActual('@/src/server/pilot/schedulerDb').listCoachDisplayNames);
+    const db = jest.requireMock('@/src/server/pilot/db') as { query: jest.Mock };
+    db.query.mockImplementation(async (sql: string) => (/from pilot\.accounts a\b/.test(sql)
+      ? [{ account_id: 'acct-coach-7', login_email: 'dana.k@gym.example', staff_display_name: 'acct-coach-7' }]
+      : []));
+
+    const payload = await read();
+    db.query.mockImplementation(async () => []);
+
+    expect(payload.coaching_requests[0].assigned_coach_name).toBe('Coach Dana K');
+    expect(JSON.stringify(payload)).not.toContain('acct-coach-7');
+  });
+
   test('no approved request visible: the read is asked for nobody', async () => {
     mockRequirePrincipal.mockResolvedValue(athlete());
     mockListStore.mockResolvedValue({

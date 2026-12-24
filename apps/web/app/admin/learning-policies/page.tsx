@@ -12,7 +12,6 @@ import {
   APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS,
 } from '@/src/server/pilot/gapOutcomeVerdictApprovedV2';
 import {
-  APPROVED_ATHLETE_LESSON_V1,
   APPROVED_CITATIONS_V1,
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
@@ -26,6 +25,8 @@ import {
 // the approved bar can be put in force, so the page sends it as approved.
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
+// SIA-07: the lesson bar is not offered; it waits for D2 and the converter (D5),
+// and the save refuses it (learningPolicies.ts HELD_KINDS).
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -57,7 +58,6 @@ function everyNumber(value: unknown, path = ''): string[] {
   }
   return [`${path}: ${String(value)}`];
 }
-const lesson = APPROVED_ATHLETE_LESSON_V1;
 const calibration = APPROVED_OBSERVER_CALIBRATION_V1;
 const gap = APPROVED_GAP_OUTCOME_VERDICT_V2;
 
@@ -82,20 +82,6 @@ const BARS: readonly Bar[] = [
         + `${t.minimumCodedChances} chances, ${t.minimumContexts}+ settings, ${t.minimumSpanDays}+ days, `
         + `${observersLine(t.observers)}; lapses after ${t.lapseAfterMisses} misses in a row.`;
     }).concat(`Only the last ${APPROVED_PATTERN_FORMATION_V1.currentWithinDays} days count.`),
-  },
-  {
-    kind: 'athlete_lesson',
-    title: 'Lesson results',
-    parameters: APPROVED_ATHLETE_LESSON_V1,
-    citations: APPROVED_CITATIONS_V1.athlete_lesson,
-    lines: [
-      `${lesson.baselinePoints} points before a lesson and ${lesson.afterPoints} after.`,
-      `Improved after lesson: ${lesson.labels.improved_after.demonstrations} before/after.`,
-      `Likely worked: ${lesson.labels.likely_worked.demonstrations}, staggered, with a delayed re-check.`,
-      `Worked, replicated: ${lesson.labels.worked_replicated.demonstrations}, staggered, with a delayed re-check.`,
-      `Delayed re-check: ${lesson.delayedProbe.minimumHours}+ hours after, within ${lesson.delayedProbe.withinDays} days. `
-        + `Follow-ups at weeks ${lesson.followUpWeeks.join(', ')}.`,
-    ],
   },
   {
     kind: 'observer_calibration',
@@ -211,9 +197,12 @@ function LearningBars() {
             Learning Bars
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The numbers the app uses before it calls something a pattern, a lesson that worked, or a coach pair that
-            agrees, as the owner approved them, with the sources each rests on. The last bar is for checking a
-            gap&apos;s readings before and after. A bar does nothing until it is put in force.
+            The numbers the app uses before it calls something a pattern or a coach pair that agrees, as the owner
+            approved them, with the sources each rests on. The last bar is for checking a gap&apos;s readings before
+            and after. A bar does nothing until it is put in force.
+          </p>
+          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+            The lesson results bar is not offered yet: it waits for its final numbers (D2) and the converter.
           </p>
           {!policies && !readError && <p className="t-body mt-[var(--s3)]">Reading the bars…</p>}
           {!mayRatify && !session.loading && (

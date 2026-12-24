@@ -44,6 +44,12 @@ describe('staffListNameFor: the typed name, else the login name, else the floor'
   });
 });
 
+describe('staffListNameFor: an account id stored as the name', () => {
+  test('is read as no name', () => {
+    expect(staffListNameFor({ account_id: 'acct-9', login_email: 'dana@example.org', staff_display_name: 'acct-9', role: 'coach' })).toBe('Dana');
+  });
+});
+
 describe('staffListLabels: two who read the same are numbered, never told apart by address', () => {
   test('numbers in the order given, "(1 of 2)"', () => {
     const labels = staffListLabels([

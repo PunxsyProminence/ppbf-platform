@@ -133,6 +133,36 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
     const setCookie = res.cookies.get('ppbf_pilot_session');
     expect(setCookie?.value).toBe('ms-token');
     expect(setCookie?.maxAge).toBe(SESSION_ABSOLUTE_LIFETIME_SECONDS);
+    // The mark the landing page's header reads: script-readable, and nobody's.
+    expect(res.cookies.get('ppbf_session_changed')).toMatchObject({ value: '1', path: '/', maxAge: 300 });
+    expect(res.cookies.get('ppbf_session_changed')?.httpOnly).toBeFalsy();
+  });
+
+  test('in production the mark is Secure and SameSite=Lax, for five minutes, on every path', async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const before = env.NODE_ENV;
+    env.NODE_ENV = 'production';
+    mockLogin.mockResolvedValueOnce({
+      token: 'ms-token',
+      principal: {
+        accountId: 'owner@example.com',
+        role: 'coach',
+        organizationId: 'org-1',
+        athleteId: null,
+        sessionToken: 'ms-token',
+        authProvider: 'microsoft',
+      },
+    });
+    try {
+      const res = await GET(request());
+
+      expect(res.cookies.get('ppbf_session_changed')).toMatchObject({
+        value: '1', path: '/', maxAge: 300, sameSite: 'lax', secure: true,
+      });
+      expect(res.cookies.get('ppbf_pilot_session')).toMatchObject({ httpOnly: true, secure: true, sameSite: 'lax' });
+    } finally {
+      env.NODE_ENV = before;
+    }
   });
 
   test('redirects to login without setting a session cookie when the identity is not invited', async () => {
@@ -140,6 +170,7 @@ describe('GET /api/pilot/auth/microsoft/callback', () => {
     const res = await GET(request());
     expect(res.status).toBe(307);
     expect(res.cookies.get('ppbf_pilot_session')).toBeUndefined();
+    expect(res.cookies.get('ppbf_session_changed')).toBeUndefined();
   });
 
   test.each([

@@ -6,7 +6,7 @@ import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDateTime } from '@/src/lib/gymTime';
+import { formatGymDateShort, formatGymDateTime } from '@/src/lib/gymTime';
 import { isMinor } from '@/src/lib/minorAge';
 // A plain constant with no server dependencies, so a client component can
 // import it and the admin copy can never drift from what the server sets.
@@ -18,7 +18,8 @@ import { isMinor } from '@/src/lib/minorAge';
 import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
-import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
+import { numberSameNames } from '@/src/shared/coachDisplayName';
+import { STAFF_LIST_NAME_FLOOR, staffListNameFor } from '@/src/shared/staffListNames';
 import {
   STAFF_DISPLAY_NAME_MAX,
   canCarryStaffDisplayName,
@@ -78,7 +79,12 @@ interface Member {
   membership_active: boolean;
   /** The name the gym typed (Q1 part B), or null. Absent from an older server. */
   staff_display_name?: string | null;
+  /** When the account was added; tells apart two coaches whose names read the same. */
+  created_at?: string | null;
 }
+
+/** The Add Athlete coach picker's first, empty option. */
+const COACH_PLACEHOLDER = 'Choose a coach...';
 
 /**
  * Whether this row gets Deactivate / Reactivate: the rows the deactivate route
@@ -755,18 +761,16 @@ function PeopleConsoleContent({
 
   /* The coach picker names each coach as the gym typed it (staff name), or as
      their login reads when none is typed (lane U1, SC2-5; dry-run line 23: it
-     showed a bare login email). Two coaches who read the same get their login
-     (or, with none, their account id) after the name, so the admin can still
-     tell them apart. */
+     showed a bare login email). Never the sign-in address or the account id
+     (OD-2026-10-06-025): two who read the same are numbered, and dated by when
+     the account was added, as the schedule's coach picker words it. */
   const coachPickerLabels = useMemo(() => {
-    const named = coachOptions.map((coach) => ({
-      id: coach.account_id,
-      name: staffDisplayNameFor(coach.staff_display_name, coach.login_email) ?? coach.account_id,
-      login: coach.login_email || coach.account_id,
-    }));
-    const seen = new Map<string, number>();
-    for (const { name } of named) seen.set(name, (seen.get(name) ?? 0) + 1);
-    return new Map(named.map(({ id, name, login }) => [id, (seen.get(name) ?? 0) > 1 && login !== name ? `${name} (${login})` : name]));
+    // The placeholder takes part in the numbering, so no coach reads the same as it.
+    const [, ...labels] = numberSameNames([
+      { name: COACH_PLACEHOLDER, added: null },
+      ...coachOptions.map((coach) => ({ name: staffListNameFor(coach), added: formatGymDateShort(coach.created_at) })),
+    ]);
+    return new Map(coachOptions.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachOptions]);
 
   // Athletes on the roster with no login yet — exactly the population path (B)
@@ -3066,10 +3070,10 @@ function PeopleConsoleContent({
                     onChange={(event) => setAthleteCoachId(event.target.value)}
                     className="select"
                   >
-                    <option value="">Choose a coach...</option>
+                    <option value="">{COACH_PLACEHOLDER}</option>
                     {coachOptions.map((coach) => (
                       <option key={coach.account_id} value={coach.account_id}>
-                        {coachPickerLabels.get(coach.account_id) ?? coach.account_id}
+                        {coachPickerLabels.get(coach.account_id) ?? STAFF_LIST_NAME_FLOOR}
                       </option>
                     ))}
                   </select>
