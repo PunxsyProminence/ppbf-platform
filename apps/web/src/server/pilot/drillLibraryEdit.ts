@@ -41,6 +41,11 @@ import { ConflictError, NotFoundError, ValidationError } from './errors';
 // rest of NOT_EDITABLE is identity, provenance or lifecycle. A floor test
 // recorded on the old version stays on the old version, as after an import.
 //
+// A LEVEL THE DRILL LACKS may be added (26A-F4). It needs what it demands and
+// its contact, B is the starting point (drill-library-v3 :146-152), and the
+// server sets authoring_state 'authored': a coach wrote it (App Overwatch on
+// #3027). An existing level's authoring_state is still never written.
+//
 // LABELS. Only the parts that really CHANGE count as edited, so a client that
 // resends the whole record does not strip the draft label from text nobody
 // touched (OD-2026-11-15-011 ruling 2). Each edited part's label becomes REPORTED
@@ -355,9 +360,17 @@ export async function editLibraryDrill(input: {
     if (cueChange) edited.push({ field: 'cues' });
 
     const scaleEdits = new Map<string, Row>();
+    const addedLevels: { level: string; fields: Partial<Record<(typeof SCALE_FIELDS)[number], string>> }[] = [];
     for (const [level, edit] of Object.entries(request.scaleLevels ?? {})) {
       const row = scales.find((scale) => scale.scale_level === level);
-      if (!row) throw new ValidationError(`Unsupported scale_levels.${level}: this drill has no level ${level}`);
+      if (!row) {
+        for (const key of ['demand_description', 'contact_level'] as const) {
+          if (!edit[key]) throw new ValidationError(`Missing scale_levels.${level}.${key}: a new level needs it`);
+        }
+        addedLevels.push({ level, fields: edit });
+        edited.push({ field: 'scale_levels', part: level });
+        continue;
+      }
       const changes = Object.fromEntries(Object.entries(edit).filter(([key, value]) => !same(row[key], value)));
       if (Object.keys(changes).length > 0) {
         scaleEdits.set(level, changes);
@@ -477,6 +490,16 @@ export async function editLibraryDrill(input: {
         drill_id: newId,
         scale_id: MINT.scale(newId, row.scale_level as string),
       })));
+      for (const { level, fields } of addedLevels) {
+        await tx.query(
+          `insert into pilot.drill_scale_levels
+             (organization_id, scale_id, drill_id, scale_level, is_starting_point, demand_description,
+              constraint_applied, contact_level, coach_watch_point, authoring_state)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'authored')`,
+          [organizationId, MINT.scale(newId, level), newId, level, level === 'B', fields.demand_description,
+            fields.constraint_applied ?? '', fields.contact_level, fields.coach_watch_point ?? ''],
+        );
+      }
       await insertCopies(tx, 'drill_stop_rules', stops.map((row) => ({
         ...row,
         ...(stopEdits.get(Number(row.ordinal)) ?? {}),
@@ -540,7 +563,7 @@ export async function editLibraryDrill(input: {
       // Every part the new version has, so a group whose parts have ALL been
       // edited stops reading as an AI draft as a whole.
       groupParts: {
-        scale_levels: scales.map((row) => row.scale_level as string),
+        scale_levels: [...scales.map((row) => row.scale_level as string), ...addedLevels.map((added) => added.level)],
         stop_rules: stops.map((row) => String(row.ordinal)),
         'stop_rules.rule_kind': stops.map((row) => String(row.ordinal)),
       },
