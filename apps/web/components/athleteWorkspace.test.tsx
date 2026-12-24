@@ -942,8 +942,17 @@ describe('the opening screen (lane AS-8)', () => {
       expect(await screen.findByText("You're on the floor now.")).toBeTruthy();
     });
 
-    test('no Start training line when today\'s only class is cancelled', async () => {
-      todaysClass('cancelled', null);
+    /** A session started today, not counted, and today's classes as [class status, the mark on it]. */
+    const startedWith = async (...rows: Array<[string, string | null]>) => {
+      todaysClass('open', null);
+      const [template] = schedulerToday?.classes as Array<Record<string, unknown>>;
+      schedulerRegistrations = rows.map((_row, i) => (
+        { registration_id: `reg_${i}`, class_id: `cls_${i}`, athlete_id: 'ath_test', status: 'registered' }
+      ));
+      schedulerToday = {
+        classes: rows.map(([status], i) => ({ ...template, class_id: `cls_${i}`, status })),
+        attendance: rows.flatMap(([, mark], i) => (mark ? [{ class_id: `cls_${i}`, athlete_id: 'ath_test', status: mark }] : [])),
+      };
       storedSessions = [openSessionRow({ created_at: new Date().toISOString() })];
       const base = global.fetch;
       global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
@@ -952,21 +961,41 @@ describe('the opening screen (lane AS-8)', () => {
           : base(input, init)
       )) as unknown as typeof fetch;
       await renderAsOpened();
-      expect(await screen.findByText('This class is cancelled.')).toBeTruthy();
       expect(await screen.findByText("You're not counted on the floor right now.")).toBeTruthy();
-      await waitFor(() => expect(screen.queryByText(/Start training does not count you here/)).toBeNull());
+    };
+    const STARTED = "Start training does not count you here. Checking in for today's class does, once class starts. Your coach can also mark you.";
+
+    test.each<[string, Array<[string, string | null]>]>([
+      ['the only class is cancelled', [['cancelled', null]]],
+      ['the coach marked them absent', [['open', 'absent']]],
+      ['the coach marked them excused', [['open', 'excused']]],
+      ['one class is cancelled and the other marked absent', [['cancelled', null], ['open', 'absent']]],
+      ['there is no class today', []],
+    ])('no Start training line when %s', async (_label, rows) => {
+      await startedWith(...rows);
+      expect(screen.queryByText(STARTED)).toBeNull();
     });
 
-    test('a training session started today adds the Start training line under "not counted"', async () => {
-      storedSessions = [openSessionRow({ created_at: new Date().toISOString() })];
-      const base = global.fetch;
-      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
-        String(input).includes('/api/pilot/on-the-floor')
-          ? jsonResponse({ ok: true, on_the_floor: false })
-          : base(input, init)
-      )) as unknown as typeof fetch;
-      await renderAsOpened();
-      expect(await screen.findByText("Start training does not count you here. A check-in for today's class counts once class starts, unless that class is cancelled. Your coach can also mark you.")).toBeTruthy();
+    test.each<[string, Array<[string, string | null]>]>([
+      ['the class has no mark', [['open', null]]],
+      ['one class is cancelled and another is not', [['cancelled', null], ['open', null]]],
+      ['one class is marked absent and another is not', [['open', 'absent'], ['open', null]]],
+    ])('the Start training line under "not counted" when %s', async (_label, rows) => {
+      await startedWith(...rows);
+      expect(await screen.findByText(STARTED)).toBeTruthy();
+    });
+
+    test('a check-in the coach changes to absent takes the Start training line away', async () => {
+      await startedWith(['open', 'present']);
+      expect(await screen.findByText(STARTED)).toBeTruthy();
+      const marked = [{ class_id: 'cls_0', athlete_id: 'ath_test', status: 'absent' }];
+      schedulerToday = { classes: schedulerToday?.classes ?? [], attendance: marked };
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await waitFor(() => expect(screen.queryByText(STARTED)).toBeNull());
+      clock.mockRestore();
     });
   });
 

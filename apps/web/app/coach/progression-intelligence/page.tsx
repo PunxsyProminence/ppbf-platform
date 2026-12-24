@@ -465,6 +465,11 @@ export default function CoachProgressionIntelligencePage() {
   const selectedDrillRef = useRef<{ id: string; name: string } | null>(null);
   const selectionEpochRef = useRef(0);
   const [clearedDrillNote, setClearedDrillNote] = useState('');
+  // A refusal for a form that has since closed or changed. Its own state, so a later load's failure
+  // or success cannot write over it.
+  const [displacedRefusal, setDisplacedRefusal] = useState<
+    { reason: string; drillName: string; athleteName: string; athleteId: string } | null
+  >(null);
 
   // A drill opened for one athlete's work is closed when the coach moves to
   // another athlete, so it cannot reappear, expanded and unasked, on the way
@@ -889,6 +894,7 @@ export default function CoachProgressionIntelligencePage() {
   const handleAssignDrill = async () => {
     // A note about the LAST assignment does not stand beside a new attempt.
     setAssignError(null);
+    setDisplacedRefusal(null);
     setAssignedUnderHold(null);
     setAssignedNotes(null);
     if (!selectedAthlete || !assignForm.gap_id || !assignForm.drill_id) {
@@ -963,7 +969,7 @@ export default function CoachProgressionIntelligencePage() {
         setAssignError({ athleteId, gapId: assignForm.gap_id, drillId: assignForm.drill_id, message });
       } else {
         const name = roster.find((row) => row.athlete_id === athleteId)?.full_name || athleteId;
-        setErrorMessage(`${message} Drill: ${chosenDrill.name} (this was for ${name})`);
+        setDisplacedRefusal({ reason: message, drillName: chosenDrill.name, athleteName: name, athleteId });
       }
     } finally {
       setBusy(false);
@@ -1269,6 +1275,11 @@ export default function CoachProgressionIntelligencePage() {
           {/* --restricted-ink, not --locked-ink: see sports-medicine, where
               the same correction is made and the reason written out. */}
           {errorMessage ? <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">{errorMessage}</p> : null}
+          {displacedRefusal ? (
+            <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">
+              {displacedRefusal.reason} Drill: {displacedRefusal.drillName} (this was for {displacedRefusal.athleteName})
+            </p>
+          ) : null}
         </header>
 
         {/* Athlete Selector — roster first, free-text fallback for edge IDs */}
@@ -1542,6 +1553,9 @@ export default function CoachProgressionIntelligencePage() {
                 </div>
               )}
 
+              {/* Outside the form card: removing the only drill takes the card away. */}
+              {showAssignForm && clearedDrillNote && <p role="status" className="t-body font-semibold">{clearedDrillNote}</p>}
+
               {showAssignForm && drillsLoaded && drills.length === 0 && (
                 <div className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)] space-y-[var(--s2)]">
                   <p className="t-body text-[color:var(--bone-300)]">
@@ -1592,7 +1606,6 @@ export default function CoachProgressionIntelligencePage() {
                         </option>
                       ))}
                     </select>
-                    {clearedDrillNote && <p role="status" className="t-body font-semibold">{clearedDrillNote}</p>}
                     {blockedDrills.length > 0 && (
                       <p id="assign-blocked-drills" className="t-muted text-[length:var(--t-xs)]">
                         {allDrillsBlocked ? 'No drill can be assigned yet. Each needs' : `Cannot be assigned until ${blockedDrills.length === 1 ? 'it has' : 'they have'}`}{' '}

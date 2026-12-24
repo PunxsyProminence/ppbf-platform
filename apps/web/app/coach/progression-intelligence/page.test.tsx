@@ -1035,15 +1035,36 @@ describe('assigning a drill requires an operational drill', () => {
   });
 
   /** The assign POST is held until the test answers it with a refusal. */
-  async function submitHeld() {
+  async function submitHeld(
+    { drills = [DRILL, { ...DRILL, drill_id: 'drill-other', name: 'Other drill' }], fails = () => false, rosterName = '' }:
+    { drills?: unknown[]; fails?: (url: string) => boolean; rosterName?: string } = {},
+  ) {
     let answer: (response: Response) => void = () => {};
-    const base = assignFetch([DRILL, { ...DRILL, drill_id: 'drill-other', name: 'Other drill' }], []);
-    await renderWithAthlete(jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
-      String(input).includes('/progression/assignments') && init?.method === 'POST'
-        ? new Promise<Response>((resolve) => { answer = resolve; })
-        : base(input, init)
-    )));
+    // Held until the athlete is chosen: once a roster lands, the typed-ID box becomes a selector.
+    let sendRoster: (response: Response) => void = () => {};
+    const base = assignFetch(drills, []);
+    await renderWithAthlete(jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/progression/assignments') && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { answer = resolve; });
+      }
+      if (fails(url)) {
+        return Promise.resolve({ ok: false, status: 503, json: async () => ({ error: 'unavailable' }) } as Response);
+      }
+      if (rosterName && url.includes('/api/pilot/athletes')) {
+        return new Promise<Response>((resolve) => { sendRoster = resolve; });
+      }
+      return base(input, init);
+    }));
     await screen.findByText('Rear foot stays flat through the cross.');
+    if (rosterName) {
+      const items = ['001', '002', '003'].map((n) => ({
+        athlete_id: `athlete-${n}`, full_name: n === '001' ? rosterName : `Athlete ${n}`,
+      }));
+      await act(async () => {
+        sendRoster({ ok: true, json: async () => ({ items }) } as Response);
+      });
+    }
     await act(async () => {
       fireEvent.click(assignButton());
     });
@@ -1087,6 +1108,58 @@ describe('assigning a drill requires an operational drill', () => {
     }
     await refuse();
     expect(screen.getByText('Refused: no cue. Drill: Rear-foot pivot (this was for athlete-001)')).toBeTruthy();
+  });
+
+  const choose = async (id: string) => act(async () => {
+    fireEvent.change(document.getElementById('athlete-select') as HTMLElement, { target: { value: id } });
+  });
+  const REFUSED = 'Refused: no cue. Drill: Rear-foot pivot (this was for athlete-001)';
+
+  test('a later progression read that fails does not write over the refusal; both are said', async () => {
+    let failing = false;
+    const refuse = await submitHeld({ fails: (url) => failing && url.includes('/progression/gaps') });
+    await choose('athlete-002');
+    await choose('athlete-001');
+    await refuse();
+    failing = true;
+    await choose('athlete-002');
+
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+    // The header line holds the load failure; the refusal is the line under it.
+    expect(screen.getByText(REFUSED).previousElementSibling?.textContent).toBe('Unable to load progression data.');
+  });
+
+  test('a refusal for a name with ")" in it survives the next load', async () => {
+    const refuse = await submitHeld({ rosterName: 'Sam (Junior)' });
+    await choose('athlete-002');
+    await refuse();
+    await choose('athlete-003');
+
+    expect(screen.getByText('Refused: no cue. Drill: Rear-foot pivot (this was for Sam (Junior))')).toBeTruthy();
+  });
+
+  test('a refusal after a refresh cleared the drill mid-request is said at the top', async () => {
+    const drills: unknown[] = [DRILL];
+    const refuse = await submitHeld({ drills });
+    drills.splice(0, drills.length, { ...DRILL, needs_cue: true });
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await refuse();
+
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('removing the only drill still says why the pick was cleared', async () => {
+    const drills: unknown[] = [DRILL];
+    const refresh = await pickThenRefresh(drills, []);
+    drills.splice(0, drills.length);
+    await refresh();
+
+    expect(screen.getByText(/This gym has no drills to assign yet/)).toBeTruthy();
+    expect(screen.getByText('"Rear-foot pivot" was cleared: it is no longer in the gym\'s drill list.')).toBeTruthy();
   });
 
   const OTHER = { ...DRILL, drill_id: 'drill-other', name: 'Other drill' };
