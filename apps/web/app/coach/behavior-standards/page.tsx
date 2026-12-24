@@ -76,7 +76,8 @@ export default function BehaviorStandardsPage() {
   const inFlight = useRef(false);
   /* RECOG-RETRY: one id per intended recognition (this athlete, standard and
      note), as in CoachRecognitionPad. Reused on a retry after a failed or lost
-     send, dropped after a confirmed save, so a retry saves one recognition. */
+     send, dropped after a confirmed save. It lives as long as this page is
+     open: after a reload the server cannot tell a retry from a new send. */
   const recognizeIds = useRef<Map<string, string>>(new Map());
 
   const reload = useCallback(async (signal?: AbortSignal) => {
@@ -174,7 +175,8 @@ export default function BehaviorStandardsPage() {
       setErrorMessage('Pick a standard and an athlete.');
       return;
     }
-    const sendKey = JSON.stringify([recognizeForm.athlete_id, recognizeForm.standard_id, recognizeForm.note]);
+    const note = recognizeForm.note.trim();
+    const sendKey = JSON.stringify([recognizeForm.athlete_id, recognizeForm.standard_id, note]);
     let recognitionId = recognizeIds.current.get(sendKey);
     if (!recognitionId && typeof globalThis.crypto?.randomUUID === 'function') {
       recognitionId = globalThis.crypto.randomUUID();
@@ -183,6 +185,7 @@ export default function BehaviorStandardsPage() {
     const result = await send({
       action: 'recognize',
       ...recognizeForm,
+      note,
       ...(recognitionId ? { recognition_id: recognitionId } : {}),
     }, 'Unable to record the recognition.');
     if (!result) return;

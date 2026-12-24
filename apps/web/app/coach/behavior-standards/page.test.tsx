@@ -375,7 +375,11 @@ describe('a retried recognition', () => {
   async function renderPage(lost: number) {
     const posts: Array<Record<string, unknown>> = [];
     const base = mockFetch();
+    const roster = [{ athlete_id: 'a1', full_name: 'Test One' }, { athlete_id: 'a2', full_name: 'Test Two' }];
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        return { ok: true, json: async () => ({ items: roster }) } as Response;
+      }
       if (init?.method !== 'POST') return base(input, init);
       posts.push(JSON.parse(String(init.body)));
       if (posts.length <= lost) throw new TypeError('Failed to fetch');
@@ -387,9 +391,9 @@ describe('a retried recognition', () => {
     return posts;
   }
 
-  async function fill(note: string) {
-    fireEvent.change(await screen.findByLabelText('Standard', { selector: '#rec-standard' }), { target: { value: 's1' } });
-    fireEvent.change(screen.getByLabelText('Athlete', { selector: '#rec-athlete' }), { target: { value: 'a1' } });
+  async function fill(note: string, athlete = 'a1', standard = 's1') {
+    fireEvent.change(await screen.findByLabelText('Standard', { selector: '#rec-standard' }), { target: { value: standard } });
+    fireEvent.change(screen.getByLabelText('Athlete', { selector: '#rec-athlete' }), { target: { value: athlete } });
     fireEvent.change(screen.getByLabelText('What happened (optional)'), { target: { value: note } });
   }
 
@@ -425,5 +429,29 @@ describe('a retried recognition', () => {
     await fill('came back twice');
     await press();
     expect(posts[1].recognition_id).not.toBe(posts[0].recognition_id);
+  });
+
+  test('a stray space around the note is the same send', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    await fill(' came back ');
+    await press();
+    expect(posts[1]).toEqual(posts[0]);
+  });
+
+  test('another athlete or standard gets its own id, and the first one is still kept for its retry', async () => {
+    const posts = await renderPage(1);
+    await fill('came back', 'a1');
+    await press(); // lost
+    await fill('came back', 'a2');
+    await press();
+    await fill('came back', 'a1', 's2');
+    await press();
+    await fill('came back', 'a1');
+    await press(); // the retry of the first
+
+    expect(new Set(posts.slice(0, 3).map((p) => p.recognition_id)).size).toBe(3);
+    expect(posts[3]).toEqual(posts[0]);
   });
 });

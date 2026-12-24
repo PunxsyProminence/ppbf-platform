@@ -407,6 +407,40 @@ describe('a retried recognize', () => {
     expect(await rows()).toHaveLength(1);
   });
 
+  // The first send still being saved when the retry arrives, held open here so
+  // the overlap always happens.
+  test.each([['commit'], ['rollback']])('a retry waits for a first send still being saved (%s)', async (end) => {
+    await db.query('begin');
+    let retry: ReturnType<typeof send>;
+    try {
+      await db.query(
+        `insert into pilot.recognitions
+           (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, note, standard_id)
+         values ($1, $2, 'ath-a', 'coach-a', 'Coach', 'took_the_correction', 'came back', 'std-a')`,
+        [ORG_ID, ROW_ID],
+      );
+      let answered = false;
+      retry = send({ ...base, recognition_id: REQUEST_ID });
+      void retry.then(() => { answered = true; }, () => { answered = true; });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(answered).toBe(false);
+    } finally {
+      await db.query(end);
+    }
+    expect(await retry).toEqual({ status: 200, body: { item: { recognition_id: ROW_ID } } });
+    expect(await rows()).toHaveLength(1);
+  });
+
+  test('a send is never answered from another gym\'s row', async () => {
+    signIn('coach-else', OTHER_ORG_ID);
+    expect((await send({ ...base, athlete_id: 'ath-else', recognition_id: REQUEST_ID })).status).toBe(200);
+
+    signIn('coach-a');
+    await db.query(`update pilot.behavior_standards set active = false where organization_id = $1`, [ORG_ID]);
+    expect((await send({ ...base, recognition_id: REQUEST_ID })).status).toBe(404);
+    expect(await rows()).toHaveLength(1);
+  });
+
   test('a retry still answers after the standard was retired, but a new recognition of it is refused', async () => {
     const first = await send({ ...base, recognition_id: REQUEST_ID });
     await db.query(`update pilot.behavior_standards set active = false where organization_id = $1 and standard_id = 'std-a'`, [ORG_ID]);
