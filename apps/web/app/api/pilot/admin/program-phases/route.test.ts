@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, PATCH, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { endPhase, startPhase } from '@/src/server/pilot/programPhases';
+import { cancelPhase, endPhase, startPhase } from '@/src/server/pilot/programPhases';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -17,6 +17,7 @@ jest.mock('@/src/server/pilot/programPhases', () => ({
   listPhases: jest.fn().mockResolvedValue([]),
   startPhase: jest.fn(),
   endPhase: jest.fn(),
+  cancelPhase: jest.fn(),
 }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
@@ -100,4 +101,31 @@ test('ending an already-closed or unknown phase is a hidden not-found', async ()
   expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
     details: expect.objectContaining({ action: 'end_phase' }),
   }));
+});
+
+test('cancel is for the write roles only', async () => {
+  for (const role of ['coach', 'athlete', 'parent'] as const) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role }));
+    expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-2', cancel: true }))).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(cancelPhase).not.toHaveBeenCalled();
+  expect(mockAudit).not.toHaveBeenCalled();
+});
+
+test('cancelling a queued phase writes its own audit row; an unknown one is a hidden not-found', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  (cancelPhase as jest.Mock).mockResolvedValueOnce(null);
+  expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-gone', cancel: true }))).status).toBe(404);
+  expect(mockAudit).not.toHaveBeenCalled();
+
+  (cancelPhase as jest.Mock).mockResolvedValueOnce({
+    cancelled: { phase_id: 'ph-2', ...PHASE }, reopenedPhaseId: 'ph-1',
+  });
+  expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-2', cancel: true }))).status).toBe(200);
+  expect(cancelPhase).toHaveBeenLastCalledWith({ organizationId: 'org-1', phaseId: 'ph-2' });
+  expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+    entity_id: 'ph-2',
+    details: expect.objectContaining({ action: 'cancel_phase', phase_name: 'Competition prep', reopened_phase_id: 'ph-1' }),
+  }));
+  expect(mockEnd).not.toHaveBeenCalled();
 });

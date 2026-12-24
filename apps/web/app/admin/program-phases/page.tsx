@@ -44,6 +44,7 @@ export default function ProgramPhasesPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [endingPhase, setEndingPhase] = useState<string | null>(null);
   const [endDate, setEndDate] = useState('');
+  const [cancellingPhase, setCancellingPhase] = useState<string | null>(null);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
@@ -144,6 +145,29 @@ export default function ProgramPhasesPage() {
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to end the phase.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancel = async (phaseId: string) => {
+    setBusy(true);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/admin/program-phases`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phase_id: phaseId, cancel: true }),
+      });
+      if (!response.ok) {
+        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || `Cancel failed (${response.status})`);
+      }
+      setCancellingPhase(null);
+      await reload();
+      setErrorMessage(null);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to cancel the phase.');
     } finally {
       setBusy(false);
     }
@@ -264,6 +288,12 @@ export default function ProgramPhasesPage() {
                         End phase
                       </button>
                     )}
+                    {phase.state === 'upcoming' && cancellingPhase !== phase.phase_id && (
+                      <button type="button" className="btn btn--ghost" disabled={busy}
+                        onClick={() => setCancellingPhase(phase.phase_id)}>
+                        Cancel queued phase
+                      </button>
+                    )}
                   </div>
                   {phase.focus ? (
                     <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Focus: {phase.focus}</p>
@@ -271,6 +301,22 @@ export default function ProgramPhasesPage() {
                   {phase.notes ? (
                     <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{phase.notes}</p>
                   ) : null}
+
+                  {cancellingPhase === phase.phase_id && (
+                    <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s2)]">
+                      <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                        Remove this phase before it starts? The phase it was going to replace carries on.
+                      </p>
+                      <button type="button" className="btn" disabled={busy}
+                        onClick={() => void handleCancel(phase.phase_id)}>
+                        Remove queued phase
+                      </button>
+                      <button type="button" className="btn btn--ghost" disabled={busy}
+                        onClick={() => setCancellingPhase(null)}>
+                        Keep it
+                      </button>
+                    </div>
+                  )}
 
                   {endingPhase === phase.phase_id && (
                     <div className="mt-[var(--s3)] flex flex-wrap items-end gap-[var(--s2)]">

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { gymDayIso } from '@/src/lib/gymTime';
 
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
+import { ValidationError } from './errors';
 import { resolveProgramName } from './programs';
 
 // Program phases (register module 129): which block a program is in,
@@ -145,4 +146,51 @@ export async function endPhase(input: {
   );
   if (!row) return null;
   return getPhase(input.organizationId, input.phaseId);
+}
+
+/** Withdraws a phase that has not started: its row is removed, and the phase
+ * it was going to replace runs on as before the queue -- with no end date, or
+ * up to a later queued phase if there is one. Refused from its start day on.
+ * Returns null when there is no such phase. */
+export async function cancelPhase(input: {
+  organizationId: string;
+  phaseId: string;
+}): Promise<{ cancelled: ProgramPhaseRow; reopenedPhaseId: string | null } | null> {
+  return withTransaction(async (client) => {
+    const found = await client.query<ProgramPhaseRow>(
+      `select ${FIELDS} from pilot.program_phases
+       where organization_id = $1 and phase_id = $2 for update`,
+      [input.organizationId, input.phaseId],
+    );
+    const cancelled = found.rows[0];
+    if (!cancelled) return null;
+    if (cancelled.started_on <= gymToday()) {
+      throw new ValidationError('Only a phase that has not started can be cancelled.');
+    }
+
+    // Removed first: an open row must be gone before another can be reopened.
+    await client.query(
+      `delete from pilot.program_phases where organization_id = $1 and phase_id = $2`,
+      [input.organizationId, input.phaseId],
+    );
+    const reopened = await client.query<{ phase_id: string }>(
+      `update pilot.program_phases
+       set ended_on = (
+             select min(later.started_on) - 1 from pilot.program_phases later
+             where later.organization_id = $1
+               and lower(btrim(later.program_name)) = lower(btrim($2))
+               and later.started_on > $3::date
+           ),
+           updated_at = now()
+       where organization_id = $1 and phase_id = (
+         select phase_id from pilot.program_phases
+         where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))
+           and started_on < $3::date and ended_on = $3::date - 1
+         order by started_on desc limit 1
+       )
+       returning phase_id`,
+      [input.organizationId, cancelled.program_name, cancelled.started_on],
+    );
+    return { cancelled, reopenedPhaseId: reopened.rows[0]?.phase_id ?? null };
+  });
 }

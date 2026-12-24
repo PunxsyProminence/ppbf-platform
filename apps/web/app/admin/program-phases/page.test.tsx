@@ -143,3 +143,31 @@ test('an upcoming phase is not badged current, and the running one stays current
   expect(within(next).queryByText('current')).toBeNull();
   expect(within(running).queryByRole('button', { name: 'End phase' })).toBeNull();
 });
+
+test('only an upcoming phase can be cancelled, and only after a confirm', async () => {
+  const capture = { posts: [] as unknown[] };
+  const base = mockFetch(capture);
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method || String(input).includes('/admin/programs')) return base(input, init);
+    return {
+      ok: true,
+      json: async () => ({
+        items: [...PHASES, { ...PHASES[0], phase_id: 'ph-3', phase_name: 'Off season', started_on: '2099-06-01', state: 'upcoming' }],
+      }),
+    } as Response;
+  }) as unknown as typeof fetch;
+
+  await act(async () => {
+    render(<ProgramPhasesPage />);
+  });
+
+  expect(screen.getAllByRole('button', { name: 'Cancel queued phase' })).toHaveLength(1);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel queued phase' }));
+  });
+  expect(capture.posts).toHaveLength(0);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove queued phase' }));
+  });
+  expect(capture.posts).toEqual([{ phase_id: 'ph-3', cancel: true }]);
+});

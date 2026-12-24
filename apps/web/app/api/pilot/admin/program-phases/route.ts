@@ -5,7 +5,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { endPhase, listPhases, startPhase } from '@/src/server/pilot/programPhases';
+import { cancelPhase, endPhase, listPhases, startPhase } from '@/src/server/pilot/programPhases';
 
 export const runtime = 'nodejs';
 
@@ -79,6 +79,21 @@ export async function PATCH(request: NextRequest) {
     requireRole(principal, [...PHASE_WRITE_ROLES]);
 
     const body = (await request.json()) as Record<string, unknown>;
+    // Cancel withdraws a phase that has not started; otherwise this ends one.
+    if (body.cancel === true) {
+      const result = await cancelPhase({
+        organizationId: principal.organizationId,
+        phaseId: requireText(body.phase_id, 'phase_id'),
+      });
+      if (!result) return hiddenNotFound();
+      const { cancelled, reopenedPhaseId } = result;
+      await audit(principal, cancelled.phase_id, {
+        action: 'cancel_phase', program_name: cancelled.program_name, phase_name: cancelled.phase_name,
+        started_on: cancelled.started_on, reopened_phase_id: reopenedPhaseId,
+      });
+      return NextResponse.json({ item: cancelled });
+    }
+
     const item = await endPhase({
       organizationId: principal.organizationId,
       phaseId: requireText(body.phase_id, 'phase_id'),

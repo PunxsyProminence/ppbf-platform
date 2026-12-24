@@ -45,11 +45,23 @@ jest.mock('./db', () => ({
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    await activeClient.query('BEGIN');
+    try {
+      const result = await fn(activeClient);
+      await activeClient.query('COMMIT');
+      return result;
+    } catch (error) {
+      await activeClient.query('ROLLBACK');
+      throw error;
+    }
+  }),
 }));
 
 import { gymDayIso } from '@/src/lib/gymTime';
 
-import { endPhase, getPhase, listPhases, startPhase } from './programPhases';
+import { cancelPhase, endPhase, getPhase, listPhases, startPhase } from './programPhases';
 
 jest.setTimeout(180_000);
 
@@ -538,15 +550,61 @@ describe('a phase that starts later, today, or in the past', () => {
     });
   });
 
-  test('an upcoming phase given an end date still holds its place: nothing can start beneath it', async () => {
+  const cancel = (phaseId: string) => cancelPhase({ organizationId: ORG_ID, phaseId });
+
+  test('an upcoming phase given an end date holds its place until it is cancelled', async () => {
     await withRunningPhase('phases_ended_upcoming', async () => {
       const next = await start('Next', fromToday(10));
       await endPhase({ organizationId: ORG_ID, phaseId: next!.phase_id, endedOn: fromToday(12) });
       await expect(start('Under it', today)).resolves.toBeNull();
-      await expect(states()).resolves.toEqual([
-        ['Running', 'current', fromToday(9)],
-        ['Next', 'upcoming', fromToday(12)],
-      ]);
+      await cancel(next!.phase_id);
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+      await expect(start('Under it', today)).resolves.toMatchObject({ state: 'current' });
+    });
+  });
+
+  test('a cancel before the start removes the queued row and reopens the running phase', async () => {
+    await withRunningPhase('phases_cancel', async () => {
+      const next = await start('Next', fromToday(1));
+      await expect(cancel(next!.phase_id)).resolves.toMatchObject({
+        cancelled: { phase_name: 'Next' }, reopenedPhaseId: 'ph-running',
+      });
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+    });
+  });
+
+  test('a cancel on or after the start day is refused and changes nothing', async () => {
+    await withRunningPhase('phases_cancel_late', async () => {
+      const next = await start('Next', today);
+      await expect(cancel(next!.phase_id)).rejects.toThrow(/has not started/);
+      await expect(cancel('ph-running')).rejects.toThrow(/has not started/);
+      await expect(states()).resolves.toEqual([['Next', 'current', null], ['Running', 'closed', fromToday(-1)]]);
+    });
+  });
+
+  test('cancelling the first of two queued phases runs the current one up to the second', async () => {
+    await withRunningPhase('phases_cancel_middle', async () => {
+      const next = await start('Next', fromToday(10));
+      await start('After', fromToday(20));
+      await cancel(next!.phase_id);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(19)], ['After', 'upcoming', null]]);
+    });
+  });
+
+  test('cancelling the last of two queued phases reopens the first, not the running one', async () => {
+    await withRunningPhase('phases_cancel_last', async () => {
+      await start('Next', fromToday(10));
+      const after = await start('After', fromToday(20));
+      await cancel(after!.phase_id);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(9)], ['Next', 'upcoming', null]]);
+    });
+  });
+
+  test('another organization cannot cancel the phase', async () => {
+    await withRunningPhase('phases_cancel_org', async () => {
+      const next = await start('Next', fromToday(10));
+      await expect(cancelPhase({ organizationId: 'org-other', phaseId: next!.phase_id })).resolves.toBeNull();
+      await expect(states()).resolves.toHaveLength(2);
     });
   });
 
