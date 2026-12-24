@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
-import { subscribeRoleSession } from '@/components/roleSession';
+import { readRoleSession, subscribeRoleSession } from '@/components/roleSession';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
 import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
@@ -55,21 +55,35 @@ export default function KnowledgeGraphPage() {
   // already carries.
   const [projectionLoading, setProjectionLoading] = useState(true);
 
-  /* What is on screen belongs to the session that asked for it. A change of the role session in this tab, a restore from
-     the back-forward cache, or a return to the window (another tab may have signed someone else in) drops it and asks
-     again, so the server checks access again. Only the newest request's answer is used. */
+  /* What is on screen belongs to the session that asked for it. It is dropped as the page is hidden or put away (so a
+     restored or returning page has nothing old to paint), and asked for again on return or when the role session in this
+     tab changes, so the server checks access again. Only the newest request's answer is used. */
   useEffect(() => {
     let latest = 0;
     let controller: AbortController | null = null;
+    // Set by leaving (blur, hidden, pagehide). The first return event after it reads; the others of that return do not.
+    let away = false;
+    // The header saves the session it finds right after mount: the one the first read was made with, not a change.
+    let sessionKnown = readRoleSession() !== null;
 
-    const load = async () => {
-      const mine = ++latest;
+    const drop = () => {
+      latest += 1;
       controller?.abort();
-      controller = new AbortController();
       setNodes([]);
       setLadder(null);
       setErrorMessage('');
       setProjectionLoading(true);
+    };
+
+    const load = async () => {
+      drop();
+      // A hidden page asks nothing; it asks when it is seen.
+      if (document.visibilityState === 'hidden') {
+        away = true;
+        return;
+      }
+      const mine = latest;
+      controller = new AbortController();
       try {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/knowledge-projection`, {
           credentials: 'include',
@@ -95,25 +109,48 @@ export default function KnowledgeGraphPage() {
       setProjectionLoading(false);
     };
 
+    const onLeave = () => {
+      away = true;
+    };
+    const onPageHide = () => {
+      away = true;
+      drop();
+    };
     const onReturn = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (!away || document.visibilityState !== 'visible') return;
+      away = false;
+      void load();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onPageHide();
+      else onReturn();
     };
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) void load();
+      if (event.persisted) onReturn();
     };
-    const unsubscribe = subscribeRoleSession(() => void load());
+    const onSession = () => {
+      const session = readRoleSession();
+      const firstSeen = !sessionKnown && session !== null;
+      sessionKnown ||= session !== null;
+      if (!firstSeen) void load();
+    };
+    const unsubscribe = subscribeRoleSession(onSession);
+    window.addEventListener('blur', onLeave);
     window.addEventListener('focus', onReturn);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
-    document.addEventListener('visibilitychange', onReturn);
+    document.addEventListener('visibilitychange', onVisibility);
     void load();
 
     return () => {
       latest += 1;
       controller?.abort();
       unsubscribe();
+      window.removeEventListener('blur', onLeave);
       window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
-      document.removeEventListener('visibilitychange', onReturn);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 

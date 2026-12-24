@@ -173,35 +173,59 @@ const staffAnswer = { ok: true, json: async () => ({ ok: true, items: [], ladder
 const plainAnswer = { ok: true, json: async () => ({ ok: true, items: [] }) } as Response;
 const refusedAnswer = { ok: false, json: async () => ({}) } as Response;
 
-/** Each projection request waits for the test to answer it, in any order. Abort is ignored on purpose. */
+/** Each projection request waits for the test to answer or fail it, in any order. Abort is ignored on purpose. */
 function heldReads() {
-  const reads: Array<(response: Response) => void> = [];
+  const reads: Array<{ answer: (response: Response) => void; fail: (error: Error) => void }> = [];
   global.fetch = jest.fn((url: unknown) => (
     String(url).includes('/api/pilot/shadow/knowledge-projection')
-      ? new Promise<Response>((resolve) => { reads.push(resolve); })
+      ? new Promise<Response>((answer, fail) => { reads.push({ answer, fail }); })
       : Promise.resolve({ ok: true, json: async () => ({ authenticated: false }) } as Response)
   )) as unknown as typeof fetch;
   return reads;
 }
 
-const answerRead = (reads: Array<(response: Response) => void>, index: number, response: Response) => act(async () => {
-  reads[index](response);
+const answerRead = (reads: ReturnType<typeof heldReads>, index: number, response: Response) => act(async () => {
+  reads[index].answer(response);
+});
+
+const send = (target: Window | Document, type: string, persisted?: boolean) => {
+  const event = new Event(type);
+  if (persisted !== undefined) Object.defineProperty(event, 'persisted', { value: persisted });
+  target.dispatchEvent(event);
+};
+
+const setVisibility = (state: 'hidden' | 'visible') => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  send(document, 'visibilitychange');
+};
+
+const blurAndFocus = () => {
+  send(window, 'blur');
+  send(window, 'focus');
+};
+
+afterEach(() => {
+  delete (document as unknown as { visibilityState?: string }).visibilityState;
+  act(() => clearRoleSession());
 });
 
 const boundaries: ReadonlyArray<readonly [string, () => void]> = [
   ['sign-out', () => clearRoleSession()],
   ['another sign-in', () => { createPersistentRoleSession('athlete'); }],
   ['restore from the back-forward cache', () => {
-    const event = new Event('pageshow');
-    Object.defineProperty(event, 'persisted', { value: true });
-    window.dispatchEvent(event);
+    send(window, 'pagehide', true);
+    send(window, 'pageshow', true);
   }],
-  ['window focus', () => { window.dispatchEvent(new Event('focus')); }],
-  ['tab visible again', () => { document.dispatchEvent(new Event('visibilitychange')); }],
+  ['back to the window', blurAndFocus],
+  ['tab hidden and seen again', () => {
+    setVisibility('hidden');
+    setVisibility('visible');
+  }],
 ];
 
 test.each(boundaries)('%s: the ladder leaves the screen at once and access is asked again', async (_name, cross) => {
   for (const next of [plainAnswer, refusedAnswer]) {
+    act(() => { createPersistentRoleSession('coach'); });
     const reads = heldReads();
     const { unmount } = render(<KnowledgeGraphPage />);
     await answerRead(reads, 0, staffAnswer);
@@ -219,11 +243,73 @@ test.each(boundaries)('%s: the ladder leaves the screen at once and access is as
   }
 });
 
+test.each([
+  ['the page is put away', () => send(window, 'pagehide', true)],
+  ['the tab is hidden', () => setVisibility('hidden')],
+])('%s: nothing is left to paint, nothing is asked, and a late answer is not shown', async (_name, leave) => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(leave);
+  expect(screen.queryByText(COUNTED)).toBeNull();
+  expect(screen.queryByText('drops lead hand')).toBeNull();
+  expect(screen.getByText('Loading knowledge projection...')).toBeTruthy();
+  expect(reads).toHaveLength(1);
+
+  setVisibility('visible');
+  act(blurAndFocus);
+  act(leave);
+  await answerRead(reads, 1, staffAnswer);
+  expect(screen.queryByText(COUNTED)).toBeNull();
+});
+
+test('a session change while the tab is hidden asks nothing until the tab is seen', async () => {
+  act(() => { createPersistentRoleSession('coach'); });
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(() => setVisibility('hidden'));
+  act(() => clearRoleSession());
+  expect(reads).toHaveLength(1);
+  act(() => setVisibility('visible'));
+  expect(reads).toHaveLength(2);
+});
+
+test('the visibility, focus and restore events of one return make one read', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(() => {
+    send(window, 'blur');
+    send(window, 'pagehide', true);
+    setVisibility('hidden');
+  });
+  act(() => {
+    setVisibility('visible');
+    send(window, 'pageshow', true);
+    send(window, 'focus');
+  });
+  expect(reads).toHaveLength(2);
+  await answerRead(reads, 1, staffAnswer);
+  act(() => { send(window, 'focus'); });
+  expect(reads).toHaveLength(2);
+  expect(screen.getByText(COUNTED)).toBeTruthy();
+});
+
+test('the session saved right after mount does not read again; a later change does', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  act(() => { createPersistentRoleSession('coach'); });
+  expect(reads).toHaveLength(1);
+  act(() => { createPersistentRoleSession('athlete'); });
+  expect(reads).toHaveLength(2);
+});
+
 test('an answer to an outdated request is dropped, whether it arrives before or after the newer one', async () => {
   for (const order of [[0, 1], [1, 0]]) {
     const reads = heldReads();
     const { unmount } = render(<KnowledgeGraphPage />);
-    act(() => { window.dispatchEvent(new Event('focus')); });
+    act(blurAndFocus);
     for (const index of order) await answerRead(reads, index, index === 0 ? staffAnswer : plainAnswer);
     expect(screen.queryByText(COUNTED)).toBeNull();
     expect(screen.getAllByText('No items.')).toHaveLength(4);
@@ -231,10 +317,30 @@ test('an answer to an outdated request is dropped, whether it arrives before or 
   }
 });
 
+test('an outdated request that fails does not put an error over the newer answer', async () => {
+  for (const failOld of [
+    (reads: ReturnType<typeof heldReads>) => reads[0].fail(new Error('aborted')),
+    (reads: ReturnType<typeof heldReads>) => reads[0].answer(refusedAnswer),
+  ]) {
+    const reads = heldReads();
+    const { unmount } = render(<KnowledgeGraphPage />);
+    act(blurAndFocus);
+    await answerRead(reads, 1, staffAnswer);
+    await act(async () => { failOld(reads); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('Projection Unavailable')).toBeNull();
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+    unmount();
+  }
+});
+
 test('a page shown for the first time (not restored) does not ask twice', async () => {
   const reads = heldReads();
   render(<KnowledgeGraphPage />);
-  act(() => { window.dispatchEvent(new Event('pageshow')); });
+  act(() => {
+    send(window, 'pageshow', false);
+    send(window, 'focus');
+  });
   expect(reads).toHaveLength(1);
   await answerRead(reads, 0, staffAnswer);
 });
