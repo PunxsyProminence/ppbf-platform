@@ -9,11 +9,11 @@ Pinned `main`: `efe4f1f4706e310810afb0f3a551118a24cc282f` (OBSERVED, `git rev-pa
 ## Summary
 
 - **What is done:** 248 of 464 features are built (53.4%). 140 are partly built, 39 are not built, and 37 are rules rather than features. Counting a partly built one as half, that is 68.5%.
-- **What works:** an automated test covers 410 of the 464 (88.4%), and all 410 of those are in the live code. 15 are named in a written record as seen working (3.2%), up from 5. That 15 is the historical combined measure: it adds what a person saw to what an AI session checked in a signed-in browser. **A person saw 5 of them; the other 10 were checked by an AI only.**
-- **The two parts of W4:** *human-observed* (5): the owner himself saw sign-in as a whole, the emailed link, Microsoft sign-in, the activation code, and an alert email that arrived. *AI-observed* (10): only an AI session in a signed-in browser saw it, most of them in one walk of the staging site on 2026-12-23; no person is recorded as having seen these.
-- **Where the records are:** 5 of the 15 can be checked from records in this repo; 10 are reported from records outside it, which a reader of the repo cannot check. Only 2 rows (CAP-A-004 and AA-006) are both seen by a person and checkable from the repo. Every row is listed under "W4 records used".
-- **What changed in nine days:** 180 changes merged. 21 rows changed status: 2 from new work (SHADOW can now draft a coach's reply to a parent; it is switched off), 1 from an owner ruling, 10 from written sightings, and 8 from misreadings in the last count put right (3 up, 5 down). The 5 down are two things the last count took as working: the coach's readiness board, which cannot show a colour for any score the app can write (3 rows), and the class behaviour taps, which need a behaviour name that no screen can add (2 rows).
-- **So:** 373 of the 388 built or partly built features are not counted as seen working (at least 17 of them were seen in part, and say so on the row), and only 5 are counted on a sighting by a person. The walk plan at the end of this file takes the 40 a gym leans on most and says who signs in, what to tap and what must show.
+- **What works:** an automated test covers 410 of the 464 (88.4%), and all 410 of those are in the live code. 14 are named in a written record as seen working (3.0%), up from 5. That 14 is the historical combined measure: it adds what a person saw, what an AI session checked in a signed-in browser, and one check whose record does not say who looked. **A person saw 4 of them; 9 were checked by an AI only; for 1 the observer is not recorded.**
+- **The three kinds of W4:** *human-observed* (4): the owner himself saw the emailed link, Microsoft sign-in, the activation code, and an alert email that arrived. *AI-observed* (9): the records show only an AI session in a signed-in browser, most of them in one walk of the staging site on 2026-12-23; no person is recorded as having seen these. *Observer unspecified* (1, CAP-Y-001): the record shows a signed-in check and does not say who made it.
+- **Where the records are:** for 4 of the 14 a record in this repo shows the kind the row is counted under; for the other 10 that depends on records outside it, which a reader of the repo cannot check. One of the 10, CAP-A-003, also has an AI sighting in the repo, so the repo alone supports 5 rows of some kind. Only 2 rows (CAP-A-004 and AA-006) are both seen by a person and checkable from the repo. Every row is listed under "W4 records used".
+- **What changed in nine days:** 180 changes merged. 20 rows changed status: 2 from new work (SHADOW can now draft a coach's reply to a parent; it is switched off), 1 from an owner ruling, 9 from written sightings, and 8 from misreadings in the last count put right (3 up, 5 down). The 5 down are two things the last count took as working: the coach's readiness board, which cannot show a colour for any score the app can write (3 rows), and the class behaviour taps, which need a behaviour name that no screen can add (2 rows).
+- **So:** 374 of the 388 built or partly built features are not counted as seen working (at least 18 of them were seen in part, and say so on the row), and only 4 are counted on a sighting by a person. The walk plan at the end of this file takes the 40 a gym leans on most and says who signs in, what to tap and what must show.
 - **Waiting on content or a switch:** 186 rows carry a Needs data note: content to load (drill library, workout templates, research library), records someone must enter first, a switch that is off, or optional data. The table names each one.
 
 ### The ten biggest gaps, in gym words
@@ -42,19 +42,20 @@ This list is a judgment from the not-built rows (INFERRED), not a ranking the co
 | Weighted built (PARTLY counts half) | 318 | 68.5% |
 | WORKS W2 or higher (automated test passed) | 410 | 88.4% |
 | WORKS W3 or higher (also in the live code) | 410 | 88.4% |
-| WORKS W4, historical combined measure (a person or a signed-in AI check, written record) | 15 | 3.2% |
-| W4 (human): a person saw it | 5 | 1.1% |
-| W4 (AI): checked only by an AI in a signed-in browser | 10 | 2.2% |
-| of the combined W4: verifiable in the repo | 5 | 1.1% |
-| of the combined W4: reported from records outside the repo | 10 | 2.2% |
+| WORKS W4, historical combined measure (any signed-in check, written record) | 14 | 3.0% |
+| W4 (human): a person saw it | 4 | 0.9% |
+| W4 (AI): the records show only an AI in a signed-in browser | 9 | 1.9% |
+| W4 (observer unspecified): the record does not say who looked | 1 | 0.2% |
+| of the combined W4: a record in the repo shows the kind counted | 4 | 0.9% |
+| of the combined W4: the kind counted rests on records outside the repo | 10 | 2.2% |
 
-W1 to W3 are not proof that a person can use a feature. Within W4, only the W4 (human) rows record a person using it; a W4 (AI) row records an AI session doing it in a signed-in browser. The W rungs count every row including PARTLY and RULE rows: for a PARTLY row the rung covers only the part that exists. The combined W4 figure is kept so that it compares with 2026-12-15, which used the same combined definition (5). Like for like with 2026-12-15, which counted records in this repo only, W4 is 5 to 5.
+W1 to W3 are not proof that a person can use a feature. Within W4, only the W4 (human) rows record a person using it; a W4 (AI) row records an AI session doing it in a signed-in browser; a W4 (observer unspecified) row records a signed-in check without saying who made it. The W rungs count every row including PARTLY and RULE rows: for a PARTLY row the rung covers only the part that exists. The combined W4 figure is kept so that it compares with 2026-12-15, which used the same combined definition (5). Like for like with 2026-12-15, which counted records in this repo only, W4 is 5 to 5.
 
 ## Area table
 
 | Area | Name | Built of total | Partly | Not built | Rule | W2+ | W3+ | W4 (combined) |
 |---|---|---|---|---|---|---|---|---|
-| A | Identity, access and organizational structure | 15 of 18 | 0 | 0 | 3 | 18 | 18 | 7 |
+| A | Identity, access and organizational structure | 15 of 18 | 0 | 0 | 3 | 18 | 18 | 6 |
 | B | Athlete longitudinal operating record | 15 of 21 | 5 | 0 | 1 | 21 | 21 | 2 |
 | C | Intake, goals and development routing | 6 of 12 | 5 | 1 | 0 | 11 | 11 | 1 |
 | D | Physical development | 14 of 29 | 9 | 6 | 0 | 22 | 22 | 0 |
@@ -82,7 +83,7 @@ W1 to W3 are not proof that a person can use a feature. Within W4, only the W4 (
 | AA | Communications | 7 of 9 | 0 | 0 | 2 | 9 | 9 | 1 |
 | AB | Multi-organization platform operations | 6 of 12 | 3 | 1 | 2 | 11 | 11 | 0 |
 | AD | Program-level organizational learning | 0 of 10 | 5 | 3 | 2 | 7 | 7 | 0 |
-| **All** | | **248 of 464** | 140 | 39 | 37 | 410 | 410 | 15 |
+| **All** | | **248 of 464** | 140 | 39 | 37 | 410 | 410 | 14 |
 
 ## Compared with MEASURE-3 (2026-12-15, at ccd81fe7)
 
@@ -95,13 +96,13 @@ W1 to W3 are not proof that a person can use a feature. Within W4, only the W4 (
 | Weighted built | 317.5 | 318.0 | +0.5 |
 | W2 or higher | 405 | 410 | +5 |
 | W3 or higher | 405 | 410 | +5 |
-| W4 (historical combined measure) | 5 | 15 | +10 |
+| W4 (historical combined measure) | 5 | 14 | +9 |
 
 A changed number can be new work, a written sighting, an owner ruling or a misreading put right; the table under "Changes since 2026-12-15" says which, row by row. New work alone moved BUILT by +2 and NOT BUILT by -2; the misreadings put right moved BUILT by -3.
 
 | Area | Built 12-15 | Built 12-24 | Partly 12-15 | Partly 12-24 | Not built 12-15 | Not built 12-24 | Rule 12-15 | Rule 12-24 | W4 12-15 | W4 12-24 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| A | 15 | 15 | 0 | 0 | 0 | 0 | 3 | 3 | 3 | 7 |
+| A | 15 | 15 | 0 | 0 | 0 | 0 | 3 | 3 | 3 | 6 |
 | B | 17 | 15 | 3 | 5 | 0 | 0 | 1 | 1 | 0 | 2 |
 | C | 6 | 6 | 5 | 5 | 1 | 1 | 0 | 0 | 0 | 1 |
 | D | 13 | 14 | 10 | 9 | 6 | 6 | 0 | 0 | 0 | 0 |
@@ -134,7 +135,7 @@ Rows whose built verdict differs from 2026-12-15: CAP-B-008 BUILT to PARTLY; CAP
 
 ## Changes since 2026-12-15
 
-21 rows changed status (the built verdict, the Works rung, or both). "Misreading corrected" means the code was already like this on 2026-12-15 and the last count read it wrongly; it is not new work and not a regression.
+20 rows changed status (the built verdict, the Works rung, or both). "Misreading corrected" means the code was already like this on 2026-12-15 and the last count read it wrongly; it is not new work and not a regression.
 
 | Row | Old status | New status | Why it changed | Evidence | PR |
 |---|---|---|---|---|---|
@@ -149,7 +150,6 @@ Rows whose built verdict differs from 2026-12-15: CAP-B-008 BUILT to PARTLY; CAP
 | CAP-J-006 Behavior patterns | BUILT W3 | PARTLY W3 | Misreading corrected | The class taps need a behaviour name, and no screen or loader adds one: the list read is BehaviourSampleWindow.tsx:107, the empty state :345, and the only writer sits behind POST coach/behaviour-keys (route.ts:32; behaviourObservations.ts:158), which no page calls. Code older than 2026-12-15; found by a walk step writer and a reviewer. | none |
 | CAP-O-014 Readiness | BUILT W3 | PARTLY W3 | Misreading corrected | No colour can show for a staff-typed readiness score: the coach home shows one only for a method marked established and nothing in the app can mark one (readinessProvenance.ts:46-53; CoachWorkspace.tsx:2305-2320; intake.ts:951-952). The score shows only as a dated number on the Passbook. Code older than 2026-12-15. | none |
 | CAP-AD-010 Program/cohort learning may rank options but not silently change individual plans | RULE W1 | RULE W3 | Test now read (misreading corrected); one new test | The 2026-12-15 row had not read a test. Tests of the create-as-provisional, decide and confirm paths exist and are live (shadowRecommendations.test.ts:78, :155, :175; progression-intelligence/page.test.tsx:381; progressionSuggestionConfirm.pg.test.ts:232, the last new in #2975). | #2975 |
-| CAP-A-001 Authentication | BUILT W3 | BUILT W4 (human) | New written record | Written sighting: the owner and signed-in checks, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 | CAP-A-010 Role permissions | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 | CAP-A-013 Guardian relationships | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 | CAP-A-018 Account lifecycle / activation | BUILT W3 | BUILT W4 (human) | New written record | Written sighting: the owner on the live site, 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
@@ -160,12 +160,13 @@ Rows whose built verdict differs from 2026-12-15: CAP-B-008 BUILT to PARTLY; CAP
 | CAP-Q-016 Session execution | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 | CAP-W-003 Role permissions | BUILT W3 | BUILT W4 (AI) | New written record | Written sighting: the signed-in staging walk of 2026-12-23. What was seen, and what was not, is on the row in the evidence file; the record is described under "W4 records used". | none (a record, not code) |
 
-### Rows whose words changed with no change of status (48)
+### Rows whose words changed with no change of status (49)
 
 The sentence, the Missing cell, the Needs data cell or the Live probe cell was corrected. Each row's re-check note in the evidence file says why. Most are small errors in the 2026-12-15 text; a few follow work merged since.
 
 | Row | Cells changed | Why |
 |---|---|---|
+| CAP-A-001 | What it does | The sentence now also names the parent's password sign-in (SignInPanel.tsx:381-409 to auth/password/login), which the 2026-12-15 sentence left out. Status and rung unchanged. |
 | CAP-B-004 | What it does | The 2026-12-15 sentence said coaches set goals. goals/route.ts:16 and goals/update/route.ts:16 are requireRole athlete only, and no staff screen writes a goal (#1535, before the old pin). |
 | CAP-B-020 | Missing | #2863, #2879, #2880, #2900 and #2904 built coach corrections of athlete-entered food, supplement, number and dose records, and #2887, #2888, #2890 and #2920 to #2924 keep and show the athlete's own earlier version (all in the live commit), so the Missing line saying history exists only for attempts is out of date. |
 | CAP-C-004 | What it does, Missing, Needs data | The old sentence and Missing cell said the stage and lane are for adults only; the code at both pins places under-18s too, asking for a reason outside Y1-Y5, FT1 and RC1 (adultPathway.ts:366-425, adultPathwayStages.ts:137). Lanes are still two (adultPathwayStages.ts:151). Verdict unchanged. |
@@ -224,7 +225,7 @@ The sentence, the Missing cell, the Needs data cell or the Live probe cell was c
 5. **Review.** Two fresh reviewers, told to find faults, re-checked a random sample of 30 rows (`random.Random(20261224).sample(sorted_ids, 30)`) and every status change. Their verdicts and what was fixed are under "Reviewers' verdicts".
 6. **Walk plan.** Five step writers read the screens' code for the 40 walk rows. Every button, heading and message they quote (848 labels) was checked by script against the file and line it cites.
 
-**Definitions (unchanged; only the two-part reporting of W4 is new).** BUILT = code on main and a page, route caller or registered loader reaches it. PARTLY = part of it is missing. NOT BUILT. RULE = a rule for the owner, not a feature. W0 no evidence it runs; W1 reachable code; W2 an automated test exercises its main path and passed at the pin; W3 also in the live commit's code; W4 also seen working by a person or signed-in check, per a written record. W4 is reported in two parts: **W4 (human)**, a record shows a person doing the row's principal action and seeing the result; **W4 (AI)**, the only records of it are of an AI session in a signed-in browser (a record that does not name who looked is counted here). The two added together are the historical combined measure. Each rung counts only if the rungs below hold. A feature behind a switch that is off by default still counts as BUILT when a page or route reaches it; the Needs data cell says so.
+**Definitions (unchanged; only the reporting of W4 by kind is new).** BUILT = code on main and a page, route caller or registered loader reaches it. PARTLY = part of it is missing. NOT BUILT. RULE = a rule for the owner, not a feature. W0 no evidence it runs; W1 reachable code; W2 an automated test exercises its main path and passed at the pin; W3 also in the live commit's code; W4 also seen working by a person or signed-in check, per a written record. W4 is reported by kind, and each row is counted once under the strongest kind any of its records shows, in this order: **W4 (human)**, a record shows a person doing the row's principal action and seeing the result; **W4 (AI)**, no record shows a person and at least one shows an AI session in a signed-in browser doing it; **W4 (observer unspecified)**, the record shows a signed-in check and does not say who made it. The three added together are the historical combined measure. A record is in the repo for a kind only if the record in the repo itself shows that kind.
 
 **CI at the pin** (OBSERVED, run 51569652256 of workflow `ci`, REST check-runs): classify, static, unit, pg (1) to pg (8) and validate all completed with success. The e2e job was skipped at the pin because the pin's own change touches no screen; e2e passed on the commit before it, `cc6607d9`, in `ci` run 51506415640 and in the scheduled `merged-main-e2e` run 51521894584.
 
@@ -235,9 +236,9 @@ The sentence, the Missing cell, the Needs data cell or the Live probe cell was c
 - **CAP-D-016 and D-018 moved PARTLY to BUILT.** Both old Missing lines were false as written (see the changes table). A taper written into a startable plan, and a cool-down written into an issued workout that the athlete logs, are counted the way the 2026-12-15 third check counted the warm-up row (CAP-D-017). If only a taper or cool-down planner built by the app should count, both are PARTLY again; that is a reading for the owner.
 - **CAP-U-011 and AA-004 are BUILT although the draft is switched off and covers replies only.** The plan for this capability (docs/current/PMD1_PLAN.md) scopes it to a reply in a family thread. The switch and the missing family-facing line are in the Needs data cell.
 - **CAP-AA-008 moved W0 to W3** on the owner's ruling OD-2026-12-15-001, which closes the gap that held it at W0; the same ruling is now written into CAP-W-013.
-- **The W4 rule, written down.** A row is W4 when a written record shows a signed-in person or check doing the row's principal action (what the row is named for) and seeing its result; parts of the sentence that were not seen are listed on the row. This is how 2026-12-15 treated CAP-A-009 (adding people was seen; signing out and switching off were not). A row stays W3, with a "Partial only" note, when the record shows the page but not the action; one side only of an action that needs two roles; only an action that is counted under another row (CAP-Q-013: the one thing seen, putting a one-off class on the calendar, is counted under CAP-Q-001; the weekly repeat, cover, cancel and restore were not seen); or, for a row that is a view of several things, fewer than half of what the sentence says it shows. Two rows named for the same thing may both count from one sighting (CAP-A-010 and W-003 are both Role permissions). On that rule 17 rows carry a partial note and are not counted: CAP-A-002, CAP-B-001, CAP-B-010, CAP-B-013, CAP-C-005, CAP-L-001, CAP-L-003, CAP-O-001, CAP-Q-006, CAP-Q-008, CAP-Q-013, CAP-R-001, CAP-U-007, CAP-V-001, CAP-V-002, CAP-V-003, CAP-V-010.
+- **The W4 rule, written down.** A row is W4 when a written record shows a signed-in person or check doing the row's principal action (what the row is named for) and seeing its result; parts of the sentence that were not seen are listed on the row. This is how 2026-12-15 treated CAP-A-009 (adding people was seen; signing out and switching off were not). A row stays W3, with a "Partial only" note, when the record shows the page but not the action; a sign-in method the row covers that no record names (CAP-A-001, A-002); one side only of an action that needs two roles; only an action that is counted under another row (CAP-Q-013: the one thing seen, putting a one-off class on the calendar, is counted under CAP-Q-001; the weekly repeat, cover, cancel and restore were not seen); or, for a row that is a view of several things, fewer than half of what the sentence says it shows. Two rows named for the same thing may both count from one sighting (CAP-A-010 and W-003 are both Role permissions). On that rule 18 rows carry a partial note and are not counted: CAP-A-001, CAP-A-002, CAP-B-001, CAP-B-010, CAP-B-013, CAP-C-005, CAP-L-001, CAP-L-003, CAP-O-001, CAP-Q-006, CAP-Q-008, CAP-Q-013, CAP-R-001, CAP-U-007, CAP-V-001, CAP-V-002, CAP-V-003, CAP-V-010.
 - **CAP-A-002 PIN login stays W3.** The row is named for the sign-in method, and no cited record names it: athletes are recorded as signed in, not how. The activation page can also sign an athlete in (app/activate/page.tsx:164-171), so being signed in does not show that the PIN sign-in was used.
-- **CAP-A-001 Authentication stays W4 (human), on a narrower reading.** Two of its three sign-in methods are named in records (emailed link, Microsoft). Athletes are recorded as signing in, but the method is not named, so this file does not claim the ID and PIN door was seen. The row's principal action, signing in, was seen. 2026-12-15 held the row partial while the athlete door had no written check at all; a reader who requires every door named would put it at W3, making the combined figure 14 and W4 (human) 4.
+- **CAP-A-001 Authentication stays W3.** MEASURE-3 read the row as three sign-in methods (athlete ID and PIN, emailed link, Microsoft; COMPLETION_MEASUREMENT_2026-12-15.md, row CAP-A-001) and held it partial because the athlete method had no written check. Two methods are named in records; the athlete one still is not. The first push of this file raised the row to W4 on a narrower reading, not on a new record of the missing method; that is withdrawn so the two counts compare like for like.
 - **Kept at the 2026-12-15 reading despite a doubt** (each is noted on its row): CAP-AB-008, F-001, G-008, J-001, J-015, Q-006, Q-013 (its sentence now says cover records whoever presses it), Q-015, S-014, X-009.
 
 ### Reviewers' verdicts
@@ -264,22 +265,23 @@ Two fresh reviewers (r1 and r2), each told to find faults, re-checked the same 5
 
 **Round 3** (confirmation). Both confirmed that the round-2 fixes are in the files and that the totals recount. Both still said SHIP WITH FIXES, for wording only: how this section states the stricter W4 counts, its claim that the rule had been applied to every row, the reason given for CAP-Q-013 in the rule, and one leftover label in the evidence file. Those are made, in the reviewers' own words where they gave them, and CAP-V-002 now carries the partial note r2 pointed to. r2 said no further review was needed.
 
-**Left open.** (Counts in this section up to here are those of the first draft.) The combined 15 rests on the written rule: the row's principal action seen, unseen parts listed. r1's first-round verdicts would have made it 13; r1 also noted that the same reading drops CAP-A-009, and that a stricter one would drop CAP-A-010, W-003, C-002, B-007 and Q-016 as well, leaving 7. r2 noted, of the first draft's 16, that if every part of a row's sentence had to be seen, no more than 4 would count. The reviewers checked 52 rows and the rows their findings led to; every other row was read by one checker. The partial notes are not a sweep either: some rows with an older record of a part-sighting described in their evidence (for example CAP-A-015, Y-007, AA-009, U-001, U-014) carry no "Partial only" label.
+**Left open.** (Counts in this section up to here are those of the first draft.) The combined 14 rests on the written rule: the row's principal action seen, unseen parts listed. r1's first-round verdicts, applied to the 14, would make it 12; r1 also noted that the same reading drops CAP-A-009, and that a stricter one would drop CAP-A-010, W-003, C-002, B-007 and Q-016 as well, leaving 6. r2 noted, of the first draft's 16, that if every part of a row's sentence had to be seen, no more than 4 would count. The reviewers checked 52 rows and the rows their findings led to; every other row was read by one checker. The partial notes are not a sweep either: some rows with an older record of a part-sighting described in their evidence (for example CAP-A-015, Y-007, AA-009, U-001, U-014) carry no "Partial only" label.
 
-**Independent review of the first push (ChatGPT, relayed on the PR).** It found no error in the arithmetic and four in how W4 was presented; all are changed here. W4 is now reported in two parts (human and AI), CAP-A-002 went back to W3 (combined 16 to 15), the records are split into those in this repo and those outside it, and the walk steps record roles only.
+**Independent reviews after the first push (on the PR).** ChatGPT found no error in the arithmetic of the first push and four faults in how W4 was presented: W4 is now reported by kind, CAP-A-002 went back to W3, the records are split into those in this repo and those outside it, and the walk steps record roles only. Its second round sent CAP-A-001 back to W3 and made CAP-Y-001 observer unspecified (combined 16 to 15, then 14). A Claude review of the same head asked for one test of "in the repo" for every row, which is the one used below.
 
 ## W4 records used
 
 What each record says is given here in plain words, with no names, addresses or ids. "REPORTED" means this file repeats what the record says; nothing was re-run. "Verifiable in the repo" means a record at the pinned commit, cited by path, is enough for the row to count. "Reported from records outside the repo" means the count depends on a record a reader of the repo cannot open.
 
-### The 15 W4 rows
+### The 14 W4 rows
+
+The third column is about the kind in the second column: "Verifiable in the repo" means a record in the repo itself shows that kind.
 
 | Row | Kind | Where the record is | Record |
 |---|---|---|---|
-| CAP-A-001 | W4 (human) | Reported from records outside the repo | Microsoft (owner) and emailed link are in the repo (ACTIVE_WORK release of 76c0797; OD-2026-11-22-003); that athletes sign in is from: App Overwatch status log and browser map, 2026-12-23 |
-| CAP-A-003 | W4 (human) | Verifiable in the repo | OD-2026-11-22-003 (an AI session's sighting); the person's sighting is outside the repo: App Overwatch status log and browser map, 2026-12-23 |
+| CAP-A-003 | W4 (human) | Reported from records outside the repo | Human: outside the repo (App Overwatch status log and browser map, 2026-12-23). AI: in the repo (OD-2026-11-22-003). |
 | CAP-A-004 | W4 (human) | Verifiable in the repo | ACTIVE_WORK release of 76c0797 |
-| CAP-A-009 | W4 (AI) | Verifiable in the repo | OD-2026-11-22-003; ACTIVE_WORK release of 4f77642a |
+| CAP-A-009 | W4 (AI) | Verifiable in the repo | OD-2026-11-22-003 (AI); ACTIVE_WORK release of 4f77642a (does not say who looked) |
 | CAP-A-010 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
 | CAP-A-013 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
 | CAP-A-018 | W4 (human) | Reported from records outside the repo | App Overwatch status log and browser map, 2026-12-23 |
@@ -289,23 +291,24 @@ What each record says is given here in plain words, with no names, addresses or 
 | CAP-Q-001 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
 | CAP-Q-016 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
 | CAP-W-003 | W4 (AI) | Reported from records outside the repo | App Overwatch walk record, 2026-12-23 |
-| CAP-Y-001 | W4 (AI) | Verifiable in the repo | ACTIVE_WORK release of 4f77642a (does not name who looked; counted as AI) |
+| CAP-Y-001 | W4 (observer unspecified) | Verifiable in the repo | ACTIVE_WORK release of 4f77642a (does not say who looked) |
 | CAP-AA-006 | W4 (human) | Verifiable in the repo | ACTIVE_WORK release of c23d25c8 |
 
 | | Verifiable in the repo | Reported from outside | Total |
 |---|---|---|---|
-| W4 (human) | 3 (the person's own sighting is in the repo for 2) | 2 | 5 |
-| W4 (AI) | 2 | 8 | 10 |
-| Combined | 5 | 10 | 15 |
+| W4 (human) | 2 | 2 | 4 |
+| W4 (AI) | 1 | 8 | 9 |
+| W4 (observer unspecified) | 1 | 0 | 1 |
+| Combined | 4 | 10 | 14 |
 
-(CAP-A-003 is in the "verifiable in the repo" column for the row, but what the repo verifies is the AI sighting; its human sighting is outside the repo. So as whole rows, a person's sighting can be checked from the repo for CAP-A-004 and AA-006 only. CAP-A-001 is counted as reported from outside: the repo shows the owner's Microsoft check and AI emailed-link sign-ins, but its athlete sign-ins are recorded only outside it, and 2026-12-15 held the row partial on the repo records alone.)
+(CAP-A-003 is counted once, as human. Its repo record shows an AI sighting, so counting a repo record of any kind, the repo alone supports 5 rows: A-003, A-004, A-009, Y-001 and AA-006, the same five as on 2026-12-15.)
 
 ### The records
 
 - **Verifiable in the repo** (at the pinned commit; carried from 2026-12-15): `docs/current/OWNER_DECISIONS.md` OD-2026-11-22-003 (staging parent and staff accounts made through Gym Office, each signed in once by emailed link, Parent Hub and Staff workspace seen); `docs/current/ACTIVE_WORK.md` rows "Production release of 76c0797" (owner's staging check: Microsoft sign-in works), "Production release of 4f77642a" (organization-admin staging check: /activate signed out, Gym Office search, role filter, codes row, Passbook record links) and "Production release of c23d25c8" (the owner's test: a family alert email arrived).
 - **Outside this repo, the signed-in staging walk of 2026-12-23** (App Overwatch walk record, 2026-12-23; REPORTED). A UI/UX lane drove five signed-in browsers on staging: the gym admin, a test coach, an adult and a minor test athlete, and a test parent. Its "checked and passed" list says: an athlete and a parent opening staff pages were sent back to their own home, and their calls for other people's records were refused; the athlete saved a check-in; the athlete started and ended a training session; the gym admin scheduled a class, both athletes and the parent saw it, registered and marked themselves or the child here, and the admin's Schedule and Attendance pages showed it; the coach started a session for that class and recorded it completed; the coach added a gap and assigned a drill, and the athlete saw both. It also lists 22 findings, none a privacy leak; five were fixed in #2989, after the walk.
 - **Outside this repo, App Overwatch's status log and browser map of 2026-12-23** (App Overwatch working folder; REPORTED). They say: the owner signed in to staging with Microsoft and the gym admin session showed; the owner signed in an adult and a minor test athlete, a test parent (by emailed link) and a coach on the live site; an activation code was issued for the minor test athlete on the live site and the owner redeemed it; App Overwatch signed in the two staging test athletes with test values. The log does not name the athlete sign-in method.
-- **Counted only in part:** 17 rows shown only in part carry a "W4 record: Partial only" note and stay W3 (see "Calls settled"). This was not a sweep of every row.
+- **Counted only in part:** 18 rows shown only in part carry a "W4 record: Partial only" note and stay W3 (see "Calls settled"). This was not a sweep of every row.
 - **Not counted:** the blanket owner sign-off of 47 module files (2026-08-28; not an inspection of each); "assumed done" staging walkthroughs (OD-2026-12-02-004 says they are not signed off); release checks that only fetched signed-out pages; the releases whose signed-in look was waived (OD-2026-12-20-005, OD-2026-12-20-009).
 
 ## What this did not check
@@ -314,7 +317,7 @@ What each record says is given here in plain words, with no names, addresses or 
 - **No test was run here** (also so on 2026-12-15, and the laptop was short of memory this time). W2 rests on CI at the pin and on reading the test.
 - **Live probe answers are expectations read from code.** App Overwatch runs the signed-out GETs.
 - **The walk steps were read from code and not run.** Staging's data (which drills, templates, plans, behaviour names and research sources it holds) was not read; the plan says where that matters.
-- **The W4 records outside this repo (10 of the 15 rows depend on them) could not be checked by anyone without that folder.** The 2026-12-23 walk saw the build before #2989, which then changed wording on four of the screens it had walked.
+- **The W4 records outside this repo (10 of the 14 rows depend on them for the kind they are counted under) could not be checked by anyone without that folder.** The 2026-12-23 walk saw the build before #2989, which then changed wording on four of the screens it had walked.
 - **Reading risk.** One checker read each row and the reviewers sampled 30. The cross-group readiness finding shows a shared misreading can survive a count; expect a few more rows to read differently on a second look, in either direction (INFERRED).
 - No row reverses a ruling; no CONFLICT is raised.
 
@@ -330,7 +333,7 @@ What each record says is given here in plain words, with no names, addresses or 
 
 ## W4 walk plan
 
-**What this is.** The 40 built features a boxing gym leans on most, grouped so that one sign-in walks several of them, with the taps to make and what must show. A row becomes W4 (human) when a person does its main action on the staging site, sees the result, and writes it down; the same done by an AI session in a signed-in browser is W4 (AI).
+**What this is.** The 40 built features a boxing gym leans on most, grouped so that one sign-in walks several of them, with the taps to make and what must show. A row becomes W4 (human) when a person does its main action on the staging site, sees the result, and writes it down; the same done by an AI session in a signed-in browser is W4 (AI). A walk record always says which.
 
 **How the 40 were picked.** Every BUILT and PARTLY row was ranked by how much a coach, an athlete, a parent or the gym admin depends on it on an ordinary training day (the gym runs through the app; coaches review; the AI educates and coaches decide). The ranking is a judgment (INFERRED); the code cannot prove it. Getting in the door, being counted here, running the class, safety holds and pain reports come first; office and reporting screens later.
 
@@ -1150,11 +1153,11 @@ Sign-in: emailed link, as the test parent, who is linked to one test child.
 
 ## All 464 rows
 
-Works is the highest rung with every lower rung true. A W4 cell says which kind it is: W4 (human), a person saw it; W4 (AI), checked by an AI in a signed-in browser only. Area is the domain code from `PRODUCT_CAPABILITIES.json`. The evidence for each row, in the same order, is in `COMPLETION_MEASUREMENT_2026-12-24_EVIDENCE.md`.
+Works is the highest rung with every lower rung true. A W4 cell says which kind it is: W4 (human), a person saw it; W4 (AI), the records show only an AI in a signed-in browser; W4 (observer unspecified), the record does not say who looked. Area is the domain code from `PRODUCT_CAPABILITIES.json`. The evidence for each row, in the same order, is in `COMPLETION_MEASUREMENT_2026-12-24_EVIDENCE.md`.
 
 | ID | Name | Area | What it does | Built | Missing (PARTLY) | Works | Needs data | Live probe |
 |---|---|---|---|---|---|---|---|---|
-| CAP-A-001 | Authentication | A | People sign in to the gym app: athletes with an ID and PIN, parents and staff with an emailed link (a parent can also set a password and use it), administrators with Microsoft. | BUILT |  | W4 (human) |  | GET /login -> 200 (public page) |
+| CAP-A-001 | Authentication | A | People sign in to the gym app: athletes with an ID and PIN, parents and staff with an emailed link (a parent can also set a password and use it), administrators with Microsoft. | BUILT |  | W3 |  | GET /login -> 200 (public page) |
 | CAP-A-002 | PIN login | A | An athlete signs in with their gym ID and a personal PIN, and is locked out after repeated wrong tries. | BUILT |  | W3 |  | GET /login -> 200 (public page) |
 | CAP-A-003 | Magic-link login | A | A parent or staff member asks for a sign-in link by email, clicks it once within 15 minutes, and is signed in. | BUILT |  | W4 (human) |  | GET /auth/link -> 200 (public page) ; GET /api/pilot/auth/magic-link/consume -> 405 (POST only, tested) |
 | CAP-A-004 | Microsoft login | A | Gym administrators and board members sign in with their Microsoft work account. | BUILT |  | W4 (human) |  | GET /api/pilot/auth/microsoft/start -> 307 redirect to Microsoft sign-in (INFERRED) ; GET /login -> 200 (public page) |
@@ -1563,7 +1566,7 @@ Works is the highest rung with every lower rung true. A W4 cell says which kind 
 | CAP-X-012 | Nonprofit operating evidence | X | The admin can see grant deadlines, attendance, compliance violations and the board's totals, but not finance, budgets or a packaged evidence export. | PARTLY | No finance, budget or communications evidence and no single packaged export of operating evidence. | W3 |  | GET /api/pilot/scheduler/attendance-summary -> 401 ; GET /api/pilot/admin/grant-obligations -> 401 |
 | CAP-X-013 | Board aggregate-only athlete boundary | X | A rule that the board can see gym totals only and never an individual athlete's record. | RULE |  | W3 |  | GET /board/aggregates -> 200 page shell, client BoardRoleGate redirects to /login ; GET /api/pilot/board/volunteer-summary -> 401 |
 | CAP-X-014 | Identifiable impact stories require publication permission | X | A rule that a story about an identifiable child is not published without permission; today this is enforced only for footage. | RULE | Enforced only for footage publication; no text impact-story or testimonial feature exists, so no gate for them. | W3 |  | no safe GET probe (action only) |
-| CAP-Y-001 | Staff records | Y | The gym office sees everyone with a login at the gym (coaches, staff, volunteers, parents, athletes), adds people and fixes staff names. | BUILT |  | W4 (AI) |  | GET /api/pilot/admin/staff -> 401 ; GET /admin/people -> 200 shell then client redirect to /login (RoleSessionGate) |
+| CAP-Y-001 | Staff records | Y | The gym office sees everyone with a login at the gym (coaches, staff, volunteers, parents, athletes), adds people and fixes staff names. | BUILT |  | W4 (observer unspecified) |  | GET /api/pilot/admin/staff -> 401 ; GET /admin/people -> 200 shell then client redirect to /login (RoleSessionGate) |
 | CAP-Y-002 | Volunteer management | Y | The gym office keeps a list of volunteers, adds new ones and marks them active or not, with their role focus, availability and background-check status. | BUILT |  | W3 |  | GET /api/admin/volunteers -> 401 ; GET /admin/volunteer-management -> 200 shell then client redirect to /login (RoleSessionGate) |
 | CAP-Y-003 | Credentials | Y | Coaches and staff upload their clearance papers, the office checks them and marks each approved or sent back, and everyone can see who is cleared. | BUILT |  | W3 | The gym's clearance types (loaded when a gym is created) | GET /api/pilot/admin/credentials -> 401 ; GET /api/pilot/coach/credentials -> 401 |
 | CAP-Y-004 | Clearances | Y | The gym keeps a register of the clearances its people must hold (for example background checks) and who holds which, set by the office. | BUILT |  | W3 | The gym's clearance types (loaded when a gym is created) | GET /api/pilot/admin/credentials -> 401 |
