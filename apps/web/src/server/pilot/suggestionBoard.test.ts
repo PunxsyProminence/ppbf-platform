@@ -363,6 +363,25 @@ describe('assertSuggestionStillConfirmable', () => {
     expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a'], undefined);
   });
 
+  it('judges a closed gap by the gym day of the asOf it is given, not the clock', async () => {
+    // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
+    // 61-day window reaches back to that day: through Mar 11 at the gym.
+    const failing = inputs({
+      transferFailures: [{
+        athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
+      }],
+    });
+    const [card] = deriveFromInputs('org-1', failing);
+    inputsRead.mockResolvedValue({ ...failing, closedGapDays: new Map([['a', new Map([['skill', '2026-01-10']])]]) });
+    const confirm = (asOf: string) => assertSuggestionStillConfirmable({
+      organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${card.rule}`, gapType: card.gap_type,
+      gapDescription: card.suggested_description, detectionData: card.evidence, asOf: new Date(asOf),
+    }, client as never);
+    // 23:59:59 Mar 11 at the gym (already Mar 12 in UTC), then gym midnight.
+    await expect(confirm('2026-03-12T03:59:59Z')).rejects.toMatchObject({ status: 409 });
+    await expect(confirm('2026-03-12T04:00:00Z')).resolves.toBeUndefined();
+  });
+
   it('passes while the rule still speaks, without reading any gate', async () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
     await expect(check('assignments_stalled', 'mental')).resolves.toBeUndefined();
