@@ -1805,7 +1805,9 @@ function PeopleConsoleContent({
             <div className="frame-in mat-leather p-[var(--s5)]">
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabel(createdAthlete.accountId)}</h2>
+                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
+                    // A login just made is not on the member list this page holds yet.
+                    ?? (rosterById.get(createdAthlete.athleteId ?? '')?.full_name?.trim() || 'this athlete')}</h2>
                   <p className="t-body mt-[var(--s2)]">
                     Tell them these two things. They will have to choose their own PIN the first time they sign in, and
                     you will never see what they pick.

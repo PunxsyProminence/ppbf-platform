@@ -889,6 +889,8 @@ describe('the add-athlete form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Sign-In & Get Code' }));
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'alex-login', athlete_id: 'ath-1' }]));
     expect(await screen.findByText('CDEF-3456-GHJK')).toBeTruthy();
+    // The new login is not on the member list yet: the roster names it.
+    expect(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' })).toBeTruthy();
   });
 
   // F-102, Jason: "B: Change the guidance (Recommended)". The sign-in ID
@@ -1388,7 +1390,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
     render(<PeopleConsolePage />);
     expect(await screen.findAllByText('Jordan Smith')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
-    const input = screen.getByLabelText(/^Name for /) as HTMLInputElement;
+    const input = screen.getByLabelText(/Name for Jordan Smith/) as HTMLInputElement;
     expect(input.value).toBe('Jordan Smith');
     fireEvent.change(input, { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
@@ -1410,12 +1412,12 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set Name' }));
-    fireEvent.change(screen.getByLabelText(/^Name for /), { target: { value: 'm'.repeat(61) } });
+    fireEvent.change(screen.getByLabelText(/Name for Coach, name not recorded/), { target: { value: 'm'.repeat(61) } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('A display name is at most 60 characters.');
-    expect(screen.getByLabelText(/^Name for /).getAttribute('aria-describedby')).toContain(alert.id);
+    expect(screen.getByLabelText(/Name for Coach, name not recorded/).getAttribute('aria-describedby')).toContain(alert.id);
     expect(patched).toHaveLength(0);
   });
 
@@ -1439,7 +1441,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set Name' }));
-    fireEvent.change(screen.getByLabelText(/^Name for /), { target: { value: 'Mike' } });
+    fireEvent.change(screen.getByLabelText(/Name for Coach, name not recorded/), { target: { value: 'Mike' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
 
     expect(await screen.findByText(/no coach or staff member with that account in this gym/)).toBeTruthy();
