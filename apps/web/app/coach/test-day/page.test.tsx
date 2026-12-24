@@ -372,6 +372,88 @@ test('an unanswered press is still the same save after the page is opened again 
 });
 
 /*
+ * ONE KEY, ONE TEST DATE (25D-F8). The server's save ids are made from the key and not the date
+ * (testDay.ts cellKey, saveEntityId), so a key carried to another date is answered from the first
+ * date's save. What the page sends is what decides it, so that is what is pinned.
+ */
+describe('the save key belongs to one test date', () => {
+  const pickDate = (value: string) => fireEvent.change(screen.getByLabelText('Test date'), { target: { value } });
+  const sent = () => saves().map((body) => ({ date: body.administered_on, key: body.request_key }));
+
+  test('a retry after the test date changed is a new save for the new date, and retries of that one keep its key', async () => {
+    saveAnswers = [new Error('network'), new Error('network')];
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    pickDate('2026-09-02');
+    await pressSave();
+    await pressSave();
+    const [first, second, third] = sent();
+    expect([first.date, second.date, third.date]).toEqual(['2026-09-01', '2026-09-02', '2026-09-02']);
+    expect(second.key).not.toBe(first.key);
+    expect(third.key).toBe(second.key);
+    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\./);
+  });
+
+  test('the new date does not inherit "went unanswered": a refusal on it was its only press, so its key is dropped', async () => {
+    saveAnswers = [new Error('network'), respond(400, { error: 'No.' })];
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    pickDate('2026-09-02');
+    await pressSave();
+    expect(window.sessionStorage.getItem('ppbf.testDay.pendingSave')).toBeNull();
+  });
+
+  test('a date changed and put back before the retry is still the same save', async () => {
+    saveAnswers = [new Error('network')];
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(screen.getByRole('alert').textContent).toMatch(/a retry with the same test date is the same save/);
+    pickDate('2026-09-02');
+    pickDate('2026-09-01');
+    await pressSave();
+    const [first, second] = sent();
+    expect(second).toEqual(first);
+  });
+
+  test('after the page is opened again, the key is reused for its own date and not for another', async () => {
+    saveAnswers = [new Error('network'), new Error('network')];
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    first.unmount();
+    const second = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    second.unmount();
+    await renderPage();
+    pickDate('2026-09-02');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    const [a, b, c] = sent();
+    expect(b.key).toBe(a.key);
+    expect(c.key).not.toBe(a.key);
+  });
+
+  test('a stored key with no date on it matches no date and is not reused', async () => {
+    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ key: 'old-key', uncertain: true }));
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(sent()[0].key).not.toBe('old-key');
+  });
+});
+
+/*
  * WHOSE NUMBERS (lane 6C7, U2-6c; app scrub CF-13: "Let the coach pick a class or program first";
  * Overwatch Q3 = A on #2043: a "Whose numbers" choice, "everyone" stays the default, no new route).
  * The classes come from GET /api/pilot/scheduler, the read /schedule makes for the same reader.

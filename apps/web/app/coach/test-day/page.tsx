@@ -24,6 +24,9 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // this form no longer carries. A 409 means an earlier press landed with other
 // numbers: the first numbers are kept, the boxes clear and nothing is resent.
 // A refusal (4xx) drops the key only if no earlier press on it went unanswered.
+// The key belongs to one test date (25D-F8): a press on another date is that
+// date's own save, under a new key, because the server's save ids do not hold
+// the date and would answer it from the first date's save.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -123,12 +126,14 @@ function boundsProblem(key: FieldKey, value: number): string | null {
 // that went unanswered is still the same save afterwards. Per-tab, best effort:
 // storage can be missing or refuse, and then the key lives in memory only.
 const PENDING_STORE = 'ppbf.testDay.pendingSave';
-type Pending = { key: string; uncertain: boolean } | null;
+type Pending = { key: string; uncertain: boolean; date: string } | null;
 function readPending(): Pending {
   try {
     if (typeof window === 'undefined') return null;
     const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Pending;
-    return parsed && typeof parsed.key === 'string' && typeof parsed.uncertain === 'boolean' ? parsed : null;
+    // A record from before the date was kept matches no date, so it is not reused.
+    return parsed && typeof parsed.key === 'string' && typeof parsed.uncertain === 'boolean'
+      && typeof parsed.date === 'string' ? parsed : null;
   } catch {
     return null;
   }
@@ -178,7 +183,7 @@ function TestDayForm() {
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
-  // The save in progress: its key, and whether any press on it went unanswered.
+  // The save in progress: its key, its test date, and whether any press on it went unanswered.
   const pending = useRef<Pending>(readPending());
   const setPending = (value: Pending) => {
     pending.current = value;
@@ -308,14 +313,16 @@ function TestDayForm() {
       setMessage({ kind: 'refused', text: `At most ${MAX_ROWS} athletes per save; save this group in two parts. Nothing was sent.` });
       return;
     }
-    const key = pending.current?.key ?? newKey();
-    setPending({ key, uncertain: pending.current?.uncertain ?? false });
+    // The date input is disabled while a save is on its way, so `date` is the date sent.
+    const retry = pending.current?.date === date ? pending.current : null;
+    const key = retry?.key ?? newKey();
+    setPending({ key, uncertain: retry?.uncertain ?? false, date });
     setBusy(true);
     const unknown = () => {
-      setPending({ key, uncertain: true });
+      setPending({ key, uncertain: true, date });
       setMessage({
         kind: 'refused',
-        text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry is the same save and never saves anything twice.',
+        text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
       });
     };
     try {
