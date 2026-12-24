@@ -18,9 +18,10 @@ const REFRESH_MS = 5 * 60 * 1000;
  * Who is signed in, asked of the server each time and kept nowhere else. THE
  * RULE: the name is shown only in the focused window, confirmed after it
  * gained focus; anything uncertain hides it. Leaving the window or a session
- * notice takes it out of the page, its room held empty so nothing moves, and
- * nothing is asked while a session change is running (sessionChanged.ts). The
- * bar remounts this on every role or pathname change (its key).
+ * notice takes it out of the page, its room held empty so nothing moves. After
+ * a change starts, nothing is asked until it ends or this window is focused or
+ * shown again (sessionChanged.ts). The bar remounts this on every role or
+ * pathname change (its key).
  */
 export default function SignedInName({ role }: Readonly<{ role: RoleSession['role'] }>) {
   const [name, setName] = useState<string | null>(null);

@@ -1,15 +1,16 @@
 /*
  * "Who is signed in on this browser may be changing." It says nothing about
- * anybody: no name, no account id. A change sends a start and an end; while
- * one is running, sessionChanging() is true and the name stays down. A window
- * that was not loaded when the start went out does not know of it.
+ * anybody: no name, no account id. Notices are hints: they take a name down
+ * and say when to ask again, and only the server's answer ever puts one up.
+ * A change sends a start and an end. After a start, sessionChanging() stays
+ * true until its end arrives or this window is focused or shown again; time
+ * passing releases nothing. A window that was not loaded when the start went
+ * out does not know of it.
  */
 const CHANNEL = 'ppbf-session-changed';
-// Written only where there is no BroadcastChannel. Deliberately not the gym
+// Every notice is written here too, for windows without a channel. Deliberately not the gym
 // tablet's sign-out mark (gymTabletMark.ts): that one makes marked tabs leave.
 const FALLBACK_KEY = 'ppbf.sessionChangedAt';
-// A change whose end never arrives stops holding after this long.
-const HOLD_MS = 15 * 1000;
 // Microsoft sign-in leaves the page and returns on another one, so both ends
 // share this id, and the callback route marks the return with this cookie. It
 // says only that a sign-in happened.
@@ -18,8 +19,10 @@ export const SIGNED_IN_COOKIE = 'ppbf_session_changed';
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
-// Changes started and not yet ended, each with the timer that gives up on it.
-const running = new Map<string, ReturnType<typeof setTimeout>>();
+// Changes started and not yet ended.
+const running = new Set<string>();
+// Notices already heard: each comes once over each transport.
+const heard = new Set<string>();
 let channel: BroadcastChannel | null = null;
 let storageHeard = false;
 // No way to hear other tabs: the name then stays down.
@@ -27,29 +30,43 @@ let deaf = false;
 
 const tell = () => listeners.forEach((listener) => listener());
 
-/** A notice is "changed", "start:<id>" or "end:<id>". The id is random. */
-function receive(notice: unknown): void {
-  const [phase, id] = String(notice).split(':');
-  if (id && (phase === 'start' || phase === 'end')) {
-    clearTimeout(running.get(id));
-    running.delete(id);
-    if (phase === 'start') {
-      running.set(id, setTimeout(() => {
-        running.delete(id);
-        tell();
-      }, HOLD_MS));
-    }
+/*
+ * A message is "<notice> <number>": the notice is "changed", "start:<id>" or
+ * "end:<id>", and the random number is that one sending's own.
+ */
+function receive(message: unknown): void {
+  const [notice, number] = String(message).split(' ');
+  if (number) {
+    if (heard.has(number)) return;
+    heard.add(number);
   }
+  const [phase, id] = notice.split(':');
+  if (id && phase === 'start') running.add(id);
+  if (id && phase === 'end') running.delete(id);
   tell();
 }
 
 function onStorage(event: StorageEvent): void {
-  // "<notice> <time>": the time makes each write a change.
-  if (event.key === FALLBACK_KEY) receive(event.newValue?.split(' ')[0]);
+  if (event.key === FALLBACK_KEY) receive(event.newValue ?? 'changed');
 }
 
-/** BroadcastChannel, else storage events; `deaf` when neither can be set up. */
+// The person is back at this window: whatever is running, ask the server.
+function release(): void {
+  running.clear();
+}
+function onVisibility(): void {
+  if (document.visibilityState === 'visible') release();
+}
+
+/** Both transports, whichever can be set up; `deaf` when neither can. */
 function listen(): void {
+  try {
+    // Added before any subscriber's own, so these run first.
+    window.addEventListener('focus', release);
+    document.addEventListener('visibilitychange', onVisibility);
+  } catch {
+    // Then only an end releases a hold.
+  }
   if (channel || storageHeard) return;
   try {
     if (typeof BroadcastChannel === 'function') {
@@ -59,33 +76,30 @@ function listen(): void {
   } catch {
     channel = null;
   }
-  if (channel) {
-    deaf = false;
-    return;
-  }
   try {
     // Throws where storage is blocked, and no event would ever come.
     window.localStorage.getItem(FALLBACK_KEY);
     window.addEventListener('storage', onStorage);
     storageHeard = true;
-    deaf = false;
   } catch {
-    deaf = true;
+    // The channel alone, if there is one.
   }
+  deaf = !channel && !storageHeard;
 }
 
 function send(notice: string): void {
   if (typeof window === 'undefined') return;
-  receive(notice);
+  const message = `${notice} ${Math.random().toString(36).slice(2)}`;
   listen();
+  receive(message);
   // Both ways, whatever this tab listens on: another tab may have only one.
   try {
-    channel?.postMessage(notice);
+    channel?.postMessage(message);
   } catch {
     // The storage write below still goes.
   }
   try {
-    window.localStorage.setItem(FALLBACK_KEY, `${notice} ${Date.now()}`);
+    window.localStorage.setItem(FALLBACK_KEY, message);
   } catch {
     // Other tabs ask again when they next gain focus.
   }
@@ -124,8 +138,8 @@ export function announceRedirectSignInEnd(): void {
 }
 
 /**
- * True while a change this window has heard of is still running, and always
- * where it cannot hear one.
+ * True after a start this window has heard, until its end or this window's
+ * return, and always where it cannot hear one.
  */
 export function sessionChanging(): boolean {
   return deaf || running.size > 0;
@@ -143,10 +157,14 @@ export function subscribeSessionChange(listener: Listener): () => void {
 export function resetSessionChangedForTests(): void {
   channel?.close();
   channel = null;
-  if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener?.('storage', onStorage);
+    window.removeEventListener?.('focus', release);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+  }
   storageHeard = false;
   deaf = false;
-  running.forEach((timer) => clearTimeout(timer));
   running.clear();
+  heard.clear();
   listeners.clear();
 }

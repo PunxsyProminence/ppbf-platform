@@ -41,9 +41,9 @@ it('tells this tab and posts to the others, with nothing about anybody', () => {
   announceSessionChange();
 
   expect(listener).toHaveBeenCalledTimes(1);
-  expect(posted).toEqual(['changed']);
-  // Written too, for a tab that could set up no channel. Nothing but the time.
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
+  expect(posted).toEqual([expect.stringMatching(/^changed [0-9a-z]+$/)]);
+  // Written too, for a tab that could set up no channel: the same message.
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toBe(posted[0]);
 });
 
 it('hears another tab, until it unsubscribes', () => {
@@ -65,7 +65,7 @@ it('without BroadcastChannel uses its own storage key, never the tablet\'s sign-
   listener.mockClear();
 
   expect(Object.keys(window.localStorage)).toEqual(['ppbf.sessionChangedAt']);
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z]+$/);
   window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt' }));
   window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }));
   expect(listener).toHaveBeenCalledTimes(1);
@@ -92,7 +92,6 @@ it('and again when it fails', async () => {
 });
 
 const other = () => new FakeChannel('ppbf-session-changed');
-const HOLD_MS = 15_000;
 
 it('a change holds from its start until its own end, and posts nothing about anybody', async () => {
   let answer!: () => void;
@@ -104,8 +103,9 @@ it('a change holds from its start until its own end, and posts nothing about any
   expect(sessionChanging()).toBe(false);
   expect(posted).toHaveLength(2);
   const [start, end] = posted as string[];
-  expect(start).toMatch(/^start:[0-9a-z]+$/);
-  expect(end).toBe(start.replace('start:', 'end:'));
+  expect(start).toMatch(/^start:[0-9a-z]+ [0-9a-z]+$/);
+  expect(end.split(' ')[0]).toBe(start.split(' ')[0].replace('start:', 'end:'));
+  expect(end.split(' ')[1]).not.toBe(start.split(' ')[1]);
 });
 
 it('another tab\'s change holds here until its matching end, and only that one', () => {
@@ -126,30 +126,66 @@ it('another tab\'s change holds here until its matching end, and only that one',
   expect(listener).toHaveBeenCalledTimes(6);
 });
 
-it('gives up on a change with no end after 15 seconds, and says so', () => {
+it('time releases nothing: no timer is set, however long the end takes', () => {
   jest.useFakeTimers();
   const listener = jest.fn();
   subscribeSessionChange(listener);
   other().postMessage('start:lost');
-  jest.advanceTimersByTime(HOLD_MS - 1);
+  expect(jest.getTimerCount()).toBe(0);
+  jest.advanceTimersByTime(60 * 60 * 1000);
+
   expect(sessionChanging()).toBe(true);
   expect(listener).toHaveBeenCalledTimes(1);
-
-  jest.advanceTimersByTime(1);
-  expect(sessionChanging()).toBe(false);
-  expect(listener).toHaveBeenCalledTimes(2);
   jest.useRealTimers();
 });
 
-it('an ended change leaves no timer behind', () => {
-  jest.useFakeTimers();
+it.each([
+  ['focus', () => window.dispatchEvent(new Event('focus'))],
+  ['becoming visible', () => document.dispatchEvent(new Event('visibilitychange'))],
+])('this window\'s own %s releases the hold, before any subscriber hears of it', (_label, back) => {
   subscribeSessionChange(jest.fn());
-  const tab = other();
-  tab.postMessage('start:one');
-  tab.postMessage('end:one');
+  const seen = jest.fn(() => sessionChanging());
+  window.addEventListener('focus', seen);
+  document.addEventListener('visibilitychange', seen);
+  other().postMessage('start:lost');
+  back();
 
-  expect(jest.getTimerCount()).toBe(0);
-  jest.useRealTimers();
+  expect(sessionChanging()).toBe(false);
+  expect(seen).toHaveLastReturnedWith(false);
+  window.removeEventListener('focus', seen);
+  document.removeEventListener('visibilitychange', seen);
+});
+
+it('being hidden releases nothing', () => {
+  subscribeSessionChange(jest.fn());
+  other().postMessage('start:lost');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  delete (document as { visibilityState?: unknown }).visibilityState;
+
+  expect(sessionChanging()).toBe(true);
+});
+
+it('hears a window that could set up no channel, and hears each notice once', () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  const hear = (newValue: string) => window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue }));
+
+  // A storage-only sender: nothing arrives on the channel.
+  hear('start:one n1');
+  expect(sessionChanging()).toBe(true);
+  hear('end:one n2');
+  expect(sessionChanging()).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(2);
+
+  // A sender with both: the channel's copy, then storage's, late.
+  const tab = other();
+  tab.postMessage('start:two n3');
+  tab.postMessage('end:two n4');
+  hear('start:two n3');
+  hear('end:two n4');
+  expect(sessionChanging()).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(4);
 });
 
 it('holds across tabs without BroadcastChannel too', () => {
@@ -174,7 +210,7 @@ it('a channel that cannot be set up falls back to storage, both ways', () => {
   expect(listener).toHaveBeenCalledTimes(1);
 
   announceSessionChange();
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed [0-9a-z]+$/);
 });
 
 it('with neither, it reports a change for good, and recovers on a new page', () => {

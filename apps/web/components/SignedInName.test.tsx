@@ -273,15 +273,13 @@ async function changing() {
   return () => act(async () => { answer(); await done; });
 }
 
-it('holds the name down through every re-check while a change is running, and asks when it ends', async () => {
+it('after a change starts, time, refreshes and other notices ask nothing until it ends', async () => {
   jest.useFakeTimers();
   measured();
   await named();
   const end = await changing();
 
-  await blur();
-  await focus();
-  await visibility('visible');
+  await act(async () => { jest.advanceTimersByTime(30 * 60 * 1000); });
   await pageshow(true);
   await boundary();
   await notice();
@@ -293,6 +291,33 @@ it('holds the name down through every re-check while a change is running, and as
   expect(fetchMock).toHaveBeenCalledTimes(2);
   await answer(1, { name: 'Test Person B' });
   expect(shown()).toBe('Signed in as Test Person B');
+});
+
+it.each([
+  ['focus', focus],
+  ['becoming visible', () => visibility('visible')],
+])('%s after a change that never ends asks afresh, and shows only that answer', async (_label, back) => {
+  await named();
+  await changing();
+  expect(element()).toBeNull();
+
+  await back();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(element()).toBeNull();
+  await answer(1, { name: 'Test Person B' });
+  expect(shown()).toBe('Signed in as Test Person B');
+});
+
+it('asks on every focus while the sign-in mark is there', async () => {
+  await named();
+  document.cookie = 'ppbf_session_changed=1; Path=/';
+  await blur();
+  await focus();
+  await blur();
+  await focus();
+
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  document.cookie = 'ppbf_session_changed=; Max-Age=0; Path=/';
 });
 
 it('drops an answer asked before the change, however late it lands', async () => {
@@ -314,17 +339,22 @@ it('a name mounted while a change is running asks nothing until it ends', async 
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it('asks again 15 seconds after a change that never ends', async () => {
-  jest.useFakeTimers();
-  await named();
-  await changing();
-  await act(async () => { jest.advanceTimersByTime(15_000 - 1); });
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+// A notice is a hint. Nothing it or storage carries is ever put on screen.
+it('shows only the server\'s answer, never anything from a notice or from storage', async () => {
+  window.localStorage.setItem('ppbf.sessionChangedAt', 'Test Forged Name');
+  window.sessionStorage.setItem('ppbf.name', 'Test Forged Name');
+  document.cookie = 'ppbf_name=Test Forged Name; Path=/';
+  render(bar());
+  expect(document.body.textContent).toBe('');
+  for (const newValue of ['Test Forged Name', 'end:microsoft Test Forged Name', 'changed Test-Forged-Name']) {
+    await fire(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue }));
+    expect(element()).toBeNull();
+  }
 
-  await act(async () => { jest.advanceTimersByTime(1); });
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  await answer(1, { name: 'Test Person B' });
-  expect(shown()).toBe('Signed in as Test Person B');
+  await answer(fetchMock.mock.calls.length - 1, { name: 'Test Coach' });
+  expect(shown()).toBe('Signed in as Test Coach');
+  expect(document.body.textContent).not.toContain('Forged');
+  document.cookie = 'ppbf_name=; Max-Age=0; Path=/';
 });
 
 // Two windows: this one shows the name; the other is a second copy of the
@@ -353,8 +383,7 @@ it('another window signing in with Microsoft takes the name down until the page 
     await act(async () => { signIn(''); });
 
     expect(element()).toBeNull();
-    await blur();
-    await focus();
+    await notice();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     document.cookie = 'ppbf_session_changed=1; Path=/';
