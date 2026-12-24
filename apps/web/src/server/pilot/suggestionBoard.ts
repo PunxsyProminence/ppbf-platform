@@ -155,12 +155,13 @@ async function readWarnings(
   actor: ActorIdentity,
   athleteId: string,
   today: string,
+  asOf: Date,
 ): Promise<{ warnings: string[]; gated: boolean }> {
   const active: string[] = [];
   const unread: string[] = [];
   const couldNot = (what: string) => unread.push(`${what} could not be read. Do not read this as none.`);
   await Promise.all([
-    getActiveTrainingHold(actor.organizationId, athleteId).then(
+    getActiveTrainingHold(actor.organizationId, athleteId, asOf).then(
       (hold) => {
         if (hold) active.push(`Training hold on file (${hold.scope.replace('_', ' ')}). Warning only.`);
       },
@@ -178,7 +179,7 @@ async function readWarnings(
       if (reading.state === 'set') active.push('A coach-set contact cap is in force. Warning only.');
       if (reading.state === 'unknown') couldNot('Contact cap');
     }),
-    readAthleteMinorLimits(actor, athleteId).then(
+    readAthleteMinorLimits(actor, athleteId, asOf).then(
       (reading) => {
         if (!reading.athlete_is_minor) return;
         const missing = MINOR_LIMIT_TYPES.filter((type) => reading.limits[type] === null).map((type) => LIMIT_WORDS[type]);
@@ -208,7 +209,7 @@ export async function getSuggestionBoard(
   ];
   const gates = new Map<string, ReturnType<typeof readWarnings>>();
   for (const { athlete_id: athleteId } of cards) {
-    if (!gates.has(athleteId)) gates.set(athleteId, readWarnings(actor, athleteId, today));
+    if (!gates.has(athleteId)) gates.set(athleteId, readWarnings(actor, athleteId, today, asOf));
   }
   return sortBoard(await Promise.all(cards.map(async (card): Promise<BoardSuggestion> => {
     const { warnings, gated } = await gates.get(card.athlete_id)!;

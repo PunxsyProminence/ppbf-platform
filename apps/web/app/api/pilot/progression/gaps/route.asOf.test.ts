@@ -9,7 +9,7 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { query, queryOne, readOnClient, withTransaction } from '@/src/server/pilot/db';
-import { getDatedTransferReadout } from '@/src/server/pilot/falseProgress';
+import { getDatedTransferReadout, transferCutoff } from '@/src/server/pilot/falseProgress';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { getPerformanceRollup } from '@/src/server/pilot/performanceAnalytics';
 import {
@@ -100,18 +100,19 @@ test.each([
   expect(read('as week_load')[3]).toBe(instant);
   expect(read('window_days')[3]).toBe(instant);
   expect(read('energy_recent_avg')[2]).toBe(instant);
-  expect(read('v_training_attempts_effective')[5]).toBe(instant);
+  // The transfer window: 60 whole days back from the instant, up to the instant.
+  expect(read('v_training_attempts_effective').slice(5)).toEqual([transferCutoff(new Date(instant)).toISOString(), instant]);
   // Stalled assignments: the gym day itself.
   expect(read('stalled_count')[2]).toBe(day);
   // The rollup: a 28-day window ending that day.
-  expect(read('sessions_total')[2]).toBe(dayShift(day, -27));
-  expect(read('readiness_early_avg').slice(2)).toEqual([dayShift(day, -27), dayShift(day, -13)]);
-  expect(read('training_days_recorded_early').slice(2)).toEqual([dayShift(day, -27), dayShift(day, -13)]);
-  expect(read('active_assignments')[2]).toBe(dayShift(day, -27));
+  expect(read('sessions_total').slice(2)).toEqual([dayShift(day, -27), day]);
+  expect(read('readiness_early_avg').slice(2)).toEqual([dayShift(day, -27), dayShift(day, -13), instant]);
+  expect(read('training_days_recorded_early').slice(2)).toEqual([dayShift(day, -27), dayShift(day, -13), day]);
+  expect(read('active_assignments').slice(2)).toEqual([dayShift(day, -27), instant]);
 
   // No read may ask the database for the time, except as the unused fallback.
   for (const { sql } of reads) {
-    expect(sql.replace(/coalesce\(\$\d::\w+, now\(\)(::date)?\)/g, '')).not.toMatch(/\bnow\(\)|current_date|current_timestamp/i);
+    expect(sql.replace(/coalesce\(\$\d::\w+, now\(\)(::date| - make_interval\(days => \$\d\))?\)/g, '')).not.toMatch(/\bnow\(\)|current_date|current_timestamp/i);
   }
 });
 
@@ -128,7 +129,10 @@ describe('without an asOf, each widened function behaves as before', () => {
 
   test('the rollup takes the current gym day', async () => {
     await getPerformanceRollup('org-1', ['ath-1'], 28);
-    expect(read('sessions_total')[2]).toBe(dayShift('2026-12-23', -27));
+    expect(read('sessions_total').slice(2)).toEqual([dayShift('2026-12-23', -27), null]);
+    expect(read('readiness_early_avg')[4]).toBeNull();
+    expect(read('training_days_recorded_early')[4]).toBeNull();
+    expect(read('active_assignments')[3]).toBeNull();
   });
 
   test('stalled assignments and transfer evidence keep the database clock', async () => {
@@ -137,8 +141,8 @@ describe('without an asOf, each widened function behaves as before', () => {
     expect(read('stalled_count')[2]).toBeNull();
     expect(read('stalled_count')).toHaveLength(3);
     expect(reads[0].sql).toContain('due_date < coalesce($3::date, now()::date)');
-    expect(read('v_training_attempts_effective')[5]).toBeNull();
-    expect(reads[1].sql).toContain('attempted_at >= coalesce($6::timestamptz, now())');
+    expect(read('v_training_attempts_effective').slice(5)).toEqual([null, null]);
+    expect(reads[1].sql).toContain('attempted_at >= coalesce($6::timestamptz, now() - make_interval(days => $3))');
   });
 
   test('the re-check reads the current instant', async () => {
@@ -184,7 +188,8 @@ test('the board reads everything as of one instant, as confirm does', async () =
   expect(read('as week_load')[3]).toBe(instant);
   expect(read('window_days')[3]).toBe(instant);
   expect(read('energy_recent_avg')[2]).toBe(instant);
-  expect(read('v_training_attempts_effective')[5]).toBe(instant);
+  // The transfer window: 60 whole days back from the instant, up to the instant.
+  expect(read('v_training_attempts_effective').slice(5)).toEqual([transferCutoff(new Date(instant)).toISOString(), instant]);
   expect(read('stalled_count')[2]).toBe('2026-12-23');
   expect(read('sessions_total')[2]).toBe(dayShift('2026-12-23', -27));
 });

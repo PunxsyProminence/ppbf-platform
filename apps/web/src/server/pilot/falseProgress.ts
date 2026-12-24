@@ -23,6 +23,14 @@ export const LIVE_CONTEXTS = ['technical_sparring', 'sparring_games', 'sparring_
 
 export const TRANSFER_WINDOW_DAYS = 60;
 
+/** The oldest instant the window still holds when read as of `asOf`: whole
+ * 24-hour days back, as the database (UTC) counts them. The read below and the
+ * suggestion rule's suppression day both come from this, so they agree across a
+ * daylight-saving change at the gym. */
+export function transferCutoff(asOf: Date, windowDays: number = TRANSFER_WINDOW_DAYS): Date {
+  return new Date(asOf.getTime() - windowDays * 86_400_000);
+}
+
 // Flag thresholds -- display rules for review flags, never stored
 // verdicts. All raw counts travel with every flag so a coach can disagree
 // with the rule by looking at the same facts.
@@ -121,13 +129,15 @@ export async function getDatedTransferReadout(
      from pilot.v_training_attempts_effective v
      where organization_id = $1 and athlete_id = $2
        and effective_made is not null
-       and attempted_at >= coalesce($6::timestamptz, now()) - make_interval(days => $3)
+       and attempted_at >= coalesce($6::timestamptz, now() - make_interval(days => $3))
+       and ($7::timestamptz is null or attempted_at <= $7::timestamptz)
        -- A coach's correction replaces the partly-done mark (ATTREAD-1).
        and (v.review_state = 'corrected' or not exists (select 1 from pilot.training_attempt_partials p
                         where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id))
      group by metric_kind
      order by metric_kind`,
-    [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS], asOf?.toISOString() ?? null],
+    [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS],
+      asOf ? transferCutoff(asOf, windowDays).toISOString() : null, asOf?.toISOString() ?? null],
   );
 
   return rows.map((row) => {

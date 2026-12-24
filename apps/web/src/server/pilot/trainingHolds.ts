@@ -134,6 +134,7 @@ async function sweepExpiredHolds(
   organizationId: string,
   athleteId: string | undefined,
   client: PoolClient | undefined,
+  asOf?: Date,
 ): Promise<void> {
   // F-069: the escalation a hold files is a notice that the hold was placed.
   // The hold's end (here, a lapse) resolves it in the SAME statement, so it
@@ -144,7 +145,8 @@ async function sweepExpiredHolds(
        set status = 'expired', updated_at = now()
        where organization_id = $1
          and ($2::text is null or athlete_id = $2)
-         and status = 'active' and expires_at is not null and expires_at <= now()
+         -- least(): an asOf can only make this expire less, never ahead of the database clock.
+         and status = 'active' and expires_at is not null and expires_at <= least(coalesce($3::timestamptz, now()), now())
        returning hold_id
      )
      update pilot.safety_escalations
@@ -154,7 +156,7 @@ async function sweepExpiredHolds(
      where organization_id = $1 and source_type = 'training_hold'
        and source_id in (select hold_id from swept)
        and status in ('open', 'acknowledged')`;
-  const params = [organizationId, athleteId ?? null];
+  const params = [organizationId, athleteId ?? null, asOf?.toISOString() ?? null];
   if (client) {
     await client.query(sql, params);
   } else {
@@ -343,16 +345,18 @@ export async function liftTrainingHold(
 export async function getActiveTrainingHold(
   organizationId: string,
   athleteId: string,
+  /** Judge expiry as of this instant; without it, the database clock. */
+  asOf?: Date,
 ): Promise<TrainingHoldRow | null> {
   try {
-    await sweepExpiredHolds(organizationId, athleteId, undefined);
+    await sweepExpiredHolds(organizationId, athleteId, undefined, asOf);
     return await queryOne<TrainingHoldRow>(
       `select ${HOLD_COLUMNS}
        from pilot.training_holds
        where organization_id = $1 and athlete_id = $2 and status = 'active'
-         and (expires_at is null or expires_at > now())
+         and (expires_at is null or expires_at > coalesce($3::timestamptz, now()))
        limit 1`,
-      [organizationId, athleteId],
+      [organizationId, athleteId, asOf?.toISOString() ?? null],
     );
   } catch (error) {
     if (!isMissingTableError(error)) {

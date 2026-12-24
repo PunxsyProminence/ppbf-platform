@@ -97,9 +97,26 @@ describe('readLoadWaiting', () => {
 });
 
 describe('getSuggestionBoard', () => {
+  it('hands the warning readers the instant the board was read at', async () => {
+    const start = '2026-03-11T17:00:00Z';
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date(start) });
+    try {
+      inputsRead.mockImplementation(async () => {
+        jest.setSystemTime(new Date('2026-03-12T17:00:00Z'));
+        return waitingInputs();
+      });
+      await getSuggestionBoard(actor, ['w']);
+      expect(holdRead).toHaveBeenCalledWith('org-1', 'w', new Date(start));
+      expect(limitsRead).toHaveBeenCalledWith(actor, 'w', new Date(start));
+      expect(restrictionRead).toHaveBeenCalledWith('org-1', 'w', '2026-03-11');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('judges the rules by the instant it read at, not the clock after the reads', async () => {
     // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
-    // 61-day window reaches back to that day: up to and including 2026-03-11.
+    // 60-day window reaches back to that day: still on 2026-03-11, not on 03-12.
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date('2026-03-11T17:00:00Z') });
     try {
       inputsRead.mockImplementation(async () => {
@@ -363,9 +380,10 @@ describe('assertSuggestionStillConfirmable', () => {
     expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a'], undefined);
   });
 
-  it('judges a closed gap by the gym day of the asOf it is given, not the clock', async () => {
+  it('judges a closed gap by the asOf it is given, not the clock', async () => {
     // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
-    // 61-day window reaches back to that day: through Mar 11 at the gym.
+    // 60-day window reaches back to that gym day. The clocks moved on Mar 8, so
+    // the cutoff leaves Jan 10 at 1am on Mar 12, not at midnight.
     const failing = inputs({
       transferFailures: [{
         athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
@@ -377,9 +395,8 @@ describe('assertSuggestionStillConfirmable', () => {
       organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${card.rule}`, gapType: card.gap_type,
       gapDescription: card.suggested_description, detectionData: card.evidence, asOf: new Date(asOf),
     }, client as never);
-    // 23:59:59 Mar 11 at the gym (already Mar 12 in UTC), then gym midnight.
-    await expect(confirm('2026-03-12T03:59:59Z')).rejects.toMatchObject({ status: 409 });
-    await expect(confirm('2026-03-12T04:00:00Z')).resolves.toBeUndefined();
+    await expect(confirm('2026-03-12T04:59:59Z')).rejects.toMatchObject({ status: 409 });
+    await expect(confirm('2026-03-12T05:00:00Z')).resolves.toBeUndefined();
   });
 
   it('passes while the rule still speaks, without reading any gate', async () => {

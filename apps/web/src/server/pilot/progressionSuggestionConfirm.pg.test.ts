@@ -42,7 +42,8 @@ import { closePool, query } from './db';
 import { getDatedTransferReadout } from './falseProgress';
 import { requirePrincipal } from './http';
 import { assignDrill } from './progression';
-import { getGapSuggestions, getStalledAssignments, readSuggestionInputs } from './progressionSuggestions';
+import { getPerformanceRollup } from './performanceAnalytics';
+import { deriveFromInputs, getGapSuggestions, getStalledAssignments, readSuggestionInputs } from './progressionSuggestions';
 
 jest.setTimeout(180_000);
 
@@ -400,6 +401,118 @@ it('board and confirm agree on work due today, in the evening and after gym midn
     expect(await confirm('ATH-EVENING', { stalled_count: 1 })).toBe(201);
     jest.setSystemTime(new Date('2026-11-11T05:00:01Z')); // 00:00:01 Nov 11 at the gym.
     expect(await confirm('ATH-MIDNIGHT', { stalled_count: 2 })).toBe(201);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+// The transfer window is 60 whole days of UTC time; the gym moved its clocks on
+// 2026-03-08. At gym midnight on Mar 12 the window reaches back to 23:00 on
+// Jan 10, so a skill gap closed on Jan 10 still answers that evidence.
+it('keeps a closed skill gap quiet for evidence still inside the window across a clock change', async () => {
+  const attempts = (athleteId: string, context: string, made: boolean) => seededClient.query(
+    `insert into pilot.training_attempts (organization_id, athlete_id, attempt_id, context_type, metric_kind, direction,
+       target_value, achieved_value, made, recorded_by_account_id, attempted_at)
+     select $1, $2, gen_random_uuid(), $3, 'rounds', 'at_least', 3, 4, $4, $5, '2026-01-11T04:30:00Z'
+       from generate_series(1, 4)`,
+    [ORG_ID, athleteId, context, made, COACH_ID],
+  );
+  for (const [athleteId, closedAt] of [['ATH-DST', '2026-01-10T18:00:00Z'], ['ATH-DST-OLD', '2026-01-09T18:00:00Z']]) {
+    await seedStalledAthlete(athleteId);
+    await seededClient.query(
+      `insert into pilot.progression_gaps
+         (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from, status, updated_at)
+       values ($1, $2, $3, $4, 'skill', 'Closed', 'coach_observation', 'completed', $5)`,
+      [`gap-closed-${athleteId}`, ORG_ID, athleteId, COACH_ID, closedAt],
+    );
+    await attempts(athleteId, 'session', true);
+    await attempts(athleteId, 'open_sparring', false);
+  }
+  const asOf = new Date('2026-03-12T04:00:00Z'); // Gym midnight starting Mar 12.
+  const transferCards = async (athleteId: string) => deriveFromInputs(
+    ORG_ID, await readSuggestionInputs(ORG_ID, [athleteId], asOf), asOf,
+  ).filter((card) => card.rule === 'transfer_check_failed').length;
+
+  expect((await getDatedTransferReadout(ORG_ID, 'ATH-DST', 60, asOf))[0]?.state).toBe('not_transferring');
+  expect(await transferCards('ATH-DST')).toBe(0);
+  // Closed before the window's first day: the rule speaks.
+  expect(await transferCards('ATH-DST-OLD')).toBe(1);
+});
+
+it('counts nothing dated after the asOf', async () => {
+  await seedStalledAthlete('ATH-AFTER');
+  const asOf = new Date(Date.now() - 3 * 86_400_000);
+  const later = new Date(asOf.getTime() + 86_400_000);
+  const add = (table: string, columns: string, values: string, params: unknown[]) => seededClient.query(
+    `insert into pilot.${table} (organization_id, athlete_id, ${columns}) values ($1, 'ATH-AFTER', ${values})`,
+    [ORG_ID, ...params],
+  );
+  await add('sessions', 'session_id, date, rpe_method, notes, completed_flag, created_at, updated_at',
+    `'s-after', $2::date, 'UNKNOWN', 'n', true, now(), now()`, [gymDayIso(later)]);
+  await add('attendance', 'attendance_id, attendance_date, status', `gen_random_uuid(), $2::date, 'present'`, [gymDayIso(later)]);
+  await add('readiness', 'readiness_id, score, category, measured_at, method, recorded_by_account_id, reliability_status, validity_status',
+    `gen_random_uuid(), 3, 'general', $2, 'staff_entered_intake', $3, 'ESTABLISHED', 'ESTABLISHED'`,
+    [new Date(asOf.getTime() + 60_000).toISOString(), COACH_ID]);
+  await add('training_attempts', 'attempt_id, context_type, metric_kind, direction, target_value, achieved_value, made, recorded_by_account_id, attempted_at',
+    `gen_random_uuid(), 'session', 'rounds', 'at_least', 3, 4, true, $2, $3`,
+    [COACH_ID, new Date(asOf.getTime() + 60_000).toISOString()]);
+
+  const counts = async (at?: Date) => {
+    const [row] = await getPerformanceRollup(ORG_ID, ['ATH-AFTER'], 28, at);
+    return {
+      sessions: row.sessions_total,
+      readiness: row.readiness_count,
+      attendance: row.training_days_recorded,
+      attempts: (await getDatedTransferReadout(ORG_ID, 'ATH-AFTER', 60, at)).length,
+    };
+  };
+  expect(await counts()).toEqual({ sessions: 1, readiness: 1, attendance: 1, attempts: 1 });
+  expect(await counts(asOf)).toEqual({ sessions: 0, readiness: 0, attendance: 0, attempts: 0 });
+});
+
+// The board's warnings are judged at the board's instant. The database clock is
+// real and past both boundaries used here.
+it('judges a hold and a minor\'s limits at the board\'s instant, either side of a boundary', async () => {
+  await seedStalledAthlete('ATH-WARN');
+  // The limit and cap reads require a staff membership here.
+  await seededClient.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+     values ($1, $2, 'coach', true) on conflict do nothing`,
+    [COACH_ID, ORG_ID],
+  );
+  // Turns 18 on Nov 11; the hold runs out at gym midnight starting that day.
+  await seededClient.query(
+    `update pilot.athletes set dob = '2008-11-11' where organization_id = $1 and athlete_id = 'ATH-WARN'`,
+    [ORG_ID],
+  );
+  await seededClient.query(
+    `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation,
+       placed_by_account_id, placed_by_role, placed_at, expires_at)
+     values ($1, 'hold-warn', 'ATH-WARN', 'contact_only', 'administrative', 'Paperwork first.', $2, 'coach',
+       '2026-11-01T12:00:00Z', '2026-11-11T05:00:00Z')`,
+    [ORG_ID, COACH_ID],
+  );
+  const warnings = async () => {
+    const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+    const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
+    return items.find((item) => item.athlete_id === 'ATH-WARN')!.warnings.join(' ');
+  };
+
+  jest.useFakeTimers({
+    now: new Date('2026-11-11T04:59:59Z'),
+    doNotFake: [
+      'nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout',
+      'setInterval', 'clearInterval', 'hrtime', 'performance',
+    ],
+  });
+  try {
+    const before = await warnings();
+    expect(before).toContain('Training hold on file (contact only)');
+    expect(before).toContain('No coach-set limit recorded');
+    jest.setSystemTime(new Date('2026-11-11T05:00:01Z'));
+    const after = await warnings();
+    expect(after).not.toContain('Training hold');
+    expect(after).not.toContain('No coach-set limit recorded');
   } finally {
     jest.useRealTimers();
   }

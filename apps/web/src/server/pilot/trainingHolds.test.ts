@@ -157,8 +157,8 @@ describe('placeTrainingHold', () => {
 
     const [sweepSql, sweepParams] = client.query.mock.calls[1];
     expect(String(sweepSql)).toContain("set status = 'expired'");
-    expect(String(sweepSql)).toContain('expires_at <= now()');
-    expect(sweepParams).toEqual(['org-1', 'ATH-1']);
+    expect(String(sweepSql)).toContain('expires_at <= least(coalesce($3::timestamptz, now()), now())');
+    expect(sweepParams).toEqual(['org-1', 'ATH-1', null]);
   });
 
   // Codex CX-1: the hold must take the per-athlete competition-safety lock
@@ -274,12 +274,12 @@ describe('getActiveTrainingHold', () => {
 
     const [sweepSql, sweepParams] = mockQuery.mock.calls[0];
     expect(String(sweepSql)).toContain("set status = 'expired'");
-    expect(sweepParams).toEqual(['org-1', 'ATH-1']);
+    expect(sweepParams).toEqual(['org-1', 'ATH-1', null]);
 
     const [sql, params] = mockQueryOne.mock.calls[0];
-    expect(String(sql)).toContain('expires_at is null or expires_at > now()');
+    expect(String(sql)).toContain('expires_at is null or expires_at > coalesce($3::timestamptz, now())');
     expect(String(sql)).toContain("status = 'active'");
-    expect(params).toEqual(['org-1', 'ATH-1']);
+    expect(params).toEqual(['org-1', 'ATH-1', null]);
   });
 
   // Fired on every athlete workspace load via the banner -- a 500 here in
@@ -314,7 +314,7 @@ describe('listTrainingHolds', () => {
 
     const [sweepSql, sweepParams] = mockQuery.mock.calls[0];
     expect(String(sweepSql)).toContain("set status = 'expired'");
-    expect(sweepParams).toEqual(['org-1', 'ATH-1']);
+    expect(sweepParams).toEqual(['org-1', 'ATH-1', null]);
   });
 
   // The staff surface a coach/admin reads to answer "is this child

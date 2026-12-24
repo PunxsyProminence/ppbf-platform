@@ -1,6 +1,6 @@
 import { formatGymMonthDay, gymDayIso } from '../../lib/gymTime';
 import { query, queryOne } from './db';
-import { getDatedTransferReadout, TRANSFER_WINDOW_DAYS } from './falseProgress';
+import { getDatedTransferReadout, TRANSFER_WINDOW_DAYS, transferCutoff } from './falseProgress';
 import {
   getPerformanceRollup,
   PERFORMANCE_WINDOW_DAYS_DEFAULT,
@@ -152,6 +152,9 @@ export function deriveSuggestions(
   wellnessDeclines: readonly WellnessDecline[] = [],
   closedGapDays: ClosedGapDays = new Map(),
   today: string = gymDayIso() ?? '',
+  // The gym day of the oldest instant the transfer read holds. Across a
+  // daylight-saving change it is not always `today` minus the window.
+  transferFirstDay: string = dayMinus(today, TRANSFER_WINDOW_DAYS),
 ): GapSuggestion[] {
   const suggestions: GapSuggestion[] = [];
 
@@ -279,8 +282,8 @@ export function deriveSuggestions(
   // kick doesn't transfer" are two different coaching conversations, unlike
   // the interchangeable overdue-drill rows rule 3 bundles.
   for (const failure of transferFailures) {
-    // The transfer read is `attempted_at >= now() - 60 days`: an instant, whose first day is today - 60.
-    if (silenced(failure.athlete_id, 'skill', TRANSFER_WINDOW_DAYS + 1)) continue;
+    // The transfer read's lower bound is an instant; silent while a closed skill gap reaches its gym day.
+    if (silencedByDate(failure.athlete_id, 'skill', transferFirstDay)) continue;
 
     const controlledTotal = failure.controlled_makes + failure.controlled_misses;
     const liveTotal = failure.live_makes + failure.live_misses;
@@ -680,6 +683,7 @@ export function deriveFromInputs(organizationId: string, inputs: SuggestionInput
     readWellnessDeclines(inputs.wellnessWindows),
     inputs.closedGapDays,
     gymDayIso(asOf) ?? '',
+    gymDayIso(transferCutoff(asOf ?? new Date())) ?? '',
   );
 }
 
