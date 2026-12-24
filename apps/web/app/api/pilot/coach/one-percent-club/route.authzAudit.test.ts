@@ -7,11 +7,11 @@
 // removed. An athlete who sends another athlete's id reads that athlete's
 // name.
 //
-// The case is `test.failing` (jest's spelling of an expected failure): it
-// asserts the fixed behaviour, fails today, and so passes CI. When the route
-// stops sending another athlete's fields back, jest reports this case as
-// failed with "Failing test passed": delete `.failing` then. No product code
-// is changed by the audit.
+// Fixed on main by PR #3011 (App Overwatch ruling, option A) while the audit
+// pull request was open. The two cases below were written as `test.failing`
+// (jest's expected failure) and began to pass when the fix merged; `.failing`
+// was removed then, and they are now ordinary tests that pin the fix. No
+// product code is changed by the audit.
 
 import { NextRequest } from 'next/server';
 
@@ -97,7 +97,7 @@ test('control: an athlete nominating a peer is answered 200 and the nomination i
   }));
 });
 
-test.failing("F-01: an athlete who nominates a peer does not get the peer's name or record fields back", async () => {
+test("F-01: an athlete who nominates a peer does not get the peer's name or record fields back", async () => {
   const response = await nominate('ath-peer');
   // Whatever the fixed answer looks like (a bare receipt, or a refusal), it
   // must not carry another athlete's name. A 500 is not a fix.
@@ -111,7 +111,7 @@ test.failing("F-01: an athlete who nominates a peer does not get the peer's name
 // and the row's `source` comes back as 'milestone_surfaced' only when the
 // NOMINEE has really earned that milestone (onePercentClub.ts:303-308). So the
 // answer tells an athlete whether a peer earned it.
-test.failing("F-01: an athlete who names a milestone for a peer is not told whether the peer earned it", async () => {
+test("F-01: an athlete who names a milestone for a peer is not told whether the peer earned it", async () => {
   mockCreate.mockResolvedValue({ ...PEER_ROW, source: 'milestone_surfaced', milestone_key: 'first_session' });
   const response = await POST(new NextRequest('http://localhost/api/pilot/coach/one-percent-club', {
     method: 'POST',
