@@ -191,7 +191,7 @@ export async function loadReferenceContent(client: DbClient, options: LoadOption
     );
     return { code, lines };
   } finally {
-    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+    if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
   }
 }
 

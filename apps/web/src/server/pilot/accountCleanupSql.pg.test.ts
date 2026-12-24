@@ -936,7 +936,7 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
       expect(report.code).toBe(0);
     } finally {
       await client.query('drop function if exists pilot.zz_test_one_more()');
-      await fs.rm(reportPath, { force: true });
+      await fs.rm(reportPath, { force: true }).catch(() => {});
     }
   });
 
@@ -1052,7 +1052,7 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
       expect(audit.cascade_athlete_login_ids_closed).toEqual(['pdo-ath-1-login']);
       expect(audit.retired_account_ids).toEqual(expect.arrayContaining([...CLOSED_TEST_PARENTS, 'phase4_admin_145459']));
     } finally {
-      await fs.rm(reportPath, { force: true });
+      await fs.rm(reportPath, { force: true }).catch(() => {});
     }
   });
 });

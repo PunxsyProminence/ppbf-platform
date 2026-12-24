@@ -252,7 +252,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (client) await client.end();
-  await fs.rm(BLOB_DIR, { recursive: true, force: true });
+  await fs.rm(BLOB_DIR, { recursive: true, force: true }).catch(() => {});
   await new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {
