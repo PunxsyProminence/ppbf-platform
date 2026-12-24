@@ -57,8 +57,7 @@ export interface ShadowChatCapabilities {
    *
    * Organization admins only (OD-2026-10-05-024 ruling 3, Jason 2026-10-05):
    * the human-review queue this gates (/api/pilot/shadow/reviews) carries
-   * member summaries and account ids, and each ticket's person by recorded
-   * name, role and age band (U-14), which is gym business. platform_owner
+   * member summaries and account ids, which is gym business. platform_owner
    * is refused it, as assertActorCanAccessAthlete refuses it athlete records.
    *
    * WHEN INCIDENT OR SAFESPORT CONTENT IS BUILT (capability L26), IT MUST NOT
