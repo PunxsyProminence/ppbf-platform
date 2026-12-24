@@ -8,7 +8,7 @@ import { NextRequest } from 'next/server';
 
 import { POST } from './route';
 import { gymDayIso } from '@/src/lib/gymTime';
-import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { query, queryOne, readOnClient, withTransaction } from '@/src/server/pilot/db';
 import { getDatedTransferReadout } from '@/src/server/pilot/falseProgress';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { getPerformanceRollup } from '@/src/server/pilot/performanceAnalytics';
@@ -78,6 +78,13 @@ test.each([
       return { rows: [{ gap_id: 'g' }] };
     },
   }));
+
+  // And a day on before the first read starts, so no read can get the right
+  // day from the clock.
+  (readOnClient as jest.Mock).mockImplementationOnce((_client: unknown, fn: () => Promise<unknown>) => {
+    jest.setSystemTime(new Date(Date.now() + 86_400_000));
+    return fn();
+  });
 
   const res = await POST(new NextRequest('http://localhost/api/pilot/progression/gaps', {
     method: 'POST',
