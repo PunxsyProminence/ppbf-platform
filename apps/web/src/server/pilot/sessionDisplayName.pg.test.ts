@@ -68,6 +68,14 @@ const GYM_A = 'org-own-name-a';
 const GYM_B = 'org-own-name-b';
 const ATHLETE_ID = 'ath-shared-id';
 
+async function newGym(org: string): Promise<string> {
+  await client.query(
+    `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+    [org],
+  );
+  return org;
+}
+
 async function account(accountId: string, role: string, email: string | null, org = GYM_A): Promise<void> {
   await client.query(
     `insert into pilot.accounts (account_id, role, organization_id, auth_provider, login_email)
@@ -305,10 +313,12 @@ test('office staff and an account with no email: a name from their own login, or
   await expect(nameFor('acct-no-email', 'coach')).resolves.toBeNull();
 });
 
-test('a starting PIN reads no name at all', async () => {
-  await client.query(`update pilot.accounts set must_change_pin = true where account_id = 'acct-kid-a'`);
+test('a starting PIN reads no name at all, the login email included', async () => {
+  await client.query(
+    `update pilot.accounts set must_change_pin = true, login_email = 'kid.login@example.com' where account_id = 'acct-kid-a'`,
+  );
   const principal = await resolvePrincipal(await sessionFor('acct-kid-a', 'athlete', GYM_A), true);
-  await client.query(`update pilot.accounts set must_change_pin = false where account_id = 'acct-kid-a'`);
+  await client.query(`update pilot.accounts set must_change_pin = false, login_email = null where account_id = 'acct-kid-a'`);
 
   expect(principal?.ownName).toEqual({
     own_athlete_name: null, own_parent_name: null, own_staff_name: null, own_login_email: null,
@@ -335,7 +345,40 @@ test('the name needs no second connection: with nine of ten held it still comes 
 });
 
 test('without being asked, the session lookup reads no name', async () => {
-  const principal = await resolvePrincipal(await sessionFor('acct-guardian', 'parent', GYM_A));
+  const request = await sessionFor('acct-guardian', 'parent', GYM_A);
+  // Every statement the pool sends, by its text.
+  const sent = jest.spyOn(Client.prototype, 'query');
+  const lookup = () => sent.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('pilot.session_tokens st'));
+  try {
+    const principal = await resolvePrincipal(request);
+    expect(principal).not.toHaveProperty('ownName');
+    expect(lookup()).toHaveLength(1);
+    expect(lookup()[0]).not.toMatch(/own_(athlete|parent|staff)_name|own_login_email/);
 
-  expect(principal).not.toHaveProperty('ownName');
+    await resolvePrincipal(request, true);
+    expect(lookup()[1]).toContain('own_athlete_name');
+  } finally {
+    sent.mockRestore();
+  }
+});
+
+test('two athletes in one gym are each named their own', async () => {
+  const gym = await newGym('org-own-name-pair');
+  await athlete(gym, 'Test Pair One', 'ath-one');
+  await athlete(gym, 'Test Pair Two', 'ath-two');
+  for (const [accountId, athleteId] of [['acct-pair-one', 'ath-one'], ['acct-pair-two', 'ath-two']]) {
+    await account(accountId, 'athlete', null, gym);
+    await client.query('update pilot.accounts set athlete_id = $1 where account_id = $2', [athleteId, accountId]);
+  }
+
+  await expect(nameFor('acct-pair-one', 'athlete', gym)).resolves.toBe('Test Pair One');
+  await expect(nameFor('acct-pair-two', 'athlete', gym)).resolves.toBe('Test Pair Two');
+});
+
+test('an athlete account bound to no record is never given the gym\'s only athlete', async () => {
+  const gym = await newGym('org-own-name-only');
+  await athlete(gym, 'Test Only Athlete', 'ath-only');
+  await account('acct-unbound', 'athlete', null, gym);
+
+  await expect(nameFor('acct-unbound', 'athlete', gym)).resolves.toBeNull();
 });

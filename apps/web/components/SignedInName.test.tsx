@@ -9,7 +9,7 @@
 import { act, cleanup, render } from '@testing-library/react';
 
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
-import { announceSessionChange, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
+import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 
 import SignedInName from './SignedInName';
 
@@ -258,4 +258,66 @@ it('stops listening and aborts when it leaves', async () => {
   await notice();
 
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+// A session change in progress: nothing may put the earlier name back.
+async function changing() {
+  let answer!: () => void;
+  let done!: Promise<void>;
+  await act(async () => { done = changingSession(new Promise<void>((resolve) => { answer = resolve; })); });
+  return () => act(async () => { answer(); await done; });
+}
+
+it('holds the name down through every re-check while a change is running, and asks when it ends', async () => {
+  jest.useFakeTimers();
+  measured();
+  await named();
+  const end = await changing();
+
+  await blur();
+  await focus();
+  await visibility('visible');
+  await pageshow(true);
+  await boundary();
+  await notice();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(element()).toBeNull();
+  expect(room()!.style.minWidth).toBe('123px');
+
+  await end();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await answer(1, { name: 'Test Person B' });
+  expect(shown()).toBe('Signed in as Test Person B');
+});
+
+it('drops an answer asked before the change, however late it lands', async () => {
+  abortable = false;
+  render(bar());
+  await changing();
+  await answer(0, { name: 'Test Person A' });
+
+  expect(shown()).toBeNull();
+});
+
+it('a name mounted while a change is running asks nothing until it ends', async () => {
+  const end = await changing();
+  // The module hears of a change before any name is on the page.
+  render(bar());
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  await end();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('asks again 15 seconds after a change that never ends', async () => {
+  jest.useFakeTimers();
+  await named();
+  await changing();
+  await act(async () => { jest.advanceTimersByTime(15_000 - 1); });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  await act(async () => { jest.advanceTimersByTime(1); });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await answer(1, { name: 'Test Person B' });
+  expect(shown()).toBe('Signed in as Test Person B');
 });

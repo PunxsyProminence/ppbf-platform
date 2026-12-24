@@ -9,6 +9,7 @@ import {
   announceSessionChange,
   changingSession,
   resetSessionChangedForTests,
+  sessionChanging,
   subscribeSessionChange,
 } from './sessionChanged';
 
@@ -16,11 +17,11 @@ const posted: unknown[] = [];
 let channels: FakeChannel[] = [];
 // jsdom has no BroadcastChannel. Like the real one, a post reaches every OTHER channel.
 class FakeChannel {
-  onmessage: (() => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
   constructor(readonly name: string) { channels.push(this); }
   postMessage(message: unknown) {
     posted.push(message);
-    channels.filter((other) => other !== this && other.name === this.name).forEach((other) => other.onmessage?.());
+    channels.filter((other) => other !== this && other.name === this.name).forEach((other) => other.onmessage?.({ data: message }));
   }
   close() { channels = channels.filter((other) => other !== this); }
 }
@@ -63,7 +64,7 @@ it('without BroadcastChannel uses its own storage key, never the tablet\'s sign-
   listener.mockClear();
 
   expect(Object.keys(window.localStorage)).toEqual(['ppbf.sessionChangedAt']);
-  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^\d+$/);
+  expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^changed \d+$/);
   window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt' }));
   window.dispatchEvent(new StorageEvent('storage', { key: 'something-else' }));
   expect(listener).toHaveBeenCalledTimes(1);
@@ -87,4 +88,75 @@ it('and again when it fails', async () => {
 
   await expect(changingSession(Promise.reject(new TypeError('Failed to fetch')))).rejects.toThrow('Failed to fetch');
   expect(listener).toHaveBeenCalledTimes(2);
+});
+
+const other = () => new FakeChannel('ppbf-session-changed');
+const HOLD_MS = 15_000;
+
+it('a change holds from its start until its own end, and posts nothing about anybody', async () => {
+  let answer!: () => void;
+  const done = changingSession(new Promise<void>((resolve) => { answer = resolve; }));
+  expect(sessionChanging()).toBe(true);
+
+  answer();
+  await done;
+  expect(sessionChanging()).toBe(false);
+  expect(posted).toHaveLength(2);
+  const [start, end] = posted as string[];
+  expect(start).toMatch(/^start:[0-9a-z]+$/);
+  expect(end).toBe(start.replace('start:', 'end:'));
+});
+
+it('another tab\'s change holds here until its matching end, and only that one', () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  const tab = other();
+  tab.postMessage('start:one');
+  tab.postMessage('start:two');
+  expect(sessionChanging()).toBe(true);
+  expect(listener).toHaveBeenCalledTimes(2);
+
+  tab.postMessage('end:one');
+  tab.postMessage('changed');
+  tab.postMessage('end:unknown');
+  expect(sessionChanging()).toBe(true);
+  tab.postMessage('end:two');
+  expect(sessionChanging()).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(6);
+});
+
+it('gives up on a change with no end after 15 seconds, and says so', () => {
+  jest.useFakeTimers();
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  other().postMessage('start:lost');
+  jest.advanceTimersByTime(HOLD_MS - 1);
+  expect(sessionChanging()).toBe(true);
+  expect(listener).toHaveBeenCalledTimes(1);
+
+  jest.advanceTimersByTime(1);
+  expect(sessionChanging()).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(2);
+  jest.useRealTimers();
+});
+
+it('an ended change leaves no timer behind', () => {
+  jest.useFakeTimers();
+  subscribeSessionChange(jest.fn());
+  const tab = other();
+  tab.postMessage('start:one');
+  tab.postMessage('end:one');
+
+  expect(jest.getTimerCount()).toBe(0);
+  jest.useRealTimers();
+});
+
+it('holds across tabs without BroadcastChannel too', () => {
+  setChannel(undefined);
+  subscribeSessionChange(jest.fn());
+  const hear = (newValue: string) => window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue }));
+  hear('start:one 1');
+  expect(sessionChanging()).toBe(true);
+  hear('end:one 2');
+  expect(sessionChanging()).toBe(false);
 });
