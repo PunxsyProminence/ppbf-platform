@@ -1478,6 +1478,23 @@ describe('the Add Athlete coach picker names coaches', () => {
     expect(labels.join(' ')).not.toMatch(/@/);
   });
 
+  test('two who read the same are told apart by the date each account was added, never by address or id', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        { ...coach('acct-1', 'alex.one@example.com', 'Alex Kim'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-2', 'alex.two@example.com', 'Alex Kim'), created_at: '2026-03-02T17:00:00.000Z' },
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Alex Kim (1 of 2, added Jan 15, 2026)', 'Alex Kim (2 of 2, added Mar 2, 2026)']);
+    expect(labels.join(' ')).not.toMatch(/@|acct-|alex\.|example/);
+  });
+
   test('a "+tag" login reads as a name, numbered if shared, never the tag or the account id (U-06)', async () => {
     global.fetch = fetchMock({
       roster: ROSTER,
