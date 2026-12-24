@@ -83,9 +83,9 @@ export interface MilestoneAwardItem {
 
 export interface MentorshipItem {
   mentorship_id: string;
-  mentor_athlete_id: string;
+  mentor_athlete_id: string | null;
   mentor_name: string;
-  mentee_athlete_id: string;
+  mentee_athlete_id: string | null;
   mentee_name: string;
   started_on: string;
   ended_on: string | null;

@@ -872,10 +872,12 @@ export async function listMentorshipsForAthlete(
  * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
  * athlete is denied other athlete records, a parent unrelated ones). So the
  * other child's athlete id is not sent, and neither is the coach's note on the
- * pairing. The names and dates stay: the screen shows them, and whether the
- * other child's full name should stay is a question with the owner. The asked-
- * about child's own id stays in whichever column is theirs, which is how the
- * screen tells which side of the pairing it is on.
+ * pairing. The other child's name is sent short, first name and last initial
+ * (Jason 2026-12-24, F-11: "B: First + last initial"; familyPartnerName
+ * below), so the full name never reaches a family's browser. The dates stay.
+ * The asked-about child keeps its own id and its own name, unchanged, in
+ * whichever columns are theirs, which is how the screen tells which side of
+ * the pairing it is on.
  *
  * Named fields, never a spread (the contract familyRecordView.ts states): a
  * column a later change adds to the row reaches a family only if it is
@@ -892,17 +894,98 @@ export interface FamilyMentorship {
   note: null;
 }
 
-export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMentorship {
+/**
+ * The first word of the recorded name, a space, the first letter of the last
+ * word and a period: "Rowan Sampleton" is "Rowan S.", "Mira Lee Fixturely" is
+ * "Mira F.". A one-word name stays as it is. Whitespace is trimmed. A missing
+ * or blank name is '', so the screen keeps its fallback for a missing name.
+ * Only the name comes in, so nothing here can fall back to a login, an email
+ * or an id.
+ * `letters` is for the collision rule in familyPartnerNames: that many letters
+ * of the last word, never all of it (at most its length minus 1, at least 1).
+ */
+export function familyPartnerName(name: string | null | undefined, letters = 1): string {
+  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return words[0] ?? '';
+  const last = Array.from(words[words.length - 1]);
+  const kept = Math.max(1, Math.min(letters, last.length - 1));
+  return `${words[0]} ${last.slice(0, kept).join('')}.`;
+}
+
+/**
+ * The short form of every other child in ONE family response, by athlete id.
+ *
+ * COLLISION RULE: two different children (different athlete ids) whose short
+ * forms match each get one more letter of the last word, one letter at a time,
+ * until the forms differ ("Rowan Sampleton" and "Rowan Sanderling" are "Rowan
+ * Sam." and "Rowan San."). Never the whole last word: at most its length
+ * minus 1 letters, at least 1 ("Rowan Test" and "Rowan Testerson" end as
+ * "Rowan Tes." and "Rowan Test."). Names still equal at that cap keep the same
+ * form. Children with the same first and last word cannot be told apart by
+ * letters, so a match among only such names adds none. The same id twice (a
+ * past pairing and a new one) is one child with one form. The result depends
+ * only on the children, not on the order of the rows. The ids are used here,
+ * never sent.
+ */
+export function familyPartnerNames(partners: readonly { id: string; name: string }[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const { id, name } of partners) if (!names.has(id)) names.set(id, name);
+  const letters = new Map<string, number>([...names.keys()].map((id) => [id, 1]));
+  const form = (id: string) => familyPartnerName(names.get(id), letters.get(id));
+  const firstAndLast = (id: string) => {
+    const words = (names.get(id) ?? '').trim().split(/\s+/);
+    return `${words[0]} ${words[words.length - 1]}`;
+  };
+  for (let grew = true; grew; ) {
+    grew = false;
+    const byForm = new Map<string, string[]>();
+    for (const id of names.keys()) byForm.set(form(id), [...(byForm.get(form(id)) ?? []), id]);
+    for (const ids of byForm.values()) {
+      if (new Set(ids.map(firstAndLast)).size < 2) continue;
+      for (const id of ids) {
+        const before = form(id);
+        const had = letters.get(id) ?? 1;
+        letters.set(id, had + 1);
+        if (form(id) === before) letters.set(id, had);
+        else grew = true;
+      }
+    }
+  }
+  return new Map([...names.keys()].map((id) => [id, form(id)]));
+}
+
+function otherChildren(rows: readonly Mentorship[], athleteId: string): { id: string; name: string }[] {
+  return rows.flatMap((row) =>
+    [
+      { id: row.mentor_athlete_id, name: row.mentor_name },
+      { id: row.mentee_athlete_id, name: row.mentee_name },
+    ].filter((side) => side.id !== athleteId),
+  );
+}
+
+/** One row. A missing short form is '' (the screen's fallback), never the full name. */
+export function toFamilyMentorship(
+  row: Mentorship,
+  athleteId: string,
+  shortNames: ReadonlyMap<string, string> = familyPartnerNames(otherChildren([row], athleteId)),
+): FamilyMentorship {
+  const own = (id: string) => id === athleteId;
   return {
     mentorship_id: row.mentorship_id,
-    mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
-    mentor_name: row.mentor_name,
-    mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
-    mentee_name: row.mentee_name,
+    mentor_athlete_id: own(row.mentor_athlete_id) ? row.mentor_athlete_id : null,
+    mentor_name: own(row.mentor_athlete_id) ? row.mentor_name : (shortNames.get(row.mentor_athlete_id) ?? ''),
+    mentee_athlete_id: own(row.mentee_athlete_id) ? row.mentee_athlete_id : null,
+    mentee_name: own(row.mentee_athlete_id) ? row.mentee_name : (shortNames.get(row.mentee_athlete_id) ?? ''),
     started_on: row.started_on,
     ended_on: row.ended_on,
     note: null,
   };
+}
+
+/** A whole family response: the collision rule runs over every row in it. */
+export function toFamilyMentorships(rows: readonly Mentorship[], athleteId: string): FamilyMentorship[] {
+  const shortNames = familyPartnerNames(otherChildren(rows, athleteId));
+  return rows.map((row) => toFamilyMentorship(row, athleteId, shortNames));
 }
 
 const UNIQUE_VIOLATION = '23505';

@@ -125,7 +125,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
     {
       mentorship_id: 'm-1',
       mentor_athlete_id: 'ath-other-1',
-      mentor_name: 'Mentor Example',
+      mentor_name: 'Mentor Sampleton',
       mentee_athlete_id: 'ath-own',
       mentee_name: 'Own Example',
       started_on: '2026-11-01',
@@ -138,7 +138,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       mentor_athlete_id: 'ath-own',
       mentor_name: 'Own Example',
       mentee_athlete_id: 'ath-other-2',
-      mentee_name: 'Mentee Example',
+      mentee_name: 'Mentee Fixturely',
       started_on: '2026-10-01',
       ended_on: '2026-11-15',
       note: 'coach note two',
@@ -175,12 +175,17 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two', 'acct-made-up-coach']) {
         expect(text).not.toContain(withheld);
       }
+      // F-11 part B (Jason 2026-12-24, "B: First + last initial"): the other
+      // child's full name is nowhere in the answer, not even its last word.
+      for (const withheld of ['Mentor Sampleton', 'Mentee Fixturely', 'Sampleton', 'Fixturely']) {
+        expect(text).not.toContain(withheld);
+      }
       const { items } = JSON.parse(text);
       expect(items).toStrictEqual([
         {
           mentorship_id: 'm-1',
           mentor_athlete_id: null,
-          mentor_name: 'Mentor Example',
+          mentor_name: 'Mentor S.',
           mentee_athlete_id: 'ath-own',
           mentee_name: 'Own Example',
           started_on: '2026-11-01',
@@ -192,7 +197,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
           mentor_athlete_id: 'ath-own',
           mentor_name: 'Own Example',
           mentee_athlete_id: null,
-          mentee_name: 'Mentee Example',
+          mentee_name: 'Mentee F.',
           started_on: '2026-10-01',
           ended_on: '2026-11-15',
           note: null,
@@ -210,6 +215,23 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       const text = await (await read('athlete_id=ath-own&role=coach')).text();
       expect(text).not.toContain('ath-other-1');
       expect(text).not.toContain('coach note one');
+      expect(text).not.toContain('Sampleton');
+    });
+
+    test('two other children with the same short form are kept apart by more letters, never the whole last word', async () => {
+      as(role);
+      mockList.mockResolvedValue([
+        { ...ROWS[0], mentor_name: 'Mentor Sampleton' },
+        { ...ROWS[1], mentee_name: 'Mentor Sanderling' },
+      ]);
+      const text = await (await read()).text();
+      const { items } = JSON.parse(text);
+      expect(items.map((link: { mentor_name: string; mentee_name: string }) => [link.mentor_name, link.mentee_name])).toEqual([
+        ['Mentor Sam.', 'Own Example'],
+        ['Own Example', 'Mentor San.'],
+      ]);
+      expect(text).not.toContain('Sampleton');
+      expect(text).not.toContain('Sanderling');
     });
   });
 
@@ -219,7 +241,10 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       const response = await read();
 
       expect(response.status).toBe(200);
-      expect(await response.text()).toBe(JSON.stringify({ ok: true, items: ROWS }));
+      const text = await response.text();
+      expect(text).toBe(JSON.stringify({ ok: true, items: ROWS }));
+      expect(text).toContain('"mentor_name":"Mentor Sampleton"');
+      expect(text).toContain('"mentee_name":"Mentee Fixturely"');
     });
   });
 });

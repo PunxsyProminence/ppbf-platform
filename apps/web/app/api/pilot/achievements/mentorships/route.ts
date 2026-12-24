@@ -8,7 +8,7 @@ import {
   endMentorship,
   getMentorshipAthleteIds,
   listMentorshipsForAthlete,
-  toFamilyMentorship,
+  toFamilyMentorships,
 } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -49,14 +49,14 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const items = await listMentorshipsForAthlete(principal.organizationId, athleteId);
-    // F-11: the whole row (both children's ids, the coach's note) goes only to
-    // the staff who make pairings. Every other caller admitted above -- athlete
-    // and parent -- gets toFamilyMentorship. The role is the session's, never
-    // anything in the request.
+    // F-11: the whole row (both children's ids and full names, the coach's
+    // note) goes only to the staff who make pairings. Every other caller admitted
+    // above -- athlete and parent -- gets toFamilyMentorships (other child: no id,
+    // first name and last initial). The role is the session's, never the request.
     const wholeRow = MENTORSHIP_WRITER_ROLES.some((role) => roleEquals(principal.role, role));
     return NextResponse.json({
       ok: true,
-      items: wholeRow ? items : items.map((row) => toFamilyMentorship(row, athleteId)),
+      items: wholeRow ? items : toFamilyMentorships(items, athleteId),
     });
   } catch (error) {
     return jsonError(error);
