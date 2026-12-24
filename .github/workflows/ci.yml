@@ -66,9 +66,11 @@ jobs:
   # containing this one, static, unit, pg and e2e skip and `validate` is RED
   # ("NOT VALIDATED: superseded"), so a replaced commit never reads as tested.
   # The newest commit always runs in full, and diffs from the last commit
-  # whose own run ran, so no skipped commit's diff falls out of every run; its
-  # summary lists those carried commits. An unreadable head or any doubt runs
-  # everything. See scripts/ci-validate-gate.mjs (decideSupersede).
+  # whose own run FINISHED GREEN (static and validate success; one still
+  # running does not count, it may yet be cancelled), so no skipped, failed or
+  # cancelled commit's diff falls out of every run; its summary lists those
+  # carried commits. An unreadable head or any doubt runs everything. See
+  # scripts/ci-validate-gate.mjs (decideSupersede, passed).
   classify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
