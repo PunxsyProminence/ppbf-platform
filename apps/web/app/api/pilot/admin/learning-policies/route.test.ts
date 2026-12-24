@@ -115,3 +115,43 @@ test("the module's reason reaches the admin as a 400", async () => {
   expect(response.status).toBe(400);
   expect(JSON.stringify(await response.json())).toContain('cited source');
 });
+
+// SHADOW U5 step 4: the gap-outcome verdict bar (OD-2026-12-23-001) is ratified
+// through this same route, under the same rule: the organization admin of the
+// session's gym, on a Microsoft sign-in. learningPolicies.pg.test.ts drives this
+// route against a real database for the exact-bar refusals.
+describe('the gap-outcome verdict kind', () => {
+  const GAP_BODY = {
+    kind: 'gap_outcome_verdict',
+    parameters: { version: 'gap-outcome-verdict-v2-2026-12-23' },
+    citations: [{ source: 'A source' }],
+  };
+
+  test('the organization admin ratifies it for the session\'s gym, whatever gym or signer the body names', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-office', organizationId: 'org-1' }));
+    mockRatify.mockResolvedValue({ policy_id: 'pol-gap', version: 1 });
+    const response = await POST(postRequest({
+      ...GAP_BODY, organizationId: 'org-2', organization_id: 'org-2', ratifiedByAccountId: 'acct-other', ratifiedByRole: 'admin',
+    }));
+    expect(response.status).toBe(201);
+    expect(mockRatify).toHaveBeenCalledTimes(1);
+    expect(mockRatify).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      kind: 'gap_outcome_verdict',
+      parameters: GAP_BODY.parameters,
+      citations: GAP_BODY.citations,
+      ratifiedByAccountId: 'acct-office',
+      ratifiedByRole: 'organization_admin',
+    });
+  });
+
+  test('the platform owner, a coach, the legacy admin role and every other role are refused, and nothing is saved', async () => {
+    for (const role of ['platform_owner', 'coach', 'admin', 'athlete', 'parent', 'board', 'volunteer'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await POST(postRequest(GAP_BODY))).status).toBe(403);
+    }
+    mockRequirePrincipal.mockResolvedValue(principal({ signInMethod: 'magic_link' } as unknown as Partial<PilotPrincipal>));
+    expect((await POST(postRequest(GAP_BODY))).status).toBe(403);
+    expect(mockRatify).not.toHaveBeenCalled();
+  });
+});
