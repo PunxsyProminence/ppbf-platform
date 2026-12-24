@@ -107,17 +107,24 @@ describe('convertLessonBar', () => {
     expect(Object.keys(result.policies.labels)).toEqual(['improved_after', 'likely_worked', 'worked_replicated']);
   });
 
-  it('D4 A: suggestions get test C only, never the transfer or retention rules', () => {
+  it('OD-2026-12-23-001: a lesson conversion is lesson-scoped and hands no verdict policy to suggestions or gap outcomes', () => {
     const result = convert(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
-    expect(Object.keys(result.policies.suggestion).sort()).toEqual(['dualCriterionRule', 'verdictPolicy']);
-    expect(result.policies.suggestion.verdictPolicy).toBe(result.policies.behaviourLesson.verdictPolicy);
+    expect(Object.keys(result.policies).sort()).toEqual(['behaviourLesson', 'labels']);
+    expect(result.policies.behaviourLesson.use).toBe('behaviour_lesson');
+  });
+
+  it('neither the v2 gap-outcome pair 0.96/0.9 nor the plain-series 0.88/0.2 is an approved lesson set', () => {
+    for (const [minimumNonoverlap, maximumBaselineTrend] of [[0.96, 0.9], [0.88, 0.2]]) {
+      const engineFields = { ...PROPOSED_FIXTURE, minimumNonoverlap, maximumBaselineTrend };
+      expect(convertLessonBar(ratified({ engineFields }))).toMatchObject({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
+    }
   });
 
   it('the converted policies drive test C', () => {
     const result = convert(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
-    const { verdictPolicy, dualCriterionRule } = result.policies.suggestion;
+    const { verdictPolicy, dualCriterionRule } = result.policies.behaviourLesson;
     const verdict = assessRulingC(
       { baseline: [9, 8, 9, 10, 9], treatment: [3, 2, 3, 2, 3], direction: 'decrease' }, verdictPolicy, dualCriterionRule,
     );
@@ -237,7 +244,7 @@ describe('isEffectRuleRegression (D26)', () => {
   it('against real assessRulingC output: a flat series regresses, a split one does not', () => {
     const result = convert(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
-    const { verdictPolicy, dualCriterionRule } = result.policies.suggestion;
+    const { verdictPolicy, dualCriterionRule } = result.policies.behaviourLesson;
     const flat = assessRulingC({ baseline: [9, 8, 9, 10, 9], treatment: [9, 10, 8, 9, 9], direction: 'decrease' }, verdictPolicy, dualCriterionRule);
     expect(flat.verdict).toBe('no_effect_detected');
     expect(isEffectRuleRegression(bar, flat)).toBe(!flat.reasons.includes('SCD_TESTS_DISAGREE'));
