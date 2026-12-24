@@ -1,8 +1,8 @@
 /**
  * THE GYM'S ROOM NAMES IN THE BROWSER (lane W4-9, RN-2; OW27-11, OW27-40 A).
  *
- * One GET /api/pilot/room-names per sign-in, shared by every screen that shows
- * a renamable name. useRoomNames() answers a lookup that falls back to the
+ * One GET /api/pilot/room-names per sign-in, and one on each return to the page
+ * (18C-F9), shared by every screen that shows a renamable name. useRoomNames() answers a lookup that falls back to the
  * name the app ships with (ROOM_NAME_DEFAULTS) while the read is on its way,
  * when nobody is signed in, and when the read fails. A name is words, not a
  * figure, so the default standing in for a moment says nothing false; the
@@ -11,8 +11,8 @@
  *
  * WHICH SIGN-IN. The browser's role session (roleSession.ts) is the only
  * signed-in identity it holds: the role (and a board seat) and when the session
- * ends. The names are read once per role session (sessionKey, below); a
- * sign-out drops them, and the next sign-in reads them again. The read itself
+ * ends. The names belong to a role session (sessionKey, below); a sign-out
+ * drops them, and the next sign-in reads them again. The read itself
  * is answered for the session's own gym only (the route takes the
  * organization from the session).
  *
@@ -114,34 +114,75 @@ function sessionKey(session: RoleSession | null): string | null {
   return session ? `${session.role}:${session.boardSeat ?? ''}` : null;
 }
 
-/** Reads the names once for this sign-in; a second caller for the same sign-in waits on the first. */
-function ensureRead(session: string | null): void {
-  if (state.session === session) {
-    if (session === null) return;
-    const retryDue = state.failedAt !== null && Date.now() - state.failedAt >= ROOM_NAMES_RETRY_AFTER_MS;
-    if (state.started && !retryDue) return;
-  }
-  publish({ session, names: null, started: session !== null, failedAt: null });
-  if (session === null || typeof fetch !== 'function') return;
+/** Reads are numbered as they are sent; `shownSeq` is the newest one answered, so an older answer never replaces a newer one. */
+let readSeq = 0;
+let shownSeq = 0;
+let readStartedAt = 0;
+
+/** A sign-out or another sign-in: reads still out are not this sign-in's, even in the same role. */
+function dropReads(): void {
+  shownSeq = readSeq;
+}
+
+/** One read for this sign-in. The names shown stay up while it runs and if it fails (OVERWATCH on #2634: they are words, not figures). */
+function read(session: string): void {
+  if (typeof fetch !== 'function') return;
+  readSeq += 1;
+  const seq = readSeq;
+  readStartedAt = Date.now();
   const failed = () => {
-    if (state.session === session) publish({ ...state, failedAt: Date.now() });
+    if (state.session === session && seq > shownSeq) publish({ ...state, failedAt: Date.now() });
   };
   // Inside the chain, so a fetch that throws as it is called is caught like one that fails.
   Promise.resolve()
     .then(() => fetch(`${apiBase()}/api/pilot/room-names`, { credentials: 'include', cache: 'no-store' }))
     .then((response) => (response?.ok ? response.json() : null))
     .then((body) => {
-      // The person signed out or someone else signed in meanwhile: not theirs.
-      if (state.session !== session) return;
+      // The person signed out or someone else signed in meanwhile, or a newer read answered first.
+      if (state.session !== session || seq <= shownSeq) return;
       const names = gymNamesFrom(body);
       // A refused read, or an answer that is not names, is a failure too.
-      if (names === null) failed();
-      else publish({ ...state, names, failedAt: null });
+      if (names === null) {
+        failed();
+        return;
+      }
+      shownSeq = seq;
+      publish({ ...state, names, failedAt: null });
     })
     .catch(() => {
-      // The defaults stay; a screen mounting 30 s or more later reads again.
+      // What was shown stays; a screen mounting 30 s or more later reads again.
       failed();
     });
+}
+
+/** Reads the names for this sign-in unless they were already asked for; a second caller waits on the first. */
+function ensureRead(session: string | null): void {
+  if (state.session === session) {
+    if (session === null) return;
+    const retryDue = state.failedAt !== null && Date.now() - state.failedAt >= ROOM_NAMES_RETRY_AFTER_MS;
+    if (state.started && !retryDue) return;
+    publish({ ...state, started: true, failedAt: null });
+  } else {
+    dropReads();
+    publish({ session, names: null, started: session !== null, failedAt: null });
+  }
+  if (session !== null) read(session);
+}
+
+/**
+ * Reads the names again for the person signed in, if a screen has asked for them. Called on return to the
+ * page; a rename screen calls it after it saves (none exists yet; OVERWATCH on #2634, 7633144117).
+ */
+export function refreshRoomNames(): void {
+  const session = sessionKey(getRoleSessionSnapshot());
+  if (session !== null && state.session === session && state.started) read(session);
+}
+
+/** visibilitychange and focus usually arrive together: one read for the pair, as in useRereadOnReturn. */
+const RETURN_GAP_MS = 1000;
+function onReturn(): void {
+  if (document.visibilityState === 'hidden' || Math.abs(Date.now() - readStartedAt) < RETURN_GAP_MS) return;
+  refreshRoomNames();
 }
 
 /**
@@ -152,21 +193,25 @@ function ensureRead(session: string | null): void {
  * shared gym device (Codex P1 on #2215). Subscribed on first use, once.
  */
 let listening = false;
-function listenForSignOut(): void {
+function listenOnce(): void {
   if (listening) return;
   listening = true;
   subscribeRoleSession(() => {
     if (getRoleSessionSnapshot() === null && state.session !== null) {
+      dropReads();
       publish(EMPTY);
     }
   });
+  // On return to the page (18C-F9). No timer.
+  document.addEventListener('visibilitychange', onReturn);
+  window.addEventListener('focus', onReturn);
 }
 
 export function useRoomNames(): RoomNameLookup {
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const key = sessionKey(session);
   useEffect(() => {
-    listenForSignOut();
+    listenOnce();
     ensureRead(key);
   }, [key]);
   const names = useSyncExternalStore(
@@ -179,6 +224,8 @@ export function useRoomNames(): RoomNameLookup {
 
 /** Tests only: forget every read, as a fresh page load would. */
 export function resetRoomNamesForTests(): void {
+  dropReads();
+  readStartedAt = 0;
   state = EMPTY;
   listening = false;
 }

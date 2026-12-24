@@ -190,25 +190,87 @@ test.each([
   expect(await screen.findByText(FAILED)).toBeTruthy();
 });
 
-test('it reads once when the page opens, and leaving the page cancels the read', async () => {
-  jest.useFakeTimers();
-  respond(200, BOARD);
-  render(<OnTheFloorClassesLine reader="board" />);
-  await act(async () => {
-    jest.advanceTimersByTime(25 * 60 * 60 * 1000);
-    window.dispatchEvent(new Event('focus'));
-    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
-  });
-  expect(global.fetch).toHaveBeenCalledTimes(1);
+/** Lets reads already answered land. */
+const settle = () => act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+/** The reader comes back to the page `afterMs` later; a browser sends both events. */
+async function comeBack(afterMs: number) {
+  await act(async () => { jest.advanceTimersByTime(afterMs); });
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  window.dispatchEvent(new Event('focus'));
+  await settle();
+}
+const shown = () => Array.from(screen.getByRole('region', { name: 'What is running on the floor' }).querySelectorAll('p'), (p) => p.textContent);
 
-  let signal: AbortSignal | undefined;
-  global.fetch = jest.fn((_url: unknown, init?: RequestInit) => {
-    signal = init?.signal ?? undefined;
-    return new Promise(() => {});
-  }) as unknown as typeof fetch;
-  const { unmount } = render(<OnTheFloorClassesLine reader="board" />);
-  unmount();
-  expect(signal?.aborted).toBe(true);
+describe('REREAD-6 (12C-F2): read when the page opens and on return, never on a timer', () => {
+  beforeEach(() => { jest.useFakeTimers(); });
+
+  test('no timer reads it; a return reads it once and shows the new answer', async () => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    await act(async () => { jest.advanceTimersByTime(25 * 60 * 60 * 1000); });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    respond(200, { ...BOARD, total: { status: 'available', count: 9 } });
+    await comeBack(5000);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(shown().at(-1)).toBe('On the floor now: 9');
+  });
+
+  test.each([
+    ['fails', () => respond(500, {})],
+    ['has no network', () => { global.fetch = jest.fn(async () => { throw new TypeError('network'); }) as unknown as typeof fetch; }],
+  ])('a re-read that %s takes the old line down; the next good one brings it back', async (_label, arrange) => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    arrange();
+    await comeBack(5000);
+    expect(shown()).toEqual([FAILED]);
+    respond(200, BOARD);
+    await comeBack(5000);
+    expect(shown().at(-1)).toBe('On the floor now: 7');
+  });
+
+  test('a re-read with no answer takes the old line down after 15 seconds; its late answer is still shown', async () => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    let release: (response: Response) => void = () => undefined;
+    global.fetch = jest.fn(() => new Promise<Response>((resolve) => { release = resolve; })) as unknown as typeof fetch;
+    await comeBack(5000);
+    await act(async () => { jest.advanceTimersByTime(14_999); });
+    expect(shown().at(-1)).toBe('On the floor now: 7');
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(shown()).toEqual([FAILED]);
+    release({ ok: true, status: 200, json: async () => ({ ...BOARD, total: { status: 'available', count: 8 } }) } as Response);
+    await settle();
+    expect(shown().at(-1)).toBe('On the floor now: 8');
+  });
+
+  test('returning again and again with no answer does not keep the old line up', async () => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+    await comeBack(5000);
+    await comeBack(10_000);
+    await act(async () => { jest.advanceTimersByTime(5_000); });
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(shown()).toEqual([FAILED]);
+  });
+
+  test('leaving the page cancels the read', async () => {
+    let signal: AbortSignal | undefined;
+    global.fetch = jest.fn((_url: unknown, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise(() => {});
+    }) as unknown as typeof fetch;
+    const { unmount } = render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
 });
 
 test('a neutral line at the floor size: no warning or hold colour', async () => {

@@ -1513,6 +1513,91 @@ describe('Athlete Safety (lane AS-5)', () => {
       });
     });
 
+    // REREAD-6 (21E-F4): a re-read with no answer never leaves the old hold or clearance up as current.
+    describe('a re-read on return that gets no answer', () => {
+      const CLEARED_NOW = { ok: true, status: { athlete_id: 'ath-1', status: 'cleared', effective_at: '2026-09-01T14:00:00.000Z', expires_at: null }, effectiveStatus: 'cleared' };
+      const HOLD_SINCE = 'Training hold not checked since Oct 1, 2026, 11:00 AM.';
+      const CLEARANCE_SINCE = 'Clearance not checked since Oct 1, 2026, 11:00 AM.';
+      const badgeText = () => section().querySelector('.badge')?.textContent;
+      const advance = async (ms: number) => {
+        await act(async () => { jest.advanceTimersByTime(ms); });
+        await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+      };
+      const comeBack = async () => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        await advance(0);
+      };
+      let answering: typeof fetch;
+      /** From here on, reads whose address holds one of `parts` never answer, as on a dead network. */
+      const silence = (...parts: string[]) => {
+        global.fetch = jest.fn((url: string, init?: RequestInit) => (parts.some((part) => String(url).includes(part))
+          ? new Promise<Response>((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); })
+          : (answering as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init))) as unknown as typeof fetch;
+      };
+
+      beforeEach(async () => {
+        jest.useFakeTimers();
+        jest.setSystemTime(new Date('2026-10-01T15:00:00.000Z'));
+        holdsReply = { ok: true, holds: [HOLD] };
+        clearanceReply = CLEARED_NOW;
+        answering = global.fetch;
+        await openAthlete();
+        await within(section()).findByText('TRAINING HOLD');
+        expect(badgeText()).toBe('✓cleared');
+        expect(section().textContent).not.toContain('not checked since');
+        jest.setSystemTime(new Date('2026-10-01T17:00:00.000Z'));
+      });
+      afterEach(() => { jest.useRealTimers(); });
+
+      test('both are said as unread after 15 seconds, with the time each was last answered; the next answer clears that', async () => {
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        await advance(14_000);
+        expect(badgeText()).toBe('✓cleared');
+        await advance(1_000);
+        expect(badgeText()).toBe('▲unavailable');
+        expect(within(section()).queryByText('TRAINING HOLD')).toBeNull();
+        expect(within(section()).getByText(UNREAD)).toBeTruthy();
+        expect(within(section()).getByText(HOLD_SINCE)).toBeTruthy();
+        expect(within(section()).getByText(CLEARANCE_SINCE)).toBeTruthy();
+
+        global.fetch = answering;
+        await comeBack();
+        expect(within(section()).getByText('TRAINING HOLD')).toBeTruthy();
+        expect(badgeText()).toBe('✓cleared');
+        expect(section().textContent).not.toContain('not checked since');
+      });
+
+      test('one answered and one not: only the silent one is said as unread', async () => {
+        silence('/medical-status');
+        await comeBack();
+        await advance(15_000);
+        expect(badgeText()).toBe('▲unavailable');
+        expect(within(section()).getByText(CLEARANCE_SINCE)).toBeTruthy();
+        expect(within(section()).getByText('TRAINING HOLD')).toBeTruthy();
+        expect(within(section()).queryByText(HOLD_SINCE)).toBeNull();
+      });
+
+      test('coming back again and again does not start the wait over', async () => {
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        await advance(10_000);
+        await comeBack();
+        await advance(5_000);
+        expect(badgeText()).toBe('▲unavailable');
+        expect(within(section()).getByText(HOLD_SINCE)).toBeTruthy();
+      });
+
+      test('a re-read that fails says since when, too', async () => {
+        holdsStatus = 500;
+        clearanceStatus = 500;
+        await comeBack();
+        expect(within(section()).getByText(HOLD_SINCE)).toBeTruthy();
+        expect(within(section()).getByText(CLEARANCE_SINCE)).toBeTruthy();
+      });
+    });
+
     // The board's surface rule (owner decision 2026-08-15): what the athlete reads, and nothing else.
     test('only what the athlete reads is shown: no staff reason, category, lift note, account or hold id reaches the page', async () => {
       holdsReply = { ok: true, holds: [{ ...HOLD, ...STAFF_ONLY, hold_id: 'STAFF-ONLY-hold-id' }] };

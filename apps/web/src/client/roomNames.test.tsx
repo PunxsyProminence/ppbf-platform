@@ -4,11 +4,11 @@
 
 import { act, cleanup, render, screen } from '@testing-library/react';
 
-import { DEFAULT_ROOM_NAMES, resetRoomNamesForTests, roomNameLookup, useRoomNames } from './roomNames';
+import { DEFAULT_ROOM_NAMES, refreshRoomNames, resetRoomNamesForTests, roomNameLookup, useRoomNames } from './roomNames';
 import { ROOM_NAME_DEFAULTS } from '@/src/shared/roomNames';
 
 /*
- * The browser's room names (lane W4-9, RN-2): one read per sign-in, shared by
+ * The browser's room names (lane W4-9, RN-2): one read per sign-in and one on each return, shared by
  * every screen; the defaults until it answers, when signed out, and when it
  * fails; only keys on the list the gym has changed are taken from the answer.
  */
@@ -230,4 +230,113 @@ test('only keys on the list, changed by the gym, are taken from the answer', asy
   render(<Probe id="a" />);
   await settle();
   expect(screen.getByTestId('a').textContent).toBe(`Lobby|${ROOM_NAME_DEFAULTS['room:clinic']}|${ROOM_NAME_DEFAULTS['card:my-corner']}`);
+});
+
+describe('REREAD-6 (18C-F9): read again on return', () => {
+  const lobby = answer({ 'place:front-desk': { name: 'Lobby', is_default: false } });
+  const reception = answer({ 'place:front-desk': { name: 'Reception', is_default: false } });
+  const deskName = () => screen.getByTestId('a').textContent?.split('|')[0];
+  let now = 0;
+  beforeEach(() => {
+    now = 5_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+  /** A browser sends both events on a return. */
+  async function comeBack() {
+    now += 5_000;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle();
+  }
+  async function open(fetchMock: jest.Mock) {
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<Probe id="a" />);
+    await settle();
+    expect(deskName()).toBe('Lobby');
+  }
+
+  test('a rename made elsewhere shows on return, with one read for the visibility and focus pair', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(reception);
+    await open(fetchMock);
+    await comeBack();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(deskName()).toBe('Reception');
+  });
+
+  test('a name put back to its default goes back to the default', async () => {
+    await open(jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(answer({})));
+    await comeBack();
+    expect(screen.getByTestId('a').textContent).toBe(DEFAULTS_TEXT);
+  });
+
+  test('a hidden page reads nothing', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(lobby);
+    await open(fetchMock);
+    const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await comeBack();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    visibility.mockRestore();
+  });
+
+  test('a failed re-read keeps the names, also when a later screen retries, and the next return reads again', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(lobby).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(reception);
+    await open(fetchMock);
+    await comeBack();
+    expect(deskName()).toBe('Lobby');
+    now += 30_000;
+    render(<Probe id="b" />);
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(deskName()).toBe('Lobby');
+    await comeBack();
+    expect(deskName()).toBe('Reception');
+  });
+
+  test('an older re-read that answers late does not replace a newer one', async () => {
+    let release: (response: Response) => void = () => {};
+    await open(jest.fn().mockResolvedValueOnce(lobby)
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }))
+      .mockResolvedValueOnce(reception));
+    await comeBack();
+    await comeBack();
+    expect(deskName()).toBe('Reception');
+    release(lobby);
+    await settle();
+    expect(deskName()).toBe('Reception');
+  });
+
+  test('a re-read still out at sign-out never lands in the next sign-in, even in the same role', async () => {
+    let release: (response: Response) => void = () => {};
+    await open(jest.fn().mockResolvedValueOnce(lobby)
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }))
+      .mockImplementationOnce(() => new Promise(() => {})));
+    await comeBack();
+    act(() => {
+      session = null;
+      for (const listener of sessionListeners) listener();
+    });
+    signIn('coach', 2_000);
+    await settle();
+    release(reception);
+    await settle();
+    expect(screen.getByTestId('a').textContent).toBe(DEFAULTS_TEXT);
+  });
+
+  test('refreshRoomNames reads at once; signed out it reads nothing', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(reception);
+    await open(fetchMock);
+    act(() => refreshRoomNames());
+    await settle();
+    expect(deskName()).toBe('Reception');
+    act(() => {
+      session = null;
+      for (const listener of sessionListeners) listener();
+    });
+    refreshRoomNames();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
