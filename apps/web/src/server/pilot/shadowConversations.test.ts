@@ -401,24 +401,11 @@ describe('listOwnRememberedFacts: a person reads their own SHADOW memory', () =>
   });
 });
 
-/**
- * The one exchange behind a human-review ticket (OD-2026-10-07-009 question
- * card 2 item 4, "That one exchange"). What is pinned: the ticket is the only
- * handle, every message read is bounded by the ticket's own organization and
- * conversation, exactly one assistant row and at most one user row are
- * selected, and the audit row goes on the same transaction before the words
- * are returned.
- *
- * MUTATION PROOF (run by hand, 2026-10-08): dropping `and conversation_id = $2`
- * from the assistant read, or `limit 1` / `role = 'user'` from the user read,
- * or widening either to the whole conversation, fails the predicate
- * assertions below. A read that answered with a neighbour would need a
- * statement this test does not permit.
- */
 describe('listHumanReviews: who a ticket is about, by recorded name and role (U-14)', () => {
   const row = (overrides: Record<string, unknown> = {}) => ({
     review_id: 'r-1', conversation_id: null, account_id: 'login-a@example.test', category: 'c', severity: 'high',
     summary: 's', status: 'open', metadata: {}, reviewed_by: null, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
+    answer_created_at: null,
     person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
     reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
     ...overrides,
@@ -472,7 +459,48 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     }
   });
 
-  it('gives the age band only from an athlete record, at the time of the ticket, and a missing date of birth is never adult', async () => {
+  it('finds the answer the ticket names as the exchange read does: its uuid-shaped metadata id, its conversation, its organization', async () => {
+    mockedQuery.mockResolvedValueOnce([]);
+    await listHumanReviews('org-a', 'open');
+    const [sql, params] = mockedQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toMatch(/ans\.message_id = case when q\.metadata->>'assistantMessageId' ~\* \$5\s+then \(q\.metadata->>'assistantMessageId'\)::uuid end/);
+    expect(sql).toMatch(/ans\.conversation_id = q\.conversation_id/);
+    expect(sql).toMatch(/ans\.organization_id = q\.organization_id/);
+    expect(sql).toMatch(/ans\.role = 'assistant'/);
+    // The same shape loadHumanReviewExchange checks before it reads (UUID_SHAPE), matched case-insensitively.
+    expect(params[4]).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
+  });
+
+  it("reads the age band at the named answer's time, as the exchange panel does, so the night before an 18th birthday stays a minor's", async () => {
+    // 18 on 2026-06-01 in the gym's zone (America/New_York, EDT, UTC-4): the answer is at 23:59 on
+    // 31 May, the ticket written two minutes later, at 00:01 on the birthday. The exchange panel
+    // reads the answer's time (loadHumanReviewExchange); so must the list.
+    mockedQuery.mockResolvedValueOnce([
+      row({
+        review_id: 'edge',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        answer_created_at: new Date('2026-06-01T03:59:00Z'),
+        created_at: new Date('2026-06-01T04:01:00Z'),
+      }),
+      // A ticket that names no stored answer falls back to its own time.
+      row({
+        review_id: 'no-answer',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        answer_created_at: null,
+        created_at: new Date('2026-06-01T04:01:00Z'),
+      }),
+    ]);
+    const reviews = await listHumanReviews('org-a', 'open');
+    expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
+      ['edge', 'under_18'],
+      ['no-answer', 'adult'],
+    ]);
+    expect(Object.keys(reviews[0])).not.toContain('answer_created_at');
+  });
+
+  it('gives the age band only from an athlete record, at the time of the ticket when it names no answer, and a missing date of birth is never adult', async () => {
     mockedQuery.mockResolvedValueOnce([
       // 18 on 2026-06-01: a minor when the ticket was written, whatever the date today.
       row({ review_id: 'minor-then', person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', created_at: new Date('2026-05-31T16:00:00Z') }),
@@ -508,6 +536,20 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
   });
 });
 
+/**
+ * The one exchange behind a human-review ticket (OD-2026-10-07-009 question
+ * card 2 item 4, "That one exchange"). What is pinned: the ticket is the only
+ * handle, every message read is bounded by the ticket's own organization and
+ * conversation, exactly one assistant row and at most one user row are
+ * selected, and the audit row goes on the same transaction before the words
+ * are returned.
+ *
+ * MUTATION PROOF (run by hand, 2026-10-08): dropping `and conversation_id = $2`
+ * from the assistant read, or `limit 1` / `role = 'user'` from the user read,
+ * or widening either to the whole conversation, fails the predicate
+ * assertions below. A read that answered with a neighbour would need a
+ * statement this test does not permit.
+ */
 describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () => {
   const REVIEW_ID = '7b0d2c7e-5c6a-4f8e-9c3d-2a1b4c5d6e7f';
   const CONVERSATION_ID = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';

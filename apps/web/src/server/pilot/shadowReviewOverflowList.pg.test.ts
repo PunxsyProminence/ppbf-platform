@@ -505,6 +505,47 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(Object.keys(page.body.reviews?.[0] ?? {}).filter((key) => /^person_|_(athlete|staff|parent)_name$|_dob$/.test(key))).toEqual([]);
   });
 
+  test("the list and the exchange panel read the same age band at the night before an 18th birthday", async () => {
+    // 18 on 2026-06-01 in the gym's zone (EDT, UTC-4). The answer is at 23:59 on 31 May; the
+    // ticket is written after midnight. Both screens must read the answer's time.
+    const client = await freshDatabase('review_names_birthday');
+    await seedPeople(client);
+    await client.query(
+      `update pilot.athletes set dob = '2008-06-01' where organization_id = $1 and athlete_id = $2`,
+      [ORG_A, ATHLETE_ID],
+    );
+    const conversationId = '00000000-0000-4000-8000-00000000b1d7';
+    const userMessageId = '00000000-0000-4000-8000-0000000000b1';
+    const assistantMessageId = '00000000-0000-4000-8000-0000000000b2';
+    await client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title)
+       values ($1, $2, $3, 'chat')`,
+      [conversationId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ($1, $3, $4, $5, 'user', 'the question', null, '2026-06-01 03:58:59.999999+00'),
+              ($2, $3, $4, $5, 'assistant', 'the answer', 'ok', '2026-06-01 03:59:00+00')`,
+      [userMessageId, assistantMessageId, conversationId, ORG_A, ATHLETE],
+    );
+    const reviewId = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'birthday edge', { metadata: { assistantMessageId } }),
+      conversationId,
+    });
+    await client.query(
+      `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:01:00+00' where review_id = $1`,
+      [reviewId],
+    );
+
+    signIn(ADMIN_A, ORG_A);
+    const [row] = (await list('?status=open')).body.reviews ?? [];
+    expect(row).toEqual(expect.objectContaining({ review_id: reviewId, account_age_band: 'under_18' }));
+    expect(Object.keys(row ?? {})).not.toContain('answer_created_at');
+
+    const exchange = await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`));
+    expect((await exchange.json()).exchange.subject.ageBand).toBe('under_18');
+  });
+
   test('whoever last touched a ticket is named the same way', async () => {
     const client = await freshDatabase('review_names_reviewer');
     await seedPeople(client);

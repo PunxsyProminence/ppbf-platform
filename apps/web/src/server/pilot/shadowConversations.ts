@@ -1615,19 +1615,23 @@ type PersonColumns<P extends string> = {
 /**
  * The age band of the person a ticket is about, when their record carries a date of birth: only
  * an athlete record does. Read as loadHumanReviewExchange reads it (isMinor; a missing date of
- * birth is 'age_not_on_record', never adult), at the moment the ticket was written. An athlete
- * login whose record cannot be read here (none, or deleted) is 'age_not_on_record' too, which the
- * screen reads as under 18 (OD-2026-10-04-010). Null for anyone else (a guardian, a coach).
+ * birth is 'age_not_on_record', never adult) and AT THE SAME INSTANT: the time of the answer the
+ * ticket names, so the list and the exchange panel never disagree about the same words. The
+ * ticket is written after that answer, so on the night before an 18th birthday the ticket's own
+ * time can already read adult for a minor's words. Only a ticket that names no stored answer
+ * falls back to its own time. An athlete login whose record cannot be read here (none, or
+ * deleted) is 'age_not_on_record' too, which the screen reads as under 18 (OD-2026-10-04-010).
+ * Null for anyone else (a guardian, a coach).
  */
 function reviewTicketAgeBand(
   role: string | null,
   athleteName: string | null,
   dob: string | null,
-  createdAt: Date | string,
+  at: Date | string,
 ): ShadowReviewSubjectAgeBand | null {
   if (athleteName === null) return role === 'athlete' ? 'age_not_on_record' : null;
   if (!dob) return 'age_not_on_record';
-  return isMinor(dob, new Date(createdAt)) ? 'under_18' : 'adult';
+  return isMinor(dob, new Date(at)) ? 'under_18' : 'adult';
 }
 
 /** A ticket as the review screen reads it: the row, plus who it is about and who last touched it, by recorded name and role. */
@@ -1668,9 +1672,24 @@ export async function listHumanReviews(
     );
     if (!cursor[0]) throw new ShadowReviewCursorNotFound();
   }
-  const rows = await query<HumanReviewRow & PersonColumns<'person'> & { person_athlete_dob: string | null } & PersonColumns<'reviewer'>>(
+  const rows = await query<
+    HumanReviewRow
+    & PersonColumns<'person'>
+    & { person_athlete_dob: string | null; answer_created_at: Date | string | null }
+    & PersonColumns<'reviewer'>
+  >(
+    // answer_created_at: the answer the ticket names, found exactly as loadHumanReviewExchange
+    // finds it (the metadata's assistantMessageId, only when it is uuid-shaped, in the ticket's
+    // own conversation and organization), for the age band (reviewTicketAgeBand).
     `select q.review_id, q.conversation_id, q.account_id, q.category, q.severity, q.summary,
             q.status, q.metadata, q.reviewed_by, q.reviewed_at, q.created_at,
+            (select ans.created_at
+               from pilot.shadow_chat_messages ans
+              where ans.message_id = case when q.metadata->>'assistantMessageId' ~* $5
+                                          then (q.metadata->>'assistantMessageId')::uuid end
+                and ans.conversation_id = q.conversation_id
+                and ans.organization_id = q.organization_id
+                and ans.role = 'assistant') as answer_created_at,
             ${reviewPersonColumnsSql('account_id', 'person')},
             ${reviewPersonColumnsSql('reviewed_by', 'reviewer')}
      from pilot.shadow_human_review_queue q
@@ -1685,10 +1704,11 @@ export async function listHumanReviews(
        q.created_at asc,
        q.review_id asc
      limit ${SHADOW_REVIEW_PAGE_SIZE}`,
-    [organizationId, status, allowance, after],
+    [organizationId, status, allowance, after, UUID_SHAPE.source],
   );
   return rows.map((row) => {
     const {
+      answer_created_at,
       person_role, person_athlete_name, person_athlete_dob, person_staff_name, person_parent_name,
       reviewer_role, reviewer_athlete_name, reviewer_staff_name, reviewer_parent_name,
       ...review
@@ -1700,7 +1720,9 @@ export async function listHumanReviews(
         athlete_name: person_athlete_name, staff_name: person_staff_name, parent_name: person_parent_name,
       }),
       account_role: person_role,
-      account_age_band: reviewTicketAgeBand(person_role, person_athlete_name, person_athlete_dob, review.created_at),
+      account_age_band: reviewTicketAgeBand(
+        person_role, person_athlete_name, person_athlete_dob, answer_created_at ?? review.created_at,
+      ),
       reviewer_name: touched
         ? recordedReviewPersonName({
           athlete_name: reviewer_athlete_name, staff_name: reviewer_staff_name, parent_name: reviewer_parent_name,
