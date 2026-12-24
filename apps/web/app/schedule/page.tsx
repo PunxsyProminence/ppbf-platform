@@ -26,7 +26,7 @@ import {
   weeklyClassDates,
   type WeeklyRepeat,
 } from '@/src/shared/weeklyClassDates';
-import { coachDisplayNameFor, deriveCoachDisplayName } from '@/src/shared/coachDisplayName';
+import { coachDisplayNameFor, deriveCoachDisplayName, numberSameNames } from '@/src/shared/coachDisplayName';
 import { roleWords } from '@/src/shared/roleWords';
 import BackHome from '@/components/BackHome';
 import ArmedButton from '@/components/ArmedButton';
@@ -77,7 +77,7 @@ type SchedulerClass = {
 type CoachOption = {
   account_id: string;
   label: string;
-  login: string;
+  active: boolean;
   addedAt?: string | null;
 };
 
@@ -549,39 +549,39 @@ function classesScheduledWords(count: number, planName: string | null): string {
   return planName ? `Class scheduled${plan}.` : 'Class scheduled successfully.';
 }
 
-function coachOptionsFrom(members: unknown): CoachOption[] {
-  if (!Array.isArray(members)) return [];
-  const options = coachOptionRows(members);
-  // Two coaches whose names read the same are numbered, and dated by when the
-  // account was added so an admin can tell which is which (UI walk U-15);
-  // never told apart by their sign-in address (OD-2026-10-06-025).
-  return options.map((option) => {
-    const same = options.filter((other) => other.label === option.label);
-    if (same.length < 2) return option;
-    const added = formatGymDateShort(option.addedAt);
-    const which = `${same.indexOf(option) + 1} of ${same.length}${added ? `, added ${added}` : ''}`;
-    return { ...option, label: `${option.label} (${which})` };
-  });
+/** The labels for one picker, numbered over exactly the options it lists (UI walk U-15);
+ *  never told apart by their sign-in address (OD-2026-10-06-025). */
+function numberCoaches(rows: CoachOption[]): CoachOption[] {
+  const labels = numberSameNames(rows.map((row) => ({ name: row.label, added: formatGymDateShort(row.addedAt) })));
+  return rows.map((row, index) => ({ ...row, label: labels[index] }));
 }
 
-function coachOptionRows(members: unknown[]): CoachOption[] {
+/** Every coach on the staff list, unnumbered. One who is not active is kept so that a class
+ *  they still hold can name them; the pickers offer the active ones only. */
+function coachRowsFrom(members: unknown): CoachOption[] {
+  if (!Array.isArray(members)) return [];
   return members.flatMap((raw): CoachOption[] => {
     const member = raw as { account_id?: unknown; login_email?: unknown; staff_display_name?: unknown; role?: unknown; active_flag?: unknown; membership_active?: unknown; created_at?: unknown };
     if (
       member.role !== 'coach'
-      || member.active_flag === false
-      || member.membership_active === false
       || typeof member.account_id !== 'string'
       || member.account_id === ''
     ) {
       return [];
     }
-    const login = typeof member.login_email === 'string' && member.login_email !== '' ? member.login_email : member.account_id;
+    const email = typeof member.login_email === 'string' && member.login_email !== '' ? member.login_email : null;
+    // An account id names someone only when it is itself a login address.
+    const login = email ?? (member.account_id.includes('@') ? member.account_id : null);
     // Names only, never the sign-in address (OD-2026-10-06-025, "Show coach name, hide ID");
     // the name the gym typed first (Q1 part B).
     const typed = typeof member.staff_display_name === 'string' ? member.staff_display_name : null;
     const addedAt = typeof member.created_at === 'string' ? member.created_at : null;
-    return [{ account_id: member.account_id, label: coachDisplayNameFor(typed, login), login, addedAt }];
+    return [{
+      account_id: member.account_id,
+      label: coachDisplayNameFor(typed, login, member.account_id),
+      active: member.active_flag !== false && member.membership_active !== false,
+      addedAt,
+    }];
   });
 }
 
@@ -696,7 +696,8 @@ export default function SchedulerPage() {
     Record<string, { startAt?: string; lengthMinutes?: string; location?: string }>
   >({});
   // The admin's coach list (#1536): picked by name, never typed as an id.
-  const [coachOptions, setCoachOptions] = useState<CoachOption[]>([]);
+  const [coachRows, setCoachRows] = useState<CoachOption[]>([]);
+  const coachOptions = numberCoaches(coachRows.filter((row) => row.active));
   const [coachesState, setCoachesState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   // A class whose Cancel Class was pressed once: the second press cancels it.
   const [confirmCancelClassId, setConfirmCancelClassId] = useState('');
@@ -942,10 +943,10 @@ export default function SchedulerPage() {
           const staffRes = await fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include' });
           if (!staffRes.ok) throw new Error('staff');
           const staff = (await staffRes.json()) as { members?: unknown };
-          setCoachOptions(coachOptionsFrom(staff.members));
+          setCoachRows(coachRowsFrom(staff.members));
           setCoachesState('loaded');
         } catch {
-          setCoachOptions([]);
+          setCoachRows([]);
           setCoachesState('unavailable');
         }
       }
@@ -1717,7 +1718,13 @@ export default function SchedulerPage() {
     const id = (field: string) => `edit-class-${field}`;
     const coachChoices = coachOptions.some((option) => option.account_id === form.opened.coach_account_id)
       ? coachOptions
-      : [{ account_id: form.opened.coach_account_id, label: staffName(form.opened.coach_account_id) }, ...coachOptions];
+      // The class's coach is not among the active ones: listed first, and the whole list is
+      // numbered again so no two options read the same.
+      : numberCoaches([
+        coachRows.find((row) => row.account_id === form.opened.coach_account_id)
+          ?? { account_id: form.opened.coach_account_id, label: staffName(form.opened.coach_account_id), active: false, addedAt: null },
+        ...coachRows.filter((row) => row.active),
+      ]);
     return (
       <form
         className="w-full"

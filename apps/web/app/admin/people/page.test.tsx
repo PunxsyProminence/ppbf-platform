@@ -1495,6 +1495,26 @@ describe('the Add Athlete coach picker names coaches', () => {
     expect(labels.join(' ')).not.toMatch(/@|acct-|alex\.|example/);
   });
 
+  test('a stored address or account id is not shown, and a typed look-alike of a label stays distinct', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        { ...coach('acct-1', 'pat.lee@example.com', 'someone@example.com'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-2', 'sam.ruiz@example.com', 'acct-2'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-3', 'sam.ruiz+b@example.com', null), created_at: '2026-03-02T17:00:00.000Z' },
+        coach('acct-4', 'other@example.com', 'Sam Ruiz (1 of 2, added Jan 15, 2026)'),
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels[1]).toBe('Pat Lee');
+    expect(new Set(labels).size).toBe(5);
+    expect(labels.join(' ')).not.toMatch(/@|acct-/);
+  });
+
   test('a "+tag" login reads as a name, numbered if shared, never the tag or the account id (U-06)', async () => {
     global.fetch = fetchMock({
       roster: ROSTER,

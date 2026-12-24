@@ -64,6 +64,7 @@ function installFetchMock(options: {
   registrations?: unknown[];
   post?: (body: Record<string, unknown>) => PostAnswer;
   readFails?: () => boolean;
+  members?: unknown[];
 }): jest.Mock {
   const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -79,7 +80,7 @@ function installFetchMock(options: {
     if (url.endsWith('/api/pilot/admin/staff')) {
       return json({
         ok: true,
-        members: [
+        members: options.members ?? [
           { account_id: 'account-coach', staff_display_name: 'Coach One', role: 'coach' },
           { account_id: 'account-coach-2', staff_display_name: 'Coach Two', role: 'coach' },
         ],
@@ -832,3 +833,32 @@ describe('two lost replies in a row (OVERWATCH on #2761)', () => {
   });
 });
 
+
+describe('the Edit class coach list reads no two options the same', () => {
+  const member = (account_id: string, extra: Record<string, unknown> = {}) => ({
+    account_id, role: 'coach', staff_display_name: null, active_flag: true, membership_active: true, ...extra,
+  });
+
+  const optionsFor = async (members: unknown[]) => {
+    installFetchMock({ role: 'organization_admin', members, classes: () => [classRow('c1', 'Boxing Basics')] });
+    await renderPage();
+    const picker = await within(openEdit('Boxing Basics')).findByLabelText('Class coach');
+    await within(picker).findAllByRole('option', { name: /Dave|Your coach/ });
+    return within(picker).getAllByRole('option').map((option) => option.textContent);
+  };
+
+  test("an inactive class coach and an active one whose logins differ only by a +tag are numbered", async () => {
+    expect(await optionsFor([
+      member('account-coach', { login_email: 'dave@gym.example', active_flag: false, created_at: '2026-01-15T17:00:00.000Z' }),
+      member('account-coach-2', { login_email: 'dave+test@gym.example', created_at: '2026-03-02T17:00:00.000Z' }),
+    ])).toEqual(['Coach Dave (1 of 2, added Jan 15, 2026)', 'Coach Dave (2 of 2, added Mar 2, 2026)']);
+  });
+
+  test('a stored address or account id is never an option label', async () => {
+    const labels = await optionsFor([
+      member('account-coach', { login_email: 'dave@gym.example', staff_display_name: 'someone@gym.example' }),
+      member('account-coach-2', { staff_display_name: 'account-coach-2' }),
+    ]);
+    expect(labels).toEqual(['Coach Dave', 'Your coach']);
+  });
+});

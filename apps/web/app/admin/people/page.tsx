@@ -18,6 +18,7 @@ import { isMinor } from '@/src/lib/minorAge';
 import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
+import { bareTypedStaffName, numberSameNames } from '@/src/shared/coachDisplayName';
 import { STAFF_LIST_NAME_FLOOR, staffListNameFor } from '@/src/shared/staffListNames';
 import {
   STAFF_DISPLAY_NAME_MAX,
@@ -761,14 +762,12 @@ function PeopleConsoleContent({
      (OD-2026-10-06-025): two who read the same are numbered, and dated by when
      the account was added, as the schedule's coach picker words it. */
   const coachPickerLabels = useMemo(() => {
-    const named = coachOptions.map((coach) => ({ coach, name: staffListNameFor(coach) }));
-    return new Map(named.map(({ coach, name }) => {
-      const same = named.filter((other) => other.name === name);
-      if (same.length < 2) return [coach.account_id, name];
-      const added = formatGymDateShort(coach.created_at);
-      const which = `${same.findIndex((other) => other.coach === coach) + 1} of ${same.length}${added ? `, added ${added}` : ''}`;
-      return [coach.account_id, `${name} (${which})`];
-    }));
+    // A stored name that is this account's id is no name (bareTypedStaffName).
+    const labels = numberSameNames(coachOptions.map((coach) => ({
+      name: staffListNameFor({ ...coach, staff_display_name: bareTypedStaffName(coach.staff_display_name, coach.account_id) }),
+      added: formatGymDateShort(coach.created_at),
+    })));
+    return new Map(coachOptions.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachOptions]);
 
   // Athletes on the roster with no login yet — exactly the population path (B)

@@ -1,4 +1,33 @@
-import { bareTypedStaffName, coachDisplayNameFor, deriveCoachDisplayName, staffDisplayNameFor } from './coachDisplayName';
+import { bareTypedStaffName, coachDisplayNameFor, deriveCoachDisplayName, numberSameNames, staffDisplayNameFor } from './coachDisplayName';
+
+describe('a stored value that is an identifier is not a name (OD-2026-10-06-025)', () => {
+  test('an email address falls back to the login, then to the floor', () => {
+    expect(coachDisplayNameFor('jo@ppbf.org', 'dave.r@ppbf.org')).toBe('Coach Dave R');
+    expect(coachDisplayNameFor('Coach jo@ppbf.org', null)).toBe('Your coach');
+    expect(staffDisplayNameFor('jo@ppbf.org', 'ppbf@ppbf.org')).toBeNull();
+  });
+
+  test("the person's own account id falls back too, in any case", () => {
+    expect(coachDisplayNameFor('Acct-7f3', 'dave.r@ppbf.org', 'acct-7f3')).toBe('Coach Dave R');
+    expect(coachDisplayNameFor('Jordan', null, 'acct-7f3')).toBe('Coach Jordan');
+  });
+});
+
+describe('numberSameNames: no two labels read the same', () => {
+  test('only shared names are numbered, with the date when there is one', () => {
+    expect(numberSameNames([{ name: 'Sam', added: 'Jan 1' }, { name: 'Jo', added: 'Jan 2' }, { name: 'Sam', added: null }]))
+      .toEqual(['Sam (1 of 2, added Jan 1)', 'Jo', 'Sam (2 of 2)']);
+  });
+
+  test('a typed name that reads like a numbered label is told apart from it', () => {
+    const labels = numberSameNames([
+      { name: 'Sam', added: 'Jan 1' },
+      { name: 'Sam', added: 'Jan 2' },
+      { name: 'Sam (1 of 2, added Jan 1)', added: 'Jan 3' },
+    ]);
+    expect(new Set(labels).size).toBe(3);
+  });
+});
 
 describe('a "+tag" in the login is not part of the name (UI walk U-06)', () => {
   test('it is dropped, with everything after it', () => {
