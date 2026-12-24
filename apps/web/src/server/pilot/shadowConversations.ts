@@ -9,7 +9,12 @@ import { query, withTransaction } from './db';
 import { SERVABLE_GYM_WIDE_LIBRARY_DOCUMENT_SQL, SERVABLE_LIBRARY_SOURCE_SQL } from './libraryServability';
 import { PASSAGE_DISPLAY_RIGHTS, replayCitedPassage } from './shadowEvidence';
 import { describeFactSupport, type FactSupport } from './shadowPersonalizationGate';
-import { normalizePopulationApplicability, normalizeStudyPopulation } from './shadowStudyPopulation';
+import {
+  normalizePopulationApplicability,
+  normalizeStudyPopulation,
+  type PopulationApplicability,
+  type StudyPopulation,
+} from './shadowStudyPopulation';
 import {
   alsoCitedTiers,
   gradeableEvidence,
@@ -87,6 +92,8 @@ export interface ShadowConversationMessage {
     documentName: string;
     /** The cited passage, only within the rights rule (PASSAGE_DISPLAY_RIGHTS). */
     excerpt?: string;
+    studyPopulation: StudyPopulation;
+    populationApplicability: PopulationApplicability;
   }>;
 }
 

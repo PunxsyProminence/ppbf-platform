@@ -1393,7 +1393,9 @@ describe('a retired drill cannot be changed through a change proposal (OD-2026-1
       expect(declined.review_state).toBe('declined');
 
       // Exit two: Restore is the way a retired drill comes back, and once it is
-      // back the proposal is an ordinary one again.
+      // back the proposal is an ordinary one again. A technique drill needs a
+      // cue to be restored.
+      await updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', cues: ['Hands up'] });
       const restored = await updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', active: true });
       expect(restored?.active).toBe(true);
 

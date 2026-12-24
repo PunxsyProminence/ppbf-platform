@@ -301,6 +301,8 @@ async function promote(organizationId: string, referenceDrillId: string, name: s
     name,
     category: 'footwork',
     focus: `${name} focus.`,
+    // A restore is judged by the cue rule, so a technique drill needs one.
+    cues: ['Hands up'],
   });
   return drill.drill_id;
 }
@@ -322,8 +324,8 @@ async function refineOperational(organizationId: string, currentDrillId: string,
   await client.query(
     `insert into pilot.drills
        (organization_id, drill_id, name, category, focus, active, lineage_id,
-        supersedes_drill_id, reference_drill_id, version)
-     values ($1,$2,$3,'footwork','Focus.',true,$4,$5,$6,$7)`,
+        supersedes_drill_id, reference_drill_id, version, cues)
+     values ($1,$2,$3,'footwork','Focus.',true,$4,$5,$6,$7,array['Hands up'])`,
     [organizationId, newDrillId, rows[0].name, rows[0].lineage_id, currentDrillId, rows[0].reference_drill_id, rows[0].version + 1],
   );
   await client.query(
