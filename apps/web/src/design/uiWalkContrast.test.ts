@@ -1,3 +1,6 @@
+/**
+ * @jest-environment jsdom
+ */
 import fs from 'node:fs';
 import path from 'node:path';
 import { readDesignSystemCss, DESIGN_SYSTEM_ENTRY } from './readDesignSystemCss';
@@ -275,17 +278,76 @@ describe('the programme buttons under the card ageing overlay', () => {
   });
 });
 
-describe('the chosen programme', () => {
-  const states = read('components/AthleteAchievements.tsx').match(/\+ \(program === option\s*\? '([^']*)'\s*: '([^']*)'\)/)!;
+/** The rules outside any at-rule, in source order: what applies unlayered on a screen. */
+function topLevelRules(css: string): { selector: string; body: string }[] {
+  const found: { selector: string; body: string }[] = [];
+  let depth = 0;
+  let head = '';
+  let body = '';
+  for (const char of css.replace(/@(?:import|charset)[^;{]*;/g, '')) {
+    if (char === '{') {
+      depth += 1;
+      if (depth === 1) continue;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        if (!head.trim().startsWith('@')) found.push({ selector: head.trim(), body });
+        head = '';
+        body = '';
+        continue;
+      }
+    }
+    if (depth === 0) head += char;
+    else body += char;
+  }
+  return found;
+}
+/** Classes, attributes and pseudo-classes, then elements. No id selector reaches these buttons. */
+function weight(selector: string): number {
+  const plain = selector.replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '').replace(/:(?:is|not)\(/g, ' (');
+  const classes = plain.match(/\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+/g)?.length ?? 0;
+  const elements = plain.replace(/\.[\w-]+|\[[^\]]*\]|::?[\w-]+/g, '').match(/(?:^|[\s>+~(])[a-z]+/g)?.length ?? 0;
+  return classes * 100 + elements;
+}
+/** The box-shadow the cascade gives `element`, at rest or keyboard-focused. */
+function paintedShadow(element: Element, focused: boolean): string {
+  let won = { weight: -1, value: '' };
+  for (const rule of topLevelRules(CSS)) {
+    const value = rule.body.match(/(?:^|;)\s*box-shadow\s*:\s*([^;]+)/)?.[1].trim();
+    if (!value) continue;
+    for (const selector of rule.selector.split(/,(?![^(]*\))/).map((s) => s.trim())) {
+      if (/::|:(?:hover|active|disabled|focus-within)|:focus(?!-visible)/.test(selector)) continue;
+      if (!focused && selector.includes(':focus-visible')) continue;
+      let matches = false;
+      try { matches = element.matches(selector.replace(/:focus-visible/g, '') || '*'); } catch { matches = false; }
+      if (matches && weight(selector) >= won.weight) won = { weight: weight(selector), value };
+    }
+  }
+  return won.value;
+}
 
-  it('is marked by a ring as well as its fill, at 3:1 or better against that fill', () => {
-    const [, selected, unselected] = states;
-    const ring = selected.match(/shadow-\[inset_0_0_0_3px_var\((--[a-z0-9-]+)\)\]/)?.[1];
-    expect(ring).toBeDefined();
-    expect(unselected).not.toContain('shadow-[');
-    expect(selected).toContain(`border-[color:var(${ring})]`);
-    const face = selected.match(/bg-\[var\((--[a-z0-9-]+)\)\]/)![1];
-    expect(contrast(token(ring!), token(face))).toBeGreaterThanOrEqual(3);
+describe('the chosen programme', () => {
+  const source = read('components/AthleteAchievements.tsx');
+  const base = source.match(/'(ach-program [^']*)'\s*\+ \(program === option/)?.[1] ?? '';
+  const chosen = source.match(/\+ \(program === option\s*\? '([^']*)'/)![1];
+  const button = (pressed: boolean) => {
+    document.body.innerHTML = '<div class="ge-locker"><section class="pap pap--card tcard"><button></button></section></div>';
+    const element = document.querySelector('button')!;
+    element.className = `${base} ${chosen}`;
+    element.setAttribute('aria-pressed', String(pressed));
+    return element;
+  };
+
+  it.each([['at rest', false], ['focused', true]])('paints its ring in the real cascade, %s', (_name, focused) => {
+    const painted = paintedShadow(button(true), focused as boolean);
+    expect(painted).toContain('inset 0 0 0 3px var(--hide-950)');
+    if (focused) expect(painted).toContain('var(--focus)');
+  });
+
+  it('gives the unchosen one no ring, and the ring clears 3:1 against the chosen fill', () => {
+    expect(paintedShadow(button(false), false)).not.toContain('--hide-950');
+    const face = chosen.match(/bg-\[var\((--[a-z0-9-]+)\)\]/)![1];
+    expect(contrast(token('--hide-950'), token(face))).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -305,6 +367,10 @@ describe('the goal card on the floor', () => {
     const why = board.match(/className="([^"]*)"\s*style=\{\{ fontFamily: 'var\(--font-hand\)' \}\}\s*>\s*\{goal\.why_it_matters\}/)![1];
     const done = board.match(/className=\{\s*'([^']*)'\s*\+ \(pressed === `goal:/)![1];
     for (const classes of [title, why, done]) expect(classes.split(' ')).toContain(wraps);
+  });
+
+  it('wraps the title again on the "You did it" line', () => {
+    expect(board).toMatch(/<b className="\[overflow-wrap:anywhere\]">\{pressedGoal\.title\}<\/b>/);
   });
 
   it('sets no type below --t-md: the athlete pages are a kiosk surface (Law 5)', () => {

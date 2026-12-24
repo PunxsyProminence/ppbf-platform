@@ -325,7 +325,7 @@ export default function PersonalGoalBoard({ athleteId, readOnly = false, onChang
           screen reader. role="status" announces it. */}
       {pressedGoal && (
         <p className="tcard-earned mt-[var(--s4)]" role="status">
-          <b>{pressedGoal.title}</b>
+          <b className="[overflow-wrap:anywhere]">{pressedGoal.title}</b>
           <span>You said you would. You did.</span>
         </p>
       )}
