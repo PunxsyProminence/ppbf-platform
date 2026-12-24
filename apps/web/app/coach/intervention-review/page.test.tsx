@@ -55,6 +55,7 @@ const CHAIN_ITEM = {
       link_id: 'l-1', evidence_role: 'counterevidence', source_kind: 'training_attempt',
       source_id: 'att-9', note: 'round-3 output fell again', status: 'active', removed_reason: '',
       source_admissible: true,
+      source_record: { recorded_on: '2026-08-14T16:00:00.000Z', description: '9 reps (target 12), session' },
     },
     // A pre-gate film-study link whose proposal is not accepted: the API
     // annotates it and the page must stamp it, not hide it.
@@ -63,14 +64,38 @@ const CHAIN_ITEM = {
       source_id: 'prop-7', note: '', status: 'active', removed_reason: '',
       source_admissible: false,
       inadmissible_reason: 'film_study_not_accepted',
+      source_record: { recorded_on: '2026-08-15T16:00:00.000Z', description: 'observation not accepted' },
     },
   ],
   review: null,
 };
 
+// What the picker is given for an execution (25B-F5).
+const ELIGIBLE = {
+  records: [
+    {
+      source_kind: 'training_attempt', source_id: 'att-12', recorded_on: '2026-08-14T16:00:00.000Z',
+      description: '12 reps, session', source_admissible: true, inadmissible_reason: null,
+    },
+    {
+      source_kind: 'assessment', source_id: 'assess-4', recorded_on: '2026-08-13',
+      description: '10-m sprint: 2.1 s', source_admissible: true, inadmissible_reason: null,
+    },
+    {
+      source_kind: 'readiness', source_id: 'ready-2', recorded_on: '2026-08-12T16:00:00.000Z',
+      description: 'score 6 (energy)', source_admissible: false, inadmissible_reason: 'readiness_not_validated',
+    },
+  ],
+  more: ['assessment'],
+};
+const isPicker = (input: RequestInfo | URL) => String(input).includes('eligible_for=');
+const pickerAnswer = () => ({ ok: true, json: async () => ELIGIBLE }) as Response;
+const recordSelect = () => screen.getByLabelText('Record') as HTMLSelectElement;
+
 function mockFetch(capture: { posts: unknown[] }) {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (isPicker(input)) return pickerAnswer();
     if (url.includes('/intervention-review') && init?.method === 'POST') {
       capture.posts.push(JSON.parse(String(init.body)));
       return { ok: true, json: async () => ({ item: {} }) } as Response;
@@ -108,8 +133,10 @@ test('the chain renders in order with counterevidence visible and the unreviewed
   // The restricted rung, not the medical-stop mark (OW25-48 A; lane U1, SC2-2).
   expect(stamp.className).toContain('badge--restricted');
   expect(stamp.className).not.toContain('badge--locked');
-  expect(screen.getByText(/film study prop-7/)).toBeTruthy();
-  expect(screen.getByText(/training attempt att-9/)).toBeTruthy();
+  // The record in words, never its id (25B-F5).
+  expect(screen.getByText(/film study: observation not accepted, August 15, 2026/)).toBeTruthy();
+  expect(screen.getByText(/training attempt: 9 reps \(target 12\), session, August 14, 2026/)).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/att-9|prop-7/);
 });
 
 // Lane AS-11 (app scrub CF-15; Q4 = A): the athlete's name on a record opens
@@ -196,7 +223,9 @@ test('linking evidence posts a semantic role and typed source', async () => {
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Evidence role'), { target: { value: 'retention' } });
     fireEvent.change(screen.getByLabelText('Source kind'), { target: { value: 'assessment' } });
-    fireEvent.change(screen.getByLabelText('Source record id'), { target: { value: 'assess-4' } });
+  });
+  await act(async () => {
+    fireEvent.change(recordSelect(), { target: { value: 'assess-4' } });
   });
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
@@ -216,7 +245,9 @@ test('linking evidence posts a semantic role and typed source', async () => {
 // route does -- a removal stamps the link and the next GET returns it stamped
 // -- so "what the coach sees next" is read off a reload, not off the click.
 
-type ChainFixture = Omit<typeof CHAIN_ITEM, 'evidence'> & { evidence: Array<(typeof CHAIN_ITEM)['evidence'][number]> };
+type LinkFixture = Omit<(typeof CHAIN_ITEM)['evidence'][number], 'source_record'>
+  & { source_record: { recorded_on: string; description: string } | null };
+type ChainFixture = Omit<typeof CHAIN_ITEM, 'evidence'> & { evidence: LinkFixture[] };
 
 function unlinkServer(options: { refuse?: { status: number; error?: string }; start?: ChainFixture } = {}) {
   const patches: Array<Record<string, unknown>> = [];
@@ -301,7 +332,7 @@ describe('unlinking evidence', () => {
       { action: 'remove_evidence', link_id: 'l-1', removed_reason: "that was another athlete's round" },
     ]);
     // The row is still on the record, saying why it no longer counts...
-    expect(screen.getByText(/training attempt att-9/).textContent)
+    expect(screen.getByText(/training attempt: 9 reps/).textContent)
       .toContain("(removed: that was another athlete's round)");
     // ...the form is gone, and only the other link can still be removed.
     expect(screen.queryByRole('button', { name: 'Remove it' })).toBeNull();
@@ -319,11 +350,12 @@ describe('unlinking evidence', () => {
     const second = CHAIN_ITEM.evidence[1];
     for (const [kind, reason, words] of reasons) {
       const server = unlinkServer({
-        start: { ...CHAIN_ITEM, evidence: [{ ...second, source_kind: kind, source_id: 'x-1', inadmissible_reason: reason }] },
+        start: { ...CHAIN_ITEM, evidence: [{ ...second, source_kind: kind, source_id: 'x-1', inadmissible_reason: reason, source_record: null }] },
       });
       global.fetch = server.fetchMock;
       const { unmount } = await openPageWithUnmount();
-      const row = screen.getByText(/x-1/);
+      const row = screen.getByText(/the record is not available/);
+      expect(row.textContent).not.toContain('x-1');
       expect(row.textContent).toContain(words);
       expect(row.textContent).not.toContain('no accepted proposal');
       unmount();
@@ -338,7 +370,7 @@ describe('unlinking evidence', () => {
     global.fetch = server.fetchMock;
     await openPage();
 
-    expect(screen.getByText(/training attempt att-9/).textContent).toContain('(removed: linked twice)');
+    expect(screen.getByText(/training attempt: 9 reps/).textContent).toContain('(removed: linked twice)');
     expect(screen.getAllByRole('button', { name: 'Remove link' })).toHaveLength(1);
   });
 
@@ -355,7 +387,7 @@ describe('unlinking evidence', () => {
     expect(server.patches).toEqual([
       { action: 'remove_evidence', link_id: 'l-2', removed_reason: 'proposal was never accepted' },
     ]);
-    const row = screen.getByText(/film study prop-7/);
+    const row = screen.getByText(/film study: observation/);
     expect(row.textContent).toContain('inadmissible — no accepted proposal');
     expect(row.textContent).toContain('(removed: proposal was never accepted)');
   });
@@ -375,7 +407,7 @@ describe('unlinking evidence', () => {
     expect(server.patches).toHaveLength(1);
     expect(screen.getByRole('alert').textContent).toContain(shown);
     expect(screen.getByRole('alert').textContent).toContain('Failed');
-    expect(screen.getByText(/training attempt att-9/).textContent).not.toContain('(removed');
+    expect(screen.getByText(/training attempt: 9 reps/).textContent).not.toContain('(removed');
     // Still open with what was typed, so nothing has to be re-entered.
     expect((screen.getByLabelText('Why does this no longer count? (required)') as HTMLInputElement).value)
       .toBe('not mine to remove');
@@ -407,15 +439,16 @@ describe('unlinking evidence', () => {
     // No open form inviting a second removal, which the server would answer 404...
     expect(screen.queryByRole('button', { name: 'Remove it' })).toBeNull();
     // ...and the link reads as the server left it, though the reload never came back.
-    expect(screen.getByText(/training attempt att-9/).textContent).toContain('(removed: linked the wrong attempt)');
+    expect(screen.getByText(/training attempt: 9 reps/).textContent).toContain('(removed: linked the wrong attempt)');
     expect(screen.getAllByRole('button', { name: 'Remove link' })).toHaveLength(1);
     // The other link is untouched.
-    expect(screen.getByText(/film study prop-7/).textContent).not.toContain('(removed');
+    expect(screen.getByText(/film study: observation/).textContent).not.toContain('(removed');
   });
 
   test('linking evidence shares that handling: saved while the reload fails closes the form and says saved', async () => {
     let saved = false;
-    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isPicker(input)) return pickerAnswer();
       if (init?.method === 'POST') {
         saved = true;
         return { ok: true, json: async () => ({ item: {} }) } as Response;
@@ -427,7 +460,7 @@ describe('unlinking evidence', () => {
 
     await click('Link evidence');
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Source record id'), { target: { value: 'att-12' } });
+      fireEvent.change(recordSelect(), { target: { value: 'att-12' } });
     });
     await click('Link it');
 
@@ -690,6 +723,7 @@ describe('WRONGREC-1 a form belongs to the execution it was opened for', () => {
   function twoAthletesFetch(capture: { posts: Array<Record<string, unknown>> }) {
     return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (isPicker(input)) return pickerAnswer();
       if (url.includes('/intervention-review') && init?.method === 'POST') {
         capture.posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
         return { ok: true, json: async () => ({ item: {} }) } as Response;
@@ -759,18 +793,99 @@ describe('WRONGREC-1 a form belongs to the execution it was opened for', () => {
       fireEvent.click(within(itemOf('First Athlete')).getByRole('button', { name: 'Link evidence' }));
     });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Source record id'), { target: { value: 'first-athlete-attempt' } });
+      fireEvent.change(recordSelect(), { target: { value: 'att-12' } });
       fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'First athlete note' } });
     });
     await act(async () => {
       fireEvent.click(within(itemOf('Second Athlete')).getByRole('button', { name: 'Link evidence' }));
     });
-    expect((screen.getByLabelText('Source record id') as HTMLInputElement).value).toBe('');
+    expect(recordSelect().value).toBe('');
     expect((screen.getByLabelText('Note') as HTMLInputElement).value).toBe('');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
     });
     // An empty source is refused on the page, so nothing is linked at all.
     expect(capture.posts).toHaveLength(0);
+  });
+});
+
+describe('25B-F5 the record is picked from a list, never typed', () => {
+  async function openPicker(answer: (executionId: string) => Promise<Response>, items: unknown[] = [CHAIN_ITEM]) {
+    const asked: string[] = [];
+    const posts: unknown[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isPicker(input)) {
+        const executionId = new URL(String(input), 'http://localhost').searchParams.get('eligible_for')!;
+        asked.push(executionId);
+        return answer(executionId);
+      }
+      if (init?.method === 'POST') posts.push(JSON.parse(String(init.body)));
+      return { ok: true, json: async () => ({ items }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<InterventionReviewPage />); });
+    await screen.findAllByText('Decision');
+    await click('Link evidence');
+    return { asked, posts };
+  }
+  const optionTexts = () => within(recordSelect()).getAllByRole('option').map((option) => option.textContent);
+  const chooseKind = (value: string) => act(async () => {
+    fireEvent.change(screen.getByLabelText('Source kind'), { target: { value } });
+  });
+
+  test('the list is asked for by execution and shows each record of the kind in words, with no id on screen', async () => {
+    const { asked } = await openPicker(async () => pickerAnswer());
+    expect(asked).toEqual(['ex-1']);
+    expect(recordSelect().tagName).toBe('SELECT');
+    expect(optionTexts()).toEqual(['Choose a record', '12 reps, session, August 14, 2026']);
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+
+    await chooseKind('assessment');
+    // A date-only value keeps its own calendar day.
+    expect(optionTexts()).toEqual(['Choose a record', '10-m sprint: 2.1 s, August 13, 2026']);
+    expect(screen.getByText('Showing the newest 1. Older assessment records are not listed.')).toBeTruthy();
+
+    await chooseKind('readiness');
+    expect(optionTexts()[1]).toBe('score 6 (energy), August 12, 2026 (inadmissible: readiness method not validated)');
+
+    await chooseKind('film_study');
+    expect(optionTexts()).toEqual(['No film study records for this athlete']);
+    expect(recordSelect().disabled).toBe(true);
+    expect(document.body.textContent).not.toMatch(/att-12|assess-4|ready-2/);
+  });
+
+  test('changing the kind clears the choice, and linking with nothing chosen sends nothing', async () => {
+    const { posts } = await openPicker(async () => pickerAnswer());
+    await act(async () => { fireEvent.change(recordSelect(), { target: { value: 'att-12' } }); });
+    await chooseKind('assessment');
+    await chooseKind('training_attempt');
+    expect(recordSelect().value).toBe('');
+    await click('Link it');
+    expect(posts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toContain('Choose the record to link.');
+  });
+
+  test('a list that does not load says so and can be asked for again', async () => {
+    let calls = 0;
+    await openPicker(async () => {
+      calls += 1;
+      return calls === 1 ? ({ ok: false, status: 500, json: async () => ({}) } as Response) : pickerAnswer();
+    });
+    expect(screen.getByRole('alert').textContent).toContain("This athlete's records could not be loaded.");
+    expect(screen.queryByLabelText('Record')).toBeNull();
+    await click('Try again');
+    expect(optionTexts()).toHaveLength(2);
+  });
+
+  test("one athlete's late answer is never offered on another athlete's form", async () => {
+    const release: Record<string, (response: Response) => void> = {};
+    const other = { ...CHAIN_ITEM, execution: { ...CHAIN_ITEM.execution, execution_id: 'ex-2', athlete_id: 'ath-2' } };
+    await openPicker((executionId) => new Promise((resolve) => { release[executionId] = resolve; }), [CHAIN_ITEM, other]);
+    expect(optionTexts()).toEqual(['Loading records…']);
+    // ex-1's own button is gone while its form is open, so this one is ex-2's.
+    await click('Link evidence');
+    await act(async () => { release['ex-1'](pickerAnswer()); });
+    expect(optionTexts()).toEqual(['Loading records…']);
+    await act(async () => { release['ex-2']({ ok: true, json: async () => ({ records: [], more: [] }) } as Response); });
+    expect(optionTexts()).toEqual(['No training attempt records for this athlete']);
   });
 });

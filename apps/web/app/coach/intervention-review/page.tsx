@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDate, formatGymDateShort } from '@/src/lib/gymTime';
+import { formatGymDate, formatGymDateShort, formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { AthleteNameLink } from '@/components/AthleteRecordLinks';
@@ -45,6 +45,27 @@ interface EvidenceLink {
   // are stamped, never hidden -- it just may not pass for evidence.
   source_admissible: boolean;
   inadmissible_reason?: string | null;
+  // What the linked record is; null when it is no longer there.
+  source_record?: { recorded_on: string | null; description: string } | null;
+}
+
+/* One record of this athlete's that may be linked (25B-F5). */
+interface EligibleRecord {
+  source_kind: string;
+  source_id: string;
+  recorded_on: string | null;
+  description: string;
+  source_admissible: boolean;
+  inadmissible_reason: string | null;
+}
+
+/* The list belongs to the execution it was asked for, so one athlete's records
+   are never offered on another's. */
+interface EligibleList {
+  executionId: string;
+  status: 'loading' | 'failed' | 'ready';
+  records: EligibleRecord[];
+  more: string[];
 }
 
 interface OutcomeReview {
@@ -129,6 +150,13 @@ const INADMISSIBLE_WORDS: Record<string, string> = {
   readiness_missing: 'the readiness record is gone',
 };
 
+const inadmissibleWords = (reason?: string | null) => INADMISSIBLE_WORDS[reason ?? ''] ?? 'not usable as evidence';
+
+/* A record in words: what it is, then when. */
+function recordText(record: { recorded_on: string | null; description: string }): string {
+  return `${record.description}, ${formatGymDay(record.recorded_on) ?? 'date not recorded'}`;
+}
+
 export default function InterventionReviewPage() {
   const [items, setItems] = useState<ChainItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -136,6 +164,7 @@ export default function InterventionReviewPage() {
   const [busy, setBusy] = useState(false);
   const [linkingFor, setLinkingFor] = useState<string | null>(null);
   const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM);
+  const [eligible, setEligible] = useState<EligibleList | null>(null);
   const [reviewingFor, setReviewingFor] = useState<string | null>(null);
   // The verdict this screen was showing when the review form opened (null:
   // none). It goes back with the review, so a verdict someone else recorded
@@ -170,6 +199,24 @@ export default function InterventionReviewPage() {
     })();
     return () => controller.abort();
   }, [reload]);
+
+  const loadEligible = async (executionId: string) => {
+    setEligible({ executionId, status: 'loading', records: [], more: [] });
+    let answer: EligibleList;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/intervention-review?eligible_for=${encodeURIComponent(executionId)}`,
+        { credentials: 'include' },
+      );
+      if (!response.ok) throw new Error('Unable to load the records.');
+      const payload = (await response.json()) as { records?: EligibleRecord[]; more?: string[] };
+      answer = { executionId, status: 'ready', records: payload.records ?? [], more: payload.more ?? [] };
+    } catch {
+      answer = { executionId, status: 'failed', records: [], more: [] };
+    }
+    // A slow answer for a form since left is dropped.
+    setEligible((current) => (current?.executionId === executionId ? answer : current));
+  };
 
   /** Resolves null when the write failed; otherwise what the server answered,
    * and whether the list was read again after it. */
@@ -246,7 +293,7 @@ export default function InterventionReviewPage() {
 
   const handleLink = async (executionId: string) => {
     if (!linkForm.source_id.trim()) {
-      setErrorMessage('Name the source record (its id) to link it.');
+      setErrorMessage('Choose the record to link.');
       return;
     }
     const ok = await post({
@@ -300,6 +347,41 @@ export default function InterventionReviewPage() {
       </select>
     </div>
   );
+
+  const recordPicker = (executionId: string) => {
+    const id = `link-source-${executionId}`;
+    const list = eligible?.executionId === executionId ? eligible : null;
+    const records = (list?.records ?? []).filter((record) => record.source_kind === linkForm.source_kind);
+    const kind = words(linkForm.source_kind);
+    if (list?.status === 'failed') {
+      return (
+        <div className="field" role="alert">
+          <p className="t-body">This athlete&apos;s records could not be loaded.</p>
+          <button type="button" className="btn btn--ghost" onClick={() => void loadEligible(executionId)}>Try again</button>
+        </div>
+      );
+    }
+    const loading = list?.status !== 'ready';
+    return (
+      <div className="field">
+        <label className="t-label" htmlFor={id}>Record</label>
+        <select id={id} className="select" value={linkForm.source_id} disabled={loading || records.length === 0}
+          onChange={(e) => setLinkForm((f) => ({ ...f, source_id: e.target.value }))}>
+          <option value="">
+            {loading ? 'Loading records…' : records.length === 0 ? `No ${kind} records for this athlete` : 'Choose a record'}
+          </option>
+          {records.map((record) => (
+            <option key={record.source_id} value={record.source_id}>
+              {recordText(record)}{record.source_admissible ? '' : ` (inadmissible: ${inadmissibleWords(record.inadmissible_reason)})`}
+            </option>
+          ))}
+        </select>
+        {list?.more.includes(linkForm.source_kind) && (
+          <p className="t-body">Showing the newest {records.length}. Older {kind} records are not listed.</p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
@@ -381,12 +463,12 @@ export default function InterventionReviewPage() {
                                   <span className={`badge ${link.status === 'removed' ? 'badge--restricted' : link.evidence_role === 'counterevidence' || link.evidence_role === 'adverse_response' ? 'badge--restricted' : 'badge--monitor'}`}>
                                     <i aria-hidden="true">▪</i>{words(link.evidence_role)}
                                   </span>{' '}
-                                  {words(link.source_kind)} {link.source_id}
+                                  {words(link.source_kind)}: {link.source_record ? recordText(link.source_record) : 'the record is not available'}
                                   {link.source_admissible === false && (
                                     <>
                                       {' '}
                                       <span className="badge badge--restricted">
-                                        <i aria-hidden="true">▪</i>inadmissible — {INADMISSIBLE_WORDS[link.inadmissible_reason ?? ''] ?? 'not usable as evidence'}
+                                        <i aria-hidden="true">▪</i>inadmissible — {inadmissibleWords(link.inadmissible_reason)}
                                       </span>
                                     </>
                                   )}
@@ -460,7 +542,7 @@ export default function InterventionReviewPage() {
                     <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
                       {linkingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
-                          onClick={() => { setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); }}>
+                          onClick={() => { setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); void loadEligible(execution.execution_id); }}>
                           Link evidence
                         </button>
                       )}
@@ -483,12 +565,8 @@ export default function InterventionReviewPage() {
                           {select(`link-role-${execution.execution_id}`, 'Evidence role', linkForm.evidence_role, EVIDENCE_ROLES,
                             (value) => setLinkForm((f) => ({ ...f, evidence_role: value })))}
                           {select(`link-kind-${execution.execution_id}`, 'Source kind', linkForm.source_kind, SOURCE_KINDS,
-                            (value) => setLinkForm((f) => ({ ...f, source_kind: value })))}
-                          <div className="field">
-                            <label className="t-label" htmlFor={`link-source-${execution.execution_id}`}>Source record id</label>
-                            <input id={`link-source-${execution.execution_id}`} className="input" value={linkForm.source_id}
-                              onChange={(e) => setLinkForm((f) => ({ ...f, source_id: e.target.value }))} />
-                          </div>
+                            (value) => setLinkForm((f) => ({ ...f, source_kind: value, source_id: '' })))}
+                          {recordPicker(execution.execution_id)}
                           <div className="field">
                             <label className="t-label" htmlFor={`link-note-${execution.execution_id}`}>Note</label>
                             <input id={`link-note-${execution.execution_id}`} className="input" value={linkForm.note}

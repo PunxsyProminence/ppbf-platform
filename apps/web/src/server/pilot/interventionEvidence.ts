@@ -478,6 +478,213 @@ export function computeSourceAdmissible(
   return true;
 }
 
+/** What a linked or linkable record is, in words, so no screen has to show its id. */
+export interface EvidenceRecordSummary {
+  /** Date-only ('YYYY-MM-DD') or an instant, as the source table keeps it. */
+  recorded_on: string | null;
+  description: string;
+}
+
+export interface EligibleEvidenceRecord extends EvidenceRecordSummary {
+  source_kind: EvidenceSourceKind;
+  source_id: string;
+  /** The same annotation a link to this record would carry (computeSourceAdmissible). */
+  source_admissible: boolean;
+  inadmissible_reason: InadmissibleReason | null;
+}
+
+/** The most records of one kind the picker is given (Overwatch on PR #2622, option A). */
+export const ELIGIBLE_RECORDS_PER_KIND = 50;
+
+type SummaryRow = { source_id: string; athlete_id: string; recorded_on: string | null } & Record<string, unknown>;
+
+const instantText = (column: string) => `to_json(${column}) #>> '{}'`;
+
+/** One read per kind, aliased r. `eligible` narrows only what is offered for a
+ * NEW link; a record already linked is described whatever its state. */
+const RECORD_READS: Record<EvidenceSourceKind, {
+  select: string;
+  id: string;
+  newest: string;
+  eligible: string;
+  describe: (row: SummaryRow) => string;
+}> = {
+  // The effective view, so a corrected or disputed attempt says so here as it does in the attempt log.
+  training_attempt: {
+    select: `select r.attempt_id as source_id, r.athlete_id, ${instantText('r.attempted_at')} as recorded_on,
+        r.metric_kind, r.context_type, r.achieved_value::float8 as achieved, r.target_value::float8 as target,
+        r.review_state, r.corrected_achieved_value::float8 as corrected
+      from pilot.v_training_attempts_effective r`,
+    id: 'r.attempt_id',
+    newest: 'r.attempted_at',
+    eligible: '',
+    describe: (row) => {
+      const unit = ATTEMPT_UNITS[String(row.metric_kind)] ?? String(row.metric_kind).replaceAll('_', ' ');
+      return [
+        `${row.achieved} ${unit}${row.target === null ? '' : ` (target ${row.target})`}`,
+        String(row.context_type).replaceAll('_', ' '),
+        row.review_state === 'corrected' ? `corrected to ${row.corrected} ${unit}` : '',
+        row.review_state === 'disputed' ? 'disputed on review' : '',
+      ].filter(Boolean).join(', ');
+    },
+  },
+  readiness: {
+    select: `select r.readiness_id::text as source_id, r.athlete_id, ${instantText('r.measured_at')} as recorded_on,
+        r.score::float8 as score, r.category, r.method, r.reliability_status, r.validity_status
+      from pilot.readiness r`,
+    id: 'r.readiness_id::text',
+    newest: 'r.measured_at',
+    eligible: '',
+    describe: (row) => `score ${row.score} (${row.category})`,
+  },
+  // A test that was scheduled and never done is not a record of anything (blockReview.ts, same rule).
+  assessment: {
+    select: `select r.assessment_id::text as source_id, r.athlete_id,
+        coalesce(r.administered_on::text, ${instantText('r.created_at')}) as recorded_on,
+        coalesce(p.name, r.assessment_type) as name, r.result
+      from pilot.assessments r
+      left join pilot.assessment_protocols p
+        on p.organization_id = r.organization_id and p.protocol_id = r.protocol_id
+       and p.protocol_version = r.protocol_version`,
+    id: 'r.assessment_id::text',
+    newest: 'coalesce(r.administered_on::timestamptz, r.created_at)',
+    eligible: 'and (r.administered_on is not null or r.due_on is null)',
+    describe: (row) => describeAssessment(String(row.name).replaceAll('_', ' '), row.result),
+  },
+  // The words of an observation leave this module only once a coach has accepted it.
+  film_study: {
+    select: `select r.proposal_id::text as source_id, r.athlete_id, ${instantText('r.created_at')} as recorded_on,
+        case when r.review_state in (${ADMISSIBLE_FILM_STUDY_REVIEW_STATES_SQL})
+          then coalesce(r.corrected_observation_text, r.observation_text) end as observation
+      from pilot.shadow_film_study_proposals r`,
+    id: 'r.proposal_id::text',
+    newest: 'r.created_at',
+    eligible: `and r.review_state in (${ADMISSIBLE_FILM_STUDY_REVIEW_STATES_SQL})`,
+    describe: (row) => {
+      if (row.observation === null) return 'observation not accepted';
+      const text = String(row.observation).trim();
+      return text.length > 140 ? `${text.slice(0, 139)}…` : text;
+    },
+  },
+  // Boxing rows only are offered. The log also holds schoolwork, community service and work-study
+  // hours, and no coach screen lists all of those, so this must not become the one that does.
+  activity_log: {
+    select: `select r.activity_id as source_id, r.athlete_id, r.occurred_on::text as recorded_on,
+        r.activity_domain, r.activity_type, r.duration_minutes, r.attendance_status
+      from pilot.activity_log r`,
+    id: 'r.activity_id',
+    newest: 'r.occurred_on',
+    eligible: "and r.activity_domain = 'boxing_training'",
+    describe: (row) => {
+      if (row.activity_domain !== 'boxing_training') return 'not a boxing training record';
+      return `${String(row.activity_type).replaceAll('_', ' ')}, ${row.duration_minutes} minutes`
+        + (row.attendance_status === 'present' ? '' : `, marked ${row.attendance_status}`);
+    },
+  },
+};
+
+const ATTEMPT_UNITS: Record<string, string> = {
+  reps: 'reps', time_seconds: 'seconds', distance_m: 'm', load_kg: 'kg', rounds: 'rounds', hold_seconds: 'seconds held',
+};
+
+/** The stored number and its unit, or the test's name alone: a result with no
+ * number in a known place is never shown as one. */
+function describeAssessment(name: string, stored: unknown): string {
+  const result = (stored ?? {}) as Record<string, unknown>;
+  const side = result.side === 'left' || result.side === 'right' ? `, ${result.side}` : '';
+  if (typeof result.value === 'number') {
+    return `${name}: ${result.value}${typeof result.unit === 'string' ? ` ${result.unit}` : ''}${side}`;
+  }
+  if (typeof result.level === 'number') {
+    return `${name}: level ${result.level}${typeof result.shuttle === 'number' ? `, shuttle ${result.shuttle}` : ''}`;
+  }
+  return name;
+}
+
+/**
+ * The records of ONE athlete that may be linked as evidence, newest first, at
+ * most ELIGIBLE_RECORDS_PER_KIND of each kind; `more` names the kinds that were
+ * cut, so a screen never presents a cut list as the whole record. The caller
+ * must already have authorized the actor for this athlete.
+ *
+ * No note, reviewer or recorder travels with a record: only what it is and when.
+ */
+export async function listEligibleEvidence(
+  organizationId: string,
+  athleteId: string,
+): Promise<{ records: EligibleEvidenceRecord[]; more: EvidenceSourceKind[] }> {
+  const more: EvidenceSourceKind[] = [];
+  const perKind = await Promise.all(EVIDENCE_SOURCE_KINDS.map(async (kind) => {
+    const read = RECORD_READS[kind];
+    const rows = await query<SummaryRow>(
+      `${read.select}
+       where r.organization_id = $1 and r.athlete_id = $2 ${read.eligible}
+       order by ${read.newest} desc, ${read.id} desc
+       limit ${ELIGIBLE_RECORDS_PER_KIND + 1}`,
+      [organizationId, athleteId],
+    );
+    if (rows.length > ELIGIBLE_RECORDS_PER_KIND) more.push(kind);
+    return rows.slice(0, ELIGIBLE_RECORDS_PER_KIND).map((row): EligibleEvidenceRecord => {
+      const provenance = {
+        method: String(row.method ?? ''),
+        reliability_status: String(row.reliability_status ?? ''),
+        validity_status: String(row.validity_status ?? ''),
+      };
+      const score = typeof row.score === 'number' ? row.score : null;
+      // Only accepted proposals reach here (read.eligible).
+      const filmStudyReviewState = kind === 'film_study' ? ADMISSIBLE_FILM_STUDY_REVIEW_STATES[0] : null;
+      const admissible = computeSourceAdmissible(kind, { filmStudyReviewState, readiness: { ...provenance, score } });
+      return {
+        source_kind: kind,
+        source_id: row.source_id,
+        recorded_on: row.recorded_on,
+        description: read.describe(row),
+        source_admissible: admissible,
+        inadmissible_reason: admissible
+          ? null
+          : inadmissibleReasonFor(kind, filmStudyReviewState, { found: true, provenance, score }),
+      };
+    });
+  }));
+  return { records: perKind.flat(), more };
+}
+
+export interface LinkedSource {
+  athlete_id: string;
+  source_kind: EvidenceSourceKind;
+  source_id: string;
+}
+
+const linkedSourceKey = (source: LinkedSource) => JSON.stringify([source.source_kind, source.athlete_id, source.source_id]);
+
+/** What each already-linked record is. One read per kind for the whole page.
+ * A record is matched on its organization AND its execution's athlete, so a
+ * link can never describe another athlete's record; one not found is null. */
+export async function describeLinkedSources(
+  organizationId: string,
+  sources: readonly LinkedSource[],
+): Promise<(source: LinkedSource) => EvidenceRecordSummary | null> {
+  const found = new Map<string, EvidenceRecordSummary>();
+  await Promise.all(EVIDENCE_SOURCE_KINDS.map(async (kind) => {
+    const wanted = sources.filter((source) => source.source_kind === kind);
+    if (wanted.length === 0) return;
+    const read = RECORD_READS[kind];
+    const rows = await query<SummaryRow>(
+      `${read.select}
+       where r.organization_id = $1
+         and (r.athlete_id, ${read.id}) in (select * from unnest($2::text[], $3::text[]))`,
+      [organizationId, wanted.map((source) => source.athlete_id), wanted.map((source) => source.source_id)],
+    );
+    for (const row of rows) {
+      found.set(
+        linkedSourceKey({ source_kind: kind, athlete_id: row.athlete_id, source_id: row.source_id }),
+        { recorded_on: row.recorded_on, description: read.describe(row) },
+      );
+    }
+  }));
+  return (source) => found.get(linkedSourceKey(source)) ?? null;
+}
+
 const STANDING_REVIEW_SQL = `select review_id from pilot.intervention_outcome_reviews
      where organization_id = $1 and execution_id = $2 and status = 'active'`;
 
