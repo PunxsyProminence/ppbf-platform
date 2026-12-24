@@ -95,7 +95,7 @@ export default function SignedInName({ role }: Readonly<{ role: RoleSession['rol
     <>
       {/* Own name only, as real text in the letters it was written in; a long
           one wraps in full, never cut, so it can be read at any width. */}
-      <span data-signed-in-name="" className={`${stale ? 'invisible ' : ''}min-w-0 max-w-full [overflow-wrap:anywhere] sm:max-w-[24rem] text-[length:var(--t-md)] text-[color:var(--bone-100)]`}>
+      <span data-signed-in-name="" aria-hidden={stale || undefined} className={`${stale ? 'invisible ' : ''}min-w-0 max-w-full [overflow-wrap:anywhere] sm:max-w-[24rem] text-[length:var(--t-md)] text-[color:var(--bone-100)]`}>
         <span className="sr-only">Signed in as </span>
         {name}
       </span>

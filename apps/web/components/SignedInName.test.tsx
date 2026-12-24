@@ -14,7 +14,11 @@ import SignedInName from './SignedInName';
 type Reply = { name?: unknown; role?: string; authenticated?: boolean; ok?: boolean };
 
 let pending: Array<(reply: Reply) => void>;
-const fetchMock = jest.fn((_url: string, _init?: RequestInit) => new Promise((resolve) => {
+// Like the real fetch, an aborted request rejects. Off only to stand for an
+// answer already on its way when the abort came.
+let abortable: boolean;
+const fetchMock = jest.fn<Promise<unknown>, [string, RequestInit?]>((...[, init]) => new Promise((resolve, reject) => {
+  if (abortable) init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
   pending.push(({ name, role = 'coach', authenticated = true, ok = true }) => resolve({
     ok,
     json: async () => ({ authenticated, role, display_name: name }),
@@ -28,6 +32,7 @@ beforeEach(() => {
   now = 1000;
   jest.spyOn(performance, 'now').mockImplementation(() => now);
   pending = [];
+  abortable = true;
   fetchMock.mockClear();
   global.fetch = fetchMock as unknown as typeof fetch;
 });
@@ -80,6 +85,7 @@ it('writes nothing to storage', async () => {
 });
 
 it('shows only the newest request\'s answer, however late an older one lands', async () => {
+  abortable = false;
   render(<SignedInName role="coach" />);
   later();
   await focus();
@@ -87,6 +93,24 @@ it('shows only the newest request\'s answer, however late an older one lands', a
   await answer(0, { name: 'Test Person A' });
 
   expect(shown()).toBe('Signed in as Test Person B');
+});
+
+it('keeps the old name unseen and unread through a second return, until the newest answer', async () => {
+  render(<SignedInName role="coach" />);
+  await answer(0, { name: 'Test Person A' });
+  later();
+  await focus();
+  later();
+  await focus();
+
+  // The first return's request has been aborted and has rejected.
+  expect(signal(1).aborted).toBe(true);
+  expect(shown()).toBeNull();
+  expect(element()!.getAttribute('aria-hidden')).toBe('true');
+
+  await answer(2, { name: 'Test Person B' });
+  expect(shown()).toBe('Signed in as Test Person B');
+  expect(element()!.hasAttribute('aria-hidden')).toBe(false);
 });
 
 it.each([
