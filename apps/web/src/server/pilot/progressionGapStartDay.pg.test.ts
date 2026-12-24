@@ -6,8 +6,10 @@
 // pending or applied attempt per request in a gym, and a new pending once the earlier one is closed; the fingerprint and the row's
 // identity written once; a closed attempt never returning to pending, and closed once; the result version exactly the expected
 // version plus one; the attempts going with their gap and their athlete; an attempt naming only a gap of its own gym and athlete;
-// a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed; the file refusing to
-// run before the progression migration; and no family read gaining the fields. Spins up the disposable local embedded Postgres
+// a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed (a regrouped check, a
+// narrowed or conditional trigger, an emptied guard among them); the runner taking the parent's lock before the gaps' and giving
+// up on a held one with nothing applied; the file refusing to run before the progression migration; and no family read gaining
+// the fields. Spins up the disposable local embedded Postgres
 // the other migration suites use. It never connects to production or staging.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
@@ -55,6 +57,7 @@ const CLOSED = 'pilot_progression_gap_start_day_attempts_closed_once';
 const BORN_PENDING = 'pilot_progression_gap_start_day_attempts_born_pending';
 const RESULT = 'pilot_progression_gap_start_day_attempts_result_check';
 const NOT_READY = 'PROGRESSION_GAP_START_DAY_NOT_READY';
+const REFERENCE = 'pilot.progression_gap_start_day_readiness_reference';
 
 type Apply = (client: Client, sql: string) => Promise<void>;
 
@@ -280,6 +283,8 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
       expect(await catalogOf(client)).toEqual(before);
       expect(await rows()).toEqual(gapsBefore);
       expect(await attemptById(client, pending.attempt_id)).toEqual(pending);
+      // The readiness reference was rolled back with its savepoint: the commit carries none of it.
+      expect((await client.query(`select to_regclass('${REFERENCE}') as reference`)).rows[0].reference).toBeNull();
     } finally {
       await client.end();
     }
@@ -311,22 +316,137 @@ describe('SHADOW U5 start-day storage (step 3a)', () => {
     }
   });
 
-  test.each([
-    ['the partial unique index without its WHERE', "where status in ('pending', 'applied');", ';', /one_open_per_request_index_ready/],
+  test.each<[string, string | RegExp, string, string]>([
+    ['the partial unique index without its WHERE', "where status in ('pending', 'applied');", ';', 'gap_start_day_attempts_one_open_per_request_index_ready'],
     ['the gap key without its cascade', 'references pilot.progression_gaps(gap_id, organization_id, athlete_id) on delete cascade',
-      'references pilot.progression_gaps(gap_id, organization_id, athlete_id)', /gap_start_day_attempts_gap_fk_ready/],
-    ['the guard on insert only', 'before insert or update on', 'before insert on', /attempts_guard_ready/],
-    ['a gap check that admits any role', "or start_day_recorded_by_role in ('coach', 'admin', 'organization_admin'))", 'or true)', /gaps_start_day_check_ready/],
+      'references pilot.progression_gaps(gap_id, organization_id, athlete_id)', 'gap_start_day_attempts_gap_fk_ready'],
+    ['the guard on insert only', 'before insert or update on', 'before insert on', 'attempts_guard_ready'],
+    ['the guard on updates of status and result_version only', 'before insert or update on', 'before insert or update of status, result_version on',
+      'attempts_guard_ready'],
+    ['the guard with a WHEN (false)', 'for each row execute function', 'for each row when (false) execute function', 'attempts_guard_ready'],
+    ['a guard function that only returns the row', /(as \$progression_gap_start_day_attempts_guard\$)[\s\S]*?(\$progression_gap_start_day_attempts_guard\$;)/,
+      '$1\nbegin\n  return new;\nend;\n$2', 'attempts_guard_function_ready'],
+    ['a gap check that admits any role', "or start_day_recorded_by_role in ('coach', 'admin', 'organization_admin'))", 'or true)', 'gaps_start_day_check_ready'],
   ])("the runner's readiness refuses %s, and nothing commits", async (_label, from, to, missing) => {
     const client = await freshDatabase('gsd_weak');
     try {
       await withoutMigration(client);
-      expect(migrationSql).toContain(from);
-      await expect(applyRunner(client, migrationSql.replace(from, to))).rejects.toThrow(new RegExp(`^${NOT_READY}: .*${missing.source}`));
+      const weakened = migrationSql.replace(from, to);
+      expect(weakened).not.toBe(migrationSql);
+      await expect(applyRunner(client, weakened)).rejects.toThrow(new RegExp(`^${NOT_READY}: ${missing}$`));
       expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
     } finally {
       await client.end();
     }
+  });
+
+  test('a same-named gap check already in place with its OR regrouped: the file keeps it, readiness refuses it, nothing commits', async () => {
+    const client = await freshDatabase('gsd_regrouped');
+    try {
+      const definition = async () => (await client.query<{ def: string }>(
+        `select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'pilot.progression_gaps'::regclass and conname = $1`, [GAP_CHECK],
+      )).rows[0]?.def;
+      const migrations = await definition();
+      await withoutMigration(client);
+      // The migration's six columns, and under its check's name a check whose OR is regrouped: a version 1 with a role but no
+      // recorder or time passes it.
+      await client.query(`alter table pilot.progression_gaps add column delivered_on date null, add column start_day_recorded_by_account_id text null,
+        add column start_day_recorded_by_role text null, add column start_day_recorded_at timestamptz null,
+        add column start_day_changed boolean not null default false, add column start_day_version integer not null default 0,
+        add constraint ${GAP_CHECK} check ((start_day_version >= 0 and (start_day_version = 0) = (start_day_recorded_at is null)
+          and (start_day_recorded_at is null) = (start_day_recorded_by_account_id is null)
+          and (start_day_recorded_at is null) = (start_day_recorded_by_role is null) and start_day_recorded_by_role is null)
+          or (start_day_recorded_by_role in ('coach', 'admin', 'organization_admin')
+          and (start_day_version > 0 or (delivered_on is null and not start_day_changed)) and (not start_day_changed or start_day_version >= 2)))`);
+      const regrouped = await definition();
+      expect(regrouped).not.toBe(migrations);
+      // With parentheses and spaces removed, as round 1's readiness compared it, the two read the same.
+      const stripped = (await client.query<{ same: boolean }>(
+        `select regexp_replace($1::text, '[[:space:]()]+', '', 'g') = regexp_replace($2::text, '[[:space:]()]+', '', 'g') as same`, [regrouped, migrations],
+      )).rows[0].same;
+      expect(stripped).toBe(true);
+      await client.query('begin');
+      await client.query(`update pilot.progression_gaps set start_day_version = 1, start_day_recorded_by_role = 'coach' where gap_id = $1`, [GAP]);
+      await client.query('rollback');
+
+      await expect(applyRunner(client, migrationSql)).rejects.toThrow(new RegExp(`^${NOT_READY}: gaps_start_day_check_ready$`));
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: true });
+      expect(await definition()).toBe(regrouped);
+      const left = (await client.query(`select to_regclass('pilot.pilot_progression_gaps_gap_athlete_scope') as scope_index,
+        to_regprocedure('pilot.progression_gap_start_day_attempts_guard()') as guard, to_regclass('${REFERENCE}') as reference`)).rows[0];
+      expect(left).toEqual({ scope_index: null, guard: null, reference: null });
+    } finally {
+      await client.end();
+    }
+  });
+
+  /** Polls until the backend `pid` waits for a lock on `relation`; then returns every lock it holds or waits for. */
+  async function waitingOn(observer: Client, pid: number, relation: string): Promise<Array<{ relation: string; mode: string; granted: boolean }>> {
+    for (let tries = 0; tries < 200; tries += 1) {
+      const locks = (await observer.query<{ relation: string; mode: string; granted: boolean }>(
+        `select relation::regclass::text as relation, mode, granted from pg_locks where pid = $1 and locktype = 'relation'
+          and relation in ('pilot.athletes'::regclass, 'pilot.progression_gaps'::regclass, to_regclass('${ATTEMPTS}'))`, [pid],
+      )).rows;
+      if (locks.some((lock) => lock.relation === relation && !lock.granted)) return locks;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`backend ${pid} never waited on ${relation}`);
+  }
+
+  test('a first apply waits for the athletes table before it locks the gaps; a held athlete write times it out with nothing applied', async () => {
+    const client = await freshDatabase('gsd_lock_first');
+    await withoutMigration(client);
+    const holder = await connect('gsd_lock_first');
+    const observer = await connect('gsd_lock_first');
+    try {
+      await holder.query('begin');
+      await holder.query('lock table pilot.athletes in row exclusive mode'); // an athlete write in flight
+      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const started = Date.now();
+      const run = applyRunner(client, migrationSql).then(() => null, (error: { code?: string }) => error);
+      // While it waits it holds nothing on the gaps, so a gap write goes through.
+      expect(await waitingOn(observer, pid, 'pilot.athletes')).toEqual([{ relation: 'pilot.athletes', mode: 'ShareRowExclusiveLock', granted: false }]);
+      await observer.query("set statement_timeout = '2s'");
+      await observer.query('update pilot.progression_gaps set gap_description = gap_description where gap_id = $1', [GAP]);
+      expect((await run)?.code).toBe('55P03');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(9_000);
+      await holder.query('rollback');
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+      // Once the write is gone, the same run applies.
+      await applyRunner(client, migrationSql);
+      expect(await migrationPresent(client)).toEqual({ has_table: true, has_column: true });
+    } finally {
+      await Promise.all([client.end(), holder.end(), observer.end()]);
+    }
+  });
+
+  test('a re-run takes the attempt table before the gaps: behind an open attempt write it holds nothing on the gaps, then applies', async () => {
+    const client = await freshDatabase('gsd_lock_rerun');
+    const holder = await connect('gsd_lock_rerun');
+    const observer = await connect('gsd_lock_rerun');
+    try {
+      await holder.query('begin');
+      const held = await addAttempt(holder); // an attempt write in flight, as the route's registration makes one
+      const pid = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+      const run = applyRunner(client, migrationSql).then(() => null, (error: unknown) => error);
+      expect(await waitingOn(observer, pid, ATTEMPTS)).toEqual([{ relation: ATTEMPTS, mode: 'AccessExclusiveLock', granted: false }]);
+      await observer.query("set statement_timeout = '2s'");
+      await observer.query('update pilot.progression_gaps set gap_description = gap_description where gap_id = $1', [SECOND_GAP]);
+      await holder.query('commit');
+      expect(await run).toBeNull();
+      expect(await attemptById(client, held.attempt_id)).toEqual(held);
+    } finally {
+      await Promise.all([client.end(), holder.end(), observer.end()]);
+    }
+  });
+
+  test('the runner bounds each lock wait at 10 s and each statement at 30 s before the migration runs, and rolls back a miss', async () => {
+    const sent: string[] = [];
+    const recording = { query: async (text: string) => { sent.push(text); return { rows: [] }; } };
+    await expect(applyRunner(recording as unknown as Client, 'select 1')).rejects.toThrow(new RegExp(`^${NOT_READY}: readiness$`));
+    expect(sent.slice(0, 4)).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'select 1']);
+    expect(sent.at(-1)).toBe('ROLLBACK');
+    expect(sent).not.toContain('COMMIT');
   });
 
   test('the file refuses to run before the progression migration', async () => {
