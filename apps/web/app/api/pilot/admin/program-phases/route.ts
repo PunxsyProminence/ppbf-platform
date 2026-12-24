@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import type { PoolClient } from 'pg';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
@@ -84,14 +85,15 @@ export async function PATCH(request: NextRequest) {
       const result = await cancelPhase({
         organizationId: principal.organizationId,
         phaseId: requireText(body.phase_id, 'phase_id'),
+        // The whole removed row goes on the record, on the delete's transaction.
+        record: (client, { cancelled, reopenedPhaseId, reopenedEndedOn }) => audit(principal, cancelled.phase_id, {
+          action: 'cancel_phase', program_name: cancelled.program_name, phase_name: cancelled.phase_name,
+          started_on: cancelled.started_on, removed: cancelled,
+          reopened_phase_id: reopenedPhaseId, reopened_ended_on: reopenedEndedOn,
+        }, client),
       });
       if (!result) return hiddenNotFound();
-      const { cancelled, reopenedPhaseId } = result;
-      await audit(principal, cancelled.phase_id, {
-        action: 'cancel_phase', program_name: cancelled.program_name, phase_name: cancelled.phase_name,
-        started_on: cancelled.started_on, reopened_phase_id: reopenedPhaseId,
-      });
-      return NextResponse.json({ item: cancelled });
+      return NextResponse.json({ item: result.cancelled });
     }
 
     const item = await endPhase({
@@ -110,7 +112,7 @@ export async function PATCH(request: NextRequest) {
   }
 }
 
-async function audit(principal: PilotPrincipal, phaseId: string, details: Record<string, unknown>) {
+async function audit(principal: PilotPrincipal, phaseId: string, details: Record<string, unknown>, client?: PoolClient) {
   await writePilotAuditEvent({
     event_type: 'update',
     actor_account_id: principal.accountId,
@@ -119,5 +121,5 @@ async function audit(principal: PilotPrincipal, phaseId: string, details: Record
     entity_type: 'program_phase',
     entity_id: phaseId,
     details,
-  });
+  }, ...(client ? [client] as const : []));
 }

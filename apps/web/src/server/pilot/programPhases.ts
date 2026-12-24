@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { gymDayIso } from '@/src/lib/gymTime';
 
 import { query, queryOne, withTransaction } from './db';
@@ -148,15 +150,30 @@ export async function endPhase(input: {
   return getPhase(input.organizationId, input.phaseId);
 }
 
+export interface CancelledPhase {
+  cancelled: ProgramPhaseRow;
+  reopenedPhaseId: string | null;
+  reopenedEndedOn: string | null;
+}
+
 /** Withdraws a phase that has not started: its row is removed, and the phase
- * it was going to replace runs on as before the queue -- with no end date, or
- * up to a later queued phase if there is one. Refused from its start day on.
- * Returns null when there is no such phase. */
+ * it was going to replace runs on as before the queue. That means the end date
+ * someone recorded for it with "End phase" (read from the audit trail), or
+ * none, and never past a later queued phase. `record` writes the audit on the
+ * same transaction, so a row is never removed unrecorded. Refused from the
+ * start day on. Returns null when there is no such phase. */
 export async function cancelPhase(input: {
   organizationId: string;
   phaseId: string;
-}): Promise<{ cancelled: ProgramPhaseRow; reopenedPhaseId: string | null } | null> {
+  record: (client: PoolClient, result: CancelledPhase) => Promise<void>;
+}): Promise<CancelledPhase | null> {
   return withTransaction(async (client) => {
+    // One cancel at a time per program: each reads what the last one left.
+    await client.query(
+      `select pg_advisory_xact_lock(hashtext(organization_id || ':' || lower(btrim(program_name))))
+       from pilot.program_phases where organization_id = $1 and phase_id = $2`,
+      [input.organizationId, input.phaseId],
+    );
     const found = await client.query<ProgramPhaseRow>(
       `select ${FIELDS} from pilot.program_phases
        where organization_id = $1 and phase_id = $2 for update`,
@@ -173,24 +190,42 @@ export async function cancelPhase(input: {
       `delete from pilot.program_phases where organization_id = $1 and phase_id = $2`,
       [input.organizationId, input.phaseId],
     );
-    const reopened = await client.query<{ phase_id: string }>(
-      `update pilot.program_phases
-       set ended_on = (
-             select min(later.started_on) - 1 from pilot.program_phases later
-             where later.organization_id = $1
-               and lower(btrim(later.program_name)) = lower(btrim($2))
-               and later.started_on > $3::date
-           ),
-           updated_at = now()
-       where organization_id = $1 and phase_id = (
-         select phase_id from pilot.program_phases
-         where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))
-           and started_on < $3::date and ended_on = $3::date - 1
-         order by started_on desc limit 1
-       )
-       returning phase_id`,
+    const replaced = await client.query<{ phase_id: string }>(
+      `select phase_id from pilot.program_phases
+       where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))
+         and started_on < $3::date and ended_on = $3::date - 1
+       order by started_on desc limit 1`,
       [input.organizationId, cancelled.program_name, cancelled.started_on],
     );
-    return { cancelled, reopenedPhaseId: reopened.rows[0]?.phase_id ?? null };
+    const result: CancelledPhase = { cancelled, reopenedPhaseId: null, reopenedEndedOn: null };
+    const phaseId = replaced.rows[0]?.phase_id;
+    if (phaseId) {
+      const recorded = await client.query<{ ended_on: string }>(
+        `select details->>'ended_on' as ended_on from pilot.audit_events
+         where organization_id = $1 and entity_type = 'program_phase' and entity_id = $2
+           and details->>'action' = 'end_phase'
+         order by audit_id desc limit 1`,
+        [input.organizationId, phaseId],
+      );
+      // least() skips nulls: no recorded end and nothing later leaves it open.
+      const reopened = await client.query<{ ended_on: string | null }>(
+        `update pilot.program_phases
+         set ended_on = least($4::date, (
+               select min(later.started_on) - 1 from pilot.program_phases later
+               where later.organization_id = $1
+                 and lower(btrim(later.program_name)) = lower(btrim($2))
+                 and later.started_on > $3::date
+             )),
+             updated_at = now()
+         where organization_id = $1 and phase_id = $5
+         returning ended_on::text as ended_on`,
+        [input.organizationId, cancelled.program_name, cancelled.started_on,
+          recorded.rows[0]?.ended_on ?? null, phaseId],
+      );
+      result.reopenedPhaseId = phaseId;
+      result.reopenedEndedOn = reopened.rows[0].ended_on;
+    }
+    await input.record(client, result);
+    return result;
   });
 }

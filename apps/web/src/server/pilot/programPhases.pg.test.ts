@@ -61,6 +61,7 @@ jest.mock('./db', () => ({
 
 import { gymDayIso } from '@/src/lib/gymTime';
 
+import { withTransaction } from './db';
 import { cancelPhase, endPhase, getPhase, listPhases, startPhase } from './programPhases';
 
 jest.setTimeout(180_000);
@@ -550,7 +551,17 @@ describe('a phase that starts later, today, or in the past', () => {
     });
   });
 
-  const cancel = (phaseId: string) => cancelPhase({ organizationId: ORG_ID, phaseId });
+  const record = async () => {};
+  const cancel = (phaseId: string) => cancelPhase({ organizationId: ORG_ID, phaseId, record });
+  // "End phase" as the route does it: the row, then the audit event Cancel reads back.
+  const endByHand = async (phaseId: string, endedOn: string) => {
+    await endPhase({ organizationId: ORG_ID, phaseId, endedOn });
+    await activeClient!.query(
+      `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
+       values ('update', $1, 'program_phase', $2, $3::jsonb)`,
+      [ORG_ID, phaseId, JSON.stringify({ action: 'end_phase', ended_on: endedOn })],
+    );
+  };
 
   test('an upcoming phase given an end date holds its place until it is cancelled', async () => {
     await withRunningPhase('phases_ended_upcoming', async () => {
@@ -600,11 +611,75 @@ describe('a phase that starts later, today, or in the past', () => {
     });
   });
 
-  test('another organization cannot cancel the phase', async () => {
+  test.each([
+    ['today, the day before the queued start', 0, 1],
+    ['a planned end the queue shortened', 30, 10],
+    ['a planned end the queue never touched', 3, 10],
+  ])('a cancel keeps the end date recorded by hand: %s', async (label, endsIn, queuedIn) => {
+    await withRunningPhase(`phases_cancel_hand_${endsIn}`, async () => {
+      await endByHand('ph-running', fromToday(endsIn));
+      const next = await start('Next', fromToday(queuedIn));
+      await cancel(next!.phase_id);
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(endsIn)]]);
+    });
+  });
+
+  test('two cancels at once leave the running phase open', async () => {
+    await withRunningPhase('phases_cancel_race', async () => {
+      const next = await start('Next', fromToday(10));
+      const after = await start('After', fromToday(20));
+      const other = new Client({ connectionString: connectionStringFor('phases_cancel_race') });
+      await other.connect();
+      const main = activeClient!;
+      const use = (client: Client) => (withTransaction as jest.Mock).mockImplementationOnce(async (fn) => {
+        await client.query('BEGIN');
+        const result = await fn(client);
+        await client.query('COMMIT');
+        return result;
+      });
+      use(main);
+      use(other);
+      // Each pauses before committing, so the two transactions overlap.
+      const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 300));
+      try {
+        await Promise.all([next!, after!].map((p) => cancelPhase({ organizationId: ORG_ID, phaseId: p.phase_id, record: pause })));
+        await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+      } finally {
+        await other.end();
+      }
+    });
+  });
+
+  test('a failed audit write leaves the queued phase in place', async () => {
+    await withRunningPhase('phases_cancel_rollback', async () => {
+      const next = await start('Next', fromToday(10));
+      await expect(cancelPhase({
+        organizationId: ORG_ID, phaseId: next!.phase_id, record: async () => { throw new Error('audit down'); },
+      })).rejects.toThrow('audit down');
+      await expect(states()).resolves.toEqual([['Running', 'current', fromToday(9)], ['Next', 'upcoming', null]]);
+    });
+  });
+
+  test('a cancel touches only its own organization, though another runs the same program on the same days', async () => {
     await withRunningPhase('phases_cancel_org', async () => {
       const next = await start('Next', fromToday(10));
-      await expect(cancelPhase({ organizationId: 'org-other', phaseId: next!.phase_id })).resolves.toBeNull();
-      await expect(states()).resolves.toHaveLength(2);
+      await activeClient!.query(
+        `insert into pilot.program_phases
+           (organization_id, phase_id, program_name, phase_name, started_on, ended_on, created_by_account_id)
+         values ($1, 'ph-theirs', 'Youth Boxing', 'Theirs', $2::date, $3::date, $4)`,
+        [OTHER_ORG_ID, fromToday(-20), fromToday(9), ADMIN_ID],
+      );
+      // Their own later phase must not give ours an end date.
+      await activeClient!.query(
+        `insert into pilot.program_phases
+           (organization_id, phase_id, program_name, phase_name, started_on, created_by_account_id)
+         values ($1, 'ph-theirs-next', 'Youth Boxing', 'Theirs next', $2::date, $3)`,
+        [OTHER_ORG_ID, fromToday(15), ADMIN_ID],
+      );
+      await expect(cancelPhase({ organizationId: OTHER_ORG_ID, phaseId: next!.phase_id, record })).resolves.toBeNull();
+      await cancel(next!.phase_id);
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+      await expect(getPhase(OTHER_ORG_ID, 'ph-theirs')).resolves.toMatchObject({ ended_on: fromToday(9) });
     });
   });
 

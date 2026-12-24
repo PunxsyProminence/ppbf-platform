@@ -118,14 +118,20 @@ test('cancelling a queued phase writes its own audit row; an unknown one is a hi
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-gone', cancel: true }))).status).toBe(404);
   expect(mockAudit).not.toHaveBeenCalled();
 
-  (cancelPhase as jest.Mock).mockResolvedValueOnce({
-    cancelled: { phase_id: 'ph-2', ...PHASE }, reopenedPhaseId: 'ph-1',
+  const txClient = {};
+  (cancelPhase as jest.Mock).mockImplementationOnce(async (input) => {
+    const result = { cancelled: { phase_id: 'ph-2', ...PHASE, notes: 'n' }, reopenedPhaseId: 'ph-1', reopenedEndedOn: null };
+    await input.record(txClient, result);
+    return result;
   });
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-2', cancel: true }))).status).toBe(200);
-  expect(cancelPhase).toHaveBeenLastCalledWith({ organizationId: 'org-1', phaseId: 'ph-2' });
+  expect(cancelPhase).toHaveBeenLastCalledWith(expect.objectContaining({ organizationId: 'org-1', phaseId: 'ph-2' }));
+  // The removed row is kept in the audit, written on the delete's own transaction.
   expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
     entity_id: 'ph-2',
-    details: expect.objectContaining({ action: 'cancel_phase', phase_name: 'Competition prep', reopened_phase_id: 'ph-1' }),
-  }));
+    details: expect.objectContaining({
+      action: 'cancel_phase', reopened_phase_id: 'ph-1', removed: expect.objectContaining({ notes: 'n' }),
+    }),
+  }), txClient);
   expect(mockEnd).not.toHaveBeenCalled();
 });
