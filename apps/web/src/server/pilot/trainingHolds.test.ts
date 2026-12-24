@@ -10,6 +10,7 @@ import {
   liftTrainingHold,
   listTrainingHolds,
   placeTrainingHold,
+  readBoardInstant,
   readStaffHoldWarning,
   readStaffHoldWarnings,
 } from './trainingHolds';
@@ -736,5 +737,37 @@ describe('readStaffHoldWarning / readStaffHoldWarnings', () => {
     mockQuery.mockRejectedValueOnce(new Error('connection reset'));
     await expect(readStaffHoldWarnings('coach', 'org-1', ['ATH-1'])).resolves.toBe('unreadable');
     errors.mockRestore();
+  });
+});
+
+describe('readBoardInstant', () => {
+  const asOf = new Date('2026-12-24T12:00:00Z');
+  const failure = (code: string) => Object.assign(new Error('read failed'), { code });
+
+  test('takes the instant and the holds in exactly one statement', async () => {
+    mockQuery.mockResolvedValueOnce([{ as_of: asOf, athlete_id: 'ATH-1', scope: 'contact_only' }]);
+
+    await expect(readBoardInstant('org-1', ['ATH-1'])).resolves
+      .toEqual({ asOf, holds: new Map([['ATH-1', 'contact_only']]) });
+
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    const [sql] = mockQuery.mock.calls[0];
+    expect(String(sql)).toContain('clock_timestamp()');
+    expect(String(sql)).toContain('pilot.training_holds');
+  });
+
+  test('a failed read leaves the holds unknown, not empty', async () => {
+    mockQuery.mockRejectedValueOnce(failure('57014'));
+    mockQueryOne.mockResolvedValueOnce({ now: asOf });
+
+    await expect(readBoardInstant('org-1', ['ATH-1'])).resolves.toEqual({ asOf, holds: null });
+  });
+
+  test('a missing table reads as no holds', async () => {
+    mockQuery.mockRejectedValueOnce(failure('42P01'));
+    mockQueryOne.mockResolvedValueOnce({ now: asOf });
+
+    await expect(readBoardInstant('org-1', ['ATH-1'])).resolves.toEqual({ asOf, holds: new Map() });
   });
 });
