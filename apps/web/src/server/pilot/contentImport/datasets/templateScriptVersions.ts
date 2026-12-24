@@ -303,6 +303,12 @@ export interface VersionedState {
   columns: Map<string, Map<string, ColumnInfo>>;
 }
 
+/** A step's drill as the preview names it: a stored step's version, or the one this import would write. */
+interface DrillShown {
+  name: string;
+  version: number;
+}
+
 export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetEngine {
   const rootSpec = rootFileSpec(config.dataset);
   const table = `pilot.${ident(config.table)}`;
@@ -379,6 +385,8 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
     ctx: EngineContext,
     versionIds: readonly string[],
     columns: ReadonlyMap<string, ReadonlyMap<string, ColumnInfo>>,
+    /** Filled with the drill VERSION each returned row names: the cells below carry only its lineage. */
+    storedDrills: WeakMap<Cells, DrillShown>,
   ): Promise<Map<FileSpec, Map<string, Cells[]>>> {
     const out = new Map<FileSpec, Map<string, Cells[]>>();
     for (const child of config.children) {
@@ -390,7 +398,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       const drillColumn = drill ? ident(drill.name) : undefined;
       const { rows } = await ctx.client.query<Record<string, CellInput>>(
         drillColumn
-          ? `select c.*, d.lineage_id as content_import_drill_lineage
+          ? `select c.*, d.lineage_id as content_import_drill_lineage, d.name as content_import_drill_name, d.version as content_import_drill_version
                from pilot.${ident(child.table)} c
                left join pilot.drill_library d on d.organization_id = c.organization_id and d.drill_id = c.${drillColumn}
               where c.organization_id = $1 and c.${parentColumn} = any($2::text[])`
@@ -402,6 +410,9 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         const info = columns.get(child.table);
         for (const column of child.spec.columns) cells[column.name] = column.role === 'placeholder' ? '' : cellText(row[column.name], column, info?.get(column.name));
         if (drillColumn && row.content_import_drill_lineage) cells[drillColumn] = String(row.content_import_drill_lineage);
+        if (row.content_import_drill_lineage) {
+          storedDrills.set(cells, { name: String(row.content_import_drill_name), version: Number(row.content_import_drill_version) });
+        }
         const parent = String(row[parentColumn]);
         byParent.set(parent, [...(byParent.get(parent) ?? []), cells]);
       }
@@ -447,27 +458,42 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
     });
   }
 
+  /**
+   * A step stores a drill VERSION, but is compared (and hashed) by the drill's
+   * lineage. Apply writes the lineage's current head, so a new version can move
+   * a step to a newer drill though no cell of it changed. The preview therefore
+   * reads each step with the drill's name and version on both sides.
+   */
   function itemChanges(
     noun: string,
     before: { root: Cells; children: ReadonlyMap<FileSpec, Cells[]> },
     after: { root: Cells; children: ReadonlyMap<FileSpec, Cells[]> },
-    drills: ReadonlyMap<string, DrillHead>,
+    storedDrills: WeakMap<Cells, DrillShown>,
+    writtenDrill: (lineage: string) => DrillShown | undefined,
   ): UnitChanges {
-    // A step's drill by name as well as id, and a sibling link by the step it names.
-    const shown = (field: string, value: string) => {
-      const drill = field === 'drill_id' ? drills.get(value) : undefined;
-      return drill ? `${drill.name} (${value})` : value.replace(/"within_item_id":"key:/, `"within_item_id":"${noun} `);
-    };
-    return {
-      changes: fieldChanges(rootSpec, before.root, after.root, shown),
-      rows: config.children.flatMap((child) => rowChanges(
-        child.spec,
-        linksByKey(child, before.children.get(child.spec) ?? []),
-        linksByKey(child, after.children.get(child.spec) ?? []),
+    // A sibling link by the step it names.
+    const shown = (_field: string, value: string) => value.replace(/"within_item_id":"key:/, `"within_item_id":"${noun} `);
+    const rows = config.children.flatMap((child) => {
+      const drill = drillColumnOf(child.spec);
+      // The preview's own column: which version of its drill the step is on.
+      const spec: FileSpec = drill
+        ? { ...child.spec, columns: [...child.spec.columns, { name: 'drill_version', role: 'content', type: 'text', description: '' }] }
+        : child.spec;
+      const named = (stored: Cells[], drillOf: (cells: Cells, lineage: string) => DrillShown | undefined) =>
+        linksByKey(child, stored).map((cells, index) => {
+          const lineage = drill ? cells[drill.name] : undefined;
+          const found = lineage ? drillOf(stored[index], lineage) : undefined;
+          return drill && found ? { ...cells, [drill.name]: `${found.name} (${lineage})`, drill_version: String(found.version) } : cells;
+        });
+      return rowChanges(
+        spec,
+        named(before.children.get(child.spec) ?? [], (cells) => storedDrills.get(cells)),
+        named(after.children.get(child.spec) ?? [], (_cells, lineage) => writtenDrill(lineage)),
         (cells) => `${noun} ${integerText(String(cells.ordinal))}`,
         shown,
-      )),
-    };
+      );
+    });
+    return { changes: fieldChanges(rootSpec, before.root, after.root), rows };
   }
 
   /** The ids a unit planned as new / new_version would be written under. Decided here so apply writes what the plan checked. */
@@ -603,6 +629,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
     async plan(ctx, input: {
       files: readonly ParsedFile[];
       validation: ValidationResult;
+      all?: readonly ParsedFile[];
       held?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
       written?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
     }): Promise<DatasetPlan> {
@@ -667,10 +694,12 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       await overlayStoredLabels(ctx, config.dataset.name, [...heads.values()].map((head) => ({ lineage: head.lineageId, version: head.version, row: head.row })));
       const named = await versionsNamed(ctx, keys.filter((key) => !heads.has(key)));
       const versions = await maxVersions(ctx, keys.filter((key) => heads.has(key)));
+      const storedDrills = new WeakMap<Cells, DrillShown>();
       const storedChildren = await readChildren(
         ctx,
         keys.map((key) => heads.get(key)?.id).filter((id): id is string => id !== undefined),
         columns,
+        storedDrills,
       );
 
       // The current versions this package names that a coach edited in the app.
@@ -856,11 +885,22 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       }
       await refuseTakenChildIds(ctx, items, childRowAt, rootFile?.path, findings);
       if (config.showChanges) {
+        // A drill this import writes is the next version, under the name its file row gives it.
+        const newNames = new Map((input.all ?? [])
+          .filter((file) => file.spec.file === 'seed_drill_library.csv')
+          .flatMap((file) => file.rows)
+          .map((row) => [minted.get('drill')?.get(row.values.drill_id) ?? row.values.drill_id, row.values.name]));
+        const writtenDrill = (lineage: string): DrillShown | undefined => {
+          const head = drillHeads.get(lineage);
+          if (!writtenDrills.has(lineage)) return head;
+          const name = newNames.get(lineage) || head?.name;
+          return name ? { name, version: (head?.version ?? 0) + 1 } : undefined;
+        };
         for (const item of items) {
           const { unit, head, root, children } = item;
           if (unit.outcome !== 'new_version' || !head || !root || !children) continue;
           const stored = new Map(config.children.map((child) => [child.spec, storedChildren.get(child.spec)?.get(head.id) ?? []]));
-          unit.detail = itemChanges(config.showChanges.noun, { root: rootCells(head.row, columns), children: stored }, { root, children }, drillHeads);
+          unit.detail = itemChanges(config.showChanges.noun, { root: rootCells(head.row, columns), children: stored }, { root, children }, storedDrills, writtenDrill);
         }
       }
 

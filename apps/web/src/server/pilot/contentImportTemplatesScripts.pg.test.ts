@@ -1109,6 +1109,27 @@ describe('workout templates', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].drill_id).not.toBe(lineage);
     expect((await templateItems(gym, MINT.template('Same package'))).map((row) => row.drill_id)).toEqual([rows[0].drill_id]);
+
+    // The preview (27A-F1) of a template revised beside its drill: the step moves to the version
+    // and name this same import writes, which are not in the database yet.
+    const renamed = [...revised];
+    renamed[at('name')] = 'Fixture Renamed Drill';
+    const again = {
+      [DRILLS]: writeCsv(table.header, [renamed]),
+      ...templatePackage(
+        [templateRow(MINT.template('Same package'), { name: 'Same package', intent: 'Again.' })],
+        [itemRow(MINT.template('Same package'), 1, lineage)],
+      ),
+    };
+    const preview = planView(await plan(gym, admin, again), again).units.find((unit) => unit.dataset === 'workout-templates');
+    expect(preview?.row_changes).toEqual([{
+      row: 'step 1',
+      change: 'changed',
+      fields: [
+        { field: 'drill_id', before: `${record.cells[at('name')]} (${lineage})`, after: `Fixture Renamed Drill (${lineage})` },
+        { field: 'drill_version', before: '2', after: '3' },
+      ],
+    }]);
   });
 
   // 27A-F6: a re-check after an import, with the files handed back (the browser route's hand-back, prepare.ts packageRewritesFor).
@@ -1167,6 +1188,11 @@ describe('the preview of a revision', () => {
       { field: 'drill_id', before: `Fixture Cross (${cross})`, after: `Fixture Jab (${jab})` },
       { field: 'coach_note', before: 'Old note.', after: '' },
     ]);
+    // A step stays on its drill's version until the template gets a new one: that move is listed too.
+    await reviseDrill('gym_preview', cross, 'v2');
+    const retitled = templatePackage([templateRow(template, { intent: 'Third.' })], items);
+    const [moved] = planView(await plan('gym_preview', admin, retitled), retitled).units;
+    expect(moved.row_changes).toEqual(['step 2', 'step 3'].map((row) => ({ row, change: 'changed', fields: [{ field: 'drill_version', before: '1', after: '2' }] })));
     expect(unit.row_changes?.[1].fields).toContainEqual({ field: 'free_text_drill', before: '', after: 'Walk it off.' });
 
     const dropped = templatePackage([templateRow(template, { intent: 'Second.' })], [items[0], items[1]]);
