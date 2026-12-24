@@ -41,6 +41,7 @@ import { Client } from 'pg';
 jest.mock('./http', () => ({
   ...jest.requireActual('./http'),
   requireMicrosoftAuthenticatedPrincipal: jest.fn(),
+  requirePrincipal: jest.fn(),
 }));
 
 jest.setTimeout(180_000);
@@ -936,17 +937,19 @@ describe('lane GA: no new guardian link to an athlete 18 or over', () => {
   });
 });
 
-// Audit F-04 (#3012). The two ways the platform owner's own routes could make a
-// parent login, run against the real routes and the real schema.
+// Audit F-04 (#3012). The ways the platform owner's own routes could make a
+// parent login, or hand one its children back, run against the real routes and the real schema.
 describe('F-04: the platform owner cannot make a login a parent', () => {
   type Route = { POST: (request: never) => Promise<Response> };
 
   async function asPlatformOwner(route: Route, body: Record<string, unknown>): Promise<number> {
     const { NextRequest } = await import('next/server');
     const http = await import('./http');
-    jest.mocked(http.requireMicrosoftAuthenticatedPrincipal).mockResolvedValue({
+    const owner = {
       accountId: 'f04-platform-owner', organizationId: ORG_B, role: 'platform_owner', authProvider: 'microsoft',
-    } as never);
+    } as never;
+    jest.mocked(http.requireMicrosoftAuthenticatedPrincipal).mockResolvedValue(owner);
+    jest.mocked(http.requirePrincipal).mockResolvedValue(owner);
     const response = await route.POST(new NextRequest('http://localhost/api/pilot/platform', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -989,6 +992,37 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
       guardian: { athlete_id: 'ath-a1', full_name: 'Rerole Parent', relationship_to_athlete: 'mother' },
     })).toBe(403);
     await expect(childReadableBy(email)).resolves.toBe(false);
+  });
+
+  test('a parent login that is switched off cannot be switched back on, while a staff login can', async () => {
+    const status = await import('@/app/api/pilot/platform/users/status/route') as unknown as Route;
+    const auth = await import('./auth');
+    const parent = 'f04-switched-off@example.com';
+    const volunteer = 'f04-switched-off-staff@example.com';
+    await staffProvisioning.createOrUpdateMicrosoftStaffAccount({
+      loginEmail: parent,
+      organizationId: ORG_A,
+      role: 'parent',
+      guardian: { athleteId: 'ath-a1', fullName: 'Switched Parent', relationshipToAthlete: 'father' },
+    });
+    await staffProvisioning.createOrUpdateMicrosoftStaffAccount({ loginEmail: volunteer, organizationId: ORG_A, role: 'staff' });
+    for (const id of [parent, volunteer]) await auth.setAccountActiveStatus(id, ORG_A, false);
+
+    // The link is still there, so the switch is all that keeps the child closed.
+    await expect(resolvedChildren(ORG_A, parent)).resolves.toEqual(['ath-a1']);
+    expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: parent, active_flag: true })).toBe(403);
+    expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: volunteer, active_flag: true })).toBe(200);
+
+    const flags = await client.query(
+      `select a.account_id, a.active_flag as account_on, m.active_flag as membership_on
+         from pilot.accounts a join pilot.organization_memberships m on m.account_id = a.account_id
+        where a.account_id = any($1) order by a.account_id`,
+      [[parent, volunteer]],
+    );
+    expect(flags.rows).toEqual([
+      { account_id: volunteer, account_on: true, membership_on: true },
+      { account_id: parent, account_on: false, membership_on: false },
+    ]);
   });
 
   test('a new staff login cannot be turned into a parent login', async () => {

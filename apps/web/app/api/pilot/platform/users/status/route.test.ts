@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { getAccountRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -81,6 +82,41 @@ test('refuses to reactivate an athlete account', async () => {
   expect(response.status).toBe(403);
   expect(mockSetStatus).not.toHaveBeenCalled();
 });
+
+// Audit F-04, App Overwatch on #3012: a parent login's guardian links outlive a
+// switch-off, so switching it back on returns its children. Refused both ways,
+// in the same words as an athlete, so the answer does not say which it is.
+test.each([
+  ['parent', true],
+  ['parent', false],
+  ['athlete', true],
+  ['athlete', false],
+] as const)('refuses a %s target (active_flag %s) with the one shared answer', async (role, activeFlag) => {
+  mockGetRole.mockResolvedValue(role);
+
+  const response = await post({ organization_id: 'org-1', account_id: 'acct-1', active_flag: activeFlag });
+
+  expect(response.status).toBe(403);
+  await expect(response.json()).resolves.toEqual({
+    error: 'Forbidden: athlete and parent accounts are administered by their own gym',
+  });
+  expect(mockGetRole).toHaveBeenCalledWith('acct-1', 'org-1');
+  expect(mockSetStatus).not.toHaveBeenCalled();
+  expect(jest.mocked(writePilotAuditEvent)).not.toHaveBeenCalled();
+});
+
+test.each(['organization_admin', 'admin', 'coach', 'board', 'staff', 'volunteer'] as const)(
+  'still switches a %s account off and on',
+  async (role) => {
+    mockGetRole.mockResolvedValue(role);
+
+    for (const activeFlag of [false, true]) {
+      const response = await post({ organization_id: 'org-1', account_id: 'acct-1', active_flag: activeFlag });
+      expect(response.status).toBe(200);
+      expect(mockSetStatus).toHaveBeenLastCalledWith('acct-1', 'org-1', activeFlag);
+    }
+  },
+);
 
 // The capability itself is legitimate and stays: a compromised staff account
 // has to be stoppable from outside the gym that holds it.
