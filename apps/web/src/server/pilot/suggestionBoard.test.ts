@@ -97,6 +97,26 @@ describe('readLoadWaiting', () => {
 });
 
 describe('getSuggestionBoard', () => {
+  it('judges the rules by the instant it read at, not the clock after the reads', async () => {
+    // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
+    // 61-day window reaches back to that day: up to and including 2026-03-11.
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date('2026-03-11T17:00:00Z') });
+    try {
+      inputsRead.mockImplementation(async () => {
+        jest.setSystemTime(new Date('2026-03-12T17:00:00Z'));
+        return inputs({
+          closedGapDays: new Map([['a', new Map([['skill', '2026-01-10']])]]),
+          transferFailures: [{
+            athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
+          }],
+        });
+      });
+      expect(await getSuggestionBoard(actor, ['a'])).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows a load comparison that is waiting on ratings as blocked, with what is missing and no number', async () => {
     inputsRead.mockResolvedValue(waitingInputs());
     const [card] = await getSuggestionBoard(actor, ['w']);
