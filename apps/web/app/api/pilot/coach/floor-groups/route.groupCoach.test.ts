@@ -7,7 +7,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 
 /* Audit F-08 (A-011), through the real route and the real floorGroups module:
    route.test.ts replaces that module, so the check would not run there. The
-   fake database answers the three statements add_group makes, including the
+   fake database answers the statements add_group makes, including the
    foreign key that used to tell an unknown account id from another gym's.
    Which memberships count is SQL, and floorGroups.pg.test.ts runs it. */
 
