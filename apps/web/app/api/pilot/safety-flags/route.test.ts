@@ -59,6 +59,8 @@ jest.mock('@/src/server/pilot/http', () => ({
 
 jest.mock('@/src/server/pilot/safetyFlags', () => ({
   ...jest.requireActual('@/src/server/pilot/safetyFlags'),
+  // A database read; route.subjectGym.test.ts runs it for real.
+  assertFlagSubjectOfOrganization: jest.fn(),
   getSafetyFlagById: jest.fn(),
   listOpenSafetyFlagsWithSubjects: jest.fn(),
   raiseSafetyFlag: jest.fn(),
