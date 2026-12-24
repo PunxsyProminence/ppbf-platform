@@ -211,8 +211,8 @@ function LearningBars() {
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
             The numbers the app uses before it calls something a pattern, a lesson that worked, or a coach pair that
-            agrees, as the owner approved them, and before it checks a gap&apos;s readings before and after, with the
-            sources each rests on. A bar does nothing until it is put in force.
+            agrees, as the owner approved them, with the sources each rests on. The last bar is for checking a
+            gap&apos;s readings before and after. A bar does nothing until it is put in force.
           </p>
           {!policies && !readError && <p className="t-body mt-[var(--s3)]">Reading the bars…</p>}
           {!mayRatify && !session.loading && (
