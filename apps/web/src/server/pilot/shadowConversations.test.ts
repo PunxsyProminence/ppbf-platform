@@ -461,7 +461,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       row({ review_id: 'athlete', person_athlete_name: ' Sample Athlete ', person_staff_name: 'Sample Staff', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'staff', person_role: 'coach', person_staff_name: 'Coach Sample Coach', person_parent_name: 'Sample Guardian' }),
       row({ review_id: 'title-only', person_role: 'coach', person_staff_name: 'Coach', person_parent_name: 'Sample Guardian' }),
-      // A typed staff name shaped like a login address is not printed here: it reads as not recorded.
+      // A typed staff name with an "@" in it is not printed here: it reads as not recorded.
       row({ review_id: 'login-shaped', person_role: 'coach', person_staff_name: 'Coach typed.name@example.test' }),
       row({ review_id: 'at-sign-spaced', person_role: 'coach', person_staff_name: 'Sam @ Front Desk' }),
       row({ review_id: 'parent', person_role: 'parent', person_parent_name: 'Sample Guardian' }),
@@ -474,7 +474,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['staff', 'Sample Coach', 'coach'],
       ['title-only', 'Sample Guardian', 'coach'],
       ['login-shaped', null, 'coach'],
-      ['at-sign-spaced', 'Sam @ Front Desk', 'coach'],
+      ['at-sign-spaced', null, 'coach'],
       ['parent', 'Sample Guardian', 'parent'],
       ['none', null, 'parent'],
       ['no-role', null, null],

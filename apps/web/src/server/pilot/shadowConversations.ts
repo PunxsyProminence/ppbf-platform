@@ -1582,11 +1582,11 @@ interface RecordedNames {
 }
 
 /**
- * A typed name with an "@" joined to text on both sides reads like a login address. In this app
- * an account id IS the login address, so this list never prints such a name: it reads as not
- * recorded. Only this response applies it; the rule for what may be typed is not changed here.
+ * A typed name with an "@" in it reads like a login address. In this app an account id IS the
+ * login address, so this list never prints such a name: it reads as not recorded. Only this
+ * response applies it; the rule for what may be typed is not changed here.
  */
-const LOGIN_SHAPED_NAME = /\S@\S/;
+const LOGIN_SHAPED_NAME = /@/;
 
 /**
  * One name from the recorded ones: the athlete record, then the typed staff name (read through
