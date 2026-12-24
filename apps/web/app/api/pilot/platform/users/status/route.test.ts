@@ -114,6 +114,7 @@ test('switches a parent account off, and audits it in the gym', async () => {
   expect(mockSetStatus).toHaveBeenCalledWith('parent-1', 'org-1', false);
   expect(jest.mocked(writePilotAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
     actor_role: 'platform_owner', organization_id: 'org-1', entity_id: 'parent-1',
+    details: { action: 'disable_user', active_flag: false },
   }));
 });
 
