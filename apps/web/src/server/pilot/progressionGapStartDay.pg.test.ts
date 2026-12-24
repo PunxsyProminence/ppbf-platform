@@ -1,0 +1,573 @@
+// Real PostgreSQL contract test for pilot_slice_postgres_progression_gap_start_day_migration.sql (SHADOW U5 step 3a: a gap's
+// coach-recorded start day, and the attempt table of its write; design docs/current/SHADOW_U5_DID_IT_WORK_DESIGN.md 7.3).
+//
+// What needs a real database to prove: the six gap columns and the check that keeps them coherent; existing gaps reading version 0
+// after a first apply; the attempt table with exactly its columns; an attempt born pending under the database's id and clock; one
+// pending or applied attempt per request in a gym, and a new pending once the earlier one is closed; the fingerprint and the row's
+// identity written once; a closed attempt never returning to pending, and closed once; the result version exactly the expected
+// version plus one; the attempts going with their gap and their athlete; an attempt naming only a gap of its own gym and athlete;
+// a re-run that changes nothing; the runner's readiness refusing a weakened result with nothing committed; the file refusing to
+// run before the progression migration; and no family read gaining the fields. Spins up the disposable local embedded Postgres
+// the other migration suites use. It never connects to production or staging.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+jest.setTimeout(300_000);
+// initdb alone has taken ~170 s on a loaded Windows laptop (2026-10-18); CI starts in seconds.
+const STARTUP_TIMEOUT_MS = 300_000;
+
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-progression-gap-start-day-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-progression-gap-start-day-migration.mjs');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const MIGRATION_FILE = 'pilot_slice_postgres_progression_gap_start_day_migration.sql';
+const BASE_DB = 'gsd_base';
+
+const ORG = 'org-startday';
+const OTHER_ORG = 'org-startday-other';
+const COACH = 'acct-startday-coach';
+const OTHER_COACH = 'acct-startday-other-gym';
+const ATHLETE = 'ATH-STARTDAY-1';
+const OTHER_ATHLETE = 'ATH-STARTDAY-2';
+const GAP = 'gap-startday-1';
+const SECOND_GAP = 'gap-startday-2';
+const OTHER_ATHLETE_GAP = 'gap-startday-other-athlete';
+const OTHER_ORG_GAP = 'gap-startday-other-gym';
+
+const CHECK = '23514';
+const FK = '23503';
+const UNIQUE = '23505';
+const ATTEMPTS = 'pilot.progression_gap_start_day_attempts';
+const GAP_CHECK = 'pilot_progression_gaps_start_day_check';
+const FINGERPRINT = 'pilot_progression_gap_start_day_attempts_fingerprint_fixed';
+const CLOSED = 'pilot_progression_gap_start_day_attempts_closed_once';
+const BORN_PENDING = 'pilot_progression_gap_start_day_attempts_born_pending';
+const RESULT = 'pilot_progression_gap_start_day_attempts_result_check';
+const NOT_READY = 'PROGRESSION_GAP_START_DAY_NOT_READY';
+
+type Apply = (client: Client, sql: string) => Promise<void>;
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let applyRunner: Apply;
+let migrationSql: string;
+
+const connectionStringFor = (database: string) => `postgres://postgres:postgres@localhost:${PG_PORT}/${database}`;
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        reject(new Error('Could not determine a free port'));
+        return;
+      }
+      const { port } = address;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function connect(name: string): Promise<Client> {
+  const client = new Client({ connectionString: connectionStringFor(name) });
+  await client.connect();
+  return client;
+}
+
+/** A copy of the seeded base database, so each test starts from the same two gyms. */
+async function freshDatabase(name: string): Promise<Client> {
+  const admin = await connect('postgres');
+  await admin.query(`drop database if exists ${name} with (force)`);
+  await admin.query(`create database ${name} template ${BASE_DB}`);
+  await admin.end();
+  return connect(name);
+}
+
+async function seed(client: Client): Promise<void> {
+  await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active'), ($2, $2, 'active')`, [ORG, OTHER_ORG]);
+  for (const [account, org] of [[COACH, ORG], [OTHER_COACH, OTHER_ORG]]) {
+    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [account, org]);
+    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [account, org]);
+  }
+  // The same athlete id in the other gym: a key that ignored the gym would let one reach the other.
+  for (const [org, athlete, coach] of [[ORG, ATHLETE, COACH], [ORG, OTHER_ATHLETE, COACH], [OTHER_ORG, ATHLETE, OTHER_COACH]]) {
+    await client.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Start Day Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
+      [org, athlete, coach],
+    );
+  }
+  for (const [gap, org, athlete, coach] of [[GAP, ORG, ATHLETE, COACH], [SECOND_GAP, ORG, ATHLETE, COACH],
+    [OTHER_ATHLETE_GAP, ORG, OTHER_ATHLETE, COACH], [OTHER_ORG_GAP, OTHER_ORG, ATHLETE, OTHER_COACH]]) {
+    await client.query(
+      `insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from, detection_data)
+       values ($1, $2, $3, $4, 'recovery', 'Load up while energy is down', 'load_up_wellness_down', '{"energy_recent_avg": 2.5, "evaluated_on": "2026-12-01"}'::jsonb)`,
+      [gap, org, athlete, coach],
+    );
+  }
+}
+
+interface Attempt {
+  attempt_id: string; request_id: string; organization_id: string; athlete_id: string; gap_id: string; account_id: string;
+  day: string | null; expected_start_day_version: number; status: string; result_version: number | null; created_at: Date;
+}
+interface AttemptInput {
+  requestId?: string; org?: string; athlete?: string; gap?: string; account?: string; day?: string | null; expected?: number;
+  status?: string; result?: number | null;
+}
+
+/** Inserts one attempt (pending by default) and returns it as stored. */
+async function addAttempt(client: Client, over: AttemptInput = {}): Promise<Attempt> {
+  const row = await client.query<Attempt>(
+    `insert into ${ATTEMPTS} (request_id, organization_id, athlete_id, gap_id, account_id, day, expected_start_day_version, status, result_version)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     returning attempt_id, request_id, organization_id, athlete_id, gap_id, account_id, day::text as day, expected_start_day_version, status, result_version, created_at`,
+    [over.requestId ?? randomUUID(), over.org ?? ORG, over.athlete ?? ATHLETE, over.gap ?? GAP, over.account ?? COACH,
+      over.day === undefined ? '2026-12-05' : over.day, over.expected ?? 0, over.status ?? 'pending', over.result ?? null],
+  );
+  return row.rows[0];
+}
+
+async function attemptById(client: Client, attemptId: string): Promise<Attempt | undefined> {
+  return (await client.query<Attempt>(
+    `select attempt_id, request_id, organization_id, athlete_id, gap_id, account_id, day::text as day, expected_start_day_version, status, result_version, created_at
+       from ${ATTEMPTS} where attempt_id = $1`, [attemptId],
+  )).rows[0];
+}
+
+/** The refusal a statement raises: its SQLSTATE and the constraint it names, or null when it succeeds. */
+async function refusal(promise: Promise<unknown>): Promise<{ code?: string; constraint?: string } | null> {
+  return promise.then(
+    () => null,
+    (error: { code?: string; constraint?: string }) => ({ code: error.code, constraint: error.constraint }),
+  );
+}
+
+/** Everything the migration leaves in the catalog, as definitions (not oids). */
+async function catalogOf(client: Client): Promise<unknown> {
+  return (await client.query<{ snapshot: unknown }>(`
+    with rel as (select unnest(array[to_regclass('pilot.progression_gaps'), to_regclass('${ATTEMPTS}')]) as oid)
+    select json_build_object(
+      'constraints', (select json_agg(json_build_array(c.conrelid::regclass::text, c.conname, pg_get_constraintdef(c.oid), c.convalidated)
+                                      order by c.conrelid::regclass::text, c.conname) from pg_constraint c where c.conrelid in (select oid from rel)),
+      'indexes', (select json_agg(pg_get_indexdef(i.indexrelid) order by i.indexrelid::regclass::text) from pg_index i where i.indrelid in (select oid from rel)),
+      'columns', (select json_agg(json_build_array(a.attrelid::regclass::text, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+                                                   pg_get_expr(d.adbin, d.adrelid)) order by a.attrelid::regclass::text, a.attnum)
+                    from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+                   where a.attrelid in (select oid from rel) and a.attnum > 0 and not a.attisdropped),
+      'triggers', (select json_agg(json_build_array(t.tgname, t.tgtype, t.tgenabled, t.tgfoid::regprocedure::text) order by t.tgname)
+                     from pg_trigger t where t.tgrelid in (select oid from rel) and not t.tgisinternal),
+      'guard', (select p.prosrc from pg_proc p where p.oid = to_regprocedure('pilot.progression_gap_start_day_attempts_guard()'))
+    ) as snapshot`)).rows[0].snapshot;
+}
+
+/** Takes the migration's objects back out, leaving the gap rows: the state of a database the migration has not reached. */
+async function withoutMigration(client: Client): Promise<void> {
+  await client.query(`drop table ${ATTEMPTS}`);
+  await client.query('drop function pilot.progression_gap_start_day_attempts_guard()');
+  await client.query('drop index pilot.pilot_progression_gaps_gap_athlete_scope');
+  await client.query(`alter table pilot.progression_gaps drop constraint ${GAP_CHECK}, drop column delivered_on,
+    drop column start_day_recorded_by_account_id, drop column start_day_recorded_by_role, drop column start_day_recorded_at,
+    drop column start_day_changed, drop column start_day_version`);
+}
+
+async function migrationPresent(client: Client): Promise<{ has_table: boolean; has_column: boolean }> {
+  return (await client.query<{ has_table: boolean; has_column: boolean }>(
+    `select to_regclass('${ATTEMPTS}') is not null as has_table,
+            exists (select 1 from pg_attribute where attrelid = 'pilot.progression_gaps'::regclass and attname = 'delivered_on' and not attisdropped) as has_column`,
+  )).rows[0];
+}
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, STARTUP_TIMEOUT_MS);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        // Keep draining the server's stdout, where its log goes (closing readline pauses it): an unread pipe fills and stalls
+        // the server on Windows (#2967, round 6).
+        serverProcess.stdout.resume();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+
+  const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  const applyFullSchema = fullSchema.applyFullSchema as (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+  const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+  applyRunner = runner.applyMigrationTransaction as Apply;
+  migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
+
+  const admin = await connect('postgres');
+  await admin.query(`drop database if exists ${BASE_DB} with (force)`);
+  await admin.query(`create database ${BASE_DB}`);
+  await admin.end();
+  const base = await connect(BASE_DB);
+  try {
+    // The full schema in the `all` order, this migration included.
+    await applyFullSchema(base, { infraDir: INFRA_DIR });
+    await seed(base);
+  } finally {
+    await base.end();
+  }
+}, STARTUP_TIMEOUT_MS + 240_000);
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+describe('SHADOW U5 start-day storage (step 3a)', () => {
+  test('the full schema has it, and the runner re-applies it twice with the catalog and the rows unchanged', async () => {
+    const client = await freshDatabase('gsd_rerun');
+    try {
+      await client.query(`update pilot.progression_gaps set delivered_on = '2026-12-04', start_day_recorded_by_account_id = $1,
+        start_day_recorded_by_role = 'coach', start_day_recorded_at = now(), start_day_version = 1 where gap_id = $2`, [COACH, GAP]);
+      const pending = await addAttempt(client);
+      const rows = async () => (await client.query(`select gap_id, delivered_on::text, start_day_version, start_day_changed,
+        start_day_recorded_by_account_id, start_day_recorded_by_role from pilot.progression_gaps order by gap_id`)).rows;
+      const gapsBefore = await rows();
+      const before = await catalogOf(client);
+      await applyRunner(client, migrationSql);
+      await applyRunner(client, migrationSql);
+      expect(await catalogOf(client)).toEqual(before);
+      expect(await rows()).toEqual(gapsBefore);
+      expect(await attemptById(client, pending.attempt_id)).toEqual(pending);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a first apply over existing gaps: each reads version 0, unchanged, nothing recorded; the attempt table has only ids, a day and versions', async () => {
+    const client = await freshDatabase('gsd_first');
+    try {
+      await withoutMigration(client);
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+      await applyRunner(client, migrationSql);
+      const gaps = (await client.query(`select gap_id, delivered_on, start_day_recorded_by_account_id, start_day_recorded_by_role,
+        start_day_recorded_at, start_day_changed, start_day_version from pilot.progression_gaps order by gap_id`)).rows;
+      expect(gaps).toHaveLength(4);
+      for (const gap of gaps) {
+        expect(gap).toEqual({ gap_id: gap.gap_id, delivered_on: null, start_day_recorded_by_account_id: null, start_day_recorded_by_role: null,
+          start_day_recorded_at: null, start_day_changed: false, start_day_version: 0 });
+      }
+      const columns = (await client.query<{ attname: string }>(
+        `select attname from pg_attribute where attrelid = '${ATTEMPTS}'::regclass and attnum > 0 and not attisdropped order by attnum`,
+      )).rows.map((row) => row.attname);
+      expect(columns).toEqual(['attempt_id', 'request_id', 'organization_id', 'athlete_id', 'gap_id', 'account_id', 'day',
+        'expected_start_day_version', 'status', 'result_version', 'created_at']);
+      const once = await catalogOf(client);
+      await applyRunner(client, migrationSql);
+      expect(await catalogOf(client)).toEqual(once);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['the partial unique index without its WHERE', "where status in ('pending', 'applied');", ';', /one_open_per_request_index_ready/],
+    ['the gap key without its cascade', 'references pilot.progression_gaps(gap_id, organization_id, athlete_id) on delete cascade',
+      'references pilot.progression_gaps(gap_id, organization_id, athlete_id)', /gap_start_day_attempts_gap_fk_ready/],
+    ['the guard on insert only', 'before insert or update on', 'before insert on', /attempts_guard_ready/],
+    ['a gap check that admits any role', "or start_day_recorded_by_role in ('coach', 'admin', 'organization_admin'))", 'or true)', /gaps_start_day_check_ready/],
+  ])("the runner's readiness refuses %s, and nothing commits", async (_label, from, to, missing) => {
+    const client = await freshDatabase('gsd_weak');
+    try {
+      await withoutMigration(client);
+      expect(migrationSql).toContain(from);
+      await expect(applyRunner(client, migrationSql.replace(from, to))).rejects.toThrow(new RegExp(`^${NOT_READY}: .*${missing.source}`));
+      expect(await migrationPresent(client)).toEqual({ has_table: false, has_column: false });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the file refuses to run before the progression migration', async () => {
+    const admin = await connect('postgres');
+    await admin.query('drop database if exists gsd_empty with (force)');
+    await admin.query('create database gsd_empty');
+    await admin.end();
+    const client = await connect('gsd_empty');
+    try {
+      await client.query('create schema pilot');
+      await expect(client.query(migrationSql)).rejects.toThrow(/PROGRESSION_GAP_START_DAY_NOT_READY: pilot\.progression_gaps does not exist/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the gap check admits a set, a change, a clear and a clear of nothing, and refuses every incoherent state', async () => {
+    const client = await freshDatabase('gsd_gap_check');
+    try {
+      const write = (state: Record<string, unknown>) => {
+        const full = { delivered_on: null, start_day_recorded_by_account_id: null, start_day_recorded_by_role: null,
+          start_day_recorded_at: null, start_day_changed: false, start_day_version: 0, ...state };
+        return client.query(
+          `update pilot.progression_gaps set delivered_on = $1, start_day_recorded_by_account_id = $2, start_day_recorded_by_role = $3,
+             start_day_recorded_at = $4, start_day_changed = $5, start_day_version = $6 where gap_id = $7`,
+          [full.delivered_on, full.start_day_recorded_by_account_id, full.start_day_recorded_by_role, full.start_day_recorded_at,
+            full.start_day_changed, full.start_day_version, GAP],
+        );
+      };
+      const recorded = { start_day_recorded_by_account_id: COACH, start_day_recorded_by_role: 'coach', start_day_recorded_at: '2026-12-06T15:00:00Z' };
+      for (const ok of [
+        { ...recorded, delivered_on: '2026-12-04', start_day_version: 1 },
+        { ...recorded, delivered_on: '2026-12-05', start_day_version: 2, start_day_changed: true },
+        { ...recorded, delivered_on: null, start_day_version: 3, start_day_changed: true },
+        { ...recorded, delivered_on: null, start_day_version: 1 },
+        { ...recorded, start_day_recorded_by_role: 'organization_admin', delivered_on: '2026-12-04', start_day_version: 1 },
+        { ...recorded, start_day_recorded_by_role: 'admin', delivered_on: '2026-12-04', start_day_version: 1 },
+        {},
+      ]) {
+        expect(await refusal(write(ok))).toBeNull();
+      }
+      for (const bad of [
+        { delivered_on: '2026-12-04' },
+        { start_day_changed: true },
+        { start_day_version: 1 },
+        { ...recorded },
+        { ...recorded, start_day_version: 1, start_day_recorded_by_role: null },
+        { ...recorded, start_day_version: 1, start_day_recorded_by_account_id: null },
+        { ...recorded, start_day_version: 1, start_day_recorded_by_role: 'athlete' },
+        { ...recorded, start_day_version: 1, start_day_recorded_by_role: 'parent' },
+        { ...recorded, start_day_version: 1, start_day_changed: true },
+        { ...recorded, start_day_version: -1 },
+      ]) {
+        expect({ bad, refused: await refusal(write(bad)) }).toEqual({ bad, refused: { code: CHECK, constraint: GAP_CHECK } });
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("an attempt is born pending, under the database's id and clock", async () => {
+    const client = await freshDatabase('gsd_born');
+    try {
+      const chosenId = randomUUID();
+      const row = (await client.query<{ attempt_id: string; created_at: Date; drift: number }>(
+        `insert into ${ATTEMPTS} (attempt_id, created_at, request_id, organization_id, athlete_id, gap_id, account_id, day, expected_start_day_version)
+         values ($1, '2000-01-01T00:00:00Z', $2, $3, $4, $5, $6, null, 0)
+         returning attempt_id, created_at, abs(extract(epoch from clock_timestamp() - created_at))::float8 as drift`,
+        [chosenId, randomUUID(), ORG, ATHLETE, GAP, COACH],
+      )).rows[0];
+      expect(row.attempt_id).not.toBe(chosenId);
+      expect(row.drift).toBeLessThan(5);
+      for (const [status, result] of [['applied', 1], ['refused', null], ['expired', null], ['pending', 1]] as const) {
+        expect(await refusal(addAttempt(client, { status, result }))).toEqual({ code: CHECK, constraint: BORN_PENDING });
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('one pending or applied attempt per request in a gym; a new pending only once the earlier one is closed', async () => {
+    const client = await freshDatabase('gsd_unique');
+    try {
+      const requestId = randomUUID();
+      const first = await addAttempt(client, { requestId });
+      expect(await refusal(addAttempt(client, { requestId }))).toMatchObject({ code: UNIQUE });
+      // The registration insert: ON CONFLICT DO NOTHING inserts nothing while an attempt of the request is open.
+      const quiet = await client.query(
+        `insert into ${ATTEMPTS} (request_id, organization_id, athlete_id, gap_id, account_id, day, expected_start_day_version)
+         values ($1, $2, $3, $4, $5, '2026-12-05', 0) on conflict do nothing`, [requestId, ORG, ATHLETE, GAP, COACH],
+      );
+      expect(quiet.rowCount).toBe(0);
+      await client.query(`update ${ATTEMPTS} set status = 'expired' where attempt_id = $1`, [first.attempt_id]);
+      const second = await addAttempt(client, { requestId });
+      await client.query(`update ${ATTEMPTS} set status = 'refused' where attempt_id = $1`, [second.attempt_id]);
+      const third = await addAttempt(client, { requestId });
+      await client.query(`update ${ATTEMPTS} set status = 'applied', result_version = 1 where attempt_id = $1`, [third.attempt_id]);
+      // An applied attempt holds the request: an old retry is recognized, never applied again.
+      expect(await refusal(addAttempt(client, { requestId }))).toMatchObject({ code: UNIQUE });
+      // The same request id in another gym, and another request in this one, are their own.
+      await addAttempt(client, { requestId, org: OTHER_ORG, gap: OTHER_ORG_GAP, account: OTHER_COACH });
+      await addAttempt(client);
+      const statuses = (await client.query<{ status: string }>(
+        `select status from ${ATTEMPTS} where organization_id = $1 and request_id = $2 order by created_at`, [ORG, requestId],
+      )).rows.map((row) => row.status);
+      expect(statuses).toEqual(['expired', 'refused', 'applied']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['account_id', `account_id = '${OTHER_COACH}'`],
+    ['athlete_id', `athlete_id = '${OTHER_ATHLETE}'`],
+    ['gap_id', `gap_id = '${SECOND_GAP}'`],
+    ['day, to another day', "day = '2026-12-06'"],
+    ['day, to a clear', 'day = null'],
+    ['expected_start_day_version', 'expected_start_day_version = 1'],
+    ['request_id', `request_id = '${randomUUID()}'`],
+    ['organization_id', `organization_id = '${OTHER_ORG}'`],
+    ['attempt_id', `attempt_id = '${randomUUID()}'`],
+    ['created_at', "created_at = created_at - interval '1 minute'"],
+  ])('%s is written once: an update is refused, on an open and on a closed attempt', async (_column, assignment) => {
+    const client = await freshDatabase('gsd_fingerprint');
+    try {
+      const open = await addAttempt(client);
+      const applied = await addAttempt(client);
+      await client.query(`update ${ATTEMPTS} set status = 'applied', result_version = 1 where attempt_id = $1`, [applied.attempt_id]);
+      const appliedRow = await attemptById(client, applied.attempt_id);
+      for (const row of [open, appliedRow!]) {
+        expect(await refusal(client.query(`update ${ATTEMPTS} set ${assignment} where attempt_id = $1`, [row.attempt_id])))
+          .toEqual({ code: CHECK, constraint: FINGERPRINT });
+        expect(await attemptById(client, row.attempt_id)).toEqual(row);
+      }
+      // The same from a clear: a clear never becomes a set.
+      const clear = await addAttempt(client, { day: null });
+      expect(await refusal(client.query(`update ${ATTEMPTS} set day = '2026-12-05' where attempt_id = $1`, [clear.attempt_id])))
+        .toEqual({ code: CHECK, constraint: FINGERPRINT });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a closed attempt never returns to pending and is closed once; applied carries exactly the next version', async () => {
+    const client = await freshDatabase('gsd_closed');
+    try {
+      const set = (attemptId: string, status: string, result: number | null) =>
+        client.query(`update ${ATTEMPTS} set status = $2, result_version = $3 where attempt_id = $1`, [attemptId, status, result]);
+      // From pending: applied needs result_version = expected + 1; refused and expired carry none.
+      const pending = await addAttempt(client, { expected: 2 });
+      expect(await refusal(set(pending.attempt_id, 'applied', null))).toEqual({ code: CHECK, constraint: RESULT });
+      expect(await refusal(set(pending.attempt_id, 'applied', 2))).toEqual({ code: CHECK, constraint: RESULT });
+      expect(await refusal(set(pending.attempt_id, 'applied', 4))).toEqual({ code: CHECK, constraint: RESULT });
+      expect(await refusal(set(pending.attempt_id, 'refused', 3))).toEqual({ code: CHECK, constraint: RESULT });
+      expect(await refusal(set(pending.attempt_id, 'pending', 3))).toEqual({ code: CHECK, constraint: RESULT });
+      expect(await refusal(set(pending.attempt_id, 'pending', null))).toBeNull();
+
+      for (const [closed, result] of [['applied', 3], ['refused', null], ['expired', null]] as const) {
+        const attempt = await addAttempt(client, { expected: 2 });
+        expect(await refusal(set(attempt.attempt_id, closed, result))).toBeNull();
+        const stored = await attemptById(client, attempt.attempt_id);
+        for (const [status, version] of [['pending', null], ['applied', 3], ['refused', null], ['expired', null]] as const) {
+          if (status === closed) continue;
+          expect({ closed, to: status, refused: await refusal(set(attempt.attempt_id, status, version)) })
+            .toEqual({ closed, to: status, refused: { code: CHECK, constraint: CLOSED } });
+        }
+        if (closed === 'applied') {
+          expect(await refusal(set(attempt.attempt_id, 'applied', 4))).toEqual({ code: CHECK, constraint: CLOSED });
+        }
+        // Writing back what it already holds changes nothing and is not a status change.
+        expect(await refusal(set(attempt.attempt_id, closed, result))).toBeNull();
+        expect(await attemptById(client, attempt.attempt_id)).toEqual(stored);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('deleting a gap or an athlete takes its attempts, and only theirs; both keys cascade', async () => {
+    const client = await freshDatabase('gsd_cascade');
+    try {
+      const onGap = await addAttempt(client);
+      const onSecondGap = await addAttempt(client, { gap: SECOND_GAP });
+      const onOtherAthlete = await addAttempt(client, { athlete: OTHER_ATHLETE, gap: OTHER_ATHLETE_GAP });
+      const otherGym = await addAttempt(client, { org: OTHER_ORG, gap: OTHER_ORG_GAP, account: OTHER_COACH });
+      const left = async () => (await client.query<{ attempt_id: string }>(`select attempt_id from ${ATTEMPTS}`))
+        .rows.map((row) => row.attempt_id).sort();
+      expect(await left()).toEqual([onGap, onSecondGap, onOtherAthlete, otherGym].map((a) => a.attempt_id).sort());
+
+      await client.query('delete from pilot.progression_gaps where gap_id = $1', [GAP]);
+      expect(await left()).toEqual([onSecondGap, onOtherAthlete, otherGym].map((a) => a.attempt_id).sort());
+
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, OTHER_ATHLETE]);
+      expect(await left()).toEqual([onSecondGap, otherGym].map((a) => a.attempt_id).sort());
+
+      // The other gym's athlete of the same id goes with its own gym's attempts only.
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [OTHER_ORG, ATHLETE]);
+      expect(await left()).toEqual([onSecondGap.attempt_id]);
+
+      // The athlete key's cascade is shadowed by the gap's (each attempt's gap is its athlete's, and gaps cascade with the athlete),
+      // so both keys' delete actions are read from the catalog too.
+      const actions = (await client.query<{ conname: string; confdeltype: string }>(
+        `select conname, confdeltype from pg_constraint where conrelid = '${ATTEMPTS}'::regclass and contype = 'f' order by conname`,
+      )).rows;
+      expect(actions).toEqual([
+        { conname: 'pilot_progression_gap_start_day_attempts_athlete_fk', confdeltype: 'c' },
+        { conname: 'pilot_progression_gap_start_day_attempts_gap_fk', confdeltype: 'c' },
+      ]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an attempt names only a gap of its own gym and athlete, and an athlete of its own gym', async () => {
+    const client = await freshDatabase('gsd_scope');
+    try {
+      const gapKey = 'pilot_progression_gap_start_day_attempts_gap_fk';
+      const athleteKey = 'pilot_progression_gap_start_day_attempts_athlete_fk';
+      // Another gym's gap, under this gym and athlete.
+      expect(await refusal(addAttempt(client, { gap: OTHER_ORG_GAP }))).toEqual({ code: FK, constraint: gapKey });
+      // Another athlete's gap in this gym.
+      expect(await refusal(addAttempt(client, { gap: OTHER_ATHLETE_GAP }))).toEqual({ code: FK, constraint: gapKey });
+      // This gym's gap, under the other gym (whose athlete has the same id).
+      expect(await refusal(addAttempt(client, { org: OTHER_ORG, account: OTHER_COACH }))).toEqual({ code: FK, constraint: gapKey });
+      // An athlete id no athlete of this gym has.
+      // (The gap key implies the athlete key, since a gap is keyed to its athlete; either may report it.)
+      const nowhere = await refusal(addAttempt(client, { athlete: 'ATH-NOWHERE' }));
+      expect(nowhere?.code).toBe(FK);
+      expect([athleteKey, gapKey]).toContain(nowhere?.constraint);
+      expect((await client.query(`select count(*)::int as n from ${ATTEMPTS}`)).rows[0].n).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('no family read gains the start day: passbook.ts names its gap columns and none of these', async () => {
+    const passbook = await fs.readFile(path.resolve(__dirname, 'passbook.ts'), 'utf8');
+    for (const name of ['delivered_on', 'start_day_', 'progression_gap_start_day_attempts']) {
+      expect({ name, found: passbook.includes(name) }).toEqual({ name, found: false });
+    }
+    expect(passbook).toMatch(/from pilot\.progression_gaps/);
+    expect(passbook).not.toMatch(/select\s+(\w+\.)?\*[^;`]*from\s+pilot\.progression_gaps/i);
+  });
+});
