@@ -503,11 +503,12 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     expect(sql).toMatch(/ans\.role = 'assistant'/);
     // Its question: the latest 'user' row of the same conversation and organization at or before
     // the answer, compared in SQL against the answer's own time.
-    expect(sql).toMatch(/select max\(qu\.created_at\) as created_at/);
+    expect(sql).toMatch(/\(select max\(qu\.created_at\)\s+from pilot\.shadow_chat_messages qu/);
     expect(sql).toMatch(/qu\.conversation_id = q\.conversation_id/);
     expect(sql).toMatch(/qu\.organization_id = q\.organization_id/);
     expect(sql).toMatch(/qu\.role = 'user'/);
-    expect(sql).toMatch(/qu\.created_at <= answer\.created_at/);
+    expect(sql).toMatch(/qu\.created_at <= \(select ans\.created_at\s+from pilot\.shadow_chat_messages ans\s+where ans\.message_id = case when/);
+    expect(sql).toMatch(/\) as question_created_at/);
     // The same shape loadHumanReviewExchange checks before it reads (UUID_SHAPE), matched case-insensitively.
     expect(params[4]).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
   });

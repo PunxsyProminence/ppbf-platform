@@ -1729,6 +1729,16 @@ export async function listHumanReviews(
     );
     if (!cursor[0]) throw new ShadowReviewCursorNotFound();
   }
+  // The answer the ticket names, found exactly as loadHumanReviewExchange finds it: the
+  // metadata's assistantMessageId, only when it is uuid-shaped, in the ticket's own conversation
+  // and organization. message_id is the primary key, so this is one row or none.
+  const namedAnswerAt = `(select ans.created_at
+               from pilot.shadow_chat_messages ans
+              where ans.message_id = case when q.metadata->>'assistantMessageId' ~* $5
+                                          then (q.metadata->>'assistantMessageId')::uuid end
+                and ans.conversation_id = q.conversation_id
+                and ans.organization_id = q.organization_id
+                and ans.role = 'assistant')`;
   const rows = await query<
     HumanReviewRow
     & PersonColumns<'person'>
@@ -1740,16 +1750,19 @@ export async function listHumanReviews(
     }
     & PersonColumns<'reviewer'>
   >(
-    // answer: the answer the ticket names, found exactly as loadHumanReviewExchange finds it (the
-    // metadata's assistantMessageId, only when it is uuid-shaped, in the ticket's own conversation
-    // and organization); question: the latest 'user' row of that conversation at or before it,
-    // compared in SQL against the answer's own created_at (microseconds, see
-    // loadHumanReviewExchange); conversation_created_at: that conversation's start, in the same
-    // organization. All only for the age band (reviewTicketWordsInstant).
+    // answer_created_at: the named answer's time; question_created_at: the latest 'user' row of
+    // that conversation at or before it, compared in SQL against the answer's own created_at
+    // (microseconds, see loadHumanReviewExchange); conversation_created_at: that conversation's
+    // start, in the same organization. All only for the age band (reviewTicketWordsInstant).
     `select q.review_id, q.conversation_id, q.category, q.severity, q.summary,
             q.status, q.metadata, q.reviewed_by is not null as reviewed, q.reviewed_at, q.created_at,
-            answer.created_at as answer_created_at,
-            question.created_at as question_created_at,
+            ${namedAnswerAt} as answer_created_at,
+            (select max(qu.created_at)
+               from pilot.shadow_chat_messages qu
+              where qu.conversation_id = q.conversation_id
+                and qu.organization_id = q.organization_id
+                and qu.role = 'user'
+                and qu.created_at <= ${namedAnswerAt}) as question_created_at,
             (select conv.created_at
                from pilot.shadow_chat_sessions conv
               where conv.conversation_id = q.conversation_id
@@ -1757,23 +1770,6 @@ export async function listHumanReviews(
             ${reviewPersonColumnsSql('account_id', 'person')},
             ${reviewPersonColumnsSql('reviewed_by', 'reviewer')}
      from pilot.shadow_human_review_queue q
-     left join lateral (
-       select ans.created_at
-         from pilot.shadow_chat_messages ans
-        where ans.message_id = case when q.metadata->>'assistantMessageId' ~* $5
-                                    then (q.metadata->>'assistantMessageId')::uuid end
-          and ans.conversation_id = q.conversation_id
-          and ans.organization_id = q.organization_id
-          and ans.role = 'assistant'
-     ) answer on true
-     left join lateral (
-       select max(qu.created_at) as created_at
-         from pilot.shadow_chat_messages qu
-        where qu.conversation_id = q.conversation_id
-          and qu.organization_id = q.organization_id
-          and qu.role = 'user'
-          and qu.created_at <= answer.created_at
-     ) question on true
      where q.organization_id = $1 and q.status = $2 and q.review_allowance = $3
        and ($4::uuid is null
             or (case q.severity when 'critical' then 0 when 'high' then 1 else 2 end, q.created_at, q.review_id)
