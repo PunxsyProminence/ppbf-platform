@@ -367,10 +367,14 @@ export async function getActiveTrainingHold(
  * The hold for a WARNING on a board read as of `asOf`: one that was in force at
  * that instant, or one that is in force as this read runs. The first goes by the
  * row's own times -- placed_at, expires_at, lifted_at -- never by status, so a
- * sweep or a lift that lands after the instant cannot take the warning off that
- * board. The second is getActiveTrainingHold's test, so a hold committed after
- * the instant was taken still warns. A hold is a safety stop: a warning too many
- * is acceptable, a missed one is not. The sweep runs on the database clock only.
+ * sweep after the instant cannot take the warning off that board. Those times
+ * alone do not protect against every lift committed after the instant: lifted_at
+ * is when the lift's transaction began, which may be before it. That protection
+ * is the statement snapshot in readBoardInstant, with the residual stated there.
+ * The second is getActiveTrainingHold's test, so a hold committed after the
+ * instant was taken still warns while it is in force. A hold is a safety stop: a
+ * warning too many is acceptable, a missed one is not. The sweep runs on the
+ * database clock only.
  * The row's status is today's, not the status at `asOf`.
  */
 export async function getTrainingHoldAsOf(
@@ -408,9 +412,11 @@ export async function getTrainingHoldAsOf(
  * to have ended already). as_of is clock_timestamp(), read just after the
  * snapshot: the two are not the same instant. Accepted residual: a hold that is
  * committed inside that gap and lifted by a transaction begun before as_of has
- * a recorded life ending before as_of, and is not shown. The board warns if this
- * or getTrainingHoldAsOf shows a hold. `holds` is null when they could not be
- * read.
+ * a recorded life ending before as_of, and can go unshown (if the lift has also
+ * committed before getTrainingHoldAsOf runs). now() is the transaction's start,
+ * not the snapshot, so expires_at > now() can only add a warning. The board
+ * warns if this or getTrainingHoldAsOf shows a hold. `holds` is null when they
+ * could not be read.
  */
 export async function readBoardInstant(
   organizationId: string,
