@@ -256,7 +256,7 @@ describe('/change-pin Logout says when it did not sign out', () => {
       });
 
       expect(screen.getByRole('heading', { level: 1, name: 'PIN updated' })).toBeTruthy();
-      expect(told).toHaveBeenCalledTimes(1);
+      expect(told).toHaveBeenCalledTimes(2);
       off();
       expect(push).not.toHaveBeenCalled();
       act(() => { jest.advanceTimersByTime(1800); });

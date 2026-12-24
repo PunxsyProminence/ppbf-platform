@@ -136,7 +136,7 @@ describe('whether the prompt is shown', () => {
     render(<MagicLinkPage />);
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/parent/dashboard'));
     expect(replace).toHaveBeenCalledTimes(1);
-    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledTimes(2);
     off();
     expect(readRoleSession()?.role).toBe('parent');
     expect(screen.queryByRole('heading', { name: 'Make A Password' })).toBeNull();
@@ -188,7 +188,7 @@ describe('saving', () => {
     fireEvent.click(saveButton());
 
     await screen.findByRole('status');
-    expect(told).toHaveBeenCalledTimes(1);
+    expect(told).toHaveBeenCalledTimes(2);
     off();
     expect(screen.getByRole('status').textContent)
       .toBe('Password saved. Next time, sign in with your email and this password in any browser.');

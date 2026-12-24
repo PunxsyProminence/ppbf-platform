@@ -31,7 +31,7 @@ test('posts the one-time code with the athlete-chosen PIN and never puts the cod
   expect(requests[0]).toEqual({ url: '/api/pilot/auth/activate', body: { code: 'ABCD-2345-EFGH', pin: '482913' } });
   expect(requests[0].url).not.toContain('ABCD');
   expect(await screen.findByText(/ath-login/i)).toBeTruthy();
-  expect(told).toHaveBeenCalledTimes(1);
+  expect(told).toHaveBeenCalledTimes(2);
   off();
 });
 

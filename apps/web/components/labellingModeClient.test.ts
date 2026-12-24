@@ -213,16 +213,18 @@ describe('labelling mode says the session changed', () => {
     ['end', () => endLabellingMode()],
   ];
 
-  test.each(writes)('%s: once when it succeeds', async (_name, write) => {
+  test.each(writes)('%s: before the request answers, and again when it does', async (_name, write) => {
     answer(200, { ok: true });
-    await write();
+    const done = write();
     expect(told).toHaveBeenCalledTimes(1);
+    await done;
+    expect(told).toHaveBeenCalledTimes(2);
   });
 
-  test.each(writes)('%s: nothing when it is refused', async (_name, write) => {
+  test.each(writes)('%s: the same when it is refused', async (_name, write) => {
     answer(403, { error: 'no' });
     await write();
-    expect(told).not.toHaveBeenCalled();
+    expect(told).toHaveBeenCalledTimes(2);
   });
 
   test('leaving the page says so too, for a mode that ran out', () => {

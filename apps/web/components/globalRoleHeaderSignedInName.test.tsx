@@ -30,9 +30,10 @@ const realFetch = global.fetch;
 beforeEach(() => {
   pathname = '/dashboard';
   names = [];
+  jest.spyOn(document, 'hasFocus').mockReturnValue(true);
   global.fetch = jest.fn((url: string) => (url.endsWith('/api/pilot/auth/session?name=1')
     ? new Promise((resolve) => {
-      names.push((name) => resolve({ ok: true, json: async () => ({ authenticated: true, account_id: 'test-account', role: 'coach', display_name: name }) }));
+      names.push((name) => resolve({ ok: true, json: async () => ({ authenticated: true, role: 'coach', display_name: name }) }));
     })
     : Promise.resolve({ ok: false, status: 404, json: async () => ({}) }))) as unknown as typeof fetch;
 });

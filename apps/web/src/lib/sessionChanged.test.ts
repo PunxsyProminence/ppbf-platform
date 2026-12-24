@@ -6,8 +6,8 @@
 // says nothing about anybody.
 
 import {
-  announceFirstAnswer,
   announceSessionChange,
+  changingSession,
   resetSessionChangedForTests,
   subscribeSessionChange,
 } from './sessionChanged';
@@ -34,15 +34,12 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-it('tells this tab, except the one who saw it, and posts to the others with nothing about anybody', () => {
-  const mine = jest.fn();
-  const theirs = jest.fn();
-  subscribeSessionChange(mine);
-  subscribeSessionChange(theirs);
-  announceSessionChange(mine);
+it('tells this tab and posts to the others, with nothing about anybody', () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  announceSessionChange();
 
-  expect(mine).not.toHaveBeenCalled();
-  expect(theirs).toHaveBeenCalledTimes(1);
+  expect(listener).toHaveBeenCalledTimes(1);
   expect(posted).toEqual(['changed']);
   expect(window.localStorage.length).toBe(0);
 });
@@ -62,7 +59,8 @@ it('without BroadcastChannel uses its own storage key, never the tablet\'s sign-
   setChannel(undefined);
   const listener = jest.fn();
   subscribeSessionChange(listener);
-  announceSessionChange(listener);
+  announceSessionChange();
+  listener.mockClear();
 
   expect(Object.keys(window.localStorage)).toEqual(['ppbf.sessionChangedAt']);
   expect(window.localStorage.getItem('ppbf.sessionChangedAt')).toMatch(/^\d+$/);
@@ -71,13 +69,22 @@ it('without BroadcastChannel uses its own storage key, never the tablet\'s sign-
   expect(listener).toHaveBeenCalledTimes(1);
 });
 
-it('announces a page\'s first answer once', () => {
-  announceFirstAnswer();
-  announceFirstAnswer();
-  expect(posted).toHaveLength(1);
+it('a session-changing request says so before it answers, and again when it does', async () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+  let answer!: (value: string) => void;
+  const done = changingSession(new Promise<string>((resolve) => { answer = resolve; }));
+  expect(listener).toHaveBeenCalledTimes(1);
 
-  resetSessionChangedForTests();
-  announceSessionChange();
-  announceFirstAnswer();
-  expect(posted).toHaveLength(2);
+  answer('ok');
+  await expect(done).resolves.toBe('ok');
+  expect(listener).toHaveBeenCalledTimes(2);
+});
+
+it('and again when it fails', async () => {
+  const listener = jest.fn();
+  subscribeSessionChange(listener);
+
+  await expect(changingSession(Promise.reject(new TypeError('Failed to fetch')))).rejects.toThrow('Failed to fetch');
+  expect(listener).toHaveBeenCalledTimes(2);
 });

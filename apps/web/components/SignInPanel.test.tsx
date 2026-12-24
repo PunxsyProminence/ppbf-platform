@@ -1075,22 +1075,22 @@ describe('SIGNOUT-3: a sign-in on /login?logout=true waits for the sign-out answ
   });
 
   test.each<[string, number, number, number]>([
-    ['Account ID & PIN', 0, 200, 1],
-    ['password', 1, 200, 1],
+    ['Account ID & PIN', 0, 200, 2],
+    ['password', 1, 200, 2],
     ['email link', 2, 202, 0],
-    ['a refused PIN', 0, 401, 0],
-  ])('%s: says the session changed only when a session now exists, before asking who', async (_name, door, status, times) => {
+    ['a refused PIN', 0, 401, 2],
+  ])('%s: a door that can start a session says so, as it goes and as it answers', async (_name, door, status, times) => {
     const told = jest.fn();
     const off = subscribeSessionChange(told);
     const path = doors[door][1];
     doorAnswers[path] = { status, body: { role: 'athlete' } };
     const { container } = await renderPanel();
     await act(async () => { doors[door][2](container); });
-    // A sign-out that was refused says nothing itself.
     await answerSignOut({ status: 500 });
 
     expect(callsTo(path)).toHaveLength(1);
-    expect(told).toHaveBeenCalledTimes(times);
+    // Two more for the sign-out: as it went and as it answered.
+    expect(told).toHaveBeenCalledTimes(times + 2);
     off();
   });
 

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
-import { readSessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
+import { sessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
 import { resolvePrincipal } from '@/src/server/pilot/auth';
 import { listSeatsForAccount } from '@/src/server/pilot/boardSeats';
 
@@ -9,13 +9,13 @@ jest.mock('@/src/server/pilot/auth', () => ({
   resolvePrincipal: jest.fn(),
 }));
 
-jest.mock('@/src/server/pilot/sessionDisplayName', () => ({ readSessionDisplayName: jest.fn() }));
+jest.mock('@/src/server/pilot/sessionDisplayName', () => ({ sessionDisplayName: jest.fn() }));
 jest.mock('@/src/server/pilot/boardSeats', () => ({
   ...jest.requireActual('@/src/server/pilot/boardSeats'),
   listSeatsForAccount: jest.fn(),
 }));
 
-const mockReadDisplayName = jest.mocked(readSessionDisplayName);
+const mockReadDisplayName = jest.mocked(sessionDisplayName);
 const mockResolvePrincipal = jest.mocked(resolvePrincipal);
 const mockListSeatsForAccount = jest.mocked(listSeatsForAccount);
 
@@ -43,7 +43,7 @@ afterEach(() => {
 describe('POST /api/pilot/auth/session', () => {
   const ask = async (principal: never, query: string) => {
     mockResolvePrincipal.mockResolvedValueOnce(principal);
-    mockReadDisplayName.mockResolvedValueOnce('Test Coach');
+    mockReadDisplayName.mockReturnValueOnce('Test Coach');
     const response = await POST(new NextRequest(`https://ppbf.example/api/pilot/auth/session${query}`, { method: 'POST' }));
     return await response.json() as Record<string, unknown>;
   };
@@ -53,9 +53,11 @@ describe('POST /api/pilot/auth/session', () => {
 
     expect(await ask(principal, '?name=1')).toMatchObject({ authenticated: true, display_name: 'Test Coach' });
     expect(mockReadDisplayName).toHaveBeenCalledWith(principal);
+    expect(mockResolvePrincipal).toHaveBeenLastCalledWith(expect.anything(), true);
 
     mockReadDisplayName.mockReset();
     expect(await ask(principal, '')).not.toHaveProperty('display_name');
+    expect(mockResolvePrincipal).toHaveBeenLastCalledWith(expect.anything(), false);
     expect(mockReadDisplayName).not.toHaveBeenCalled();
   });
 

@@ -87,7 +87,7 @@ describe('SIGNOUT-3: signOutsAnswered', () => {
 
 // Every sign-out control goes through endThisSession, /login?logout=true and
 // the tablet's idle sign-out included.
-describe('a sign-out that ended the session says so', () => {
+describe('a sign-out says the session is changing, whatever comes back', () => {
   const realWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   beforeEach(() => {
     Object.defineProperty(globalThis, 'window', {
@@ -102,13 +102,19 @@ describe('a sign-out that ended the session says so', () => {
     else delete (globalThis as { window?: unknown }).window;
   });
 
-  test.each<[number, number]>([[200, 1], [401, 1], [500, 0], [503, 0]])('on a %i: %i times', async (status, times) => {
+  test.each<[number | 'throw']>([[200], [401], [500], [503], ['throw']])('on %s: as it goes out and as it ends', async (status) => {
     const told = jest.fn();
     subscribeSessionChange(told);
-    const fetcher = (async () => ({ ok: status < 300, status })) as unknown as typeof fetch;
+    let heardBeforeSending = -1;
+    const fetcher = (async () => {
+      await Promise.resolve();
+      heardBeforeSending = told.mock.calls.length;
+      if (status === 'throw') throw new TypeError('Failed to fetch');
+      return { ok: status < 300, status };
+    }) as unknown as typeof fetch;
     await endThisSession(fetcher);
-    await Promise.resolve();
 
-    expect(told).toHaveBeenCalledTimes(times);
+    expect(heardBeforeSending).toBe(1);
+    expect(told).toHaveBeenCalledTimes(2);
   });
 });

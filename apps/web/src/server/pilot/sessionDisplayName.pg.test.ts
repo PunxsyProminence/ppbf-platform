@@ -5,6 +5,7 @@
 // use. It never connects to production or staging.
 
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -13,6 +14,7 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
 import type { PilotPrincipal } from './auth';
@@ -35,10 +37,11 @@ let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
 let client: Client;
-let readSessionDisplayName: (principal: PilotPrincipal) => Promise<string | null>;
+let resolvePrincipal: (request: NextRequest, withOwnName?: boolean) => Promise<PilotPrincipal | null>;
+let sessionDisplayName: (principal: PilotPrincipal) => string | null;
 let closePool: () => Promise<void>;
 let withPoolClient: <T>(fn: () => Promise<T>) => Promise<T>;
-let logged: jest.SpyInstance;
+let sessions = 0;
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -108,12 +111,26 @@ async function guardianRecord(org: string, parentId: string, accountId: string |
   );
 }
 
-async function nameFor(accountId: string, role: PilotRole, org = GYM_A, athleteId: string | null = null): Promise<string | null> {
-  const name = await readSessionDisplayName({
-    accountId, role, organizationId: org, athleteId, sessionToken: 'opaque-token', authProvider: 'microsoft',
-  });
-  // A failed read also answers null, so say which this was.
-  expect(logged).not.toHaveBeenCalled();
+/** A real session for the account in that gym, resolved as the session route resolves it. */
+async function sessionFor(accountId: string, role: PilotRole, org: string): Promise<NextRequest> {
+  await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+     values ($1, $2, $3, true) on conflict (account_id, organization_id) do update set role = excluded.role`,
+    [accountId, org, role],
+  );
+  const token = `token-${(sessions += 1)}`;
+  await client.query(
+    `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
+     values ($1, $2, $3, now() + interval '1 hour', 'microsoft')`,
+    [createHash('sha256').update(token).digest('hex'), accountId, org],
+  );
+  return new NextRequest('https://ppbf.example/', { headers: { cookie: `ppbf_pilot_session=${token}` } });
+}
+
+async function nameFor(accountId: string, role: PilotRole, org = GYM_A): Promise<string | null> {
+  const principal = await resolvePrincipal(await sessionFor(accountId, role, org), true);
+  expect(principal).not.toBeNull();
+  const name = sessionDisplayName(principal!);
   expect(name ?? '').not.toContain('@');
   expect(name ?? '').not.toContain('acct-');
   return name;
@@ -162,9 +179,9 @@ beforeAll(async () => {
 
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor('own_name');
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
-  ({ readSessionDisplayName } = await import('./sessionDisplayName'));
+  ({ sessionDisplayName } = await import('./sessionDisplayName'));
+  ({ resolvePrincipal } = await import('./auth'));
   ({ closePool, withPoolClient } = await import('./db'));
-  logged = jest.spyOn(console, 'error').mockImplementation(() => {});
 
   for (const org of [GYM_A, GYM_B]) {
     await client.query(
@@ -231,19 +248,18 @@ afterAll(async () => {
 });
 
 test('two accounts whose athletes share an id in two gyms are each named their own', async () => {
-  await expect(nameFor('acct-kid-a', 'athlete', GYM_A, ATHLETE_ID)).resolves.toBe('Test Athlete A');
-  await expect(nameFor('acct-kid-b', 'athlete', GYM_B, ATHLETE_ID)).resolves.toBe('Test Athlete B');
+  await expect(nameFor('acct-kid-a', 'athlete', GYM_A)).resolves.toBe('Test Athlete A');
+  await expect(nameFor('acct-kid-b', 'athlete', GYM_B)).resolves.toBe('Test Athlete B');
 });
 
 test('a session in a gym that is not the account\'s athlete gym names no athlete', async () => {
-  await expect(nameFor('acct-kid-a', 'athlete', GYM_B, ATHLETE_ID)).resolves.toBeNull();
-  await expect(nameFor('acct-no-email', 'athlete', GYM_A, ATHLETE_ID)).resolves.toBeNull();
+  await expect(nameFor('acct-kid-a', 'athlete', GYM_B)).resolves.toBeNull();
 });
 
 test('a coach session on an account that also has an athlete id gets the staff name', async () => {
   await athlete(GYM_A, 'Test Coach As Athlete', 'ath-coach');
   await client.query(`update pilot.accounts set athlete_id = 'ath-coach' where account_id = 'acct-coach'`);
-  await expect(nameFor('acct-coach', 'coach', GYM_A, 'ath-coach')).resolves.toBe('Test Alpha');
+  await expect(nameFor('acct-coach', 'coach', GYM_A)).resolves.toBe('Test Alpha');
 });
 
 test('a guardian with several records gets the first by record id, never another person on the same child', async () => {
@@ -252,6 +268,7 @@ test('a guardian with several records gets the first by record id, never another
 });
 
 test('an unclaimed record names nobody', async () => {
+  await account('acct-no-record', 'parent', null);
   await expect(nameFor('acct-no-record', 'parent')).resolves.toBeNull();
 });
 
@@ -264,60 +281,61 @@ test('a coach who is also a guardian is named as a coach, by the gym they are si
   await expect(nameFor('acct-coach', 'coach', GYM_B)).resolves.toBe('Test Bravo');
 });
 
-test('a membership that is switched off does not use the typed name', async () => {
-  await expect(nameFor('acct-lapsed', 'coach')).resolves.toBe('Lee Lapsed');
+test('an account whose membership is switched off has no session, so no name', async () => {
+  const request = await sessionFor('acct-coach', 'coach', GYM_B);
+  await client.query(
+    `update pilot.organization_memberships set active_flag = false where account_id = 'acct-coach' and organization_id = $1`,
+    [GYM_B],
+  );
+  const principal = await resolvePrincipal(request, true);
+  await client.query(
+    `update pilot.organization_memberships set active_flag = true where account_id = 'acct-coach' and organization_id = $1`,
+    [GYM_B],
+  );
+
+  expect(principal).toBeNull();
 });
 
 test('a parent who used to be a coach is not named by the typed name', async () => {
   await expect(nameFor('acct-was-coach', 'parent')).resolves.toBeNull();
 });
 
-test('board, platform owner and an unknown account: a name from their own login, or nothing', async () => {
-  await expect(nameFor('acct-board', 'board')).resolves.toBe('Blair Board');
-  await expect(nameFor('acct-owner', 'platform_owner')).resolves.toBeNull();
+test('office staff and an account with no email: a name from their own login, or nothing', async () => {
+  await expect(nameFor('acct-board', 'staff')).resolves.toBe('Blair Board');
   await expect(nameFor('acct-no-email', 'coach')).resolves.toBeNull();
-  await expect(nameFor('acct-unknown', 'coach')).resolves.toBeNull();
 });
 
-test('a locked table costs the name within the bound, and the session check goes on', async () => {
-  await client.query('begin');
-  await client.query('lock table pilot.parents in access exclusive mode');
-  const started = Date.now();
-  try {
-    await expect(readSessionDisplayName({
-      accountId: 'acct-guardian', role: 'parent', organizationId: GYM_A, athleteId: null,
-      sessionToken: 'opaque-token', authProvider: 'microsoft',
-    })).resolves.toBeNull();
-  } finally {
-    await client.query('rollback');
-  }
-  expect(Date.now() - started).toBeLessThan(1500);
-  expect(logged).toHaveBeenCalledWith({ event: 'pilot-session-display-name-unavailable', code: '55P03' });
+test('a starting PIN reads no name at all', async () => {
+  await client.query(`update pilot.accounts set must_change_pin = true where account_id = 'acct-kid-a'`);
+  const principal = await resolvePrincipal(await sessionFor('acct-kid-a', 'athlete', GYM_A), true);
+  await client.query(`update pilot.accounts set must_change_pin = false where account_id = 'acct-kid-a'`);
+
+  expect(principal?.ownName).toEqual({
+    own_athlete_name: null, own_parent_name: null, own_staff_name: null, own_login_email: null,
+  });
 });
 
-test('with every pooled connection taken the name is skipped at once, nothing is left queued, and it returns after', async () => {
-  const guardian: PilotPrincipal = {
-    accountId: 'acct-guardian', role: 'parent', organizationId: GYM_A, athleteId: null,
-    sessionToken: 'opaque-token', authProvider: 'microsoft',
-  };
-  const before = await readSessionDisplayName(guardian);
-  expect(before).not.toBeNull();
-
+test('the name needs no second connection: with nine of ten held it still comes back', async () => {
+  const request = await sessionFor('acct-guardian', 'parent', GYM_A);
   let free!: () => void;
   const held = new Promise<void>((resolve) => { free = resolve; });
   let taken = 0;
-  const holders = Array.from({ length: 10 }, () => withPoolClient(async () => {
+  const holders = Array.from({ length: 9 }, () => withPoolClient(async () => {
     taken += 1;
     await held;
   }));
   try {
-    while (taken < 10) await new Promise((resolve) => setTimeout(resolve, 10));
-    const started = Date.now();
-    await expect(readSessionDisplayName(guardian)).resolves.toBeNull();
-    expect(Date.now() - started).toBeLessThan(200);
+    while (taken < 9) await new Promise((resolve) => setTimeout(resolve, 10));
+    const principal = await resolvePrincipal(request, true);
+    expect(sessionDisplayName(principal!)).toBe('Zed First Record');
   } finally {
     free();
     await Promise.all(holders);
   }
-  await expect(readSessionDisplayName(guardian)).resolves.toBe(before);
+});
+
+test('without being asked, the session lookup reads no name', async () => {
+  const principal = await resolvePrincipal(await sessionFor('acct-guardian', 'parent', GYM_A));
+
+  expect(principal).not.toHaveProperty('ownName');
 });
