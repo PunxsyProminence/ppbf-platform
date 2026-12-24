@@ -135,9 +135,11 @@ function readPending(): PendingByDate {
   try {
     if (typeof window === 'undefined') return {};
     const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Record<string, Partial<Pending> | null> | null;
-    // A record from before dates were kept holds no entry of this shape, so it is not reused.
-    return Object.fromEntries(Object.entries(parsed ?? {}).filter((entry): entry is [string, Pending] =>
-      typeof entry[1]?.key === 'string' && typeof entry[1].uncertain === 'boolean'));
+    // A record from before dates were kept has no date to match, so it is not reused. Every answer
+    // that settles a save removes its entry, so one still stored here was never answered.
+    return Object.fromEntries(Object.entries(parsed ?? {})
+      .filter(([day, entry]) => isCompleteDay(day) && typeof entry?.key === 'string' && entry.key !== '')
+      .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true }]));
   } catch {
     return {};
   }
@@ -190,7 +192,8 @@ function TestDayForm() {
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
   const pending = useRef<PendingByDate>(readPending());
   const setPending = (day: string, value: Pending | null) => {
-    const next = { ...pending.current };
+    // Over what is stored now: an earlier copy of this page may still be settling its own date.
+    const next = { ...readPending(), ...pending.current };
     if (value) next[day] = value;
     else delete next[day];
     pending.current = next;
@@ -355,7 +358,7 @@ function TestDayForm() {
           text: `Test day for ${when} saved: ${total} result${total === 1 ? '' : 's'}`
             + (already > 0 ? ` (${already} of them from an earlier press).` : '.'),
           note: unanswered.length > 0
-            ? `An earlier press for ${unanswered.join(', ')} got no answer and may also have saved. Check that date.`
+            ? `An earlier press for ${unanswered.join(', ')} got no answer and may also have saved. Check ${unanswered.length === 1 ? 'that date' : 'those dates'}.`
             : undefined,
           also: earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`),
         });

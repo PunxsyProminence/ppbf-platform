@@ -469,12 +469,75 @@ describe('the save key belongs to one test date', () => {
     expect(c.key).not.toBe(a.key);
   });
 
-  test('a stored key with no date on it matches no date and is not reused', async () => {
-    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ key: 'old-key', uncertain: true }));
-    await renderPage();
+  test('a press cut off by a reload counts as unanswered: a refusal keeps its key, and another date names it', async () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let hang = true;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      hang && String(init?.body ?? '').includes('request_key') ? new Promise<Response>(() => {}) : answered(input, init)));
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
+    first.unmount();
+    hang = false;
+    saveAnswers = [respond(401, { error: 'Unauthorized' })];
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    pickDate('2026-09-02');
+    await pressSave();
+    expect(screen.getByRole('status').textContent).toMatch(/An earlier press for 0?9\/0?1\/2026 got no answer/);
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    const [cut, refused, , again] = sent();
+    expect(refused).toEqual(cut);
+    expect(again).toEqual(cut);
+    // Everything is settled, so the saved line stands alone.
+    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+  });
+
+  test('an earlier copy of the page settling its own date leaves another date\'s stored key', async () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let settle: (value: Response) => void = () => {};
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      String(init?.body ?? '').includes('"administered_on":"2026-09-01"')
+        ? new Promise<Response>((resolve) => { settle = resolve; }) : answered(input, init)));
+    saveAnswers = [new Error('network')];
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    first.unmount();
+    await renderPage();
+    pickDate('2026-09-02');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    await act(async () => { settle(respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })); });
+    expect(JSON.parse(window.sessionStorage.getItem('ppbf.testDay.pendingSave') ?? 'null'))
+      .toEqual({ '2026-09-02': { key: sent()[1].key, uncertain: true } });
+  });
+
+  test.each([
+    ['a record with no date', { key: 'old-key', uncertain: true }],
+    ['a list', [{ key: 'old-key', uncertain: true }]],
+    ['an empty key', { '2026-09-01': { key: '', uncertain: true } }],
+    ['a null entry', { '2026-09-01': null }],
+    ['a number entry', { '2026-09-01': 7 }],
+    ['a key that is not text', { '2026-09-01': { key: 7, uncertain: true } }],
+    ['a name that is not a date', { x: { key: 'old-key', uncertain: true } }],
+  ])('%s in storage is not reused and is never named as an earlier press', async (_word, stored) => {
+    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify(stored));
+    await renderPage();
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(sent()[0].key).toMatch(/^\S{8,}$/);
     expect(sent()[0].key).not.toBe('old-key');
+    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
   });
 });
 
