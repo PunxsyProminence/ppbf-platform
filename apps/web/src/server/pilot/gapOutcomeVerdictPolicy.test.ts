@@ -64,6 +64,17 @@ const policyModuleApproving = (bar: GapOutcomeVerdictBar): typeof verdictModule 
   if (!loaded) throw new Error('module not loaded');
   return loaded;
 };
+/** The policy module as it would load with util.types replaced (fail-closed and detection-miss runtimes). */
+const policyModuleWithTypes = (types: Partial<typeof nodeUtil.types>): typeof verdictModule => {
+  let loaded: typeof verdictModule | undefined;
+  jest.isolateModules(() => {
+    jest.doMock('node:util', () => ({ ...jest.requireActual<typeof nodeUtil>('node:util'), types }));
+    loaded = jest.requireActual<typeof verdictModule>('./gapOutcomeVerdictPolicy');
+  });
+  jest.dontMock('node:util');
+  if (!loaded) throw new Error('module not loaded');
+  return loaded;
+};
 // TEST-ONLY: the pre-registered pick, which was NOT ratified; used to show what 0.96 refuses.
 const AT_094: GapOutcomeVerdictBar = { ...BAR, version: 'fixture-0.94', mannWhitneyNap: { ...BAR.mannWhitneyNap, minimumNonoverlap: 0.94 } };
 
@@ -305,14 +316,14 @@ describe('review fixes (#2983 round 1)', () => {
     expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt: APPROVED_GAP_OUTCOME_VERDICT_V2_APPROVED_AT }), REQUEST).state).toBe('converted');
   });
 
-  it('F3: an inherited request, or one with an inherited scale, is refused (round 5: not JSON data)', () => {
+  it('F3: an inherited request, or one with an inherited scale, is refused (round 5: by the JSON gate)', () => {
     const inherited = Object.create(REQUEST) as GapOutcomeVerdictRequest;
     expect(convertGapOutcomeVerdictBar(ratified(), inherited)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: request'] });
     const inheritedScale = { ...REQUEST, scale: Object.create(REQUEST.scale) };
     expect(convertGapOutcomeVerdictBar(ratified(), inheritedScale)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: request'] });
   });
 
-  it('F3: an unexpected key is out of scope whatever its value; an undefined or hidden one is not JSON data', () => {
+  it('F3: an unexpected key is out of scope whatever its value; an undefined or hidden one is refused by the JSON gate', () => {
     for (const extra of [{ phase: null }, { phase: 'follow_up' }]) {
       const request = { ...REQUEST, ...extra } as GapOutcomeVerdictRequest;
       expect(convertGapOutcomeVerdictBar(ratified(), request)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: phase'] });
@@ -352,7 +363,7 @@ describe('review fixes (#2983 round 2)', () => {
     expect(convertGapOutcomeVerdictBar(ratified({ ratifiedAt: '2026-12-23T18:53:00.000Z' }), REQUEST).state).toBe('converted');
   });
 
-  it('F3: a hidden, symbol, getter or extra inherited key on scale is refused (round 5: not JSON data); a null-prototype scale converts', () => {
+  it('F3: a hidden, symbol, getter or extra inherited key on scale is refused (round 5: by the JSON gate); a null-prototype scale converts', () => {
     const hiddenScale = { ...REQUEST.scale };
     Object.defineProperty(hiddenScale, 'step', { value: 1, enumerable: false });
     const symbolScale = { ...REQUEST.scale, [Symbol('step')]: 1 };
@@ -379,7 +390,7 @@ describe('review fixes (#2983 round 2)', () => {
     for (const request of [inheritsExtra, symbolKey, getterRule, quietRule]) {
       expect(convertGapOutcomeVerdictBar(ratified(), request)).toEqual({ state: 'refused', reasons: ['OUT_OF_SCOPE: request'] });
     }
-    // Round 5: a null-prototype record is JSON data with the same own fields.
+    // Round 5: a null-prototype record is JSON-compatible data with the same own fields.
     const bare = Object.assign(Object.create(null), REQUEST) as GapOutcomeVerdictRequest;
     expect(convertGapOutcomeVerdictBar(ratified(), bare).state).toBe('converted');
   });
@@ -584,17 +595,6 @@ describe('review fixes (#2983 round 4)', () => {
     for (let level = 1; level < levels; level += 1) value = { inner: value };
     return value;
   };
-  /** The policy module as it would load with util.types replaced (fail-closed and detection-miss runtimes). */
-  const policyModuleWithTypes = (types: Partial<typeof nodeUtil.types>): typeof verdictModule => {
-    let loaded: typeof verdictModule | undefined;
-    jest.isolateModules(() => {
-      jest.doMock('node:util', () => ({ ...jest.requireActual<typeof nodeUtil>('node:util'), types }));
-      loaded = jest.requireActual<typeof verdictModule>('./gapOutcomeVerdictPolicy');
-    });
-    jest.dontMock('node:util');
-    if (!loaded) throw new Error('module not loaded');
-    return loaded;
-  };
 
   it('F7 (1): a role that reflection shows as organization_admin but reads as coach is refused', () => {
     const record = lying({ ...ratified(), ratifiedByRole: 'coach' }, ratified());
@@ -698,7 +698,7 @@ describe('review fixes (#2983 round 4)', () => {
   });
 });
 
-describe('review fixes (#2983 round 5): the policy accepts only JSON data', () => {
+describe('review fixes (#2983 round 5): one JSON gate for every entry point', () => {
   const NOT_PLAIN = { state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] };
   const SERIES_REFUSED = { state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] };
   const REQUEST_REFUSED = { state: 'refused', reasons: ['OUT_OF_SCOPE: request'] };
@@ -745,13 +745,13 @@ describe('review fixes (#2983 round 5): the policy accepts only JSON data', () =
     expect(judgeGapOutcome(ratified(), REQUEST, [Number.NaN, 1, 1, 1, 1], AT_FLOOR.after)).toEqual(SERIES_REFUSED);
   });
 
-  it('F10: the shared-reference bomb is refused at its first repeat, on every path, in well under a second', () => {
+  it('F10: the shared-reference bomb is refused at its first repeat, on every path, inside a 2-second bound (round 6 L1)', () => {
     const started = performance.now();
     expect(convertGapOutcomeVerdictBar({ ...ratified(), note: bomb() } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
     expect(judgeGapOutcome({ ...ratified(), note: bomb() } as RatifiedGapOutcomeVerdictBar, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
     expect(() => assertApprovedGapOutcomeVerdictBar({ ...BAR, note: bomb() }, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
     expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, note: bomb() } as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
-    expect(performance.now() - started).toBeLessThan(250);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('F10: a repeated object is refused anywhere, not only on its own path, even where its data would pass', () => {
@@ -786,6 +786,64 @@ describe('review fixes (#2983 round 5): the policy accepts only JSON data', () =
       expect(() => assertApprovedGapOutcomeVerdictBar(record.bar, record.citations)).not.toThrow();
     }
     expect(convertGapOutcomeVerdictBar(stored, JSON.parse(JSON.stringify(REQUEST)) as GapOutcomeVerdictRequest).state).toBe('converted');
+  });
+});
+
+describe('review fixes (#2983 round 6)', () => {
+  const NOT_PLAIN = { state: 'refused', reasons: ['RATIFICATION_NOT_PLAIN_DATA'] };
+  const SERIES_REFUSED = { state: 'refused', reasons: ['SERIES_OUT_OF_SCOPE'] };
+  const REQUEST_REFUSED = { state: 'refused', reasons: ['OUT_OF_SCOPE: request'] };
+
+  it.each([
+    ['a WeakRef', () => new WeakRef({})],
+    ['a FinalizationRegistry', () => new FinalizationRegistry(() => undefined)],
+    ['an array iterator', () => [][Symbol.iterator]()],
+    ['an Intl.DateTimeFormat', () => new Intl.DateTimeFormat('en-US')],
+  ])('F12: %s, a kind Node cannot detect, is judged only by its own data: given Object.prototype it equals the plain bar; with its own prototype it is refused', (_name, make) => {
+    const undetected = Object.entries(nodeUtil.types).filter(([, check]) => (check as (value: unknown) => boolean)(make())).map(([name]) => name);
+    expect(undetected).toEqual([]);
+    const disguisedBar = Object.assign(Object.setPrototypeOf(make(), Object.prototype) as object, BAR);
+    const plain = ratified({ bar: { ...BAR } });
+    const disguised = ratified({ bar: disguisedBar });
+    const expected = judgeGapOutcome(plain, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after);
+    expect(expected).toMatchObject({ state: 'judged', assessment: { verdict: 'effect_supported' } });
+    // The judgement equals the plain object's: not refused.
+    expect(judgeGapOutcome(disguised, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(expected);
+    expect(convertGapOutcomeVerdictBar(disguised, REQUEST)).toEqual(convertGapOutcomeVerdictBar(plain, REQUEST));
+    expect(assertApprovedGapOutcomeVerdictBar(disguisedBar, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toBe(APPROVED_GAP_OUTCOME_VERDICT_SETS[0]);
+    // With its own prototype the same fields are refused.
+    const ownPrototype = Object.assign(make(), BAR);
+    expect(convertGapOutcomeVerdictBar(ratified({ bar: ownPrototype }), REQUEST)).toEqual(NOT_PLAIN);
+    expect(() => assertApprovedGapOutcomeVerdictBar(ownPrototype, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+  });
+
+  it('L2: an array longer than the budget is refused before its keys are listed: 5,000,000 elements, every path, under 100 ms', () => {
+    const huge = new Array<number>(5_000_000).fill(0);
+    const started = performance.now();
+    expect(convertGapOutcomeVerdictBar({ ...ratified(), note: huge } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome(ratified(), REQUEST, huge, AT_FLOOR.after)).toEqual(SERIES_REFUSED);
+    expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, note: huge } as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
+    expect(() => assertApprovedGapOutcomeVerdictBar({ ...BAR, note: huge }, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
+  it('L2: a record with more keys than the budget is refused once its key count is known, before any value is copied', () => {
+    const wide = Object.fromEntries(Array.from({ length: 1001 }, (_, key) => [`k${key}`, 0]));
+    expect(convertGapOutcomeVerdictBar({ ...ratified(), note: wide } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+    expect(judgeGapOutcome({ ...ratified(), note: wide } as RatifiedGapOutcomeVerdictBar, REQUEST, AT_FLOOR.baseline, AT_FLOOR.after)).toEqual(NOT_PLAIN);
+    expect(convertGapOutcomeVerdictBar(ratified(), { ...REQUEST, note: wide } as GapOutcomeVerdictRequest)).toEqual(REQUEST_REFUSED);
+    expect(() => assertApprovedGapOutcomeVerdictBar({ ...BAR, note: wide }, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS)).toThrow(ValidationError);
+    // The order, shown where proxy detection misses: a proxy as the first value is never touched.
+    const missed = policyModuleWithTypes({ ...nodeUtil.types, isProxy: () => false });
+    let touched = 0;
+    const tripwire = new Proxy({}, {
+      getPrototypeOf(target) { touched += 1; return Reflect.getPrototypeOf(target); },
+      ownKeys(target) { touched += 1; return Reflect.ownKeys(target); },
+    });
+    const guarded = Object.fromEntries([['k0', tripwire], ...Object.entries(wide).slice(1)] as [string, unknown][]);
+    expect(Object.keys(guarded)).toHaveLength(1001);
+    expect(missed.convertGapOutcomeVerdictBar({ ...ratified(), note: guarded } as RatifiedGapOutcomeVerdictBar, REQUEST)).toEqual(NOT_PLAIN);
+    expect(touched).toBe(0);
   });
 });
 

@@ -29,9 +29,12 @@ import {
 // by field at every depth, as its own plain properties, with no other key.
 // Anything else is refused, so the caller abstains.
 //
-// ONE GATE (round 5, ending ChatGPT F7-F10): the policy accepts only JSON data;
-// anything else is refused before inspection (jsonCopy below). Every entry
-// point passes each input through it once and uses only the copy.
+// ONE GATE (round 5, ending ChatGPT F7-F10; contract restated in round 6,
+// F12): the policy judges only a JSON-compatible copy built from each value's
+// own data properties. Getters, proxies, coercion and non-JSON values are
+// refused before inspection. Objects whose kind Node cannot detect are judged
+// only by that copy. Every entry point passes each input through jsonCopy
+// below once and uses only the copy.
 //
 // ONE GUARDED OPERATION (ChatGPT review F1, #2983): judgeGapOutcome converts
 // and judges together, so no caller can hand it a policy built or changed
@@ -224,17 +227,24 @@ const FORBIDDEN_KEYS: readonly string[] = ['__proto__', 'constructor', 'prototyp
 const RATIFICATION_FIELDS = ['policyVersion', 'ratifiedByAccountId', 'ratifiedByRole', 'ratifiedAt', 'bar', 'citations'] as const;
 
 /**
- * THE JSON GATE: the policy accepts only JSON data; anything else is refused
- * before inspection. Returns a read-once copy (Claude review N1), or NOT_JSON.
- * Allowed: null, booleans, finite numbers, strings, plain arrays and plain
- * records, nothing else. In order, for each object: no internal slot
+ * THE JSON GATE (contract, round 6 F12): The policy judges only a
+ * JSON-compatible copy built from each value's own data properties. Getters,
+ * proxies, coercion and non-JSON values are refused before inspection. Objects
+ * whose kind Node cannot detect are judged only by that copy.
+ * Returns that read-once copy (Claude review N1), or NOT_JSON. Copied: null,
+ * booleans, finite numbers, strings, plain arrays and plain records, nothing
+ * else. The util.types checks are defence in depth: a WeakRef,
+ * FinalizationRegistry, array iterator or Intl object given Object.prototype
+ * passes them, and only its own data properties are copied and judged. In order, for each object: no internal slot
  * (util.types, before any reflection), no deeper than MAX_DATA_DEPTH, never
  * seen before anywhere in this value (a shared or cyclic reference is
  * refused, round 5 F10), then an array with prototype Array.prototype whose
  * own keys are exactly its indices (round 3 F5), or a record with prototype
  * Object.prototype or null. Every key a string data property, enumerable, not
  * '__proto__', 'constructor' or 'prototype' (round 3 F4); no getter ever runs.
- * At most MAX_DATA_NODES values below the top in all. Records are copied onto
+ * At most MAX_DATA_NODES values below the top in all: an array longer than
+ * what is left is refused before its keys are listed, and a record's key count
+ * is checked before any value is copied (Claude L2). Records are copied onto
  * null-prototype objects with defineProperty, so no key can set a prototype or
  * reach a setter. An inspection that throws (a revoked proxy, a throwing trap)
  * is NOT_JSON too (round 4 F8).
@@ -251,6 +261,7 @@ function jsonCopy(value: unknown): unknown {
     const prototype: unknown = Object.getPrototypeOf(item);
     if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return NOT_JSON;
     const length = isArray ? (item as readonly unknown[]).length : 0;
+    if (length > MAX_DATA_NODES - nodes) return NOT_JSON;
     const keys = Reflect.ownKeys(item).filter((key) => !(isArray && key === 'length'));
     nodes += keys.length;
     if (nodes > MAX_DATA_NODES || (isArray && keys.length !== length)) return NOT_JSON;
@@ -286,7 +297,7 @@ function sameData(given: unknown, expected: unknown): boolean {
 
 /**
  * The scope fields the request does not match exactly, then its other keys.
- * A request that is not JSON data is 'request' alone.
+ * A request the JSON gate refuses is 'request' alone.
  */
 function scopeMisfits(request: unknown, scope: Readonly<Record<string, unknown>>): string[] {
   const given = jsonCopy(request);
