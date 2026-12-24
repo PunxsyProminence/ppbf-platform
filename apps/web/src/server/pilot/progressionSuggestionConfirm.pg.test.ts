@@ -609,13 +609,64 @@ it('expires nothing early when the application clock is ahead of the database cl
   const expiresAt = fromNow(3_600_000);
   await placeHoldRow('ATH-AHEAD', 'hold-ahead', fromNow(-3_600_000), expiresAt);
 
-  // The warning is judged at the instant asked about ...
-  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-AHEAD', new Date(expiresAt.getTime() - 1_000)))
+  // A hold the database still holds warns, whatever instant is asked about ...
+  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-AHEAD', fromNow(7_200_000)))
     .resolves.toMatchObject({ hold_id: 'hold-ahead' });
-  await expect(getTrainingHoldAsOf(ORG_ID, 'ATH-AHEAD', fromNow(7_200_000))).resolves.toBeNull();
   // ... and the stored hold still follows the database clock.
   expect(await holdStatus('hold-ahead')).toBe('active');
   await expect(getActiveTrainingHold(ORG_ID, 'ATH-AHEAD')).resolves.toMatchObject({ hold_id: 'hold-ahead' });
+});
+
+// Committed after the board took its instant, before the board read holds.
+it('warns of a hold placed after the board took its instant', async () => {
+  await seedStalledAthlete('ATH-LATE');
+  (databaseNow as jest.Mock).mockImplementationOnce(async () => {
+    const instant = await realDatabaseNow();
+    await placeHoldRow('ATH-LATE', 'hold-late', new Date(instant.getTime() + 20), null);
+    return instant;
+  });
+  const res = await SUGGESTIONS(new NextRequest('http://localhost/api/pilot/progression/suggestions'));
+  const { items } = (await res.json()) as { items: { athlete_id: string; warnings: string[] }[] };
+  expect(items.find((item) => item.athlete_id === 'ATH-LATE')!.warnings.join(' '))
+    .toContain('Training hold on file (contact only)');
+});
+
+it('ends a hold at its expiry instant, not after it', async () => {
+  await seedStalledAthlete('ATH-EXPIRY');
+  const expiresAt = fromNow(-60_000);
+  await placeHoldRow('ATH-EXPIRY', 'hold-expiry', fromNow(-3_600_000), expiresAt);
+  const at = async (instant: Date) => (await getTrainingHoldAsOf(ORG_ID, 'ATH-EXPIRY', instant))?.hold_id ?? null;
+
+  expect(await at(new Date(expiresAt.getTime() - 1))).toBe('hold-expiry');
+  expect(await at(expiresAt)).toBeNull();
+});
+
+it('takes the confirm instant after it holds the athlete lock', async () => {
+  await seedStalledAthlete('ATH-LOCK');
+  const card = await shownCard('ATH-LOCK');
+  let taken: Date | undefined;
+  (databaseNow as jest.Mock).mockImplementationOnce(async (client) => {
+    taken = await realDatabaseNow(client);
+    return taken;
+  });
+  const lock = `(hashtextextended('pilot.progression_gap_confirm|' || $1 || '|' || $2, 0))`;
+  await seededClient.query(`select pg_advisory_lock${lock}`, [ORG_ID, 'ATH-LOCK']);
+  const pending = send(card);
+  let released: Date;
+  try {
+    for (let tries = 0; ; tries += 1) {
+      const { rows } = await seededClient.query(`select 1 from pg_locks where locktype = 'advisory' and not granted`);
+      if (rows.length > 0) break;
+      if (tries > 500) throw new Error('the confirm never waited for the lock');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    released = (await seededClient.query<{ now: Date }>('select clock_timestamp() as now')).rows[0].now;
+  } finally {
+    await seededClient.query(`select pg_advisory_unlock${lock}`, [ORG_ID, 'ATH-LOCK']);
+  }
+  expect(await pending).toBe(201);
+  expect(taken!.getTime()).toBeGreaterThanOrEqual(released.getTime());
 });
 
 // The application's clock two hours out, either way. The database stamped these

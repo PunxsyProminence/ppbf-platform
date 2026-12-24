@@ -363,11 +363,14 @@ export async function getActiveTrainingHold(
 }
 
 /**
- * The hold that was in force at `asOf`, for a WARNING on a board read as of
- * that instant. It goes by the row's own times -- placed_at, expires_at,
- * lifted_at -- never by status, so a sweep or a lift that lands after the
- * instant cannot take the warning off that board. The sweep still runs, on the
- * database clock only. The row's status is today's, not the status at `asOf`.
+ * The hold for a WARNING on a board read as of `asOf`: one that was in force at
+ * that instant, or one that is in force as this read runs. The first goes by the
+ * row's own times -- placed_at, expires_at, lifted_at -- never by status, so a
+ * sweep or a lift that lands after the instant cannot take the warning off that
+ * board. The second is getActiveTrainingHold's test, so a hold committed after
+ * the instant was taken still warns. A hold is a safety stop: a warning too many
+ * is acceptable, a missed one is not. The sweep runs on the database clock only.
+ * The row's status is today's, not the status at `asOf`.
  */
 export async function getTrainingHoldAsOf(
   organizationId: string,
@@ -380,9 +383,10 @@ export async function getTrainingHoldAsOf(
       `select ${HOLD_COLUMNS}
        from pilot.training_holds
        where organization_id = $1 and athlete_id = $2
-         and placed_at <= $3::timestamptz
-         and (expires_at is null or expires_at > $3::timestamptz)
-         and (lifted_at is null or lifted_at > $3::timestamptz)
+         and ((placed_at <= $3::timestamptz
+               and (expires_at is null or expires_at > $3::timestamptz)
+               and (lifted_at is null or lifted_at > $3::timestamptz))
+           or (status = 'active' and (expires_at is null or expires_at > now())))
        order by placed_at desc
        limit 1`,
       [organizationId, athleteId, asOf.toISOString()],
