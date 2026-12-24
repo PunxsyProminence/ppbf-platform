@@ -122,3 +122,127 @@ test('names no Source Control stage and links nowhere under /source-control', as
   expect(screen.getByText(/NEXT STAGE: NONE \(LAST STAGE\)/i)).toBeTruthy();
   expect(document.querySelector('a[href^="/source-control"]')).toBeNull();
 });
+
+function auditEvent(id: number) {
+  return {
+    audit_id: String(id),
+    event_type: 'create',
+    actor_account_id: 'coach-1',
+    actor_role: 'coach',
+    entity_type: 'drill',
+    entity_id: `drill-${id}`,
+    details: {},
+    created_at: '2026-07-30T12:00:00.000Z',
+  };
+}
+
+const NEXT = { before: '2026-07-30T12:00:00.000123Z', before_id: '2' };
+
+function bodies(fetchMock: jest.Mock): Array<Record<string, unknown>> {
+  return auditCalls(fetchMock).map((call) => JSON.parse(String((call[1] as RequestInit).body)));
+}
+
+/** Answers the audit reads in order; the page's other reads get nothing. */
+function trailAnswers(...answers: Array<Response | Promise<Response>>): jest.Mock {
+  return jest.fn(async (url: unknown) =>
+    (String(url).includes('/api/pilot/audit/get') && answers.shift()) || jsonResponse({}, false));
+}
+
+async function click(name: string) {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+  });
+}
+
+test('Show older adds the next page under the rows shown and stops at the end', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(3), auditEvent(2)], next_before: NEXT }),
+      jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
+    ),
+  );
+  await click('Show older');
+
+  expect(bodies(fetchMock)).toEqual([{ limit: 50 }, { limit: 50, ...NEXT }]);
+  expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-3', 'drill-2', 'drill-1']);
+  expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  expect(screen.getByText('No older events to show.')).toBeTruthy();
+});
+
+test('an older page that fails keeps the rows shown, says so, and can be tried again', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(2)], next_before: NEXT }),
+      jsonResponse({}, false),
+      jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
+    ),
+  );
+  await click('Show older');
+  expect(screen.getByText('drill-2')).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toMatch(/Older events could not be read/);
+
+  await click('Show older');
+  expect(bodies(fetchMock)[2]).toEqual({ limit: 50, ...NEXT });
+  expect(screen.getByText('drill-1')).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a filter is sent with the first page and every older one, and Clear drops it', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(9)], next_before: null }),
+      jsonResponse({ ok: true, events: [auditEvent(2)], next_before: NEXT }),
+      jsonResponse({ ok: true, events: [], next_before: null }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity type/), { target: { value: ' drill ' } });
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-2' } });
+  await click('Apply filter');
+  expect(screen.queryByText('drill-9')).toBeNull();
+  await click('Show older');
+  await click('Clear filter');
+
+  const filter = { entity_type: 'drill', entity_id: 'drill-2' };
+  expect(bodies(fetchMock)).toEqual([
+    { limit: 50 }, { limit: 50, ...filter }, { limit: 50, ...filter, ...NEXT }, { limit: 50 },
+  ]);
+});
+
+test('a filter with no matches, and a type the role may not read, are not reported as an empty or unread trail', async () => {
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(9)] }),
+      jsonResponse({ ok: true, events: [] }),
+      { ok: false, status: 403, json: async () => ({}) } as Response,
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity type/), { target: { value: 'nothing_like_it' } });
+  await click('Apply filter');
+  expect(screen.getByText(/match this filter/)).toBeTruthy();
+  expect(screen.queryByText(/have been recorded for your organization yet/)).toBeNull();
+
+  fireEvent.change(screen.getByLabelText(/Entity type/), { target: { value: 'training_hold' } });
+  await click('Apply filter');
+  expect(screen.getByText(/cannot read this entity type/)).toBeTruthy();
+  expect(screen.queryByText(/nothing being read/)).toBeNull();
+});
+
+test('an older page still on its way when the filter changes is dropped', async () => {
+  let answerOlder: (value: Response) => void = () => {};
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+      jsonResponse({ ok: true, events: [auditEvent(7)], next_before: NEXT }),
+    ),
+  );
+  await click('Show older');
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-7' } });
+  await click('Apply filter');
+  await act(async () => {
+    answerOlder(jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }));
+  });
+
+  expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-7']);
+  expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
+});

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -19,7 +19,61 @@ interface AuditEvent {
   created_at: string;
 }
 
-type LoadState = 'loading' | 'loaded' | 'failed';
+/** Where "Show older" starts: the last row shown, as the route named it. */
+interface OlderPosition {
+  before: string;
+  before_id: string;
+}
+
+interface Filter {
+  entity_type: string;
+  entity_id: string;
+}
+
+type LoadState = 'loading' | 'loaded' | 'failed' | 'refused';
+type OlderState = 'idle' | 'loading' | 'failed';
+
+const PAGE_SIZE = 50;
+const NO_FILTER: Filter = { entity_type: '', entity_id: '' };
+
+type PageRead =
+  | { kind: 'read'; events: AuditEvent[]; next: OlderPosition | null }
+  | { kind: 'refused' }
+  | { kind: 'failed' };
+
+/** One page of the trail; null when the read was abandoned and must not be shown. */
+async function readPage(filter: Filter, older: OlderPosition | null, signal: AbortSignal): Promise<PageRead | null> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/audit/get`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        limit: PAGE_SIZE,
+        ...(filter.entity_type ? { entity_type: filter.entity_type } : {}),
+        ...(filter.entity_id ? { entity_id: filter.entity_id } : {}),
+        ...(older ?? {}),
+      }),
+      signal,
+    });
+    if (signal.aborted) return null;
+    // Naming a type this role may not read is refused by the route. That is
+    // an answer about the filter, not a trail that could not be read.
+    if (response.status === 403 && filter.entity_type) return { kind: 'refused' };
+    if (!response.ok) return { kind: 'failed' };
+
+    const payload = (await response.json()) as {
+      ok?: boolean;
+      events?: AuditEvent[];
+      next_before?: OlderPosition | null;
+    };
+    if (signal.aborted) return null;
+    if (payload.ok !== true) return { kind: 'failed' };
+    return { kind: 'read', events: payload.events ?? [], next: payload.next_before ?? null };
+  } catch {
+    return signal.aborted ? null : { kind: 'failed' };
+  }
+}
 
 function formatDetails(details: Record<string, unknown> | null): string {
   if (!details || Object.keys(details).length === 0) {
@@ -37,54 +91,62 @@ function AuditTrace() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [next, setNext] = useState<OlderPosition | null>(null);
+  const [olderState, setOlderState] = useState<OlderState>('idle');
+  // What is typed, and what the rows shown were read with.
+  const [draft, setDraft] = useState<Filter>(NO_FILTER);
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  // The current first read. An older page belongs to it and is dropped with
+  // it, so rows of one filter are never added under another's.
+  const readRef = useRef<AbortController | null>(null);
 
   const retry = useCallback(() => setReloadNonce((value) => value + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
+    readRef.current = controller;
 
     void (async () => {
       setLoadState('loading');
+      setOlderState('idle');
+      setNext(null);
 
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/audit/get`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ limit: 50 }),
-          signal: controller.signal,
-        });
-
-        if (controller.signal.aborted) {
-          return;
-        }
-
-        if (!response.ok) {
-          setEvents([]);
-          setLoadState('failed');
-          return;
-        }
-
-        const payload = (await response.json()) as { ok?: boolean; events?: AuditEvent[] };
-        if (payload.ok !== true) {
-          setEvents([]);
-          setLoadState('failed');
-          return;
-        }
-
-        setEvents(payload.events ?? []);
-        setLoadState('loaded');
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
-          return;
-        }
-        setEvents([]);
-        setLoadState('failed');
-      }
+      const page = await readPage(filter, null, controller.signal);
+      if (!page) return;
+      setEvents(page.kind === 'read' ? page.events : []);
+      setNext(page.kind === 'read' ? page.next : null);
+      setLoadState(page.kind === 'read' ? 'loaded' : page.kind);
     })();
 
     return () => controller.abort();
-  }, [reloadNonce]);
+  }, [reloadNonce, filter]);
+
+  async function showOlder() {
+    const controller = readRef.current;
+    if (!controller || !next || olderState === 'loading') return;
+    setOlderState('loading');
+    const page = await readPage(filter, next, controller.signal);
+    if (!page) return;
+    if (page.kind !== 'read') {
+      setOlderState('failed');
+      return;
+    }
+    setEvents((shown) => [...shown, ...page.events]);
+    setNext(page.next);
+    setOlderState('idle');
+  }
+
+  function applyFilter(event: FormEvent) {
+    event.preventDefault();
+    setFilter({ entity_type: draft.entity_type.trim(), entity_id: draft.entity_id.trim() });
+  }
+
+  function clearFilter() {
+    setDraft(NO_FILTER);
+    setFilter(NO_FILTER);
+  }
+
+  const filtered = filter.entity_type !== '' || filter.entity_id !== '';
 
   const stats = [
     { label: 'Current Stage', value: 'Audit Trace' },
@@ -130,6 +192,39 @@ function AuditTrace() {
           ))}
         </section>
 
+        <form
+          onSubmit={applyFilter}
+          aria-label="Filter the audit trail"
+          className="mat-paper flex flex-wrap items-end gap-[var(--s3)] rounded-[var(--r-sm)] p-[var(--s4)]"
+        >
+          <label className="t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]">
+            Entity type (exact, for example session)
+            <input
+              type="text"
+              value={draft.entity_type}
+              onChange={(event) => setDraft((value) => ({ ...value, entity_type: event.target.value }))}
+              className="input mt-[var(--s1)] w-full"
+            />
+          </label>
+          <label className="t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]">
+            Entity ID (exact)
+            <input
+              type="text"
+              value={draft.entity_id}
+              onChange={(event) => setDraft((value) => ({ ...value, entity_id: event.target.value }))}
+              className="input mt-[var(--s1)] w-full"
+            />
+          </label>
+          <button type="submit" className="btn">
+            Apply filter
+          </button>
+          {filtered && (
+            <button type="button" onClick={clearFilter} className="btn">
+              Clear filter
+            </button>
+          )}
+        </form>
+
         {/* .t-body pins a bone ink tuned for leather, and this line stands
             directly on the room's cork wall with no panel under it. The ink
             goes on a child span for the same cascade reason /evidence
@@ -158,10 +253,20 @@ function AuditTrace() {
           </div>
         )}
 
+        {loadState === 'refused' && (
+          <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]" role="alert">
+            <p className="t-typed text-[length:var(--t-sm)]">
+              Your role cannot read this entity type here, so nothing was read for it.
+            </p>
+          </div>
+        )}
+
         {loadState === 'loaded' && events.length === 0 && (
           <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
             <p className="t-typed text-[length:var(--t-sm)]">
-              No audit events have been recorded for your organization yet.
+              {filtered
+                ? 'No audit events you can read match this filter.'
+                : 'No audit events have been recorded for your organization yet.'}
             </p>
           </div>
         )}
@@ -202,6 +307,23 @@ function AuditTrace() {
                 </tbody>
               </table>
             </div>
+            {olderState === 'failed' && (
+              <p className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]" role="alert">
+                Older events could not be read. The events above are unchanged. Try again.
+              </p>
+            )}
+            {next ? (
+              <button
+                type="button"
+                onClick={() => void showOlder()}
+                disabled={olderState === 'loading'}
+                className="btn mt-[var(--s3)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {olderState === 'loading' ? 'Loading older events...' : 'Show older'}
+              </button>
+            ) : (
+              <p className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]">No older events to show.</p>
+            )}
           </section>
         )}
 

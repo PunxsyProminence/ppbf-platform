@@ -53,6 +53,52 @@ function optionalFilter(value: unknown, field: string): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+// "SHOW OLDER". A page is read from a position in the list's own order
+// (created_at, then audit_id), both halves or neither. The id is needed
+// because every audit row written in one transaction carries the same now(),
+// and the time is the database's microsecond text because the created_at a
+// client receives has been cut to milliseconds: paging on either alone would
+// skip or repeat rows at a page's edge.
+interface PagePosition {
+  before: string;
+  before_id: string;
+}
+
+const POSITION_TIME = /^([1-9]\d{3}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d{1,6})?Z$/;
+const POSITION_ID = /^[1-9]\d{0,17}$/;
+
+function pagePosition(body: Record<string, unknown>): PagePosition | null {
+  const before = optionalFilter(body.before, 'before');
+  const beforeId = optionalFilter(body.before_id, 'before_id');
+  if (before === null && beforeId === null) return null;
+  if (before === null || beforeId === null) {
+    throw new ValidationError('before and before_id go together.');
+  }
+  // Read back, so a day or hour that does not exist is a 400 here rather than
+  // a fault in the database.
+  const seconds = POSITION_TIME.exec(before)?.[1];
+  const when = new Date(`${seconds}Z`);
+  if (!seconds || Number.isNaN(when.getTime()) || when.toISOString().slice(0, 19) !== seconds) {
+    throw new ValidationError('before must be a UTC timestamp.');
+  }
+  if (!POSITION_ID.test(beforeId)) {
+    throw new ValidationError('before_id must be an audit id.');
+  }
+  return { before, before_id: beforeId };
+}
+
+interface AuditRow {
+  audit_id: string;
+  entity_type: string;
+  entity_id: string;
+  details: Record<string, unknown> | null;
+  position_at: string;
+}
+
+function positionOf(row: AuditRow): PagePosition {
+  return { before: row.position_at, before_id: String(row.audit_id) };
+}
+
 // Allow-listed types whose every record is ABOUT an athlete, even when an
 // audit row for it names none. Many writers put the child only in entity_id
 // (intervention execution/outcome updates, coach_review {session_id},
@@ -109,67 +155,97 @@ export async function POST(request: NextRequest) {
       throw new Error('Forbidden: role not allowed to read this entity type');
     }
 
+    let position = pagePosition(body);
+
     const limit = Math.max(1, Math.min(100, Number(body.limit ?? 20)));
+    // Not a number: refused, because the loop below would never run and an
+    // unread trail would be answered as an empty one.
+    if (Number.isNaN(limit)) throw new ValidationError('Unsupported limit: must be a number.');
 
     // A coach's rows are athlete-scoped below the type gate, and that filter
     // runs in application code, so fetch a wider window than the requested
     // page and slice back down -- otherwise a coach with a handful of athletes
     // could see almost nothing even when their own athletes have plenty of
-    // recent activity. An org admin needs no post-filter and takes exactly the
-    // page they asked for.
-    const fetchLimit = isCoach ? Math.min(500, Math.max(limit * 5, 100)) : limit;
+    // recent activity. An org admin needs no post-filter and takes the page
+    // they asked for, plus the one row that says whether an older page exists.
+    const fetchLimit = isCoach ? Math.min(500, Math.max(limit * 5, 100)) : limit + 1;
 
-    const rows = await query<{ entity_type: string; entity_id: string; details: Record<string, unknown> | null }>(
-      `select *
-       from pilot.audit_events
-       where organization_id = $1
-         and ($2::text is null or entity_type = $2)
-         and ($3::text is null or entity_id = $3)
-         and ($5::boolean is not true or entity_type = any($4::text[]))
-         and left(entity_type, length($7::text)) <> $7::text
-       order by created_at desc
-       limit $6`,
-      [
+    // Every window of every page goes through the same query and the same
+    // athlete scoping; only the position moves. A page is filled from rows
+    // that PASSED, and one passing row beyond it is looked for, so
+    // next_before is null exactly when nothing this caller may read is left,
+    // and it always names a row they were served -- never a hidden one.
+    const readable: AuditRow[] = [];
+    while (readable.length <= limit) {
+      const rows: AuditRow[] = await query<AuditRow>(
+        `select *,
+                to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as position_at
+         from pilot.audit_events
+         where organization_id = $1
+           and ($2::text is null or entity_type = $2)
+           and ($3::text is null or entity_id = $3)
+           and ($5::boolean is not true or entity_type = any($4::text[]))
+           and left(entity_type, length($7::text)) <> $7::text
+           and ($8::timestamptz is null or (created_at, audit_id) < ($8::timestamptz, $9::bigint))
+         order by created_at desc, audit_id desc
+         limit $6`,
+        [
+          principal.organizationId,
+          entityType,
+          entityId,
+          [...COACH_ALLOWED_ENTITY_TYPES],
+          isCoach,
+          fetchLimit,
+          WITHHELD_ENTITY_TYPE_PREFIX,
+          position?.before ?? null,
+          position?.before_id ?? null,
+        ],
+      );
+
+      if (!isCoach) {
+        readable.push(...rows);
+        break;
+      }
+
+      // Athlete-scope: a row is visible only if the coach can reach EVERY
+      // athlete it is about -- the ones details name AND, for an athlete-owned
+      // type, the one(s) the entity in entity_id belongs to. A row about nobody
+      // is org-wide operational data and is kept, unless its type is athlete-
+      // owned, in which case "nobody" means "unresolved" and it is hidden.
+      // accessibleAthleteIds is the same central relationship gate
+      // assertActorCanAccessAthlete uses.
+      const owners = await resolveAuditEntityOwners(
         principal.organizationId,
-        entityType,
-        entityId,
-        [...COACH_ALLOWED_ENTITY_TYPES],
-        isCoach,
-        fetchLimit,
-        WITHHELD_ENTITY_TYPE_PREFIX,
-      ],
-    );
+        rows.filter((row) => ATHLETE_OWNED_ENTITY_TYPES.has(row.entity_type)),
+      );
+      const aboutByRow = rows.map((row) => {
+        const named = athleteIdsNamedIn(row.details);
+        const owned = auditEntityOwnersOf(owners, row.entity_type, row.entity_id) ?? [];
+        return [...new Set([...named, ...owned])];
+      });
+      const reachable = await accessibleAthleteIds(principal, [...new Set(aboutByRow.flat())]);
+      const scoped = rows
+        .filter((row, index) => {
+          const about = aboutByRow[index];
+          if (about.length === 0) return !ATHLETE_OWNED_ENTITY_TYPES.has(row.entity_type);
+          return about.every((id) => reachable.has(id));
+        });
 
-    if (!isCoach) {
-      return NextResponse.json({ ok: true, events: rows });
+      readable.push(...scoped);
+      if (rows.length < fetchLimit) break;
+      position = positionOf(rows[rows.length - 1]);
     }
 
-    // Athlete-scope: a row is visible only if the coach can reach EVERY
-    // athlete it is about -- the ones details name AND, for an athlete-owned
-    // type, the one(s) the entity in entity_id belongs to. A row about nobody
-    // is org-wide operational data and is kept, unless its type is athlete-
-    // owned, in which case "nobody" means "unresolved" and it is hidden.
-    // accessibleAthleteIds is the same central relationship gate
-    // assertActorCanAccessAthlete uses.
-    const owners = await resolveAuditEntityOwners(
-      principal.organizationId,
-      rows.filter((row) => ATHLETE_OWNED_ENTITY_TYPES.has(row.entity_type)),
-    );
-    const aboutByRow = rows.map((row) => {
-      const named = athleteIdsNamedIn(row.details);
-      const owned = auditEntityOwnersOf(owners, row.entity_type, row.entity_id) ?? [];
-      return [...new Set([...named, ...owned])];
+    const page = readable.slice(0, limit);
+    return NextResponse.json({
+      ok: true,
+      events: page.map((row) => {
+        const event: Partial<AuditRow> = { ...row };
+        delete event.position_at;
+        return event;
+      }),
+      next_before: readable.length > limit ? positionOf(page[page.length - 1]) : null,
     });
-    const reachable = await accessibleAthleteIds(principal, [...new Set(aboutByRow.flat())]);
-    const scoped = rows
-      .filter((row, index) => {
-        const about = aboutByRow[index];
-        if (about.length === 0) return !ATHLETE_OWNED_ENTITY_TYPES.has(row.entity_type);
-        return about.every((id) => reachable.has(id));
-      })
-      .slice(0, limit);
-
-    return NextResponse.json({ ok: true, events: scoped });
   } catch (error) {
     return jsonError(error);
   }
