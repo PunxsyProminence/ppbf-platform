@@ -1515,6 +1515,16 @@ describe('the Add Athlete coach picker names coaches', () => {
     expect(labels.join(' ')).not.toMatch(/@|acct-/);
   });
 
+  test('a coach typed as the placeholder words does not read the same as the placeholder', async () => {
+    global.fetch = fetchMock({ roster: ROSTER, members: [coach('acct-1', 'pat.lee@example.com', 'Choose a coach...')] }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Choose a coach... (2 of 2)']);
+  });
+
   test('a "+tag" login reads as a name, numbered if shared, never the tag or the account id (U-06)', async () => {
     global.fetch = fetchMock({
       roster: ROSTER,

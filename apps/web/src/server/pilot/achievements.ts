@@ -324,7 +324,7 @@ export async function getCoachDisplayName(
   accountId: string,
 ): Promise<string> {
   const member = await memberName(organizationId, accountId);
-  return coachDisplayNameFor(member?.staff_display_name, member?.login_email);
+  return coachDisplayNameFor(member?.staff_display_name, member?.login_email, accountId);
 }
 
 /**

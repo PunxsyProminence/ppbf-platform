@@ -18,7 +18,7 @@ import { isMinor } from '@/src/lib/minorAge';
 import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
-import { bareTypedStaffName, numberSameNames } from '@/src/shared/coachDisplayName';
+import { numberSameNames } from '@/src/shared/coachDisplayName';
 import { STAFF_LIST_NAME_FLOOR, staffListNameFor } from '@/src/shared/staffListNames';
 import {
   STAFF_DISPLAY_NAME_MAX,
@@ -82,6 +82,9 @@ interface Member {
   /** When the account was added; tells apart two coaches whose names read the same. */
   created_at?: string | null;
 }
+
+/** The Add Athlete coach picker's first, empty option. */
+const COACH_PLACEHOLDER = 'Choose a coach...';
 
 /**
  * Whether this row gets Deactivate / Reactivate: the rows the deactivate route
@@ -762,11 +765,11 @@ function PeopleConsoleContent({
      (OD-2026-10-06-025): two who read the same are numbered, and dated by when
      the account was added, as the schedule's coach picker words it. */
   const coachPickerLabels = useMemo(() => {
-    // A stored name that is this account's id is no name (bareTypedStaffName).
-    const labels = numberSameNames(coachOptions.map((coach) => ({
-      name: staffListNameFor({ ...coach, staff_display_name: bareTypedStaffName(coach.staff_display_name, coach.account_id) }),
-      added: formatGymDateShort(coach.created_at),
-    })));
+    // The placeholder takes part in the numbering, so no coach reads the same as it.
+    const [, ...labels] = numberSameNames([
+      { name: COACH_PLACEHOLDER, added: null },
+      ...coachOptions.map((coach) => ({ name: staffListNameFor(coach), added: formatGymDateShort(coach.created_at) })),
+    ]);
     return new Map(coachOptions.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachOptions]);
 
@@ -3067,7 +3070,7 @@ function PeopleConsoleContent({
                     onChange={(event) => setAthleteCoachId(event.target.value)}
                     className="select"
                   >
-                    <option value="">Choose a coach...</option>
+                    <option value="">{COACH_PLACEHOLDER}</option>
                     {coachOptions.map((coach) => (
                       <option key={coach.account_id} value={coach.account_id}>
                         {coachPickerLabels.get(coach.account_id) ?? STAFF_LIST_NAME_FLOOR}

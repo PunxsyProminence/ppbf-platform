@@ -854,6 +854,13 @@ describe('the Edit class coach list reads no two options the same', () => {
     ])).toEqual(['Coach Dave (1 of 2, added Jan 15, 2026)', 'Coach Dave (2 of 2, added Mar 2, 2026)']);
   });
 
+  test('a class coach who has left the gym is not named by the typed name', async () => {
+    expect(await optionsFor([
+      member('account-coach', { login_email: 'dave@gym.example', staff_display_name: 'Typed Old', membership_active: false }),
+      member('account-coach-2', { login_email: 'pat@gym.example' }),
+    ])).toEqual(['Coach Dave', 'Coach Pat']);
+  });
+
   test('a stored address or account id is never an option label', async () => {
     const labels = await optionsFor([
       member('account-coach', { login_email: 'dave@gym.example', staff_display_name: 'someone@gym.example' }),

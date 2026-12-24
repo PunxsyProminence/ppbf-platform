@@ -573,8 +573,11 @@ function coachRowsFrom(members: unknown): CoachOption[] {
     // An account id names someone only when it is itself a login address.
     const login = email ?? (member.account_id.includes('@') ? member.account_id : null);
     // Names only, never the sign-in address (OD-2026-10-06-025, "Show coach name, hide ID");
-    // the name the gym typed first (Q1 part B).
-    const typed = typeof member.staff_display_name === 'string' ? member.staff_display_name : null;
+    // the name the gym typed first (Q1 part B), but not for one who has left the gym
+    // (storedStaffNameSql's rule, staffDisplayNameRead.ts).
+    const typed = member.membership_active !== false && typeof member.staff_display_name === 'string'
+      ? member.staff_display_name
+      : null;
     const addedAt = typeof member.created_at === 'string' ? member.created_at : null;
     return [{
       account_id: member.account_id,
