@@ -1675,6 +1675,29 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
         });
 
+        test('nor when that late "cleared" carries a new end date; the end-date read then answers', async () => {
+          await advance(55_000);
+          clearanceReplies(
+            [25_000, until('2026-12-01 17:00:00+00')],
+            [30_000, { ...CLEARED_NOW, status: { ...CLEARED_NOW.status, status: 'not_cleared' }, effectiveStatus: 'not_cleared' }],
+          );
+          await comeBack();
+          await advance(5_000);
+          await advance(20_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(10_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test('a clearance really extended is shown on a slow network, however often the coach comes back', async () => {
+          clearanceReplies(...Array.from({ length: 40 }, (): [number, unknown] => [45_000, until('2026-12-01 17:00:00+00')]));
+          await advance(60_000);
+          await advance(10_000);
+          await comeBack();
+          for (let step = 0; step < 10; step += 1) await advance(5_000);
+          expect(badgeText()).toBe('✓cleared');
+        });
+
         test('that late return read still shows an answer that is not "cleared"', async () => {
           await advance(55_000);
           clearanceReplies([25_000, { ...CLEARED_NOW, status: { ...CLEARED_NOW.status, status: 'not_cleared' }, effectiveStatus: 'not_cleared' }]);
