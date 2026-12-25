@@ -1060,6 +1060,8 @@ export async function listApprovedGlobalEvidenceForResearchBridge(input: {
 export async function listShadowLibraryReviewQueue(input: {
   organizationId: string;
   limit?: number;
+  /** Leave out every document filed against an athlete (the platform owner's queue). */
+  gymWideDocumentsOnly?: boolean;
 }): Promise<{
   sources: ShadowLibrarySourceRow[];
   documents: ShadowLibraryReviewDocumentRow[];
@@ -1101,6 +1103,9 @@ export async function listShadowLibraryReviewQueue(input: {
          and ${athleteNotDeletedSql('d', 'subject_id')}
          -- Nor once that athlete is purged: a document the purge held (F-086).
          and not (d.metadata ? 'subject_purged_at')
+         -- In the query, not after it: rows dropped later would still have
+         -- used up the limit and hidden gym-wide documents behind them.
+         and (not $3::boolean or d.subject_id is null)
        group by
          d.document_id,
          d.source_id,
@@ -1117,10 +1122,29 @@ export async function listShadowLibraryReviewQueue(input: {
          case d.approval_state when 'pending_review' then 0 else 1 end,
          d.created_at desc
        limit $2`,
-      [input.organizationId, limit],
+      [input.organizationId, limit, input.gymWideDocumentsOnly === true],
     ),
   ]);
   return { sources, documents };
+}
+
+/**
+ * True only for a document of this organization that is filed against nobody.
+ * A document that is not there is not gym-wide either, so a caller that
+ * refuses on false answers "about an athlete" and "no such document" alike.
+ */
+export async function isGymWideShadowLibraryDocument(input: {
+  organizationId: string;
+  documentId: string;
+}): Promise<boolean> {
+  const row = await queryOne<{ subject_id: string | null }>(
+    `select subject_id
+     from pilot.shadow_library_documents
+     where organization_id = $1
+       and document_id = $2`,
+    [input.organizationId, input.documentId],
+  );
+  return row !== null && row.subject_id === null;
 }
 
 export async function reviewShadowLibrarySource(input: {
