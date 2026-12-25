@@ -307,8 +307,13 @@ export default function GlobalRoleHeader() {
   }
 
   /* The job bar's "Home" is the page the role lands on, so this "Home" names
-     the same one (UI walk U-17): one name, one place. */
-  const homeHref = getPilotRoleDestination(session.role, session.boardSeat) || "/dashboard";
+     the same one (UI walk U-17): one name, one place. An athlete has no job
+     bar, so theirs still goes by way of /dashboard, which loads the workspace
+     afresh. Changing its tab in place would go around the workspace's own tab
+     setter and leave a check-in acting on the tab they had left (review of
+     #3017, R1). */
+  const homeHref =
+    (session.role !== "athlete" && getPilotRoleDestination(session.role, session.boardSeat)) || "/dashboard";
 
   return (
     <header data-session-bar="" className={SHELL}>

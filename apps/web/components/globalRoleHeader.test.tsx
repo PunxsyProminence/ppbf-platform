@@ -178,7 +178,7 @@ it.each(['athlete', 'coach', 'parent', 'staff', 'volunteer', 'board'])(
 const hrefsNamed = (name: string) => screen.queryAllByRole('link', { name }).map((link) => link.getAttribute('href'));
 
 it.each([
-  ['athlete', '/athlete/dashboard', 1],
+  ['athlete', '/dashboard', 1],
   ['coach', '/coach/environment/intake-router', 2],
   ['parent', '/parent/dashboard', 2],
   ['admin', '/admin/people', 2],
@@ -208,6 +208,30 @@ it.each([
 
   expect(event.defaultPrevented).toBe(true);
   expect(window.location.search).toBe('');
+  window.history.replaceState(null, '', '/');
+});
+
+/* The athlete workspace keeps its own note of the open tab, written only by its
+   own setter. A tab changed in place from up here left that note on the tab the
+   athlete had left, and the next check-in could move them to the Floor. */
+it("does not change an athlete's open tab in place: Home loads the workspace afresh", () => {
+  mockUsePathname.mockReturnValue('/athlete/dashboard');
+  window.history.replaceState(null, '', '/athlete/dashboard?tab=my-dashboard');
+  renderAs('athlete');
+  const home = screen.getByRole('link', { name: 'Home' });
+  let handledInPlace = true;
+  home.addEventListener('click', (e) => {
+    handledInPlace = e.defaultPrevented;
+    e.preventDefault();
+  });
+
+  act(() => {
+    home.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+
+  expect(home.getAttribute('href')).toBe('/dashboard');
+  expect(handledInPlace).toBe(false);
+  expect(window.location.search).toBe('?tab=my-dashboard');
   window.history.replaceState(null, '', '/');
 });
 
