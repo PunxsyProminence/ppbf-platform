@@ -35,6 +35,8 @@ const ACTOR = { accountId: 'acct-coach', role: 'coach', organizationId: 'org-1',
 const FORM = {
   administered_on: '2026-10-16',
   request_key: 'save-1',
+  expected_organization_id: 'org-1',
+  expected_account_id: 'acct-coach',
   rows: [{ athlete_id: 'ath-1', height_cm: 151.4, cmj_cm: 31.5, broad_cm: '', shuttle_level: 7, shuttle_number: 4 }],
 };
 
@@ -75,6 +77,30 @@ test('the save hands the session identity and the parsed form down', async () =>
       shuttle: { level: 7, shuttle: 4 },
     }],
   });
+});
+
+test.each([
+  ['a different account', { expected_account_id: 'acct-other' }],
+  ['a different gym', { expected_organization_id: 'org-2' }],
+  ['a different account and gym', { expected_account_id: 'acct-other', expected_organization_id: 'org-2' }],
+])('a form filled in under %s is refused before anything is written, and names nobody', async (_label, change) => {
+  const response = await POST(post({ ...FORM, ...change }));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual({
+    error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED',
+  });
+  expect(mockRecord).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['no account', { expected_account_id: undefined }],
+  ['no gym', { expected_organization_id: undefined }],
+  ['an account that is not text', { expected_account_id: ['acct-coach'] }],
+])('a form that says %s is refused, and nothing is written', async (_label, change) => {
+  const response = await POST(post({ ...FORM, ...change }));
+  expect(response.status).toBe(400);
+  expect((await response.json()).code).toBe('TEST_DAY_SIGN_IN_MISSING');
+  expect(mockRecord).not.toHaveBeenCalled();
 });
 
 test('a retry answers what the module found, including cells an earlier attempt saved', async () => {

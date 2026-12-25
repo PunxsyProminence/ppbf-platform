@@ -912,6 +912,68 @@ describe('the save key belongs to one test date', () => {
     expect(sent()).toHaveLength(0);
   });
 
+  // Each sign-in check from now on waits for its own answer, in the order asked.
+  const deferSignIn = () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    const asked: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      String(input).includes('/api/pilot/auth/session') ? new Promise<Response>((resolve) => { asked.push(resolve); }) : answered(input, init)));
+    return { asked, answer: (at: number, who: Record<string, unknown>) => act(async () => { asked[at](respond(200, who)); }) };
+  };
+  const comeBack = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+
+  test.each([['older answer first', [0, 1]], ['newer answer first', [1, 0]]])(
+    'a check asked after the press decides, not the press\'s own older answer (%s): nothing is sent', async (_word, order) => {
+      await renderPage();
+      type('Ana Boxer: Height (cm)', '151.4');
+      const checks = deferSignIn();
+      await pressSave();
+      await comeBack();
+      expect(checks.asked).toHaveLength(2);
+      for (const at of order) {
+        expect(sent()).toHaveLength(0);
+        await checks.answer(at, at === 0 ? COACH_A : COACH_B);
+      }
+      expect(sent()).toHaveLength(0);
+      expect(screen.getByRole('alert').textContent).toMatch(/has changed, so the form was cleared/);
+      expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
+    });
+
+  test.each([['older answer first', [0, 1]], ['newer answer first', [1, 0]]])(
+    'a check asked before the press is dropped for the press\'s newer one (%s): one save, and the form stays', async (_word, order) => {
+      await renderPage();
+      type('Ana Boxer: Height (cm)', '151.4');
+      const checks = deferSignIn();
+      await comeBack();
+      await pressSave();
+      expect(checks.asked).toHaveLength(2);
+      for (const at of order) await checks.answer(at, at === 0 ? COACH_B : COACH_A);
+      expect(sent()).toHaveLength(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+    });
+
+  test.each([['an unanswered save held', true], ['nothing held', false]])(
+    'a save the server refuses because the sign-in changed keeps the numbers and what was held (%s)', async (_word, isHeld) => {
+      const before = isHeld ? JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true, press: 'press-a' } }) : null;
+      if (before) window.sessionStorage.setItem(STORE, before);
+      saveAnswers = [respond(409, { error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED' })];
+      await renderPage();
+      pickDate('2026-09-01');
+      type('Ana Boxer: Height (cm)', '151.4');
+      await pressSave();
+      expect(saves()[0]).toMatchObject({ expected_organization_id: 'gym-1', expected_account_id: 'coach-a@example.com' });
+      expect(screen.getByRole('alert').textContent).toBe('Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.');
+      expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+      expect(window.sessionStorage.getItem(STORE)).toBe(before);
+      expect(sent()).toHaveLength(1);
+      // The same coach, checked and signed in: the next press is the held save, or a new one.
+      await pressSave();
+      expect(sent()).toHaveLength(2);
+      if (isHeld) expect(sent()[1].key).toBe('key-a');
+      expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+    });
+
   test('a sign-in that cannot be read sends nothing and keeps the numbers; at the start it loads no form', async () => {
     const page = render(<TestDayPage />);
     await act(async () => {});

@@ -38,7 +38,8 @@ import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 // HELD SAVES BELONG TO ONE COACH AT ONE GYM (DF-03). Coaches share a tablet and a
 // tab, so they are stored under a hash of the signed-in account and gym (an account
 // id is often a sign-in email, so it is never written there), and who is signed
-// in is asked again before each send. The next coach never sees, sends or settles
+// in is asked again before each send. The save says whose form it is, and the
+// route refuses it if the sign-in has changed since (DF-05). The next coach never sees, sends or settles
 // them; they are still there when the first coach signs back in on this tab.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
@@ -170,8 +171,10 @@ function writePending(owner: string, value: PendingByDate): void {
   }
 }
 
-/** Whose held saves these are: a hash of the gym and account signed in now, or null when that cannot be read. */
-async function signedInOwner(): Promise<string | null> {
+/** Who is signed in. `owner` names their held saves: a hash of the gym and account. */
+type SignedIn = { owner: string; gym: string; account: string };
+/** Who is signed in now, or null when that cannot be read. */
+async function readSignedIn(): Promise<SignedIn | null> {
   try {
     const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
     const session = response.ok ? ((await response.json()) as Record<string, unknown> | null) : null;
@@ -179,9 +182,9 @@ async function signedInOwner(): Promise<string | null> {
     if (session?.authenticated !== true || typeof gym !== 'string' || gym === '' || typeof account !== 'string' || account === '') return null;
     const both = JSON.stringify([gym, account]);
     // Browsers hash only on a secure page (https, or localhost).
-    if (!globalThis.crypto?.subtle) return `${MEMORY_ONLY}${both}`;
+    if (!globalThis.crypto?.subtle) return { owner: `${MEMORY_ONLY}${both}`, gym, account };
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(both));
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return { owner: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(''), gym, account };
   } catch {
     return null;
   }
@@ -227,10 +230,11 @@ function isRecordableDay(value: string): boolean {
   return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
 }
 
-function TestDayForm({ owner, notice, onOtherOwner }: {
+function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
   readonly owner: string;
   readonly notice: string | null;
-  readonly onOtherOwner: (owner: string) => void;
+  readonly askSignedIn: () => Promise<SignedIn | null>;
+  readonly onOtherOwner: (signedIn: SignedIn) => void;
 }) {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -406,10 +410,10 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
     setPending(date, { key, uncertain: before?.uncertain ?? false, press });
     setBusy(true);
     // Another tab may have signed someone else in: this form and its keys are not theirs to send.
-    const signedIn = await signedInOwner();
+    const signedIn = await askSignedIn();
     // Left while that was asked: someone else may be signed in by now, or the save made again.
     if (gone.current) return;
-    if (signedIn !== owner) {
+    if (signedIn?.owner !== owner) {
       setPending(date, before ?? null);
       setBusy(false);
       if (signedIn) onOtherOwner(signedIn);
@@ -432,7 +436,9 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ administered_on: date, request_key: key, rows }),
+        body: JSON.stringify({
+          administered_on: date, request_key: key, expected_organization_id: signedIn.gym, expected_account_id: signedIn.account, rows,
+        }),
       });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (response.ok && payload?.ok === true && typeof payload.written === 'number') {
@@ -451,6 +457,12 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
           also: earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`),
         });
         setCells({});
+        return;
+      }
+      if (response.status === 409 && payload?.code === 'TEST_DAY_SIGN_IN_CHANGED') {
+        // Refused before anything was written: what was held before this press is still held, and the numbers stay.
+        record(before ?? null);
+        setMessage({ kind: 'refused', text: 'Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.' });
         return;
       }
       if (response.status === 409) {
@@ -648,10 +660,18 @@ function TestDayForSignedIn() {
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const shown = useRef<string | null>(null);
-  // Numbers the sign-in reads: only the newest answer lands.
-  const askSeq = useRef(0);
-  const show = (signedIn: string, sent: string) => {
-    askSeq.current += 1;
+  // One order for every sign-in check, the form's before a save included (DF-04): only the newest
+  // counts. An older answer is dropped, and whoever asked for it gets the newest one's instead.
+  const checks = useRef<{ count: number; newest: Promise<SignedIn | null> }>({ count: 0, newest: Promise.resolve(null) });
+  const askSignedIn = async () => {
+    checks.current = { count: checks.current.count + 1, newest: readSignedIn() };
+    for (;;) {
+      const { count, newest } = checks.current;
+      const answer = await newest;
+      if (count === checks.current.count) return answer;
+    }
+  };
+  const show = ({ owner: signedIn }: SignedIn, sent: string) => {
     if (shown.current && shown.current !== signedIn) {
       setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent}`);
     }
@@ -662,10 +682,10 @@ function TestDayForSignedIn() {
   // Asked again when the sign-in may have changed (another tab) and when this tab is come back to,
   // so one coach's form does not stay up for the next.
   useEffect(() => {
+    let left = false;
     const ask = async () => {
-      const seq = ++askSeq.current;
-      const signedIn = await signedInOwner();
-      if (seq !== askSeq.current) return;
+      const signedIn = await askSignedIn();
+      if (left) return;
       if (signedIn) show(signedIn, '');
       else if (!shown.current) setFailed(true);
     };
@@ -675,7 +695,7 @@ function TestDayForSignedIn() {
     window.addEventListener('focus', again);
     document.addEventListener('visibilitychange', again);
     return () => {
-      askSeq.current += 1;
+      left = true;
       unsubscribe();
       window.removeEventListener('focus', again);
       document.removeEventListener('visibilitychange', again);
@@ -695,7 +715,7 @@ function TestDayForSignedIn() {
   }
   if (!owner) return <p className="t-body" role="status">Checking your sign-in…</p>;
   return (
-    <TestDayForm key={owner} owner={owner} notice={notice} onOtherOwner={(other) => show(other, ' Nothing was sent.')} />
+    <TestDayForm key={owner} owner={owner} notice={notice} askSignedIn={askSignedIn} onOtherOwner={(other) => show(other, ' Nothing was sent.')} />
   );
 }
 

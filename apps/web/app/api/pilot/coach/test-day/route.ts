@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { type ActorIdentity, requireRole } from '@/src/server/pilot/access';
 import { HEIGHT_ROLES, heightAccessibleAthleteIds } from '@/src/server/pilot/athleteHeights';
-import { ValidationError } from '@/src/server/pilot/errors';
+import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { TEST_DAY_MAX_ROWS, parseTestDay, recordTestDay } from '@/src/server/pilot/testDay';
 
@@ -16,13 +16,20 @@ export const dynamic = 'force-dynamic';
  *
  *   POST { action: 'accessible_athletes', athlete_ids }
  *                       of these ids, the ones this caller may record for
- *   POST { administered_on?, request_key, rows: [{ athlete_id, height_cm?,
+ *   POST { administered_on?, request_key, expected_organization_id,
+ *          expected_account_id, rows: [{ athlete_id, height_cm?,
  *          cmj_cm?, broad_cm?, shuttle_level?, shuttle_number? }] }
  *                       writes every filled cell and its audit rows in one
  *                       transaction, or nothing; a retry of the same
  *                       request_key writes nothing new, says how many were
  *                       already saved, and names any cell an earlier attempt
  *                       saved that this form no longer carries
+ *
+ * The expected ids are the gym and account the form was filled in under. Another
+ * tab can change the sign-in before the save arrives, and athlete ids are unique
+ * only within a gym, so a save whose ids are not the session's own is refused
+ * before anything is written (DF-05). They only refuse: the actor is always the
+ * session's.
  *
  * Authorization lives in testDay.ts / athleteHeights.ts (an active staff seat
  * here + the athlete chokepoint for every row); requireRole is the cheap first
@@ -61,6 +68,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (body.action !== undefined) throw new ValidationError("action must be 'accessible_athletes', or omitted to save.");
+
+    if (typeof body.expected_organization_id !== 'string' || typeof body.expected_account_id !== 'string') {
+      // A page opened before this check existed does not say whose form it is.
+      throw new ValidationError('This page is out of date, so nothing from this press was saved. Reload the page and enter the numbers again.', 'TEST_DAY_SIGN_IN_MISSING');
+    }
+    if (body.expected_organization_id !== actor.organizationId || body.expected_account_id !== actor.accountId) {
+      throw new ConflictError('The signed-in account changed, so nothing from this press was saved.', 'TEST_DAY_SIGN_IN_CHANGED');
+    }
 
     const today = gymDayIso();
     if (!today) throw new Error('Unable to resolve the gym date.');
