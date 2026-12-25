@@ -454,16 +454,6 @@ describe('F-084: no desk write without the gym named at the press', () => {
       sent: { organization_id: 'org-punxsy', login_email: 'coach@example.org', role: 'organization_admin' },
     },
     {
-      button: 'Prepare The Account',
-      route: '/api/pilot/platform/athlete-shell',
-      fill: () => {
-        fireEvent.change(screen.getByPlaceholderText('southpaw12'), { target: { value: 'kid-1' } });
-        fireEvent.change(screen.getByPlaceholderText('Existing athlete roster ID'), { target: { value: 'roster-1' } });
-      },
-      armed: /^Press again: prepare kid-1 in Punxsy Prominence$/,
-      sent: { organization_id: 'org-punxsy', account_id: 'kid-1', athlete_id: 'roster-1' },
-    },
-    {
       button: 'Promote To Organization Admin',
       route: '/api/pilot/platform/organizations/assign-admin',
       fill: () => fireEvent.change(screen.getByLabelText(/already a member of this gym/i), { target: { value: 'acct-9' } }),
@@ -650,16 +640,14 @@ describe('F-084: no desk write without the gym named at the press', () => {
   });
 });
 
-// F-102, Jason: "B: Change the guidance (Recommended)". An athlete's sign-in ID
-// outlives their record, so the athlete shell steers away from a real name.
-describe('the athlete sign-in ID guidance', () => {
-  test('asks for a ring name or a number, not the athlete\'s real name', async () => {
-    mountDesk();
-    await chooseGym();
+// Audit F-05: preparing an athlete login is the gym admin's job, in People.
+test('the desk offers no form that prepares an athlete account', async () => {
+  mountDesk();
+  await chooseGym();
 
-    expect(screen.getByText('Their ring name or a number, not their real name.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('southpaw12')).toBeInTheDocument();
-  });
+  expect(screen.getByRole('button', { name: 'Add To Gym' })).toBeInTheDocument();
+  expect(screen.queryByText(/prepare (an athlete|the) account/i)).toBeNull();
+  expect(screen.queryByPlaceholderText('Existing athlete roster ID')).toBeNull();
 });
 
 // Lane BT, BOA-19: a figure below the cohort floor reads "Suppressed", the one

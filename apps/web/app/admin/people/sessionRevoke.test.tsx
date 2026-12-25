@@ -100,7 +100,7 @@ function installFetch(options: Options = {}): jest.Mock {
 async function renderConsole(options: Options = {}): Promise<jest.Mock> {
   const mock = installFetch(options);
   render(<PeopleConsolePage />);
-  await screen.findByText('coach.alvarez@example.com');
+  await screen.findByText('Coach Alvarez');
   return mock;
 }
 
@@ -118,7 +118,7 @@ describe('the control exists where staff rows had nothing', () => {
     await renderConsole();
 
     expect(
-      screen.getByRole('button', { name: 'Sign coach.alvarez@example.com out on every device' }),
+      screen.getByRole('button', { name: 'Sign Coach Alvarez out on every device' }),
     ).not.toBeNull();
   });
 
@@ -140,7 +140,7 @@ describe('it asks before interrupting somebody mid-use', () => {
     fireEvent.click(screen.getByRole('button', { name: /out on every device/ }));
 
     expect(revokeCalls(mock)).toHaveLength(0);
-    expect(screen.getByText(/Signs coach.alvarez@example.com out on every device now/)).not.toBeNull();
+    expect(screen.getByText(/Signs Coach Alvarez out on every device now/)).not.toBeNull();
   });
 
   it('says plainly that this is NOT a lockout', async () => {

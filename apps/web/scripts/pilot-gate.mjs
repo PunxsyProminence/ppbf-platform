@@ -13,7 +13,6 @@ const athletePin = process.env.PILOT_ATHLETE_PIN || '';
 
 const athleteId = process.env.PILOT_ATHLETE_ID || 'athlete_001';
 const coachId = process.env.PILOT_COACH_ID || adminAccountId || 'coach_001';
-const goalId = process.env.PILOT_GOAL_ID || 'goal_001';
 const sessionId = process.env.PILOT_SESSION_ID || 'session_001';
 const reviewId = process.env.PILOT_REVIEW_ID || 'review_001';
 
@@ -161,10 +160,10 @@ async function run() {
   // Only the athlete writes their goals (lane N8-05), so the goal is
   // created after the athlete signs in rather than by the admin.
   console.log('8b) Athlete creates goal');
-  await call('/api/pilot/goals', {
+  // The server picks the goal id, so step 11 reads back the one it returns.
+  const { goal_id: goalId } = await call('/api/pilot/goals', {
     method: 'POST',
     body: {
-      goal_id: goalId,
       athlete_id: athleteId,
       title: 'Improve jab consistency',
       target_date: '2026-12-31',

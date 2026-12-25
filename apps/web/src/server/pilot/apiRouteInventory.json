@@ -10213,7 +10213,7 @@
     "id": "app/api/pilot/goals/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/goals",
-    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete (payload and stored owner)",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "athlete"
     ],
@@ -10223,7 +10223,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Creates or updates a SMART goal; athlete only (lane N8-05). goals/route.ts role gate; access on the payload athlete and on an existing goal's stored owner with compare-and-set; audit write.",
+    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. goals/route.ts role gate; access on the payload athlete; audit write.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -12554,33 +12554,6 @@
       "sessionGates": [],
       "authorizationGates": [],
       "roleLiterals": []
-    }
-  },
-  {
-    "id": "app/api/pilot/platform/athlete-shell/route.ts#POST",
-    "method": "POST",
-    "path": "/api/pilot/platform/athlete-shell",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(platform_owner)",
-    "rolesAdmitted": [
-      "platform_owner"
-    ],
-    "athleteData": true,
-    "writes": true,
-    "coachReachRule": "n/a",
-    "missingGate": false,
-    "looksWrong": "platform_owner creates an athlete account shell bound to an athlete id from the request body, with no athlete-record access check.",
-    "confidence": "medium",
-    "notes": "Creates a pending athlete account linking account_id to athlete_id (credential-of-a-person data); gate athlete-shell/route.ts:11-12; gym admin must still issue activation code.",
-    "mechanical": {
-      "sessionGates": [
-        "requireMicrosoftAuthenticatedPrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole"
-      ],
-      "roleLiterals": [
-        "platform_owner"
-      ]
     }
   },
   {
