@@ -9,7 +9,13 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
-import { coachDisplayNameFor, deriveCoachDisplayName } from '@/src/shared/coachDisplayName';
+import {
+  bareTypedStaffName,
+  coachDisplayNameFor,
+  deriveCoachDisplayName,
+  numberSameNames,
+} from '@/src/shared/coachDisplayName';
+import { formatGymDateShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 
 /** A row of pilot.athletes as GET /api/pilot/athletes/list returns it. */
@@ -31,6 +37,8 @@ interface CoachOption {
   login_email: string | null;
   /** The name the gym typed on the people screen (Q1 part B), or null. */
   staff_display_name?: string | null;
+  /** When the account was added; tells two same-named coaches apart. */
+  created_at?: string | null;
 }
 
 type RosterLoadState = 'loading' | 'loaded' | 'unavailable';
@@ -338,7 +346,7 @@ function AthleteRecordsConsoleContent() {
 
       const staffPayload = (await staffResult.value.json().catch(() => ({}))) as {
         ok?: boolean;
-        members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean }>;
+        members?: Array<{ account_id?: string; login_email?: string | null; staff_display_name?: string | null; role?: string; active_flag?: boolean; membership_active?: boolean; created_at?: string | null }>;
       };
 
       if (staffPayload.ok !== true) {
@@ -356,14 +364,16 @@ function AthleteRecordsConsoleContent() {
             // Only for a coach still active here, as every server reader gates it
             // (staffDisplayNameRead.ts): one who has left is named from the login.
             staff_display_name: selectable ? member.staff_display_name ?? null : null,
+            created_at: member.created_at ?? null,
             selectable,
           };
         })
         .filter((coach) => coach.account_id.length > 0);
-      setCoachDirectory(everyCoach.map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
-      setCoaches(everyCoach
-        .filter((coach) => coach.selectable)
-        .map(({ account_id, login_email, staff_display_name }) => ({ account_id, login_email, staff_display_name })));
+      const asOption = ({ account_id, login_email, staff_display_name, created_at }: CoachOption): CoachOption => (
+        { account_id, login_email, staff_display_name, created_at }
+      );
+      setCoachDirectory(everyCoach.map(asOption));
+      setCoaches(everyCoach.filter((coach) => coach.selectable).map(asOption));
       setCoachesAvailable(true);
       return readable;
     } finally {
@@ -466,8 +476,8 @@ function AthleteRecordsConsoleContent() {
   const coachNameFor = useCallback((coachId: string) => {
     const known = coachDirectory.find((coach) => coach.account_id === coachId);
     // The name the gym typed comes first (Q1 part B), then the login.
-    if (known?.staff_display_name?.trim() || known?.login_email) {
-      return coachDisplayNameFor(known.staff_display_name, known.login_email);
+    if (known && (bareTypedStaffName(known.staff_display_name, known.account_id) || known.login_email)) {
+      return coachDisplayNameFor(known.staff_display_name, known.login_email, known.account_id);
     }
     if (coachId.includes('@')) return deriveCoachDisplayName(coachId);
     // On the staff list, with no login address to name them from: they are
@@ -495,34 +505,18 @@ function AthleteRecordsConsoleContent() {
       : [{ account_id: selected.coach_id, login_email: null }, ...coaches];
   }, [coaches, selected]);
 
-  // The picker names coaches the way the row and the notes do. Two coaches who
-  // would read the same get their login address added, so the choice is still
-  // unambiguous; otherwise the address is not shown.
+  // The picker names coaches the way the row and the notes do. Two who read the
+  // same are numbered, and dated when the date is known, as on /admin/people;
+  // never told apart by a sign-in address or account id (OD-2026-10-06-025).
   const coachOptionLabel = useMemo(() => {
-    // The address a coach signs in with, from the option itself, the staff
-    // list (a coach who has left is not among the choosable ones) or an
-    // email-shaped id.
-    const addressFor = (coach: CoachOption): string | null => (
-      coach.login_email
-      ?? coachDirectory.find((entry) => entry.account_id === coach.account_id)?.login_email
-      ?? (coach.account_id.includes('@') ? coach.account_id : null)
-    );
-    const names = coachChoices.map((coach) => {
-      const typed = coach.staff_display_name
-        ?? coachDirectory.find((entry) => entry.account_id === coach.account_id)?.staff_display_name;
-      const address = addressFor(coach);
-      if (typed?.trim()) return coachDisplayNameFor(typed, address);
-      return address ? deriveCoachDisplayName(address) : coachNameFor(coach.account_id);
+    const entries = coachChoices.map((coach) => {
+      // A coach who has left is not among the choosable ones; the directory has them.
+      const known = coachDirectory.find((entry) => entry.account_id === coach.account_id);
+      const added = known?.created_at ?? coach.created_at;
+      return { name: coachNameFor(coach.account_id), added: added ? formatGymDateShort(added) : null };
     });
-    return new Map(coachChoices.map((coach, index) => {
-      const duplicated = names.filter((name) => name === names[index]).length > 1;
-      if (!duplicated) return [coach.account_id, names[index]];
-      const address = addressFor(coach);
-      if (address) return [coach.account_id, `${names[index]} (${address})`];
-      // Nothing to tell them apart by: number them within the group.
-      const sameName = names.map((name, at) => (name === names[index] ? at : -1)).filter((at) => at >= 0);
-      return [coach.account_id, `${names[index]} (no login address on file, ${sameName.indexOf(index) + 1} of ${sameName.length})`];
-    }));
+    const labels = numberSameNames(entries);
+    return new Map(coachChoices.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachChoices, coachDirectory, coachNameFor]);
 
   function requestRecord(athlete: RosterAthlete) {
