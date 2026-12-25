@@ -81,7 +81,7 @@ test('with no active name yet, a coach adds one and can open a window and tap it
   await press('Save the name');
   expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01' }]);
   expect(posts()[0].credentials).toBe('include');
-  expect(screen.getByText('Added: Steps out after the cross')).toBeInTheDocument();
+  expect(screen.getByText('Saved: Steps out after the cross')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
   await press('Open the window');
@@ -163,7 +163,7 @@ test('while the save is out: no second save, no window opened on the old list, n
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
   expect(screen.getByLabelText('Behaviour')).toBeEnabled();
-  expect(screen.getByText(`Added: ${NEW.label}`)).toBeInTheDocument();
+  expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
 });
 
 test('an answer for a panel since hidden and opened again changes nothing on it', async () => {
@@ -176,7 +176,7 @@ test('an answer for a panel since hidden and opened again changes nothing on it'
   await press(/Watch a behaviour/);
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
-  expect(screen.queryByText(/^Added:/)).toBeNull();
+  expect(screen.queryByText(/^Saved:/)).toBeNull();
   // The panel is not left busy by the dropped answer.
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
 });
@@ -223,4 +223,52 @@ test('a list that came with no skill codes offers no form', async () => {
   await showList();
   expect(screen.getByLabelText('Behaviour')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Add a behaviour name' })).toBeNull();
+});
+
+test.each([
+  ['k_drop', 'SK-JAB-01'],
+  ['k_twin', 'SK-STANCE-01'],
+])('the same words under two skills are told apart by the skill, and %s is the one opened and named', async (key, skill) => {
+  const twins = [{ ...OLD, skill_id: 'SK-JAB-01' }, { ...OLD, behaviour_key: 'k_twin', skill_id: 'SK-STANCE-01' }];
+  const row = { ...ROW, behaviour_key: key };
+  const sent: unknown[] = [];
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === KEYS) return respond({ ok: true, keys: twins, skillCodes: [] });
+    if (url === `${WINDOWS}?sessionRunId=run-1`) return respond({ ok: true, windows: [row] });
+    if (url === WINDOWS && init?.method === 'POST') {
+      sent.push(JSON.parse(String(init.body)).behaviourKey);
+      return respond({ ok: true, window: row }, 201);
+    }
+    return respond({ ok: true, window: row, currentChance: 1, myTaps: [] });
+  }) as unknown as typeof fetch;
+  await showList();
+  expect(behaviourNames()).toEqual([`${OLD.label} (SK-JAB-01)`, `${OLD.label} (SK-STANCE-01)`]);
+  expect(screen.getByRole('button', { name: /^Join:/ })).toHaveTextContent(`Join: ${OLD.label} (${skill})`);
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Behaviour'), { target: { value: key } });
+  });
+  await press('Open the window');
+  expect(sent).toEqual([key]);
+  expect(screen.getByText(`${OLD.label} (${skill}): Ada Reyes (Controlled, Session)`)).toBeInTheDocument();
+});
+
+test.each([
+  ['the list is read again', async () => { await press(/^Hide/); await press(/Watch a behaviour/); }],
+  ['a window is opened over it and refused', async () => { await press('Open the window'); }],
+])('no name is saved while a join is out, until %s', async (_how, leave) => {
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === KEYS) return Promise.resolve(respond({ ok: true, keys: [OLD], skillCodes: ['SK-JAB-01'] }));
+    if (url === `${WINDOWS}?sessionRunId=run-1`) return Promise.resolve(respond({ ok: true, windows: [ROW] }));
+    if (url === WINDOWS && init?.method === 'POST') return Promise.resolve(respond({ ok: false, error: 'No.' }, 400));
+    return new Promise<Response>(() => {});
+  }) as unknown as typeof fetch;
+  await showList();
+  await press('Add a behaviour name');
+  await press(/^Join:/);
+  expect(screen.getByRole('button', { name: 'Save the name' })).toBeDisabled();
+  await leave();
+  if (!screen.queryByRole('button', { name: 'Save the name' })) await press('Add a behaviour name');
+  expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
 });

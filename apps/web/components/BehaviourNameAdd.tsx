@@ -48,7 +48,8 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
       if (response.ok && body?.key) {
         await onAdded(body.key);
         setLabel('');
-        setMessage(`Added: ${body.key.label}`);
+        // "Saved", not "Added": the writer may answer with the name that was already there.
+        setMessage(`Saved: ${body.key.label}`);
       } else if (response.status >= 400 && response.status < 500) {
         setMessage(`Not added: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
       } else {

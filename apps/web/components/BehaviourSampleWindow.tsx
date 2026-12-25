@@ -52,7 +52,7 @@ const BIG_SIZE = { minHeight: 'calc(var(--tap) * 2)', minWidth: '160px' };
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
 
 type Polarity = 'occurrence' | 'counterexample';
-interface BehaviourName { behaviour_key: string; label: string; status: string }
+interface BehaviourName { behaviour_key: string; label: string; status: string; skill_id?: string }
 interface WindowRow {
   window_id: string; athlete_id: string; behaviour_key: string; context_kind: string; context_id: string;
   task_constraint: string; chances: number; closed_at: string | null;
@@ -68,6 +68,8 @@ type View =
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
 const jsonBody = (body: unknown): RequestInit => ({ headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 const wordOf = (list: Array<{ value: string; label: string }>, value: string) => list.find((item) => item.value === value)?.label ?? value;
+// A name is shown with the skill it sits under: the same words under two skills are two names.
+const shownName = (name: BehaviourName) => (name.skill_id ? `${name.label} (${name.skill_id})` : name.label);
 const contextOf = (row: WindowRow) => (row.context_kind === 'context' ? wordOf(CONTEXTS, row.context_id)
   : row.context_kind === 'drill' ? 'a library drill' : 'a plan block');
 const polarityWord = (polarity: Polarity) => (polarity === 'occurrence' ? 'Shown' : 'Not shown');
@@ -85,6 +87,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
   const [view, setView] = useState<View>({ state: 'closed' });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  // A Join read is out: the window it brings replaces the add-a-name form, so no name is saved meanwhile.
+  const [joining, setJoining] = useState(false);
   // The last tap this coach made on this screen: what "Change last tap" flips. Forgotten whenever it
   // is not known which tap is the coach's last (a lost answer, another window, a reload).
   const [lastTap, setLastTap] = useState<Tap | null>(null);
@@ -101,6 +105,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
   };
 
   const readList = async (seen: number) => {
+    setJoining(false);
     show(seen, { state: 'loading' });
     const failed: View = { state: 'unavailable', what: 'The behaviour names or this run\'s windows' };
     try {
@@ -167,6 +172,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
     setConfirmClose(false);
     setSkips(0);
     setMessage('');
+    setJoining(true);
     await readWindow(generation.current, windowId, names);
   };
 
@@ -179,6 +185,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
     // Words and state for this panel only: dropped once the coach has hidden it or chosen again.
     const live = () => seen === generation.current;
     setBusy(true);
+    // This open drops any Join still out.
+    setJoining(false);
     setSkips(0);
     setMessage('Saving…');
     try {
@@ -283,7 +291,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
     setView({ ...view, next: view.next - 1 });
   };
 
-  const nameOf = (names: BehaviourName[], key: string) => names.find((name) => name.behaviour_key === key)?.label ?? 'A behaviour';
+  const nameOf = (names: BehaviourName[], key: string) => {
+    const found = names.find((name) => name.behaviour_key === key);
+    return found ? shownName(found) : 'A behaviour';
+  };
   const panelId = `${id}-panel`;
   const working = view.state === 'window' ? view : null;
   const shown = working ? working.taps.filter((tap) => tap.polarity === 'occurrence').length : 0;
@@ -342,7 +353,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
                     <select id={`${id}-name`} className="select input--kiosk" value={form.behaviourKey} disabled={busy}
                       onChange={(event) => setForm({ ...form, behaviourKey: event.target.value })}>
                       {view.names.filter((name) => name.status === 'active').map((name) => (
-                        <option key={name.behaviour_key} value={name.behaviour_key}>{name.label}</option>
+                        <option key={name.behaviour_key} value={name.behaviour_key}>{shownName(name)}</option>
                       ))}
                     </select>
                   </div>
@@ -367,7 +378,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
               ) : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
-              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy} onBusy={setBusy} onAdded={nameAdded} /> : null}
+              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
             </>
           ) : null}
 
