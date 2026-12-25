@@ -60,8 +60,9 @@ const DEMOTE_ROLES = [
 
 // The roles the memberships route accepts (MANAGEABLE_ROLES in
 // app/api/pilot/platform/organizations/memberships/route.ts) less its legacy
-// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395).
-const MEMBERSHIP_ROLES = [...INVITABLE_ROLES, { value: 'parent', label: 'Parent' }];
+// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395). No Parent: the route
+// refuses it (OVERWATCH, #3012), which leaves the invite list's own roles.
+const MEMBERSHIP_ROLES = INVITABLE_ROLES;
 
 type ArmedAction =
   | 'invite' | 'athlete' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'
@@ -246,9 +247,10 @@ export default function PlatformConsole() {
   const [transferToAccountId, setTransferToAccountId] = useState('');
   const [transferDemoteRole, setTransferDemoteRole] = useState(DEMOTE_ROLES[0].value);
 
-  // Suspend or restore any non-athlete account in the selected gym --
-  // POST /api/pilot/platform/users/status. The API itself refuses an athlete
-  // target (that credential belongs to the gym's own admin), so this form
+  // Suspend or restore any staff account in the selected gym --
+  // POST /api/pilot/platform/users/status -- or switch a parent account off.
+  // The API itself refuses an athlete target and switching a parent back on
+  // (those belong to the gym's own admin), so this form
   // does not need to pre-filter by role -- the refusal reason comes back
   // from the server and is shown as-is.
   const [statusAccountId, setStatusAccountId] = useState('');
@@ -1188,8 +1190,9 @@ export default function PlatformConsole() {
         <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
-            Disable or restore any coach, staff, volunteer, board, parent, or admin account in the selected gym.
-            Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
+            Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
+            A parent account can be disabled here but not restored: the gym&apos;s own admin invites that parent
+            again. Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
             admin.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">

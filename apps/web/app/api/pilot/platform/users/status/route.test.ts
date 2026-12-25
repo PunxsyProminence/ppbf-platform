@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { getAccountRoleInOrganization, setAccountActiveStatus } from '@/src/server/pilot/auth';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -82,6 +83,54 @@ test('refuses to reactivate an athlete account', async () => {
   expect(mockSetStatus).not.toHaveBeenCalled();
 });
 
+// Audit F-04, App Overwatch on #3012: a parent login's guardian links outlive a
+// switch-off, so switching it back on returns its children. That is refused in
+// the words an athlete target gets; switching off is the quick cut-off and stays.
+test.each([
+  ['parent', true],
+  ['athlete', true],
+  ['athlete', false],
+] as const)('refuses a %s target (active_flag %s) with the one shared answer', async (role, activeFlag) => {
+  mockGetRole.mockResolvedValue(role);
+
+  const response = await post({ organization_id: 'org-1', account_id: 'acct-1', active_flag: activeFlag });
+
+  expect(response.status).toBe(403);
+  await expect(response.json()).resolves.toEqual({
+    error: 'Forbidden: athlete and parent accounts are administered by their own gym',
+  });
+  expect(mockGetRole).toHaveBeenCalledWith('acct-1', 'org-1');
+  expect(mockSetStatus).not.toHaveBeenCalled();
+  expect(jest.mocked(writePilotAuditEvent)).not.toHaveBeenCalled();
+});
+
+test('switches a parent account off, and audits it in the gym', async () => {
+  mockGetRole.mockResolvedValue('parent');
+
+  const response = await post({ organization_id: 'org-1', account_id: 'parent-1', active_flag: false });
+
+  expect(response.status).toBe(200);
+  expect(mockSetStatus).toHaveBeenCalledTimes(1);
+  expect(mockSetStatus).toHaveBeenCalledWith('parent-1', 'org-1', false, 'platform');
+  expect(jest.mocked(writePilotAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
+    actor_role: 'platform_owner', organization_id: 'org-1', entity_id: 'parent-1',
+    details: { action: 'disable_user', active_flag: false },
+  }));
+});
+
+test.each(['organization_admin', 'admin', 'coach', 'board', 'staff', 'volunteer'] as const)(
+  'still switches a %s account off and on',
+  async (role) => {
+    mockGetRole.mockResolvedValue(role);
+
+    for (const activeFlag of [false, true]) {
+      const response = await post({ organization_id: 'org-1', account_id: 'acct-1', active_flag: activeFlag });
+      expect(response.status).toBe(200);
+      expect(mockSetStatus).toHaveBeenLastCalledWith('acct-1', 'org-1', activeFlag, 'platform');
+    }
+  },
+);
+
 // The capability itself is legitimate and stays: a compromised staff account
 // has to be stoppable from outside the gym that holds it.
 test('still suspends a staff account in any gym', async () => {
@@ -94,7 +143,7 @@ test('still suspends a staff account in any gym', async () => {
   });
 
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('coach-1', 'org-1', false);
+  expect(mockSetStatus).toHaveBeenCalledWith('coach-1', 'org-1', false, 'platform');
 });
 
 test('refuses a caller who is not the platform owner', async () => {

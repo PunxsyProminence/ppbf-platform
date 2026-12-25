@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
+import { NotFoundError, ValidationError, neutralLoginRefusal } from '@/src/server/pilot/errors';
 import {
   jsonError,
   requireMicrosoftAuthenticatedPrincipal,
@@ -203,7 +203,8 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
-    return jsonError(error);
+    // A login of another gym and the platform owner's get one answer (F-13).
+    return jsonError(neutralLoginRefusal(error, 'admin/staff'));
   }
 }
 

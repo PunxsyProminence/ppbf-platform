@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, PATCH, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { endPhase, startPhase } from '@/src/server/pilot/programPhases';
+import { cancelPhase, endPhase, startPhase } from '@/src/server/pilot/programPhases';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -17,6 +17,7 @@ jest.mock('@/src/server/pilot/programPhases', () => ({
   listPhases: jest.fn().mockResolvedValue([]),
   startPhase: jest.fn(),
   endPhase: jest.fn(),
+  cancelPhase: jest.fn(),
 }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
@@ -84,7 +85,7 @@ test('a phase cannot begin before the phase it replaces -- the timeline never ru
   const response = await POST(bodyRequest('POST', { ...PHASE, started_on: '2025-01-01' }));
   expect(response.status).toBe(400);
   const payload = await response.json();
-  expect(payload.error).toMatch(/must start after the current phase began/);
+  expect(payload.error).toMatch(/must start after the current and upcoming phases begin/);
   expect(mockAudit).not.toHaveBeenCalled();
 });
 
@@ -95,9 +96,47 @@ test('ending an already-closed or unknown phase is a hidden not-found', async ()
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-gone', ended_on: '2026-05-31' }))).status).toBe(404);
   expect(mockAudit).not.toHaveBeenCalled();
 
-  mockEnd.mockResolvedValue({ phase_id: 'ph-1', program_name: 'Youth Boxing', ended_on: '2026-05-31' });
+  const ended = { phase_id: 'ph-1', program_name: 'Youth Boxing', ended_on: '2026-05-31' };
+  const txClient = {};
+  mockEnd.mockImplementation(async (input) => {
+    await input.record(txClient, ended);
+    return ended;
+  });
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-1', ended_on: '2026-05-31' }))).status).toBe(200);
   expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
-    details: expect.objectContaining({ action: 'end_phase' }),
-  }));
+    details: expect.objectContaining({ action: 'end_phase', ended_on: '2026-05-31' }),
+  }), txClient);
+});
+
+test('cancel is for the write roles only', async () => {
+  for (const role of ['coach', 'athlete', 'parent'] as const) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role }));
+    expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-2', cancel: true }))).status).toBeGreaterThanOrEqual(400);
+  }
+  expect(cancelPhase).not.toHaveBeenCalled();
+  expect(mockAudit).not.toHaveBeenCalled();
+});
+
+test('cancelling a queued phase writes its own audit row; an unknown one is a hidden not-found', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  (cancelPhase as jest.Mock).mockResolvedValueOnce(null);
+  expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-gone', cancel: true }))).status).toBe(404);
+  expect(mockAudit).not.toHaveBeenCalled();
+
+  const txClient = {};
+  (cancelPhase as jest.Mock).mockImplementationOnce(async (input) => {
+    const result = { cancelled: { phase_id: 'ph-2', ...PHASE, notes: 'n' }, reopenedPhaseId: 'ph-1', reopenedEndedOn: null };
+    await input.record(txClient, result);
+    return result;
+  });
+  expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-2', cancel: true }))).status).toBe(200);
+  expect(cancelPhase).toHaveBeenLastCalledWith(expect.objectContaining({ organizationId: 'org-1', phaseId: 'ph-2' }));
+  // The removed row is kept in the audit, written on the delete's own transaction.
+  expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+    entity_id: 'ph-2',
+    details: expect.objectContaining({
+      action: 'cancel_phase', reopened_phase_id: 'ph-1', removed: expect.objectContaining({ notes: 'n' }),
+    }),
+  }), txClient);
+  expect(mockEnd).not.toHaveBeenCalled();
 });

@@ -5,6 +5,7 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { NotFoundError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import {
+  assertFlagSubjectOfOrganization,
   getSafetyFlagById,
   listOpenSafetyFlagsWithSubjects,
   raiseSafetyFlag,
@@ -220,6 +221,12 @@ export async function POST(request: NextRequest) {
         throw new Error('Unsupported person_account_id: a coach raises a flag against their athlete, not against an account');
       }
       await assertCoachReachesAthlete(principal.organizationId, athleteId);
+    }
+
+    // Admins only by here. The table's key on person_account_id does not name
+    // the gym, so nothing below would refuse another gym's account.
+    if (personAccountId) {
+      await assertFlagSubjectOfOrganization(principal.organizationId, personAccountId);
     }
 
     // A human raising a flag through this route is always human_entry --
