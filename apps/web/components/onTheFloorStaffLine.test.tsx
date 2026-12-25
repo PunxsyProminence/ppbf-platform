@@ -5,7 +5,7 @@
 // Lane W4-3, FN-3, with FN-4b's classes and rounds above the names (QB; QG A:
 // the count is the number of names). The coach and admin "on the floor now" line. Jason's words
 // (FN0-Q2 A, OD-2026-11-25-002) and App Overwatch's loading line (QA A, #2192).
-// It reads once when the page opens, keeps nothing on the device, and a failed
+// It reads when the page opens and on return, keeps nothing on the device, and a failed
 // or unfinished read never reads as "Nobody" (FN-0 F15). The words are asserted
 // as literal text, not through the component's own constant, so a one-letter
 // change to Jason's words fails here.
@@ -194,28 +194,51 @@ test('leaving the page while the reads are in progress cancels both', async () =
     return new Promise(() => {});
   }) as unknown as typeof fetch;
   const { unmount } = render(<OnTheFloorStaffLine />);
+  await act(async () => { await Promise.resolve(); });
   expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
   unmount();
   expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
 });
 
-test('it reads once when the page opens: no timer, focus, visibility, page-show or network change reads it again', async () => {
-  jest.useFakeTimers();
-  respond(200, LINE);
-  render(<OnTheFloorStaffLine />);
-  await act(async () => {
-    await Promise.resolve();
-  });
-  await act(async () => {
-    jest.advanceTimersByTime(25 * 60 * 60 * 1000);
-    window.dispatchEvent(new Event('focus'));
-    window.dispatchEvent(new Event('online'));
-    window.dispatchEvent(new Event('pageshow'));
-    // Bubbles from the document to the window, as a browser's does.
+describe('REREAD-6 (12C-F2): read when the page opens and on return, never on a timer', () => {
+  const settle = () => act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+  async function comeBack() {
+    await act(async () => { jest.advanceTimersByTime(5000); });
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+  }
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    respond(200, LINE);
+    render(<OnTheFloorStaffLine />);
+    await settle();
   });
-  expect(reads('names')).toBe(1);
-  expect(reads('classes')).toBe(1);
+
+  test('no timer reads it; a return reads the names and the classes once each', async () => {
+    await act(async () => { jest.advanceTimersByTime(25 * 60 * 60 * 1000); });
+    expect([reads('names'), reads('classes')]).toEqual([1, 1]);
+    respond(200, { ...LINE, athletes: [LINE.athletes[1]] });
+    await comeBack();
+    expect([reads('names'), reads('classes')]).toEqual([1, 1]);
+    expect(lines()).toEqual([...ABOVE_THE_NAMES, '1 on the floor now', 'On the floor now: Ben Ortiz']);
+  });
+
+  test('a re-read whose classes fail takes the old names down with them', async () => {
+    respond(200, LINE, [500, {}]);
+    await comeBack();
+    expect(lines()).toEqual([FAILED]);
+  });
+
+  test('a re-read where one of the two never answers: new names never stand beside old classes, and after 15 seconds it could not be checked', async () => {
+    global.fetch = jest.fn(async (url: unknown) => (String(url).includes(CLASSES_URL)
+      ? new Promise<Response>(() => {})
+      : reply(200, { ...LINE, athletes: [] }))) as unknown as typeof fetch;
+    await comeBack();
+    expect(lines().at(-1)).toBe('On the floor now: Ada Reyes, Ben Ortiz');
+    await act(async () => { jest.advanceTimersByTime(15_000); });
+    expect(lines()).toEqual([FAILED]);
+  });
 });
 
 test('one neutral line at the floor size: no warning, hold or medical colour (FN-0 F12)', async () => {

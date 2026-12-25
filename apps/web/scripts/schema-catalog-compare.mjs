@@ -272,15 +272,22 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
   const password = crypto.randomBytes(18).toString('hex');
   const admin = client(adminUrl);
   let connected = false;
-  live.add({ adminUrl, name });
+  const own = { adminUrl, name, admin, busy: undefined };
+  live.add(own);
+  // Checked and sent in one step, so a signal finds each of these not sent (and it never is) or in own.busy.
+  const make = (sql) => {
+    if (stopping) throw new Refusal(`stopped by ${stopping}`);
+    own.busy = admin.query(sql);
+    return own.busy;
+  };
   try {
     await admin.connect();
     connected = true;
     // Each tree runs as its own role: no superuser, no CREATEDB or CREATEROLE, owner of its own database only (made
     // from template0), so a migration cannot run programs, read files, add extensions that are not trusted, make
     // roles, or reach another database; and nothing one tree makes is there for the other.
-    await admin.query(`create role ${name} login nosuperuser nocreatedb nocreaterole noreplication password '${password}'`);
-    await admin.query(`create database ${name} owner ${name} template template0`);
+    await make(`create role ${name} login nosuperuser nocreatedb nocreaterole noreplication password '${password}'`);
+    await make(`create database ${name} owner ${name} template template0`);
     const url = new URL(adminUrl);
     url.pathname = `/${name}`;
     // As query parameters, which pg reads after the user part, so a socket URL (no host part) works too.
@@ -320,16 +327,17 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
     return { label: tree.label, catalog, lastFile };
   } finally {
     // A client that never connected is never asked again: pg would leave that promise unsettled.
-    if (connected) await dropOwn(admin, name);
-    live.delete([...live].find((x) => x.name === name));
+    // Once a signal has come, dropping is the handler's: two sessions dropping the same role get in each other's way.
+    if (connected && !stopping) await (own.busy = dropOwn(admin, name));
+    live.delete(own);
     if (connected) await admin.end().catch(() => {});
     tree.cleanup();
   }
 }
 
 /** A pg client whose lost connection is an error on its next query, never a crash. */
-function client(connectionString) {
-  const c = new pg.Client({ connectionString, connectionTimeoutMillis: 15000 });
+function client(connectionString, deadlines = {}) {
+  const c = new pg.Client({ connectionString, connectionTimeoutMillis: 15000, ...deadlines });
   c.on('error', () => {});
   return c;
 }
@@ -340,13 +348,44 @@ async function dropOwn(admin, name) {
   await admin.query(`drop role if exists ${name}`).catch((e) => console.error(`could not drop role ${name}: ${e.message}`));
 }
 
-// What is made and not yet dropped, so a signal drops it too.
+/**
+ * Ends the server session pid. pg_terminate_backend says false both when its wait ran out and when the session was
+ * already gone, so only the session's absence counts: its transaction is over before it leaves pg_stat_activity.
+ */
+async function endSession(admin, pid) {
+  await admin.query('select pg_terminate_backend($1, 5000)', [pid]);
+  for (let i = 0; i < 50; i += 1) {
+    if (!(await admin.query('select from pg_stat_activity where pid = $1', [pid])).rowCount) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`its session (pid ${pid}) did not end`);
+}
+
+// What is made and not yet dropped, so a signal drops it too. busy is the last create or drop its own connection was
+// sent: until the server has answered it, a drop from another connection can come too early and find nothing.
 const live = new Set();
+// The signal that is stopping the script: from then on nothing more is made, and only the handler drops.
+let stopping;
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
-    for (const { adminUrl, name } of live) {
-      const admin = client(adminUrl);
-      try { await admin.connect(); await dropOwn(admin, name); await admin.end().catch(() => {}); } catch { /* the server is gone */ }
+    // A second signal does not cut the clean-up of the first one short.
+    if (stopping) return;
+    stopping = signal;
+    // A copy: a tree the main flow leaves meanwhile, undropped, stays in it.
+    for (const own of [...live]) {
+      const answered = !own.busy || await Promise.race([own.busy.then(() => true, () => false), new Promise((r) => setTimeout(r, 5000, false))]);
+      // The server gives up on a statement after 10 seconds; the client, if the server says nothing, after 12.
+      const admin = client(own.adminUrl, { statement_timeout: 10000, query_timeout: 12000 });
+      try {
+        await admin.connect();
+        // Still waiting (on a lock, say), or its connection lost: end that session, or its create could land after the drops.
+        if (!answered) await endSession(admin, own.admin.processID);
+        await admin.query(`drop database if exists ${own.name} with (force)`);
+        await admin.query(`drop role if exists ${own.name}`);
+      } catch (e) {
+        console.error(`clean-up incomplete: the database and role ${own.name} may be left: ${why(e)}`);
+      }
+      admin.end().catch(() => {}); // not awaited: a server that says nothing would hold it
     }
     console.error(`refused: stopped by ${signal}`);
     process.exit(2);
