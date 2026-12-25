@@ -124,6 +124,11 @@ const CLEARED = {
   effectiveStatus: 'cleared',
 };
 
+/** The database's time on a clearance answer, as the route sends it: six decimals. */
+const serverTime = (ms: number) => new Date(ms).toISOString().replace('Z', '000Z');
+/** A clearance answer evaluated by the server now, that is, at the moment it was asked (or at `ms`). */
+const evaluated = (body: unknown, ms = Date.now()): unknown => ({ evaluatedAt: serverTime(ms), ...(body as Record<string, unknown>) });
+
 const HOLD = {
   hold_id: 'hold-1', athlete_id: 'ath-1', status: 'active', placed_by_role: 'coach', scope: 'all_training',
   athlete_explanation: 'Rest until the doctor has seen your wrist.', lift_condition_text: 'A note from the doctor.',
@@ -151,7 +156,8 @@ beforeEach(() => {
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     const u = String(url);
     if (u.includes('/api/pilot/shadow/medical-status?athleteId=ath-1') && init?.method === 'GET') {
-      return { ok: clearanceStatus < 300, status: clearanceStatus, json: async () => clearanceReply };
+      const body = evaluated(clearanceReply);
+      return { ok: clearanceStatus < 300, status: clearanceStatus, json: async () => body };
     }
     if (u.includes('/api/pilot/training-holds?athlete_id=ath-1&status=active') && init?.method === 'GET') {
       return { ok: holdsStatus < 300, status: holdsStatus, json: async () => holdsReply };
@@ -1655,8 +1661,9 @@ describe('Athlete Safety (lane AS-5)', () => {
             const [ms, body] = replies[n] ?? [null, null];
             n += 1;
             if (ms === null) return new Promise<Response>(() => undefined);
+            const answer = evaluated(body);
             await new Promise<void>((resolve) => { setTimeout(resolve, ms); });
-            return { ok: true, status: 200, json: async () => body } as Response;
+            return { ok: true, status: 200, json: async () => answer } as Response;
           }) as unknown as typeof fetch;
         };
         // 1:01 PM and 1:02 PM at the gym.
@@ -1825,7 +1832,8 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('▲unavailable');
         });
 
-        test('after "expired" then a newer "cleared", a still newer end-date read left silent is said as unread', async () => {
+        // REREAD-6c: that "cleared" used to show for 13 seconds. It is now asked about once more first.
+        test('after "expired" then a newer "cleared", a silent confirming read is said as unread, and "cleared" never shows', async () => {
           const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
           clearanceReplies([31_000, lapsed], [12_000, until('2026-12-01 17:00:00+00')]);
           await advance(60_000);
@@ -1833,9 +1841,11 @@ describe('Athlete Safety (lane AS-5)', () => {
           await comeBack(); // answers at 32 seconds, after "expired" at 31 and the silent read sent at 30
           await advance(11_000);
           expect(badgeText()).toBe('▲clearance expired');
+          await advance(1_000); // it lands, and the confirming read goes out, and is never answered
+          expect(badgeText()).toBe('▲clearance expired');
+          await advance(14_000);
+          expect(badgeText()).toBe('▲clearance expired');
           await advance(1_000);
-          expect(badgeText()).toBe('✓cleared');
-          await advance(13_000);
           expect(badgeText()).toBe('▲unavailable');
         });
 
@@ -1866,7 +1876,13 @@ describe('Athlete Safety (lane AS-5)', () => {
           await advance(60_000);
           await advance(10_000);
           await comeBack();
-          for (let step = 0; step < 10; step += 1) await advance(5_000);
+          // REREAD-6c: the return read answers at 55 seconds, while the end-date read sent at 30 is silent (limit 3 of
+          // #3028), so it is that one's own answer, at 75, that shows.
+          for (let step = 0; step < 12; step += 1) await advance(5_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('✓cleared');
+          for (let step = 0; step < 12; step += 1) await advance(5_000);
           expect(badgeText()).toBe('✓cleared');
         });
 
@@ -1946,7 +1962,11 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('▲unavailable');
           await advance(9_000);
           expect(badgeText()).toBe('▲unavailable');
-          await advance(1_000); // the third goes out: the page went on asking
+          // REREAD-6c: the second is given as long as the first took (50 seconds, to 80) before a third would overtake
+          // it, so the third goes out at 90 and not at 60: the page went on asking.
+          await advance(30_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(1_000);
           await advance(1_000);
           expect(badgeText()).toBe('✕not cleared');
         });
@@ -2224,8 +2244,9 @@ describe('Athlete Safety (lane AS-5)', () => {
         });
         global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
           if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
+            const answer = evaluated(CLEARED);
             await held;
-            return { ok: true, status: 200, json: async () => CLEARED };
+            return { ok: true, status: 200, json: async () => answer };
           }
           return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
         }) as unknown as typeof fetch;
@@ -2259,8 +2280,9 @@ describe('Athlete Safety (lane AS-5)', () => {
         });
         global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
           if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
+            const answer = evaluated(CLEARED);
             await held;
-            return { ok: true, status: 200, json: async () => CLEARED };
+            return { ok: true, status: 200, json: async () => answer };
           }
           return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
         }) as unknown as typeof fetch;
@@ -2361,8 +2383,9 @@ describe('Athlete Safety (lane AS-5)', () => {
             reads += 1;
             // The first re-read at the end date is slow, and answers with what was true when it was asked.
             if (reads === 2) {
+              const answer = evaluated(inForce);
               await held;
-              return { ok: true, status: 200, json: async () => inForce };
+              return { ok: true, status: 200, json: async () => answer };
             }
             // The next one cannot be answered.
             if (reads === 3) return { ok: false, status: 500, json: async () => ({}) };
@@ -2412,12 +2435,14 @@ describe('Athlete Safety (lane AS-5)', () => {
           global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
             if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
               reads += 1;
-              if (reads === 1) return { ok: true, status: 200, json: async () => IN_FORCE };
+              const answer = evaluated(IN_FORCE);
+              if (reads === 1) return { ok: true, status: 200, json: async () => answer };
               if (delayMs === null) return new Promise<Response>(() => undefined);
+              const asked = Date.now();
               await new Promise<void>((resolve) => {
                 setTimeout(resolve, delayMs);
               });
-              const body = reply();
+              const body = evaluated(reply(), asked);
               return { ok: true, status: 200, json: async () => body };
             }
             return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
@@ -2461,8 +2486,9 @@ describe('Athlete Safety (lane AS-5)', () => {
 
         // Safety re-review of 24addc6e: answers may be shown out of the order the re-reads
         // were sent, so once one says the clearance has lapsed, a "cleared" from a re-read
-        // already out (a server whose clock is behind) must not bring "cleared" back.
-        test('once a re-read says the clearance has lapsed, a later "cleared" from a re-read already out does not bring it back', async () => {
+        // already out must not bring "cleared" back when the server evaluated it first (REREAD-6c; it used to be
+        // whenever it was already out). Evaluated later, it is asked about once more: clearanceTimelines.test.tsx.
+        test('once a re-read says the clearance has lapsed, an earlier evaluated "cleared" from a re-read already out does not bring it back', async () => {
           jest.useFakeTimers();
           jest.setSystemTime(new Date('2026-10-01T15:59:00.000Z'));
           const base = global.fetch;
@@ -2471,13 +2497,14 @@ describe('Athlete Safety (lane AS-5)', () => {
             if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
               reads += 1;
               const n = reads;
-              if (n === 1) return { ok: true, status: 200, json: async () => IN_FORCE };
+              const asked = Date.now();
+              if (n === 1) return { ok: true, status: 200, json: async () => evaluated(IN_FORCE, asked) };
               // Re-read 1 (sent at the end date) answers "lapsed" after 35 s; re-read 2 (sent
               // 30 s later) answers "cleared" after 10 s, i.e. 5 s after re-read 1's answer.
               await new Promise<void>((resolve) => {
                 setTimeout(resolve, n === 2 ? 35_000 : 10_000);
               });
-              const body = n === 2 ? LAPSED : IN_FORCE;
+              const body = n === 2 ? evaluated(LAPSED, asked + 34_000) : evaluated(IN_FORCE, asked);
               return { ok: true, status: 200, json: async () => body };
             }
             return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
@@ -2511,13 +2538,14 @@ describe('Athlete Safety (lane AS-5)', () => {
             if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
               reads += 1;
               const n = reads;
-              if (n === 1) return { ok: true, status: 200, json: async () => IN_FORCE };
+              const asked = Date.now();
+              if (n === 1) return { ok: true, status: 200, json: async () => evaluated(IN_FORCE, asked) };
               if (n === 2) {
                 // The return read: slow, and it was answered before the end date.
                 await new Promise<void>((resolve) => { setTimeout(resolve, 40_000); });
-                return { ok: true, status: 200, json: async () => IN_FORCE };
+                return { ok: true, status: 200, json: async () => evaluated(IN_FORCE, asked) };
               }
-              return { ok: true, status: 200, json: async () => LAPSED };
+              return { ok: true, status: 200, json: async () => evaluated(LAPSED, asked) };
             }
             return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
           }) as unknown as typeof fetch;

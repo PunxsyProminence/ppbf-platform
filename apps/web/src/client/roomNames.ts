@@ -119,6 +119,15 @@ let readSeq = 0;
 let shownSeq = 0;
 let readStartedAt = { wall: NaN, steady: NaN };
 
+/** The monotonic clock, as in useRereadOnReturn: not a number when the browser cannot give it, so a return then reads at once. */
+function monotonicNow(): number {
+  try {
+    return performance.now();
+  } catch {
+    return NaN;
+  }
+}
+
 /** A sign-out or another sign-in: reads still out are not this sign-in's, even in the same role. */
 function dropReads(): void {
   shownSeq = readSeq;
@@ -129,7 +138,7 @@ function read(session: string): void {
   if (typeof fetch !== 'function') return;
   readSeq += 1;
   const seq = readSeq;
-  readStartedAt = { wall: Date.now(), steady: performance.now() };
+  readStartedAt = { wall: Date.now(), steady: monotonicNow() };
   const failed = () => {
     if (state.session === session && seq > shownSeq) publish({ ...state, failedAt: Date.now() });
   };
@@ -185,7 +194,7 @@ export function refreshRoomNames(): void {
 const insideGap = (gap: number) => gap >= 0 && gap < 1000;
 function onReturn(): void {
   if (document.visibilityState === 'hidden') return;
-  if (insideGap(Date.now() - readStartedAt.wall) && insideGap(performance.now() - readStartedAt.steady)) return;
+  if (insideGap(Date.now() - readStartedAt.wall) && insideGap(monotonicNow() - readStartedAt.steady)) return;
   refreshRoomNames();
 }
 

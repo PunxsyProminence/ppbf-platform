@@ -1,0 +1,283 @@
+/**
+ * @jest-environment jsdom
+ *
+ * Athlete Safety's clearance over whole timelines (REREAD-6c): slow, silent and overlapping reads, a clearance that
+ * changes on the server meanwhile, and a server clock set back. The driver is the replay's (clearanceReplay/).
+ *
+ * Each case reads as the badge's changes, "<second> <badge> #<read>": which read's answer is on screen, where the
+ * screen can tell (see `look` in the driver). The end date is at 60 seconds unless a case says otherwise.
+ */
+import { act, fireEvent, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+
+import AthleteSafetyPage from './page';
+import { generate, type Phase, type Reply, run, serverTime, type Timeline, untrueCleared } from './clearanceReplay/timelines';
+
+jest.mock('@/src/server/pilot/db', () => ({}));
+jest.mock('@/components/RoleStandaloneView', () => ({ __esModule: true, default: ({ children }: { readonly children: ReactNode }) => <div>{children}</div> }));
+jest.mock('@/components/MedicalRestrictionsPanel', () => ({ __esModule: true, default: () => null }));
+jest.mock('@/components/FamilyNotesPosted', () => ({ __esModule: true, default: () => null }));
+
+const json = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const page: Pick<Timeline, 'other' | 'open'> = {
+  other: (url, init) => {
+    if (url.includes('/athletes/list')) return json({ items: [{ athlete_id: 'a', full_name: 'Test Athlete' }] });
+    if (init?.method === 'POST') return json({ ok: true, athlete_ids: ['a'] });
+    if (url.includes('/coach/injuries')) return json({ ok: true, injuries: [] });
+    return json({ ok: true, plans: [] });
+  },
+  open: async () => {
+    await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'a' } }); });
+  },
+};
+const play = async (env: Timeline) => {
+  const played = await run(AthleteSafetyPage, { ...env, ...page });
+  const sent = played.reqs.map((r) => `${r.kind}${r.sent / 1000}`).join(' ');
+  return { ...played, sent, text: played.log.slice(1).map((l) => `${l.t / 1000} ${l.s}${l.id ? ` #${l.id}` : ''}`), untrue: untrueCleared(played.log, env) / 1000 };
+};
+const at = (from: number, status: string, end: number | null = null): Phase => ({ from: from * 1000, status, end: end === null ? null : end * 1000 });
+const START = at(-1e6, 'cleared', 60);
+/** A reply that takes `seconds` (null: never), evaluated that many seconds after it was asked. */
+const reply = (seconds: number | null, evaluated = 0, more: Partial<Reply> = {}): Reply => (
+  { l: seconds === null ? null : seconds * 1000, up: seconds ? evaluated / seconds : 0, ...more });
+const QUICK = reply(0.5, 0.25);
+const SILENT = reply(null);
+/** The replies to the reads after the first, in the order they are sent; past the list, `rest`. */
+const replies = (list: Reply[], rest: Reply = QUICK): Timeline['lat'] => (_kind, _sent, n) => (n === 1 ? QUICK : list[n - 2] ?? rest);
+
+describe('the limits #3028 listed, and Claude R1 on it', () => {
+  // Limit 1: end dates at 60 and 72.5. The read of 62.5 was evaluated while the server said "cleared" (61 to 70), and
+  // answers at 75, after the "not cleared" of 69.
+  const overlap = generate(3017, 'healT');
+  test.each([
+    ['the server is "cleared" again at 110', overlap.tl, '200.5 cleared #6'],
+    ['the server stays "not cleared"', overlap.tl.slice(0, -1), '200.5 not_cleared #6'],
+  ])('limit 1, two end dates seconds apart: no "cleared" after the "not cleared", when %s', async (_what, tl, last) => {
+    const { text, sent } = await play({ ...overlap, tl });
+    // 75 is the confirming read; this seed fails it, so the reading is unread until the return at 200.
+    expect(text).toEqual(['0.5 cleared #1', '62 cleared #2', '69 not_cleared #3', '76 unavailable', last]);
+    expect(sent).toBe('R0 R54.5 E60 R62.5 E74.637 R200');
+  });
+
+  test('limit 1 with the confirming read answered: "not cleared" stays up throughout', async () => {
+    const { text } = await play({ ...overlap, tl: overlap.tl.slice(0, -1), returns: overlap.returns.slice(0, 2), lat: (k, s, n) => (n === 5 ? QUICK : overlap.lat(k, s, n)) });
+    expect(text).toEqual(['0.5 cleared #1', '62 cleared #2', '69 not_cleared #3', '75.5 not_cleared #5']);
+  });
+
+  test('limit 2, a late return read after the older date was put back: "cleared" is not shown', async () => {
+    const { text } = await play({
+      dur: 300e3, returns: [58e3, 65e3], lat: replies([reply(4), reply(50), reply(60)], SILENT),
+      tl: [START, at(30, 'cleared', 100), at(59.9, 'not_cleared'), at(64, 'cleared'), at(90, 'not_cleared')],
+    });
+    // 125: the "cleared" lands and is asked about once more; that read is silent.
+    expect(text).toEqual(['0.5 cleared #1', '62 cleared #2', '75 unavailable', '110 not_cleared #3', '140 unavailable']);
+  });
+
+  test('limit 3, a return read answering late over a silent end-date read: "cleared" is not shown, and the page asks again', async () => {
+    const { text } = await play({
+      dur: 330e3, returns: [70e3, 300e3], lat: replies([SILENT, reply(47), SILENT]),
+      tl: [START, at(66, 'cleared'), at(80, 'not_cleared')],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '150.5 not_cleared #5', '300.5 not_cleared #6']);
+  });
+
+  test('R1 of 8068182138: the late "cleared, ends 200" is never shown, so none is left up after 130', async () => {
+    const { text, untrue } = await play({
+      dur: 260e3, returns: [61e3], lat: replies([SILENT, reply(75), reply(50)], SILENT),
+      tl: [START, at(60.5, 'cleared', 200), at(89, 'cleared', 130)],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable']);
+    expect(untrue).toBe(0.5); // at the first end date itself, until the clearance of 60.5
+  });
+
+  // Limit 5: a clearance renewed for good, and every reply slower than the 30 second repeat and the 15 second wait.
+  test.each([
+    ['46 seconds, nobody returning', 46, [], '136 cleared #3', 'R0 E60 E90'],
+    ['50 seconds, nobody returning', 50, [], '140 cleared #3', 'R0 E60 E90'],
+    ['50 seconds, a return at 130', 50, [130e3], '180 cleared #4', 'R0 E60 E90 R130'],
+    ['75 seconds, nobody returning', 75, [], '195 cleared #4', 'R0 E60 E90 E120'],
+  ])('limit 5, every reply takes %s: "cleared" shows, stays, and nothing more is sent', async (_what, seconds, returns, shown, reads) => {
+    const { text, sent } = await play({ dur: 600e3, returns, tl: [START, at(59, 'cleared')], lat: replies([], reply(seconds)) });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', shown]);
+    expect(sent).toBe(reads);
+  });
+});
+
+describe('the confirming read', () => {
+  // "Not cleared" from the return at 10; cleared again at 20; the return at 30 lands on it.
+  const back = (lat: Reply[], more: Partial<Timeline> = {}): Timeline => ({
+    dur: 600e3, returns: [10e3, 30e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared'), at(20, 'cleared')], lat: replies([QUICK, ...lat]), ...more,
+  });
+
+  test('"not cleared" stays up until it answers, then "cleared" shows; it is sent once', async () => {
+    const { text, sent } = await play(back([QUICK, reply(10)]));
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '40.5 cleared #4']);
+    expect(sent).toBe('R0 R10 R30 E30.5');
+  });
+
+  test.each([
+    ['fails', reply(3, 0, { fail: true }), '33.5 unavailable'],
+    ['has no answer after 15 seconds', SILENT, '45.5 unavailable'],
+  ])('when it %s the clearance is said as unread, and it is not sent again', async (_what, confirming, unread) => {
+    const { text, sent } = await play(back([QUICK, confirming]));
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', unread]);
+    expect(sent).toBe('R0 R10 R30 E30.5');
+  });
+
+  test('its own late "cleared" still shows', async () => {
+    const { text } = await play(back([QUICK, reply(20)]));
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '45.5 unavailable', '50.5 cleared #4']);
+  });
+
+  test('when it answers "not cleared", that is what stays, and nothing more is sent', async () => {
+    const { text, sent } = await play(back([QUICK, QUICK], { tl: [at(-1e6, 'cleared'), at(5, 'not_cleared'), at(20, 'cleared'), at(30.6, 'not_cleared')] }));
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '31 not_cleared #4']);
+    expect(sent).toBe('R0 R10 R30 E30.5');
+  });
+
+  test('two "cleared" answers over one "not cleared" ask for one confirming read, not two', async () => {
+    // Two end-date reads are out (60 and 90) when "expired" lands at 95 from the first. The second and a return read
+    // then both say "cleared".
+    const { sent, text } = await play({
+      dur: 600e3, returns: [96e3], tl: [START, at(80, 'cleared')],
+      lat: replies([reply(35), reply(10), reply(4), reply(20)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared_expired', '115 unavailable', '120 cleared #5']);
+    expect(sent).toBe('R0 E60 E90 R96 E100');
+  });
+
+  test('a section that has gone sends none, and its answer lands nowhere', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // Unmounted at 32: once before the "cleared" that would ask lands, once with the confirming read out.
+    const before = await play(back([reply(5)], { dur: 32e3 }));
+    expect([before.sent, before.after]).toEqual(['R0 R10 R30', 0]);
+    const during = await play(back([QUICK, reply(5)], { dur: 32e3 }));
+    expect([during.sent, during.after]).toEqual(['R0 R10 R30 E30.5', 0]);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  test('"pending" is not "cleared" either: a clearance set meanwhile is confirmed before it shows', async () => {
+    const { text } = await play({ dur: 60e3, returns: [30e3], tl: [at(-1e6, 'pending'), at(20, 'cleared')], lat: replies([QUICK, reply(10)]) });
+    expect(text).toEqual(['0.5 pending #1', '40.5 cleared #3']);
+  });
+});
+
+describe('answers are ordered by the server\'s time, not by when they were sent', () => {
+  test('a read sent first and evaluated last moves the end date on screen nearer', async () => {
+    // The return read of 61 is evaluated at once ("ends 200") and shown at 65; the end-date read of 60 is evaluated at
+    // 75 ("ends 130") and lands at 80. By sending order it would be dropped and "cleared" would stay up to 200.
+    const { text, untrue } = await play({
+      dur: 260e3, returns: [61e3], lat: replies([reply(20, 15), reply(4)]),
+      tl: [START, at(60.5, 'cleared', 200), at(70, 'cleared', 130)],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '65 cleared #3', '80 cleared #2', '130.5 cleared_expired']);
+    expect(untrue).toBe(1); // half a second at each end date, while it is asked about
+  });
+
+  test('an earlier evaluated "not cleared", sent before the "cleared" on screen, is dropped', async () => {
+    const { text } = await play({
+      dur: 200e3, returns: [61e3], lat: replies([reply(20), reply(4)]), tl: [at(-1e6, 'cleared', 60), at(59, 'not_cleared'), at(60.5, 'cleared')],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '65 cleared #3']);
+  });
+
+  test('sent after it, it is shown even so, until the next return: the safe side of a slow request (OVERWATCH 8064555824)', async () => {
+    // The end-date read of 60 is evaluated at 68 ("cleared"), and shown at 69. The return read of 61 was evaluated at
+    // once ("not cleared"), and lands at 70 with the earlier time.
+    const { text } = await play({
+      dur: 200e3, returns: [61e3, 150e3], lat: replies([reply(9, 8), reply(9)]), tl: [START, at(59, 'not_cleared'), at(65, 'cleared')],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '69 cleared #2', '70 not_cleared #3', '151 cleared #5']);
+  });
+
+  // One state change apart by less than a millisecond, which a Date cannot tell apart.
+  const instant = (first: unknown, second: unknown) => play({
+    dur: 100e3, returns: [61e3], tl: [START, at(59, 'not_cleared'), at(60.5, 'cleared')],
+    lat: replies([reply(9, 0, { stamp: first }), reply(4, 0, { stamp: second }), reply(10)]),
+  });
+  test('in one millisecond, the microseconds decide', async () => {
+    // The return read's "cleared" shows at 65 over a "cleared"; the "not cleared" of 60 lands at 69.
+    expect((await instant(serverTime(61_000.002), serverTime(61_000.001))).text).toEqual(['0.5 cleared #1', '65 cleared #3', '69 not_cleared #2']);
+    expect((await instant(serverTime(61_000.001), serverTime(61_000.002))).text).toEqual(['0.5 cleared #1', '65 cleared #3']);
+  });
+  test('at exactly the same time, the answer that is not "cleared" wins', async () => {
+    expect((await instant(serverTime(61_000.001), serverTime(61_000.001))).text).toEqual(['0.5 cleared #1', '65 cleared #3', '69 not_cleared #2']);
+  });
+  test('and a "cleared" at exactly that time does not replace it, nor is it asked about', async () => {
+    const same = serverTime(70_000);
+    const { text, sent } = await play({
+      dur: 200e3, returns: [70e3, 90e3], tl: [at(-1e6, 'cleared'), at(65, 'not_cleared'), at(80, 'cleared')],
+      lat: replies([reply(1, 0, { stamp: same }), reply(1, 0, { stamp: same })]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '71 not_cleared #2']);
+    expect(sent).toBe('R0 R70 R90');
+  });
+});
+
+describe('an answer with no usable time', () => {
+  test.each([['none', undefined], ['cut short', '2026-10-01T17:00'], ['milliseconds only', '2026-10-01T17:00:10.000Z'], ['a number', 1790874010000]])(
+    'a "cleared" is unread: %s', async (_what, stamp) => {
+      const { text } = await play({ dur: 60e3, returns: [], tl: [at(-1e6, 'cleared')], lat: () => reply(0.5, 0, { stamp }) });
+      expect(text).toEqual(['0.5 unavailable']);
+    });
+
+  test('a "not cleared" still shows, and a later "cleared" with a time needs its confirming read', async () => {
+    const { text, sent } = await play({
+      dur: 100e3, returns: [10e3, 30e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared'), at(20, 'cleared')],
+      lat: replies([reply(0.5, 0, { stamp: undefined })]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '31 cleared #4']);
+    expect(sent).toBe('R0 R10 R30 E30.5');
+  });
+});
+
+describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
+  const HOUR = 3600e3;
+  /** Set back at `from`; `until`, if given, is when it is put right. */
+  const setBack = (from: number, until = Infinity) => (t: number) => (t >= from * 1000 && t < until * 1000 ? -HOUR : 0);
+
+  test('a "not cleared" sent after the shown "cleared" replaces it, whatever its time', async () => {
+    const { text } = await play({ dur: 60e3, returns: [30e3], tl: [at(-1e6, 'cleared'), at(20, 'not_cleared')], lat: replies([]), serverClock: setBack(10) });
+    expect(text).toEqual(['0.5 cleared #1', '30.5 not_cleared #2']);
+  });
+
+  test('so does an "expired", and a read that fails', async () => {
+    const tl = [at(-1e6, 'cleared'), at(20, 'cleared', 25)];
+    expect((await play({ dur: 60e3, returns: [30e3], tl, lat: replies([]), serverClock: setBack(10) })).text).toEqual(['0.5 cleared #1', '30.5 cleared_expired']);
+    expect((await play({ dur: 60e3, returns: [30e3], tl, lat: replies([reply(1, 0, { fail: true })]), serverClock: setBack(10) })).text).toEqual(['0.5 cleared #1', '31 unavailable']);
+  });
+
+  test('"cleared" comes back only once the server\'s time is past every time already seen, and then confirmed', async () => {
+    // 30: "not cleared" at an earlier time than the "cleared" of 0. 60: "cleared", later than that one but not than the
+    // first, so it is not shown and not asked about. 90: the clock is right again.
+    const { text, sent } = await play({
+      dur: 120e3, returns: [30e3, 60e3, 90e3], tl: [at(-1e6, 'cleared'), at(20, 'not_cleared'), at(50, 'cleared')], lat: replies([]), serverClock: setBack(10, 80),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '30.5 not_cleared #2', '91 cleared #5']);
+    expect(sent).toBe('R0 R30 R60 R90 E90.5');
+  });
+
+  test('a "cleared" on an older time does not bring "cleared" back over unread either', async () => {
+    const { text } = await play({ dur: 90e3, returns: [20e3, 60e3], tl: [at(-1e6, 'cleared')], lat: replies([SILENT]), serverClock: setBack(10) });
+    expect(text).toEqual(['0.5 cleared #1', '35 unavailable']);
+  });
+
+  test('a "cleared" still up takes the sooner end date of a newer answer, so it is asked about then', async () => {
+    const { text, untrue } = await play({
+      dur: 90e3, returns: [30e3], tl: [at(-1e6, 'cleared'), at(20, 'cleared', 60)], lat: replies([]), serverClock: setBack(10),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '60.5 cleared_expired']);
+    expect(untrue).toBe(0.5);
+  });
+
+  // The case no rule on the page can see: OVERWATCH asked for it to be stated.
+  test('known limit: a "not cleared" sent before the shown "cleared" and evaluated after it, on a clock set back between the two, is dropped until the next return', async () => {
+    const { text } = await play({
+      dur: 150e3, returns: [61e3, 120e3], tl: [START, at(60.5, 'cleared'), at(70, 'not_cleared')],
+      lat: replies([reply(20, 15), reply(4)]), serverClock: setBack(68),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '65 cleared #3', '120.5 not_cleared #4']);
+  });
+});

@@ -5,7 +5,7 @@ import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { assertShadowAuthority } from '@/src/server/pilot/shadowAuthority';
 import {
-  getLatestMedicalAdministrativeStatus,
+  evaluateMedicalAdministrativeStatus,
   setMedicalAdministrativeStatus,
 } from '@/src/server/pilot/shadowMedicalStatus';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -46,7 +46,7 @@ jest.mock('@/src/server/pilot/shadowMedicalStatus', () => {
   const actual = jest.requireActual('@/src/server/pilot/shadowMedicalStatus');
   return {
     ...actual,
-    getLatestMedicalAdministrativeStatus: jest.fn(),
+    evaluateMedicalAdministrativeStatus: jest.fn(),
     setMedicalAdministrativeStatus: jest.fn(),
   };
 });
@@ -55,7 +55,7 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockAuthority = assertShadowAuthority as jest.Mock;
 const mockSetStatus = setMedicalAdministrativeStatus as jest.Mock;
-const mockGetStatus = getLatestMedicalAdministrativeStatus as jest.Mock;
+const mockEvaluate = evaluateMedicalAdministrativeStatus as jest.Mock;
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
   return {
@@ -104,13 +104,18 @@ function futureIso(): string {
   return new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
 }
 
+/** What the read gives: the row, and the database's time, six decimals. */
+function read(status: unknown, evaluatedAt = new Date().toISOString().replace('Z', '000Z')) {
+  return { status, evaluatedAt };
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   // Implementations, not just call records: clearAllMocks leaves a
   // mockRejectedValue from an earlier test in place, which would make every
   // later test in this file assert the refusal path by accident.
   mockAccess.mockResolvedValue(undefined);
-  mockGetStatus.mockResolvedValue(null);
+  mockEvaluate.mockResolvedValue(read(null));
   mockSetStatus.mockResolvedValue(statusRow());
   mockAuthority.mockResolvedValue(undefined);
 });
@@ -359,7 +364,7 @@ describe('the read reports the effective status alongside the stored row', () =>
     // The record of who cleared this athlete and when must not vanish -- but a
     // caller acting on it needs to be told it is no longer in force.
     mockRequirePrincipal.mockResolvedValue(principal());
-    mockGetStatus.mockResolvedValue(statusRow({ expires_at: '2026-01-01T00:00:00.000Z' }));
+    mockEvaluate.mockResolvedValue(read(statusRow({ expires_at: '2026-01-01T00:00:00.000Z' })));
 
     const response = await GET(getRequest('ath-1'));
     const payload = await response.json();
@@ -371,7 +376,7 @@ describe('the read reports the effective status alongside the stored row', () =>
 
   test('a current clearance reports as cleared', async () => {
     mockRequirePrincipal.mockResolvedValue(principal());
-    mockGetStatus.mockResolvedValue(statusRow({ expires_at: futureIso() }));
+    mockEvaluate.mockResolvedValue(read(statusRow({ expires_at: futureIso() })));
 
     const payload = await (await GET(getRequest('ath-1'))).json();
 
@@ -380,11 +385,38 @@ describe('the read reports the effective status alongside the stored row', () =>
 
   test('no record at all reports as no_record', async () => {
     mockRequirePrincipal.mockResolvedValue(principal());
-    mockGetStatus.mockResolvedValue(null);
+    mockEvaluate.mockResolvedValue(read(null));
 
     const payload = await (await GET(getRequest('ath-1'))).json();
 
     expect(payload.status).toBeNull();
     expect(payload.effectiveStatus).toBe('no_record');
+  });
+
+  // REREAD-6c: the answer carries the database's time of the read, and "expired" is judged against that time only.
+  test('"expired" is judged by the time of the read, not by this server\'s clock: the end date lies between the two', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    const endDate = Date.now() - 5 * 60_000;
+    const databaseTime = (ms: number) => new Date(ms).toISOString().replace('Z', '000Z');
+    // The database's clock is ten minutes behind this server's: the clearance has not ended there.
+    const behind = databaseTime(endDate - 5 * 60_000);
+    mockEvaluate.mockResolvedValue(read(statusRow({ expires_at: new Date(endDate).toISOString() }), behind));
+    expect(await (await GET(getRequest('ath-1'))).json()).toMatchObject({ effectiveStatus: 'cleared', evaluatedAt: behind });
+
+    // And ahead of it: it has ended there, though not on this server.
+    const later = Date.now() + 5 * 60_000;
+    const ahead = databaseTime(later + 5 * 60_000);
+    mockEvaluate.mockResolvedValue(read(statusRow({ expires_at: new Date(later).toISOString() }), ahead));
+    expect(await (await GET(getRequest('ath-1'))).json()).toMatchObject({ effectiveStatus: 'cleared_expired', evaluatedAt: ahead });
+  });
+
+  test.each([
+    ['a row', () => statusRow(), 'cleared'],
+    ['no record', () => null, 'no_record'],
+    ['a lapsed clearance', () => statusRow({ expires_at: '2026-10-01 17:00:00.123455+00' }), 'cleared_expired'],
+  ])('the time is sent as the read gave it, to the microsecond: %s', async (_what, row, effectiveStatus) => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockEvaluate.mockResolvedValue(read(row(), '2026-10-01T17:00:00.123456Z'));
+    expect(await (await GET(getRequest('ath-1'))).json()).toMatchObject({ effectiveStatus, evaluatedAt: '2026-10-01T17:00:00.123456Z' });
   });
 });

@@ -203,11 +203,38 @@ const READ_WAIT_MS = 15_000;
 interface Moment { readonly wall: number; readonly steady: number }
 const moment = (): Moment => ({ wall: Date.now(), steady: performance.now() });
 
-/** What is left of READ_WAIT_MS since `since`, by whichever clock moved on further; never more than the whole wait. */
-function waitLeft(since: Moment): number {
+/** How long ago `since` was, by whichever clock moved on further. */
+function gone(since: Moment): number {
   const now = moment();
-  const gone = Math.max(0, now.wall - since.wall, now.steady - since.steady);
-  return Math.max(0, READ_WAIT_MS - gone);
+  return Math.max(0, now.wall - since.wall, now.steady - since.steady);
+}
+
+/** What is left of a wait since `since`; never more than the whole wait. */
+function waitLeft(since: Moment, wait = READ_WAIT_MS): number {
+  return Math.max(0, wait - gone(since));
+}
+
+/** The longest an end-date read is given to answer, on a network known to be slow, before the page asks again. */
+const LONGEST_REPLY_MS = 120_000;
+
+/** One clearance read: its number, counted as they are sent, and when it was sent. */
+interface ClearanceRead { readonly seq: number; readonly sent: Moment }
+
+/** The latest answer taken from the server, kept while the screen says unread. */
+interface LatestAnswer {
+  readonly cleared: boolean;
+  /** The latest server time of any answer taken: it never goes back, even when the server's clock does. */
+  readonly at: string | null;
+  readonly seq: number;
+  /** The newest read sent when it landed: any read after that was evaluated later, whatever the clocks say. */
+  readonly landed: number;
+}
+
+/** Which of two answers the server evaluated later (over 0: this one); by the order they were sent if either has no time. */
+function evaluatedAfter(answer: ClearanceReading, seq: number, last: LatestAnswer): number {
+  if (!answer.evaluated_at || !last.at) return seq - last.seq;
+  if (answer.evaluated_at === last.at) return 0;
+  return answer.evaluated_at > last.at ? 1 : -1;
 }
 
 /** Whether the answer's own end date has passed on this device's clock. */
@@ -218,6 +245,12 @@ function endHasPassed(answer: ClearanceReading): boolean {
 /** A "cleared" that was asked for before its end date and has only been answered after it. */
 function answeredPastItsEnd(answer: ClearanceReading, askedAt: number): boolean {
   return answer.clearance === 'cleared' && endHasPassed(answer) && askedAt < new Date(answer.ends_at ?? '').getTime();
+}
+
+/** readClearance, except that a "cleared" the server put no time on cannot be placed among the others, so it is unread. */
+async function readTimedClearance(athleteId: string): Promise<ClearanceReading> {
+  const answer = await readClearance(athleteId);
+  return answer.clearance === 'cleared' && !answer.evaluated_at ? CLEARANCE_UNREAD : answer;
 }
 
 /** When a reading's last answered read was sent, with its day: a tablet can be left open overnight. */
@@ -264,9 +297,10 @@ async function withinLimit<T>(run: (signal: AbortSignal) => Promise<T>): Promise
  * section shows what the route answers; a re-read that fails keeps the end
  * date, so it goes on being asked. Two things differ from the board, both so
  * that a "cleared" past its end date cannot stay up on a slow or silent
- * network: an answer is shown when it is newer than the one on screen, not
- * only when it is the newest read sent (re-reads go out every 30 seconds, so
- * on a network slower than that the board would throw every answer away);
+ * network: an answer is shown when the server evaluated it later than the one
+ * on screen, not only when it is the newest read sent (re-reads go out every 30
+ * seconds, so on a network slower than that the board would throw every answer
+ * away);
  * and a re-read still unanswered after READ_WAIT_MS is said as unread, as the
  * first read is.
  *
@@ -290,22 +324,18 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // view (REREAD-1), so a hold lifted or expired by someone else leaves this section. The
   // unread-after-wait rule below covers a reading already on screen as well as one never answered
   // (21E-F4); a read begun for another athlete, or superseded by a newer one, lands nothing.
-  // Re-reads are numbered as they are sent, the return read below and the end-date timer alike (REREAD-3, 21E-F3). `clearanceShownSeq` is the newest
-  // one whose ANSWER is on screen: an older answer arriving late never paints
-  // over it, and a newer one always may.
-  const clearanceReadSeq = useRef(0);
-  const clearanceShownSeq = useRef(0);
-  // The newest return read said as unread. An older read answering late may not put "cleared" back over
-  // it. Any other answer is shown: on a slow network, dropping those too would leave this unread for ever.
-  const returnOverdueSeq = useRef(0);
-  // The newest end-date read that failed or passed its wait, and its end date. A return read sent before that read
-  // may not put "cleared" back if it was sent before the end date, or if its own end date has passed (a tablet clock
-  // running ahead can date it after), and no older end-date read may. The newest end-date read and any later return
-  // read may, so the rules cannot shut every answer out between them.
-  const endDateOverdue = useRef({ seq: 0, end: 0 });
-  // The newest read sent when an answer that is not "cleared" was put on screen (0: "cleared" is). An end-date read
-  // already out by then may not bring "cleared" back, and its silence or failure does not take that answer down.
-  const notClearedSeq = useRef(0);
+  //
+  // CLEARANCE ANSWERS ARE ORDERED BY WHEN THE SERVER EVALUATED THEM (REREAD-6c, OVERWATCH 8064255892 and 8064555824
+  // on #3013), not by when they were sent or arrived. landClearance below holds every rule for what a "cleared" may
+  // replace; an answer that is not "cleared" is let through wherever there is doubt.
+  const newestRead = useRef<ClearanceRead>({ seq: 0, sent: { wall: 0, steady: 0 } });
+  // The newest read the server has answered, whether or not that answer was shown.
+  const answeredSeq = useRef(0);
+  const latest = useRef<LatestAnswer | null>(null);
+  // The number of the confirming read (0: none asked for).
+  const confirmSeq = useRef(0);
+  // How long the last "cleared" held back for a newer read took to arrive (0: none held back).
+  const slowReply = useRef(0);
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
   const [holdAnsweredAt, setHoldAnsweredAt] = useState<number | null>(null);
@@ -313,34 +343,125 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // Since when each reading has been asked for with nothing back (null: not waiting).
   const holdWaitingSince = useRef<Moment | null>(null);
   const clearanceWaitingSince = useRef<Moment | null>(null);
-  const showClearance = useCallback((answer: ClearanceReading, askedAt: number) => {
+  // The clearance on screen, for the rules: state is a render behind.
+  const shownClearance = useRef<ClearanceReading | undefined>(undefined);
+  const showClearance = useCallback((reading: ClearanceReading) => {
+    shownClearance.current = reading;
+    setClearance(reading);
+  }, []);
+  const sendClearance = useCallback((): ClearanceRead => {
+    newestRead.current = { seq: newestRead.current.seq + 1, sent: moment() };
+    return newestRead.current;
+  }, []);
+  // A read that failed or passed its wait. It keeps the end date, so that goes on being asked; an answer from a read
+  // as new stays up.
+  const clearanceUnread = useCallback((read: ClearanceRead, endsAt: string | null) => {
+    if (latest.current && latest.current.seq >= read.seq) return;
+    showClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt ?? shownClearance.current?.ends_at ?? null });
+  }, [showClearance]);
+  /** Takes an answer or drops it. True: it is a "cleared" that must be confirmed, by a read sent now, before it is shown. */
+  const landClearance = useCallback((read: ClearanceRead, answer: ClearanceReading): boolean => {
+    answeredSeq.current = Math.max(answeredSeq.current, read.seq);
+    const last = latest.current;
+    const shown = shownClearance.current;
+    const after = last ? evaluatedAfter(answer, read.seq, last) : 1;
+    if (answer.clearance === 'cleared') {
+      if (last && after <= 0) {
+        // Never on a time that is not later. But if this read was sent after the shown "cleared" landed, the server's
+        // clock went back and this is the newer answer: its end date counts if it is sooner.
+        if (read.seq > last.landed && shown?.clearance === 'cleared' && answer.ends_at
+          && (!shown.ends_at || new Date(answer.ends_at) < new Date(shown.ends_at))) {
+          showClearance({ ...shown, ends_at: answer.ends_at });
+        }
+        return false;
+      }
+      const heldBack = () => { slowReply.current = Math.min(gone(read.sent), LONGEST_REPLY_MS); };
+      // After any other answer it takes a second "cleared", from a read sent after the first one landed. That read is
+      // asked for once: nothing but an answer taken ends the asking.
+      if (last && !last.cleared && (confirmSeq.current === 0 || read.seq < confirmSeq.current)) {
+        if (confirmSeq.current !== 0) return false;
+        heldBack();
+        confirmSeq.current = newestRead.current.seq + 1;
+        return true;
+      }
+      // Not while a newer read is out, silent or failed: that one may know better.
+      if (shown?.clearance !== 'cleared' && newestRead.current.seq > Math.max(answeredSeq.current, read.seq)) {
+        heldBack();
+        return false;
+      }
+    } else if (last && after <= 0 && read.seq <= last.landed && !(last.cleared && (after === 0 || read.seq > last.seq))) {
+      // Dropped only when it is older by the server's time, and was not sent after a "cleared" it would replace.
+      return false;
+    }
+    confirmSeq.current = 0;
+    slowReply.current = 0;
+    clearanceWaitingSince.current = null;
+    latest.current = {
+      cleared: answer.clearance === 'cleared',
+      at: last?.at && !(answer.evaluated_at && answer.evaluated_at > last.at) ? last.at : answer.evaluated_at ?? null,
+      seq: Math.max(read.seq, last?.seq ?? 0),
+      landed: newestRead.current.seq,
+    };
     // A "cleared" asked for before its own end date and answered after it says nothing about now: unread,
     // until a read sent after that date answers.
-    const reading = answeredPastItsEnd(answer, askedAt) ? { ...CLEARANCE_UNREAD, ends_at: answer.ends_at } : answer;
-    clearanceWaitingSince.current = null;
-    if (reading.clearance !== 'unavailable') {
-      setClearanceAnsweredAt(askedAt);
-      notClearedSeq.current = reading.clearance === 'cleared' ? 0 : clearanceReadSeq.current;
+    if (answeredPastItsEnd(answer, read.sent.wall)) {
+      showClearance({ ...CLEARANCE_UNREAD, ends_at: answer.ends_at });
+      return false;
     }
-    // An unread re-read keeps the end date it was waiting on, so it goes on being asked.
-    setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
-      ? { ...reading, ends_at: shown.ends_at }
-      : reading));
-  }, []);
+    setClearanceAnsweredAt(read.sent.wall);
+    showClearance(answer);
+    return false;
+  }, [showClearance]);
+  // End-date and confirming reads already out, and their waits, last as long as the section does. An older answer that
+  // moves or removes the end date stops new ones being sent; it must not cancel a newer one that may say "not cleared".
+  const sectionReads = useRef({ live: false, overdues: new Set<ReturnType<typeof setTimeout>>() });
+  useEffect(() => {
+    const reads = { live: true, overdues: new Set<ReturnType<typeof setTimeout>>() };
+    sectionReads.current = reads;
+    return () => {
+      reads.live = false;
+      reads.overdues.forEach((overdue) => clearTimeout(overdue));
+    };
+  }, [athleteId]);
+  /** Reads the clearance once more: at its end date (`endsAt`), or to confirm a "cleared" (null). */
+  const readAgain = useCallback((due: string | null) => {
+    const reads = sectionReads.current;
+    const send = (endsAt: string | null) => {
+      const read = sendClearance();
+      const unread = () => {
+        // The silence or failure of a read already out when an answer that is not "cleared" landed does not take that down.
+        if (latest.current && !latest.current.cleared && read.seq <= latest.current.landed) return;
+        clearanceUnread(read, endsAt);
+      };
+      const overdue = setTimeout(() => {
+        reads.overdues.delete(overdue);
+        if (reads.live) unread();
+      }, READ_WAIT_MS);
+      reads.overdues.add(overdue);
+      void readTimedClearance(athleteId).then((answer) => {
+        clearTimeout(overdue);
+        reads.overdues.delete(overdue);
+        if (!reads.live) return;
+        if (answer.clearance !== 'unavailable') {
+          if (landClearance(read, answer)) send(null);
+          return;
+        }
+        slowReply.current = 0;
+        unread();
+      });
+    };
+    send(due);
+  }, [athleteId, clearanceUnread, landClearance, sendClearance]);
   const readBoth = useCallback(async (signal: AbortSignal) => {
-    clearanceReadSeq.current += 1;
-    const seq = clearanceReadSeq.current;
-    const askedAt = Date.now();
+    const read = sendClearance();
+    const askedAt = read.sent.wall;
     holdWaitingSince.current ??= moment();
     clearanceWaitingSince.current ??= moment();
     const holdOverdue = setTimeout(() => {
       if (!signal.aborted) setHold('unavailable');
     }, waitLeft(holdWaitingSince.current));
     const clearanceOverdue = setTimeout(() => {
-      // Not when an end-date read as new as this one has already answered.
-      if (signal.aborted || clearanceShownSeq.current >= seq) return;
-      returnOverdueSeq.current = seq;
-      setClearance((shown) => ({ ...CLEARANCE_UNREAD, ends_at: shown?.ends_at ?? null }));
+      if (!signal.aborted) clearanceUnread(read, null);
     }, waitLeft(clearanceWaitingSince.current));
     signal.addEventListener('abort', () => {
       clearTimeout(holdOverdue);
@@ -354,19 +475,20 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       setHold(found);
     };
     const holdRead = readActiveHold(athleteId).then(showHold, () => showHold('unavailable'));
-    // readClearance never throws: whatever goes wrong is 'unavailable'.
-    const clearanceRead = readClearance(athleteId).then((reading) => {
+    // readTimedClearance never throws: whatever goes wrong is 'unavailable'.
+    const clearanceRead = readTimedClearance(athleteId).then((answer) => {
       if (signal.aborted) return;
       clearTimeout(clearanceOverdue);
-      if (seq <= clearanceShownSeq.current) return;
-      const overdueEnd = endDateOverdue.current;
-      if (reading.clearance === 'cleared' && seq < overdueEnd.seq
-        && (askedAt < overdueEnd.end || endHasPassed(reading))) return;
-      clearanceShownSeq.current = seq;
-      showClearance(reading, askedAt);
+      clearanceWaitingSince.current = null;
+      if (answer.clearance !== 'unavailable') {
+        if (landClearance(read, answer)) readAgain(null);
+        return;
+      }
+      slowReply.current = 0;
+      clearanceUnread(read, null);
     });
     await Promise.all([holdRead, clearanceRead]);
-  }, [athleteId, showClearance]);
+  }, [athleteId, clearanceUnread, landClearance, readAgain, sendClearance]);
   useRereadOnReturn(readBoth);
 
   // The board's rule for which clearance is read again at its end date: one in
@@ -374,50 +496,17 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const endsAt = clearance?.ends_at && (clearance.clearance === 'cleared' || clearance.clearance === 'unavailable')
     ? clearance.ends_at
     : null;
-  // End-date reads already out, and their waits, last as long as the section does. An older answer that moves or
-  // removes the end date stops new ones being sent; it must not cancel a newer one that may say "not cleared".
-  const endDateReads = useRef({ live: false, overdues: new Set<ReturnType<typeof setTimeout>>() });
-  useEffect(() => {
-    const reads = { live: true, overdues: new Set<ReturnType<typeof setTimeout>>() };
-    endDateReads.current = reads;
-    return () => {
-      reads.live = false;
-      reads.overdues.forEach((overdue) => clearTimeout(overdue));
-    };
-  }, [athleteId]);
   useEffect(() => {
     if (!endsAt) return undefined;
-    const reads = endDateReads.current;
     return whenPassed(endsAt, () => {
-      clearanceReadSeq.current += 1;
-      const seq = clearanceReadSeq.current;
-      const askedAt = Date.now();
-      // Unanswered after the wait, and nothing as new has answered: unread,
-      // keeping the end date so it goes on being asked. Its answer, if it
-      // comes later, is still shown, but for the "cleared" rules below.
-      const noAnswer = () => {
-        if (seq > endDateOverdue.current.seq) endDateOverdue.current = { seq, end: new Date(endsAt).getTime() };
-      };
-      const overdue = setTimeout(() => {
-        reads.overdues.delete(overdue);
-        if (!reads.live || clearanceShownSeq.current >= seq) return;
-        noAnswer();
-        if (seq <= notClearedSeq.current) return;
-        setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
-      }, READ_WAIT_MS);
-      reads.overdues.add(overdue);
-      void readClearance(athleteId).then((reading) => {
-        clearTimeout(overdue);
-        reads.overdues.delete(overdue);
-        if (!reads.live || seq <= clearanceShownSeq.current) return;
-        if (reading.clearance === 'cleared' && seq < Math.max(returnOverdueSeq.current, endDateOverdue.current.seq)) return;
-        if (reading.clearance === 'unavailable') noAnswer();
-        if (seq <= notClearedSeq.current && (reading.clearance === 'cleared' || reading.clearance === 'unavailable')) return;
-        clearanceShownSeq.current = seq;
-        showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading, askedAt);
-      });
+      // An answer has just moved or removed this date, and the screen is about to catch up.
+      if (shownClearance.current?.ends_at !== endsAt) return;
+      // A "cleared" was held back because a newer read was out. Asking again now would hold that one's answer back
+      // too, and so on for ever, so it is first given as long as the last answer took.
+      if (slowReply.current > 0 && waitLeft(newestRead.current.sent, slowReply.current) > 0) return;
+      readAgain(endsAt);
     });
-  }, [athleteId, endsAt, showClearance]);
+  }, [endsAt, readAgain]);
 
   const reading = hold === undefined ? undefined : clearance;
   const badge = reading ? clearanceBadge(reading) : null;
