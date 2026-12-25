@@ -473,11 +473,12 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
  * The gym's open windows, athlete by athlete, for a coach to join a colleague's with no session of their own
  * (SHADOW-JOIN-1). It reads nothing until asked. A read that failed says so; it is never "none". A later read
  * only adds athletes: one already listed stays, with its window, place and skips, even once nothing is open on
- * them (their panel then says so when read). A read refused as signed out or not allowed takes the names away.
+ * them (a read that finds nothing open says so above the names). A read refused as signed out or not allowed takes the names away.
  */
 export function ColleagueBehaviourWindows() {
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; athlete_name: string }> | null>(null);
   const [failed, setFailed] = useState(false);
+  const [noneOpen, setNoneOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const headingId = useId();
 
@@ -490,6 +491,7 @@ export function ColleagueBehaviourWindows() {
       const body = response.ok ? ((await response.json()) as { windows?: unknown }) : null;
       if (!Array.isArray(body?.windows)) throw new Error('unreadable');
       const rows = body.windows as Array<{ athlete_id: string; athlete_name: string }>;
+      setNoneOpen(rows.length === 0);
       setAthletes((listed) => [...new Map([...(listed ?? []), ...rows].map((row) => [row.athlete_id, row])).values()]);
     } catch {
       setFailed(true);
@@ -506,7 +508,7 @@ export function ColleagueBehaviourWindows() {
       </button>
       <div role="status">
         {failed ? <p>The open windows could not be read just now.</p> : null}
-        {!failed && athletes?.length === 0 ? <p>No window was open when this was read.</p> : null}
+        {!failed && noneOpen && athletes !== null ? <p>No window was open when this was read.</p> : null}
       </div>
       {athletes?.map((athlete) => (
         <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} />

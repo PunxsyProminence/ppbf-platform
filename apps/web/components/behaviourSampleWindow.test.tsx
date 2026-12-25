@@ -755,6 +755,7 @@ test('a later gym read that no longer has the athlete, or fails, keeps the windo
   gym = () => respond({ ok: true, windows: [] });
   await press('Read the open windows again');
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  expect(screen.getByText('No window was open when this was read.')).toBeInTheDocument();
   gym = () => respond({ ok: false }, 500);
   await press('Read the open windows again');
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
