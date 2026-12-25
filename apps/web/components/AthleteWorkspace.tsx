@@ -2763,6 +2763,43 @@ export default function AthleteWorkspace() {
     await sessionWriteChainRef.current;
   };
 
+  /* A goal save that got no usable answer (A-013b). The server picks the id
+     (A-013) but stores the page's own created_at, so that stamp and the title
+     are how a goal that did land is known again in the list. */
+  const unconfirmedGoalRef = useRef<{
+    athleteId: string;
+    title: string;
+    targetDate: string;
+    metric: string;
+    category: SMARTCategory;
+    createdAt: string;
+  } | null>(null);
+
+  /* The stored goal's id; null when the whole list was read and it is not in
+     it; 'unknown' when the list could not be read. Never throws. */
+  const findSentGoal = async (sent: { athleteId: string; title: string; createdAt: string }): Promise<string | null> => {
+    try {
+      const PAGE = 200;
+      for (let offset = 0; ; offset += PAGE) {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(sent.athleteId)}&smart_only=1&limit=${PAGE}&offset=${offset}`,
+          { method: 'GET', credentials: 'include' }
+        );
+        if (!response.ok) return 'unknown';
+        const { items } = (await response.json()) as { items?: Array<{ goal_id: string; title: string; created_at?: string }> };
+        // An answer without the list is a failed read, not "not there".
+        if (!Array.isArray(items)) return 'unknown';
+        const match = items.find((item) => (
+          item.title === sent.title.trim() && Date.parse(item.created_at || '') === Date.parse(sent.createdAt)
+        ));
+        if (match) return match.goal_id;
+        if (items.length < PAGE) return null;
+      }
+    } catch {
+      return 'unknown';
+    }
+  };
+
   const handleCreateGoal = async () => {
     if (isCreatingGoal) return;
     if (!newGoalTitle || !newGoalTargetDate || !newGoalSuccessMetric) return;
@@ -2773,10 +2810,87 @@ export default function AthleteWorkspace() {
       return;
     }
 
-    const now = new Date().toISOString();
+    const unconfirmed = unconfirmedGoalRef.current?.athleteId === backendAthleteId ? unconfirmedGoalRef.current : null;
+    const sameGoalAgain = unconfirmed !== null
+      && unconfirmed.title === newGoalTitle
+      && unconfirmed.targetDate === newGoalTargetDate
+      && unconfirmed.metric === newGoalSuccessMetric
+      && unconfirmed.category === newGoalCategory;
+    // The same goal sent again keeps its stamp, so whichever send landed is found.
+    const sent = sameGoalAgain ? unconfirmed : {
+      athleteId: backendAthleteId,
+      title: newGoalTitle,
+      targetDate: newGoalTargetDate,
+      metric: newGoalSuccessMetric,
+      category: newGoalCategory,
+      createdAt: new Date().toISOString(),
+    };
+    const notKnown = 'It is not known whether that goal saved. Check your goal list before trying again.';
+
+    const showOnBoard = (goal: typeof sent, goalId: string) => {
+      const card: SMARTGoal = {
+        id: goalId,
+        title: goal.title,
+        category: goal.category,
+        targetDate: goal.targetDate,
+        successMetric: goal.metric,
+        progressPercent: null,
+        status: 'Active',
+        createdAt: goal.createdAt,
+        statusRaw: 'active',
+        specific: '',
+        measurable: '',
+        achievable: '',
+        relevant: '',
+        timeBound: ''
+      };
+      // A re-read of the board may have put it up already: one card per id.
+      setSmartGoals((current) => [...current.filter((item) => item.id !== goalId), card]);
+    };
+
+    const saved = (goal: typeof sent, goalId: string) => {
+      unconfirmedGoalRef.current = null;
+      showOnBoard(goal, goalId);
+      setNewGoalTitle('');
+      setNewGoalTargetDate('');
+      setNewGoalSuccessMetric('');
+      setShowGoalForm(false);
+      setGoalSyncMessage("Goal's on the board. Now go work it.");
+    };
+
+    /* No usable answer is not "nothing was saved". Read the list before
+       inviting a retry, so a retry never makes a second goal (A-013b). */
+    const readBack = async () => {
+      unconfirmedGoalRef.current = sent;
+      const goalId = await findSentGoal(sent);
+      if (goalId === 'unknown') setGoalSyncMessage(notKnown);
+      else if (goalId === null) setGoalSyncMessage('That goal did not save. Press Create Goal to try again.');
+      else saved(sent, goalId);
+    };
+
     setIsCreatingGoal(true);
 
     try {
+      // An earlier send with no answer may have landed since: look before sending.
+      if (unconfirmed) {
+        const earlierId = await findSentGoal(unconfirmed);
+        if (earlierId === 'unknown') {
+          setGoalSyncMessage(notKnown);
+          return;
+        }
+        if (earlierId !== null) {
+          if (sameGoalAgain) {
+            saved(unconfirmed, earlierId);
+          } else {
+            // The form holds a different goal now: keep it, and send nothing.
+            unconfirmedGoalRef.current = null;
+            showOnBoard(unconfirmed, earlierId);
+            setGoalSyncMessage('Your earlier goal did save. Press Create Goal again to add this one.');
+          }
+          return;
+        }
+      }
+
       const response = await fetch(`${apiBase()}/api/pilot/goals`, {
         method: 'POST',
         credentials: 'include',
@@ -2794,11 +2908,16 @@ export default function AthleteWorkspace() {
           // goal created a second ago has no progress report, and 0 would be a
           // report saying no progress has been made.
           category: newGoalCategory,
-          created_at: now,
-          updated_at: now,
+          created_at: sent.createdAt,
+          updated_at: sent.createdAt,
         }),
       });
 
+      // A 5xx may come after the goal was stored: not known, never "refused".
+      if (response.status >= 500) {
+        await readBack();
+        return;
+      }
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({ error: "That goal did not take. Try it again." }))) as { error?: string };
         setGoalSyncMessage(payload.error || "That goal did not take. Try it again.");
@@ -2806,31 +2925,15 @@ export default function AthleteWorkspace() {
       }
 
       // The server picks the id; a progress report on this card names it.
-      const created = (await response.json()) as { goal_id: string };
-      const newGoal: SMARTGoal = {
-        id: created.goal_id,
-        title: newGoalTitle,
-        category: newGoalCategory,
-        targetDate: newGoalTargetDate,
-        successMetric: newGoalSuccessMetric,
-        progressPercent: null,
-        status: 'Active',
-        createdAt: now,
-        statusRaw: 'active',
-        specific: '',
-        measurable: '',
-        achievable: '',
-        relevant: '',
-        timeBound: ''
-      };
-      setSmartGoals([...smartGoals, newGoal]);
-      setNewGoalTitle('');
-      setNewGoalTargetDate('');
-      setNewGoalSuccessMetric('');
-      setShowGoalForm(false);
-      setGoalSyncMessage("Goal's on the board. Now go work it.");
-    } catch (error) {
-      setGoalSyncMessage(error instanceof Error ? error.message : "That goal did not take. Try it again.");
+      const created = (await response.json()) as { goal_id?: unknown };
+      if (typeof created.goal_id !== 'string' || !created.goal_id) {
+        await readBack();
+        return;
+      }
+      saved(sent, created.goal_id);
+    } catch {
+      // The send or its answer was lost. The browser's own error text is not shown.
+      await readBack();
     } finally {
       setIsCreatingGoal(false);
     }
