@@ -19,6 +19,7 @@ import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pil
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
 import { numberSameNames } from '@/src/shared/coachDisplayName';
+import { isGuardianRoleWordOnly } from '@/src/shared/guardianRoleWords';
 import { STAFF_LIST_NAME_FLOOR, staffListNameFor } from '@/src/shared/staffListNames';
 import {
   STAFF_DISPLAY_NAME_MAX,
@@ -394,26 +395,22 @@ function roleLabel(role: string): string {
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
-/** The name the gym recorded for a guardian, or null; no other role has one. */
-function guardianRecordedName(member: Member): string | null {
-  return (member.role === 'parent' && member.guardian_recorded_name?.trim()) || null;
-}
-
 /**
- * The name a roster row has, or null: a guardian's name as the gym recorded
- * it (first, as in the session bar), else the athlete's roster name, else for
+ * The name a roster row has, or null. A guardian: the name the gym recorded
+ * (first, as in the session bar), else the name the login gives unless that is
+ * only a role word (guardian@); never an athlete's roster name, even when the
+ * row carries an athlete_id. Anyone else: the athlete's roster name, else for
  * an adult what staffListNameFor reads (the typed staff name, else the name the
  * login gives). An athlete is never named from a login. Never the sign-in
  * address or the account id (OD-2026-10-06-025).
  */
 function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
-  const guardianName = guardianRecordedName(member);
-  if (guardianName) return guardianName;
-  const rosterName = athlete?.full_name?.trim();
-  if (rosterName) return rosterName;
+  const guardian = member.role === 'parent';
+  const recorded = (guardian ? member.guardian_recorded_name : athlete?.full_name)?.trim();
+  if (recorded) return recorded;
   if (member.role === 'athlete') return null;
   const name = staffListNameFor(member);
-  return name === STAFF_LIST_NAME_FLOOR ? null : name;
+  return name === STAFF_LIST_NAME_FLOOR || (guardian && isGuardianRoleWordOnly(name)) ? null : name;
 }
 
 /**

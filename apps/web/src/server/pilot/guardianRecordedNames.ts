@@ -8,24 +8,13 @@
  * list reads that too, and the platform account is not given this name.
  */
 import { foldForSignIn } from '@/src/shared/coachDisplayName';
+import { isGuardianRoleWordOnly } from '@/src/shared/guardianRoleWords';
 
 import { query } from './db';
 
 /** Folded, split on anything but letters and digits, with a space each side (sessionDisplayName.ts, words). */
 function words(text: string): string {
   return ` ${foldForSignIn(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
-}
-
-/**
- * Words that name nobody. Intake once stored "Guardian" when it was given no
- * name (intake.ts, upsertGuardian), so a name made only of these is a filler,
- * not a name the gym recorded: the rule ROLE_WORDS has for a login
- * (coachDisplayName.ts; OD-2026-10-19-008).
- */
-const GUARDIAN_ROLE_WORDS: ReadonlySet<string> = new Set(['guardian', 'parent']);
-
-function isRoleWordOnly(name: string): boolean {
-  return words(name).trim().split(' ').every((word) => GUARDIAN_ROLE_WORDS.has(word));
 }
 
 /**
@@ -54,7 +43,7 @@ export async function listGuardianRecordedNames(organizationId: string): Promise
   const names = new Map<string, string>();
   for (const { account_id: accountId, full_name: fullName } of rows) {
     const name = fullName.trim();
-    if (!name || foldForSignIn(name).includes('@') || words(name).includes(words(accountId)) || isRoleWordOnly(name)) continue;
+    if (!name || foldForSignIn(name).includes('@') || words(name).includes(words(accountId)) || isGuardianRoleWordOnly(name)) continue;
     names.set(accountId, name);
   }
   return names;

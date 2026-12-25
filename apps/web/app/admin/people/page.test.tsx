@@ -1647,6 +1647,35 @@ describe('a person is never shown by sign-in address or account id', () => {
     expect(screen.queryByText(/Dana Fixture|Test Coach Record/)).toBeNull();
   });
 
+  test('a guardian row that carries an athlete_id is never named by that athlete', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { athlete_id: 'ath-1', login_email: 'dana.fixture@example.test', guardian_recorded_name: null }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-2', login_email: null, guardian_recorded_name: null }),
+    ]);
+    expect(listed()).toEqual(['Dana Fixture', 'Parent, name not recorded']);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByRole('button', { name: 'Sign Dana Fixture out on every device' })).toBeTruthy();
+    expect(table.queryByText(/Alex Johnson|Sam Rivera/)).toBeNull();
+    expect(table.queryByRole('button', { name: /Alex Johnson|Sam Rivera/ })).toBeNull();
+  });
+
+  test.each(['guardian', 'parent', 'GuArDiAn', 'PARENT', 'parent.guardian2'])(
+    'a guardian whose login is only a role word (%s@) has no name from it',
+    async (local) => {
+      await renderPeople([person('acct-g1', 'parent', { login_email: `${local}@example.test`, guardian_recorded_name: null })]);
+      expect(listed()).toEqual(['Parent, name not recorded']);
+    },
+  );
+
+  test('the guardian role words are refused on a guardian row only, and inside a longer name they stay', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'dana.guardian@example.test', guardian_recorded_name: null }),
+      person('acct-c1', 'coach', { login_email: 'guardian@example.test' }),
+    ]);
+    expect(listed()).toEqual(['Dana Guardian']);
+    expect(within(screen.getByRole('table')).getByText('Guardian')).toBeTruthy();
+  });
+
   test('a staff name left from an earlier role does not name a guardian; the recorded name does', async () => {
     await renderPeople([
       person('acct-g1', 'parent', { login_email: null, staff_display_name: 'Test Old Staff Name', guardian_recorded_name: 'Test Guardian One' }),
