@@ -65,19 +65,55 @@ beforeEach(() => {
   mockAssertAccess.mockResolvedValue(undefined);
 });
 
-describe('POST /api/pilot/goals', () => {
-  // The hijack: reuse a goal_id that belongs to another athlete, naming
-  // your OWN athlete_id in the payload. Before the fix the only access check
-  // was on payload.athlete_id (which passes), and the UPDATE-first upsert
-  // then reassigned the victim's row. The stored-owner check must run and
-  // must refuse when the caller cannot access the CURRENT owner.
-  test('a reused goal_id owned by another athlete is refused before the write', async () => {
-    mockGetGoalById.mockResolvedValueOnce({ goal_id: 'goal-1', athlete_id: 'ath-victim' });
-    mockAssertAccess.mockImplementation(async (_p: unknown, athleteId: string) => {
-      if (athleteId === 'ath-victim') throw new Error('Forbidden: not your athlete');
-    });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-    const response = await POST(request(payload()));
+/** The id the store was handed on the given write. */
+const writtenId = (call: number) => mockUpsertGoal.mock.calls[call][1].goal_id as string;
+
+describe('POST /api/pilot/goals', () => {
+  // A-013: the server picks the id, so a create says nothing about which ids
+  // are taken and can never land on a stored row.
+  test('a client goal_id is ignored: the server id is written, audited and returned', async () => {
+    const response = await POST(request(payload({ goal_id: 'goal-taken' })));
+
+    expect(response.status).toBe(200);
+    const id = writtenId(0);
+    expect(id).toMatch(UUID);
+    expect(await response.json()).toEqual({ ok: true, goal_id: id });
+    expect(writePilotAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ entity_id: id }));
+    expect(mockUpsertGoal).toHaveBeenCalledWith('org-a', expect.anything(), { mode: 'create' });
+    expect(mockGetGoalById).not.toHaveBeenCalled();
+  });
+
+  test('two creates of the same body get different ids', async () => {
+    await POST(request(payload()));
+    await POST(request(payload()));
+
+    expect(writtenId(0)).not.toBe(writtenId(1));
+  });
+
+  test('a body with no goal_id creates', async () => {
+    const { goal_id: _unsent, ...body } = payload();
+    void _unsent;
+
+    const response = await POST(request(body));
+
+    expect(response.status).toBe(200);
+    expect(writtenId(0)).toMatch(UUID);
+  });
+
+  test('a body that is not an object is still refused and nothing is written', async () => {
+    const response = await POST(request([payload()] as unknown as Record<string, unknown>));
+
+    expect(await response.json()).toEqual({ error: 'Request body must be a JSON object' });
+    expect(response.status).toBe(400);
+    expect(mockUpsertGoal).not.toHaveBeenCalled();
+  });
+
+  test('an athlete the caller may not access is refused before the write', async () => {
+    mockAssertAccess.mockRejectedValue(new Error('Forbidden: not your athlete'));
+
+    const response = await POST(request(payload({ athlete_id: 'ath-victim' })));
 
     expect(response.status).toBeGreaterThanOrEqual(400);
     expect(mockAssertAccess).toHaveBeenCalledWith(expect.anything(), 'ath-victim');
@@ -85,32 +121,7 @@ describe('POST /api/pilot/goals', () => {
     expect(writePilotAuditEvent).not.toHaveBeenCalled();
   });
 
-  test('a genuinely new goal_id has no stored owner and writes normally', async () => {
-    mockGetGoalById.mockResolvedValueOnce(null);
-
-    const response = await POST(request(payload()));
-
-    expect(response.status).toBe(200);
-    expect(mockUpsertGoal).toHaveBeenCalledTimes(1);
-  });
-
-  test('a new id is written in create mode; an existing own id in update mode carrying the authorized owner', async () => {
-    mockGetGoalById.mockResolvedValueOnce(null);
-    await POST(request(payload()));
-    expect(mockUpsertGoal).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), { mode: 'create' });
-
-    mockGetGoalById.mockResolvedValueOnce({ goal_id: 'goal-1', athlete_id: 'ath-attacker' });
-    const response = await POST(request(payload()));
-    expect(response.status).toBe(200);
-    expect(mockUpsertGoal).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      { mode: 'update', expectedAthleteId: 'ath-attacker' },
-    );
-  });
-
-  test('a concurrent-write conflict from the store is a 409 with no audit', async () => {
-    mockGetGoalById.mockResolvedValueOnce(null);
+  test('a conflict from the store is a 409 with no audit', async () => {
     mockUpsertGoal.mockRejectedValueOnce(new ConflictError('A goal with that id already exists.'));
 
     const response = await POST(request(payload()));
