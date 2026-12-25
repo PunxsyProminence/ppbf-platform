@@ -24,6 +24,7 @@ import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SignedInName from "./SignedInName";
 import SoundToggle from "./SoundToggle";
+import { openInPlaceOnClick } from "./useTabParam";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
 import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
@@ -434,9 +435,13 @@ export default function GlobalRoleHeader() {
               that the chassis has mounted. Re-reading the ruling, it names the
               duplicate in RoleStandaloneView, not this one. This is the
               original; the copy one band down is what goes. */}
-          <ChromeLink href={homeHref} className={CONTROL_QUIET}>
-            Home
-          </ChromeLink>
+          {/* The same same-page handling as the job bar's Home: a Parent Hub tab
+              left open returns to Overview (review of #3017). */}
+          <span className="contents" onClickCapture={(event) => openInPlaceOnClick(event, homeHref)}>
+            <ChromeLink href={homeHref} className={CONTROL_QUIET}>
+              Home
+            </ChromeLink>
+          </span>
           <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={CONTROL_EXIT}>
             Logout
           </button>

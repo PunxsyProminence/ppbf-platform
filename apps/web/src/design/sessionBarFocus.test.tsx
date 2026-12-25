@@ -84,12 +84,16 @@ describe('U-21: the session bar focus ring', () => {
   });
 
   it('wears a colour no header control rests or hovers in', () => {
-    const resting = [
-      read('components/sessionBarControls.ts'),
-      ...['.corridor-trigger', '.catalog-hint', '.corridor-door', '.job-bar__link', '.leather-tag'].flatMap((name) =>
-        [...`${SHEETS}\n${GLOBALS}`.matchAll(new RegExp(String.raw`\n\${name}(?:\.is-[a-z]+|:hover)?[^{};]*\{([^}]*)\}`, 'g'))]
-          .flatMap((m) => m[1].match(/(?:border|outline)[a-z-]*:[^;]*/g) ?? [])),
-    ].join('\n');
+    const css = `${SHEETS}\n${GLOBALS}`;
+    const ruleColours = ['.corridor-trigger', '.catalog-hint', '.corridor-door', '.job-bar__link', '.leather-tag'].flatMap((name) => {
+      const selector = name.replace('.', String.raw`\.`);
+      const found = [...css.matchAll(new RegExp(String.raw`\n${selector}(?![\w-])[^{};]*\{([^}]*)\}`, 'g'))];
+      // A selector that matches no rule would let its colours go unchecked.
+      expect([name, found.length > 0]).toEqual([name, true]);
+      return found.flatMap((m) => m[1].match(/(?:border|outline)[a-z-]*:[^;]*/g) ?? []);
+    });
+    expect(ruleColours.length).toBeGreaterThanOrEqual(5);
+    const resting = [read('components/sessionBarControls.ts'), ...ruleColours].join('\n');
     expect(resting).toMatch(/brass-500/);
     expect(resting).not.toMatch(/(?:border|outline)[^\n]*brass-200/);
   });

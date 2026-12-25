@@ -192,6 +192,25 @@ it.each([
   expect(hrefsNamed('Home')).toEqual(Array(count).fill(page));
 });
 
+it.each([
+  ['the session bar', 0],
+  ['the job bar', 1],
+])("returns a parent on an open Parent Hub tab to Overview from %s's Home", (_where, index) => {
+  mockUsePathname.mockReturnValue('/parent/dashboard');
+  window.history.replaceState(null, '', '/parent/dashboard?tab=attendance');
+  renderAs('parent');
+  const home = screen.getAllByRole('link', { name: 'Home' })[index];
+
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+  act(() => {
+    home.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(window.location.search).toBe('');
+  window.history.replaceState(null, '', '/');
+});
+
 it("names a seat holder's two pages differently: Home is the seat, Board hub the job bar's", () => {
   mockSnapshot.mockReturnValue({ role: 'board', boardSeat: 'treasurer', expiresAt: Date.now() + 60_000 } as never);
   render(<GlobalRoleHeader />);
