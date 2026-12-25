@@ -158,16 +158,15 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
 
         // This tab ended the session itself (a sign-out, say). The control that
         // did it leaves for its own page; a second redirect from here would
-        // race it. The content stays hidden, with Retry, and Back to this page
-        // asks again and leaves.
-        if (before && ownChange) {
-          waiting = true;
-          show(resolution.reason === 'unauthenticated' ? 'ended' : 'held', true);
-          return;
-        }
-
+        // race it. The holding screen's button, or Back to this page, asks
+        // again and leaves.
         drawn.current = null;
         leaving = true;
+        if (before && ownChange) {
+          waiting = true;
+          show(resolution.reason === 'unauthenticated' ? 'ended' : 'held', false);
+          return;
+        }
         show('checking', false);
 
         // Still on the gym-issued starting PIN. The session is valid, so
@@ -188,7 +187,8 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         return;
       }
 
-      // Somebody else, or the same person in another gym, or no way to tell. A
+      // Somebody else, or the same person in another gym or role (even one this
+      // page allows: what it read was for the old one), or no way to tell. A
       // new document, not a soft navigation: nothing the page read for the last
       // person survives it.
       if (pageOf.current !== null && resolution.identity !== pageOf.current) {
@@ -287,7 +287,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       else onReturn();
     };
     const onFocus = () => {
-      if (waiting) void ask();
+      if (waiting && !leaving) void ask();
     };
 
     askAgain.current = () => {
@@ -351,7 +351,13 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
             <p className="t-body mt-[var(--s3)]">Checking your sign-in. This can take a few seconds.</p>
           )}
           {/* Wording PROPOSED. */}
-          {view === 'ended' && <p className="t-body mt-[var(--s3)]">This device is signed out. Sign in again to go on.</p>}
+          {view === 'ended' && (
+            <>
+              <p className="t-body mt-[var(--s3)]">This device is signed out. Sign in again to go on.</p>
+              {/* "Sign out of every device" can end here with nothing signed out elsewhere (24F-F6). */}
+              <p className="t-body mt-[var(--s3)]">This does not confirm that your other devices are signed out.</p>
+            </>
+          )}
           {view !== 'checking' && <div className="mt-[var(--s5)]">{retry}</div>}
         </div>
       </main>

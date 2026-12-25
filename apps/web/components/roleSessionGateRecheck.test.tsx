@@ -266,9 +266,14 @@ describe('a session-change notice', () => {
     await act(async () => { await changingSession(Promise.resolve()); });
     expectHidden();
     await asked[1].answer(200, { authenticated: false });
-    expectHidden();
+    expectGone();
+    // The control's own second notice, and focus, must not start a redirect.
+    await act(async () => { announceSessionChange(); window.dispatchEvent(new Event('focus')); });
+    expect(asked).toHaveLength(2);
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Signed out' })).toBeVisible();
+    // Sign out of every device can end here with the others still signed in.
+    expect(screen.getByText('This does not confirm that your other devices are signed out.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
     await restoreFromCache(true);
     await asked[2].answer(200, { authenticated: false });
@@ -304,7 +309,17 @@ describe('coming back to the page', () => {
     await comeBack();
     await asked[1].answer(200, { ...COACH, role: 'parent' });
     expectGone();
-    expect(mockRouter.replace).toHaveBeenCalledWith('/parent/dashboard');
+    expect(documentLoadCount()).toBe(1);
+  });
+
+  test('a changed role gets a new document even where both roles may see the page', async () => {
+    render(<RoleSessionGate allowedRoles={['coach', 'staff']}><Page /></RoleSessionGate>);
+    await asked[0].answer(200, COACH);
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(200, { ...COACH, role: 'staff' });
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
   });
 
   test.each([401, 403])('a %s removes the page', async (status) => {

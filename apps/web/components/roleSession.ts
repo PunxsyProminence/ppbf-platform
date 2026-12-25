@@ -82,7 +82,7 @@ export type AuthoritativeRoleSessionResolution =
       ok: true;
       session: RoleSession;
       destination: string;
-      /** Whose session, in which gym: only for telling two answers apart. Never stored. */
+      /** Whose session, in which gym, as which server role: only for telling two answers apart. Never stored. */
       identity?: string;
     }
   | {
@@ -332,7 +332,7 @@ export function resolveAuthoritativeRoleSession(
     },
     destination,
     ...(typeof payload.account_id === 'string' && payload.account_id
-      ? { identity: `${payload.account_id} ${String(payload.organization_id)}` }
+      ? { identity: [payload.account_id, payload.organization_id, payload.role].join(' ') }
       : {}),
   };
 }
