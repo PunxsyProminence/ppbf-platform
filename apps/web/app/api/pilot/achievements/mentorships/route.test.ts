@@ -246,6 +246,14 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       ['an email stored as the name', 'mentor.sampleton@example.test', ''],
       ['a login stored as the name', 'Mentor mentor_sampleton', ''],
       ['a full-width at sign', 'Mentor Sampleton＠example', ''],
+      // Claude review N1 on b5651804.
+      ['a semicolon after the surname', 'Sampleton; Mentor', ''],
+      ['a colon after the surname', 'Sampleton: Mentor', ''],
+      ['the surname in brackets', '(Sampleton) Mentor', ''],
+      ['an Arabic comma', 'Sampleton\u060C Mentor', ''],
+      ['an ideographic comma', 'Sampleton\u3001 Mentor', ''],
+      ['a zero-width space between the names', 'Mentor\u200BSampleton Lee', ''],
+      ['a soft hyphen between the names', 'Mentor\u00ADSampleton Lee', ''],
       ['a normal two-word name', 'Mentor Sampleton', 'Mentor S.'],
     ])('%s: the other child is sent %p, never the recorded name', async (_case, recorded, sent) => {
       as(role);

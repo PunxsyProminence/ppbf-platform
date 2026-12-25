@@ -12,19 +12,22 @@ import {
 } from './achievements';
 
 // Jason 2026-12-24, F-11: "B: First + last initial". Collision numbering and
-// the safe-shape rule (CHATGPT CHANGES F1 on ad9cebb8): App Overwatch
-// 2026-12-24. Made-up names only.
+// the safe-shape allowlist (CHATGPT CHANGES F1 on ad9cebb8, Claude review N1
+// on b5651804): App Overwatch 2026-12-24. Made-up names only.
 
 describe('familyPartnerName: first word, first letter of the last word, a period', () => {
   test.each([
     ['two words', 'Rowan Sampleton', 'Rowan S.'],
     ['three words: the LAST word gives the letter', 'Mira Lee Fixturely', 'Mira F.'],
     ['extra spaces are trimmed', '   Rowan    Sampleton  ', 'Rowan S.'],
-    ['tabs and line breaks count as spaces', '\tRowan\n Sampleton ', 'Rowan S.'],
+    ['a tab and a line break at the ends are trimmed', '\tRowan Sampleton\n', 'Rowan S.'],
     ['a hyphenated last word is one word', 'Rowan Sample-Fixture', 'Rowan S.'],
     ['a hyphenated first word stays whole', 'Ana-Rose Sampleton', 'Ana-Rose S.'],
     ['an apostrophe stays inside the word', "Kit O'Testa", 'Kit O.'],
+    ['a typographic apostrophe stays inside the word', 'Kit O\u2019Testa', 'Kit O.'],
     ['a letter with an accent is one letter', 'Élan Ñampleton', 'Élan Ñ.'],
+    ['an accent written as a combining mark stays with its letter', 'E\u0301lan N\u0303ampleton', 'E\u0301lan N\u0303.'],
+    ['full-width letters are letters', 'Ｒｏｗａｎ Ｓａｍｐｌｅｔｏｎ', 'Ｒｏｗａｎ Ｓ.'],
     ['a last word that is already an initial', 'Rowan S.', 'Rowan S.'],
     ['a middle initial with a period', 'Mira J. Fixturely', 'Mira F.'],
     ['one letter only, never more', 'Rowan Testerson', 'Rowan T.'],
@@ -58,9 +61,35 @@ describe('familyPartnerName: a name that cannot be read first-name-first is not 
     ['full-width digits', 'Rowan Sampleton２'],
     ['a word with no letter', 'Rowan -'],
     ['a first word with no letter', '- Sampleton'],
+    // Claude review N1 on b5651804: shapes a blocklist let through.
+    ['a semicolon after the surname', 'Sampleton; Rowan'],
+    ['a colon after the surname', 'Sampleton: Rowan'],
+    ['the surname in brackets', '(Sampleton) Rowan'],
+    ['a slash between the names', 'Sampleton/Rowan Lee'],
+    ['an Arabic comma', 'Sampleton\u060C Rowan'],
+    ['an ideographic comma', 'Sampleton\u3001 Rowan'],
+    ['a zero-width space between the names', 'Rowan\u200BSampleton Lee'],
+    ['a soft hyphen between the names', 'Rowan\u00ADSampleton Lee'],
+    ['a zero-width non-joiner between the names', 'Rowan\u200CSampleton Lee'],
+    ['a word joiner between the names', 'Rowan\u2060Sampleton Lee'],
+    ['a no-break space between the names', 'Rowan\u00A0Sampleton Lee'],
+    ['an ideographic space between the names', 'Rowan\u3000Sampleton Lee'],
+    ['a tab between the names', 'Rowan\tSampleton'],
+    ['a line break between the names', 'Rowan\nSampleton Lee'],
+    ['a period after a whole word', 'Sampleton. Rowan'],
+    ['two hyphens in one word', 'Mary-Jo-Ann Sampleton'],
+    ['a hyphen at the start of a word', 'Rowan -Sampleton'],
+    ['an apostrophe at the end of a word', "Rowan Sampleton'"],
+    ['a Roman numeral', '\u2167 Sampleton'],
+    ['a letter whose NFKC form holds spaces', 'Rowan \uFDFA'],
   ])('%s', (_case, name) => {
     expect(familyPartnerName(name)).toBe('');
   });
+});
+
+test('LIMIT (stated, not fixed): a surname written first without punctuation reads as first-name-first', () => {
+  // One free-text full_name cannot say which word is the surname.
+  expect(familyPartnerName('Sampleton Rowan')).toBe('Sampleton R.');
 });
 
 describe('familyPartnerNames: colliding children are numbered, never given more letters', () => {

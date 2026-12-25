@@ -894,9 +894,10 @@ export interface FamilyMentorship {
   note: null;
 }
 
-// A comma, a digit, an "@", "_", "+" or a dot inside a word: not a name that
-// can be read first-name-first (familyPartnerName below).
-const NOT_A_NAME = /[,@_+]|\p{N}|\.[^\s]/u;
+// One word of a name that can be shown: letters and their combining marks,
+// with at most one hyphen or apostrophe between letters ("Ana-Rose",
+// "O'Testa", "O’Testa"), or a one-letter initial with a period ("S.").
+const PLAIN_NAME_WORD = /^(?:(?:\p{L}\p{M}*)+(?:['\u2019-](?:\p{L}\p{M}*)+)?|\p{L}\p{M}*\.)$/u;
 
 /**
  * The first word of the recorded name, a space, the first letter of the last
@@ -904,25 +905,27 @@ const NOT_A_NAME = /[,@_+]|\p{N}|\.[^\s]/u;
  * "Mira F.". Only the name comes in, so nothing here can fall back to a login,
  * an email or an id.
  *
- * ONLY WHEN THE RECORD IS SAFE TO SHORTEN (CHATGPT CHANGES F1 on ad9cebb8,
- * App Overwatch 2026-12-24). pilot.athletes keeps one full_name and no name
- * parts (infra/azure/pilot_slice_postgres.sql:87), and the roster import takes
- * any non-empty name (rosterImport.ts:342), so the only safe shape is one that
- * reads first-name-first: two or more words, each with a letter, and no comma,
- * no digit, no "@" in any width (NFKC folds "＠" and "﹫" to "@"), and no "_",
- * "+" or dot inside a word (login and address shapes). Anything else (one
- * word, "Last, First", unspaced, an email or a login stored as the name) is
- * '', the fallback the screen already shows for an unnamed child, never the
- * raw name. A blank name is '' too. Limit: a surname written first without a
- * comma ("Sampleton Rowan") still reads as first-name-first; only stored name
- * parts could tell them apart.
+ * ONLY WHEN THE RECORD IS SAFE TO SHORTEN (CHATGPT CHANGES F1 on ad9cebb8;
+ * allowlist from Claude review N1 on b5651804; App Overwatch 2026-12-24).
+ * pilot.athletes keeps one full_name and no name parts
+ * (infra/azure/pilot_slice_postgres.sql:87), and the roster import takes any
+ * non-empty name (rosterImport.ts:342). So "First L." is sent only when the
+ * trimmed name is two or more words split by plain spaces, and every word, as
+ * recorded and after NFKC, is a PLAIN_NAME_WORD. Any other character gives
+ * '': punctuation (";", ":", "(", "/", any comma), symbols, digits, "@" in any
+ * width, format or control characters (zero-width space, soft hyphen, word
+ * joiner, tab, line break) and any space other than a plain one. '' is the
+ * fallback the screen already shows for an unnamed child, never the raw name.
+ *
+ * LIMIT: one free-text full_name cannot say which word is the surname, so a
+ * surname written first without punctuation ("Sampleton Rowan") still shows
+ * "Sampleton R.". Only stored name parts could tell them apart.
  */
 export function familyPartnerName(name: string | null | undefined): string {
-  const recorded = (name ?? '').trim();
-  const words = recorded.split(/\s+/).filter(Boolean);
-  if (words.length < 2 || NOT_A_NAME.test(recorded.normalize('NFKC'))) return '';
-  if (!words.every((word) => /\p{L}/u.test(word))) return '';
-  const initial = words[words.length - 1].match(/\p{L}/u)?.[0];
+  const words = (name ?? '').trim().split(/ +/).filter(Boolean);
+  const plain = (word: string) => PLAIN_NAME_WORD.test(word) && PLAIN_NAME_WORD.test(word.normalize('NFKC'));
+  if (words.length < 2 || !words.every(plain)) return '';
+  const initial = words[words.length - 1].match(/^\p{L}\p{M}*/u)?.[0];
   return initial ? `${words[0]} ${initial}.` : '';
 }
 
