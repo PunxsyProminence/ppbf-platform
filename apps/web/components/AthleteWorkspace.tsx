@@ -254,6 +254,31 @@ type PainType = 'Sharp' | 'Dull' | 'Burning' | 'Tight' | 'Pulling' | 'Throbbing'
 /* Who /api/pilot/auth/session says is signed in. */
 type SessionIdentity = { authenticated?: boolean; athlete_id?: string; account_id?: string; organization_id?: string };
 const sessionKeyOf = (who: SessionIdentity) => JSON.stringify([who.organization_id, who.account_id, who.athlete_id]);
+const SESSION_CHECK_MS = 10_000;
+
+/* Is it still the sign-in a goal was bound to? Only a positive answer is
+   'same'. An error, a refusal, nobody signed in or no answer in time is
+   'unknown' (A-013b). Never throws. */
+async function checkSignIn(key: string | null): Promise<'same' | 'other' | 'unknown'> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), SESSION_CHECK_MS);
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', signal: limit.signal });
+    if (!response.ok) return 'unknown';
+    const now = (await response.json()) as SessionIdentity;
+    if (now.authenticated !== true) return 'unknown';
+    return sessionKeyOf(now) === key ? 'same' : 'other';
+  } catch {
+    return 'unknown';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A row without a usable id cannot be shown, matched or reported against.
+const isBlank = (value: unknown) => typeof value !== 'string' || !value.trim();
+
+const GOAL_SIGN_IN_CHANGED = 'The sign-in on this screen changed. Reload the page before you save a goal.';
 
 interface SMARTGoal {
   id: string;
@@ -2072,7 +2097,8 @@ export default function AthleteWorkspace() {
   };
 
   // Fetch goals when athlete ID is set
-  const loadGoals = useCallback(async () => {
+  // `boundKey`: apply the answers only if that sign-in is still the one.
+  const loadGoals = useCallback(async (boundKey?: string | null) => {
     // Identity is still resolving: "Loading..." is telling the truth.
     if (athleteIdentityState === 'loading') return;
 
@@ -2122,7 +2148,10 @@ export default function AthleteWorkspace() {
       // row onto two pages: one card per goal id.
       const seenGoalIds = new Set<string>();
       const items = smartRows.filter((item) => {
-        if (item.goal_kind === 'own_words' || seenGoalIds.has(item.goal_id)) return false;
+        if (item?.goal_kind === 'own_words') return false;
+        // A blank id is a failed read, not a card.
+        if (isBlank(item?.goal_id)) throw new Error('Your goals did not load. Try again.');
+        if (seenGoalIds.has(item.goal_id)) return false;
         seenGoalIds.add(item.goal_id);
         return true;
       });
@@ -2150,6 +2179,7 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       }));
+      if (boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same') return;
       setSmartGoals(goals);
       setOwnWordsActive(counts.own_words_active);
       setOwnWordsCount(counts.own_words_total);
@@ -2803,8 +2833,12 @@ export default function AthleteWorkspace() {
           { method: 'GET', credentials: 'include' }
         );
         if (response.status === 401 || response.status === 403) {
-          const refusal = (await response.json().catch(() => ({}))) as { error?: string };
-          return { refused: refusal.error || 'You are not signed in right now -- sign in again, then check your goal list.' };
+          const refusal = (await response.json().catch(() => null)) as { error?: string } | null;
+          return {
+            refused: refusal?.error || (response.status === 401
+              ? 'You are signed out -- sign in again, then check your goal list.'
+              : 'This sign-in is not allowed to see those goals. Check who is signed in, then check your goal list.'),
+          };
         }
         if (!response.ok) return 'unknown';
         const { items } = (await response.json()) as {
@@ -2816,8 +2850,8 @@ export default function AthleteWorkspace() {
         for (const item of items) {
           // One row that cannot be checked: neither there nor not there.
           if (
-            typeof item?.goal_id !== 'string' || !item.goal_id
-            || typeof item.title !== 'string' || !item.title
+            typeof item?.goal_id !== 'string' || isBlank(item.goal_id)
+            || typeof item.title !== 'string' || isBlank(item.title)
             || typeof item.created_at !== 'string' || Number.isNaN(Date.parse(item.created_at))
           ) return 'unknown';
           if (item.title === sent.title.trim() && Date.parse(item.created_at) === Date.parse(sent.createdAt)) {
@@ -2829,19 +2863,6 @@ export default function AthleteWorkspace() {
       }
     } catch {
       return 'unknown';
-    }
-  };
-
-  /* True only when the server now names somebody else than the sender: a goal
-     answer that lands then belongs to nobody on this screen. No answer, or
-     nobody signed in, is not a switch (the list read refuses the latter). */
-  const signInSwitched = async (sentKey: string | null): Promise<boolean> => {
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
-      const now = (await response.json()) as SessionIdentity;
-      return response.ok && now.authenticated === true && sessionKeyOf(now) !== sentKey;
-    } catch {
-      return false;
     }
   };
 
@@ -2875,6 +2896,9 @@ export default function AthleteWorkspace() {
       createdAt: new Date().toISOString(),
     };
     const notKnown = 'It is not known whether that goal saved. Check your goal list before trying again.';
+    // Cancel closes the form: no line after it may invite a retry.
+    const cancels = goalCancelsRef.current;
+    const cancelled = () => goalCancelsRef.current !== cancels;
 
     const showOnBoard = (goal: typeof sent, goalId: string) => {
       const card: SMARTGoal = {
@@ -2907,12 +2931,34 @@ export default function AthleteWorkspace() {
       setGoalSyncMessage("Goal's on the board. Now go work it.");
     };
 
-    // Another sign-in: drop the answer, forget the send, show none of it.
-    const dropped = async () => {
-      if (!(await signInSwitched(sent.sessionKey))) return false;
-      unconfirmedGoalRef.current = null;
-      setGoalSyncMessage('The sign-in on this screen changed. Reload the page before you save a goal.');
+    /* True when an answer may not be applied, having said why. `pending` is
+       the send still unanswered, if any: it is kept unless somebody else is
+       now signed in. */
+    const notMine = async (key: string | null, pending: typeof sent | null) => {
+      const who = await checkSignIn(key);
+      if (who === 'same') return false;
+      if (who === 'other') {
+        unconfirmedGoalRef.current = null;
+        setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+      } else {
+        unconfirmedGoalRef.current = pending;
+        setGoalSyncMessage(cancelled()
+          ? 'It is not known whether that goal saved. Reload the page and check your goal list.'
+          : 'It is not known whether that goal saved. Reload the page and check your goal list before trying again.');
+      }
       return true;
+    };
+
+    /* A refusal shows nothing of anybody's, so it is said even when the
+       sign-in cannot be confirmed (a 401 never can be). Not to somebody
+       else, though. */
+    const sayRefusal = async (words: string) => {
+      if ((await checkSignIn(sent.sessionKey)) === 'other') {
+        unconfirmedGoalRef.current = null;
+        setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+        return;
+      }
+      setGoalSyncMessage(words);
     };
 
     /* No usable answer is not "nothing was saved". Read the list before
@@ -2920,19 +2966,26 @@ export default function AthleteWorkspace() {
     const readBack = async () => {
       unconfirmedGoalRef.current = sent;
       const goalId = await findSentGoal(sent);
-      if (await dropped()) return;
       if (typeof goalId === 'object' && goalId !== null) {
-        setGoalSyncMessage(goalId.refused);
-      } else if (goalId === 'unknown') {
-        setGoalSyncMessage(notKnown);
+        await sayRefusal(goalId.refused);
+        return;
+      }
+      if (await notMine(sent.sessionKey, sent)) return;
+      if (goalId === 'unknown') {
+        setGoalSyncMessage(cancelled()
+          ? 'It is not known whether that goal saved. Check your goal list.'
+          : notKnown);
         // The board on screen is older than this send: read it again, so the
         // list they are told to check is current or says it did not load.
-        void loadGoals();
+        void loadGoals(sent.sessionKey);
       } else if (goalId === null) {
         // Only what was read: a send still on its way could yet land.
-        setGoalSyncMessage('That goal is not on your list. Press Create Goal to try again.');
+        setGoalSyncMessage(cancelled()
+          ? 'That goal is not on your list.'
+          : 'That goal is not on your list. Press Create Goal to try again.');
+      } else {
+        saved(sent, goalId);
       }
-      else saved(sent, goalId);
     };
 
     setIsCreatingGoal(true);
@@ -2940,13 +2993,15 @@ export default function AthleteWorkspace() {
     try {
       // An earlier send with no answer may have landed since: look before sending.
       if (unconfirmed) {
-        const cancels = goalCancelsRef.current;
         const earlierId = await findSentGoal(unconfirmed);
-        if (await dropped()) return;
+        // Cancelled while reading: nothing is sent and nothing more is said.
+        if (cancelled()) return;
         if (typeof earlierId === 'object' && earlierId !== null) {
-          setGoalSyncMessage(earlierId.refused);
+          await sayRefusal(earlierId.refused);
           return;
         }
+        // This also confirms the sign-in just before a retry is sent.
+        if (await notMine(sent.sessionKey, unconfirmed)) return;
         if (earlierId === 'unknown') {
           setGoalSyncMessage(notKnown);
           return;
@@ -2962,8 +3017,17 @@ export default function AthleteWorkspace() {
           }
           return;
         }
-        if (goalCancelsRef.current !== cancels) return;
+      } else {
+        // Nothing is sent unless this is still the sign-in the form was loaded for.
+        const who = await checkSignIn(sent.sessionKey);
+        if (who !== 'same') {
+          setGoalSyncMessage(who === 'other'
+            ? GOAL_SIGN_IN_CHANGED
+            : 'The screen could not check who is signed in, so that goal was not sent. Reload the page before you save a goal.');
+          return;
+        }
       }
+      if (cancelled()) return;
 
       const response = await fetch(`${apiBase()}/api/pilot/goals`, {
         method: 'POST',
@@ -2993,19 +3057,26 @@ export default function AthleteWorkspace() {
         return;
       }
       if (!response.ok) {
-        const payload = (await response.json().catch(() => ({ error: "That goal did not take. Try it again." }))) as { error?: string };
-        if (await dropped()) return;
-        setGoalSyncMessage(payload.error || "That goal did not take. Try it again.");
+        const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+        if (response.status === 401 || response.status === 403) {
+          await sayRefusal(payload?.error || (response.status === 401
+            ? 'That goal did not save. You are signed out -- sign in again.'
+            : 'That goal did not save. This sign-in is not allowed to add it.'));
+          return;
+        }
+        if (await notMine(sent.sessionKey, sent)) return;
+        setGoalSyncMessage(payload?.error || "That goal did not take. Try it again.");
         return;
       }
 
       // The server picks the id; a progress report on this card names it.
       const created = (await response.json()) as { goal_id?: unknown };
-      if (typeof created.goal_id !== 'string' || !created.goal_id) {
+      if (typeof created.goal_id !== 'string' || isBlank(created.goal_id)) {
         await readBack();
         return;
       }
-      if (await dropped()) return;
+      // Unconfirmed, the send stays held: a later press reads before sending.
+      if (await notMine(sent.sessionKey, sent)) return;
       saved(sent, created.goal_id);
     } catch {
       // The send or its answer was lost. The browser's own error text is not shown.

@@ -23,12 +23,14 @@ const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
 /* The goal create and the goal list, with each way a reply can go missing.
    The store keeps what the server keeps: a picked id, the trimmed title and
    the page's own created_at. */
-type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused';
+type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403';
 let reply: Reply;
-let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'signed-out' | 'forbidden-wordless';
+let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
 let stored: Array<Record<string, unknown>>;
 let listUrls: string[];
-let session: Record<string, unknown> | 'unreadable';
+let session: Record<string, unknown> | 'unreadable' | 'error' | 'null' | 'hangs';
+let sessionCalls: number;
+let onSession: (call: number) => void;
 /** Runs as a create or a list read is being answered: a switch, a late commit. */
 let onCreate: () => void;
 let onList: () => void;
@@ -49,6 +51,8 @@ beforeEach(() => {
   stored = [];
   listUrls = [];
   session = ME;
+  sessionCalls = 0;
+  onSession = () => {};
   onCreate = () => {};
   onList = () => {};
   hold = null;
@@ -58,7 +62,15 @@ beforeEach(() => {
     const json = (body: unknown) => ({ ok: true, json: async () => body }) as unknown as Response;
     if (init?.method === 'POST' && typeof init.body === 'string') posts.push({ url, body: JSON.parse(init.body) });
     if (url.includes('/api/pilot/auth/session')) {
+      onSession(++sessionCalls);
       if (session === 'unreadable') throw new TypeError('Failed to fetch');
+      if (session === 'error') return { ok: false, status: 503, json: async () => ME } as unknown as Response;
+      if (session === 'null') return json(null);
+      if (session === 'hangs') {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
       return json(session);
     }
     if (url.endsWith('/api/pilot/goals')) {
@@ -67,6 +79,8 @@ beforeEach(() => {
       if (hold) await hold;
       onCreate();
       if (reply === 'refused') return status(400, { error: 'That date is not allowed.' });
+      if (reply === '401') return status(401, {});
+      if (reply === '403') return status(403, null);
       if (reply === 'never-stored') throw new TypeError('Failed to fetch');
       const row = store(body);
       if (reply === 'stored-reply-lost') throw new TypeError('Failed to fetch');
@@ -81,6 +95,7 @@ beforeEach(() => {
       if (listAnswer === 'no-items') return json({});
       if (listAnswer === 'signed-out') return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) } as unknown as Response;
       if (listAnswer === 'forbidden-wordless') return { ok: false, status: 403, json: async () => ({}) } as unknown as Response;
+      if (listAnswer === 'signed-out-null') return { ok: false, status: 401, json: async () => null } as unknown as Response;
       listUrls.push(url);
       const query = new URL(url, 'http://test').searchParams;
       const offset = Number(query.get('offset'));
@@ -298,6 +313,15 @@ describe('a goal save with no usable answer (A-013b)', () => {
 });
 
 const SWITCHED = 'The sign-in on this screen changed. Reload the page before you save a goal.';
+const RELOAD = 'It is not known whether that goal saved. Reload the page and check your goal list before trying again.';
+const NOT_SENT = 'The screen could not check who is signed in, so that goal was not sent. Reload the page before you save a goal.';
+type Session = typeof session;
+const UNCONFIRMED: Array<[string, Session]> = [
+  ['errors', 'unreadable'],
+  ['is not a 2xx', 'error'],
+  ['is a null body', 'null'],
+  ['says signed out', { authenticated: false }],
+];
 const noClaim = () => {
   for (const words of [SAVED, NOT_SAVED, NOT_KNOWN]) expect(screen.queryByText(words)).toBeNull();
   expect(cards()).toHaveLength(0);
@@ -353,13 +377,87 @@ describe('a goal answer that lands under another sign-in', () => {
     expect(creates()).toHaveLength(1);
   });
 
-  test('a session read with no answer is not a switch: a saved goal is shown', async () => {
+  test.each(UNCONFIRMED)('a session check after the save that %s: nothing is shown, not known', async (_how, bad) => {
     await openGoalForm();
-    onCreate = () => { session = 'unreadable'; };
+    onCreate = () => { session = bad; };
     await pressCreate();
 
+    expect(await screen.findByText(RELOAD)).toBeTruthy();
+    noClaim();
+    expect((screen.getByLabelText('Goal title') as HTMLInputElement).value).toBe('Land the jab');
+
+    // The send stays held: once the sign-in reads again it is found, not re-sent.
+    onCreate = () => {};
+    session = ME;
+    await pressCreate();
     expect(await screen.findByText(SAVED)).toBeTruthy();
-    expect(cards()).toHaveLength(1);
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('a session check that never answers is given up on after ten seconds: not known', async () => {
+    await openGoalForm();
+    onCreate = () => { session = 'hangs'; };
+    jest.useFakeTimers();
+    try {
+      await pressCreate();
+      await act(async () => { await jest.advanceTimersByTimeAsync(9_000); });
+      expect(screen.queryByText(RELOAD)).toBeNull();
+      await act(async () => { await jest.advanceTimersByTimeAsync(1_000); });
+      expect(screen.getByText(RELOAD)).toBeTruthy();
+      noClaim();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test.each(UNCONFIRMED)('a session check before the first send that %s: nothing is sent', async (_how, bad) => {
+    await openGoalForm();
+    session = bad;
+    await pressCreate();
+
+    expect(await screen.findByText(NOT_SENT)).toBeTruthy();
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('another sign-in before the first send: nothing is sent', async () => {
+    await openGoalForm();
+    session = { ...ME, organization_id: 'gym_b' };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('a retry is not sent while the sign-in cannot be confirmed', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    session = 'error';
+    await pressCreate();
+    expect(await screen.findByText(RELOAD)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test.each<[string, Session, number]>([
+    ['the same sign-in', ME, 1],
+    ['another sign-in', { ...ME, account_id: 'acct_b' }, 0],
+    ['no confirmed sign-in', 'error', 0],
+  ])('the board re-read after "not known" is applied only for %s', async (_who, then, shown) => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    // A row the recovery read cannot check, which the board can still draw.
+    onCreate = () => { stored.push({ goal_id: 'untitled', title: '', created_at: '2026-01-01T00:00:00.000Z' }); };
+    // 1: before the send. 2: before "not known". 3: the board re-read.
+    onSession = (call) => { if (call === 3) session = then; };
+    sessionCalls = 0;
+    await pressCreate();
+
+    expect(await screen.findByText(NOT_KNOWN)).toBeTruthy();
+    await waitFor(() => expect(sessionCalls).toBe(3));
+    await waitFor(() => expect(screen.queryByText('Loading your goals...')).toBeNull());
+    expect(cards()).toHaveLength(shown);
   });
 });
 
@@ -367,6 +465,7 @@ describe('what the read before a retry accepts', () => {
   test.each([
     ['no goal_id', { goal_id: undefined }],
     ['an empty goal_id', { goal_id: '' }],
+    ['a blank goal_id', { goal_id: '   ' }],
     ['no title', { title: undefined }],
     ['no created_at', { created_at: undefined }],
     ['an unreadable created_at', { created_at: 'soon' }],
@@ -381,6 +480,17 @@ describe('what the read before a retry accepts', () => {
     expect(await screen.findByText(NOT_KNOWN)).toBeTruthy();
     expect(screen.queryByText(SAVED)).toBeNull();
     expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  });
+
+  test.each([['', 'empty'], ['   ', 'blank']])('the board itself does not draw a row with a goal_id that is %s (%s)', async (goalId) => {
+    stored.push({ goal_id: goalId, title: 'Ghost', created_at: '2026-01-01T00:00:00.000Z' });
+    render(<AthleteWorkspace />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
+
+    expect(await screen.findByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+    expect(cards('Ghost')).toHaveLength(0);
   });
 
   test('it asks for this athlete\'s SMART goals and reads past the first page', async () => {
@@ -400,12 +510,13 @@ describe('what the read before a retry accepts', () => {
 
   test.each<[typeof listAnswer, string]>([
     ['signed-out', 'Unauthorized'],
-    ['forbidden-wordless', 'You are not signed in right now -- sign in again, then check your goal list.'],
+    ['signed-out-null', 'You are signed out -- sign in again, then check your goal list.'],
+    ['forbidden-wordless', 'This sign-in is not allowed to see those goals. Check who is signed in, then check your goal list.'],
   ])('a refused read (%s) says the refusal, not "not known"', async (how, words) => {
     reply = 'stored-reply-lost';
     await openGoalForm();
     listAnswer = how;
-    session = { authenticated: false };
+    onCreate = () => { session = { authenticated: false }; };
     await pressCreate();
     expect(await screen.findByText(words)).toBeTruthy();
     expect(screen.queryByText(NOT_KNOWN)).toBeNull();
@@ -414,6 +525,80 @@ describe('what the read before a retry accepts', () => {
     await pressCreate();
     expect(screen.getByText(words)).toBeTruthy();
     expect(creates()).toHaveLength(1);
+  });
+
+  test.each<[Reply, string]>([
+    ['401', 'That goal did not save. You are signed out -- sign in again.'],
+    ['403', 'That goal did not save. This sign-in is not allowed to add it.'],
+  ])('a wordless %s on the save says its own refusal', async (how, words) => {
+    reply = how;
+    await openGoalForm();
+    await pressCreate();
+
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByText(NOT_KNOWN)).toBeNull();
+    expect(screen.queryByText(RELOAD)).toBeNull();
+  });
+
+  test('a refusal is not said to another sign-in', async () => {
+    reply = '403';
+    await openGoalForm();
+    onCreate = () => { session = { ...ME, account_id: 'acct_b' }; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+  });
+});
+
+describe('Cancel pressed while the save is still out', () => {
+  async function cancelThenAnswer(how: Reply, arrange: () => void = () => {}) {
+    reply = how;
+    let release = () => {};
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    await openGoalForm();
+    arrange();
+    await pressCreate();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    await act(async () => { release(); });
+  }
+  const noRetryLine = () => {
+    expect(screen.queryByText(/Press Create Goal|before trying again/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create Goal' })).toBeNull();
+  };
+
+  test('not on the list: said without inviting a retry, and the send is still looked for', async () => {
+    await cancelThenAnswer('never-stored');
+    expect(await screen.findByText('That goal is not on your list.')).toBeTruthy();
+    noRetryLine();
+
+    // It landed late; the same goal typed again is found, not sent twice.
+    store(creates()[0]);
+    hold = null;
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    await pressCreate();
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('list unreadable: not known, without inviting a retry', async () => {
+    await cancelThenAnswer('stored-reply-lost', () => { listAnswer = 'error'; });
+    expect(await screen.findByText('It is not known whether that goal saved. Check your goal list.')).toBeTruthy();
+    noRetryLine();
+  });
+
+  test('sign-in unconfirmed: not known, without inviting a retry', async () => {
+    await cancelThenAnswer('ok', () => { onCreate = () => { session = 'error'; }; });
+    expect(await screen.findByText('It is not known whether that goal saved. Reload the page and check your goal list.')).toBeTruthy();
+    noRetryLine();
+  });
+
+  test('Cancel while the check before a first send is out: nothing is sent', async () => {
+    await openGoalForm();
+    onSession = () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); };
+    await pressCreate();
+    await act(async () => { await Promise.resolve(); });
+
+    expect(creates()).toHaveLength(0);
   });
 });
 
