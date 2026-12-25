@@ -349,6 +349,38 @@ describe('what the lesson reader is given', () => {
     expect(await rowOf(closed.body.item?.execution_id)).toMatchObject({ trained_task_context_key: null, actual_start: null, status: 'superseded' });
   });
 
+  test('with the exact bodies the protocol form and The Work send (their page tests pin them), a revision, start, close and correction leave no gap', async () => {
+    const text = {
+      title: 'Fixture protocol', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture', intended_task_context: '',
+      expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',
+    };
+    const filed = await send(protocols.POST, PROTOCOLS, 'POST', { ...text, athlete_id: ATHLETE, intended_exposure: {} });
+    // A protocol saved with no behaviour is given one by a revision.
+    const revised = await send(protocols.PATCH, PROTOCOLS, 'PATCH', {
+      action: 'revise', protocol_id: filed.body.item?.protocol_id, ...text, intended_exposure: {}, behaviour_key: 'late_reset',
+    });
+    const started = await send(executions.POST, EXECUTIONS, 'POST', {
+      athlete_id: ATHLETE, protocol_id: revised.body.item?.protocol_id, request_key: randomUUID(),
+      trained_task_context_key: OPEN_SPARRING, decision_id: decisionId, started_ms_ago: 0,
+    });
+    expect(started.status).toBe(200);
+    const facts = { adherence: 'delivered_as_planned', trained_context: 'controlled', deviations: '', stop_change_reason: '', notes: '', actual_exposure: {} };
+    const closed = await send(executions.PATCH, EXECUTIONS, 'PATCH', {
+      action: 'close', execution_id: started.body.item?.execution_id, expected_row_version: started.body.item?.row_version,
+      outcome: 'completed', deviation_reason: '', ...facts, trained_task_context_key: OPEN_FLOOR,
+    });
+    expect(closed.status).toBe(200);
+    const corrected = await send(executions.PATCH, EXECUTIONS, 'PATCH', {
+      action: 'correct', execution_id: closed.body.item?.execution_id, expected_row_version: closed.body.item?.row_version,
+      correction_reason: 'fixture', outcome: 'completed', ...facts, actual_start: EARLIER,
+    });
+    expect(corrected.status).toBe(200);
+    expect(await lessonOf(corrected.body.item?.execution_id)).toMatchObject({
+      gaps: [],
+      intervention: { behaviourKey: 'late_reset', trainedTaskContextKey: OPEN_FLOOR, startedAt: EARLIER_INSTANT, decisionId },
+    });
+  });
+
   test('the bodies the screens sent before these fields existed write the same row, with nothing made up', async () => {
     const protocol = await fileProtocol({});
     expect(await behaviourOf(protocol.body.item?.protocol_id)).toBeNull();
