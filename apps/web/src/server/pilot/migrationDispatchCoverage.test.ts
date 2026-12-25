@@ -566,5 +566,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // athlete-track-progress-issue-fk replaces a key on the plan marks' table; its
     // SQL refuses to run before athlete-track-session-progress creates it.
     expect(at('athlete-track-progress-issue-fk')).toBeGreaterThan(at('athlete-track-session-progress'));
+    // athlete-track-session-issues keys its rows onto the development blocks
+    // and the issued workouts; its SQL refuses to run without either table.
+    expect(at('athlete-track-session-issues')).toBeGreaterThan(at('athlete-development-blocks'));
+    expect(at('athlete-track-session-issues')).toBeGreaterThan(at('workout-issues'));
   });
 });
