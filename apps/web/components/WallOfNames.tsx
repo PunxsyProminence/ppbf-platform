@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { apiBase } from '@/lib/apiBase';
@@ -62,6 +62,11 @@ export default function WallOfNames() {
   const [board, setBoard] = useState<WallBoard | null>(null);
   const [state, setState] = useState<LoadState>('loading');
 
+  // The height the wall had, held empty while it reads again, so that somebody
+  // part way down nine years of names does not lose their place.
+  const page = useRef<HTMLDivElement>(null);
+  const [heldHeight, setHeldHeight] = useState<number | null>(null);
+
   // MEMBERS ONLY, and membership can end while the wall is open (F12-01). The
   // names come down when the session changes and when the person leaves or comes
   // back to the tab, and go up again only on the server's fresh answer.
@@ -72,6 +77,8 @@ export default function WallOfNames() {
     const clear = () => {
       request?.abort();
       request = null;
+      // A second clear measures the room already held, so it keeps it.
+      setHeldHeight(page.current?.offsetHeight ?? null);
       setBoard(null);
       setState('loading');
     };
@@ -96,6 +103,7 @@ export default function WallOfNames() {
         // No answer: no names.
       }
       if (controller.signal.aborted) return;
+      setHeldHeight(null);
       setBoard(next);
       setState(next ? 'ready' : 'failed');
     };
@@ -139,7 +147,11 @@ export default function WallOfNames() {
 
   return (
     <main className="wall-names room room--floor min-h-screen">
-      <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s7)]">
+      <div
+        ref={page}
+        className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s7)]"
+        style={heldHeight ? { minHeight: heldHeight } : undefined}
+      >
         <header className="wall-names-head">
           {gym ? <p className="wall-names-eyebrow">{gym.brand}</p> : null}
           <h1 className="wall-names-title">The Wall of Names</h1>

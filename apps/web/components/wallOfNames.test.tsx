@@ -289,6 +289,29 @@ describe('the names come down when the session may have changed', () => {
     expect(waiting).toHaveLength(2);
   });
 
+  it('holds the height of the wall while it reads again, so nobody loses their place', async () => {
+    // jsdom lays nothing out: a page holding names is 4000 tall here, and one
+    // holding none is as tall as the room held for it.
+    const height = jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.querySelector('.wall-names-item') ? 4000 : parseInt(this.style.minHeight, 10) || 300;
+    });
+    try {
+      const { container } = await openWall();
+      const page = container.querySelector<HTMLElement>('main > div');
+
+      act(() => window.dispatchEvent(new Event('focus')));
+      noNames();
+      expect(page?.style.minHeight).toBe('4000px');
+      act(() => window.dispatchEvent(new Event('focus')));
+      expect(page?.style.minHeight).toBe('4000px');
+
+      await answer(2, allowed);
+      expect(page?.style.minHeight).toBe('');
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it('stops listening once the page is closed', async () => {
     const { unmount } = await openWall();
     unmount();
