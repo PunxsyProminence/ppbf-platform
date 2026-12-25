@@ -108,6 +108,8 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     let waiting = false;
     // Another tab changed the session before this page had its first answer.
     let changedBeforeFirst = false;
+    // Refused, and on its way to another page: a notice has nothing to add.
+    let leaving = false;
     // The change being checked was made in this tab.
     let ownChange = false;
 
@@ -122,6 +124,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     const ask = async () => {
       drop();
       waiting = false;
+      leaving = false;
       const mine = latest;
       const controller = new AbortController();
       request = controller;
@@ -146,8 +149,8 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         // signed in, or a session this gate cannot use. A server error, a 429
         // or a cut-off body is no answer.
         const noAnswer = resolution.reason === 'server_error'
-          || (before !== null && resolution.reason === 'unauthenticated' && !resolution.signedOut
-            && resolution.statusCode !== 401 && resolution.statusCode !== 403);
+          || (before !== null && (resolution.unreadable === true || (resolution.statusCode !== undefined
+            && resolution.statusCode !== 401 && resolution.statusCode !== 403)));
         if (noAnswer) {
           show(before?.onScreen ? 'unconfirmed' : 'retryable', before !== null);
           return;
@@ -164,6 +167,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         }
 
         drawn.current = null;
+        leaving = true;
         show('checking', false);
 
         // Still on the gym-issued starting PIN. The session is valid, so
@@ -189,6 +193,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       // person survives it.
       if (pageOf.current !== null && resolution.identity !== pageOf.current) {
         drawn.current = null;
+        leaving = true;
         show('checking', false);
         clearRoleSession();
         window.location.replace(resolution.destination);
@@ -205,6 +210,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       const session = persistAuthoritativeRoleSession(resolution.session);
       if (!isRoleSessionAllowed(session, expectedRoles)) {
         drawn.current = null;
+        leaving = true;
         show('checking', false);
         leaveFor(resolution.destination);
         return;
@@ -223,6 +229,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     };
 
     const onNotice = (own: boolean) => {
+      if (leaving) return;
       if (drawn.current) {
         drop();
         drawn.current.onScreen = false;

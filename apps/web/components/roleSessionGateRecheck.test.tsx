@@ -316,6 +316,42 @@ describe('coming back to the page', () => {
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
   });
 
+  test.each([
+    ['another account', 'acct-two'],
+    ['the same account', 'acct-one'],
+  ])('a session this page cannot use (%s) is a refusal, not a missing answer', async (_name, account_id) => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(200, { authenticated: true, role: 'parent', auth_provider: 'magic_link', account_id });
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a page already leaving asks nothing on more notices, and asks again if the person comes back to it', async () => {
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].answer(200, { authenticated: false });
+    await fromOtherTab('changed');
+    await fromOtherTab('changed');
+    expect(asked).toHaveLength(2);
+    await pass(RETURN_CHECK_MS);
+    await restoreFromCache(true);
+    expect(asked).toHaveLength(3);
+  });
+
+  test('after the page is closed, nothing more is asked', async () => {
+    const view = render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    await asked[0].answer(200, COACH);
+    await comeBack();
+    view.unmount();
+    await fromOtherTab('changed');
+    await pass(IN_VIEW_CHECK_MS);
+    await comeBack();
+    await restoreFromCache(true);
+    expect(asked).toHaveLength(1);
+  });
+
   test('a different account removes the page', async () => {
     await openPage();
     await pass(RETURN_CHECK_MS);

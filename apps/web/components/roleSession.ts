@@ -96,6 +96,8 @@ export type AuthoritativeRoleSessionResolution =
       statusCode?: number;
       /** The server answered, and said nobody is signed in here (authenticated: false). */
       signedOut?: true;
+      /** An OK answer whose body did not arrive whole: it says nothing about anybody. */
+      unreadable?: true;
     };
 
 function notifyRoleSessionChange(): void {
@@ -369,7 +371,8 @@ export async function loadAuthoritativeRoleSession(
   }
 
   const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
-  return resolveAuthoritativeRoleSession(payload);
+  const resolution = resolveAuthoritativeRoleSession(payload);
+  return !resolution.ok && typeof payload?.authenticated !== 'boolean' ? { ...resolution, unreadable: true } : resolution;
 }
 
 export function isRoleSessionAllowed(session: RoleSession, allowedRoles: readonly ClubRole[]): boolean {
