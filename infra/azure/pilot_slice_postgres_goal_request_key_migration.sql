@@ -4,8 +4,8 @@
 -- goal a random goal_id (A-013), so when POST /api/pilot/goals saves a goal and
 -- its answer is lost, a second send makes a second goal, and no read by the page
 -- can rule that out (the first send may commit after the read). A request key
--- closes that: the page makes one random id for one entry and sends the same id
--- on every press of that entry, and a second send of that id returns the goal the
+-- closes that: a caller makes one random id for one entry and sends the same id
+-- on every retry of that entry, and a second send of that id returns the goal the
 -- first one made instead of writing another. This is the request key
 -- pilot.athlete_injuries already has
 -- (pilot_slice_postgres_athlete_injury_request_key_migration.sql), with the same

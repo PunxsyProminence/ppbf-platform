@@ -157,7 +157,7 @@ describe('POST /api/pilot/goals', () => {
   });
 
   test.each([
-    ['empty', ''], ['blank', '   '], ['a tab', '\t'], ['201 characters', 'k'.repeat(201)], ['with a NUL', 'a\u0000b'],
+    ['empty', ''], ['blank', '   '], ['a tab', '\t'], ['201 characters', 'k'.repeat(201)], ['with a NUL', 'a\u0000b'], ['half a surrogate pair', 'a\ud800'],
     ['a number', 7], ['an object', { a: 1 }],
   ])('a request key that is %s is a 400 and nothing is written', async (_name, key) => {
     const response = await POST(request(payload({ request_key: key })));
@@ -167,7 +167,8 @@ describe('POST /api/pilot/goals', () => {
     expect(mockUpsertGoal).not.toHaveBeenCalled();
   });
 
-  test('a key of 200 characters is accepted', async () => {
+  test('a key of 200 characters is accepted, and so is a whole surrogate pair', async () => {
     expect((await POST(request(payload({ request_key: 'k'.repeat(200) })))).status).toBe(200);
+    expect((await POST(request(payload({ request_key: '\ud83e\udd4a' })))).status).toBe(200);
   });
 });

@@ -11,18 +11,20 @@ import { validateGoalPayload } from '@/src/server/pilot/validation';
 
 export const runtime = 'nodejs';
 
-// A REQUEST KEY (optional; A-013c). The page makes one random id for one goal
+// A REQUEST KEY (optional; A-013c). A caller makes one random id for one goal
 // entry and sends the same one on every retry of it; a key that already names a
 // goal of this athlete with the same fields is a repeat, answered with that
 // goal's id (entities.ts, ONE ENTRY, ONE GOAL). The limits are the column's own
-// check, so nothing accepted here is refused by the database; a NUL, which
-// PostgreSQL cannot store in text, is refused too. Used as sent, never trimmed.
+// check, so nothing accepted here is refused by the database. Refused too: a
+// NUL, which PostgreSQL cannot store in text, and half a surrogate pair, which
+// would be stored as another character. Used as sent, never trimmed.
 const REQUEST_KEY_MAX = 200;
 const NUL = String.fromCharCode(0);
+const HALF_PAIR = /\p{Surrogate}/u;
 
 function readRequestKey(raw: unknown): string | null {
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > REQUEST_KEY_MAX || raw.includes(NUL)) {
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > REQUEST_KEY_MAX || raw.includes(NUL) || HALF_PAIR.test(raw)) {
     throw new ValidationError(`request_key must be text of 1 to ${REQUEST_KEY_MAX} characters`);
   }
   return raw;

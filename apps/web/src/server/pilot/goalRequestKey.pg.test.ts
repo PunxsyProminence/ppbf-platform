@@ -462,6 +462,14 @@ describe('POST /api/pilot/goals with a request key', () => {
     expect(stored[0]).toMatchObject({ progress_percent: 40, request_key: key });
   });
 
+  test('an update that names a request key is refused and changes nothing', async () => {
+    const { body } = await create(entry({ request_key: 'key-1' }));
+    const before = await goals();
+    const refused = await updatePOST(post('/api/pilot/goals/update', entry({ goal_id: body.goal_id, title: 'Slip the cross', request_key: 'key-2' })));
+    expect(refused.status).toBe(400);
+    expect(await goals()).toEqual(before);
+  });
+
   test("another athlete's same key is their own goal, and each retry finds only its own", async () => {
     const key = randomUUID();
     const mine = await create(entry({ request_key: key }));
@@ -514,16 +522,22 @@ describe('POST /api/pilot/goals with a request key', () => {
     expect(await goals()).toHaveLength(2);
   });
 
-  test('a failed audit write leaves no goal, and the retry saves both', async () => {
+  // The audit write inserts its own row first and the telemetry row last, so the
+  // second case fails after the audit row is written.
+  test.each([
+    ['audit write', 'pilot.audit_events'],
+    ['write after the audit row', 'pilot.shadow_telemetry_events'],
+  ])('a failed %s leaves no goal and no audit row, and the retry saves both', async (_name, table) => {
     const key = randomUUID();
-    await moduleClient.query(`alter table pilot.audit_events add constraint goalkey_refuse check (entity_type <> 'goal') not valid`);
+    await moduleClient.query(`alter table ${table} add constraint goalkey_refuse check (false) not valid`);
     const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       expect((await create(entry({ request_key: key }))).status).toBe(500);
       expect(await goals()).toHaveLength(0);
+      expect(await auditedGoalIds()).toEqual([]);
     } finally {
       logged.mockRestore();
-      await moduleClient.query('alter table pilot.audit_events drop constraint goalkey_refuse');
+      await moduleClient.query(`alter table ${table} drop constraint goalkey_refuse`);
     }
     const retry = await create(entry({ request_key: key }));
     expect(retry.body).toEqual({ ok: true, goal_id: expect.any(String) });

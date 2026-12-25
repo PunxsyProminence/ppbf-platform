@@ -181,7 +181,7 @@ export interface GoalWriteResult {
 
 /**
  * ONE ENTRY, ONE GOAL (A-013c). A create may carry a request key: a random id
- * the page makes for one entry and sends again on every retry of it. The key
+ * the caller makes for one entry and sends again on every retry of it. The key
  * names at most one goal of an athlete in a gym (pilot_goals_one_per_request_key),
  * and another send of it writes nothing and is answered with that goal's id.
  *
