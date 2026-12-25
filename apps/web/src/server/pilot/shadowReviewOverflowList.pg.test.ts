@@ -23,6 +23,9 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 let activeClient: Client | null = null;
+// Run after each statement the code under test sends inside withTransaction, so a test can land a
+// second connection's write between two of its reads.
+let mockAfterTransactionQuery: ((text: string) => Promise<void>) | null = null;
 
 jest.mock('./db', () => ({
   ...jest.requireActual('./db'),
@@ -39,7 +42,13 @@ jest.mock('./db', () => ({
     const client = activeClient;
     await client.query('BEGIN');
     try {
-      const result = await fn({ query: (text: string, values: unknown[]) => client.query(text, values) });
+      const result = await fn({
+        query: async (text: string, values: unknown[]) => {
+          const answer = await client.query(text, values);
+          if (mockAfterTransactionQuery) await mockAfterTransactionQuery(text);
+          return answer;
+        },
+      });
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -822,6 +831,62 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     });
     expect(Object.keys(page.body.reviews?.[0] ?? {})).not.toContain('conversation_created_at');
     expectNoLoginOrAccountId(page.body);
+  });
+
+  test("a purge on a second connection, landing between the panel's reads, still reads under 18 at the birthday edge", async () => {
+    // 18 at 04:00Z on 2026-06-01. The question is at 23:59 on 31 May, the answer at 04:02Z: read
+    // at the answer's time (less the minute, 04:01Z) this would be adult. Connection B deletes the
+    // conversation (its messages cascade) just after connection A, the panel, reads the answer.
+    const name = 'review_names_vanish';
+    const client = await freshDatabase(name);
+    await seedPeople(client);
+    await client.query(
+      `update pilot.athletes set dob = '2008-06-01' where organization_id = $1 and athlete_id = $2`,
+      [ORG_A, ATHLETE_ID],
+    );
+    const conversationId = '00000000-0000-4000-8000-00000000d1b0';
+    const assistantMessageId = '00000000-0000-4000-8000-0000000000b4';
+    await client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+       values ($1, $2, $3, 'chat', '2026-05-31 20:00:00+00')`,
+      [conversationId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ('00000000-0000-4000-8000-0000000000b3', $2, $3, $4, 'user', 'the question', null, '2026-06-01 03:59:00+00'),
+              ($1, $2, $3, $4, 'assistant', 'the answer', 'ok', '2026-06-01 04:02:00+00')`,
+      [assistantMessageId, conversationId, ORG_A, ATHLETE],
+    );
+    const reviewId = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'purged between reads', { metadata: { assistantMessageId } }),
+      conversationId,
+    });
+
+    const purger = new Client({ connectionString: connectionStringFor(name) });
+    await purger.connect();
+    let purged = false;
+    mockAfterTransactionQuery = async (text) => {
+      if (purged || !text.includes("role = 'assistant'")) return;
+      purged = true;
+      await purger.query('delete from pilot.shadow_chat_sessions where conversation_id = $1', [conversationId]);
+    };
+    try {
+      signIn(ADMIN_A, ORG_A);
+      const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${reviewId}`))).json();
+      expect(purged).toBe(true);
+      expect(exchange.exchange.subject).toEqual({ role: 'athlete', ageBand: 'under_18' });
+      expectNoLoginOrAccountId(exchange);
+      // The purge really landed and committed: B sees no conversation and no messages.
+      const left = await purger.query(
+        `select (select count(*)::int from pilot.shadow_chat_sessions where conversation_id = $1) as sessions,
+                (select count(*)::int from pilot.shadow_chat_messages where conversation_id = $1) as messages`,
+        [conversationId],
+      );
+      expect(left.rows).toEqual([{ sessions: 0, messages: 0 }]);
+    } finally {
+      mockAfterTransactionQuery = null;
+      await purger.end();
+    }
   });
 
   test('whoever last touched a ticket is named the same way', async () => {

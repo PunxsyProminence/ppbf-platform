@@ -1640,10 +1640,14 @@ const REVIEW_WORDS_MARGIN_MS = 60 * 1000;
  * The instant the list reads a ticket's age band at. ONE RULE: the earliest instant the words
  * behind the ticket can have been written, because age only goes up, so the earliest instant
  * gives the younger reading and a minor's words never read adult.
+ *  0. FAIL CLOSED: the answer the ticket names is stored but its conversation's row is not
+ *     found. That row cannot be missing while its messages exist (they cascade with it), so an
+ *     input vanished between reads or the data is inconsistent: null, no instant, and the band
+ *     reads under 18 (reviewTicketAgeBand). Never the answer's own time.
  *  1. The answer the ticket names, when it is still stored: the time of the question paired with
  *     it (the latest 'user' row of the conversation at or before the answer); with no question
- *     row, the conversation's start (no question in it is older), else the answer's own time;
- *     exactly as loadHumanReviewExchange reads it, so the list and the exchange panel agree. On the synchronous path the question is one microsecond before its answer; on the
+ *     row, the conversation's start (no question in it is older); exactly as
+ *     loadHumanReviewExchange reads it, so the list and the exchange panel agree. On the synchronous path the question is one microsecond before its answer; on the
  *     background Heavy Bag path the answer is stored when the job finishes, which can be up to
  *     the job's life after the question, so the answer's own time could read adult for a
  *     question asked before an 18th birthday.
@@ -1672,12 +1676,16 @@ function reviewTicketWordsInstant(
   ticketAt: Date | string,
   jobAt: Date | string | null,
   namesJob: boolean,
-): Date {
-  const words = answerAt !== null
-    ? new Date(questionAt ?? conversationAt ?? answerAt)
-    : conversationAt !== null
-      ? new Date(conversationAt)
-      : new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
+): Date | null {
+  let words: Date;
+  if (answerAt !== null) {
+    if (conversationAt === null) return null; // step 0
+    words = new Date(questionAt ?? conversationAt);
+  } else if (conversationAt !== null) {
+    words = new Date(conversationAt);
+  } else {
+    words = new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
+  }
   const jobStart = jobAt ?? (namesJob ? conversationAt : null);
   return new Date(earlierOf(words, jobStart).getTime() - REVIEW_WORDS_MARGIN_MS);
 }
@@ -1701,17 +1709,22 @@ function earlierOf(words: Date, jobAt: Date | string | null): Date {
  * birth is 'age_not_on_record', never adult), at the instant reviewTicketWordsInstant gives. An
  * athlete login whose record cannot be read here (none, or deleted) is 'age_not_on_record' too,
  * which the screen reads as under 18 (OD-2026-10-04-010). Null for anyone else (a guardian, a
- * coach).
+ * coach). With no instant (reviewTicketWordsInstant step 0: an input vanished), under 18.
  */
 function reviewTicketAgeBand(
   role: string | null,
   athleteName: string | null,
   dob: string | null,
-  at: Date,
+  at: Date | null,
 ): ShadowReviewSubjectAgeBand | null {
   if (athleteName === null) return role === 'athlete' ? 'age_not_on_record' : null;
   if (!dob) return 'age_not_on_record';
-  return isMinor(dob, at) ? 'under_18' : 'adult';
+  return subjectAgeBandAt(dob, at);
+}
+
+/** The band from a date of birth at an instant; with no instant, under 18 (fail closed). */
+function subjectAgeBandAt(dob: string, at: Date | null): 'under_18' | 'adult' {
+  return at === null || isMinor(dob, at) ? 'under_18' : 'adult';
 }
 
 /**
@@ -1779,6 +1792,8 @@ export async function listHumanReviews(
     }
     & PersonColumns<'reviewer'>
   >(
+    // ONE STATEMENT, so one snapshot: under READ COMMITTED every subquery below sees the database
+    // as of the moment this statement began, and no purge can land between them.
     // answer_created_at: the named answer's time; question_created_at: the latest 'user' row of
     // that conversation at or before it, compared in SQL against the answer's own created_at
     // (microseconds, see loadHumanReviewExchange); conversation_created_at: that conversation's
@@ -1916,6 +1931,12 @@ export async function loadHumanReviewExchange(input: {
     throw new Error('Forbidden: SHADOW review requires an organization-scoped account');
   }
   return withTransaction(async (client) => {
+    // ONE SNAPSHOT for every read below. Under the default READ COMMITTED each statement sees
+    // its own snapshot, so a retention purge committed between two reads could leave the answer
+    // read and its age inputs gone. REPEATABLE READ makes every statement here see the database
+    // as of the first one. Set before any query, as Postgres requires; nothing here can conflict
+    // (reads and one audit insert).
+    await client.query('set transaction isolation level repeatable read');
     const ticket = await client.query<{
       review_id: string;
       conversation_id: string | null;
@@ -1995,7 +2016,7 @@ export async function loadHumanReviewExchange(input: {
     // a background answer stored after the birthday answers a minor's
     // question (reviewTicketWordsInstant). With no question row, the start
     // of the ticket's conversation (no question in it is older), read in the
-    // ticket's own conversation and organization; else the answer's own time.
+    // ticket's own conversation and organization; with that row gone, under 18.
     // Then the earlier of that and the start of the background job the ticket
     // names (a second question stored while the job was pending is later than
     // the question that queued it), or the conversation's start when the job's
@@ -2020,21 +2041,21 @@ export async function loadHumanReviewExchange(input: {
       );
       jobAt = job.rows[0]?.created_at ?? null;
     }
-    let conversationAt: Date | null = null;
-    if (!userRow || (namesJob && jobAt === null)) {
-      const conversation = await client.query<{ created_at: Date }>(
-        `select created_at from pilot.shadow_chat_sessions
-         where conversation_id = $1 and organization_id = $2`,
-        [row.conversation_id, input.organizationId],
-      );
-      conversationAt = conversation.rows[0]?.created_at ?? null;
-    }
+    // Read last, always: the conversation's row is the check that nothing read above vanished
+    // (its messages cascade with it). Missing: no instant, under 18 (reviewTicketWordsInstant
+    // step 0).
+    const conversation = await client.query<{ created_at: Date }>(
+      `select created_at from pilot.shadow_chat_sessions
+       where conversation_id = $1 and organization_id = $2`,
+      [row.conversation_id, input.organizationId],
+    );
+    const conversationAt = conversation.rows[0]?.created_at ?? null;
     // The same rule as the list; the answer is stored here, so the ticket's own time is not used.
     const wordsAt = reviewTicketWordsInstant(
       userRow?.created_at ?? null, assistantRow.created_at, conversationAt, assistantRow.created_at, jobAt, namesJob,
     );
     const ageBand: ShadowReviewSubjectAgeBand = subjectRow?.dob
-      ? (isMinor(subjectRow.dob, wordsAt) ? 'under_18' : 'adult')
+      ? subjectAgeBandAt(subjectRow.dob, wordsAt)
       : 'age_not_on_record';
 
     await writePilotAuditEvent({

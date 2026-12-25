@@ -527,6 +527,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         review_id: 'edge',
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
+        conversation_created_at: new Date('2026-06-01T03:58:00Z'),
         answer_created_at: new Date('2026-06-01T03:59:00Z'),
         created_at: new Date('2026-06-01T04:01:00Z'),
       }),
@@ -537,6 +538,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
         question_created_at: new Date('2026-06-01T03:59:00Z'),
+        conversation_created_at: new Date('2026-06-01T03:58:00Z'),
         answer_created_at: new Date('2026-06-01T04:01:00Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
@@ -556,6 +558,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
         question_created_at: new Date('2026-06-01T04:00:59.999Z'),
+        conversation_created_at: new Date('2026-06-01T04:00:30Z'),
         answer_created_at: new Date('2026-06-01T04:01:30Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
@@ -565,6 +568,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         person_athlete_dob: '2008-06-01',
         question_created_at: new Date('2026-06-01T04:01:00.001Z'),
         answer_created_at: new Date('2026-06-01T04:01:30Z'),
+        conversation_created_at: new Date('2026-06-01T04:01:00Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
       // Two questions around a pending job: the first queued the job at 23:59 (job start a moment
@@ -588,6 +592,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
         question_created_at: new Date('2026-06-01T03:59:00Z'),
+        conversation_created_at: new Date('2026-05-31T20:00:00Z'),
         answer_created_at: new Date('2026-06-01T04:02:00Z'),
         job_created_at: new Date('2026-06-01T04:01:30Z'),
         created_at: new Date('2026-06-01T04:03:00Z'),
@@ -614,6 +619,24 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         question_created_at: new Date('2026-06-01T04:01:30Z'),
         answer_created_at: new Date('2026-06-01T04:02:00Z'),
         conversation_created_at: new Date('2026-05-31T20:00:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
+      }),
+      // FAIL CLOSED: the answer is stored but its conversation's row is not (it can only vanish
+      // between reads or be inconsistent): under 18, never the answer's or question's time.
+      row({
+        review_id: 'conversation-vanished',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:01:30Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
+      }),
+      row({
+        review_id: 'job-and-conversation-vanished',
+        metadata: { jobId: 'f1f1f1f1-2222-4333-8444-555555555555' },
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
         created_at: new Date('2026-06-01T04:03:00Z'),
       }),
       // The same ticket naming no job: the paired question rules.
@@ -646,6 +669,8 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['job-after-question', 'under_18'],
       ['job-stored-after-birthday', 'adult'],
       ['job-row-gone', 'under_18'],
+      ['conversation-vanished', 'under_18'],
+      ['job-and-conversation-vanished', 'under_18'],
       ['no-job-named', 'adult'],
       ['gone-job-earlier', 'under_18'],
     ]);
@@ -879,15 +904,16 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
     ]);
     await expect(loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader }))
       .resolves.toEqual({ recorded: false, reason: 'no_message_on_ticket' });
-    expect(client.query).toHaveBeenCalledTimes(1);
+    // The snapshot statement, then the ticket: nothing else.
+    expect(client.query).toHaveBeenCalledTimes(2);
   });
 
   it("another organization's ticket is null, and nothing else is read", async () => {
     const client = clientReturning([]);
     await expect(loadHumanReviewExchange({ organizationId: 'org-b', reviewId: REVIEW_ID, reader }))
       .resolves.toBeNull();
-    expect(client.query).toHaveBeenCalledTimes(1);
-    expect(client.query.mock.calls[0][1]).toEqual([REVIEW_ID, 'org-b']);
+    expect(client.query).toHaveBeenCalledTimes(2);
+    expect(client.query.mock.calls[1][1]).toEqual([REVIEW_ID, 'org-b']);
     expect(mockedWriteAudit).not.toHaveBeenCalled();
   });
 
@@ -968,13 +994,15 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
     ]);
     const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
     expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'adult' } });
-    expect(client.query.mock.calls.filter(([sql]) => String(sql).includes('from pilot.shadow_chat_sessions'))).toEqual([]);
+    // The conversation's row is still read, last: it is the check that nothing vanished.
+    const sqls = client.query.mock.calls.map(([sql]) => String(sql));
+    expect(sqls[sqls.length - 1]).toContain('from pilot.shadow_chat_sessions');
   });
 
   it("a named job whose row is gone reads at the conversation's start; a job id that is not uuid-shaped is ignored", async () => {
     // 18 at 04:00Z on 2026-06-01. The question is at 04:01:30Z, past the minute; the conversation
     // began at 20:00Z on 31 May.
-    for (const [jobId, band, sessionReads] of [
+    for (const [jobId, band, jobReads] of [
       ['f1f1f1f1-2222-4333-8444-555555555555', 'under_18', 1],
       ['not-a-uuid', 'adult', 0],
     ] as const) {
@@ -990,10 +1018,9 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
       expect({ jobId, result }).toMatchObject({ jobId, result: { recorded: true, subject: { ageBand: band } } });
       const calls = client.query.mock.calls.map(([sql, params]) => ({ sql: String(sql), params: params ?? [] }));
       expect({ jobId, jobReads: calls.filter((c) => c.sql.includes('from pilot.shadow_jobs')).length })
-        .toEqual({ jobId, jobReads: sessionReads });
+        .toEqual({ jobId, jobReads });
       const sessionRead = calls.find((c) => c.sql.includes('from pilot.shadow_chat_sessions'));
-      expect({ jobId, sessionRead: sessionRead?.params ?? null })
-        .toEqual({ jobId, sessionRead: sessionReads ? [CONVERSATION_ID, 'org-a'] : null });
+      expect({ jobId, sessionRead: sessionRead?.params ?? null }).toEqual({ jobId, sessionRead: [CONVERSATION_ID, 'org-a'] });
     }
   });
 
@@ -1003,11 +1030,64 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
         [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID })]],
         [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:30Z') }]],
         [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date(askedAt) }]],
+        [/from pilot\.shadow_chat_sessions/, [{ created_at: new Date('2026-05-31T20:00:00Z') }]],
         [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
       ]);
       const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
       expect({ askedAt, result }).toMatchObject({ askedAt, result: { recorded: true, subject: { ageBand: band } } });
     }
+  });
+
+  it('reads everything in one REPEATABLE READ snapshot, set before any other statement', async () => {
+    const client = clientReturning([
+      [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID })]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }]],
+    ]);
+    await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+    expect(client.query.mock.calls[0][0]).toBe('set transaction isolation level repeatable read');
+    expect(client.query.mock.calls.filter(([sql]) => /isolation level/.test(String(sql)))).toHaveLength(1);
+  });
+
+  it("an exchange whose conversation vanishes between reads is read under 18, never at the answer's time", async () => {
+    // 18 at 04:00Z on 2026-06-01. The question (04:01:30Z) and answer (04:02Z) are past the minute
+    // after the birthday, so with every row in place this reads adult. A purge lands just after
+    // the answer is read: the question, the job and the conversation are gone for every read after.
+    for (const jobId of [undefined, 'f1f1f1f1-2222-4333-8444-555555555555']) {
+      mockedWriteAudit.mockClear();
+      let purged = false;
+      const client = {
+        query: jest.fn<Promise<{ rows: unknown[]; rowCount: number }>, [string, unknown[]?]>(async (sql) => {
+          const rows = (() => {
+            if (/from pilot\.shadow_human_review_queue/.test(sql)) return [ticketRow({ assistantMessageId: ASSISTANT_ID, ...(jobId ? { jobId } : {}) })];
+            if (/role = 'assistant'/.test(sql)) {
+              purged = true;
+              return [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }];
+            }
+            if (/from pilot\.accounts a/.test(sql)) return [{ role: 'athlete', dob: '2008-06-01' }];
+            // Every other read comes after the answer's, so after the purge: its rows are gone.
+            if (!purged && !/isolation level/.test(sql)) throw new Error(`test bug: read before the answer: ${sql}`);
+            return [];
+          })();
+          return { rows, rowCount: rows.length };
+        }),
+      };
+      mockedWithTransaction.mockImplementation(async (fn) => fn(client as never));
+      const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+      expect({ jobId, result }).toMatchObject({ jobId, result: { recorded: true, subject: { ageBand: 'under_18' } } });
+      expect(mockedWriteAudit.mock.calls[0][0]).toMatchObject({ details: { subjectAgeBand: 'under_18' } });
+    }
+  });
+
+  it('the same exchange with every row in place reads adult (the control for the vanish case)', async () => {
+    clientReturning([
+      [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID })]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }]],
+      [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date('2026-06-01T04:01:30Z') }]],
+      [/from pilot\.shadow_chat_sessions/, [{ created_at: new Date('2026-06-01T04:01:15Z') }]],
+      [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+    ]);
+    const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+    expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'adult' } });
   });
 
   it('a missing date of birth is reported as missing, never read as adult', async () => {
