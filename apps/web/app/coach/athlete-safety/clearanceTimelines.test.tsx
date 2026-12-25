@@ -149,6 +149,11 @@ describe('the confirming read', () => {
 
   test('a section that has gone sends none, and its answer lands nowhere', async () => {
     const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    // An end-date read of 60 is out when the return of 61 lands "not cleared"; it says "cleared" at 70, after the page closed.
+    const endDate = await play({
+      dur: 66e3, returns: [61e3], tl: [START, at(59, 'not_cleared'), at(65, 'cleared')], lat: replies([reply(10, 9), QUICK]),
+    });
+    expect([endDate.sent, endDate.text.at(-1), endDate.after]).toEqual(['R0 E60 R61', '61.5 not_cleared #3', 0]);
     // Unmounted at 32: once before the "cleared" that would ask lands, once with the confirming read out.
     const before = await play(back([reply(5)], { dur: 32e3 }));
     expect([before.sent, before.after]).toEqual(['R0 R10 R30', 0]);
