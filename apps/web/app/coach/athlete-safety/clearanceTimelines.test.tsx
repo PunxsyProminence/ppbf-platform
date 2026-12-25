@@ -333,10 +333,32 @@ describe('a return read that a newer return has overtaken (CHATGPT R3, 807384942
 });
 
 describe('an answer with no usable time', () => {
-  test.each([['none', undefined], ['cut short', '2026-10-01T17:00'], ['milliseconds only', '2026-10-01T17:00:10.000Z'], ['a number', 1790874010000]])(
+  test.each([
+    ['none', undefined], ['cut short', '2026-10-01T17:00'], ['milliseconds only', '2026-10-01T17:00:10.000Z'], ['a number', 1790874010000],
+    // Dates and times of day that do not exist (CHATGPT D1, 8078639910).
+    ['all nines', '2026-99-99T99:99:99.000000Z'], ['month 0', '2026-00-10T17:00:10.000000Z'], ['month 13', '2026-13-10T17:00:10.000000Z'],
+    ['day 0', '2026-10-00T17:00:10.000000Z'], ['30 February', '2026-02-30T17:00:10.000000Z'], ['31 April', '2026-04-31T17:00:10.000000Z'],
+    ['29 February in 2026', '2026-02-29T17:00:10.000000Z'], ['29 February in 2100', '2100-02-29T17:00:10.000000Z'],
+    ['24:00', '2026-10-01T24:00:00.000000Z'], ['minute 60', '2026-10-01T17:60:10.000000Z'], ['second 60', '2026-10-01T17:00:60.000000Z'],
+  ])(
     'a "cleared" is unread: %s', async (_what, stamp) => {
       const { text } = await play({ dur: 60e3, returns: [], tl: [at(-1e6, 'cleared')], lat: () => reply(0.5, 0, { stamp }) });
       expect(text).toEqual(['0.5 unavailable']);
+    });
+
+  test.each([
+    ['29 February in 2028', '2028-02-29T17:00:10.123456Z'], ['the last microsecond of a year', '2026-12-31T23:59:59.999999Z'],
+  ])('a real one is taken: %s', async (_what, stamp) => {
+    const { text } = await play({ dur: 20e3, returns: [], tl: [at(-1e6, 'cleared')], lat: () => reply(0.5, 0, { stamp }) });
+    expect(text).toEqual(['0.5 cleared #1']);
+  });
+
+  test.each([['all nines', '2026-99-99T99:99:99.000000Z'], ['30 February 2027', '2027-02-30T17:00:00.000000Z']])(
+    'a "cleared" timed %s never outranks the "not cleared" evaluated after it', async (_what, stamp) => {
+      const { text } = await play({
+        dur: 60e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(15, 'not_cleared')], lat: replies([reply(0.5, 0, { stamp })]),
+      });
+      expect(text).toEqual(['0.5 cleared #1', '10.5 unavailable', '20.5 not_cleared #3']);
     });
 
   test('a "not cleared" sent before the "cleared" on screen still replaces it: nothing says it is older', async () => {
@@ -354,6 +376,69 @@ describe('an answer with no usable time', () => {
     });
     expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '31 cleared #4']);
     expect(sent).toBe('R0 R10 R30 E30.5');
+  });
+});
+
+describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842)', () => {
+  const refused = (seconds: number, status: 401 | 403) => reply(seconds, 0, { fail: status });
+  /** The words on screen when the last read is sent. */
+  const wordsAtLastRead = async (env: Timeline) => {
+    let words = '';
+    await play({ ...env, lat: (...read) => { words = document.querySelector('[data-clearance]')?.textContent ?? ''; return env.lat(...read); } });
+    return words;
+  };
+
+  test.each([[403], [401]] as const)('%i: an earlier read that then answers "not cleared" is not shown', async (status) => {
+    const { text } = await play({
+      dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(12, 'not_cleared')], lat: replies([reply(20, 5), refused(1, status)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '21 unavailable']);
+  });
+
+  test('nor is an earlier "cleared", and an earlier silence or failure does not change what is said', async () => {
+    const cleared = await play({ dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared')], lat: replies([reply(20, 19), refused(1, 403)]) });
+    expect(cleared.text).toEqual(['0.5 cleared #1', '21 unavailable']);
+    for (const earlier of [SILENT, reply(20, 5, { fail: true })]) {
+      const words = await wordsAtLastRead({ dur: 41e3, returns: [10e3, 20e3, 40e3], tl: [at(-1e6, 'cleared')], lat: replies([earlier, refused(1, 403), SILENT]) });
+      expect(words).toContain('Your account cannot read this athlete’s clearance. Unknown is not cleared.');
+      expect(words).not.toMatch(/could not be read|not checked since|since /);
+    }
+  });
+
+  test('a read already out when the refusal comes back is not shown either; one sent after it is', async () => {
+    // The read of 12 is refused at 20. The read of 15 was sent before that; the read of 40 after it.
+    const { text } = await play({
+      dur: 60e3, returns: [12e3, 15e3, 40e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([refused(8, 403), reply(10, 9)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '20 unavailable', '40.5 not_cleared #4']);
+  });
+
+  test('it takes down an answer from a newer read too: it has no server time that says it is older', async () => {
+    const { text } = await play({
+      dur: 60e3, returns: [10e3, 12e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([refused(8, 403)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '12.5 not_cleared #3', '18 unavailable']);
+  });
+
+  test('refused at the end date, it is asked about again, and comes back when a later read is let in', async () => {
+    const { text, sent } = await play({
+      dur: 150e3, returns: [], tl: [START, at(59, 'cleared')], lat: replies([refused(1, 401), refused(1, 401)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '61 unavailable', '120.5 cleared #4']);
+    expect(sent).toBe('R0 E60 E90 E120');
+  });
+
+  test('refused while a "cleared" is being confirmed: neither "cleared" is shown', async () => {
+    const { text, sent } = await play({
+      dur: 60e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared'), at(15, 'cleared')], lat: replies([QUICK, QUICK, refused(1, 403)]),
+    });
+    expect(sent).toBe('R0 R10 R20 E20.5');
+    expect(text).toEqual(['0.5 cleared #1', '10.5 not_cleared #2', '21.5 unavailable']);
+  });
+
+  test('signed out, it says so', async () => {
+    const words = await wordsAtLastRead({ dur: 41e3, returns: [10e3, 40e3], tl: [at(-1e6, 'cleared')], lat: replies([refused(1, 401), SILENT]) });
+    expect(words).toContain('Your session has ended. Sign in again to see this clearance. Unknown is not cleared.');
   });
 });
 

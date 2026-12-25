@@ -16,7 +16,7 @@ export const T0 = Date.parse('2026-10-01T17:00:00Z');
 /** The server's state from `from` on: a status, and its end date. All times are milliseconds after T0. */
 export interface Phase { from: number; status: string; end: number | null }
 /** One reply: `l` ms to arrive (null: never), evaluated by the server at that fraction `up` of it. */
-export interface Reply { l: number | null; up: number; fail?: boolean; /** The answer's `evaluatedAt`, when it is not the server's time. */ stamp?: unknown }
+export interface Reply { l: number | null; up: number; /** true: 500. */ fail?: boolean | 401 | 403; /** The answer's `evaluatedAt`, when it is not the server's time. */ stamp?: unknown }
 export interface Timeline {
   dur: number;
   tl: Phase[];
@@ -86,7 +86,7 @@ export async function run(Component: ComponentType<{ athleteId: string; name: st
       evaluatedAt: 'stamp' in reply ? reply.stamp : serverTime(clock),
     };
     return new Promise((resolve) => {
-      setTimeout(() => resolve({ ok: !fail, status: fail ? 500 : 200, json: async () => body }), l);
+      setTimeout(() => resolve({ ok: !fail, status: fail === true ? 500 : fail || 200, json: async () => body }), l);
     });
   }) as unknown as typeof fetch;
   const element = <Component athleteId="a" name="A" />;

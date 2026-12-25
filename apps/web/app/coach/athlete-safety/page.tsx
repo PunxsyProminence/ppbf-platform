@@ -313,9 +313,14 @@ async function withinLimit<T>(run: (signal: AbortSignal) => Promise<T>): Promise
  * A RE-READ ON RETURN WITH NO ANSWER (REREAD-6, 21E-F4). A hold or clearance
  * already on screen is said as unread once its re-read fails or has gone
  * READ_WAIT_MS with no answer, with "not checked since" the time its last
- * answered read was sent, on every path. The wait runs from the first unanswered read, so
+ * answered read was sent. The wait runs from the first unanswered read, so
  * coming back again and again cannot keep an old reading up. The next answer
- * takes the line away.
+ * takes the line away. One exception: a clearance that is not "cleared" stays up
+ * when the read with no answer was already out as it landed.
+ *
+ * A REFUSED CLEARANCE READ (401, 403; OVERWATCH 8078640842 on #3068) is not a
+ * failed one. It takes the clearance down at once, and only a read sent after
+ * the refusal came back can bring one up again.
  *
  * Mounted with `key={athleteId}`, so one athlete's reading is never on screen
  * under another's name.
@@ -337,6 +342,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const newestRead = useRef<ClearanceRead>({ seq: 0, sent: { wall: 0, steady: 0 }, out: false });
   // The newest read that failed or passed its wait.
   const overdueSeq = useRef(0);
+  // The newest read sent when a read was refused. Nothing from it, or from any before it, is shown.
+  const refusedSeq = useRef(0);
   const latest = useRef<LatestAnswer | null>(null);
   // The end date of every "cleared" received, taken or not. One that was evaluated later than the answer being taken, or
   // sent after it, still cuts it short.
@@ -367,6 +374,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const clearanceUnread = useCallback((read: ClearanceRead, endsAt: string | null) => {
     if (latest.current && latest.current.seq >= read.seq) return;
     showClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt ?? shownClearance.current?.ends_at ?? null });
+  }, [showClearance]);
+  /** A refused read, whatever is on screen: a refusal has no server time, so it cannot be placed before an answer. */
+  const clearanceRefused = useCallback((answer: ClearanceReading, endsAt: string | null) => {
+    refusedSeq.current = newestRead.current.seq;
+    slowReply.current = 0;
+    clearanceWaitingSince.current = null;
+    // The end date is kept, not shown, so the page still asks again at it.
+    showClearance({ ...answer, ends_at: endsAt ?? shownClearance.current?.ends_at ?? null });
   }, [showClearance]);
   /** Takes an answer or drops it. True: it is a "cleared" that must be confirmed, by a read sent now, before it is shown. */
   const landClearance = useCallback((read: ClearanceRead, answer: ClearanceReading): boolean => {
@@ -452,6 +467,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const send = (endsAt: string | null, wait: number): Promise<void> => {
       const read = sendClearance();
       const unread = () => {
+        if (read.seq <= refusedSeq.current) return;
         overdueSeq.current = Math.max(overdueSeq.current, read.seq);
         // The silence or failure of a read already out when an answer that is not "cleared" landed does not take that down.
         if (latest.current && !latest.current.cleared && read.seq <= latest.current.landed) return;
@@ -467,13 +483,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         clearTimeout(overdue);
         reads.overdues.delete(overdue);
         read.out = false;
-        if (!reads.live) return;
-        if (answer.clearance === 'unavailable') unread();
+        if (!reads.live || read.seq <= refusedSeq.current) return;
+        if (answer.refused) clearanceRefused(answer, endsAt);
+        else if (answer.clearance === 'unavailable') unread();
         else if (landClearance(read, answer)) void send(null, READ_WAIT_MS);
       });
     };
     return send(due, firstWait).then(settled);
-  }, [athleteId, clearanceUnread, landClearance, sendClearance]);
+  }, [athleteId, clearanceRefused, clearanceUnread, landClearance, sendClearance]);
   const readBoth = useCallback(async (signal: AbortSignal) => {
     const askedAt = Date.now();
     holdWaitingSince.current ??= moment();
@@ -543,13 +560,21 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
               This clearance passed its end date, so it no longer counts.
             </p>
           )}
-          {reading.clearance === 'unavailable' && (
+          {reading.refused && (
+            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+              {reading.refused === 'signed_out'
+                ? 'Your session has ended. Sign in again to see this clearance.'
+                : 'Your account cannot read this athlete’s clearance.'}{' '}
+              Unknown is not cleared.
+            </p>
+          )}
+          {reading.clearance === 'unavailable' && !reading.refused && (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
               Clearance could not be read just now. Unknown is not cleared — check again before making a call that
               depends on it.
             </p>
           )}
-          {reading.clearance === 'unavailable' && clearanceAnsweredAt !== null && (
+          {reading.clearance === 'unavailable' && !reading.refused && clearanceAnsweredAt !== null && (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{notCheckedSince('Clearance', clearanceAnsweredAt)}</p>
           )}
         </div>
