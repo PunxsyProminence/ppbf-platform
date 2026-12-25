@@ -427,6 +427,20 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     expect(text).toEqual(['0.5 cleared #1', '12 unavailable', '20.5 not_cleared #4', '30 unavailable']);
   });
 
+  test.each<[string, Phase, Reply, string[]]>([
+    ['a "not cleared" evaluated after it', at(23, 'not_cleared'), reply(16, 15), ['26 unavailable', '26.5 not_cleared #5']],
+    ['one that has no time', at(23, 'not_cleared'), reply(16, 15, { stamp: undefined }), ['26 unavailable', '26.5 not_cleared #5']],
+    ['a sooner end date', at(23, 'cleared', 50), reply(16, 15), ['26 unavailable', '26.5 cleared #5', '50.5 cleared_expired']],
+    ['an answer evaluated before it', at(11, 'cleared', 500), reply(16, 5), []],
+    ['a failure', at(23, 'not_cleared'), reply(16, 15, { fail: true }), []],
+  ])('a "cleared" shown again after it, and an answer from before it that is dropped: %s', async (_what, phase, dropped, more) => {
+    // The read of 12 is refused at 13; that of 20 is let in. That of 10 answers at 26: not shown, but asked about.
+    const { text } = await play({
+      dur: 60e3, returns: [10e3, 12e3, 20e3], tl: [at(-1e6, 'cleared'), phase], lat: replies([dropped, refused(1, 403)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '20.5 cleared #4', ...more]);
+  });
+
   test('a failed read after it brings back no "not checked since" from before it', async () => {
     const words = await wordsAtLastRead({
       dur: 41e3, returns: [10e3, 20e3, 40e3], tl: [at(-1e6, 'cleared')], lat: replies([refused(1, 403), reply(1, 0, { fail: true })]),

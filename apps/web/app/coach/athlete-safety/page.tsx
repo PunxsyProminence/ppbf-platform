@@ -486,13 +486,20 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         read.out = false;
         if (!reads.live) return;
         if (answer.refused) clearanceRefused(answer, endsAt);
-        else if (read.seq <= refusedSeq.current) return;
-        else if (answer.clearance === 'unavailable') unread();
+        else if (read.seq <= refusedSeq.current) {
+          // Never shown. But a "cleared" that is on screen again, and was not evaluated after it, is taken down and asked
+          // about once more: this answer may say otherwise.
+          const shown = shownClearance.current;
+          if (answer.clearance === 'unavailable' || shown?.clearance !== 'cleared' || !latest.current) return;
+          if (answer.evaluated_at && evaluatedAfter(answer, read.seq, latest.current) < 0) return;
+          showClearance({ ...CLEARANCE_UNREAD, ends_at: shown.ends_at });
+          void send(null, READ_WAIT_MS);
+        } else if (answer.clearance === 'unavailable') unread();
         else if (landClearance(read, answer)) void send(null, READ_WAIT_MS);
       });
     };
     return send(due, firstWait).then(settled);
-  }, [athleteId, clearanceRefused, clearanceUnread, landClearance, sendClearance]);
+  }, [athleteId, clearanceRefused, clearanceUnread, landClearance, sendClearance, showClearance]);
   const readBoth = useCallback(async (signal: AbortSignal) => {
     const askedAt = Date.now();
     holdWaitingSince.current ??= moment();
