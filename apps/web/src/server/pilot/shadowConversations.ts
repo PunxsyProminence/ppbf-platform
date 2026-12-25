@@ -1631,6 +1631,12 @@ type PersonColumns<P extends string> = {
 const REVIEW_WORDS_WINDOW_MS = (168 + 1) * 60 * 60 * 1000;
 
 /**
+ * Taken off every reading instant: the question is stored a few milliseconds before the job it
+ * queues starts, and a minute covers that gap with room. It only ever makes a reading younger.
+ */
+const REVIEW_WORDS_MARGIN_MS = 60 * 1000;
+
+/**
  * The instant the list reads a ticket's age band at. ONE RULE: the earliest instant the words
  * behind the ticket can have been written, because age only goes up, so the earliest instant
  * gives the younger reading and a minor's words never read adult.
@@ -1645,16 +1651,19 @@ const REVIEW_WORDS_WINDOW_MS = (168 + 1) * 60 * 60 * 1000;
  *     conversation, when its row is still stored: no words in it are older than that.
  *  3. Otherwise (the chat was cleared before the ticket was written, or purged since),
  *     REVIEW_WORDS_WINDOW_MS before the ticket.
- * Then, when the ticket names a background job that is still stored (metadata.jobId, in the
- * ticket's own organization and account), the earlier of that instant and the job's own start.
- * The question is stored just before its job is queued, so the job's start is the question's
- * time to within milliseconds; the paired question can be later than that, when a second
- * question was stored while the job was pending. A job row is purged 30 days after it ends
- * (purgeTerminalShadowJobs, shadowJobQueue.ts) or with its chat; then steps 1-3 alone apply.
+ * Then, when the ticket names a background job (metadata.jobId, uuid-shaped), the earlier of
+ * that instant and the job's own start, read in the ticket's own organization and account. The
+ * question is stored just before its job is queued, so the job's start is the question's time to
+ * within milliseconds; the paired question can be later than that, when a second question was
+ * stored while the job was pending. When the job's row is gone (purged 30 days after it ends,
+ * purgeTerminalShadowJobs in shadowJobQueue.ts, or deleted with its chat), the conversation's
+ * start stands in for it, when that row is still stored: no question in it is older.
+ * Last, REVIEW_WORDS_MARGIN_MS (a minute) earlier than all of that.
  * The cost, in the direction OD-2026-10-04-010 sets (unknown age is treated as a minor's): a
  * background question asked before an 18th birthday and answered after it reads under 18, and so
- * does a ticket with no stored answer written within 169 hours of an 18th birthday or in a
- * conversation begun before it.
+ * do words written within a minute after an 18th birthday, a ticket with no stored answer written
+ * within 169 hours of one or in a conversation begun before it, and a ticket whose job row is gone
+ * in a conversation begun before it.
  */
 function reviewTicketWordsInstant(
   questionAt: Date | string | null,
@@ -1662,16 +1671,24 @@ function reviewTicketWordsInstant(
   conversationAt: Date | string | null,
   ticketAt: Date | string,
   jobAt: Date | string | null,
+  namesJob: boolean,
 ): Date {
   const words = answerAt !== null
     ? new Date(questionAt ?? conversationAt ?? answerAt)
     : conversationAt !== null
       ? new Date(conversationAt)
       : new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
-  return earlierOf(words, jobAt);
+  const jobStart = jobAt ?? (namesJob ? conversationAt : null);
+  return new Date(earlierOf(words, jobStart).getTime() - REVIEW_WORDS_MARGIN_MS);
 }
 
-/** The earlier of an instant and a background job's start, when the job is stored. */
+/** Whether a ticket names a background job: a uuid-shaped metadata.jobId, as the reads match it. */
+function namesBackgroundJob(metadata: Record<string, unknown> | null): boolean {
+  const jobId = metadata?.jobId;
+  return typeof jobId === 'string' && UUID_SHAPE.test(jobId);
+}
+
+/** The earlier of an instant and a background job's start (or what stands in for it), when known. */
 function earlierOf(words: Date, jobAt: Date | string | null): Date {
   if (jobAt === null) return words;
   const job = new Date(jobAt);
@@ -1825,6 +1842,7 @@ export async function listHumanReviews(
       row.person_athlete_dob,
       reviewTicketWordsInstant(
         row.question_created_at, row.answer_created_at, row.conversation_created_at, row.created_at, row.job_created_at,
+        namesBackgroundJob(row.metadata),
       ),
     ),
     reviewer_name: row.reviewed === true
@@ -1979,8 +1997,9 @@ export async function loadHumanReviewExchange(input: {
     // of the ticket's conversation (no question in it is older), read in the
     // ticket's own conversation and organization; else the answer's own time.
     // Then the earlier of that and the start of the background job the ticket
-    // names, when it is still stored: a second question stored while the job
-    // was pending is later than the question that queued it.
+    // names (a second question stored while the job was pending is later than
+    // the question that queued it), or the conversation's start when the job's
+    // row is gone; then a minute earlier (reviewTicketWordsInstant).
     const subject = await client.query<{ role: string; dob: string | null }>(
       `select a.role, to_char(ath.dob, 'YYYY-MM-DD') as dob
        from pilot.accounts a
@@ -1991,24 +2010,29 @@ export async function loadHumanReviewExchange(input: {
       [row.account_id, input.organizationId],
     );
     const subjectRow = subject.rows[0];
-    let wordsAt: Date = userRow?.created_at ?? assistantRow.created_at;
-    if (!userRow) {
+    const namesJob = namesBackgroundJob(row.metadata);
+    let jobAt: Date | null = null;
+    if (namesJob) {
+      const job = await client.query<{ created_at: Date }>(
+        `select created_at from pilot.shadow_jobs
+         where job_id = $1 and organization_id = $2 and account_id = $3`,
+        [row.metadata?.jobId, input.organizationId, row.account_id],
+      );
+      jobAt = job.rows[0]?.created_at ?? null;
+    }
+    let conversationAt: Date | null = null;
+    if (!userRow || (namesJob && jobAt === null)) {
       const conversation = await client.query<{ created_at: Date }>(
         `select created_at from pilot.shadow_chat_sessions
          where conversation_id = $1 and organization_id = $2`,
         [row.conversation_id, input.organizationId],
       );
-      wordsAt = conversation.rows[0]?.created_at ?? assistantRow.created_at;
+      conversationAt = conversation.rows[0]?.created_at ?? null;
     }
-    const namedJobId = row.metadata?.jobId;
-    if (typeof namedJobId === 'string' && UUID_SHAPE.test(namedJobId)) {
-      const job = await client.query<{ created_at: Date }>(
-        `select created_at from pilot.shadow_jobs
-         where job_id = $1 and organization_id = $2 and account_id = $3`,
-        [namedJobId, input.organizationId, row.account_id],
-      );
-      wordsAt = earlierOf(wordsAt, job.rows[0]?.created_at ?? null);
-    }
+    // The same rule as the list; the answer is stored here, so the ticket's own time is not used.
+    const wordsAt = reviewTicketWordsInstant(
+      userRow?.created_at ?? null, assistantRow.created_at, conversationAt, assistantRow.created_at, jobAt, namesJob,
+    );
     const ageBand: ShadowReviewSubjectAgeBand = subjectRow?.dob
       ? (isMinor(subjectRow.dob, wordsAt) ? 'under_18' : 'adult')
       : 'age_not_on_record';

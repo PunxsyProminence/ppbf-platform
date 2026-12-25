@@ -601,7 +601,7 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(audit.rows).toEqual([{ subject: ATHLETE }]);
   });
 
-  test("a background answer stored after an 18th birthday is read at its question's time, or its job's start when that is earlier, on the list and in the panel", async () => {
+  test("a background answer stored after an 18th birthday is read at its question's time, or its job's start (else, its row gone, the conversation's start) when earlier, a minute earlier still, on the list and in the panel", async () => {
     // 18 at 04:00Z on 2026-06-01. Background Heavy Bag: the question stored at 23:59 on 31 May,
     // the job's answer at 00:01 on the birthday, the ticket a minute later.
     const client = await freshDatabase('review_names_birthday_delayed');
@@ -664,31 +664,79 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     await client.query(
       `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
        values ('00000000-0000-4000-8000-0000000000e4', $2, $3, $4, 'user', 'the first question', null, '2026-06-01 03:59:00+00'),
-              ('00000000-0000-4000-8000-0000000000e5', $2, $3, $4, 'user', 'the second question', null, '2026-06-01 04:00:30+00'),
-              ($1, $2, $3, $4, 'assistant', 'the job answer', 'ok', '2026-06-01 04:01:00+00')`,
+              ('00000000-0000-4000-8000-0000000000e5', $2, $3, $4, 'user', 'the second question', null, '2026-06-01 04:01:30+00'),
+              ($1, $2, $3, $4, 'assistant', 'the job answer', 'ok', '2026-06-01 04:02:00+00')`,
       [pendingAnswerId, pendingConversationId, ORG_A, ATHLETE],
     );
     const pendingId = await queueHumanReview({
       ...ticket(ORG_A, ATHLETE, 'two questions around a job', { metadata: { assistantMessageId: pendingAnswerId, jobId: pendingJobId } }),
       conversationId: pendingConversationId,
     });
+    // One question and its answer, in a conversation begun before the birthday.
+    const exchangeAt = async (suffix: string, summary: string, askedAt: string, answeredAt: string, extra: Record<string, unknown>) => {
+      const convId = `00000000-0000-4000-8000-00000000${suffix}c`;
+      const answerId = `00000000-0000-4000-8000-00000000${suffix}a`;
+      await client.query(
+        `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+         values ($1, $2, $3, 'chat', '2026-05-31 20:00:00+00')`,
+        [convId, ORG_A, ATHLETE],
+      );
+      await client.query(
+        `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+         values ($5, $2, $3, $4, 'user', 'a question', null, $6),
+                ($1, $2, $3, $4, 'assistant', 'an answer', 'ok', $7)`,
+        [answerId, convId, ORG_A, ATHLETE, `00000000-0000-4000-8000-00000000${suffix}b`, askedAt, answeredAt],
+      );
+      return queueHumanReview({
+        ...ticket(ORG_A, ATHLETE, summary, { metadata: { assistantMessageId: answerId, ...extra } }),
+        conversationId: convId,
+      });
+    };
+    // The ticket names a job whose row is gone (purged): read at the conversation's start.
+    const goneJobId = await exchangeAt('0f1', 'job row gone', '2026-06-01 04:01:30+00', '2026-06-01 04:02:00+00', {
+      jobId: '00000000-0000-4000-8000-0000000000f9',
+    });
+    // A stored job queued past the minute after the birthday is used, not the conversation's
+    // start: it reads adult.
+    const laterJobId = '00000000-0000-4000-8000-0000000000fa';
+    await client.query(
+      `insert into pilot.shadow_jobs (job_id, job_type, organization_id, account_id, role, status, created_at, updated_at)
+       values ($1, 'heavy_bag_session', $2, $3, 'athlete', 'completed', '2026-06-01 04:01:30.5+00', '2026-06-01 04:02:00+00')`,
+      [laterJobId, ORG_A, ATHLETE],
+    );
+    const laterJobTicket = await exchangeAt('0f4', 'job after the birthday', '2026-06-01 04:01:30+00', '2026-06-01 04:02:00+00', {
+      jobId: laterJobId,
+    });
+    // Every reading is a minute earlier: within the minute after the birthday stays a minor's.
+    const withinId = await exchangeAt('0f2', 'within the minute', '2026-06-01 04:00:59.999+00', '2026-06-01 04:01:30+00', {});
+    const pastId = await exchangeAt('0f3', 'past the minute', '2026-06-01 04:01:00.001+00', '2026-06-01 04:01:30+00', {});
     await client.query(
       `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:02:00+00' where review_id = any($1::uuid[])`,
-      [[reviewId, loneId, pendingId]],
+      [[reviewId, loneId, pendingId, withinId, pastId]],
+    );
+    await client.query(
+      `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:03:00+00' where review_id = any($1::uuid[])`,
+      [[goneJobId, laterJobTicket]],
     );
 
     signIn(ADMIN_A, ORG_A);
     const reviews = (await list('?status=open')).body.reviews ?? [];
-    expect(Object.fromEntries(reviews.map((row) => [row.summary, row.account_age_band]))).toEqual({
+    const expected: Record<string, string> = {
       'delayed answer': 'under_18',
       'answer without its question': 'under_18',
       'two questions around a job': 'under_18',
-    });
+      'job row gone': 'under_18',
+      'job after the birthday': 'adult',
+      'within the minute': 'under_18',
+      'past the minute': 'adult',
+    };
+    expect(Object.fromEntries(reviews.map((row) => [row.summary, row.account_age_band]))).toEqual(expected);
     expect(Object.keys(reviews[0] ?? {})).not.toContain('question_created_at');
     expect(Object.keys(reviews[0] ?? {})).not.toContain('job_created_at');
-    for (const id of [reviewId, loneId, pendingId]) {
-      const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${id}`))).json();
-      expect({ id, subject: exchange.exchange.subject }).toEqual({ id, subject: { role: 'athlete', ageBand: 'under_18' } });
+    for (const review of reviews) {
+      const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${review.review_id}`))).json();
+      expect({ summary: review.summary, subject: exchange.exchange.subject })
+        .toEqual({ summary: review.summary, subject: { role: 'athlete', ageBand: expected[review.summary as string] } });
       expectNoLoginOrAccountId(exchange);
     }
   });
@@ -737,17 +785,20 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     const begunBefore = await queueHumanReview({
       ...ticket(ORG_A, ATHLETE, 'conversation begun before'), conversationId: '00000000-0000-4000-8000-00000000d003',
     });
-    await conversation('00000000-0000-4000-8000-00000000d004', '2026-06-01 04:00:30+00');
+    // Every reading is a minute earlier: begun just past the minute after the birthday reads adult.
+    await conversation('00000000-0000-4000-8000-00000000d004', '2026-06-01 04:01:00.001+00');
     const begunAfter = await queueHumanReview({
       ...ticket(ORG_A, ATHLETE, 'conversation begun after'), conversationId: '00000000-0000-4000-8000-00000000d004',
     });
-    for (const reviewId of [purged, cleared, begunBefore, begunAfter]) await stamp(reviewId, '2026-06-01 04:01:00+00');
+    for (const reviewId of [purged, cleared, begunBefore]) await stamp(reviewId, '2026-06-01 04:01:00+00');
+    await stamp(begunAfter, '2026-06-01 04:02:00+00');
 
-    // Nothing stored: read 169 hours (the longest job life, 168, plus an hour) before the ticket.
+    // Nothing stored: read 169 hours (the longest job life, 168, plus an hour) and a minute before
+    // the ticket.
     const dayLater = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, a day later'));
     await stamp(dayLater, '2026-06-02 04:00:01+00');
     const pastWindow = await queueHumanReview(ticket(ORG_A, ATHLETE, 'gone, past the window'));
-    await stamp(pastWindow, '2026-06-08 05:00:01+00');
+    await stamp(pastWindow, '2026-06-08 05:01:00.001+00');
 
     const stored = await client.query(
       'select summary, conversation_id from pilot.shadow_human_review_queue where review_id = any($1::uuid[]) order by summary',

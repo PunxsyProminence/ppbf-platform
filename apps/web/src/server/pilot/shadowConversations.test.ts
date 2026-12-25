@@ -518,7 +518,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     expect(params[4]).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
   });
 
-  it("reads the age band at the named answer's question (else the conversation's start, else the answer), or the named job's start when earlier, as the exchange panel does, so the night before an 18th birthday stays a minor's", async () => {
+  it("reads the age band at the named answer's question (else the conversation's start, else the answer), or the named job's start (else, its row gone, the conversation's start) when earlier, then a minute earlier, as the exchange panel does, so the night before an 18th birthday stays a minor's", async () => {
     // 18 on 2026-06-01 in the gym's zone (America/New_York, EDT, UTC-4): the answer is at 23:59 on
     // 31 May, the ticket written two minutes later, at 00:01 on the birthday. The exchange panel
     // reads the answer's time (loadHumanReviewExchange); so must the list.
@@ -549,12 +549,22 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         conversation_created_at: new Date('2026-05-31T20:00:00Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
+      // Every reading is a minute earlier: words within a minute after the birthday stay a
+      // minor's, and words just past that minute read adult.
+      row({
+        review_id: 'question-within-the-minute',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:00:59.999Z'),
+        answer_created_at: new Date('2026-06-01T04:01:30Z'),
+        created_at: new Date('2026-06-01T04:02:00Z'),
+      }),
       row({
         review_id: 'question-after',
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
-        question_created_at: new Date('2026-06-01T04:00:30Z'),
-        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        question_created_at: new Date('2026-06-01T04:01:00.001Z'),
+        answer_created_at: new Date('2026-06-01T04:01:30Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
       // Two questions around a pending job: the first queued the job at 23:59 (job start a moment
@@ -562,22 +572,59 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       // question is the second; the job's start is earlier, so the band is read there.
       row({
         review_id: 'second-question-pending-job',
+        metadata: { jobId: 'f1f1f1f1-2222-4333-8444-555555555555' },
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
-        question_created_at: new Date('2026-06-01T04:00:30Z'),
-        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        question_created_at: new Date('2026-06-01T04:01:30Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
         job_created_at: new Date('2026-06-01T03:59:00.500Z'),
-        created_at: new Date('2026-06-01T04:02:00Z'),
+        conversation_created_at: new Date('2026-05-31T20:00:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
       }),
       // A job started after its paired question changes nothing: the earlier of the two.
       row({
         review_id: 'job-after-question',
+        metadata: { jobId: 'f1f1f1f1-2222-4333-8444-555555555555' },
         person_athlete_name: 'Sample Athlete',
         person_athlete_dob: '2008-06-01',
         question_created_at: new Date('2026-06-01T03:59:00Z'),
-        answer_created_at: new Date('2026-06-01T04:01:00Z'),
-        job_created_at: new Date('2026-06-01T04:00:30Z'),
-        created_at: new Date('2026-06-01T04:02:00Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
+        job_created_at: new Date('2026-06-01T04:01:30Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
+      }),
+      // A stored job is used, not the conversation's start: one queued past the minute after the
+      // birthday, in a conversation begun before it, reads adult.
+      row({
+        review_id: 'job-stored-after-birthday',
+        metadata: { jobId: 'f1f1f1f1-2222-4333-8444-555555555555' },
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:01:30Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
+        job_created_at: new Date('2026-06-01T04:01:30.500Z'),
+        conversation_created_at: new Date('2026-05-31T20:00:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
+      }),
+      // The ticket names a job whose row is gone (purged): the conversation's start stands in.
+      row({
+        review_id: 'job-row-gone',
+        metadata: { jobId: 'f1f1f1f1-2222-4333-8444-555555555555' },
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:01:30Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
+        conversation_created_at: new Date('2026-05-31T20:00:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
+      }),
+      // The same ticket naming no job: the paired question rules.
+      row({
+        review_id: 'no-job-named',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:01:30Z'),
+        answer_created_at: new Date('2026-06-01T04:02:00Z'),
+        conversation_created_at: new Date('2026-05-31T20:00:00Z'),
+        created_at: new Date('2026-06-01T04:03:00Z'),
       }),
       // With no stored answer, the job's start still counts when it is earlier than the window.
       row({
@@ -593,17 +640,21 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['edge', 'under_18'],
       ['delayed-answer', 'under_18'],
       ['answer-no-question', 'under_18'],
+      ['question-within-the-minute', 'under_18'],
       ['question-after', 'adult'],
       ['second-question-pending-job', 'under_18'],
       ['job-after-question', 'under_18'],
+      ['job-stored-after-birthday', 'adult'],
+      ['job-row-gone', 'under_18'],
+      ['no-job-named', 'adult'],
       ['gone-job-earlier', 'under_18'],
     ]);
     expect(Object.keys(reviews[1])).not.toContain('question_created_at');
-    expect(Object.keys(reviews[4])).not.toContain('job_created_at');
+    expect(Object.keys(reviews[5])).not.toContain('job_created_at');
     expect(Object.keys(reviews[0])).not.toContain('answer_created_at');
   });
 
-  it('with no stored answer, reads the band at the earliest instant the words can be: the conversation start, else 169 h before the ticket', async () => {
+  it('with no stored answer, reads the band at the earliest instant the words can be: the conversation start, else 169 h before the ticket, and a minute earlier still', async () => {
     // 18 at 04:00Z on 2026-06-01 (midnight in the gym's zone). Every ticket here names no stored answer.
     const edge = (review_id: string, overrides: Record<string, unknown>) => row({
       review_id, person_athlete_name: 'Sample Athlete', person_athlete_dob: '2008-06-01', answer_created_at: null, ...overrides,
@@ -611,21 +662,25 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     mockedQuery.mockResolvedValueOnce([
       // The conversation is still stored: no words in it are older than its start.
       edge('conversation-before', { conversation_created_at: new Date('2026-05-31T20:00:00Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
-      edge('conversation-after', { conversation_created_at: new Date('2026-06-01T04:00:30Z'), created_at: new Date('2026-06-01T04:01:00Z') }),
-      // Cleared or purged: nothing stored says when, so the longest job life (168 h) plus an hour
-      // before the ticket.
+      edge('conversation-within-the-minute', { conversation_created_at: new Date('2026-06-01T04:00:59.999Z'), created_at: new Date('2026-06-01T04:02:00Z') }),
+      edge('conversation-after', { conversation_created_at: new Date('2026-06-01T04:01:00.001Z'), created_at: new Date('2026-06-01T04:02:00Z') }),
+      // Cleared or purged: nothing stored says when, so the longest job life (168 h) plus an hour,
+      // and the minute, before the ticket.
       edge('gone-within-a-day', { created_at: new Date('2026-06-01T04:01:00Z') }),
       edge('gone-two-days-on', { created_at: new Date('2026-06-03T04:01:00Z') }),
       edge('gone-just-within', { created_at: new Date('2026-06-08T04:59:59Z') }),
-      edge('gone-past-the-window', { created_at: new Date('2026-06-08T05:00:01Z') }),
+      edge('gone-within-the-minute', { created_at: new Date('2026-06-08T05:00:59.999Z') }),
+      edge('gone-past-the-window', { created_at: new Date('2026-06-08T05:01:00.001Z') }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
     expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
       ['conversation-before', 'under_18'],
+      ['conversation-within-the-minute', 'under_18'],
       ['conversation-after', 'adult'],
       ['gone-within-a-day', 'under_18'],
       ['gone-two-days-on', 'under_18'],
       ['gone-just-within', 'under_18'],
+      ['gone-within-the-minute', 'under_18'],
       ['gone-past-the-window', 'adult'],
     ]);
     expect(Object.keys(reviews[0])).not.toContain('conversation_created_at');
@@ -882,13 +937,13 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
 
   it("two questions around a pending job: read at the job's start, the earlier one, in the ticket's own organization and account", async () => {
     // 18 at 04:00Z on 2026-06-01. The first question queued the job at 03:59Z; a second question
-    // was stored at 04:00:30Z while the job was pending; the job's answer came at 04:01Z. The
+    // was stored at 04:01:30Z while the job was pending; the job's answer came at 04:02Z. The
     // paired question is the second.
     const JOB_ID = 'f1f1f1f1-2222-4333-8444-555555555555';
     const client = clientReturning([
       [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID, jobId: JOB_ID })]],
-      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:00Z') }]],
-      [/role = 'user'/, [{ message_id: USER_ID, content: 'second question', created_at: new Date('2026-06-01T04:00:30Z') }]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }]],
+      [/role = 'user'/, [{ message_id: USER_ID, content: 'second question', created_at: new Date('2026-06-01T04:01:30Z') }]],
       [/from pilot\.shadow_jobs/, [{ created_at: new Date('2026-06-01T03:59:00.500Z') }]],
       [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
     ]);
@@ -902,19 +957,56 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
     expect(jobRead?.params).toEqual([JOB_ID, 'org-a', 'athlete-9']);
   });
 
-  it('with no stored job, or a job id that is not uuid-shaped, the paired question rules', async () => {
-    for (const jobId of ['f1f1f1f1-2222-4333-8444-555555555555', 'not-a-uuid']) {
+  it("a stored job queued past the minute after an 18th birthday reads adult: the job is used, not the conversation's start", async () => {
+    const client = clientReturning([
+      [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID, jobId: 'f1f1f1f1-2222-4333-8444-555555555555' })]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }]],
+      [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date('2026-06-01T04:01:30Z') }]],
+      [/from pilot\.shadow_jobs/, [{ created_at: new Date('2026-06-01T04:01:30.500Z') }]],
+      [/from pilot\.shadow_chat_sessions/, [{ created_at: new Date('2026-05-31T20:00:00Z') }]],
+      [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+    ]);
+    const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+    expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'adult' } });
+    expect(client.query.mock.calls.filter(([sql]) => String(sql).includes('from pilot.shadow_chat_sessions'))).toEqual([]);
+  });
+
+  it("a named job whose row is gone reads at the conversation's start; a job id that is not uuid-shaped is ignored", async () => {
+    // 18 at 04:00Z on 2026-06-01. The question is at 04:01:30Z, past the minute; the conversation
+    // began at 20:00Z on 31 May.
+    for (const [jobId, band, sessionReads] of [
+      ['f1f1f1f1-2222-4333-8444-555555555555', 'under_18', 1],
+      ['not-a-uuid', 'adult', 0],
+    ] as const) {
       mockedWriteAudit.mockClear();
       const client = clientReturning([
         [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID, jobId })]],
-        [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:00Z') }]],
-        [/role = 'user'/, [{ message_id: USER_ID, content: 'second question', created_at: new Date('2026-06-01T04:00:30Z') }]],
+        [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:02:00Z') }]],
+        [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date('2026-06-01T04:01:30Z') }]],
+        [/from pilot\.shadow_chat_sessions/, [{ created_at: new Date('2026-05-31T20:00:00Z') }]],
         [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
       ]);
       const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
-      expect({ jobId, result }).toMatchObject({ jobId, result: { recorded: true, subject: { ageBand: 'adult' } } });
-      const jobReads = client.query.mock.calls.filter(([sql]) => String(sql).includes('from pilot.shadow_jobs'));
-      expect({ jobId, reads: jobReads.length }).toEqual({ jobId, reads: jobId === 'not-a-uuid' ? 0 : 1 });
+      expect({ jobId, result }).toMatchObject({ jobId, result: { recorded: true, subject: { ageBand: band } } });
+      const calls = client.query.mock.calls.map(([sql, params]) => ({ sql: String(sql), params: params ?? [] }));
+      expect({ jobId, jobReads: calls.filter((c) => c.sql.includes('from pilot.shadow_jobs')).length })
+        .toEqual({ jobId, jobReads: sessionReads });
+      const sessionRead = calls.find((c) => c.sql.includes('from pilot.shadow_chat_sessions'));
+      expect({ jobId, sessionRead: sessionRead?.params ?? null })
+        .toEqual({ jobId, sessionRead: sessionReads ? [CONVERSATION_ID, 'org-a'] : null });
+    }
+  });
+
+  it('reads a minute earlier than the paired question: within the minute after an 18th birthday is a minor\'s, past it adult', async () => {
+    for (const [askedAt, band] of [['2026-06-01T04:00:59.999Z', 'under_18'], ['2026-06-01T04:01:00.001Z', 'adult']] as const) {
+      clientReturning([
+        [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID })]],
+        [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:30Z') }]],
+        [/role = 'user'/, [{ message_id: USER_ID, content: 'question', created_at: new Date(askedAt) }]],
+        [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+      ]);
+      const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+      expect({ askedAt, result }).toMatchObject({ askedAt, result: { recorded: true, subject: { ageBand: band } } });
     }
   });
 
