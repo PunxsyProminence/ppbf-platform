@@ -2,9 +2,11 @@
 
 import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { apiBase } from '@/lib/apiBase';
 import { useOrganizationProfile } from '@/components/OrganizationProfileProvider';
+import { sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 
 /**
@@ -60,10 +62,27 @@ export default function WallOfNames() {
   const [board, setBoard] = useState<WallBoard | null>(null);
   const [state, setState] = useState<LoadState>('loading');
 
+  // MEMBERS ONLY, and membership can end while the wall is open (F12-01). The
+  // names come down when the session changes and when the person leaves or comes
+  // back to the tab, and go up again only on the server's fresh answer.
   useEffect(() => {
-    const controller = new AbortController();
+    let request: AbortController | null = null;
 
-    void (async () => {
+    // Takes the names down and makes any answer still on its way worthless.
+    const clear = () => {
+      request?.abort();
+      request = null;
+      setBoard(null);
+      setState('loading');
+    };
+
+    const read = async () => {
+      clear();
+      // A tab nobody is looking at asks when it is next shown.
+      if (document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      request = controller;
+      let next: WallBoard | null = null;
       try {
         const response = await fetch(`${apiBase()}/api/pilot/wall-of-names`, {
           method: 'GET',
@@ -71,19 +90,45 @@ export default function WallOfNames() {
           cache: 'no-store',
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error('unavailable');
-        const payload = (await response.json()) as { ok?: boolean; board?: WallBoard };
-        if (payload.ok !== true || !payload.board) throw new Error('unavailable');
-        setBoard(payload.board);
-        setState('ready');
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setBoard(null);
-        setState('failed');
+        const payload = (response.ok ? await response.json() : null) as { ok?: boolean; board?: WallBoard } | null;
+        if (payload?.ok === true && payload.board) next = payload.board;
+      } catch {
+        // No answer: no names.
       }
-    })();
+      if (controller.signal.aborted) return;
+      setBoard(next);
+      setState(next ? 'ready' : 'failed');
+    };
 
-    return () => controller.abort();
+    // While a change is still running the old session may yet answer, so wait
+    // for its end. If that never comes, the next return reads.
+    const onSessionNotice = () => {
+      if (sessionChanging()) clear();
+      else void read();
+    };
+    const onReturn = () => void read();
+    // Flushed: the browser may freeze the page the moment the handler returns,
+    // and would show it again exactly as it was.
+    const onLeave = () => flushSync(clear);
+    const onVisibility = () => (document.visibilityState === 'hidden' ? onLeave() : onReturn());
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) onReturn();
+    };
+
+    const unsubscribe = subscribeSessionChange(onSessionNotice);
+    void read();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pagehide', onLeave);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      request?.abort();
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, []);
 
   const span = board && board.first_year !== null && board.last_year !== null

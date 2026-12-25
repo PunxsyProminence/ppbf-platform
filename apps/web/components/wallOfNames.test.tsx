@@ -4,11 +4,20 @@
 
 import { act, render, screen } from '@testing-library/react';
 
+import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
+
 import WallOfNames from './WallOfNames';
 
 const originalFetch = global.fetch;
+let visibility: DocumentVisibilityState = 'visible';
+
+beforeEach(() => {
+  visibility = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+});
 
 afterEach(() => {
+  resetSessionChangedForTests();
   global.fetch = originalFetch;
   jest.clearAllMocks();
 });
@@ -146,5 +155,149 @@ describe('the wall of names on screen', () => {
   it('says what the year actually means, because the platform does not know when anybody walked in', async () => {
     await renderWall({ body: { ok: true, board: board() } });
     expect(screen.getByText(/plenty of people trained here long before any of this existed/i)).toBeTruthy();
+  });
+});
+
+/**
+ * F12-01. A member who stops being one while the wall is open: the names must
+ * not outlive the membership that allowed them.
+ */
+describe('the names come down when the session may have changed', () => {
+  type Answer = { status: number; body?: unknown };
+  const allowed: Answer = { status: 200, body: { ok: true, board: board() } };
+  const refused: Answer = { status: 403, body: { error: 'Forbidden' } };
+
+  // Each read waits here until the test answers it, in whatever order it likes.
+  // Abort is ignored on purpose: a late answer still arrives, and must be dropped.
+  let waiting: Array<(answer: Answer | Error) => void> = [];
+
+  async function answer(index: number, what: Answer | Error) {
+    await act(async () => waiting[index](what));
+  }
+
+  async function openWall() {
+    waiting = [];
+    global.fetch = jest.fn(() => new Promise((resolve, reject) => {
+      waiting.push((what) => (what instanceof Error
+        ? reject(what)
+        : resolve({ ok: what.status === 200, status: what.status, json: async () => what.body })));
+    })) as unknown as typeof fetch;
+    const view = render(<WallOfNames />);
+    await answer(0, allowed);
+    expect(screen.getByText('A.D.')).toBeTruthy();
+    return view;
+  }
+
+  function show(state: DocumentVisibilityState) {
+    visibility = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+
+  function restoredFromBackForwardCache() {
+    const event = new Event('pageshow');
+    Object.defineProperty(event, 'persisted', { value: true });
+    window.dispatchEvent(event);
+  }
+
+  const noNames = () => {
+    expect(screen.queryByText('A.D.')).toBeNull();
+    expect(screen.queryByText('B.K.')).toBeNull();
+  };
+
+  it.each([
+    ['a session-change notice', () => announceSessionChange()],
+    ['the tab being shown again', () => show('visible')],
+    ['the window taking focus', () => window.dispatchEvent(new Event('focus'))],
+    ['a Back/Forward restore', restoredFromBackForwardCache],
+  ])('lost membership: %s takes the names down at once, and a refusal keeps them down', async (_what, happen) => {
+    await openWall();
+
+    act(() => happen());
+    noNames();
+    expect(waiting).toHaveLength(2);
+
+    await answer(1, refused);
+    noNames();
+    expect(screen.getByText('The wall did not load')).toBeTruthy();
+  });
+
+  it('still a member: the wall comes back on the fresh answer', async () => {
+    await openWall();
+    act(() => announceSessionChange());
+    noNames();
+    await answer(1, allowed);
+    expect(screen.getByText('A.D.')).toBeTruthy();
+  });
+
+  it('a read that fails outright shows no names', async () => {
+    await openWall();
+    act(() => announceSessionChange());
+    await answer(1, new Error('network'));
+    noNames();
+    expect(screen.getByText('The wall did not load')).toBeTruthy();
+  });
+
+  it('drops an answer that arrives after a later read began', async () => {
+    await openWall();
+    act(() => announceSessionChange());
+    act(() => announceSessionChange());
+    await answer(2, refused);
+    await answer(1, allowed);
+    noNames();
+    expect(screen.getByText('The wall did not load')).toBeTruthy();
+  });
+
+  it('waits for a sign-out to end before it asks again', async () => {
+    await openWall();
+    let finish!: () => void;
+    let change!: Promise<void>;
+    act(() => {
+      change = changingSession(new Promise<void>((resolve) => { finish = resolve; }));
+    });
+    noNames();
+    expect(waiting).toHaveLength(1);
+
+    await act(async () => {
+      finish();
+      await change;
+    });
+    expect(waiting).toHaveLength(2);
+    await answer(1, refused);
+    noNames();
+  });
+
+  it.each([
+    ['hidden', () => show('hidden')],
+    ['left', () => window.dispatchEvent(new Event('pagehide'))],
+  ])('a tab that is %s holds no names and asks for none', async (_what, leave) => {
+    await openWall();
+    act(() => {
+      leave();
+      // Inside act(), before it flushes anything: the names must be gone when
+      // the handler returns, since the browser may freeze the page right after.
+      noNames();
+    });
+    expect(waiting).toHaveLength(1);
+  });
+
+  it('a session change behind a hidden tab asks nothing until the tab is shown', async () => {
+    await openWall();
+    act(() => show('hidden'));
+    act(() => announceSessionChange());
+    expect(waiting).toHaveLength(1);
+    act(() => show('visible'));
+    expect(waiting).toHaveLength(2);
+  });
+
+  it('stops listening once the page is closed', async () => {
+    const { unmount } = await openWall();
+    unmount();
+    act(() => {
+      announceSessionChange();
+      show('visible');
+      window.dispatchEvent(new Event('focus'));
+      restoredFromBackForwardCache();
+    });
+    expect(waiting).toHaveLength(1);
   });
 });
