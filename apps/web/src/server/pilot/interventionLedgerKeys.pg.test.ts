@@ -381,6 +381,34 @@ describe('what the lesson reader is given', () => {
     });
   });
 
+  test('with the exact body the live console keeps and sends late (its own tests pin it), then a close on The Work, no gap is left', async () => {
+    const protocol = await send(protocols.POST, PROTOCOLS, 'POST', {
+      title: 'Fixture protocol', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture', intended_task_context: '',
+      expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',
+      athlete_id: ATHLETE, intended_exposure: {}, behaviour_key: 'late_reset',
+    });
+    const late = 15 * 60_000;
+    const sentAt = Date.now();
+    const started = await send(executions.POST, EXECUTIONS, 'POST', {
+      athlete_id: ATHLETE, protocol_id: protocol.body.item?.protocol_id, session_run_id: RUN, request_key: randomUUID(), made_by_account_id: COACH,
+      trained_task_context_key: OPEN_SPARRING, decision_id: decisionId, started_ms_ago: late,
+    });
+    expect(started.status).toBe(200);
+    const tapped = new Date(String(started.body.item?.actual_start)).getTime();
+    expect(tapped).toBeGreaterThanOrEqual(sentAt - late);
+    expect(tapped).toBeLessThanOrEqual(Date.now() - late);
+    const closed = await send(executions.PATCH, EXECUTIONS, 'PATCH', {
+      action: 'close', execution_id: started.body.item?.execution_id, expected_row_version: started.body.item?.row_version,
+      outcome: 'completed', deviation_reason: '', adherence: 'delivered_as_planned', trained_context: 'controlled', deviations: '',
+      stop_change_reason: '', notes: '', actual_exposure: {},
+    });
+    expect(closed.status).toBe(200);
+    expect(await lessonOf(closed.body.item?.execution_id)).toMatchObject({
+      gaps: [],
+      intervention: { behaviourKey: 'late_reset', trainedTaskContextKey: OPEN_SPARRING, decisionId },
+    });
+  });
+
   test('the bodies the screens sent before these fields existed write the same row, with nothing made up', async () => {
     const protocol = await fileProtocol({});
     expect(await behaviourOf(protocol.body.item?.protocol_id)).toBeNull();

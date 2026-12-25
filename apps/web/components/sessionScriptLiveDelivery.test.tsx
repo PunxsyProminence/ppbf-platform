@@ -120,6 +120,8 @@ interface Handlers {
   runsGet?: (init?: RequestInit) => Response | Promise<Response>;
   athletes?: () => Response | Promise<Response>;
   protocols?: () => Response | Promise<Response>;
+  /** GET /api/pilot/shadow/decisions?athleteId=: what a log may name as the decision behind it. */
+  decisions?: (url: string) => Response | Promise<Response>;
   logPost?: (body: Record<string, unknown>) => Response | Promise<Response>;
   /** GET of the intervention ledger for one athlete (the before picture and the recovery read). */
   logGet?: () => Response | Promise<Response>;
@@ -161,6 +163,9 @@ function mockFetch(handlers: Handlers = {}) {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       if (handlers.logPost) return handlers.logPost(body);
       return jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } });
+    }
+    if (url.includes('/api/pilot/shadow/decisions')) {
+      return handlers.decisions ? handlers.decisions(url) : jsonResponse({ ok: true, decisions: [] });
     }
     if (url.includes('/api/pilot/athletes/list')) {
       return handlers.athletes ? handlers.athletes() : jsonResponse({ items: DEFAULT_LOG_ATHLETES });
@@ -1191,6 +1196,91 @@ describe('logging an intervention against this run', () => {
     expect(await screen.findByText(/athlete roster could not be loaded/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Log intervention' })).toBeDisabled();
   });
+
+  describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
+    const SETTING = 'Setting trained in (optional)';
+    const DECISION = 'Decision behind this (optional)';
+    const pick = (label: string, value: string) => act(async () => {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    });
+    const log = () => act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Log intervention' }));
+    });
+    const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+    const decisions = () => jsonResponse({
+      ok: true,
+      decisions: [{ decision_id: 'd-1', decision_text: 'Hold the guard work', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }],
+    });
+    async function openPanel(handlers: Handlers = {}) {
+      const { fetchMock } = await renderLive(liveRun(), { decisions, ...handlers });
+      fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
+      await screen.findByLabelText('Athlete');
+      await pick('Athlete', 'ath-1');
+      await pick('Protocol', 'proto-1');
+      return fetchMock;
+    }
+
+    it('opens with nothing answered, and what the coach answered is sent', async () => {
+      const fetchMock = await openPanel();
+      expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', '', '']);
+      await pick(SETTING, 'context:technical_sparring');
+      await pick(DECISION, 'd-1');
+      await pick('When it started', 'earlier');
+      await pick('Started at (gym time)', '2026-08-15T17:30');
+      await log();
+      expect(logPostCalls(fetchMock)).toEqual([{
+        athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String),
+        trained_task_context_key: 'context:technical_sparring', decision_id: 'd-1', actual_start: '2026-08-15T17:30',
+      }]);
+      expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', '', '']);
+    });
+
+    it('"Earlier" with no time is stopped on the page', async () => {
+      const fetchMock = await openPanel();
+      await pick('When it started', 'earlier');
+      await log();
+      expect(logPostCalls(fetchMock)).toHaveLength(0);
+      expect(screen.getByRole('alert')).toHaveTextContent('Say when it started');
+    });
+
+    it('"Now" is the tap: the wait for the before picture is counted', async () => {
+      let clock = 1_000;
+      jest.spyOn(performance, 'now').mockImplementation(() => clock);
+      const fetchMock = await openPanel({ logGet: () => { clock += 2_500; return jsonResponse({ items: [] }); } });
+      await pick('When it started', 'now');
+      await log();
+      expect(logPostCalls(fetchMock)[0].started_ms_ago).toBe(2_500);
+    });
+
+    it('a decision picked for one athlete is dropped when another is chosen', async () => {
+      const fetchMock = await openPanel({
+        athletes: () => jsonResponse({ items: [...DEFAULT_LOG_ATHLETES, { athlete_id: 'ath-2', full_name: 'Sam K.' }] }),
+      });
+      await pick(DECISION, 'd-1');
+      await pick('Athlete', 'ath-2');
+      expect(valueOf(DECISION)).toBe('');
+      await pick('Protocol', 'proto-1');
+      await log();
+      expect(logPostCalls(fetchMock)[0]).not.toHaveProperty('decision_id');
+    });
+
+    it('a "Now" before the session began is said in words, and the answers stay to be changed', async () => {
+      await openPanel({ logPost: () => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400) });
+      await pick('When it started', 'now');
+      await log();
+      expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began. Log it again, or choose Not answered');
+      expect(screen.getByRole('alert')).not.toHaveTextContent('started_ms_ago');
+      expect(valueOf('When it started')).toBe('now');
+    });
+
+    it.each([['now', true], ['', false]])('a log answered with an earlier tap\'s record says so only when it said "Now" (%s)', async (when, said) => {
+      await openPanel({ logPost: () => jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' }, replayed: true }) });
+      if (when) await pick('When it started', when);
+      await log();
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(screen.queryByText(/already logged by an earlier tap/) !== null).toBe(said);
+    });
+  });
 });
 
 describe('readiness is not presence', () => {
@@ -1955,7 +2045,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     });
     await openLog();
     await logWith('proto-1');
-    expect(screen.getByRole('alert')).toHaveTextContent('This request was already used to log a different intervention.');
+    expect(screen.getByRole('alert')).toHaveTextContent('This was already logged by an earlier tap, with the answers given then, so nothing new was logged.');
     await logWith('proto-1');
     const sent = logPostCalls(fetchMock);
     expect(sent).toHaveLength(2);
@@ -3129,6 +3219,97 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(logPostCalls(fetchMock)).toHaveLength(3);
     expect(keys.size).toBe(1);
     expect(screen.getAllByText('logged')).toHaveLength(1);
+  });
+
+  describe('a kept log and what the coach said about its start (SHADOW-LEDGER-1)', () => {
+    const LOGGED = { item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } };
+    const REUSED = () => jsonResponse({ error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, false, 409);
+    async function open(logPost: Handlers['logPost'], logGet?: Handlers['logGet']) {
+      jest.useFakeTimers();
+      const { fetchMock } = await renderKept(liveRun(), { logPost, logGet });
+      fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
+      await wait(0);
+      return fetchMock;
+    }
+    async function log(when: string, setting = '') {
+      const pick = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      pick('Athlete', 'ath-1');
+      pick('Protocol', 'proto-1');
+      pick('Setting trained in (optional)', setting);
+      pick('When it started', when);
+      await tap('Log intervention');
+    }
+    /** Lost the first `lost` times, then answered by `then`. */
+    const lostThen = (lost: number, then: () => Response) => {
+      let posts = 0;
+      return () => {
+        posts += 1;
+        if (posts <= lost) throw new TypeError('Failed to fetch');
+        return then();
+      };
+    };
+
+    it('sent late, "Now" is still the tap, and the setting goes with every send', async () => {
+      const fetchMock = await open(lostThen(1, () => jsonResponse(LOGGED)));
+      await log('now', 'context:open_floor');
+      // Kept: the next log is answered afresh.
+      expect((screen.getByLabelText('When it started') as HTMLSelectElement).value).toBe('');
+      await wait(RESEND_MS);
+      const [first, resent] = logPostCalls(fetchMock);
+      expect(first.started_ms_ago).toBeLessThan(1_000);
+      expect(resent.started_ms_ago).toBeGreaterThanOrEqual(RESEND_MS);
+      expect(resent.started_ms_ago).toBeLessThan(RESEND_MS + 1_000);
+      expect(resent).toMatchObject({ trained_task_context_key: 'context:open_floor', request_key: first.request_key });
+      // Its own resend answered with its own record is no news.
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('a tap that has waited past what the queue counts sends no start, never a wrong one', async () => {
+      const fetchMock = await open(lostThen(1, () => jsonResponse(LOGGED)));
+      const now = Date.now();
+      await log('now');
+      jest.setSystemTime(now + 25 * 60 * 60 * 1000);
+      await wait(RESEND_MS);
+      const sent = logPostCalls(fetchMock);
+      expect(sent[0]).toHaveProperty('started_ms_ago');
+      expect(sent[sent.length - 1]).not.toHaveProperty('started_ms_ago');
+    });
+
+    it.each([
+      ['refused for its other answers', '', 'context:open_floor', REUSED],
+      ['answered with the first one\'s record', 'now', '', () => jsonResponse({ ...LOGGED, replayed: true })],
+    ])('a second log of the pair, %s: the coach is told, and it is listed once', async (_what, when, setting, second) => {
+      let landed = false;
+      const fetchMock = await open(lostThen(1, () => {
+        if (landed) return second();
+        landed = true;
+        return jsonResponse(LOGGED);
+      }));
+      await log('');
+      await log(when, setting);
+      await wait(RESEND_MS);
+      expect(logPostCalls(fetchMock)).toHaveLength(3);
+      expect(screen.getByText(/already logged by an earlier tap/)).toBeInTheDocument();
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(waitingLine()).toBeNull();
+    });
+
+    it('a log whose resend is refused for its other answers is not taken for the one its key names', async () => {
+      let key: unknown;
+      await open((body) => {
+        if (key === undefined) {
+          key = body.request_key;
+          throw new TypeError('Failed to fetch');
+        }
+        return REUSED();
+      }, () => jsonResponse({
+        items: [{ ...LOGGED.item, session_run_id: 'ssrun_1', protocol_id: 'proto-1', request_key: key, version: 2, recorded_by_account_id: 'acct-a' }],
+      }));
+      await log('now', 'context:open_floor');
+      await wait(RESEND_MS);
+      expect(screen.getByText(/already logged by an earlier tap/)).toBeInTheDocument();
+      expect(waitingLine()).toBeNull();
+    });
   });
 
   // #2182: a here tap still waiting is in the box a finish records (Codex P1), while the no-shows offer

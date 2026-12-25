@@ -22,6 +22,7 @@ import { BlockKindIcon, blockKindWord } from '@/components/blockKindIcons';
 import SessionRunPresence from '@/components/SessionRunPresence';
 import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import SessionNoShows from '@/components/SessionNoShows';
+import InterventionStartFields, { type InterventionStart } from '@/components/InterventionStartFields';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import SessionContactLevels, {
   NO_CHOICES,
@@ -225,6 +226,27 @@ const LOG_SAVED = 'No clear answer came back, but the server shows the intervent
 // by Overwatch for lane L55.
 const LOG_NOT_SAVED = 'No clear answer came back, and the server does not show the intervention yet. Try again -- it will not be logged twice.';
 const LOG_UNCHECKED = 'No clear answer came back and the server could not be checked. Check The Work before logging it again.';
+// A tap whose key had already logged the pair with other answers (SHADOW-LEDGER-1, PROPOSED words).
+const LOG_ALREADY = 'This was already logged by an earlier tap, with the answers given then, so nothing new was logged. '
+  + 'If its setting or start time is wrong, correct it on The Work. Its decision cannot be changed.';
+// The server's refusals of a start time, in words for a coach.
+const LOG_REFUSALS: Readonly<Record<string, string>> = {
+  'started_ms_ago puts the start before this live session began.':
+    'The intervention was not logged: "Now" fell before this session began. Log it again, or choose Not answered for when it started.',
+};
+const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
+/** The most a tap can have waited and still say when it was: the queue counts no further. */
+const TAP_AGE_MAX_MS = 24 * 60 * 60 * 1000;
+
+/** What the coach said about the start, as the route takes it. "Now" is the tap, `msAgo` before this send. */
+function startBody(answers: InterventionStart, msAgo: number): Record<string, unknown> {
+  return {
+    ...(answers.setting ? { trained_task_context_key: answers.setting } : {}),
+    ...(answers.decisionId ? { decision_id: answers.decisionId } : {}),
+    ...(answers.when === 'now' && msAgo < TAP_AGE_MAX_MS ? { started_ms_ago: msAgo } : {}),
+    ...(answers.when === 'earlier' ? { actual_start: answers.earlier } : {}),
+  };
+}
 const RUN_OUT_OF_DATE = 'The session shown was out of date and has been reloaded from the server.';
 export const RUN_GONE = 'This session is no longer live on the server. Nothing further can be recorded through this screen.';
 
@@ -778,6 +800,8 @@ export default function SessionScriptLiveDelivery({
   const [logOpen, setLogOpen] = useState(false);
   const [logAthleteId, setLogAthleteId] = useState('');
   const [logProtocolId, setLogProtocolId] = useState('');
+  // Opens unanswered: the panel is for work delivered in this session, which may be over by now.
+  const [logStart, setLogStart] = useState(START_UNANSWERED);
   const [logBusy, setLogBusy] = useState(false);
   const [logError, setLogError] = useState('');
   // Kept logs not yet saved: said in the log panel too, where the coach tapped (W4 item 7).
@@ -921,7 +945,11 @@ export default function SessionScriptLiveDelivery({
       pairKey: string | null,
       forgetPairKey: () => void,
       resolved: { done: boolean },
+      answers: InterventionStart,
     ): KeptSave => {
+      // This save's own first send was answered with a record an earlier tap wrote.
+      let firstSend = false;
+      let loggedEarlier = false;
       let refusal: { error?: string; code?: string } = {};
       let landedItem: { execution_id: string; created_at: string } | null = null;
       // Who sent it last, and under which key.
@@ -942,7 +970,8 @@ export default function SessionScriptLiveDelivery({
       return {
         // No athlete name: the line can outlive the log panel on a shared floor screen.
         label,
-        send: ({ signal, requestKey, madeByAccountId }) => {
+        send: ({ signal, requestKey, madeByAccountId, msSinceMade, first }) => {
+          firstSend = first;
           let key = requestKey;
           if (pairKey) {
             const owner = pairKeyAccounts.current.get(pairKey);
@@ -967,6 +996,7 @@ export default function SessionScriptLiveDelivery({
               // retry after today's "Try again", is the same log, never a second one.
               request_key: key,
               made_by_account_id: madeByAccountId,
+              ...startBody(answers, msSinceMade),
             }),
             signal,
           });
@@ -992,6 +1022,7 @@ export default function SessionScriptLiveDelivery({
             pairKeyAccounts.current.set(pairKey, recordedBy);
             return 'unknown';
           }
+          loggedEarlier = firstSend && payload.replayed === true;
           return response.ok && payload.item ? 'saved' : 'unknown';
         },
         // A refused resend: does this run hold the log this save's own key started? Matched by the key
@@ -1000,6 +1031,8 @@ export default function SessionScriptLiveDelivery({
         checkLanded: async (signal) => {
           const last = sent;
           if (last === null) return null;
+          // The key's record holds other answers: it is an earlier tap's, not this one.
+          if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') return false;
           const after = await readRunExecutions(athleteId, protocolId, signal);
           if (after === null || namesNoKeys(after)) return null;
           // Another account's uncorrected log under a shared pair key (first sent on today's path) is
@@ -1016,12 +1049,19 @@ export default function SessionScriptLiveDelivery({
               : landedItem;
             if (item) showLogged(item);
           })();
+          // "Now" is not compared by the server, so the earlier tap may have given another start.
+          if (!loggedEarlier || answers.when !== 'now') return undefined;
+          if (!onPage.current || finishKeptNow.current) return LOG_ALREADY;
+          setLogError(LOG_ALREADY);
+          return undefined;
         },
         // Refused: said in the log panel, where the coach tapped.
         onRefused: (response, landed) => {
           settleOnce();
           if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') forgetPairKey();
-          const reason = refusalWords({ error: refusal.error, status: response.status }, {}, 'The intervention was not logged.');
+          const reason = refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED'
+            ? LOG_ALREADY
+            : refusalWords({ error: refusal.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged.');
           // Off the page, the page's list says it, after the save's own name.
           if (!onPage.current || finishKeptNow.current) {
             return landed === null ? unknownOffPage('Check The Work before logging it again.') : reason;
@@ -1043,6 +1083,16 @@ export default function SessionScriptLiveDelivery({
       setLogError('Pick an athlete and a protocol first.');
       return;
     }
+    if (logStart.when === 'earlier' && !logStart.earlier) {
+      setLogError('Say when it started, or pick another answer for when.');
+      return;
+    }
+    const tappedAt = performance.now();
+    // The next log is answered afresh; answers given while this one was on its way are for it, and stay.
+    const clearChoices = () => {
+      setLogProtocolId('');
+      setLogStart((current) => (current === logStart ? START_UNANSWERED : current));
+    };
     setLogBusy(true);
     setLogError('');
     const pair = JSON.stringify([run.run_id, logAthleteId, logProtocolId]);
@@ -1059,7 +1109,7 @@ export default function SessionScriptLiveDelivery({
         { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
         ...items,
       ]);
-      setLogProtocolId('');
+      clearChoices();
     };
     try {
       // Kept on the open page (W4 item 7, OQ-3): resent with the pair's request key until it goes
@@ -1071,12 +1121,12 @@ export default function SessionScriptLiveDelivery({
         // Forgets the pair's key only while it is still this tap's: never a newer tap's key.
         keptLog(logAthleteId, logProtocolId, athleteName, protocolTitle, requestKey, () => {
           if (keys.get(pair) === requestKey) keys.delete(pair);
-        }, resolved),
+        }, resolved, logStart),
       );
       if (kept === 'kept') {
         // Said once kept (the account check settles first), unless it was answered already.
         if (!resolved.done) setLogsWaiting((entries) => [...entries, { save: resolved, key: requestKey ?? resolved }]);
-        setLogProtocolId('');
+        clearChoices();
         return;
       }
       // Today's way. The "before" picture, so a lost answer can be checked against it afterwards: an
@@ -1100,20 +1150,26 @@ export default function SessionScriptLiveDelivery({
             protocol_id: logProtocolId,
             session_run_id: run.run_id,
             ...(requestKey ? { request_key: requestKey } : {}),
+            ...startBody(logStart, Math.round(performance.now() - tappedAt)),
           }),
         });
         const payload = (await response.json().catch(() => ({}))) as {
           item?: { execution_id: string; created_at: string };
+          replayed?: unknown;
           error?: string;
           code?: string;
         };
         if (response.ok && payload.item) {
           showLogged(payload.item);
+          if (payload.replayed === true && logStart.when === 'now') setLogError(LOG_ALREADY);
           return;
         }
         if (isRefusal(response.status)) {
-          if (payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') keys.delete(pair);
-          setLogError(refusalWords({ error: payload.error, status: response.status }, {}, 'The intervention was not logged. Try again.'));
+          const reused = payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED';
+          if (reused) keys.delete(pair);
+          setLogError(reused
+            ? LOG_ALREADY
+            : refusalWords({ error: payload.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged. Try again.'));
           return;
         }
       } catch {
@@ -1147,7 +1203,7 @@ export default function SessionScriptLiveDelivery({
     } finally {
       setLogBusy(false);
     }
-  }, [keptLog, logAthleteId, logAthletes, logBusy, logProtocolId, logProtocols, loggedInterventions, readRunExecutions, run.run_id]);
+  }, [keptLog, logAthleteId, logAthletes, logBusy, logProtocolId, logProtocols, logStart, loggedInterventions, readRunExecutions, run.run_id]);
 
   // A run can stop being live underneath this screen (finished on another
   // device, or settled by a race). The recovery is always the same: ask the
@@ -2232,7 +2288,11 @@ export default function SessionScriptLiveDelivery({
                   <select
                     className="select"
                     value={logAthleteId}
-                    onChange={(event) => { setLogAthleteId(event.target.value); setLogProtocolId(''); }}
+                    onChange={(event) => {
+                      setLogAthleteId(event.target.value);
+                      setLogProtocolId('');
+                      setLogStart((current) => ({ ...current, decisionId: '' }));
+                    }}
                     disabled={logAthletesState === 'loading'}
                   >
                     <option value="">Choose an athlete</option>
@@ -2257,6 +2317,11 @@ export default function SessionScriptLiveDelivery({
                     ))}
                   </select>
                 </label>
+              </div>
+            )}
+            {logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
+              <div className="grid gap-[var(--s3)] md:grid-cols-2">
+                <InterventionStartFields idPrefix="log" athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
               </div>
             )}
 
