@@ -21,6 +21,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
+import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 
 // The floor view at the top of the dashboard repeats names and reports that
 // the panels below also show, which would make every query here ambiguous. It
@@ -318,6 +319,27 @@ describe('taking a ring name down', () => {
       ).not.toBeNull();
     });
     expect(screen.queryByText(/for 72 hours\.$/)).toBeNull();
+  });
+
+  it('states the lock length the server enforces, before and after', async () => {
+    // The clear route answers NICKNAME_LOCK_HOURS and profileDb's own writes
+    // hold the lock that long; ringNameLock.pg.test.ts proves both ends of it.
+    await renderWorkspace({ clear: () => jsonResponse({ ok: true, locked_for_hours: NICKNAME_LOCK_HOURS }) });
+    await selectAthlete('ath_mine');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Remove ring name/ }));
+    });
+    expect(screen.getByText(
+      new RegExp(`Marisol Vance cannot set a new ring name for ${NICKNAME_LOCK_HOURS} hours\\.`),
+    )).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove it' }));
+    });
+
+    expect(await screen.findByText(
+      `Ring name removed. Marisol Vance cannot set a new one for ${NICKNAME_LOCK_HOURS} hours.`,
+    )).not.toBeNull();
   });
 
   it('invents no duration when the response carried none', async () => {
