@@ -376,7 +376,7 @@ test('from the moment the session changes, no earlier row and no empty-trail mes
   observer.disconnect();
 
   expect(seen.length).toBeGreaterThan(0);
-  expect(seen.filter((text) => /drill-[15]\b|No audit events|match this filter/.test(text))).toEqual([]);
+  expect(seen.filter((text) => /drill-[15]|No audit events|match this filter/.test(text))).toEqual([]);
   expect(screen.getByText('drill-8')).toBeTruthy();
 });
 
@@ -411,6 +411,37 @@ test('while a new filter is being read, the rows and the status of the read befo
   expect(screen.queryByText('drill-5')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   expect(screen.getByRole('status').textContent).toBe('');
+});
+
+test('a failed filtered read is retried with the same filter', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)] }),
+      jsonResponse({}, false),
+      jsonResponse({ ok: true, events: [auditEvent(7)] }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-7' } });
+  await click('Apply filter');
+  await click('Retry loading the audit trail');
+  expect(bodies(fetchMock)[2]).toEqual({ limit: 50, entity_id: 'drill-7' });
+  expect(screen.getByText('drill-7')).toBeTruthy();
+});
+
+test('Show older pressed in the same instant as Apply filter sends no older read', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      jsonResponse({ ok: true, events: [auditEvent(7)], next_before: null }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-7' } });
+  await act(async () => {
+    const older = screen.getByRole('button', { name: 'Show older' });
+    screen.getByRole('button', { name: 'Apply filter' }).click();
+    older.click();
+  });
+  expect(bodies(fetchMock)).toEqual([{ limit: 50 }, { limit: 50, entity_id: 'drill-7' }]);
 });
 
 test('a refusal that takes away a focused Clear filter button moves the focus to the reload button', async () => {
