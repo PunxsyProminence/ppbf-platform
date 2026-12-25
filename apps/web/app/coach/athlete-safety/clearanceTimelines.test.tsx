@@ -434,6 +434,7 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     ['a "not cleared" evaluated before it', [at(14, 'not_cleared'), at(16, 'cleared')], reply(16, 5), []],
     ['an end date evaluated before it', [at(14, 'cleared', 50), at(16, 'cleared')], reply(16, 5), []],
     ['a "cleared" that agrees with it', [], reply(16, 15), []],
+    ['one with the same end date', [at(5, 'cleared', 100)], reply(16, 15), []],
     ['a failure', [at(23, 'not_cleared')], reply(16, 15, { fail: true }), []],
   ])('a "cleared" shown again after it, and an answer from before it that is dropped: %s', async (_what, phases, dropped, more) => {
     // The read of 12 is refused at 13; that of 20 is let in. That of 10 answers at 26: not shown, but asked about.
