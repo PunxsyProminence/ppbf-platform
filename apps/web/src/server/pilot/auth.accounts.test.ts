@@ -172,17 +172,16 @@ describe('createOrUpdateAthleteAccount', () => {
   });
 });
 
-// The binding guard on the shell constructor. createAthleteAccount is reached
-// by /api/pilot/platform/athlete-shell, whose caller is a platform owner --
-// the one role assertActorCanAccessAthlete refuses an athlete record to. That
-// caller supplies both the account_id and the athlete_id, so without this
-// guard it could bind a SECOND account to a child who already has one: the
-// child keeps signing into theirs while the new row, in an organization the
-// caller names, answers to a credential the caller controls.
+// The binding guard on the shell constructor. No route calls
+// createAthleteAccount since /api/pilot/platform/athlete-shell was removed
+// (audit F-05). A caller supplies both the account_id and the athlete_id, so
+// without this guard it could bind a SECOND account to a child who already has
+// one: the child keeps signing into theirs while the new row, in an
+// organization the caller names, answers to a credential the caller controls.
 //
-// The route suite pins the shape of the row that gets written. What is pinned
-// here is that for an already-bound athlete no row is written at all, and that
-// the refusal lands before the insert rather than relying on a unique index.
+// What is pinned here is that for an already-bound athlete no row is written
+// at all, and that the refusal lands before the insert rather than relying on
+// a unique index.
 describe('createAthleteAccount binding guards', () => {
   /** The roster lookup succeeds; later responses are per-test. */
   function athleteIsOnRoster() {
