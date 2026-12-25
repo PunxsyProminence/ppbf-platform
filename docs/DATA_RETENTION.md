@@ -751,11 +751,6 @@ live:
 - assigning or transferring the gym's admin seat to or from a deleted login, and granting or
   revoking master SHADOW access on one (`promoteAccountToOrganizationAdmin`,
   `transferOrganizationAdmin`, `setAccountMasterShadowAccess`).
-- the platform owner's athlete-shell route (`createAthleteAccount`, `auth.ts`): naming a deleted
-  login as the new `account_id`, in any organization, or an athlete record a deleted login still
-  holds (the second with the same message as mode `create` above). It only ever inserted, so it
-  never wrote to a deleted login; it answered "already exists" or "already linked" without saying
-  why;
 - the stranded-guardian repair (`repairStrandedGuardianAuthProvider`), which made a deleted login
   matchable by Microsoft sign-in again;
 - the platform-owner bootstrap (`createOrUpdateMicrosoftPlatformOwnerAccount`), whose upsert set a

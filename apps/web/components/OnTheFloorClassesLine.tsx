@@ -1,15 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useBoardSession } from './BoardRoleGate';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 
 /**
  * WHAT IS RUNNING ON THE FLOOR NOW, AND HOW MANY ARE HERE (lane W4-3, FN-4b; GO on #2192, 7206014991).
- * It reads GET /api/pilot/on-the-floor/classes (FN-4a) once, when the page opens; nothing polls (FN0-Q2 A,
- * QF A). The server cuts the answer by role, and this renders only what it is given:
+ * It reads GET /api/pilot/on-the-floor/classes (FN-4a) when the page opens and on each return to it; nothing
+ * polls (FN0-Q2 A, QF A; OVERWATCH on #2634, 7633144117). The server cuts the answer by role, and this renders only what it is given:
  *   - the board: the classes, the rounds, and one total floored at 5 ("Suppressed" for 0 to 4, flag 3);
  *   - staff-role and volunteer accounts: the classes with each one's count, and the rounds;
  *   - coaches and gym admins, inside OnTheFloorStaffLine: the classes and the rounds above the names.
@@ -59,7 +60,7 @@ export interface ClassesRead {
   readonly total: string | null;
 }
 
-export type ClassesState = { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'read'; readonly read: ClassesRead };
+export type ClassesState = LineRead<ClassesRead>;
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -113,30 +114,51 @@ export function parseClassesRead(payload: unknown, reader: ClassesReader): Class
   return { at, classes: classes as ClassShown[], rounds: rounds as RoundShown[], total };
 }
 
-/** Reads the classes line once, when the component mounts; a cancelled read never lands. */
-export function useOnTheFloorClasses(reader: ClassesReader): ClassesState {
-  const [state, setState] = useState<ClassesState>({ state: 'loading' });
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/on-the-floor/classes`, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        const payload: unknown = await response.json().catch(() => null);
-        if (controller.signal.aborted) return;
-        const read = response.ok ? parseClassesRead(payload, reader) : null;
-        setState(read ? { state: 'read', read } : { state: 'failed' });
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        setState({ state: 'failed' });
-      }
-    })();
-    return () => controller.abort();
-  }, [reader]);
+/** How long a floor read may go unanswered before the line says it could not be checked. */
+export const FLOOR_READ_WAIT_MS = 15_000;
+
+export type LineRead<T> = { readonly state: 'loading' } | { readonly state: 'failed' } | { readonly state: 'read'; readonly read: T };
+
+/**
+ * One "on the floor" line's read (12C-F2): when it opens and on each return to it, never on a timer
+ * (OVERWATCH on #2634, 7633144117). `read` answers, or throws when it could not. A re-read that fails, or has
+ * no answer after FLOOR_READ_WAIT_MS, takes the old line down for "could not be checked"; an answer after that
+ * is still shown. The wait runs from the first unanswered read, so returning again and again cannot keep an old
+ * line up. `read` must be a stable callback; an aborted read never lands.
+ */
+export function useFloorLineRead<T>(read: (signal: AbortSignal) => Promise<T>): LineRead<T> {
+  const [state, setState] = useState<LineRead<T>>({ state: 'loading' });
+  // On both clocks: the wall clock can be set back, and the other may stop while a tablet sleeps.
+  const waitingSince = useRef<{ readonly wall: number; readonly steady: number } | null>(null);
+  const load = useCallback(async (signal: AbortSignal) => {
+    const now = { wall: Date.now(), steady: performance.now() };
+    waitingSince.current ??= now;
+    const gone = Math.max(0, now.wall - waitingSince.current.wall, now.steady - waitingSince.current.steady);
+    const overdue = setTimeout(() => {
+      if (!signal.aborted) setState({ state: 'failed' });
+    }, Math.max(0, FLOOR_READ_WAIT_MS - gone));
+    signal.addEventListener('abort', () => clearTimeout(overdue), { once: true });
+    let next: LineRead<T>;
+    try {
+      next = { state: 'read', read: await read(signal) };
+    } catch {
+      next = { state: 'failed' };
+    }
+    if (signal.aborted) return;
+    clearTimeout(overdue);
+    waitingSince.current = null;
+    setState(next);
+  }, [read]);
+  useRereadOnReturn(load);
   return state;
+}
+
+/** One GET of the classes line; throws when it fails or its answer does not have the reader's shape. */
+export async function readFloorClasses(reader: ClassesReader, signal: AbortSignal): Promise<ClassesRead> {
+  const response = await fetch(`${apiBase()}/api/pilot/on-the-floor/classes`, { credentials: 'include', cache: 'no-store', signal });
+  const read = response.ok ? parseClassesRead(await response.json(), reader) : null;
+  if (!read) throw new Error('The classes could not be read.');
+  return read;
 }
 
 /**
@@ -168,7 +190,7 @@ export function FloorLines({ lines, busy }: { readonly lines: readonly string[];
 
 /** The line on the staff-role and volunteer home, and inside the board's wrapper below. */
 export default function OnTheFloorClassesLine({ reader, className = '' }: { readonly reader: 'board' | 'staff'; readonly className?: string }) {
-  const classes = useOnTheFloorClasses(reader);
+  const classes = useFloorLineRead(useCallback((signal: AbortSignal) => readFloorClasses(reader, signal), [reader]));
   const lines = classes.state === 'loading'
     ? [CLASSES_LINE_WORDS.checking]
     : classes.state === 'failed' ? [CLASSES_LINE_WORDS.failed] : classesLineSentences(classes.read);

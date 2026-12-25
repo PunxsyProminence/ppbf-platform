@@ -393,6 +393,20 @@ function roleLabel(role: string): string {
 }
 
 /**
+ * The name a roster row has, or null: the athlete's roster name, else for an
+ * adult what staffListNameFor reads (the typed staff name, else the name the
+ * login gives). An athlete is never named from a login. Never the sign-in
+ * address or the account id (OD-2026-10-06-025).
+ */
+function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
+  const rosterName = athlete?.full_name?.trim();
+  if (rosterName) return rosterName;
+  if (member.role === 'athlete') return null;
+  const name = staffListNameFor(member);
+  return name === STAFF_LIST_NAME_FLOOR ? null : name;
+}
+
+/**
  * Describes whether a person can actually sign in AND see the thing their role
  * exists for, which is the question an admin is really asking when they look
  * at this list. A row can exist and still be unusable in several very
@@ -640,7 +654,9 @@ function PeopleConsoleContent({
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
   // keepOnFailure: the re-read after a lost reply (ADMINRECS-1, 32B-F4). A
-  // failed re-read then leaves the list already on screen as it was.
+  // failed re-read then leaves the list already on screen as it was, but a
+  // roster it could not read still counts as unread: that list may hold an
+  // athlete the kept roster does not name.
   const load = useCallback(async (keepOnFailure = false): Promise<GuardianLink[] | null> => {
     if (!keepOnFailure) setError('');
     // Whether THIS call replaced the roster. A reload that fails part way must
@@ -648,6 +664,15 @@ function PeopleConsoleContent({
     // record-ID suggestion is worked out from it, and a stale one names the id
     // an admin has just used as the gym's next free one.
     let rosterRefreshed = false;
+    // An unread roster takes the athlete rows' account controls away. Whatever
+    // was armed is dropped, so none comes back armed when the roster returns.
+    const rosterUnread = () => {
+      setRosterAvailable(false);
+      setCodeArmedId(null);
+      setRevokeArmedId(null);
+      setDeactivateArmedId(null);
+      setResetArmedId(null);
+    };
     try {
       const [membersResponse, rosterResponse] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/admin/staff`, { method: 'GET', credentials: 'include' }),
@@ -671,8 +696,8 @@ function PeopleConsoleContent({
         setRoster(rosterPayload.items || []);
         setRosterAvailable(true);
         rosterRefreshed = true;
-      } else if (!keepOnFailure) {
-        setRosterAvailable(false);
+      } else {
+        rosterUnread();
       }
 
       const membersPayload = (await membersResponse.json().catch(() => ({}))) as {
@@ -726,13 +751,13 @@ function PeopleConsoleContent({
       }
       return null;
     } catch (loadError) {
-      if (keepOnFailure) return null;
-      // A rejected request (the network, not a refusal) lands here without the
-      // roster having been read at all. Same treatment as a refused roster
+      // A rejected request (the network, not a refusal), of either read, lands
+      // here before the roster was taken. Same treatment as a refused roster
       // read: unavailable, which is what it is for this load.
       if (!rosterRefreshed) {
-        setRosterAvailable(false);
+        rosterUnread();
       }
+      if (keepOnFailure) return null;
       setMembersAvailable(false);
       setError(loadError instanceof Error ? loadError.message : 'Unable to load your gym roster');
       return null;
@@ -822,29 +847,36 @@ function PeopleConsoleContent({
       ? 'There are no athlete records in your gym yet. Add the athlete first, then invite their guardian.'
       : null;
 
+  const rosterNoticeShown = !loading && !rosterAvailable && members.some((member) => member.role === 'athlete');
+
   const rosterById = useMemo(() => new Map(roster.map((athlete) => [athlete.athlete_id, athlete])), [roster]);
-  // The athlete's roster name for a login row, else the login id (F-110).
-  /* A person by name in this page's lines and labels, never by account id
-     (UXB-12). An athlete is named from the roster; an adult by the address
-     they sign in with, the only name this page holds for them. PROPOSED
-     fallback wording. */
-  const personLabel = (accountId: string): string => {
-    const member = members.find((item) => item.account_id === accountId);
-    // A roster that could not be read leaves the athlete's login id: on an
-    // account action it is the only thing that tells two athletes apart (F-110, #1693).
-    if (member?.athlete_id) return rosterById.get(member.athlete_id)?.full_name?.trim() || member.account_id;
-    return member?.login_email || 'Account with no sign-in address';
-  };
+  /* A person in this page's rows, lines and control labels: their name, else
+     their role and that no name is held. Never the sign-in address or the
+     account id (OD-2026-10-06-025). Rows that read the same are numbered, and
+     dated by when the account was added (numberSameNames). */
+  const personLabels = useMemo(() => {
+    const labels = numberSameNames(members.map((member) => {
+      const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+      // A roster that could not be read is not a name nobody recorded.
+      const missing = member.role === 'athlete' && !rosterAvailable ? 'name could not be read' : 'name not recorded';
+      return {
+        name: recordedNameFor(member, athlete) ?? `${roleLabel(member.role)}, ${missing}`,
+        added: formatGymDateShort(member.created_at),
+      };
+    }));
+    return new Map(members.map((member, index) => [member.account_id, labels[index]]));
+  }, [members, rosterById, rosterAvailable]);
+  const personLabel = (accountId: string): string => personLabels.get(accountId) ?? 'Name not recorded';
 
   /*
    * FIND A PERSON ON THE ROSTER (lane AS-10, PR AS10-2a; app scrub OFF-06): a
    * box and a role filter, in Athlete Records' own pattern. They only narrow
    * what is shown; nothing is re-read.
    *
-   * The box searches what the row itself shows -- the person's name or sign-in
-   * address and the staff name the gym typed -- plus a PIN athlete's sign-in
-   * ID, which is what the athlete types at the tablet. It does not search an
-   * id or address the row does not show.
+   * The box searches the person's name and the staff name the gym typed, an
+   * adult's sign-in address (not shown on the row), and a PIN athlete's sign-in
+   * ID, which is what the athlete types at the tablet. A row with no name is
+   * not found by the words standing in for one.
    */
   // The roles present, by the Role column's own words ("Gym Admin" covers both
   // admin names), in the roster's order.
@@ -856,8 +888,9 @@ function PeopleConsoleContent({
     const needle = find.trim().toLowerCase();
     if (!needle) return true;
     const shown: Array<string | null | undefined> = [member.staff_display_name];
-    // Not the "no sign-in address" stand-in: that is not something to find a person by.
-    if (member.athlete_id || member.login_email) shown.push(personLabel(member.account_id));
+    const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
+    if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
+    if (member.role !== 'athlete') shown.push(member.login_email);
     if (member.auth_provider === 'ppbf_local' && member.role === 'athlete') shown.push(member.account_id);
     return shown.some((text) => typeof text === 'string' && text.toLowerCase().includes(needle));
   };
@@ -1251,13 +1284,12 @@ function PeopleConsoleContent({
         throw new Error(payload.error || 'Could not move that guardian');
       }
 
-      const oldLogin = personLabel(accountId);
       const movedTo = moveEmail.trim();
       setPendingMove(null);
       setMoveEmail('');
       setNotice(
         `Moved to ${movedTo}. Nothing was sent to them: tell the family to ask for a sign-in link at that address.`
-        + (payload.old_login_switched_off ? ` The old sign-in${oldLogin.includes('@') ? `, ${oldLogin},` : ''} is switched off.` : ''),
+        + (payload.old_login_switched_off ? ' The old sign-in is switched off.' : ''),
       );
       await load();
     } catch (moveError) {
@@ -1786,7 +1818,9 @@ function PeopleConsoleContent({
             <div className="frame-in mat-leather p-[var(--s5)]">
               <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
                 <div>
-                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabel(createdAthlete.accountId)}</h2>
+                  <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Activation code for {personLabels.get(createdAthlete.accountId)
+                    // A login just made is not on the member list this page holds yet.
+                    ?? (rosterById.get(createdAthlete.athleteId ?? '')?.full_name?.trim() || 'this athlete')}</h2>
                   <p className="t-body mt-[var(--s2)]">
                     Tell them these two things. They will have to choose their own PIN the first time they sign in, and
                     you will never see what they pick.
@@ -1885,8 +1919,9 @@ function PeopleConsoleContent({
                 </p>
                 <p className="t-body mt-[var(--s2)]">
                   Signed in, {strandedGuardians.length === 1 ? 'this account shows' : 'these accounts show'} no
-                  children at all. Add the same email address again on “Add Coach, Staff Or Guardian”, choose
-                  Parent / Guardian, and name their athlete.
+                  children at all. Ask the guardian which email address this login uses, then add that same address
+                  again on “Add Coach, Staff Or Guardian” (a different one makes a second login), choose Parent /
+                  Guardian, and name their athlete.
                   {/* staffProvisioning refuses an address held by a ppbf_local login.
                       Said only where the row draws Repair Sign-In. */}
                   {microsoftSession && strandedGuardians.some(canRepairSignIn)
@@ -1895,7 +1930,7 @@ function PeopleConsoleContent({
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                   {strandedGuardians.map((guardian) => (
                     <li key={guardian.account_id} className="t-data truncate">
-                      {guardian.login_email || guardian.account_id}
+                      {personLabel(guardian.account_id)}
                     </li>
                   ))}
                 </ul>
@@ -1912,6 +1947,18 @@ function PeopleConsoleContent({
               </p>
             )}
 
+            {/* Always mounted, so a screen reader hears the sentence arrive. */}
+            <p
+              role="status"
+              className={rosterNoticeShown
+                ? 'mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]'
+                : 'sr-only'}
+            >
+              {rosterNoticeShown
+                ? 'The athlete roster could not be read, so athlete rows offer no new activation code, sign-out, deactivate, reactivate or Microsoft sign-in reset. Reload the page to try again.'
+                : ''}
+            </p>
+
             {pendingAthletes.length > 0 && (
               <div className="mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--restricted)] p-[var(--s4)]">
                 <p className="flex flex-wrap items-center gap-[var(--s3)]">
@@ -1921,8 +1968,8 @@ function PeopleConsoleContent({
                   </span>
                 </p>
                 <p className="t-body mt-[var(--s2)]">
-                  Give them their sign-in ID and one-time activation code. If they have forgotten
-                  where they are, “Issue New Activation Code” revokes the old credential and sessions.
+                  Give them their sign-in ID and one-time activation code.
+                  {rosterAvailable && ' If they have forgotten where they are, “Issue New Activation Code” revokes the old credential and sessions.'}
                 </p>
               </div>
             )}
@@ -2048,6 +2095,9 @@ function PeopleConsoleContent({
                     const status = signInStatus(member, linkCount, microsoftSession);
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
+                    // Without the roster an athlete row cannot say who it is,
+                    // so it offers no new code, sign-out, deactivate, reactivate or Microsoft reset.
+                    const unidentified = member.role === 'athlete' && !rosterAvailable;
 
                     return (
                       <tr key={member.account_id}>
@@ -2294,12 +2344,12 @@ function PeopleConsoleContent({
                             <p className="max-w-[34ch]">
                               {isOldPinLogin(member)
                                 ? microsoftSession && canRepairSignIn(member)
-                                  ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
-                                    + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                  ? 'This guardian resolves no children. Use Repair Sign-In first. Then ask them which email address this'
+                                    + ' login uses, add that same one on “Add Coach, Staff Or Guardian” and name the athlete.'
                                   : 'This guardian resolves no children.'
-                                : 'This guardian resolves no children, so they sign in to an empty page. Invite the same'
-                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete to'
-                                  + ' repair it.'}
+                                : 'This guardian resolves no children, so they sign in to an empty page. Ask them which email address this'
+                                  + ' login uses, then add that same one on “Add Coach, Staff Or Guardian” and name the'
+                                  + ' athlete to repair it.'}
                             </p>
                           )}
                         </td>
@@ -2310,7 +2360,7 @@ function PeopleConsoleContent({
                                 Reactivate (OD-2026-11-19-025, Overwatch Q2 A):
                                 Reactivate is the way back on. The server still
                                 lets the gym admin issue a code. */}
-                            {rowStillOffers(member, 'code') && (codeArmedId === member.account_id ? (
+                            {!unidentified && rowStillOffers(member, 'code') && (codeArmedId === member.account_id ? (
                               <>
                                 <p className="max-w-[34ch]">
                                   {/* Named as the office knows them: the roster's name for
@@ -2365,7 +2415,7 @@ function PeopleConsoleContent({
                                 every session and took the membership off, so
                                 the route refuses it, and its "Their sign-in
                                 still works" would be false. */}
-                            {!rowStillOffers(member, 'signOut') ? null : revokeArmedId === member.account_id ? (
+                            {unidentified || !rowStillOffers(member, 'signOut') ? null : revokeArmedId === member.account_id ? (
                               <>
                                 <p className="max-w-[34ch]">
                                   Signs {personLabel(member.account_id)} out on every device now. Their sign-in
@@ -2408,7 +2458,7 @@ function PeopleConsoleContent({
                                 an athlete who has activated. Admins, guardians
                                 and an athlete awaiting activation have no
                                 switch here. */}
-                            {isDeactivatable && (
+                            {isDeactivatable && !unidentified && (
                               isSwitchedOff ? (
                                 <button
                                   type="button"
@@ -2460,7 +2510,7 @@ function PeopleConsoleContent({
 
                             {/* Not on the admin's own row: the route refuses
                                 it, and an admin who can sign in is linked. */}
-                            {microsoftSession && canResetMicrosoft(member) && ownAccountId !== null
+                            {microsoftSession && canResetMicrosoft(member) && !unidentified && ownAccountId !== null
                               && member.account_id !== ownAccountId && (
                               resetArmedId === member.account_id ? (
                                 <>
@@ -2690,7 +2740,7 @@ function PeopleConsoleContent({
                 </legend>
                 <p className="t-body">
                   A guardian sees only the athletes named here, and this is the only screen that links them. To give a
-                  guardian a second child, add the same email address again and choose the other athlete.
+                  guardian a second child, enter the email address their login already uses and choose the other athlete.
                 </p>
 
                 <div className="field">

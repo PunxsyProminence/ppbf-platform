@@ -115,7 +115,8 @@ const ATHLETE_ACCOUNT = 'acct-goals-athlete';
 
 const OWN_WORDS = 'Go three rounds without dropping my hands';
 const WHY = 'My brother quit and I want to show him it can be done';
-const SMART_ID = 'goal-smart-reach-1';
+/** Picked by the server on create (A-013); read back from the fixture's answer. */
+let smartId = '';
 const SMART_TITLE = 'Skip rope five rounds';
 /** A second own-words goal, never marked reached: the target of the staff
     "I did it" write, so a refused write that slipped through would show. */
@@ -172,7 +173,7 @@ async function readAs(who: PilotPrincipal, athleteId = ATHLETE) {
 
 function smartPayload(progress: number) {
   return {
-    goal_id: SMART_ID,
+    goal_id: smartId,
     athlete_id: ATHLETE,
     title: SMART_TITLE,
     target_date: '2026-12-01',
@@ -334,6 +335,7 @@ beforeAll(async () => {
   mockRequirePrincipal.mockResolvedValue(asAthlete());
   const smart = await goalPOST(send('/api/pilot/goals', 'POST', smartPayload(40)));
   if (smart.status !== 200) throw new Error(`fixture: SMART goal not written (${smart.status}): ${await smart.text()}`);
+  smartId = ((await smart.json()) as { goal_id: string }).goal_id;
 });
 
 afterAll(async () => {
@@ -370,7 +372,7 @@ describe('the gym\'s coach reads an athlete\'s goals, progress and the "why it m
     expect(personal.items.find((goal) => goal.goal_id === ownWordsGoalId)).toMatchObject({ title: OWN_WORDS, why_it_matters: WHY });
 
     const list = JSON.parse(read.listText) as { items: Array<Record<string, unknown>> };
-    const smart = list.items.find((row) => row.goal_id === SMART_ID);
+    const smart = list.items.find((row) => row.goal_id === smartId);
     expect(smart).toMatchObject({ title: SMART_TITLE, progress_percent: 40, metric: 'rounds' });
   });
 
@@ -573,7 +575,7 @@ describe('nobody but the athlete writes', () => {
     mockRequirePrincipal.mockResolvedValue(asAthlete());
     const response = await goalUpdatePOST(send('/api/pilot/goals/update', 'POST', smartPayload(60)));
     expect(response.status).toBe(200);
-    const smart = (await storedGoals()).find((row) => row.goal_id === SMART_ID);
+    const smart = (await storedGoals()).find((row) => row.goal_id === smartId);
     expect(smart?.progress_percent).toBe(60);
   });
 });

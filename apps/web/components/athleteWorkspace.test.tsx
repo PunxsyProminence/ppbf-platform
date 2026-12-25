@@ -591,7 +591,7 @@ beforeEach(() => {
     if (url.includes('/api/pilot/goals')) {
       // Held open so a second click lands while the first request is in flight.
       return new Promise((resolve) => {
-        resolveGoalPost = () => resolve(jsonResponse({ ok: true }));
+        resolveGoalPost = () => resolve(jsonResponse({ ok: true, goal_id: 'goal-from-server' }));
       });
     }
     return jsonResponse({});

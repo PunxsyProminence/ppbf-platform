@@ -2774,8 +2774,6 @@ export default function AthleteWorkspace() {
     }
 
     const now = new Date().toISOString();
-    const goalId = `goal_${Date.now()}`;
-
     setIsCreatingGoal(true);
 
     try {
@@ -2784,7 +2782,6 @@ export default function AthleteWorkspace() {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          goal_id: goalId,
           athlete_id: backendAthleteId,
           title: newGoalTitle,
           target_date: newGoalTargetDate,
@@ -2808,8 +2805,10 @@ export default function AthleteWorkspace() {
         return;
       }
 
+      // The server picks the id; a progress report on this card names it.
+      const created = (await response.json()) as { goal_id: string };
       const newGoal: SMARTGoal = {
-        id: goalId,
+        id: created.goal_id,
         title: newGoalTitle,
         category: newGoalCategory,
         targetDate: newGoalTargetDate,
