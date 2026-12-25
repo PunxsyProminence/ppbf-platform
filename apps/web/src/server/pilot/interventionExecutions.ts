@@ -186,8 +186,9 @@ export type StartedExecution = InterventionExecutionRow & { replayed?: true };
  * null when the key names none. A key is one start's: sent again for another
  * athlete, protocol, decision or session it is refused, never answered with
  * the other execution and never used for a second one. So is one sent again
- * with another trained setting, while the record is as its start wrote it:
- * once it has been written to, its setting may be a later answer. The execution is
+ * with another trained setting or another typed start, while the record is as
+ * its start wrote it: once it has been written to, either may be a later
+ * answer. A measured start is not compared; the first send's stands. The execution is
  * answered as it stands now: the current record of its lineage when it has
  * been corrected since (a correction does not carry the key), whatever has
  * happened to its protocol. */
@@ -199,6 +200,8 @@ async function repeatOfStartedRequest(
     decisionId?: string | null;
     sessionRunId?: string | null;
     trainedTaskContextKey?: string | null;
+    actualStart?: string | null;
+    startIsMeasured?: boolean;
   },
   requestKey: string,
 ): Promise<StartedExecution | null> {
@@ -210,16 +213,21 @@ async function repeatOfStartedRequest(
     session_run_id: string | null;
     same_decision: boolean;
     same_setting: boolean;
+    same_start: boolean;
   }>(
     // The decision is compared as a uuid, so a link sent in another spelling
     // of the same id is the same link.
     `select execution_id, lineage_id, athlete_id, protocol_id, session_run_id,
             decision_id is not distinct from $3::uuid as same_decision,
             (updated_at <> created_at
-              or to_jsonb(e) ->> 'trained_task_context_key' is not distinct from $4::text) as same_setting
+              or to_jsonb(e) ->> 'trained_task_context_key' is not distinct from $4::text) as same_setting,
+            ($6::boolean or updated_at <> created_at or actual_start is not distinct from $5::timestamptz) as same_start
      from pilot.intervention_executions e
      where organization_id = $1 and request_key = $2`,
-    [input.organizationId, requestKey, input.decisionId ?? null, input.trainedTaskContextKey ?? null],
+    [
+      input.organizationId, requestKey, input.decisionId ?? null, input.trainedTaskContextKey ?? null,
+      input.actualStart ?? null, input.startIsMeasured ?? false,
+    ],
   );
   if (!first) return null;
   if (
@@ -227,6 +235,7 @@ async function repeatOfStartedRequest(
     || first.protocol_id !== input.protocolId
     || !first.same_decision
     || !first.same_setting
+    || !first.same_start
     || first.session_run_id !== (input.sessionRunId ?? null)
   ) {
     throw new ConflictError(
@@ -466,7 +475,7 @@ export async function recordExecutionFacts(input: ExecutionFactsInput & Expected
   executionId: string;
 }): Promise<InterventionExecutionRow | null> {
   const setting = await settingSet(input, 13);
-  const row = await explainingInterval(() => queryOne<{ execution_id: string }>(
+  const row = await queryOne<{ execution_id: string }>(
     `update pilot.intervention_executions set
        ${setting.sql}
        ${FACTS_SET}
@@ -474,7 +483,7 @@ export async function recordExecutionFacts(input: ExecutionFactsInput & Expected
        and ($12::text is null or xmin::text = $12)
      returning execution_id`,
     [...factsParams(input), input.expectedRowVersion ?? null, ...setting.params],
-  ));
+  );
   if (!row) return notInProgress(input.organizationId, input.executionId);
   return getExecution(input.organizationId, input.executionId);
 }

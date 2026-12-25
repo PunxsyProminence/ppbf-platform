@@ -1,7 +1,7 @@
 // Real PostgreSQL proof that the intervention ledger records what the lesson reader needs
 // (SIA-05 and SIA-19): the behaviour a protocol targets, the setting the work was trained in, when
 // it started, and the coach decision behind it. Driven through the real protocol and
-// execution routes with the bodies the screens send; every value is read back from the row.
+// execution routes, with the screens' bodies and the new fields in them; every value is read back from the row.
 //
 // The schema is production's: the base file and every migration in deploy order. All people here are
 // made up. Spins up the disposable local embedded Postgres the other suites use. It never connects to
@@ -449,6 +449,13 @@ describe('when it started', () => {
     expect(await rowOf(id)).toMatchObject({ actual_start: new Date(EARLIER_INSTANT), status: 'completed' });
   });
 
+  test('a close with no end given ends when it was closed, not when it started', async () => {
+    const id = (await start({ actual_start: EARLIER })).body.item?.execution_id;
+    const [{ before }] = (await db.query<{ before: Date }>('select now() as before')).rows;
+    expect((await close(id)).status).toBe(200);
+    expect((await rowOf(id)).actual_end!.getTime()).toBeGreaterThanOrEqual(before.getTime());
+  });
+
   test('closed at once with the web server ahead of the database, it ends no earlier than it began', async () => {
     const webClock = Date.now() + 5 * 60 * 1000;
     jest.spyOn(Date, 'now').mockReturnValue(webClock);
@@ -456,6 +463,32 @@ describe('when it started', () => {
     const id = started.body.item?.execution_id;
     expect((await close(id)).status).toBe(200);
     expect(await rowOf(id)).toMatchObject({ actual_start: new Date(webClock), actual_end: new Date(webClock) });
+  });
+
+  test('a start typed at the close, ahead of the database clock, still ends no earlier than it began', async () => {
+    const webClock = Date.now() + 10 * 60 * 1000;
+    jest.spyOn(Date, 'now').mockReturnValue(webClock);
+    const id = (await start({ actual_start: EARLIER })).body.item?.execution_id;
+    const typed = new Date(webClock - 60_000);
+    expect((await close(id, { actual_start: typed.toISOString() })).status).toBe(200);
+    expect(await rowOf(id)).toMatchObject({ actual_start: typed, actual_end: typed });
+  });
+
+  test('a start after the end sent with it is refused with the reason at a close', async () => {
+    const id = (await start({})).body.item?.execution_id;
+    const answer = await close(id, { actual_start: EARLIER, actual_end: '2026-01-15T17:00' });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error).toMatch(/must not be after the recorded end/);
+    expect(await rowOf(id)).toMatchObject({ actual_start: null, actual_end: null, status: 'in_progress' });
+  });
+
+  test('a session that began within the same millisecond as the start is not after it', async () => {
+    const [{ began }] = (await db.query<{ began: Date }>(
+      `update pilot.session_script_runs set started_at = date_trunc('milliseconds', started_at) + interval '700 microseconds'
+        where organization_id = $1 and run_id = $2 returning date_trunc('milliseconds', started_at) as began`, [ORG, RUN])).rows;
+    jest.spyOn(Date, 'now').mockReturnValue(began.getTime());
+    const started = await start({ session_run_id: RUN, started_ms_ago: 0 });
+    expect(started.status).toBe(200);
   });
 
   test('reopened by a correction with a start after the old end: the old end is gone, so the new start stands', async () => {
@@ -533,10 +566,21 @@ describe('a start sent again with its key', () => {
     expect(again.body.code).toBe('INTERVENTION_EXECUTION_REQUEST_KEY_REUSED');
   });
 
-  test('after the setting was answered differently on the record, it is still the first one', async () => {
-    const tap = { request_key: randomUUID(), trained_task_context_key: OPEN_SPARRING };
+  test('with another typed start is refused as another start; with the same one, spelled another way, it is the first', async () => {
+    const request_key = randomUUID();
+    await start({ request_key, actual_start: EARLIER });
+    for (const actual_start of ['2026-01-16T17:30', undefined]) {
+      const other = await refused('intervention_executions', () => start({ request_key, actual_start }));
+      expect(other.status).toBe(409);
+      expect(other.body.code).toBe('INTERVENTION_EXECUTION_REQUEST_KEY_REUSED');
+    }
+    expect((await start({ request_key, actual_start: EARLIER_INSTANT })).body.replayed).toBe(true);
+  });
+
+  test('after the setting and the start were answered differently on the record, it is still the first one', async () => {
+    const tap = { request_key: randomUUID(), trained_task_context_key: OPEN_SPARRING, actual_start: EARLIER };
     const first = await start(tap);
-    await record(first.body.item?.execution_id, { trained_task_context_key: OPEN_FLOOR });
+    await record(first.body.item?.execution_id, { trained_task_context_key: OPEN_FLOOR, actual_start: '2026-01-14T17:30' });
     const again = await start(tap);
     expect(again.status).toBe(200);
     expect(again.body.replayed).toBe(true);

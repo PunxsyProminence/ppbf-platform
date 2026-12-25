@@ -74,16 +74,25 @@ function readRequestKey(raw: unknown): string | null {
 //              before and after this start (App Overwatch, comment 8071569751 on #3013). A log kept
 //              while the wifi was down still gets its tap's time. The limit is the here tap's own.
 //   "earlier": actual_start, a date and time the coach typed; with no zone it is the gym's time.
-// Neither is "not said", and no start is stored.
+// Neither is "not said": no start is stored, and a write to an existing record keeps the one it has.
 const STARTED_MS_AGO_MAX = 24 * 60 * 60 * 1000;
-const DATE_AND_TIME = /^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}/;
+const DATE_AND_TIME = /^(\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
+
+/** A typed date and time: the gym's when it names no zone. */
+function readInstant(raw: unknown, field: string): Date | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  // The date and time alone are read first: with a zone on it, new Date would turn February 30 into March 2.
+  const written = DATE_AND_TIME.exec(text)?.[1];
+  const instant = written && parseInstantAsGymTime(written) ? parseInstantAsGymTime(text) : null;
+  if (!instant) throw new ValidationError(`${field} must be a date and time.`);
+  return instant;
+}
 
 function readActualStart(raw: unknown): string | undefined {
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  const instant = typeof raw === 'string' && DATE_AND_TIME.test(raw.trim()) ? parseInstantAsGymTime(raw) : null;
-  if (!instant) throw new ValidationError('actual_start must be a date and time.');
-  if (instant.getTime() > Date.now()) throw new ValidationError('The start time is in the future.');
-  return instant.toISOString();
+  const instant = readInstant(raw, 'actual_start');
+  if (instant && instant.getTime() > Date.now()) throw new ValidationError('The start time is in the future.');
+  return instant?.toISOString();
 }
 
 function readStart(body: Record<string, unknown>): { actualStart: string | null; startIsMeasured: boolean } {
@@ -105,6 +114,9 @@ function readTrainedSetting(body: Record<string, unknown>): string | null | unde
 }
 
 function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
+  if (body.started_ms_ago !== undefined && body.started_ms_ago !== null) {
+    throw new ValidationError('started_ms_ago is only for starting an intervention. Send actual_start.');
+  }
   const exposure = body.actual_exposure as Record<string, number> | undefined;
   const exposureError = exposureShapeError(exposure);
   if (exposureError) throw new ValidationError(exposureError.replace('intended_exposure', 'actual_exposure'));
@@ -269,7 +281,7 @@ export async function PATCH(request: NextRequest) {
         executionId,
         outcome,
         stopChangeReason,
-        actualEnd: optionalString(body.actual_end) || null,
+        actualEnd: readInstant(body.actual_end, 'actual_end')?.toISOString() ?? null,
         expectedRowVersion,
       });
       if (!item) return hiddenNotFound();
@@ -293,7 +305,7 @@ export async function PATCH(request: NextRequest) {
         correctionReason,
         outcome: outcome as 'in_progress' | 'completed' | 'stopped' | undefined,
         stopChangeReason: optionalString(body.stop_change_reason),
-        actualEnd: optionalString(body.actual_end) || null,
+        actualEnd: readInstant(body.actual_end, 'actual_end')?.toISOString() ?? null,
         correctedByAccountId: principal.accountId,
         expectedRowVersion,
       });

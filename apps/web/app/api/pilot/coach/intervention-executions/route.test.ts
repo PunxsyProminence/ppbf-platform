@@ -494,6 +494,7 @@ describe('when it started, and the setting it was trained in (SIA-05)', () => {
     // Daylight time began on March 8: 3:15 PM in the gym is four hours behind UTC.
     ["a typed time, which is the gym's", { actual_start: '2026-03-10T15:15' }, '2026-03-10T19:15:00.000Z', false],
     ['a typed time with its zone', { actual_start: '2026-03-10T19:15:00Z' }, '2026-03-10T19:15:00.000Z', false],
+    ['a typed time with an offset', { actual_start: '2026-03-10T21:15+02:00' }, '2026-03-10T19:15:00.000Z', false],
   ])('a start that sends %s', async (_label, body, actualStart, startIsMeasured) => {
     expect((await start(body)).status).toBe(200);
     expect(mockStart).toHaveBeenCalledWith(expect.objectContaining({ actualStart, startIsMeasured }));
@@ -521,6 +522,9 @@ describe('when it started, and the setting it was trained in (SIA-05)', () => {
     for (const [body, reason] of [
       [{ actual_start: 'this morning' }, /must be a date and time/],
       [{ actual_start: '2026-03-10' }, /must be a date and time/],
+      [{ actual_start: '2026-01-15 05:30 PM' }, /must be a date and time/],
+      [{ actual_start: '2026-02-30T10:00Z' }, /must be a date and time/],
+      [{ actual_start: '0000-01-01T00:00Z' }, /must be a date and time/],
       [{ actual_start: 1_773_172_800_000 }, /must be a date and time/],
       [{ actual_start: '2026-03-10T16:01' }, /in the future/],
       [{ trained_task_context_key: 'open_floor' }, /must be one of/],
@@ -545,6 +549,20 @@ describe('when it started, and the setting it was trained in (SIA-05)', () => {
       expect((await write({ trained_task_context_key: `context:${word}` })).status).toBe(200);
       expect(mock).toHaveBeenLastCalledWith(expect.objectContaining({ trainedTaskContextKey: `context:${word}` }));
     }
+  });
+
+  test.each(writes.slice(1))('%s refuses started_ms_ago, which only a start can use', async (_label, write, mock) => {
+    expect((await write({ started_ms_ago: 0 })).status).toBe(400);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  test.each(writes.slice(2))("%s reads a typed end as the gym's time, like the start, and refuses one it cannot read", async (_label, write, mock) => {
+    expect((await write({ actual_end: 'garbage' })).status).toBe(400);
+    expect(mock).not.toHaveBeenCalled();
+    expect((await write({ actual_end: '2026-03-10T15:45' })).status).toBe(200);
+    expect(mock.mock.lastCall[0].actualEnd).toBe('2026-03-10T19:45:00.000Z');
+    await write({});
+    expect(mock.mock.lastCall[0].actualEnd).toBeNull();
   });
 
   test.each(writes.slice(1))('%s tells "not answered" from "not mentioned", and an empty start box is not mentioned', async (_label, write, mock) => {
