@@ -1,0 +1,300 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
+
+import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
+
+import RoleSessionGate, { RETURN_CHECK_MS } from './RoleSessionGate';
+
+/* A-018 (finding F12-01): an open page is checked again on a session-change
+   notice and when the person comes back to it. The real gate, resolver and
+   notice; only fetch and the router are stood in for. */
+
+const mockRouter = { replace: jest.fn(), push: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
+
+const originalFetch = global.fetch;
+type Asked = { signal: AbortSignal; answer: (status: number, body?: unknown) => Promise<void>; fail: () => Promise<void> };
+let asked: Asked[] = [];
+let documentLoads: jest.SpyInstance;
+let visibility: DocumentVisibilityState = 'visible';
+
+const COACH = { authenticated: true, role: 'coach', auth_provider: 'microsoft', account_id: 'acct-one', organization_id: 'gym-one' };
+const OTHER_COACH = { ...COACH, account_id: 'acct-two' };
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  asked = [];
+  visibility = 'visible';
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  // jsdom cannot load a document: it reports the try as an error instead.
+  documentLoads = jest.spyOn(console, 'error').mockImplementation(() => {});
+  global.fetch = jest.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+    asked.push({
+      signal: init.signal as AbortSignal,
+      answer: (status, body = {}) => act(async () => {
+        resolve({ ok: status >= 200 && status < 300, status, json: async () => body } as Response);
+      }),
+      fail: () => act(async () => reject(new TypeError('Failed to fetch'))),
+    });
+  })) as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  documentLoads.mockRestore();
+  resetSessionChangedForTests();
+  global.fetch = originalFetch;
+  jest.clearAllMocks();
+  jest.useRealTimers();
+  window.localStorage.clear();
+  delete (document as { visibilityState?: unknown }).visibilityState;
+});
+
+const stopped = jest.fn();
+function Page() {
+  useEffect(() => stopped, []);
+  return (
+    <>
+      <p>athlete list</p>
+      <input aria-label="note" />
+      {createPortal(<p>open dialog</p>, document.body)}
+    </>
+  );
+}
+
+async function openPage() {
+  render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+  await asked[0].answer(200, COACH);
+  expect(screen.getByText('athlete list')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('note'), { target: { value: 'half a note' } });
+}
+const pass = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+async function comeBack() {
+  await act(async () => {
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    visibility = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+const restoreFromCache = (persisted: boolean) => act(async () => {
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+});
+let count = 0;
+// What another tab's notice looks like when it arrives here.
+const fromOtherTab = (notice: string) => act(async () => {
+  count += 1;
+  window.dispatchEvent(new StorageEvent('storage', {
+    key: 'ppbf.sessionChangedAt', newValue: `${notice} other-tab:${count}`,
+  }));
+});
+const expectHidden = () => {
+  for (const text of ['athlete list', 'open dialog']) {
+    const shown = screen.queryByText(text);
+    if (shown) expect(shown).not.toBeVisible();
+  }
+};
+const expectGone = () => {
+  expect(screen.queryByText('athlete list')).toBeNull();
+  expect(screen.queryByText('open dialog')).toBeNull();
+};
+const documentLoadCount = () =>
+  documentLoads.mock.calls.filter(([first]) => /navigation/i.test(String(first?.message ?? first))).length;
+
+describe('a session-change notice', () => {
+  test('a sign-out in another tab hides the page at once, and the refusal removes it', async () => {
+    await openPage();
+    await fromOtherTab('changed');
+    expectHidden();
+    expect(stopped).toHaveBeenCalled();
+    expect(asked).toHaveLength(2);
+    await asked[1].answer(200, { authenticated: false });
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('nothing is asked while the change is still running; its end asks', async () => {
+    await openPage();
+    await fromOtherTab('start:x');
+    expectHidden();
+    expect(asked).toHaveLength(1);
+    await fromOtherTab('end:x');
+    expect(asked).toHaveLength(2);
+  });
+
+  test('the same account, still allowed, gets its page back with what was typed', async () => {
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].answer(200, COACH);
+    expect(screen.getByText('athlete list')).toBeVisible();
+    expect(screen.getByText('open dialog')).toBeVisible();
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+  });
+
+  test.each([
+    ['a different account', OTHER_COACH],
+    ['the same account in another gym', { ...COACH, organization_id: 'gym-two' }],
+    ['an answer that names no account', { ...COACH, account_id: undefined }],
+  ])('%s never sees the page, even in an allowed role: a new document loads', async (_name, body) => {
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].answer(200, body);
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  test('no answer keeps it hidden, with Retry; Retry shows it to the same account', async () => {
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].fail();
+    expectHidden();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expectHidden();
+    await asked[2].answer(200, COACH);
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+    expect(screen.getByLabelText('note')).toBeVisible();
+  });
+
+  test.each(['focus', 'Retry'])('a change whose end never comes: %s asks', async (how) => {
+    await openPage();
+    await fromOtherTab('start:x');
+    if (how === 'focus') await act(async () => { window.dispatchEvent(new Event('focus')); });
+    else fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(asked).toHaveLength(2);
+    await asked[1].answer(200, COACH);
+    expect(screen.getByText('athlete list')).toBeVisible();
+  });
+
+  test('this tab signing out: hidden, no second redirect, and Back to the page leaves for sign-in', async () => {
+    await openPage();
+    await act(async () => { await changingSession(Promise.resolve()); });
+    expectHidden();
+    await asked[1].answer(200, { authenticated: false });
+    expectHidden();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await restoreFromCache(true);
+    await asked[2].answer(200, { authenticated: false });
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a sign-out in this tab that failed brings the page back', async () => {
+    await openPage();
+    await act(async () => { announceSessionChange(); });
+    expectHidden();
+    await asked[1].answer(200, COACH);
+    expect(screen.getByText('athlete list')).toBeVisible();
+  });
+});
+
+describe('coming back to the page', () => {
+  test('the same account keeps the page and what was typed, on screen throughout', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    expect(asked).toHaveLength(2);
+    expect(screen.getByLabelText('note')).toBeVisible();
+    await asked[1].answer(200, COACH);
+    expect(screen.getByLabelText('note')).toBeVisible();
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+    expect(stopped).not.toHaveBeenCalled();
+  });
+
+  test('a lost role removes the page', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(200, { ...COACH, role: 'parent' });
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/parent/dashboard');
+  });
+
+  test.each([401, 403])('a %s removes the page', async (status) => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(status);
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a different account removes the page', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(200, OTHER_COACH);
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
+  });
+
+  test.each(['network', 500, 429] as const)('no usable answer (%s) keeps the page and says it is not confirmed', async (kind) => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await (kind === 'network' ? asked[1].fail() : asked[1].answer(kind));
+    expect(screen.getByLabelText('note')).toBeVisible();
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to verify access');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    // Still unconfirmed until the server answers.
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await asked[2].answer(200, COACH);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+  });
+
+  test('restored from the back-forward cache asks; an ordinary pageshow does not', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await restoreFromCache(false);
+    expect(asked).toHaveLength(1);
+    await restoreFromCache(true);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('at most one check every 30 seconds; an early return is asked when the time is up', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS - 1000);
+    await comeBack();
+    await comeBack();
+    await restoreFromCache(true);
+    expect(asked).toHaveLength(1);
+    await pass(999);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect(asked).toHaveLength(2);
+    await comeBack();
+    await pass(RETURN_CHECK_MS - 1);
+    expect(asked).toHaveLength(2);
+    await pass(1);
+    expect(asked).toHaveLength(3);
+  });
+
+  test('a device clock set back does not stop the checks', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    jest.setSystemTime(Date.now() - 3_600_000);
+    await comeBack();
+    expect(asked).toHaveLength(2);
+  });
+});
+
+test('a late answer is dropped: only the newest check changes what is shown', async () => {
+  await openPage();
+  await pass(RETURN_CHECK_MS);
+  await comeBack();
+  await fromOtherTab('changed');
+  expect(asked).toHaveLength(3);
+  expect(asked[1].signal.aborted).toBe(true);
+  // This stand-in fetch ignores the abort, as an answer already read would.
+  await asked[1].answer(200, COACH);
+  expectHidden();
+  await asked[2].answer(200, { authenticated: false });
+  expectGone();
+});

@@ -17,7 +17,8 @@ const FALLBACK_KEY = 'ppbf.sessionChangedAt';
 const REDIRECT_ID = 'microsoft';
 export const SIGNED_IN_COOKIE = 'ppbf_session_changed';
 
-type Listener = () => void;
+// `own` is true when this tab itself made the change, not another one.
+type Listener = (own: boolean) => void;
 const listeners = new Set<Listener>();
 // Changes started and not yet ended.
 const running = new Set<string>();
@@ -32,13 +33,13 @@ let storageHeard = false;
 // No way to hear other tabs: the name then stays down.
 let deaf = false;
 
-const tell = () => listeners.forEach((listener) => listener());
+const tell = (own: boolean) => listeners.forEach((listener) => listener(own));
 
 /*
  * A message is "<notice> <sender>:<number>": the notice is "changed",
  * "start:<id>" or "end:<id>"; the sender is a random id, the number its count.
  */
-function receive(message: unknown): void {
+function receive(message: unknown, own = false): void {
   const [notice, stamp = ''] = String(message).split(' ');
   const [from, number] = stamp.split(':');
   if (number) {
@@ -48,7 +49,7 @@ function receive(message: unknown): void {
   const [phase, id] = notice.split(':');
   if (id && phase === 'start') running.add(id);
   if (id && phase === 'end') running.delete(id);
-  tell();
+  tell(own);
 }
 
 function onStorage(event: StorageEvent): void {
@@ -99,7 +100,7 @@ function send(notice: string): void {
   sent += 1;
   const message = `${notice} ${sender}:${sent}`;
   listen();
-  receive(message);
+  receive(message, true);
   // Both ways, whatever this tab listens on: another tab may have only one.
   try {
     channel?.postMessage(message);

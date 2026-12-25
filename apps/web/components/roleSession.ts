@@ -64,6 +64,8 @@ export interface RoleSession {
 export interface AuthoritativePilotSessionPayload {
   authenticated?: unknown;
   role?: unknown;
+  account_id?: unknown;
+  organization_id?: unknown;
   auth_provider?: unknown;
   must_change_pin?: unknown;
   // The server's PIN-policy verdict for this session. Read, never computed --
@@ -76,7 +78,13 @@ export interface AuthoritativePilotSessionPayload {
 }
 
 export type AuthoritativeRoleSessionResolution =
-  | { ok: true; session: RoleSession; destination: string }
+  | {
+      ok: true;
+      session: RoleSession;
+      destination: string;
+      /** Whose session, in which gym: only for telling two answers apart. Never stored. */
+      identity?: string;
+    }
   | {
       ok: false;
       reason:
@@ -321,6 +329,9 @@ export function resolveAuthoritativeRoleSession(
       ...(boardSeat ? { boardSeat } : {}),
     },
     destination,
+    ...(typeof payload.account_id === 'string' && payload.account_id
+      ? { identity: `${payload.account_id} ${String(payload.organization_id)}` }
+      : {}),
   };
 }
 
