@@ -73,14 +73,13 @@ beforeEach(() => {
       // The route has only POST, and answers from the cookie.
       return init?.method === 'POST' && init.credentials === 'include' ? respond(200, signedIn) : respond(405, {});
     }
-    if (url.includes('/api/pilot/athletes/list')) return respond(200, { items: ROSTER });
     if (url.includes('/api/pilot/scheduler')) {
       if (init?.method && init.method !== 'GET') throw new Error('Test Day never writes to the scheduler');
       return schedulerAnswer(url);
     }
     if (url.includes('/api/pilot/coach/test-day')) {
       const body = JSON.parse(String(init?.body ?? '{}'));
-      if (body.action === 'accessible_athletes') return respond(200, { ok: true, athlete_ids: ['ath-1', 'ath-2'] });
+      if (body.action === 'accessible_athletes') return rosterAnswer(body);
       const next = saveAnswers.shift();
       if (next instanceof Error) throw next;
       return next ?? respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] });
@@ -89,6 +88,15 @@ beforeEach(() => {
   });
   global.fetch = fetchMock as unknown as typeof fetch;
 });
+
+const asksRoster = (init?: RequestInit) => String(init?.body ?? '').includes('accessible_athletes');
+// The route's own rule: a roster only for the account and gym signed in when it is asked.
+function rosterAnswer(body: Record<string, unknown>, athletes: unknown[] = ROSTER.slice(0, 2)): Response {
+  const now = signedIn as Partial<typeof COACH_A>;
+  return body.expected_account_id === now.account_id && body.expected_organization_id === now.organization_id
+    ? respond(200, { ok: true, athletes, max_rows: 100 })
+    : respond(409, { error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED' });
+}
 
 async function renderPage() {
   await act(async () => {
@@ -113,8 +121,13 @@ function saves(): Array<Record<string, unknown>> {
     .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
 }
 
-test('offers only the athletes the route will record for', async () => {
+test('offers the athletes the route answers for this account and gym, and asks no wider list', async () => {
   await renderPage();
+  const asked = fetchMock.mock.calls.filter(([, init]) => asksRoster(init as RequestInit));
+  expect(asked).toHaveLength(1);
+  expect(JSON.parse(String((asked[0][1] as RequestInit).body)))
+    .toEqual({ action: 'accessible_athletes', expected_organization_id: 'gym-1', expected_account_id: 'coach-a@example.com' });
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/pilot/athletes/list'))).toBe(false);
   expect(screen.getByText('Ana Boxer')).toBeTruthy();
   expect(screen.getByText('Ben Boxer')).toBeTruthy();
   expect(screen.queryByText('Not Yours')).toBeNull();
@@ -123,7 +136,7 @@ test('offers only the athletes the route will record for', async () => {
 test('a roster that cannot be read is never shown as "no athletes"', async () => {
   const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
-    String(input).includes('/api/pilot/athletes/list') ? respond(500, {}) : answered(input, init)));
+    asksRoster(init) ? respond(500, {}) : answered(input, init)));
   await renderPage();
   expect(screen.getByRole('alert').textContent).toMatch(/roster could not be loaded/);
   expect(screen.queryByText(/No athletes/)).toBeNull();
@@ -319,12 +332,10 @@ test('a second press while saving sends nothing more', async () => {
 test('two athletes with the same name are told apart', async () => {
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
     if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
-    const url = String(input);
-    if (url.includes('/api/pilot/athletes/list')) {
-      return respond(200, { items: [{ athlete_id: 'ath-1001', full_name: 'Sam Lee' }, { athlete_id: 'ath-2002', full_name: 'Sam Lee' }] });
-    }
     const body = JSON.parse(String(init?.body ?? '{}'));
-    if (body.action === 'accessible_athletes') return respond(200, { ok: true, athlete_ids: ['ath-1001', 'ath-2002'] });
+    if (body.action === 'accessible_athletes') {
+      return rosterAnswer(body, [{ athlete_id: 'ath-1001', full_name: 'Sam Lee' }, { athlete_id: 'ath-2002', full_name: 'Sam Lee' }]);
+    }
     return respond(404, {});
   });
   await renderPage();
@@ -355,9 +366,8 @@ test('more than 100 athletes in one save is refused before sending', async () =>
   const many = Array.from({ length: 101 }, (_, i) => ({ athlete_id: `ath-m${i}`, full_name: `Athlete ${i}` }));
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
     if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
-    if (String(input).includes('/api/pilot/athletes/list')) return respond(200, { items: many });
     const body = JSON.parse(String(init?.body ?? '{}'));
-    if (body.action === 'accessible_athletes') return respond(200, { ok: true, athlete_ids: body.athlete_ids });
+    if (body.action === 'accessible_athletes') return rosterAnswer(body, many);
     return respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] });
   });
   await renderPage();
@@ -368,22 +378,6 @@ test('more than 100 athletes in one save is refused before sending', async () =>
   expect(screen.getByRole('alert').textContent).toBe('At most 100 athletes per save; save this group in two parts. Nothing was sent.');
   expect(saves()).toHaveLength(0);
 }, 30_000);
-
-test('the access check runs in chunks of 1000 ids', async () => {
-  const many = Array.from({ length: 1500 }, (_, i) => ({ athlete_id: `ath-c${i}`, full_name: `C ${i}` }));
-  const chunks: number[] = [];
-  fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
-    if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
-    if (String(input).includes('/api/pilot/athletes/list')) return respond(200, { items: many });
-    const body = JSON.parse(String(init?.body ?? '{}'));
-    chunks.push(body.athlete_ids.length);
-    return respond(200, { ok: true, athlete_ids: body.athlete_ids.slice(0, 1) });
-  });
-  await renderPage();
-  expect(chunks).toEqual([1000, 500]);
-  expect(screen.getByText('C 0')).toBeTruthy();
-  expect(screen.getByText('C 1000')).toBeTruthy();
-});
 
 test('an unanswered press is still the same save after the page is opened again in this tab', async () => {
   saveAnswers = [new Error('network'), respond(201, { ok: true, written: 0, already_saved: 1, earlier_not_on_form: [] })];
@@ -928,6 +922,7 @@ describe('the save key belongs to one test date', () => {
       await renderPage();
       type('Ana Boxer: Height (cm)', '151.4');
       const checks = deferSignIn();
+      signedIn = COACH_B;
       await pressSave();
       await comeBack();
       expect(checks.asked).toHaveLength(2);
@@ -971,14 +966,14 @@ describe('the save key belongs to one test date', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  // Holds the roster list's first reply, which carries another gym's athlete; later reads are the usual roster.
+  // Holds the first roster reply, which carries another gym's athlete; later reads are the usual roster.
   const slowFirstRoster = () => {
     const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
     let release: ((value: Response) => void) | null = null;
     fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
-      !release && String(input).includes('/api/pilot/athletes/list')
+      !release && asksRoster(init)
         ? new Promise<Response>((resolve) => { release = resolve; }) : answered(input, init)));
-    return { land: () => act(async () => { release?.(respond(200, { items: [{ athlete_id: 'ath-1', full_name: 'Other Gym Boxer' }] })); }) };
+    return { land: () => act(async () => { release?.(respond(200, { ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Other Gym Boxer' }] })); }) };
   };
 
   test('a roster reply for the old owner that lands after the sign-in changed is not shown', async () => {
@@ -990,6 +985,28 @@ describe('the save key belongs to one test date', () => {
     expect(screen.queryByText('Other Gym Boxer')).toBeNull();
     expect(screen.getByText('Ana Boxer')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared. Check who is signed in.');
+  });
+
+  test('another gym signed in while the roster is read, then the first coach again, with no notice: none of its athletes is shown', async () => {
+    // Each answer is the server's for whoever is signed in when it is asked, the two reads the page used to make included.
+    const others = [{ athlete_id: 'ath-9', full_name: 'Other Gym Boxer' }];
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let refused = 0;
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/athletes/list')) return respond(200, { items: others });
+      if (!asksRoster(init)) return answered(input, init);
+      const body = JSON.parse(String(init?.body));
+      if (body.athlete_ids) return respond(200, { ok: true, athlete_ids: ['ath-9'] });
+      signedIn = { ...COACH_B, organization_id: 'gym-2' };
+      const answer = rosterAnswer(body, others);
+      if (answer.status === 409) refused += 1;
+      signedIn = COACH_A;
+      return answer;
+    });
+    await renderPage();
+    expect(screen.queryByText('Other Gym Boxer')).toBeNull();
+    expect(refused).toBe(1);
+    expect(screen.getByRole('alert').textContent).toMatch(/roster could not be loaded/);
   });
 
   test('a roster read while someone else was signed in and then the same coach again is read again, not shown', async () => {
@@ -1005,13 +1022,14 @@ describe('the save key belongs to one test date', () => {
   test('a roster refused because someone else is signed in says to check who is signed in', async () => {
     const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
     fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
-      if (!String(input).includes('/api/pilot/athletes/list')) return answered(input, init);
+      if (signedIn === COACH_B || !asksRoster(init)) return answered(input, init);
       signedIn = COACH_B;
       return respond(403, { error: 'Forbidden' });
     });
     await renderPage();
-    expect(screen.queryByText('Ana Boxer')).toBeNull();
-    expect(document.body.textContent).toContain('so the form was cleared. Check who is signed in.');
+    // The next coach's own form and roster.
+    expect(screen.getByText('Ana Boxer')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared. Check who is signed in.');
   });
 
   test('one sign-in check that fails after the roster is in does not lose the roster', async () => {
@@ -1375,7 +1393,7 @@ describe('Whose numbers: one class, or everyone', () => {
   test('a roster that failed says only that: no class line stands in for it', async () => {
     const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
     fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
-      String(input).includes('/api/pilot/athletes/list') ? respond(500, {}) : answered(input, init)));
+      asksRoster(init) ? respond(500, {}) : answered(input, init)));
     await renderPage();
     expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/);
     expect(screen.queryByText(/so everyone you can record for is listed/)).toBeNull();

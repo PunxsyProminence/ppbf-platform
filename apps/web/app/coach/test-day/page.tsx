@@ -120,7 +120,6 @@ const MEASURE_WORDS: Record<string, string> = {
 
 // The server's limits (athleteHeights.ts, testDay.ts), checked here first so a
 // refusal can name the athlete. Typing-slip bounds, not norms.
-const ROSTER_CHUNK = 1000;
 const MAX_ROWS = 100;
 function boundsProblem(key: FieldKey, value: number): string | null {
   switch (key) {
@@ -208,25 +207,17 @@ function newKey(): string {
     : `test-day-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** The athletes the route will record for, as the account signed in now reads them. */
-async function readRoster(): Promise<RosterAthlete[]> {
-  const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' });
-  const payload = res.ok ? ((await res.json()) as { items?: unknown } | null) : null;
-  if (!payload || !Array.isArray(payload.items)) throw new Error('roster');
-  const all = payload.items as RosterAthlete[];
-  const ids = new Set<string>();
-  for (let i = 0; i < all.length; i += ROSTER_CHUNK) {
-    const allowedRes = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'accessible_athletes', athlete_ids: all.slice(i, i + ROSTER_CHUNK).map((a) => a.athlete_id) }),
-    });
-    const allowed = allowedRes.ok ? ((await allowedRes.json()) as { athlete_ids?: unknown } | null) : null;
-    if (!allowed || !Array.isArray(allowed.athlete_ids)) throw new Error('roster');
-    for (const id of allowed.athlete_ids as string[]) ids.add(id);
-  }
-  return all.filter((a) => ids.has(a.athlete_id));
+/** The athletes the route will record for. The server refuses unless `who` is still the one signed in (DF-07). */
+async function readRoster(who: SignedIn): Promise<RosterAthlete[]> {
+  const res = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'accessible_athletes', expected_organization_id: who.gym, expected_account_id: who.account }),
+  });
+  const payload = res.ok ? ((await res.json()) as { athletes?: unknown } | null) : null;
+  if (!payload || !Array.isArray(payload.athletes)) throw new Error('roster');
+  return payload.athletes as RosterAthlete[];
 }
 
 /** Names as shown, with a duplicate full name told apart by the end of its id. */
@@ -259,13 +250,14 @@ function isRecordableDay(value: string): boolean {
   return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
 }
 
-function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
-  readonly owner: string;
+function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
+  readonly who: SignedIn;
   readonly notice: string | null;
   readonly askSignedIn: () => Promise<SignedIn | null>;
   /** `sent` says what became of the press, if there was one. */
   readonly onOtherOwner: (signedIn: SignedIn, sent: string) => void;
 }) {
+  const { owner } = who;
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [cells, setCells] = useState<Record<string, Cells>>({});
@@ -310,9 +302,9 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
   // Numbers the class reads: only the newest date's answer lands.
   const classReadSeq = useRef(0);
 
-  // The roster is read under whoever is signed in at that moment, so it is shown only once the sign-in,
-  // asked after the read, is this form's owner (DF-07). A sign-in change announced meanwhile reads it
-  // again. The sign-in is asked after a failed read too: the reason may be that someone else is signed in.
+  // The server gives the roster only to this form's owner (DF-07). It is shown only once the sign-in,
+  // asked after the read, is still theirs. A sign-in change announced meanwhile reads it again. The
+  // sign-in is asked after a failed read too: the reason may be that someone else is signed in.
   useEffect(() => {
     let changed = false;
     const unsubscribe = subscribeSessionChange(() => {
@@ -322,7 +314,7 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
       try {
         for (;;) {
           changed = false;
-          const read = await readRoster().catch(() => null);
+          const read = await readRoster(who).catch(() => null);
           // Asked once more before a good roster is given up for one lost answer.
           const signedIn = (await askSignedIn()) ?? (await askSignedIn());
           if (gone.current) return;
@@ -698,7 +690,7 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
 
 /** The form of whoever is signed in: another coach or gym gets a new form, with their own held saves. */
 function TestDayForSignedIn() {
-  const [owner, setOwner] = useState<string | null>(null);
+  const [who, setWho] = useState<SignedIn | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const shown = useRef<string | null>(null);
@@ -712,12 +704,12 @@ function TestDayForSignedIn() {
       if (count === checks.current.count) checks.current.waiting.splice(0).forEach((give) => give(answer));
     });
   });
-  const show = ({ owner: signedIn }: SignedIn, sent: string) => {
-    if (shown.current && shown.current !== signedIn) {
+  const show = (signedIn: SignedIn, sent: string) => {
+    if (shown.current && shown.current !== signedIn.owner) {
       setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent} Check who is signed in.`);
     }
-    shown.current = signedIn;
-    setOwner(signedIn);
+    shown.current = signedIn.owner;
+    setWho(signedIn);
     setFailed(false);
   };
   // Asked again when the sign-in may have changed (another tab) and when this tab is come back to,
@@ -754,9 +746,9 @@ function TestDayForSignedIn() {
       </div>
     );
   }
-  if (!owner) return <p className="t-body" role="status">Checking your sign-in…</p>;
+  if (!who) return <p className="t-body" role="status">Checking your sign-in…</p>;
   return (
-    <TestDayForm key={owner} owner={owner} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
+    <TestDayForm key={who.owner} who={who} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
   );
 }
 
