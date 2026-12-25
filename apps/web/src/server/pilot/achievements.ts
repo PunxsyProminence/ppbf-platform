@@ -894,29 +894,36 @@ export interface FamilyMentorship {
   note: null;
 }
 
+// A comma, a digit, an "@", "_", "+" or a dot inside a word: not a name that
+// can be read first-name-first (familyPartnerName below).
+const NOT_A_NAME = /[,@_+]|\p{N}|\.[^\s]/u;
+
 /**
  * The first word of the recorded name, a space, the first letter of the last
  * word and a period: "Rowan Sampleton" is "Rowan S.", "Mira Lee Fixturely" is
- * "Mira F.". A name with a comma is read as "Last, First": the first name is
- * the first word after the comma and the last initial is the first letter
- * before it ("Sampleton, Rowan" is "Rowan S."); nothing after the comma is a
- * missing name. A one-word name stays as it is. Whitespace is trimmed. A
- * missing or blank name is '', so the screen keeps its fallback for a missing
- * name. Only the name comes in, so nothing here can fall back to a login, an
- * email or an id.
+ * "Mira F.". Only the name comes in, so nothing here can fall back to a login,
+ * an email or an id.
+ *
+ * ONLY WHEN THE RECORD IS SAFE TO SHORTEN (CHATGPT CHANGES F1 on ad9cebb8,
+ * App Overwatch 2026-12-24). pilot.athletes keeps one full_name and no name
+ * parts (infra/azure/pilot_slice_postgres.sql:87), and the roster import takes
+ * any non-empty name (rosterImport.ts:342), so the only safe shape is one that
+ * reads first-name-first: two or more words, each with a letter, and no comma,
+ * no digit, no "@" in any width (NFKC folds "＠" and "﹫" to "@"), and no "_",
+ * "+" or dot inside a word (login and address shapes). Anything else (one
+ * word, "Last, First", unspaced, an email or a login stored as the name) is
+ * '', the fallback the screen already shows for an unnamed child, never the
+ * raw name. A blank name is '' too. Limit: a surname written first without a
+ * comma ("Sampleton Rowan") still reads as first-name-first; only stored name
+ * parts could tell them apart.
  */
 export function familyPartnerName(name: string | null | undefined): string {
   const recorded = (name ?? '').trim();
-  const comma = recorded.indexOf(',');
-  if (comma >= 0) {
-    const first = recorded.slice(comma + 1).split(/[\s,]+/).find(Boolean);
-    if (!first) return '';
-    const initial = Array.from(recorded.slice(0, comma).trim())[0];
-    return initial ? `${first} ${initial}.` : first;
-  }
   const words = recorded.split(/\s+/).filter(Boolean);
-  if (words.length < 2) return words[0] ?? '';
-  return `${words[0]} ${Array.from(words[words.length - 1])[0]}.`;
+  if (words.length < 2 || NOT_A_NAME.test(recorded.normalize('NFKC'))) return '';
+  if (!words.every((word) => /\p{L}/u.test(word))) return '';
+  const initial = words[words.length - 1].match(/\p{L}/u)?.[0];
+  return initial ? `${words[0]} ${initial}.` : '';
 }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -933,8 +940,8 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * one number within a response. The numbering is per response: another
  * response, with other pairings in it, can number the same child differently.
  * A missing name ('') is never numbered, so the screen keeps its fallback. A
- * numbered form cannot equal an unnumbered one (those end in "." or have no
- * space), so the forms that come out are distinct.
+ * numbered form cannot equal an unnumbered one (those end in "."), so the
+ * forms that come out are distinct.
  */
 export function familyPartnerNames(
   partners: readonly { id: string; name: string; startedOn: string }[],

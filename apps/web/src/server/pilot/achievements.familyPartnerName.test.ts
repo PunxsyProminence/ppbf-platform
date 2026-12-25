@@ -12,13 +12,13 @@ import {
 } from './achievements';
 
 // Jason 2026-12-24, F-11: "B: First + last initial". Collision numbering and
-// "Last, First" reading: App Overwatch 2026-12-24. Made-up names only.
+// the safe-shape rule (CHATGPT CHANGES F1 on ad9cebb8): App Overwatch
+// 2026-12-24. Made-up names only.
 
 describe('familyPartnerName: first word, first letter of the last word, a period', () => {
   test.each([
     ['two words', 'Rowan Sampleton', 'Rowan S.'],
     ['three words: the LAST word gives the letter', 'Mira Lee Fixturely', 'Mira F.'],
-    ['one word stays as it is', 'Rowan', 'Rowan'],
     ['extra spaces are trimmed', '   Rowan    Sampleton  ', 'Rowan S.'],
     ['tabs and line breaks count as spaces', '\tRowan\n Sampleton ', 'Rowan S.'],
     ['a hyphenated last word is one word', 'Rowan Sample-Fixture', 'Rowan S.'],
@@ -26,6 +26,7 @@ describe('familyPartnerName: first word, first letter of the last word, a period
     ['an apostrophe stays inside the word', "Kit O'Testa", 'Kit O.'],
     ['a letter with an accent is one letter', 'Élan Ñampleton', 'Élan Ñ.'],
     ['a last word that is already an initial', 'Rowan S.', 'Rowan S.'],
+    ['a middle initial with a period', 'Mira J. Fixturely', 'Mira F.'],
     ['one letter only, never more', 'Rowan Testerson', 'Rowan T.'],
   ])('%s', (_case, name, short) => {
     expect(familyPartnerName(name)).toBe(short);
@@ -36,25 +37,28 @@ describe('familyPartnerName: first word, first letter of the last word, a period
   });
 });
 
-describe('familyPartnerName: a name with a comma is "Last, First"', () => {
+describe('familyPartnerName: a name that cannot be read first-name-first is not sent at all', () => {
   test.each([
-    ['last, first', 'Sampleton, Rowan', 'Rowan S.'],
-    ['no space after the comma', 'Sampleton,Rowan', 'Rowan S.'],
-    ['extra spaces around the comma', '  Sampleton ,   Rowan  ', 'Rowan S.'],
-    ['two first names: the first word after the comma', 'Sampleton, Rowan Lee', 'Rowan S.'],
-    ['two last words: the first letter before the comma', 'Van Sampleton, Rowan', 'Rowan V.'],
-    ['a second comma does not stick to the first name', 'Sampleton, Rowan, Jr', 'Rowan S.'],
-    ['nothing before the comma: the first name alone', ', Rowan', 'Rowan'],
-  ])('%s', (_case, name, short) => {
-    expect(familyPartnerName(name)).toBe(short);
+    ['one word', 'Rowan'],
+    ['unspaced', 'RowanSampleton'],
+    ['surname first with a comma', 'Sampleton, Rowan'],
+    ['a comma without a space', 'Sampleton,Rowan'],
+    ['a comma at the end', 'Sampleton,'],
+    ['a comma later in the name', 'Rowan Sampleton, Jr'],
+    ['a full-width comma', 'Sampleton， Rowan'],
+    ['an email stored as the name', 'rowan.sampleton@example.test'],
+    ['an email after a name', 'Rowan rowan@example.test'],
+    ['a full-width at sign', 'Rowan Sampleton＠example.test'],
+    ['a small at sign', 'Rowan Sampleton﹫example.test'],
+    ['a login with a dot inside a word', 'Rowan rowan.sampleton'],
+    ['a login with an underscore', 'Rowan rowan_sampleton'],
+    ['a login with a plus tag', 'Rowan rowan+test'],
+    ['digits', 'Rowan Sampleton2'],
+    ['full-width digits', 'Rowan Sampleton２'],
+    ['a word with no letter', 'Rowan -'],
+  ])('%s', (_case, name) => {
+    expect(familyPartnerName(name)).toBe('');
   });
-
-  test.each([['Sampleton,'], ['Sampleton,   '], [','], ['Sampleton, ,']])(
-    'nothing after the comma (%p) is a missing name, never the last name',
-    (name) => {
-      expect(familyPartnerName(name)).toBe('');
-    },
-  );
 });
 
 describe('familyPartnerNames: colliding children are numbered, never given more letters', () => {
@@ -100,35 +104,19 @@ describe('familyPartnerNames: colliding children are numbered, never given more 
       familyPartnerNames([
         { id: 'ath-a', name: 'Rowan Sampleton', startedOn: '2026-08-01' },
         { id: 'ath-b', name: 'Rowan  Sampleton', startedOn: '2026-09-01' },
-        { id: 'ath-c', name: 'Rowan', startedOn: '2026-10-01' },
-        { id: 'ath-d', name: 'Rowan', startedOn: '2026-07-01' },
       ]),
-    ).toEqual(
-      new Map([
-        ['ath-a', 'Rowan S. (1)'],
-        ['ath-b', 'Rowan S. (2)'],
-        ['ath-c', 'Rowan (2)'],
-        ['ath-d', 'Rowan (1)'],
-      ]),
-    );
+    ).toEqual(new Map([['ath-a', 'Rowan S. (1)'], ['ath-b', 'Rowan S. (2)']]));
   });
 
-  test('a "Last, First" name collides with the same short form written the usual way', () => {
-    expect(
-      familyPartnerNames([
-        { id: 'ath-a', name: 'Sampleton, Rowan', startedOn: '2026-09-01' },
-        { id: 'ath-b', name: 'Rowan Sanderling', startedOn: '2026-08-01' },
-      ]),
-    ).toEqual(new Map([['ath-a', 'Rowan S. (2)'], ['ath-b', 'Rowan S. (1)']]));
-  });
-
-  test('missing names are never numbered', () => {
+  test('names that are not sent are never numbered', () => {
     expect(
       familyPartnerNames([
         { id: 'ath-a', name: '', startedOn: '2026-08-01' },
-        { id: 'ath-b', name: 'Sampleton,', startedOn: '2026-09-01' },
+        { id: 'ath-b', name: 'Sampleton, Rowan', startedOn: '2026-09-01' },
+        { id: 'ath-c', name: 'Rowan', startedOn: '2026-10-01' },
+        { id: 'ath-d', name: 'Rowan Sanderling', startedOn: '2026-07-01' },
       ]),
-    ).toEqual(new Map([['ath-a', ''], ['ath-b', '']]));
+    ).toEqual(new Map([['ath-a', ''], ['ath-b', ''], ['ath-c', ''], ['ath-d', 'Rowan S.']]));
   });
 
   test('the order of the rows does not change the answer', () => {

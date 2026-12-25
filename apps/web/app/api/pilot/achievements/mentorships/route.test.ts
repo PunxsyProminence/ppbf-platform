@@ -236,12 +236,27 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       }
     });
 
-    test('a "Last, First" name reaches a family as first name and last initial', async () => {
+    // CHATGPT CHANGES F1 on ad9cebb8: a name that cannot be read
+    // first-name-first goes out as '' (the screen's unnamed-child fallback),
+    // never raw. Only a normal name of two or more words is shortened.
+    test.each([
+      ['one word', 'Sampleton', ''],
+      ['surname first with a comma', 'Sampleton, Mentor', ''],
+      ['no space', 'MentorSampleton', ''],
+      ['an email stored as the name', 'mentor.sampleton@example.test', ''],
+      ['a login stored as the name', 'Mentor mentor_sampleton', ''],
+      ['a full-width at sign', 'Mentor Sampleton＠example.test', ''],
+      ['a normal two-word name', 'Mentor Sampleton', 'Mentor S.'],
+    ])('%s: the other child is sent %p, never the recorded name', async (_case, recorded, sent) => {
       as(role);
-      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: 'Sampleton, Mentor' }]);
+      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: recorded }]);
       const text = await (await read()).text();
-      expect(JSON.parse(text).items[0].mentor_name).toBe('Mentor S.');
+      const [item] = JSON.parse(text).items;
+      expect(item.mentor_name).toBe(sent);
+      expect(item.mentee_name).toBe('Own Example');
+      expect(text).not.toContain(recorded);
       expect(text).not.toContain('Sampleton');
+      expect(text).not.toContain('sampleton');
     });
   });
 
