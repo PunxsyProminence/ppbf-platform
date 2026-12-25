@@ -140,6 +140,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const running = useRef(new Set<string>());
   // Checks that found the server still holding a change open: the first read that knows the day finishes them.
   const checks = useRef(new Map<string, () => void>());
+  // The visit in which a gap's stored day is being checked: the check only looks, so its read sends nothing.
+  const looking = useRef(new Map<string, number>());
   const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -206,7 +208,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         if (reader?.tag && resumedVisit.current !== visitNow) {
           resumedVisit.current = visitNow;
           for (const record of startDayRecordsFor(reader.tag, forAthlete)) {
-            if (running.current.has(record.gap_id) || checks.current.has(record.gap_id)) continue;
+            if (running.current.has(record.gap_id) || checks.current.has(record.gap_id)
+              || looking.current.get(record.gap_id) === visitNow) continue;
             // A gap the server no longer lists cannot take the change.
             if (items.some((item) => item.gap_id === record.gap_id)) void send(forAthlete, reader, record, true);
             else dropStartDayRecord(reader.tag, forAthlete, record);
@@ -359,8 +362,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     const startedVisit = visit.current;
     const letGo = () => { if (maker?.tag && change) dropStartDayRecord(maker.tag, athleteId, change); };
     checks.current.delete(gapId);
+    looking.current.set(gapId, startedVisit);
     setSave(gapId, checking);
     const items = await readStored(athleteId);
+    if (looking.current.get(gapId) === startedVisit) looking.current.delete(gapId);
     if (gone()) return;
     const now = items?.find((entry) => entry.gap_id === gapId);
     const known = items !== null && !now?.change_pending && visit.current === startedVisit;

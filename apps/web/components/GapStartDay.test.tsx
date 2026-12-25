@@ -978,6 +978,29 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(sent).toHaveLength(count);
     });
 
+    test('pressed just after coming back, before that visit’s read has landed: it only looks, and nothing is sent', async () => {
+      const view = await held();
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      reads = ['hangs', items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      const count = sent.length;
+      await check();
+      expect(sent).toHaveLength(count);
+      expect(line()).toBe('Start day: December 2, 2026.');
+      expect(kept()).toEqual([]);
+    });
+
+    test('with no day readable, a check in progress says it is reading, and offers nothing meanwhile', async () => {
+      await held();
+      reads = ['dropped'];
+      await check();
+      expect(screen.queryByLabelText('First day the work was done: Load up')).toBeNull();
+      expect(line()).toBe('Reading...');
+      expect(offers()).toEqual([false, false]);
+    });
+
     test('sending it again takes over from a check that is waiting: that check lets nothing go', async () => {
       await held();
       reads = [items(item({ change_pending: true, start_day_version: 1 }))];
