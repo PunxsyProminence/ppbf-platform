@@ -1,6 +1,7 @@
 import type { DbClient, ImportActor } from '../actor';
 import { DATASETS } from '../specs';
 import type { DatasetName, DatasetSpec, Finding, ParsedFile, Warning } from '../types';
+import type { UnitChanges } from '../unitChanges';
 import type { ValidationResult } from '../validate';
 import { ASSESSMENT_CATALOG_ENGINE } from './assessmentCatalog';
 import { DRILL_LIBRARY_ENGINE } from './drills';
@@ -75,6 +76,11 @@ export interface UnitPlan {
    * pinned id or refuses: a drill revised since the check is a changed plan.
    */
   drillPins?: string[];
+  /**
+   * For a revision of a drill or a workout template: what differs from the
+   * current version, for the preview (unitChanges.ts). Not in the plan hash.
+   */
+  detail?: UnitChanges;
 }
 
 export interface EngineContext {

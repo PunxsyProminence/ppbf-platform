@@ -158,6 +158,7 @@ function patch(entityId: string, change: Record<string, unknown>): Promise<Respo
 const index = { action: 'complete_indexing' };
 const approve = { action: 'review', approvalState: 'approved' };
 const reject = { action: 'review', approvalState: 'rejected' };
+const reset = { action: 'review', approvalState: 'pending_review' };
 
 beforeAll(async () => {
   PG_PORT = await freePort();
@@ -309,7 +310,7 @@ describe('the queue (F-02)', () => {
 });
 
 describe('indexing and review (F-03)', () => {
-  test.each([['complete_indexing', index], ['approve', approve], ['reject', reject]])(
+  test.each([['complete_indexing', index], ['approve', approve], ['reject', reject], ['reset', reset]])(
     '%s: the platform owner gets one 404 for an athlete\'s, another gym\'s and a missing document, and no row changes',
     async (_label, change) => {
       as('platform_owner');
@@ -317,6 +318,16 @@ describe('indexing and review (F-03)', () => {
       await requireClient().query(
         `update pilot.shadow_library_documents set ingest_state = 'indexed', index_completed_at = now()`,
       );
+      // Approved already, so a reset that got through would take the approval away.
+      if (change === reset) {
+        await requireClient().query(
+          `update pilot.shadow_library_documents
+              set approval_state = 'approved', verification_state = 'verified',
+                  approved_by_account_id = $1, approved_at = now(),
+                  verified_by_account_id = $1, verified_at = now()`,
+          [ADMIN],
+        );
+      }
       const before = [await documentRow(ATHLETE_DOC), await documentRow(OTHER_GYM_DOC)];
       for (const documentId of [ATHLETE_DOC, OTHER_GYM_DOC, 'doc_missing']) {
         const response = await patch(documentId, change);
