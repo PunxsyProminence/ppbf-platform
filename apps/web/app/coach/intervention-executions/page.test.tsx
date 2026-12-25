@@ -14,6 +14,7 @@ import { StrictMode } from 'react';
 
 import { PASSBOOK_PAGE, THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { gymDateTimeBox } from '@/components/InterventionStartFields';
 import InterventionExecutionsPage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -1486,6 +1487,68 @@ describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
     expect(starts[0]).not.toHaveProperty('decision_id');
   });
 
+  test('while another athlete\'s decisions load, the last athlete\'s are not offered', async () => {
+    await open();
+    await pickPair();
+    const answered = global.fetch;
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+    await change('Athlete', 'ath-2');
+    expect(offered(DECISION)).toEqual(['None named']);
+    expect(screen.getByText('Loading their decisions…')).toBeTruthy();
+    global.fetch = answered;
+  });
+
+  test('answers given while a start is on its way stay for the next start', async () => {
+    const { starts } = await open();
+    await pickPair();
+    const answered = global.fetch;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') await held;
+      return answered(input, init);
+    }) as unknown as typeof fetch;
+    await press('Start execution');
+    await change('Athlete', 'ath-2');
+    await change(SETTING, 'context:open_floor');
+    await change(DECISION, 'd-2');
+    await act(async () => { release(); });
+    expect([valueOf(SETTING), valueOf(DECISION)]).toEqual(['context:open_floor', 'd-2']);
+    await press('Start execution');
+    expect(starts[1]).toMatchObject({ athlete_id: 'ath-2', trained_task_context_key: 'context:open_floor', decision_id: 'd-2' });
+  });
+
+  test.each([
+    ['2026-08-15T21:30:00.000Z', 'Its recorded start is Aug 15, 2026, 5:30 PM.'],
+    [null, 'It has no recorded start.'],
+  ])('a replayed start says which start is recorded, since the earlier try may have said another (%s)', async (actualStart, said) => {
+    await open(EXECUTION, [{ ok: true, body: { item: { ...EXECUTION, actual_start: actualStart }, replayed: true } }]);
+    await pickPair();
+    await press('Start execution');
+    expect(screen.getByRole('status').textContent).toContain(said);
+  });
+
+  test('answers changed after a try that landed: a list that cannot be re-read says so, and one narrowed to another athlete is widened', async () => {
+    const reused = { ok: false, status: 409, body: { error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' } };
+    handOffArrivalAthlete('ath-2', THE_WORK_PAGE);
+    await open(EXECUTION, [reused, reused]);
+    expect(screen.getByRole('button', { name: 'Show every athlete' })).toBeTruthy();
+    await pickPair();
+    await press('Start execution');
+    expect(screen.queryByRole('button', { name: 'Show every athlete' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Its decision cannot be added or changed');
+
+    const answered = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      !init?.method && String(input).includes('/intervention-executions')
+        ? { ok: false, status: 500, json: async () => ({}) } as Response
+        : answered(input, init)
+    )) as unknown as typeof fetch;
+    await press('Start execution');
+    expect(screen.getByRole('alert').textContent).toContain('could not be refreshed');
+    expect(screen.getByRole('status').textContent).toContain('Your earlier try was already recorded');
+  });
+
   test('decisions that cannot be read are said to be so, never shown as none, and the start still works', async () => {
     const { starts } = await open(EXECUTION, [], true);
     await pickPair();
@@ -1570,4 +1633,10 @@ describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
     expect(patches[1].actual_start).toBe('2026-08-15T16:00');
     expect(patches[1]).not.toHaveProperty('decision_id');
   });
+});
+
+test('the start box is on the gym\'s day and clock: an evening is not tomorrow, and midnight is 00:', () => {
+  expect(gymDateTimeBox('2026-08-16T01:05:00.000Z')).toBe('2026-08-15T21:05');
+  expect(gymDateTimeBox('2026-08-15T04:00:00.000Z')).toBe('2026-08-15T00:00');
+  expect(gymDateTimeBox(null)).toBe('');
 });

@@ -36,20 +36,23 @@ export function gymDateTimeBox(iso: string | null | undefined): string {
   return day && clock ? `${day}T${clock.replace(/^24:/, '00:')}` : '';
 }
 
-export function SettingField({ id, value, onChange }: {
+export function SettingField({ id, value, hint, onChange }: {
   readonly id: string;
   readonly value: string;
+  readonly hint?: string;
   readonly onChange: (next: string) => void;
 }) {
   return (
     <div className="field">
       <label className="t-label" htmlFor={id}>Setting trained in (optional)</label>
-      <select id={id} className="select" value={value} onChange={(e) => onChange(e.target.value)}>
+      <select id={id} className="select" value={value} aria-describedby={hint ? `${id}-hint` : undefined}
+        onChange={(e) => onChange(e.target.value)}>
         <option value="">Not answered</option>
         {SETTINGS.map((setting) => (
           <option key={setting.value} value={setting.value}>{setting.label}</option>
         ))}
       </select>
+      {hint && <p id={`${id}-hint`} className="t-body text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{hint}</p>}
     </div>
   );
 }
@@ -66,7 +69,6 @@ interface DecisionOption {
   decision_id: string;
   decision_text: string;
   decided_at: string;
-  status: string;
 }
 
 const DECISION_TEXT_SHOWN = 90;
@@ -91,10 +93,13 @@ export default function InterventionStartFields({ idPrefix, athleteId, value, on
           signal: controller.signal,
         });
         if (!response.ok) throw new Error('load failed');
-        const { decisions } = (await response.json()) as { decisions?: DecisionOption[] };
+        const { decisions } = (await response.json()) as { decisions?: Array<DecisionOption & { status: string }> };
         if (controller.signal.aborted) return;
-        // One replaced or reversed since is no longer what the work rests on.
-        setRead({ athleteId, decisions: (decisions ?? []).filter((decision) => decision.status === 'active'), failed: false });
+        // One replaced or reversed since is no longer what the work rests on. Only what the list shows
+        // is kept: the answer also carries the athlete's medical status, which this page has no use for.
+        const standing = (decisions ?? []).filter((decision) => decision.status === 'active')
+          .map(({ decision_id, decision_text, decided_at }) => ({ decision_id, decision_text, decided_at }));
+        setRead({ athleteId, decisions: standing, failed: false });
       } catch {
         if (!controller.signal.aborted) setRead({ athleteId, decisions: [], failed: true });
       }
@@ -106,7 +111,7 @@ export default function InterventionStartFields({ idPrefix, athleteId, value, on
   const hint = !athleteId ? 'Choose an athlete to see their decisions.'
     : !mine ? 'Loading their decisions…'
       : mine.failed ? 'Their decisions could not be loaded. You can still start without one.'
-        : mine.decisions.length === 0 ? 'No decision is on record for this athlete.'
+        : mine.decisions.length === 0 ? 'This athlete has no current decision on record.'
           : 'It cannot be added or changed after the start.';
 
   return (

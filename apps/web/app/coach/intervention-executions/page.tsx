@@ -95,7 +95,8 @@ const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the scre
 
 // A start refused because its key already started a run with other answers: that run is in the list.
 const START_ANSWERS_CHANGED = 'Your earlier try was already recorded, with the answers it had then. It is in the list below: '
-  + 'use Correct record there to put the setting or the start time right. To record another run, press Start execution again.';
+  + 'use Correct record there to put the setting or the start time right. Its decision cannot be added or changed. '
+  + 'To record another run, press Start execution again.';
 
 // The button says "Start execution", so the start opens on Now; the coach can say otherwise.
 const EMPTY_START: InterventionStart = { setting: '', when: 'now', earlier: '', decisionId: '' };
@@ -103,6 +104,8 @@ const EMPTY_START: InterventionStart = { setting: '', when: 'now', earlier: '', 
 const EMPTY_FACTS = {
   outcome: 'completed', adherence: 'unknown', trained_context: 'unknown',
   deviations: '', deviation_reason: '', stop_change_reason: '', notes: '', setting: '', started: '',
+  /** The recorded start as this form opened on it: what `started` is compared with. */
+  recordedStart: '',
 };
 
 function exposureText(exposure: Record<string, number>): string {
@@ -132,7 +135,8 @@ export default function InterventionExecutionsPage() {
   // A correction re-states the actual facts, so it borrows the close-out
   // fields and adds the one thing only a correction needs: why. Either way
   // the fields open holding what the record says now -- both acts send every
-  // field they show, and a blank one would overwrite what was recorded.
+  // field they show but the setting and the start (sent only when changed),
+  // and a blank one would overwrite what was recorded.
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
 
@@ -265,7 +269,7 @@ export default function InterventionExecutionsPage() {
           request_key: heldKey,
           ...(start.setting ? { trained_task_context_key: start.setting } : {}),
           ...(start.decisionId ? { decision_id: start.decisionId } : {}),
-          // "Now" is this press, taken off the server's clock, never the tablet's.
+          // "Now" is this press, a retry's included, taken off the server's clock, never the tablet's.
           ...(start.when === 'now' ? { started_ms_ago: 0 } : {}),
           ...(start.when === 'earlier' ? { actual_start: start.earlier } : {}),
         }),
@@ -285,14 +289,19 @@ export default function InterventionExecutionsPage() {
       }
       // The start is confirmed: the key is spent.
       startKeysRef.current.delete(pair);
-      // The next start is answered afresh, so no answer is carried onto other work unseen.
-      setStart(EMPTY_START);
-      const started = (await response.json().catch(() => ({}))) as { replayed?: boolean };
+      // The next start is answered afresh, so no answer is carried onto other work unseen. Answers
+      // given while this one was on its way are for the next start, and stay.
+      setStart((current) => (current === start ? EMPTY_START : current));
+      const started = (await response.json().catch(() => ({}))) as { replayed?: boolean; item?: ExecutionRow };
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
       setErrorMessage(null);
-      if (started.replayed === true) setNotice(START_REPLAYED);
+      if (started.replayed === true) {
+        // The earlier try may have said another start than this one did, so the notice says which is recorded.
+        const recorded = formatGymDateTimeShort(started.item?.actual_start);
+        setNotice(`${START_REPLAYED} ${recorded ? `Its recorded start is ${recorded}.` : 'It has no recorded start.'} If that is wrong, use Correct record.`);
+      }
       await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
         .catch(() => setErrorMessage(NOT_REFRESHED));
     } catch (error) {
@@ -321,6 +330,7 @@ export default function InterventionExecutionsPage() {
       notes: row.notes,
       setting: row.trained_task_context_key ?? '',
       started: gymDateTimeBox(row.actual_start),
+      recordedStart: gymDateTimeBox(row.actual_start),
     });
     setCloseExposure(Object.fromEntries(
       Object.entries(row.actual_exposure).map(([dimension, amount]) => [dimension, String(amount)]),
@@ -377,8 +387,7 @@ export default function InterventionExecutionsPage() {
       setErrorMessage('A stopped execution needs its stop/change reason.');
       return;
     }
-    const recordedStart = gymDateTimeBox(row.actual_start);
-    if (recordedStart && !closeForm.started) {
+    if (closeForm.recordedStart && !closeForm.started) {
       setErrorMessage('A recorded start time can be changed, not removed.');
       return;
     }
@@ -408,7 +417,7 @@ export default function InterventionExecutionsPage() {
           actual_exposure: actualExposure,
           ...changedSetting(row),
           // The box holds whole minutes, so an untouched start is not sent: it would lose its seconds.
-          ...(closeForm.started !== recordedStart ? { actual_start: closeForm.started } : {}),
+          ...(closeForm.started !== closeForm.recordedStart ? { actual_start: closeForm.started } : {}),
         }),
       });
       if (!response.ok) {
@@ -534,7 +543,7 @@ export default function InterventionExecutionsPage() {
             </p>
           </header>
 
-          {notice && !errorMessage && (
+          {notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
             <div className="alert alert--info" role="status">
               <div className="alert-body">
                 <p className="alert-msg">{notice}</p>
@@ -738,6 +747,7 @@ export default function InterventionExecutionsPage() {
                             </select>
                           </div>
                           <SettingField id={`close-setting-${row.execution_id}`} value={closeForm.setting}
+                            hint="The kind of work it was done in. Trained context says how live it was."
                             onChange={(setting) => setCloseForm((f) => ({ ...f, setting }))} />
                           {correcting === row.execution_id && (
                             <div className="field">
