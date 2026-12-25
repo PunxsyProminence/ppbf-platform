@@ -501,27 +501,27 @@ describe('the save key belongs to one test date', () => {
     expect(line()).toBe('');
   });
 
-  test('opened again on today, the page names the unanswered past date before any press, and choosing it is the same save', async () => {
+  test('after a reload the box opens on the unanswered date, the line shows before any press, and a press saves nothing on today', async () => {
     saveAnswers = [new Error('network')];
     const first = render(<TestDayPage />);
     await act(async () => {});
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
     expect(line()).toBe('');
     pickDate('2026-09-01');
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
-    // The date on screen is the unanswered one: the message under the button covers it.
-    expect(line()).toBe('');
     first.unmount();
     await renderPage();
-    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-01');
     expect(sent()).toHaveLength(1);
-    expect(line()).toMatch(/^An earlier press for 0?9\/0?1\/2026 got no answer and may have saved/);
-    pickDate('2026-09-01');
-    expect(line()).toBe('');
+    expect(line()).toMatch(/^The test date is set to 0?9\/0?1\/2026\. An earlier press for it got no answer and may have saved\./);
+    // The coach picks no date: the retry is the held save, never a second one on today.
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
     const [a, b] = sent();
     expect(b).toEqual(a);
+    expect(sent()).toHaveLength(2);
+    expect(line()).toBe('');
   });
 
   test('two unanswered dates are both named', async () => {
@@ -534,6 +534,17 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-03');
     expect(line()).toMatch(/0?9\/0?1\/2026, 0?9\/0?2\/2026 got no answer .* choose each of those test dates/);
+  });
+
+  test('with two unanswered dates a reload opens on the earliest and names the other', async () => {
+    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({
+      '2026-09-02': { key: 'key-b', uncertain: true }, '2026-09-01': { key: 'key-a', uncertain: true },
+    }));
+    await renderPage();
+    expect(line()).toMatch(/^The test date is set to 0?9\/0?1\/2026\..*An earlier press for 0?9\/0?2\/2026 got no answer/);
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(sent()).toEqual([{ date: '2026-09-01', key: 'key-a' }]);
   });
 
   test('an earlier copy of the page settling its own date leaves another date\'s stored key', async () => {

@@ -27,9 +27,9 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // Each test date has its own key (25D-F8): a press on another date is that
 // date's own save, because the server's save ids do not hold the date and would
 // answer it from the first date's save. An unanswered date keeps its key while
-// other dates are pressed, so going back to it is still the same save. While any
-// other date is showing (a reload starts at today again) the page names the
-// unanswered one, before a press puts the same numbers on a second date.
+// other dates are pressed, so going back to it is still the same save. The page
+// opens on an unanswered date, not today, and says so before any press, so that
+// retyping after a reload cannot put the same numbers on a second date.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -154,6 +154,10 @@ function writePending(value: PendingByDate): void {
   }
 }
 
+function unansweredIn(saves: PendingByDate): string[] {
+  return Object.keys(saves).filter((day) => saves[day].uncertain).sort();
+}
+
 function newKey(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
@@ -186,14 +190,14 @@ function isCompleteDay(value: string): boolean {
 function TestDayForm() {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [date, setDate] = useState(() => gymDayIso() ?? '');
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
   const pending = useRef<PendingByDate>(readPending());
-  const unansweredIn = (saves: PendingByDate) => Object.keys(saves).filter((day) => saves[day].uncertain).sort();
   const [unanswered, setUnanswered] = useState<string[]>(() => unansweredIn(readPending()));
+  // The earliest unanswered date first; finishing or changing it is the coach's choice.
+  const [date, setDate] = useState(() => unanswered[0] ?? gymDayIso() ?? '');
   const setPending = (day: string, value: Pending | null) => {
     // Over what is stored now: an earlier copy of this page may still be settling its own date.
     const next = { ...readPending(), ...pending.current };
@@ -281,7 +285,8 @@ function TestDayForm() {
   const shownRoster = roster && chosenClass
     ? roster.filter((athlete) => chosenClass.athletes.has(athlete.athlete_id) || hasTyped(athlete.athlete_id))
     : roster;
-  const otherUnanswered = unanswered.filter((day) => day !== date).map((day) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day);
+  const dayWords = (day: string) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day;
+  const otherUnanswered = unanswered.filter((day) => day !== date).map(dayWords);
   const classLabel = (item: TestDayClass) => {
     const start = formatGymTimeOfDay(item.start_at);
     const end = formatGymTimeOfDay(item.end_at);
@@ -412,6 +417,12 @@ function TestDayForm() {
       </label>
       {/* Always on the page, like the class lines below, so what lands in it is read out. */}
       <div aria-live="polite" data-testid="unanswered-line">
+        {roster && unanswered.includes(date) ? (
+          <p className="t-body">
+            {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
+              + 'enter its numbers again and press Save test day. For another day, change the test date first.'}
+          </p>
+        ) : null}
         {roster && otherUnanswered.length > 0 ? (
           <p className="t-body">
             {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
