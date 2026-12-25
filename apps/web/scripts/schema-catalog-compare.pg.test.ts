@@ -94,19 +94,28 @@ async function withAdmin(fn: (admin: Client) => Promise<void>) {
   const admin = new Client({ connectionString: adminUrl() });
   await admin.connect();
   try { await fn(admin); } finally {
-    // What a failed case left, so it fails alone.
+    // What a failed case left (the script still running, a database, a role), so it fails alone.
+    for (const s of started.splice(0)) { s.child.kill('SIGKILL'); await s.exited; }
     for (const { kind, n: name } of (await left(admin))) await admin.query(`drop ${kind} if exists ${name}${kind === 'database' ? ' with (force)' : ''}`);
     await admin.end();
   }
 }
 
+type Started = { child: ChildProcessByStdio<null, null, Readable>; stderr: () => string; exited: Promise<number | null> };
+const started: Started[] = [];
+const slow = (seconds: number) => tree(BASE, [['slow', `select pg_sleep(${seconds});`]]);
+
 /** Starts the script on a tree with a slow migration, for a signal to stop. */
-function start(nodeArgs: string[] = [], seconds = 30) {
-  const child = spawn(process.execPath, [...nodeArgs, SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', tree(BASE, [['slow', `select pg_sleep(${seconds});`]])], { stdio: ['ignore', 'ignore', 'pipe'] });
+const start = (nodeArgs: string[] = [], seconds = 30) => startNode([...nodeArgs, SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', slow(seconds)]);
+
+function startNode(args: string[]): Started {
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
   // 'close', not 'exit': by then all of stderr has been read.
-  return { child, stderr: () => stderr, exited: new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code))) };
+  const s = { child, stderr: () => stderr, exited: new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code))) };
+  started.push(s);
+  return s;
 }
 
 async function findFreePort(): Promise<number> {
@@ -607,19 +616,18 @@ describe('refusals (exit 2), never a guess', () => {
   });
 
   test.each([
-    ['create database', 'pg_database', ['SIGTERM']],
-    ['create role', 'pg_authid', ['SIGTERM']],
+    ['create database', 'pg_database'],
+    ['create role', 'pg_authid'],
     // The first tree is done and its own clean-up is running; the second tree must not start.
-    ['drop role', 'pg_authid', ['SIGTERM']],
-    // As a cancelled GitHub job sends them: the second must not cut the first one's clean-up short.
-    ['create database', 'pg_database', ['SIGINT', 'SIGTERM']],
-  ] as Array<[string, string, NodeJS.Signals[]]>)('a signal during %s (lock on %s, %j): nothing left', async (statement, table, signals) => {
+    ['drop database', 'pg_database'],
+    ['drop role', 'pg_authid'],
+  ])('a signal during %s (lock on %s): nothing left', async (statement, table) => {
     await withAdmin(async (admin) => {
       // Reading the catalog still works under this lock; making or dropping a row in it waits.
       const locker = new Client({ connectionString: adminUrl() });
       await locker.connect();
       const lock = async () => { await locker.query('begin'); await locker.query(`lock table ${table} in share row exclusive mode`); };
-      const late = statement === 'drop role';
+      const late = statement.startsWith('drop');
       if (!late) await lock();
       const s = start([], late ? 2 : 30);
       try {
@@ -628,16 +636,69 @@ describe('refusals (exit 2), never a guess', () => {
           await lock();
         }
         await waitFor(`${statement} waiting on the lock`, async () => (await active(admin, `${statement} %goback%`, true)).length === 1);
-        for (const signal of signals) { s.child.kill(signal); await sleep(100); }
+        s.child.kill('SIGTERM');
         // Time for the script's clean-up to reach the server and wait on the same lock, if it does not wait its turn.
         await sleep(1000);
         expect((await active(admin, `${statement} %goback%`, true)).length).toBeGreaterThan(0);
+        expect(s.child.exitCode).toBeNull();
       } finally {
         await locker.end(); // lets the lock go
       }
       expect(await s.exited).toBe(2);
       expect(await left(admin)).toEqual([]);
-      expect(s.stderr()).toContain(`refused: stopped by ${signals[0]}`);
+      expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+      expect(s.stderr()).not.toContain('could not drop');
+    });
+  });
+
+  test('a signal during a create database that does not come back: its session is ended, nothing left', async () => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      try {
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        const s = start();
+        await waitFor('create database waiting on the lock', async () => (await active(admin, 'create database goback%', true)).length === 1);
+        s.child.kill('SIGTERM');
+        // The lock is still held, so only the script can have ended it.
+        await waitFor('create database ended', async () => (await active(admin, 'create database goback%')).length === 0);
+        await locker.query('commit');
+        expect(await s.exited).toBe(2);
+        expect(await left(admin)).toEqual([]);
+        expect(s.stderr()).not.toContain('could not drop');
+      } finally {
+        await locker.end();
+      }
+    });
+  });
+
+  test('a signal, and a second one, while two trees are applied at once: nothing left of either', async () => {
+    // The script itself applies one at a time; applyTree is exported, so a caller could do this.
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      const s = startNode(['--input-type=module', '-e', `import { applyTree } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+await Promise.allSettled(${JSON.stringify([slow(30), slow(3)])}.map((dir) => applyTree(${JSON.stringify(adminUrl())}, dir)));`]);
+      try {
+        await waitFor('both migrations', async () => (await active(admin, 'select pg_sleep(%')).length === 2);
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        s.child.kill('SIGINT');
+        await sleep(100);
+        s.child.kill('SIGTERM');
+        await waitFor('the first tree being dropped', async () => (await active(admin, 'drop database %goback%', true)).length === 1);
+        // The second tree ends by itself while the first one's drop still waits.
+        await waitFor('the second migration done', async () => (await active(admin, 'select pg_sleep(3)%')).length === 0);
+        await sleep(500);
+        // One clean-up at work, not one for each signal.
+        expect((await active(admin, 'drop database %goback%', true)).length).toBe(1);
+      } finally {
+        await locker.end();
+      }
+      expect(await s.exited).toBe(2);
+      expect(await left(admin)).toEqual([]);
+      expect(s.stderr()).toContain('refused: stopped by SIGINT');
       expect(s.stderr()).not.toContain('could not drop');
     });
   });

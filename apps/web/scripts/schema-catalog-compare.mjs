@@ -272,7 +272,7 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
   const password = crypto.randomBytes(18).toString('hex');
   const admin = client(adminUrl);
   let connected = false;
-  const own = { adminUrl, name, busy: undefined };
+  const own = { adminUrl, name, admin, busy: undefined };
   live.add(own);
   // Checked and sent in one step, so a signal finds each of these not sent (and it never is) or in own.busy.
   const make = (sql) => {
@@ -358,10 +358,17 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     // A second signal does not cut the clean-up of the first one short.
     if (stopping) return;
     stopping = signal;
-    for (const { adminUrl, name, busy } of live) {
-      await busy?.catch(() => {});
-      const admin = client(adminUrl);
-      try { await admin.connect(); await dropOwn(admin, name); await admin.end().catch(() => {}); } catch { /* the server is gone */ }
+    // A copy: a tree the main flow leaves meanwhile, undropped, stays in it.
+    for (const own of [...live]) {
+      const answered = !own.busy || await Promise.race([own.busy.then(() => true, () => false), new Promise((r) => setTimeout(r, 5000, false))]);
+      const admin = client(own.adminUrl);
+      try {
+        await admin.connect();
+        // Still waiting (on a lock, say), or its connection lost: end that session, or its create could land after the drops.
+        if (!answered) await admin.query('select pg_terminate_backend($1, 5000)', [own.admin.processID]);
+        await dropOwn(admin, own.name);
+        await admin.end().catch(() => {});
+      } catch { /* the server is gone */ }
     }
     console.error(`refused: stopped by ${signal}`);
     process.exit(2);
