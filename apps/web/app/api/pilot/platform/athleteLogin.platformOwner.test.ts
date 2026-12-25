@@ -1,7 +1,8 @@
 // Audit finding F-05: the platform owner bound a login to a named athlete
 // record in any gym through POST /api/pilot/platform/athlete-shell. Preparing
-// an athlete login is gym work (OD-2026-10-02-015 D3), so that route is gone
-// and the gym's own admin does it at /api/pilot/admin/athlete-accounts.
+// an athlete login is gym work (OD-2026-09-28-005; OD-2026-10-02-015 D3), so
+// that route is gone and the gym's own admin does it at
+// /api/pilot/admin/athlete-accounts.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -63,18 +64,23 @@ test('F-05: the platform owner cannot bind a login to a named athlete record', a
   expect(client.query.mock.calls.filter(([sql]) => /insert into pilot\.accounts/.test(sql))).toHaveLength(0);
 });
 
-// The same hole under another path: a route that calls one of the functions
-// that write an athlete's login row must not list platform_owner.
-test('no route that writes an athlete login admits the platform owner', () => {
+// The same hole under another path: every route that calls one of the
+// functions that write an athlete's login row must name its roles inline, and
+// only gym roles. A role list the walker cannot read, or none, fails too.
+test('every route that writes an athlete login admits gym roles only', () => {
   const writers = /\b(createAthleteAccount\w*|createOrUpdateAthleteAccount\w*|provisionAthleteActivation)\s*\(/;
+  const gymRoles = ['organization_admin', 'admin', 'coach'];
   const handlers = walkApiRoutes().filter((h) => {
     const file = path.join(WEB_ROOT, h.id.split('#')[0]);
     return writers.test(fs.readFileSync(file, 'utf8'));
   });
 
-  // Not blind: the gym admin's own route is among them, with its role read.
-  expect(handlers.find((h) => h.id === 'app/api/pilot/admin/athlete-accounts/route.ts#POST')?.roleLiterals)
-    .toEqual(['organization_admin']);
-  expect(handlers.filter((h) => h.roleLiterals.some((list) => list.split(',').includes('platform_owner'))).map((h) => h.id))
-    .toEqual([]);
+  // Not blind: the gym admin's own route is among them.
+  expect(handlers.map((h) => h.id)).toContain('app/api/pilot/admin/athlete-accounts/route.ts#POST');
+  expect(handlers
+    .filter((h) => {
+      const roles = h.roleLiterals.flatMap((list) => list.split(','));
+      return roles.length === 0 || roles.some((role) => !gymRoles.includes(role));
+    })
+    .map((h) => h.id)).toEqual([]);
 });
