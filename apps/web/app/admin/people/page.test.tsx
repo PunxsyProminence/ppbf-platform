@@ -1645,6 +1645,13 @@ describe('a person is never shown by sign-in address or account id', () => {
     expect(screen.queryByText(/Test Recorded Name|Test Coach Record/)).toBeNull();
   });
 
+  test('a staff name left from an earlier role does not name a guardian; the recorded name does', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: null, staff_display_name: 'Test Old Staff Name', guardian_recorded_name: 'Test Guardian One' }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian One']);
+  });
+
   test('a staff row and its controls give the typed name, or the role', async () => {
     const { container } = await renderPeople([
       person('acct-c1', 'coach', { staff_display_name: 'Jordan Fixture' }),

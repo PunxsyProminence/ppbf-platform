@@ -7,9 +7,14 @@
  * listOrganizationMembers (staffProvisioning.ts) because the platform staff
  * list reads that too, and the platform account is not given this name.
  */
-import { foldForSignIn, isOwnAccountId } from '@/src/shared/coachDisplayName';
+import { foldForSignIn } from '@/src/shared/coachDisplayName';
 
 import { query } from './db';
+
+/** Folded, split on anything but letters and digits, with a space each side (sessionDisplayName.ts, words). */
+function words(text: string): string {
+  return ` ${foldForSignIn(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ')} `;
+}
 
 /**
  * Account id to recorded name, for each account whose membership of THIS gym
@@ -19,8 +24,9 @@ import { query } from './db';
  *
  * Several records on one login: the first by record id, the rule the session
  * bar has (sessionDisplayName.ts, ownNameColumns). When that record holds an
- * email address or the account's own id where the name belongs, there is no
- * name: a sign-in is never shown as one (OD-2026-10-06-025).
+ * email address, or the account's own id anywhere in it as whole words, there
+ * is no name, and the next record is not read instead: a sign-in is never
+ * shown as a name (OD-2026-10-06-025).
  */
 export async function listGuardianRecordedNames(organizationId: string): Promise<Map<string, string>> {
   const rows = await query<{ account_id: string; full_name: string }>(
@@ -36,7 +42,7 @@ export async function listGuardianRecordedNames(organizationId: string): Promise
   const names = new Map<string, string>();
   for (const { account_id: accountId, full_name: fullName } of rows) {
     const name = fullName.trim();
-    if (!name || foldForSignIn(name).includes('@') || isOwnAccountId(name, accountId)) continue;
+    if (!name || foldForSignIn(name).includes('@') || words(name).includes(words(accountId))) continue;
     names.set(accountId, name);
   }
   return names;
