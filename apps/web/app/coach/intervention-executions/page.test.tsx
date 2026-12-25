@@ -1413,6 +1413,8 @@ describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
         return answer({ item: row });
       }
       if (url.includes('/shadow/decisions')) {
+        // This page shows the text, so it asks for the full answer.
+        expect(url).not.toContain('details=');
         return decisionsRefused
           ? answer({}, { ok: false, status: 503 })
           : answer({ ok: true, decisions: DECISIONS[new URL(url, 'http://localhost').searchParams.get('athleteId') ?? ''] });

@@ -65,6 +65,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let db: Client;
 let executions: typeof import('@/app/api/pilot/coach/intervention-executions/route');
 let protocols: typeof import('@/app/api/pilot/coach/intervention-protocols/route');
+let decisions: typeof import('@/app/api/pilot/shadow/decisions/route');
 let decisionId: string;
 let teammatesDecisionId: string;
 let otherGymsDecisionId: string;
@@ -188,6 +189,7 @@ beforeAll(async () => {
   (requirePrincipal as jest.Mock).mockResolvedValue(principal);
   executions = await import('@/app/api/pilot/coach/intervention-executions/route');
   protocols = await import('@/app/api/pilot/coach/intervention-protocols/route');
+  decisions = await import('@/app/api/pilot/shadow/decisions/route');
 });
 
 afterAll(async () => {
@@ -469,6 +471,26 @@ describe('the decision behind it', () => {
   ])('a decision about %s is refused as not found, and nothing is written', async (_label, decision) => {
     const answer = await refused('intervention_executions', () => start({ decision_id: decision(), started_ms_ago: 0, trained_task_context_key: OPEN_SPARRING }));
     expect(answer.status).toBe(404);
+  });
+
+  test('the class screen is sent its id, time and standing and nothing else; the full answer is as it was', async () => {
+    const read = async (search: string) => {
+      const response = await decisions.GET(new NextRequest(`http://localhost/api/pilot/shadow/decisions?athleteId=${ATHLETE}${search}`));
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const { rows: [row] } = await db.query<{ decided_at: Date }>('select decided_at from pilot.shadow_decisions where decision_id = $1', [decisionId]);
+    const shown = { decision_id: decisionId, decided_at: row.decided_at.toISOString(), status: 'active' };
+    // Whole answers: a key added to either one fails here.
+    expect(await read('&details=none')).toEqual({ ok: true, decisions: [shown] });
+    expect(await read('')).toEqual({
+      ok: true,
+      decisions: [{
+        ...shown, organization_id: ORG, athlete_id: ATHLETE, recommendation_id: null, decision_text: 'fixture decision',
+        expected_outcome: 'fixture outcome', decided_by_account_id: COACH, decided_by_role: 'coach', medical_status_snapshot_id: null,
+        medical_status_on_file: 'no_record', medical_status_expires_at: null,
+      }],
+    });
   });
 });
 

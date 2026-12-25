@@ -1220,6 +1220,17 @@ describe('logging an intervention against this run', () => {
       return fetchMock;
     }
 
+    it('asks the server for no decision details, whichever athlete is picked', async () => {
+      const fetchMock = await openPanel({
+        athletes: () => jsonResponse({ athletes: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-2', full_name: 'Sam Q.' }] }),
+      });
+      await pick('Athlete', 'ath-2');
+      const asked = fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/shadow/decisions'));
+      expect(asked.map((url) => url.slice(url.indexOf('/api/')))).toEqual([
+        '/api/pilot/shadow/decisions?athleteId=ath-1&details=none', '/api/pilot/shadow/decisions?athleteId=ath-2&details=none',
+      ]);
+    });
+
     it('opens with nothing answered, and what the coach answered is sent', async () => {
       const fetchMock = await openPanel();
       expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);

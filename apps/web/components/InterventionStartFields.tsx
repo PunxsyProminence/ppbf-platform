@@ -90,7 +90,8 @@ const shortened = (text: string) => (text.length > DECISION_TEXT_SHOWN ? `${text
 export default function InterventionStartFields({ idPrefix, floor = false, athleteId, value, onChange }: {
   readonly idPrefix: string;
   /** On the class screen: floor type and tap sizes, words for logging work already done, and each
-   * decision by its date and time only. Its text is about an athlete, and the screen is shared. */
+   * decision by its date and time only. Its text is about an athlete, and the screen is shared, so
+   * the server is asked to send none of it. */
   readonly floor?: boolean;
   readonly athleteId: string;
   readonly value: InterventionStart;
@@ -104,7 +105,7 @@ export default function InterventionStartFields({ idPrefix, floor = false, athle
     const controller = new AbortController();
     void (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/shadow/decisions?athleteId=${encodeURIComponent(athleteId)}`, {
+        const response = await fetch(`${apiBase()}/api/pilot/shadow/decisions?athleteId=${encodeURIComponent(athleteId)}${floor ? '&details=none' : ''}`, {
           credentials: 'include',
           signal: controller.signal,
         });
