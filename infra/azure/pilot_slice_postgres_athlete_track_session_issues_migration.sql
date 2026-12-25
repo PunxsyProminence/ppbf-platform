@@ -23,7 +23,8 @@
 --     and so with the athlete.
 --   * (organization_id, issue_id) -> workout_issues, ON DELETE CASCADE: a row
 --     cannot name another gym's issue and leaves with its issue. Not "no
---     action", as on the marks table: an athlete's delete cascades to the
+--     action", as the marks table's key first was (athlete-track-progress-
+--     issue-fk changed it): an athlete's delete cascades to the
 --     blocks and to the issues, PostgreSQL fires the two in the order of their
 --     trigger names (which end in object ids), and with the issues first a
 --     no-action key refuses the whole delete, the retention purge included.
