@@ -513,7 +513,9 @@ export function prepareSaveQueue(): void {
 
 function msSinceMade(entry: Entry): number {
   // The larger of two counts: performance.now() may stop while a tablet sleeps, and Date.now() can
-  // be set back. Too large only makes a late tap lose to a register change more often.
+  // be set back. Too large (the clock set forward while a save waited) makes a late here tap lose to a
+  // register change more often, and puts an intervention logged as "Now" that much too early: a sleep
+  // and a clock step look the same from here.
   const elapsed = Math.max(performance.now() - entry.madeAtPerf, Date.now() - entry.madeAtWall);
   return Math.min(MS_SINCE_MADE_MAX, Math.max(0, Math.round(elapsed)));
 }

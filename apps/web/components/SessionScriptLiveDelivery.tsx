@@ -22,7 +22,7 @@ import { BlockKindIcon, blockKindWord } from '@/components/blockKindIcons';
 import SessionRunPresence from '@/components/SessionRunPresence';
 import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import SessionNoShows from '@/components/SessionNoShows';
-import InterventionStartFields, { type InterventionStart } from '@/components/InterventionStartFields';
+import InterventionStartFields, { gymDateTimeBox, startAfter, type InterventionStart } from '@/components/InterventionStartFields';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import SessionContactLevels, {
   NO_CHOICES,
@@ -226,9 +226,25 @@ const LOG_SAVED = 'No clear answer came back, but the server shows the intervent
 // by Overwatch for lane L55.
 const LOG_NOT_SAVED = 'No clear answer came back, and the server does not show the intervention yet. Try again -- it will not be logged twice.';
 const LOG_UNCHECKED = 'No clear answer came back and the server could not be checked. Check The Work before logging it again.';
-// A tap whose key had already logged the pair with other answers (SHADOW-LEDGER-1, PROPOSED words).
-const LOG_ALREADY = 'This was already logged by an earlier tap, with the answers given then, so nothing new was logged. '
-  + 'If its setting or start time is wrong, correct it on The Work. Its decision cannot be changed.';
+// The ledger already holds this tap's key with answers other than, or perhaps other than, this tap's
+// (SHADOW-LEDGER-1, PROPOSED words). The protocol is named: another pair may be on screen by now.
+const alreadyLogged = (protocolTitle: string) => `"${protocolTitle}" was already logged for this athlete in this session, so nothing new was logged. `
+  + 'Check its setting and start time on The Work, and correct them if they are wrong. Its decision cannot be changed.';
+
+/** What the ledger's answer says about a start; a field left out (an older server) says nothing. */
+interface HeldStart {
+  trained_task_context_key?: string | null;
+  actual_start?: string | null;
+  decision_id?: string | null;
+}
+
+/** True when the record found under a tap's key lacks something that tap said. */
+function answersMissing(held: HeldStart, answers: InterventionStart): boolean {
+  return (answers.setting !== '' && held.trained_task_context_key !== undefined && held.trained_task_context_key !== answers.setting)
+    || (answers.decisionId !== '' && held.decision_id !== undefined && held.decision_id !== answers.decisionId)
+    || (answers.when === 'now' && held.actual_start === null)
+    || (answers.when === 'earlier' && held.actual_start !== undefined && gymDateTimeBox(held.actual_start) !== answers.earlier);
+}
 // The server's refusals of a start time, in words for a coach.
 const LOG_REFUSALS: Readonly<Record<string, string>> = {
   'started_ms_ago puts the start before this live session began.':
@@ -293,7 +309,7 @@ function queueIdle(): boolean {
 
 type PendingRun = Partial<Pick<LiveSessionScriptRun, 'is_paused' | 'show_on_wall' | 'current_block_id'>>;
 /** An intervention execution of this run as the ledger lists it (the fields a landed check reads). */
-type RunExecution = {
+type RunExecution = HeldStart & {
   execution_id: string;
   created_at: string;
   recorded_by_account_id?: string;
@@ -798,6 +814,9 @@ export default function SessionScriptLiveDelivery({
   }, []);
 
   const [logOpen, setLogOpen] = useState(false);
+  // Read by a kept log's answer: words set in a closed panel would never be seen.
+  const logOpenNow = useRef(false);
+  useEffect(() => { logOpenNow.current = logOpen; }, [logOpen]);
   const [logAthleteId, setLogAthleteId] = useState('');
   const [logProtocolId, setLogProtocolId] = useState('');
   // Opens unanswered: the panel is for work delivered in this session, which may be over by now.
@@ -902,6 +921,8 @@ export default function SessionScriptLiveDelivery({
   // log. A landed log retires its pair key, so a later tap of the pair gets new keys altogether.
   const pairKeyAccounts = useRef(new Map<string, string>());
   const accountPairKeys = useRef(new Map<string, string>());
+  // Which kept log each key's first answer went to: any other log answered with that record is a later tap.
+  const keyLanders = useRef(new Map<string, object>());
 
   // A protocol authored for one specific athlete never applies to another --
   // the server enforces this too (startExecution), but narrowing the list
@@ -947,9 +968,11 @@ export default function SessionScriptLiveDelivery({
       resolved: { done: boolean },
       answers: InterventionStart,
     ): KeptSave => {
-      // This save's own first send was answered with a record an earlier tap wrote.
       let firstSend = false;
-      let loggedEarlier = false;
+      // The record this log was answered with is an earlier tap's, or lacks something this one said.
+      let answersDropped = false;
+      let keyUnread = false;
+      const offPanel = () => !onPage.current || finishKeptNow.current || !logOpenNow.current;
       let refusal: { error?: string; code?: string } = {};
       let landedItem: { execution_id: string; created_at: string } | null = null;
       // Who sent it last, and under which key.
@@ -1003,13 +1026,28 @@ export default function SessionScriptLiveDelivery({
         },
         answerOf: async (response) => {
           const payload = (await response.clone().json().catch(() => ({}))) as {
-            item?: { recorded_by_account_id?: unknown; version?: unknown };
+            item?: HeldStart & { recorded_by_account_id?: unknown; version?: unknown };
             replayed?: unknown;
             error?: string;
             code?: string;
           };
           if (isRefusal(response.status) && response.status !== 408 && response.status !== 429) {
             refusal = payload;
+            if (payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' && pairKey && sent?.key === pairKey) {
+              // As for a replay below: the pair's key may be another account's log. Then this one is
+              // not written, and goes again under its own key.
+              const held = await readRunExecutions(
+                athleteId,
+                protocolId,
+                typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(10_000) : undefined,
+              );
+              keyUnread = held === null;
+              const first = held?.find((item) => item.request_key === pairKey);
+              if (first?.version === 1 && typeof first.recorded_by_account_id === 'string' && first.recorded_by_account_id !== sent.by) {
+                pairKeyAccounts.current.set(pairKey, first.recorded_by_account_id);
+                return 'unknown';
+              }
+            }
             return 'refused';
           }
           // The pair's key wrote another account's log (a key first sent on today's path, then someone
@@ -1022,8 +1060,15 @@ export default function SessionScriptLiveDelivery({
             pairKeyAccounts.current.set(pairKey, recordedBy);
             return 'unknown';
           }
-          loggedEarlier = firstSend && payload.replayed === true;
-          return response.ok && payload.item ? 'saved' : 'unknown';
+          if (!response.ok || !payload.item) return 'unknown';
+          if (sent) {
+            const lander = keyLanders.current.get(sent.key);
+            if (lander === undefined) keyLanders.current.set(sent.key, resolved);
+            // "Now" is not compared by the server, so an earlier tap may have given another start.
+            const earlierTap = firstSend || (lander !== undefined && lander !== resolved);
+            answersDropped = payload.replayed === true && ((earlierTap && answers.when === 'now') || answersMissing(payload.item, answers));
+          }
+          return 'saved';
         },
         // A refused resend: does this run hold the log this save's own key started? Matched by the key
         // only: another tap of the same pair, from another tab or device of the same account, has its
@@ -1031,7 +1076,7 @@ export default function SessionScriptLiveDelivery({
         checkLanded: async (signal) => {
           const last = sent;
           if (last === null) return null;
-          // The key's record holds other answers: it is an earlier tap's, not this one.
+          // The key's record holds other answers, so this log's are not in it.
           if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') return false;
           const after = await readRunExecutions(athleteId, protocolId, signal);
           if (after === null || namesNoKeys(after)) return null;
@@ -1049,10 +1094,9 @@ export default function SessionScriptLiveDelivery({
               : landedItem;
             if (item) showLogged(item);
           })();
-          // "Now" is not compared by the server, so the earlier tap may have given another start.
-          if (!loggedEarlier || answers.when !== 'now') return undefined;
-          if (!onPage.current || finishKeptNow.current) return LOG_ALREADY;
-          setLogError(LOG_ALREADY);
+          if (!answersDropped) return undefined;
+          if (offPanel()) return alreadyLogged(protocolTitle);
+          setLogError(alreadyLogged(protocolTitle));
           return undefined;
         },
         // Refused: said in the log panel, where the coach tapped.
@@ -1060,10 +1104,10 @@ export default function SessionScriptLiveDelivery({
           settleOnce();
           if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') forgetPairKey();
           const reason = refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED'
-            ? LOG_ALREADY
+            ? (keyUnread ? LOG_UNCHECKED : alreadyLogged(protocolTitle))
             : refusalWords({ error: refusal.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged.');
           // Off the page, the page's list says it, after the save's own name.
-          if (!onPage.current || finishKeptNow.current) {
+          if (offPanel()) {
             return landed === null ? unknownOffPage('Check The Work before logging it again.') : reason;
           }
           setLogError(landed === null ? unknownOutcomeWords(label) : reason);
@@ -1088,10 +1132,10 @@ export default function SessionScriptLiveDelivery({
       return;
     }
     const tappedAt = performance.now();
-    // The next log is answered afresh; answers given while this one was on its way are for it, and stay.
+    // The next log is answered afresh; one given while this log was on its way is for it, and stays.
     const clearChoices = () => {
       setLogProtocolId('');
-      setLogStart((current) => (current === logStart ? START_UNANSWERED : current));
+      setLogStart((current) => startAfter(logStart, current, START_UNANSWERED));
     };
     setLogBusy(true);
     setLogError('');
@@ -1154,21 +1198,23 @@ export default function SessionScriptLiveDelivery({
           }),
         });
         const payload = (await response.json().catch(() => ({}))) as {
-          item?: { execution_id: string; created_at: string };
+          item?: HeldStart & { execution_id: string; created_at: string };
           replayed?: unknown;
           error?: string;
           code?: string;
         };
         if (response.ok && payload.item) {
           showLogged(payload.item);
-          if (payload.replayed === true && logStart.when === 'now') setLogError(LOG_ALREADY);
+          if (payload.replayed === true && (logStart.when === 'now' || answersMissing(payload.item, logStart))) {
+            setLogError(alreadyLogged(protocolTitle));
+          }
           return;
         }
         if (isRefusal(response.status)) {
           const reused = payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED';
           if (reused) keys.delete(pair);
           setLogError(reused
-            ? LOG_ALREADY
+            ? alreadyLogged(protocolTitle)
             : refusalWords({ error: payload.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged. Try again.'));
           return;
         }
@@ -1199,7 +1245,7 @@ export default function SessionScriptLiveDelivery({
         return;
       }
       showLogged(fresh[0]);
-      setLogError(LOG_SAVED);
+      setLogError(answersMissing(fresh[0], logStart) ? alreadyLogged(protocolTitle) : LOG_SAVED);
     } finally {
       setLogBusy(false);
     }

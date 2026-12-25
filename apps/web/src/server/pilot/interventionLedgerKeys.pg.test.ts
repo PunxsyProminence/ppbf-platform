@@ -381,7 +381,7 @@ describe('what the lesson reader is given', () => {
     });
   });
 
-  test('with the exact body the live console keeps and sends late (its own tests pin it), then a close on The Work, no gap is left', async () => {
+  test('with the fields the live console keeps and sends late (its own tests pin its body), then a close on The Work, no gap is left', async () => {
     const protocol = await send(protocols.POST, PROTOCOLS, 'POST', {
       title: 'Fixture protocol', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture', intended_task_context: '',
       expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',

@@ -1270,6 +1270,22 @@ describe('logging an intervention against this run', () => {
       expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);
     });
 
+    it('a lost answer whose key names a record without this tap\'s setting is not called logged as said', async () => {
+      let key: unknown;
+      await openPanel({
+        logPost: (body) => { key = body.request_key; throw new TypeError('Failed to fetch'); },
+        logGet: () => jsonResponse({
+          items: key ? [{
+            execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z', session_run_id: 'ssrun_1', protocol_id: 'proto-1', request_key: key,
+            trained_task_context_key: null, actual_start: null, decision_id: null,
+          }] : [],
+        }),
+      });
+      await pick(SETTING, 'context:open_floor');
+      await log();
+      expect(screen.getByRole('alert')).toHaveTextContent('was already logged for this athlete in this session');
+    });
+
     it('answers given while a log is on its way stay for the next one', async () => {
       let release: (response: Response) => void = () => undefined;
       await openPanel({ logPost: () => new Promise<Response>((resolve) => { release = resolve; }) });
@@ -1306,7 +1322,7 @@ describe('logging an intervention against this run', () => {
       if (when) await pick('When it started (optional)', when);
       await log();
       expect(screen.getAllByText('logged')).toHaveLength(1);
-      expect(screen.queryByText(/already logged by an earlier tap/) !== null).toBe(said);
+      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(said);
     });
   });
 });
@@ -2073,7 +2089,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     });
     await openLog();
     await logWith('proto-1');
-    expect(screen.getByRole('alert')).toHaveTextContent('This was already logged by an earlier tap, with the answers given then, so nothing new was logged.');
+    expect(screen.getByRole('alert')).toHaveTextContent('"Round-3 endurance block" was already logged for this athlete in this session, so nothing new was logged.');
     await logWith('proto-1');
     const sent = logPostCalls(fetchMock);
     expect(sent).toHaveLength(2);
@@ -3318,7 +3334,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await log(when, setting);
       await wait(RESEND_MS);
       expect(logPostCalls(fetchMock)).toHaveLength(3);
-      expect(screen.getByText(/already logged by an earlier tap/)).toBeInTheDocument();
+      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
       expect(screen.getAllByText('logged')).toHaveLength(1);
       expect(waitingLine()).toBeNull();
     });
@@ -3337,6 +3353,80 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it('a "Now" whose first send is lost, after an earlier tap of the pair landed, is said too', async () => {
+      let posts = 0;
+      await open(() => {
+        posts += 1;
+        // 1: the first tap, lost. 2: the first tap again, logged. 3: the second tap, lost. 4: the first one's record.
+        if (posts === 1 || posts === 3) throw new TypeError('Failed to fetch');
+        return jsonResponse(posts === 2 ? LOGGED : { item: { ...LOGGED.item, actual_start: '2026-08-17T00:00:00.000Z' }, replayed: true });
+      });
+      await log('');
+      await log('now');
+      await wait(RESEND_MS);
+      await wait(RESEND_MS);
+      expect(posts).toBe(4);
+      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['another setting', '', 'context:open_floor', { trained_task_context_key: 'context:session' }, true],
+      ['the same setting', '', 'context:open_floor', { trained_task_context_key: 'context:open_floor' }, false],
+      ['no start', 'now', '', { actual_start: null }, true],
+    ])('answered with a record that holds %s: said only when an answer is missing from it', async (_what, when, setting, held, said) => {
+      await open(lostThen(1, () => jsonResponse({ item: { ...LOGGED.item, ...held }, replayed: true })));
+      await log(when, setting);
+      await wait(RESEND_MS);
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(said);
+    });
+
+    it.each([
+      ['its answers were dropped', () => jsonResponse({ item: { ...LOGGED.item, trained_task_context_key: null }, replayed: true }), /was already logged for this athlete in this session/],
+      ['"Now" fell before the session', () => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400), /"Now" fell before this session began/],
+    ])('with the panel closed by then, the page\'s own list says that %s', async (_what, answer, words) => {
+      await open(lostThen(1, answer));
+      await log('now', 'context:open_floor');
+      await tap('Done logging');
+      await wait(RESEND_MS);
+      expect(screen.getByText(words)).toBeInTheDocument();
+      await tap('Log an intervention...');
+      expect(screen.queryAllByText(words)).toHaveLength(1);
+    });
+
+    it('a "Now" before the session began is said in words in the open panel', async () => {
+      await open(() => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400));
+      await log('now');
+      expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began');
+    });
+
+    it('when the record behind a reused key cannot be read, the coach is told to check, not that it was logged', async () => {
+      await open(REUSED, () => jsonResponse({}, false, 500));
+      await log('now');
+      expect(screen.getByRole('alert')).toHaveTextContent('the server could not be checked. Check The Work');
+    });
+
+    it('sends every answer, the decision included, with the run, the key and the account', async () => {
+      jest.useFakeTimers();
+      const { fetchMock } = await renderKept(liveRun(), {
+        logPost: () => jsonResponse(LOGGED),
+        decisions: () => jsonResponse({ decisions: [{ decision_id: 'd-1', decision_text: 'x', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }] }),
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
+      await wait(0);
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+      await wait(0);
+      fireEvent.change(screen.getByLabelText('Decision behind this (optional)'), { target: { value: 'd-1' } });
+      fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+      fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_sparring' } });
+      fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } });
+      await tap('Log intervention');
+      expect(logPostCalls(fetchMock)).toEqual([{
+        athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String), made_by_account_id: 'acct-a',
+        trained_task_context_key: 'context:open_sparring', decision_id: 'd-1', started_ms_ago: expect.any(Number),
+      }]);
+    });
+
     it('a log whose resend is refused for its other answers is not taken for the one its key names', async () => {
       let key: unknown;
       await open((body) => {
@@ -3350,7 +3440,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       }));
       await log('now', 'context:open_floor');
       await wait(RESEND_MS);
-      expect(screen.getByText(/already logged by an earlier tap/)).toBeInTheDocument();
+      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
       expect(waitingLine()).toBeNull();
     });
   });
@@ -4496,6 +4586,44 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(posted[1]).toEqual(expect.objectContaining({ request_key: firstKey, made_by_account_id: 'acct-b' }));
     expect(posted[2]).toEqual(expect.objectContaining({ made_by_account_id: 'acct-b' }));
     expect(posted[2].request_key).not.toBe(firstKey);
+    expect(screen.getAllByText('logged')).toHaveLength(1);
+  });
+
+  it('a pair key that holds another account\'s log with other answers: the next account\'s log is written under its own key, never called already logged', async () => {
+    jest.useFakeTimers();
+    let checks = 0;
+    let firstKey: unknown;
+    const { fetchMock } = await renderKept(liveRun(), {
+      session: () => {
+        checks += 1;
+        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
+      },
+      logPost: (body) => {
+        if (firstKey === undefined) {
+          firstKey = body.request_key;
+          return lost();
+        }
+        if (body.request_key === firstKey) return jsonResponse({ error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, false, 409);
+        return jsonResponse({ item: { execution_id: 'exec-b', created_at: '2026-08-17T00:00:00.000Z', recorded_by_account_id: 'acct-b' } });
+      },
+      logGet: () => jsonResponse({
+        items: checks <= 2 ? [] : [{
+          execution_id: 'exec-a', created_at: '2026-08-17T00:00:00.000Z', session_run_id: 'ssrun_1', protocol_id: 'proto-1',
+          recorded_by_account_id: 'acct-a', version: 1, request_key: firstKey,
+        }],
+      }),
+    });
+    await openLog();
+    await logPair();
+    fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_floor' } });
+    await logPair();
+    await wait(RESEND_MS);
+    const posted = logPostCalls(fetchMock);
+    expect(posted).toHaveLength(3);
+    expect(posted[1].request_key).toBe(firstKey);
+    expect(posted[2]).toMatchObject({ made_by_account_id: 'acct-b', trained_task_context_key: 'context:open_floor' });
+    expect(posted[2].request_key).not.toBe(firstKey);
+    expect(screen.queryByText(/was already logged/)).toBeNull();
     expect(screen.getAllByText('logged')).toHaveLength(1);
   });
 
@@ -6054,6 +6182,23 @@ describe('a run taken over in place (CLASSRUN-1)', () => {
     await click('Record as completed');
     await wait(0);
     for (const text of Object.values(TYPED)) expect(JSON.stringify(finishBodies(fetchMock))).not.toContain(text);
+  });
+
+  it.each(['another session', 'another account'])('what was said about a log goes when %s takes the open panel (SHADOW-LEDGER-1)', async (what) => {
+    const { takeOver } = await mountWithTakeover(liveRun(), liveRun({ run_id: 'ssrun_2' }));
+    await click('Log an intervention...');
+    type('Setting trained in (optional)', 'context:open_floor');
+    type('When it started (optional)', 'now');
+    if (what === 'another session') await takeOver();
+    else {
+      account = 'acct-b';
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect((screen.getByLabelText('Setting trained in (optional)') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('When it started (optional)') as HTMLSelectElement).value).toBe('');
   });
 
   // CLASSLINE-1 (33B-F1): while the page checks again who is signed in, the moved notes are hidden, but
