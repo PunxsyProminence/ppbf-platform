@@ -953,6 +953,43 @@ describe('the save key belongs to one test date', () => {
       expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
     });
 
+  test('the same coach coming back during a press: one save, and a middle check that never answers holds nothing up', async () => {
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    const checks = deferSignIn();
+    await pressSave();
+    await comeBack();
+    await comeBack();
+    await checks.answer(0, COACH_A);
+    expect(sent()).toHaveLength(0);
+    await checks.answer(2, COACH_A);
+    expect(sent()).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a sign-in check that never answers gives up: nothing is sent, and the button and numbers come back', async () => {
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      String(input).includes('/api/pilot/auth/session')
+        ? new Promise<Response>((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))); })
+        : answered(input, init)));
+    jest.useFakeTimers();
+    try {
+      await pressSave();
+      await act(async () => { await jest.advanceTimersByTimeAsync(14_000); });
+      expect(screen.getByRole('button', { name: 'Saving…' })).toBeTruthy();
+      await act(async () => { await jest.advanceTimersByTimeAsync(2_000); });
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(sent()).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/could not be checked, so nothing was sent/);
+    expect(screen.getByRole('button', { name: 'Save test day' })).toBeTruthy();
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+  });
+
   test.each([['an unanswered save held', true], ['nothing held', false]])(
     'a save the server refuses because the sign-in changed keeps the numbers and what was held (%s)', async (_word, isHeld) => {
       const before = isHeld ? JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true, press: 'press-a' } }) : null;

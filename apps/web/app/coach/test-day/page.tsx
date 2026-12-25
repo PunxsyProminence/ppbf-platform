@@ -173,10 +173,14 @@ function writePending(owner: string, value: PendingByDate): void {
 
 /** Who is signed in. `owner` names their held saves: a hash of the gym and account. */
 type SignedIn = { owner: string; gym: string; account: string };
+// A check with no answer by then counts as one that could not be read, so a save never waits on it for good.
+const CHECK_WAIT_MS = 15_000;
 /** Who is signed in now, or null when that cannot be read. */
 async function readSignedIn(): Promise<SignedIn | null> {
+  const wait = new AbortController();
+  const timer = setTimeout(() => wait.abort(), CHECK_WAIT_MS);
   try {
-    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store', signal: wait.signal });
     const session = response.ok ? ((await response.json()) as Record<string, unknown> | null) : null;
     const [gym, account] = [session?.organization_id, session?.account_id];
     if (session?.authenticated !== true || typeof gym !== 'string' || gym === '' || typeof account !== 'string' || account === '') return null;
@@ -187,6 +191,8 @@ async function readSignedIn(): Promise<SignedIn | null> {
     return { owner: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(''), gym, account };
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -662,15 +668,14 @@ function TestDayForSignedIn() {
   const shown = useRef<string | null>(null);
   // One order for every sign-in check, the form's before a save included (DF-04): only the newest
   // counts. An older answer is dropped, and whoever asked for it gets the newest one's instead.
-  const checks = useRef<{ count: number; newest: Promise<SignedIn | null> }>({ count: 0, newest: Promise.resolve(null) });
-  const askSignedIn = async () => {
-    checks.current = { count: checks.current.count + 1, newest: readSignedIn() };
-    for (;;) {
-      const { count, newest } = checks.current;
-      const answer = await newest;
-      if (count === checks.current.count) return answer;
-    }
-  };
+  const checks = useRef<{ count: number; waiting: Array<(answer: SignedIn | null) => void> }>({ count: 0, waiting: [] });
+  const askSignedIn = () => new Promise<SignedIn | null>((resolve) => {
+    const count = ++checks.current.count;
+    checks.current.waiting.push(resolve);
+    void readSignedIn().then((answer) => {
+      if (count === checks.current.count) checks.current.waiting.splice(0).forEach((give) => give(answer));
+    });
+  });
   const show = ({ owner: signedIn }: SignedIn, sent: string) => {
     if (shown.current && shown.current !== signedIn) {
       setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent}`);
