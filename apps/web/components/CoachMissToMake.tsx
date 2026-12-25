@@ -181,8 +181,8 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
         recorded for this athlete in between. These are differences in the records, not reasons. Nothing here says why.
       </p>
       <p className="t-body text-[color:var(--bone-300)]">
-        An attempt records its context (such as Session) but not which drill, scale level or session it was, so
-        those cannot be compared here.
+        When no assignment was recorded, attempts at the same metric and place are read together, whatever the
+        drill; a recorded session id is its own place. Drill and scale level are not compared here.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>

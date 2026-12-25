@@ -83,7 +83,9 @@ test('a miss later made is shown beside the make, line by line, with what was re
   expect(screen.getByText(/^Guard drill · completed · start not on this corrected record to /)).toBeTruthy();
   expect(screen.getByText(/^No contact · placed .* · lifted /)).toBeTruthy();
   expect(screen.getByText(/from the training holds record/)).toBeTruthy();
-  expect(screen.getByText(/not which drill, scale level or session it was, so\s+those cannot be compared here/)).toBeTruthy();
+  expect(screen.getByRole('heading').parentElement?.textContent).toContain(
+    'When no assignment was recorded, attempts at the same metric and place are read together, whatever the drill; a recorded session id is its own place. Drill and scale level are not compared here.',
+  );
 
   const text = document.body.textContent ?? '';
   for (const word of [/because/i, /fixed/i, /caused/i, /improv/i, /score/i]) expect(text).not.toMatch(word);
