@@ -344,6 +344,30 @@ test('a conflict is still said when the day has moved on again by the read-back'
   expect(line()).toMatch(/^The start day was changed since .* Start day: December 3/);
 });
 
+test.each([['on another athlete', true], ['here, with another change pending', false]])(
+  'a conflict that lands while the coach is %s is said once the day is known, until it moves on', async (_name, away) => {
+    const conflict = { status: 409, body: { error: 'words', code: 'START_DAY_VERSION_CONFLICT', start_day: '2026-12-08', start_day_version: 2 } };
+    const newer = (version: number) => items(item({ start_day: '2026-12-08', start_day_version: version }));
+    let answer!: (reply: { status: number; body: unknown }) => void;
+    reads = away ? [items(item()), newer(2)] : [items(item()), items(item({ change_pending: true, start_day_version: 2 })), newer(3)];
+    writes = [new Promise((resolve) => { answer = resolve; })];
+    const view = await show();
+    await saveDay();
+    if (away) {
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+    }
+    await act(async () => { answer(conflict); });
+    if (away) view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+    await pass(3_000);
+    expect(line()).toMatch(/^The start day was changed since .* Start day: December 8/);
+    reads = [newer(4)];
+    view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+    await pass();
+    expect(line()).toBe('Start day: December 8, 2026.');
+  },
+);
+
 test('coming back to an athlete shows nothing until a new read, even with no save made', async () => {
   reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), 'hangs'];
   const view = await show();

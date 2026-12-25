@@ -41,7 +41,8 @@ interface GapStartDay {
 
 /**
  * sending: no definite answer yet. held: the control stays off until a reload. done: `message` is about the
- * stored `version`, and is said during that `visit` to the athlete (null: it ended while the coach was away).
+ * stored `version`, and is said during that `visit` to the athlete. Either is left open (undefined, null) when
+ * the answer came with no settled read after it, and the next such read fills it in.
  */
 interface SaveState { phase: 'sending' | 'held' | 'done'; message: string; version?: number; visit?: number | null }
 
@@ -120,12 +121,16 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (controller.signal.aborted) return null;
       account.current = { athleteId: forAthlete, id };
       setRead({ athleteId: forAthlete, account: id, items: Array.isArray(items) ? items : null, visit: visit.current });
-      // What was said while the coach was away is said on this visit, and not on the next.
       const visitNow = visit.current;
       if (Array.isArray(items)) {
-        setSaves((all) => Object.fromEntries(Object.entries(all).map(([gapId, state]) => (
-          [gapId, state.visit === null && items.some((item) => item.gap_id === gapId) ? { ...state, visit: visitNow } : state]
-        ))));
+        setSaves((all) => Object.fromEntries(Object.entries(all).map(([gapId, state]) => {
+          const item = items.find((entry) => entry.gap_id === gapId);
+          return [gapId, state.phase !== 'done' || !item ? state : {
+            ...state,
+            visit: state.visit ?? visitNow,
+            version: state.version ?? (item.change_pending ? undefined : item.start_day_version),
+          }];
+        })));
       }
       // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
       if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
@@ -192,7 +197,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         if (readBack) break;
       }
       // Without an applied change, the words are about whatever day the read brought back.
-      const version = applied ?? readBack?.find((entry) => entry.gap_id === item.gap_id)?.start_day_version ?? item.start_day_version;
+      const now = readBack?.find((entry) => entry.gap_id === item.gap_id);
+      const version = applied ?? (now && !now.change_pending ? now.start_day_version : undefined);
       set(readBack || away()
         ? { phase: 'done', message, version, visit: away() ? null : visit.current }
         : { phase: 'held', message: UNSETTLED });
@@ -283,7 +289,7 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
   const shown = unsettled || item.change_pending ? null : item.start_day;
   const value = draft ?? shown ?? '';
   const stored = shown ? `Start day: ${formatGymDay(shown)}${item.start_day_changed ? ' (changed)' : ''}.` : '';
-  const said = state?.phase === 'done' && state.version === item.start_day_version
+  const said = state?.phase === 'done' && (state.version ?? item.start_day_version) === item.start_day_version
     && state.visit === startDays.visit ? state.message : '';
   const line = state?.phase === 'sending' ? 'Reading...'
     : state?.phase === 'held' ? state.message
