@@ -30,6 +30,8 @@ import type { Readable } from 'node:stream';
 
 import { Client } from 'pg';
 
+import { ATHLETE_LOGIN_ELSEWHERE_WORDS } from './errors';
+
 jest.setTimeout(180_000);
 
 const PG_USER = 'postgres';
@@ -371,7 +373,7 @@ test('the athlete login write refuses another gym\'s account_id in the words rev
   );
   try {
     const refusal = db.withTransaction((tx) => auth.createOrUpdateAthleteAccountWithClient(tx, 'acct-a017-there', 'ath-any', ORG));
-    await expect(refusal).rejects.toMatchObject({ message: 'Account already exists in another organization' });
+    await expect(refusal).rejects.toMatchObject({ message: ATHLETE_LOGIN_ELSEWHERE_WORDS });
   } finally {
     await db.query("delete from pilot.accounts where account_id = 'acct-a017-there'");
     await db.query("delete from pilot.organizations where organization_id = 'org-a017-other'");

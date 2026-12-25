@@ -147,6 +147,11 @@ export function neutralLoginRefusal(error: unknown, route: string): unknown {
   return new ForbiddenError(LOGIN_NOT_USABLE_HERE_MESSAGE);
 }
 
+/** What auth.ts's writeAthleteAccount says of an account_id another gym holds.
+    It is thrown as a plain Error, so intake's review-action knows it by these
+    words; intakeLoginRefusals.pg.test.ts holds the two together. */
+export const ATHLETE_LOGIN_ELSEWHERE_WORDS = 'Account already exists in another organization';
+
 /** The one message a caller is given for any missing runtime configuration.
     Named so a test can pin it without restating it, and so no call site is
     tempted to write a more "helpful" one. */

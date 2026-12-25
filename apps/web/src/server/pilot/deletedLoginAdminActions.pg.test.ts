@@ -735,11 +735,11 @@ describe('a staff or guardian re-invite', () => {
   });
 
   // A-017. The upsert clears is_platform_owner, so without its own condition a
-  // login marked after the read lost the mark, its role and its sessions.
+  // login marked after the read was written over and lost the mark.
   test.each([
     ['an invite, the flag alone', false, 'parent'],
     ['an invite, the role alone', false, 'platform_owner'],
-    ['intake, on its own transaction, the flag alone', true, 'parent'],
+    ['intake, on the caller\'s transaction, the flag alone', true, 'parent'],
   ])('a login marked the platform owner\'s between the read and the write is refused and left as it is (%s)', async (_label, asIntake, markedRole) => {
     await insertAccount('acct-marked', 'parent', { email: EMAIL, microsoft: true });
     const whole = () => db.queryOne('select * from pilot.accounts where account_id = $1', ['acct-marked']);

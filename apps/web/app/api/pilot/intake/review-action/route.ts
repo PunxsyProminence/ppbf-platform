@@ -5,7 +5,11 @@ import { createOrUpdateAthleteAccountWithClient } from '@/src/server/pilot/auth'
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { isCompetitionGatedWaiverType, lockCompetitionSafety } from '@/src/server/pilot/competitionSafetyLock';
 import { withTransaction } from '@/src/server/pilot/db';
-import { LoginHeldElsewhereError, neutralLoginRefusal } from '@/src/server/pilot/errors';
+import {
+  ATHLETE_LOGIN_ELSEWHERE_WORDS,
+  LoginHeldElsewhereError,
+  neutralLoginRefusal,
+} from '@/src/server/pilot/errors';
 import { MEDIA_CONSENT_WAIVER_TYPE } from '@/src/server/pilot/guardianConsent';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -77,10 +81,9 @@ function requireFiniteNumber(value: unknown, field: string): number {
 }
 
 // writeAthleteAccount's refusal (auth.ts) for an account_id another gym took
-// after the check in writePromotedAthleteRecord passed. It is a plain Error, so
-// it is matched by its words; intakeLoginRefusals.pg.test.ts pins them.
+// after the check in writePromotedAthleteRecord passed.
 function typedAthleteLoginRefusal(error: unknown): unknown {
-  return error instanceof Error && error.message === 'Account already exists in another organization'
+  return error instanceof Error && error.message === ATHLETE_LOGIN_ELSEWHERE_WORDS
     ? new LoginHeldElsewhereError(error.message, 'other_organization')
     : error;
 }
