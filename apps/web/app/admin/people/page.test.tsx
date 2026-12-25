@@ -850,6 +850,38 @@ describe('removing a guardian link', () => {
       expect(screen.getByText('Sam Rivera')).toBeTruthy();
       expect(screen.getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0);
     });
+
+    test.each(['refused roster', 'thrown staff'])('a %s re-read takes the athlete row controls away and keeps the list', async (how) => {
+      const options: MockOptions = {
+        ...LINKED,
+        roster: ROSTER,
+        members: [
+          ...LINKED.members,
+          { account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        ],
+        onDelete: () => {
+          if (how === 'refused roster') options.rosterOk = false;
+          return 'network-error';
+        },
+        onStaffGet: (call) => (how === 'thrown staff' && call >= 2 ? 'network-error' : undefined),
+      };
+      global.fetch = fetchMock(options) as never;
+      render(<PeopleConsolePage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Sam Rivera' }));
+      const region = screen.getAllByRole('status').find((node) => node.textContent === '');
+      expect(region).toBeTruthy();
+      const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      // The same region that was there before now carries the sentence.
+      await waitFor(() => expect(region?.textContent).toMatch(/The athlete roster could not be read/));
+      expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Deactivate Sam Rivera' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Sign Sam Rivera out on every device' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Issue New Activation Code' })).toBeNull();
+      expect(screen.getAllByText('Sam Rivera').length).toBeGreaterThan(0);
+    });
   });
 
   test('moves the guardian record to a new email only after it is typed and confirmed', async () => {

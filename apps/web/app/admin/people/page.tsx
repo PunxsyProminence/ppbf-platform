@@ -654,7 +654,9 @@ function PeopleConsoleContent({
   // Resolves to the guardian links this read returned, or null when it gave
   // none, for a caller that must check the fresh links (the guardian remove).
   // keepOnFailure: the re-read after a lost reply (ADMINRECS-1, 32B-F4). A
-  // failed re-read then leaves the list already on screen as it was.
+  // failed re-read then leaves the list already on screen as it was, but a
+  // roster it could not read still counts as unread: that list may hold an
+  // athlete the kept roster does not name.
   const load = useCallback(async (keepOnFailure = false): Promise<GuardianLink[] | null> => {
     if (!keepOnFailure) setError('');
     // Whether THIS call replaced the roster. A reload that fails part way must
@@ -693,7 +695,7 @@ function PeopleConsoleContent({
         setRoster(rosterPayload.items || []);
         setRosterAvailable(true);
         rosterRefreshed = true;
-      } else if (!keepOnFailure) {
+      } else {
         rosterUnread();
       }
 
@@ -748,13 +750,13 @@ function PeopleConsoleContent({
       }
       return null;
     } catch (loadError) {
-      if (keepOnFailure) return null;
-      // A rejected request (the network, not a refusal) lands here without the
-      // roster having been read at all. Same treatment as a refused roster
+      // A rejected request (the network, not a refusal), of either read, lands
+      // here before the roster was taken. Same treatment as a refused roster
       // read: unavailable, which is what it is for this load.
       if (!rosterRefreshed) {
         rosterUnread();
       }
+      if (keepOnFailure) return null;
       setMembersAvailable(false);
       setError(loadError instanceof Error ? loadError.message : 'Unable to load your gym roster');
       return null;
@@ -843,6 +845,8 @@ function PeopleConsoleContent({
     : roster.length === 0
       ? 'There are no athlete records in your gym yet. Add the athlete first, then invite their guardian.'
       : null;
+
+  const rosterNoticeShown = !loading && !rosterAvailable && members.some((member) => member.role === 'athlete');
 
   const rosterById = useMemo(() => new Map(roster.map((athlete) => [athlete.athlete_id, athlete])), [roster]);
   /* A person in this page's rows, lines and control labels: their name, else
@@ -1942,15 +1946,17 @@ function PeopleConsoleContent({
               </p>
             )}
 
-            {!loading && !rosterAvailable && members.some((member) => member.role === 'athlete') && (
-              <p
-                role="status"
-                className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]"
-              >
-                The athlete roster could not be read, so athlete rows offer no new activation code, sign-out,
-                deactivate or reactivate. Reload the page to try again.
-              </p>
-            )}
+            {/* Always mounted, so a screen reader hears the sentence arrive. */}
+            <p
+              role="status"
+              className={rosterNoticeShown
+                ? 'mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]'
+                : 'sr-only'}
+            >
+              {rosterNoticeShown
+                ? 'The athlete roster could not be read, so athlete rows offer no new activation code, sign-out, deactivate or reactivate. Reload the page to try again.'
+                : ''}
+            </p>
 
             {pendingAthletes.length > 0 && (
               <div className="mat-leather--raised rounded-[var(--r-md)] border border-[color:var(--restricted)] p-[var(--s4)]">
