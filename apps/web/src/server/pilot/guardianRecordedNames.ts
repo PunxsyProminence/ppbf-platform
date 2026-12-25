@@ -17,6 +17,18 @@ function words(text: string): string {
 }
 
 /**
+ * Words that name nobody. Intake once stored "Guardian" when it was given no
+ * name (intake.ts, upsertGuardian), so a name made only of these is a filler,
+ * not a name the gym recorded: the rule ROLE_WORDS has for a login
+ * (coachDisplayName.ts; OD-2026-10-19-008).
+ */
+const GUARDIAN_ROLE_WORDS: ReadonlySet<string> = new Set(['guardian', 'parent']);
+
+function isRoleWordOnly(name: string): boolean {
+  return words(name).trim().split(' ').every((word) => GUARDIAN_ROLE_WORDS.has(word));
+}
+
+/**
  * Account id to recorded name, for each account whose membership of THIS gym
  * is a guardian's. The name and nothing else of the record: no phone, no
  * email, no record id. An account with no record here is absent, and so is one
@@ -24,9 +36,9 @@ function words(text: string): string {
  *
  * Several records on one login: the first by record id, the rule the session
  * bar has (sessionDisplayName.ts, ownNameColumns). When that record holds an
- * email address, or the account's own id anywhere in it as whole words, there
- * is no name, and the next record is not read instead: a sign-in is never
- * shown as a name (OD-2026-10-06-025).
+ * email address, the account's own id anywhere in it as whole words, or only a
+ * role word, there is no name, and the next record is not read instead: a
+ * sign-in is never shown as a name (OD-2026-10-06-025).
  */
 export async function listGuardianRecordedNames(organizationId: string): Promise<Map<string, string>> {
   const rows = await query<{ account_id: string; full_name: string }>(
@@ -42,7 +54,7 @@ export async function listGuardianRecordedNames(organizationId: string): Promise
   const names = new Map<string, string>();
   for (const { account_id: accountId, full_name: fullName } of rows) {
     const name = fullName.trim();
-    if (!name || foldForSignIn(name).includes('@') || words(name).includes(words(accountId))) continue;
+    if (!name || foldForSignIn(name).includes('@') || words(name).includes(words(accountId)) || isRoleWordOnly(name)) continue;
     names.set(accountId, name);
   }
   return names;

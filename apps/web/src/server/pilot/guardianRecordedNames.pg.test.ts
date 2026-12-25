@@ -16,6 +16,8 @@ import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
+import { staffListNameFor } from '@/src/shared/staffListNames';
+
 // Only who is asking is faked; requireRole, jsonError and every read are real.
 const mockPrincipal = jest.fn();
 jest.mock('./http', () => ({
@@ -194,6 +196,16 @@ beforeAll(async () => {
   // The id inside a longer word is not the id: this name is kept.
   await member('ace', 'parent');
   await record('par-ace', 'ace', 'Grace Test');
+  // Role words name nobody: the first is what intake stored for "no name given".
+  await member('dana.filler', 'parent');
+  await record('par-filler', 'dana.filler', 'Guardian');
+  await member('acct-filler-folded', 'parent');
+  await record('par-filler-folded', 'acct-filler-folded', '  PARENT ');
+  await member('acct-filler-both', 'parent');
+  await record('par-filler-both', 'acct-filler-both', 'parent  /  Guardian');
+  // A role word inside a name is part of the name.
+  await member('acct-surname', 'parent');
+  await record('par-surname', 'acct-surname', 'Test Guardian');
   // The first record decides, even when the second holds a proper name.
   await member('acct-then-clean', 'parent');
   await record('par-then-a', 'acct-then-clean', 'typed.first@example.test');
@@ -228,6 +240,7 @@ const NAMES_AT_A = {
   'acct-both': 'Test Both At A',
   'acct-off': 'Test Switched Off',
   ace: 'Grace Test',
+  'acct-surname': 'Test Guardian',
 };
 
 test('names each guardian of the gym, linked or not, and the first record by id when there are two', async () => {
@@ -245,7 +258,7 @@ test('another gym is answered with its own records only', async () => {
   expect((await listGuardianRecordedNames('org-nobody')).size).toBe(0);
 });
 
-type Row = { account_id: string; role: string; guardian_recorded_name?: string | null };
+type Row = { account_id: string; login_email: string | null; role: string; guardian_recorded_name?: string | null };
 
 test("the admin's staff read carries the name on every guardian's row and on no other, and no phone or email of the record", async () => {
   mockPrincipal.mockResolvedValue({ accountId: 'acct-admin', organizationId: GYM_A, role: 'organization_admin' });
@@ -256,7 +269,7 @@ test("the admin's staff read carries the name on every guardian's row and on no 
   const { members } = JSON.parse(text) as { members: Row[] };
 
   const guardians = members.filter((row) => row.role === 'parent');
-  expect(guardians).toHaveLength(15);
+  expect(guardians).toHaveLength(19);
   for (const row of guardians) {
     expect(row.guardian_recorded_name).toBe(NAMES_AT_A[row.account_id as keyof typeof NAMES_AT_A] ?? null);
   }
@@ -266,6 +279,17 @@ test("the admin's staff read carries the name on every guardian's row and on no 
   expect(text.match(/par-[a-z-]+/g)).toEqual(['par-linked']);
 });
 
+test('a guardian recorded only as "Guardian" is sent no name, so the row is named by the login', async () => {
+  mockPrincipal.mockResolvedValue({ accountId: 'acct-admin', organizationId: GYM_A, role: 'organization_admin' });
+  const response = await adminStaff(new NextRequest('https://ppbf.example/api/pilot/admin/staff'));
+  const { members } = (await response.json()) as { members: Row[] };
+  const row = members.find((candidate) => candidate.account_id === 'dana.filler') as Row;
+
+  expect(row.guardian_recorded_name).toBeNull();
+  // What the People page reads next (recordedNameFor).
+  expect(staffListNameFor(row)).toBe('Dana Filler Login');
+});
+
 test("the platform staff read, on the same gym, lists the guardians and holds none of their recorded names", async () => {
   mockPrincipal.mockResolvedValue({ accountId: 'acct-owner', organizationId: '__platform__', role: 'platform_owner' });
   const response = await platformStaff(new NextRequest(`https://ppbf.example/api/pilot/platform/staff?organization_id=${GYM_A}`));
@@ -273,7 +297,7 @@ test("the platform staff read, on the same gym, lists the guardians and holds no
   const text = await response.text();
   const { members } = JSON.parse(text) as { members: Row[] };
 
-  expect(members.filter((row) => row.role === 'parent')).toHaveLength(15);
+  expect(members.filter((row) => row.role === 'parent')).toHaveLength(19);
   expect(text).not.toContain('guardian_recorded_name');
   const recorded = await client.query<{ full_name: string }>('select trim(full_name) as full_name from pilot.parents');
   // The id typed as a name is that account's own id in another case; blank is nothing.
