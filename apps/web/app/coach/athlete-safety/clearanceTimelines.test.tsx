@@ -311,12 +311,12 @@ describe('a return read that a newer return has overtaken (CHATGPT R3, 807384942
     expect(text).toEqual(['0.5 cleared #1', '20.5 not_cleared #3']);
     expect(sent).toBe('R0 R10 R20');
   });
-  test.each([['silence', SILENT], ['failure', reply(20, 1, { fail: true })]])(
-    'its %s does not take down a "not cleared" that landed after it was sent', async (_what, overtaken) => {
+  test.each([['silence', SILENT], ['failure', reply(6, 1, { fail: true })]])(
+    'and the %s of the newer one, already out then, does not take that "not cleared" down', async (_what, newer) => {
       const { text } = await play({
-        dur: 60e3, returns: [10e3, 12e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([overtaken, QUICK]),
+        dur: 60e3, returns: [10e3, 12e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([reply(4, 3), newer]),
       });
-      expect(text).toEqual(['0.5 cleared #1', '12.5 not_cleared #3']);
+      expect(text).toEqual(['0.5 cleared #1', '14 not_cleared #2']);
     });
   test('its failure after the newer return has answered changes nothing', async () => {
     const { text } = await play({
