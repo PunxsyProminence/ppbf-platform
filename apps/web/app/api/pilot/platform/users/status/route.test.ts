@@ -111,7 +111,7 @@ test('switches a parent account off, and audits it in the gym', async () => {
 
   expect(response.status).toBe(200);
   expect(mockSetStatus).toHaveBeenCalledTimes(1);
-  expect(mockSetStatus).toHaveBeenCalledWith('parent-1', 'org-1', false);
+  expect(mockSetStatus).toHaveBeenCalledWith('parent-1', 'org-1', false, 'platform');
   expect(jest.mocked(writePilotAuditEvent)).toHaveBeenCalledWith(expect.objectContaining({
     actor_role: 'platform_owner', organization_id: 'org-1', entity_id: 'parent-1',
     details: { action: 'disable_user', active_flag: false },
@@ -126,7 +126,7 @@ test.each(['organization_admin', 'admin', 'coach', 'board', 'staff', 'volunteer'
     for (const activeFlag of [false, true]) {
       const response = await post({ organization_id: 'org-1', account_id: 'acct-1', active_flag: activeFlag });
       expect(response.status).toBe(200);
-      expect(mockSetStatus).toHaveBeenLastCalledWith('acct-1', 'org-1', activeFlag);
+      expect(mockSetStatus).toHaveBeenLastCalledWith('acct-1', 'org-1', activeFlag, 'platform');
     }
   },
 );
@@ -143,7 +143,7 @@ test('still suspends a staff account in any gym', async () => {
   });
 
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('coach-1', 'org-1', false);
+  expect(mockSetStatus).toHaveBeenCalledWith('coach-1', 'org-1', false, 'platform');
 });
 
 test('refuses a caller who is not the platform owner', async () => {

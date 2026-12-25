@@ -39,6 +39,8 @@ export async function POST(request: NextRequest) {
     // again. The refusal is worded as an athlete's is.
     //
     // Scoped deliberately narrowly: this refuses those targets, not the route.
+    // It is the early answer; 'platform' below holds the same rule on both role
+    // rows, under lock, in the transaction that writes.
     const targetRole = await getAccountRoleInOrganization(accountId, organizationId);
     if (targetRole === 'athlete' || (targetRole === 'parent' && body.active_flag)) {
       throw new Error(
@@ -46,7 +48,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    await setAccountActiveStatus(accountId, organizationId, body.active_flag);
+    await setAccountActiveStatus(accountId, organizationId, body.active_flag, 'platform');
 
     await writePilotAuditEvent({
       event_type: 'update',

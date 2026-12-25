@@ -1033,6 +1033,79 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
     ]);
   });
 
+  // A session takes its role from the gym membership, not the account row, and
+  // the two can disagree (sessionRoleFromMembership.pg.test.ts). Either one
+  // naming a parent keeps the login off; either one naming an athlete keeps the
+  // platform account off it altogether.
+  test.each([
+    ['staff', 'parent', true, 403],
+    ['parent', 'staff', true, 403],
+    ['staff', 'parent', false, 200],
+    ['parent', 'staff', false, 200],
+    ['staff', 'athlete', true, 403],
+    ['staff', 'athlete', false, 403],
+    ['staff', 'coach', true, 200],
+  ])('account row %s, membership %s, switched to %s: %s', async (accountRole, membershipRole, activeFlag, expected) => {
+    const status = await import('@/app/api/pilot/platform/users/status/route') as unknown as Route;
+    const id = `f04-mixed-${accountRole}-${membershipRole}-${activeFlag}@example.com`;
+    await client.query(
+      `insert into pilot.accounts (account_id, login_email, auth_provider, role, organization_id, is_platform_owner, athlete_id, pin_hash, active_flag)
+       values ($1, $1, 'microsoft', $2, $3, false, null, null, $4)`,
+      [id, accountRole, ORG_A, !activeFlag],
+    );
+    await client.query(
+      'insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, $4)',
+      [id, ORG_A, membershipRole, !activeFlag],
+    );
+
+    expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: id, active_flag: activeFlag })).toBe(expected);
+
+    const on = expected === 200 ? activeFlag : !activeFlag;
+    const flags = await client.query(
+      `select a.active_flag as account_on, m.active_flag as membership_on
+         from pilot.accounts a join pilot.organization_memberships m on m.account_id = a.account_id
+        where a.account_id = $1`,
+      [id],
+    );
+    expect(flags.rows).toEqual([{ account_on: on, membership_on: on }]);
+  });
+
+  test.each(['accounts', 'organization_memberships'])('a login made a parent in pilot.%s while the switch waits is refused, not switched on', async (table) => {
+    const status = await import('@/app/api/pilot/platform/users/status/route') as unknown as Route;
+    const id = `f04-race-${table}@example.com`;
+    await staffProvisioning.createOrUpdateMicrosoftStaffAccount({ loginEmail: id, organizationId: ORG_A, role: 'staff' });
+    expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: id, active_flag: false })).toBe(200);
+
+    const other = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await other.connect();
+    try {
+      // The gym's role change: written, not yet committed, holding the row.
+      await other.query('begin');
+      await other.query(`update pilot.${table} set role = 'parent' where account_id = $1`, [id]);
+
+      const switching = asPlatformOwner(status, { organization_id: ORG_A, account_id: id, active_flag: true });
+      // Committed only once the switch is seen waiting on that row, so it has
+      // already read the old role.
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const waiting = await client.query(
+          "select 1 from pg_stat_activity where datname = $1 and wait_event_type = 'Lock' and query like $2",
+          [TEST_DB_NAME, `%pilot.${table}%`],
+        );
+        if ((waiting.rowCount ?? 0) > 0) break;
+        if (Date.now() > deadline) throw new Error('the switch never waited on that row');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await other.query('commit');
+
+      expect(await switching).toBe(403);
+    } finally {
+      await other.end();
+    }
+    const flags = await client.query('select active_flag from pilot.accounts where account_id = $1', [id]);
+    expect(flags.rows).toEqual([{ active_flag: false }]);
+  });
+
   test('a new staff login cannot be turned into a parent login', async () => {
     const staff = await import('@/app/api/pilot/platform/staff/route') as unknown as Route;
     const memberships = await import('@/app/api/pilot/platform/organizations/memberships/route') as unknown as Route;
