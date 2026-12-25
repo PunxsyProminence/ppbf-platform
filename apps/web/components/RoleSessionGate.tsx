@@ -13,7 +13,8 @@ import { requiresDocumentLoad } from './cameraDocuments';
 import type { ClubRole } from './roleRoutes';
 import { groundClasses } from './roleGround';
 import { apiBase } from '@/lib/apiBase';
-import { sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
+import { SIGNED_OUT_KEY } from '@/src/lib/gymTabletMark';
+import { sessionChangeRunning, subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 interface RoleSessionGateProps {
   readonly allowedRoles: ClubRole[];
@@ -22,6 +23,9 @@ interface RoleSessionGateProps {
 
 /** A return to the tab asks the server at most this often (A-018). */
 export const RETURN_CHECK_MS = 30_000;
+/** A page left in view is asked about this often, as the session bar's name is
+    (SignedInName): a membership ended on another device raises no event here. */
+export const IN_VIEW_CHECK_MS = 5 * 60 * 1000;
 
 /*
  * checking     the first check is out: nothing behind the gate is drawn
@@ -35,12 +39,12 @@ type View = 'checking' | 'held' | 'ended' | 'retryable' | 'authorized' | 'unconf
 
 /**
  * Asks the server who is signed in, and draws the page only for an allowed
- * role: on mount, on a session-change notice (hidden first), and when the
- * person comes back to the tab (kept on screen while asking). Only the newest
- * check may change what is shown.
+ * role: on mount, on a session-change notice (hidden first), and, kept on
+ * screen while asking, when the person comes back to the tab and every few
+ * minutes in view. Only the newest check may change what is shown.
  *
  * THIS DRAWS; IT DOES NOT ADMIT. The server checks every request itself. A role
- * removed on another device is seen here at the next return, not before.
+ * removed on another device is seen here at the next check, not before.
  */
 export default function RoleSessionGate({ allowedRoles, children }: RoleSessionGateProps) {
   const router = useRouter();
@@ -206,6 +210,14 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       show('authorized', true);
     };
 
+    // Nothing drawn yet, and a change is running: an answer now may be for the
+    // session that is ending.
+    const holdUndrawn = () => {
+      drop();
+      waiting = true;
+      show('held', false);
+    };
+
     const onNotice = (own: boolean) => {
       if (drawn.current) {
         drop();
@@ -221,16 +233,16 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       } else if (!own && pageOf.current === null) {
         changedBeforeFirst = true;
       }
-      // Nothing drawn yet, and a change is running: the check already out may
-      // answer for the session that is ending.
-      if (!drawn.current && sessionChanging()) {
-        drop();
-        waiting = true;
-        show('held', false);
-      }
+      if (!drawn.current && sessionChangeRunning()) holdUndrawn();
       // While a change is still running the server may answer for the session
       // before it. Its end is a notice too; a return, focus or Retry also asks.
-      if (!sessionChanging()) void ask();
+      if (!sessionChangeRunning()) void ask();
+    };
+
+    // Another tab was told that nobody is signed in, or signed somebody in. It
+    // does not take over from a change this tab made itself.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SIGNED_OUT_KEY && event.newValue) onNotice(ownChange && !drawn.current?.onScreen);
     };
 
     const onReturn = () => {
@@ -273,13 +285,24 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     // Subscribed first: its own focus and visibility listeners end a change
     // that never reported its end, and must run before the ones below.
     const unsubscribe = subscribeSessionChange(onNotice);
-    void ask();
+    if (sessionChangeRunning()) {
+      changedBeforeFirst = pageOf.current === null;
+      holdUndrawn();
+    } else {
+      void ask();
+    }
+    const timer = window.setInterval(() => {
+      if (drawn.current?.onScreen && document.visibilityState === 'visible') onReturn();
+    }, IN_VIEW_CHECK_MS);
+    window.addEventListener('storage', onStorage);
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('focus', onFocus);
     return () => {
       drop();
       unsubscribe();
+      window.clearInterval(timer);
+      window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onFocus);

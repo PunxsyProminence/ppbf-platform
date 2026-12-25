@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 
 import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 
-import RoleSessionGate, { RETURN_CHECK_MS } from './RoleSessionGate';
+import RoleSessionGate, { IN_VIEW_CHECK_MS, RETURN_CHECK_MS } from './RoleSessionGate';
 
 /* A-018 (finding F12-01): an open page is checked again on a session-change
    notice and when the person comes back to it. The real gate, resolver and
@@ -381,6 +381,92 @@ describe('coming back to the page', () => {
     jest.setSystemTime(Date.now() - 3_600_000);
     await comeBack();
     expect(asked).toHaveLength(2);
+  });
+});
+
+describe('a page left in view', () => {
+  test('a membership ended on another device removes the page at the 5-minute check', async () => {
+    await openPage();
+    await pass(IN_VIEW_CHECK_MS - 1);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect(asked).toHaveLength(2);
+    // On screen while asking, so nothing typed is lost.
+    expect(screen.getByLabelText('note')).toBeVisible();
+    await asked[1].answer(200, { authenticated: false });
+    expectGone();
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a tab nobody is looking at is not asked about', async () => {
+    await openPage();
+    visibility = 'hidden';
+    await pass(IN_VIEW_CHECK_MS);
+    expect(asked).toHaveLength(1);
+  });
+
+  test('a page held by a running change is not asked about by the clock', async () => {
+    await openPage();
+    await fromOtherTab('start:x');
+    await pass(IN_VIEW_CHECK_MS);
+    expect(asked).toHaveLength(1);
+  });
+});
+
+describe('the "nobody is signed in" mark from another tab', () => {
+  const mark = (newValue: string | null, key = 'ppbf.device.gymTabletSignedOutAt') => act(async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+  });
+
+  test('hides the page at once and asks', async () => {
+    await openPage();
+    await mark('1000');
+    expectHidden();
+    expect(asked).toHaveLength(2);
+    await asked[1].answer(200, { authenticated: false });
+    expectGone();
+  });
+
+  test('its removal, and other keys, change nothing', async () => {
+    await openPage();
+    await mark(null);
+    await mark('1000', 'ppbf.device.gymTabletLastUse');
+    expect(screen.getByText('athlete list')).toBeVisible();
+    expect(asked).toHaveLength(1);
+  });
+
+  test('after this tab ended its own session, it does not send a second redirect', async () => {
+    await openPage();
+    await act(async () => { await changingSession(Promise.resolve()); });
+    await mark('1000');
+    await asked[2].answer(200, { authenticated: false });
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('a page opened while a change is running', () => {
+  test('nothing is asked or shown until it ends; then the page starts over', async () => {
+    const earlier = render(<RoleSessionGate allowedRoles={['parent']}><Page /></RoleSessionGate>);
+    await fromOtherTab('start:x');
+    earlier.unmount();
+    const before = asked.length;
+    render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    expect(asked).toHaveLength(before);
+    expectGone();
+    // Retry, with the end lost: what the page itself read may be the last person's.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await asked[before].answer(200, COACH);
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
+  });
+
+  test('a browser that can hear no notices still opens the page, and recovers from its own failed sign-out', async () => {
+    const storage = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    await openPage();
+    await act(async () => { await changingSession(Promise.resolve()); });
+    await asked[1].answer(200, COACH);
+    expect(screen.getByText('athlete list')).toBeVisible();
+    storage.mockRestore();
   });
 });
 

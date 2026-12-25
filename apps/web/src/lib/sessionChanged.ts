@@ -169,6 +169,11 @@ export function sessionChanging(): boolean {
   return deaf || running.size > 0;
 }
 
+/** True only while a change heard here is running: a deaf window may still ask. */
+export function sessionChangeRunning(): boolean {
+  return running.size > 0;
+}
+
 export function subscribeSessionChange(listener: Listener): () => void {
   listen();
   listeners.add(listener);
