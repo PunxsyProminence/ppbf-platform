@@ -479,12 +479,15 @@ describe('a start-day change on its way (7.3)', () => {
   it('one its writer still holds stays pending and hidden, and the read does not wait for it', async () => {
     await seed('ATH-HELD', LOW, HIGH);
     const attempt = await pendingAttempt('ATH-HELD', 300);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     await db.query('begin');
     try {
       await db.query('select 1 from pilot.progression_gap_start_day_attempts where attempt_id = $1 for update', [attempt]);
       expect(await item('ATH-HELD')).toMatchObject(HIDDEN);
+      expect(warn).not.toHaveBeenCalled(); // skipped, not a lock wait that timed out
     } finally {
       await db.query('rollback');
+      warn.mockRestore();
     }
     expect(await item('ATH-HELD')).toMatchObject({ change_pending: false, outcome: 'improvement_supported' });
   });
