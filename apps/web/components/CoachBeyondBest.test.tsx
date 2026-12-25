@@ -38,6 +38,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('CoachBeyondBest', () => {
+  // ATTREAD-1c (27C-F6): the panel says how attempts that name no drill are read.
+  test('says which attempts are read together', () => {
+    render(<CoachBeyondBest athleteId="ath-1" attempts={[attempt({})]} />);
+    expect(screen.getByRole('heading').parentElement?.textContent).toContain(
+      'Without an assignment, attempts at the same metric and place are read together, whatever the drill; a session picked for an attempt is its own place.',
+    );
+  });
+
   test('a miss, the best before it, the attempt beyond it and the attempts in between', () => {
     render(
       <CoachBeyondBest

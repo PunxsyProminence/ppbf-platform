@@ -364,10 +364,12 @@ describe('lane N4-02: the desk says what its buttons do', () => {
     expect(screen.queryByText(/PPBF Microsoft tenant/)).toBeNull();
   });
 
-  test('the account switch names parent accounts, which the route does not refuse', async () => {
+  test('the account switch says a parent can be disabled but not restored, as the route does', async () => {
     mountDesk();
     await chooseGym();
-    expect(screen.getByText(/coach, staff, volunteer, board, parent, or admin account/)).toBeTruthy();
+    const text = screen.getByText(/any coach, staff, volunteer, board, or admin account/).textContent;
+    expect(text).toContain('A parent account can be disabled here but not restored');
+    expect(text).toContain('Athlete accounts are refused here');
   });
 });
 
