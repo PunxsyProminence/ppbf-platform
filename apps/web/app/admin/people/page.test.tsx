@@ -645,6 +645,38 @@ describe('sign-in status labels follow the credential policy', () => {
     expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
   });
 
+  test('an unread roster withholds Microsoft sign-in reset on an athlete row, and drops it if armed', async () => {
+    const options: MockOptions = {
+      members: [
+        { account_id: 'ath-ms', login_email: 'athlete@example.test', auth_provider: 'microsoft', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: false, membership_active: true },
+        guardianMember({ account_id: 'coach-1', login_email: 'coach@example.test', role: 'coach' }),
+      ],
+      roster: ROSTER,
+    };
+    global.fetch = fetchMock(options) as never;
+    render(<PeopleConsolePage />);
+    const reread = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
+    };
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' }));
+    expect(screen.getByRole('button', { name: 'Confirm Reset' })).toBeTruthy();
+
+    options.rosterOk = false;
+    reread();
+    await waitFor(() => expect(screen.getByText(/The athlete roster could not be read/)).toBeTruthy());
+    expect(screen.getByText(/or Microsoft sign-in reset\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' })).toBeNull();
+    // The coach's row keeps its own.
+    expect(screen.getByRole('button', { name: /^Reset Microsoft sign-in for Coach/ })).toBeTruthy();
+
+    options.rosterOk = true;
+    reread();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' })).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+  });
+
   test('a first read with no roster offers no athlete row control', async () => {
     global.fetch = fetchMock({
       members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
@@ -880,7 +912,10 @@ describe('removing a guardian link', () => {
       expect(screen.queryByRole('button', { name: 'Deactivate Sam Rivera' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Sign Sam Rivera out on every device' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Issue New Activation Code' })).toBeNull();
-      expect(screen.getAllByText('Sam Rivera').length).toBeGreaterThan(0);
+      // The kept roster still names the athlete on their own row.
+      const ownRow = within(screen.getByRole('table')).getAllByRole('row')
+        .find((row) => row.querySelector('td span')?.textContent === 'Sam Rivera');
+      expect(ownRow).toBeTruthy();
     });
   });
 

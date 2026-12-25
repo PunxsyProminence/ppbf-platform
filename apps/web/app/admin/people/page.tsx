@@ -671,6 +671,7 @@ function PeopleConsoleContent({
       setCodeArmedId(null);
       setRevokeArmedId(null);
       setDeactivateArmedId(null);
+      setResetArmedId(null);
     };
     try {
       const [membersResponse, rosterResponse] = await Promise.all([
@@ -1954,7 +1955,7 @@ function PeopleConsoleContent({
                 : 'sr-only'}
             >
               {rosterNoticeShown
-                ? 'The athlete roster could not be read, so athlete rows offer no new activation code, sign-out, deactivate or reactivate. Reload the page to try again.'
+                ? 'The athlete roster could not be read, so athlete rows offer no new activation code, sign-out, deactivate, reactivate or Microsoft sign-in reset. Reload the page to try again.'
                 : ''}
             </p>
 
@@ -2095,7 +2096,7 @@ function PeopleConsoleContent({
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
                     // Without the roster an athlete row cannot say who it is,
-                    // so it offers no new code, sign-out, deactivate or reactivate.
+                    // so it offers no new code, sign-out, deactivate, reactivate or Microsoft reset.
                     const unidentified = member.role === 'athlete' && !rosterAvailable;
 
                     return (
@@ -2509,7 +2510,7 @@ function PeopleConsoleContent({
 
                             {/* Not on the admin's own row: the route refuses
                                 it, and an admin who can sign in is linked. */}
-                            {microsoftSession && canResetMicrosoft(member) && ownAccountId !== null
+                            {microsoftSession && canResetMicrosoft(member) && !unidentified && ownAccountId !== null
                               && member.account_id !== ownAccountId && (
                               resetArmedId === member.account_id ? (
                                 <>
