@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import GymTvPanel from '@/components/GymTvPanel';
+import { ColleagueBehaviourWindows } from '@/components/BehaviourSampleWindow';
 import { COACH_TILES_REFRESH_MS } from '@/components/CoachLiveTiles';
 import PainReportsPanel from '@/components/PainReportsPanel';
 import SaveQueueNotice from '@/components/SaveQueueNotice';
@@ -525,6 +526,10 @@ function ClassScreen() {
             )}
           </section>
         )}
+
+        {/* With or without a session of the coach's own: a second coach joins a colleague's behaviour window
+            here (SHADOW-JOIN-1). It reads nothing until asked. */}
+        <ColleagueBehaviourWindows />
       </div>
     </main>
   );

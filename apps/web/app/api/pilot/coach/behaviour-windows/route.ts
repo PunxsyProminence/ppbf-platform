@@ -2,14 +2,17 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import type { ContextRef } from '@/src/server/pilot/behaviourObservations';
-import { listOpenBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
+import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 export const runtime = 'nodejs';
 
 // Sampled windows (lane PATTERN-1, PATTERN-1e; PunxsyProminence/ppbf-platform#2082):
-// POST opens one on an athlete in a live session run; GET lists a run's open
-// windows so a second coach can join one (Q2 A). Staff only, like the
+// POST opens one on an athlete in a live session run; GET lists open windows so
+// a second coach can join one (Q2 A): with ?open=gym, every open window on a
+// running session of the caller's gym, whoever opened it (SHADOW-JOIN-1), which
+// is what the screens ask; with ?sessionRunId=, one run's. Staff only, like the
 // behaviour reports a window's taps become: no athlete, parent or public
 // surface. Every athlete goes through assertActorCanAccessAthlete, and one the
 // caller may not reach answers exactly as one that does not exist. The opener,
@@ -31,10 +34,31 @@ function contextFrom(body: Record<string, unknown>): ContextRef | null {
   return attemptContext ? { attemptContext } : null;
 }
 
+/** The windows on athletes this caller may reach; one on any other is left out, as if it were not there. */
+async function reachable<T extends { athlete_id: string }>(principal: PilotPrincipal, open: T[]): Promise<T[]> {
+  const windows: T[] = [];
+  for (const window of open) {
+    try {
+      await assertActorCanAccessAthlete(principal, window.athlete_id);
+      windows.push(window);
+    } catch {
+      // An athlete the caller may not reach.
+    }
+  }
+  return windows;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...WINDOW_ROLES]);
+    if (request.nextUrl.searchParams.get('open') === 'gym') {
+      const inGym = await listOpenGymBehaviourWindows({
+        organizationId: principal.organizationId, readerAccountId: principal.accountId,
+      });
+      // Athletes' names are in it: not for any cache.
+      return NextResponse.json({ ok: true, windows: await reachable(principal, inGym) }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     const runId = request.nextUrl.searchParams.get('sessionRunId');
     if (!runId || runId.length > 300) {
       return NextResponse.json({ ok: false, error: 'sessionRunId is required.' }, { status: 400 });
@@ -42,16 +66,7 @@ export async function GET(request: NextRequest) {
     const open = await listOpenBehaviourWindows({
       organizationId: principal.organizationId, runId, readerAccountId: principal.accountId,
     });
-    const windows = [];
-    for (const window of open) {
-      try {
-        await assertActorCanAccessAthlete(principal, window.athlete_id);
-        windows.push(window);
-      } catch {
-        // An athlete the caller may not reach: left out, as if the window were not there.
-      }
-    }
-    return NextResponse.json({ ok: true, windows });
+    return NextResponse.json({ ok: true, windows: await reachable(principal, open) });
   } catch (error) {
     return jsonError(error);
   }

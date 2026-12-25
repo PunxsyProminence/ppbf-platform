@@ -26,10 +26,20 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
-import { Client } from 'pg';
+import { NextRequest } from 'next/server';
+import { Client, type PoolClient } from 'pg';
 
+import { resolvePrincipal } from './auth';
+import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { closePool } from './db';
 import { ValidationError } from './errors';
+import { APPROVED_OBSERVER_CALIBRATION_V1 } from './learningPolicyApprovedV1';
+import { observationFromStored } from './patterns/fromStore';
+import { assessPairCalibration, pairKey } from './patterns/inference/reliability';
+
+// The one stub, for the route tests: which session a request carries. http.ts and the routes run their own checks.
+jest.mock('./auth', () => ({ ...jest.requireActual('./auth'), resolvePrincipal: jest.fn() }));
+const mockResolvePrincipal = resolvePrincipal as jest.Mock;
 
 jest.setTimeout(240_000);
 
@@ -1454,6 +1464,194 @@ describe('a settling run closes its windows; the tier engine reads no open windo
     await runs.finishSessionScriptRun(ORG, COACH_C, 'run-bsw-atomic', { runState: 'completed' });
     expect(await runState()).toBe('completed');
     expect(await closedAtOf(windowId)).not.toBeNull();
+  });
+});
+
+// SHADOW-JOIN-1 (audit SIA-18): through the route handlers the screens call, against this database.
+describe('a second coach joins a colleague\'s window from the Join list, with no session of their own', () => {
+  const JOIN_RUN = 'run-bsw-join';
+  const OTHER_GYM_RUN = 'run-bsw-other-gym';
+  const WINDOWS_URL = 'http://localhost/api/pilot/coach/behaviour-windows';
+  const CHANCES = APPROVED_OBSERVER_CALIBRATION_V1.minimumPairedJudgments;
+  let listRoute: typeof import('../../../app/api/pilot/coach/behaviour-windows/route');
+  let windowRoute: typeof import('../../../app/api/pilot/coach/behaviour-windows/[windowId]/route');
+  // Accounts of this block's own: a coach has at most one live run, and earlier tests leave some running.
+  const JOIN_A = 'acct-bsw-join-a';
+  const JOIN_B = 'acct-bsw-join-b';
+  const JOIN_OTHER = 'acct-bsw-join-other';
+  let otherGymWindow: string;
+
+  const signIn = (accountId: string, role: string, organizationId = ORG, athleteId?: string) => {
+    mockResolvePrincipal.mockResolvedValue({
+      accountId, role, organizationId, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+    });
+  };
+  const answerOf = async (response: Response) => ({ status: response.status, json: await response.json() as Record<string, unknown> });
+  const request = (url: string, method: string, body?: unknown) => {
+    const made = new NextRequest(url, body === undefined ? { method } : { method, body: JSON.stringify(body) });
+    if (body !== undefined) made.json = async () => body;
+    return made;
+  };
+  const context = (windowId: string) => ({ params: Promise.resolve({ windowId }) });
+  const list = async () => answerOf(await listRoute.GET(request(`${WINDOWS_URL}?open=gym`, 'GET')));
+  const listedIds = async () => ((await list()).json.windows as { window_id: string }[]).map((row) => row.window_id);
+  const join = async (windowId: string) => answerOf(await windowRoute.GET(request(`${WINDOWS_URL}/${windowId}`, 'GET'), context(windowId)));
+  const patch = async (windowId: string, body: unknown) => answerOf(
+    await windowRoute.PATCH(request(`${WINDOWS_URL}/${windowId}`, 'PATCH', body), context(windowId)),
+  );
+  const openFromOwnScreen = async () => answerOf(await listRoute.POST(request(WINDOWS_URL, 'POST', {
+    athleteId: ATHLETE, behaviourKey: KEY, sessionRunId: JOIN_RUN, attemptContext: 'technical_sparring',
+    taskConstraint: 'controlled', chances: CHANCES,
+  })));
+
+  beforeAll(async () => {
+    listRoute = await import('../../../app/api/pilot/coach/behaviour-windows/route');
+    windowRoute = await import('../../../app/api/pilot/coach/behaviour-windows/[windowId]/route');
+    for (const [accountId, organizationId] of [[JOIN_A, ORG], [JOIN_B, ORG], [JOIN_OTHER, OTHER_ORG]]) {
+      await db.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+        [accountId, organizationId],
+      );
+      await db.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+        [accountId, organizationId],
+      );
+    }
+    // Whatever earlier tests left open, so the list below is this block's.
+    await db.query('update pilot.behaviour_observations_windows set closed_at = now() where closed_at is null');
+    // JOIN_A runs the class. JOIN_B, who joins, delivers no run at all.
+    await liveRunMarked(JOIN_RUN, JOIN_A);
+    // A real open window in the other gym, on the same athlete id and behaviour key.
+    await db.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Other Gym Fixture Athlete', '2012-04-03', 'youth-60', 'active', 'Guardian', true, $3, now(), now())
+       on conflict do nothing`,
+      [OTHER_ORG, ATHLETE, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, $2, 'Fixture behaviour', 'SK-JAB-01', $3) on conflict do nothing`,
+      [OTHER_ORG, KEY, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.session_script_runs
+         (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at)
+       values ($1, $2, null, null, $3, current_date, 'in_progress', now() - interval '1 minute')`,
+      [OTHER_ORG, OTHER_GYM_RUN, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
+       values ($1, $2, $3, $4, 'coach')`,
+      [OTHER_ORG, OTHER_GYM_RUN, ATHLETE, JOIN_OTHER],
+    );
+    otherGymWindow = (await windows.openBehaviourWindow({
+      organizationId: OTHER_ORG, athleteId: ATHLETE, behaviourKey: KEY, runId: OTHER_GYM_RUN,
+      context: { attemptContext: 'session' }, taskConstraint: 'controlled',
+      openedByAccountId: JOIN_OTHER, openedByRole: 'coach',
+    })).window_id;
+  });
+
+  test('coach B finds coach A\'s window on the list, joins it, both tap the same chances, and the taps are a calibrated pair', async () => {
+    signIn(JOIN_A, 'coach');
+    const opened = await openFromOwnScreen();
+    expect(opened.status).toBe(201);
+    const windowId = (opened.json.window as { window_id: string }).window_id;
+
+    signIn(JOIN_B, 'coach');
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    // The window, the athlete's name, and no account id; this gym's only.
+    expect(listed.json.windows).toEqual([{
+      window_id: windowId, athlete_id: ATHLETE, athlete_name: 'Fixture Athlete', behaviour_key: KEY, context_kind: 'context',
+      context_id: 'technical_sparring', task_constraint: 'controlled', chances: CHANCES, closed_at: null,
+    }]);
+    expect(await join(windowId)).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
+
+    for (let chance = 1; chance <= CHANCES; chance += 1) {
+      const polarity = chance % 2 === 0 ? 'occurrence' : 'counterexample';
+      for (const coach of [JOIN_A, JOIN_B]) {
+        signIn(coach, 'coach');
+        expect((await patch(windowId, { action: 'tap', chance, polarity })).status).toBe(200);
+      }
+    }
+    // Both coaches' taps are in the one window, under coach A's session; coach B started none.
+    const filed = await db.query(
+      `select session_key, observer_account_id, count(*)::int as taps from pilot.behaviour_observations
+        where organization_id = $1 and session_key = $2 group by 1, 2 order by 2`,
+      [ORG, `run:${JOIN_RUN}`],
+    );
+    expect(filed.rows).toEqual([JOIN_A, JOIN_B].sort().map((coach) => (
+      { session_key: `run:${JOIN_RUN}`, observer_account_id: coach, taps: CHANCES })));
+    expect((await db.query('select 1 from pilot.session_script_runs where delivered_by_account_id = $1', [JOIN_B])).rows).toEqual([]);
+
+    signIn(JOIN_B, 'coach');
+    expect((await patch(windowId, { action: 'close' })).status).toBe(200);
+    // Read as the tier engine reads them, then the approved calibration bar.
+    await db.query('begin');
+    const stored = await readBehaviourReadingsForEvaluation(db as unknown as PoolClient, ORG, KEY);
+    await db.query('commit');
+    const readings = stored.map(observationFromStored).filter((reading) => reading.sessionId === `run:${JOIN_RUN}`);
+    const pair = assessPairCalibration(readings, APPROVED_OBSERVER_CALIBRATION_V1).get(pairKey(JOIN_A, JOIN_B));
+    expect(pair).toMatchObject({ pairedJudgments: CHANCES, calibrated: true });
+  });
+
+  test('another gym, an athlete and a parent see nothing, and on a join or a tap get the answer a window that does not exist gets', async () => {
+    signIn(JOIN_A, 'coach');
+    const windowId = ((await openFromOwnScreen()).json.window as { window_id: string }).window_id;
+    const missing = '00000000-0000-4000-8000-00000000dead';
+    const taps = async () => (await db.query<{ n: number }>('select count(*)::int as n from pilot.behaviour_observations')).rows[0].n;
+    const before = await taps();
+    const bodies = [{ action: 'tap', chance: 1, polarity: 'occurrence' }, { action: 'change_last', polarity: 'occurrence' }, { action: 'close' }];
+    const probe = async (id: string) => [await join(id), ...await Promise.all(bodies.map((body) => patch(id, body)))];
+
+    // The other gym's coach, with this gym's real window id.
+    signIn(JOIN_OTHER, 'coach', OTHER_ORG);
+    expect(await listedIds()).toEqual([otherGymWindow]);
+    expect(await probe(windowId)).toEqual(await probe(missing));
+    expect((await join(windowId)).status).toBe(404);
+    // This gym's coach, with the other gym's real window id.
+    signIn(JOIN_B, 'coach');
+    expect(await listedIds()).toEqual([windowId]);
+    expect(await probe(otherGymWindow)).toEqual(await probe(missing));
+    expect((await join(otherGymWindow)).status).toBe(404);
+    // An athlete (the window's own) and a parent: refused before anything is read.
+    for (const [account, role, athleteId] of [['acct-athlete', 'athlete', ATHLETE], ['acct-parent', 'parent', undefined]] as const) {
+      signIn(account, role, ORG, athleteId);
+      const listed = await list();
+      expect(listed.status).toBe(403);
+      expect(listed.json.windows).toBeUndefined();
+      const onReal = await probe(windowId);
+      expect(onReal).toEqual(await probe(missing));
+      expect(onReal.map((answer) => answer.status)).toEqual([403, 403, 403, 403]);
+    }
+    expect(await taps()).toBe(before);
+    expect((await db.query('select closed_at from pilot.behaviour_observations_windows where window_id::text = any($1::text[])', [[windowId, otherGymWindow]])).rows)
+      .toEqual([{ closed_at: null }, { closed_at: null }]);
+  });
+
+  // The route's role check reads the session; this is the membership behind it.
+  test('the gym list is for an active staff member of this gym only', async () => {
+    for (const outsider of [COACH_LAPSED, JOIN_OTHER, BOARD_MEMBER]) {
+      await expect(windows.listOpenGymBehaviourWindows({ organizationId: ORG, readerAccountId: outsider }))
+        .rejects.toThrow('Only staff of this gym can read a window.');
+    }
+  });
+
+  test('a closed window leaves the list and takes no tap; so does a window whose session is no longer running', async () => {
+    signIn(JOIN_A, 'coach');
+    const windowId = ((await openFromOwnScreen()).json.window as { window_id: string }).window_id;
+    signIn(JOIN_B, 'coach');
+    expect(await listedIds()).toContain(windowId);
+    // Ended without the settle that closes windows: the list still leaves it out.
+    await db.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where run_id = $1`, [JOIN_RUN]);
+    expect(await listedIds()).not.toContain(windowId);
+    await db.query(`update pilot.session_script_runs set run_state = 'in_progress', ended_at = null where run_id = $1`, [JOIN_RUN]);
+    expect((await patch(windowId, { action: 'close' })).status).toBe(200);
+    expect(await listedIds()).not.toContain(windowId);
+    expect(await patch(windowId, { action: 'tap', chance: 1, polarity: 'occurrence' }))
+      .toEqual({ status: 400, json: expect.objectContaining({ error: 'That window is closed.' }) });
   });
 });
 

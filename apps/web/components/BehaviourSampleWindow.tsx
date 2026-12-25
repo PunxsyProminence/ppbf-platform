@@ -20,6 +20,11 @@ import { apiBase } from '@/lib/apiBase';
 // only while this coach has made no save since the skip: a stray skip would otherwise mis-pair every
 // later tap.
 //
+// JOINING A COLLEAGUE (SHADOW-JOIN-1; audit SIA-18). The Join list is the gym's open windows on this athlete,
+// whoever opened them, not only this session's. Without a runId (ColleagueBehaviourWindows, on the class
+// screen) a coach joins with no session of their own: nothing is opened or added there, only joined, and the
+// joining coach's taps go through the same route as any other, filed under the window's own session.
+//
 // WHAT IT SHOWS. Only what this coach tapped: x shown of n. No tier, label or bar (Q6, LL-Q2), and
 // nothing of another coach. Staff only, like the routes it calls. Shown and Not shown differ by word
 // and icon, not colour. Gym-floor sizes: every button takes the sheet's tap floor (.btn--tap) and
@@ -50,6 +55,7 @@ const BUTTON = 'btn btn--tap';
 // The two tap buttons: twice --tap tall and at least 160px wide (the plan's floor for a tablet).
 const BIG_SIZE = { minHeight: 'calc(var(--tap) * 2)', minWidth: '160px' };
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
+const GYM_WINDOWS = `${WINDOWS}?open=gym`;
 
 type Polarity = 'occurrence' | 'counterexample';
 interface BehaviourName { behaviour_key: string; label: string; status: string; skill_id?: string }
@@ -80,7 +86,8 @@ async function reasonOf(response: Response): Promise<string> {
 }
 
 export default function BehaviourSampleWindow({ runId, athleteId, athleteName }: {
-  runId: string;
+  /** The coach's own live session, where a window can be opened. Absent: join only. */
+  runId?: string;
   athleteId: string;
   athleteName: string;
 }) {
@@ -107,11 +114,11 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
   const readList = async (seen: number) => {
     setJoining(false);
     show(seen, { state: 'loading' });
-    const failed: View = { state: 'unavailable', what: 'The behaviour names or this run\'s windows' };
+    const failed: View = { state: 'unavailable', what: 'The behaviour names or the open windows' };
     try {
       const [keys, windows] = await Promise.all([
         call('/api/pilot/coach/behaviour-keys'),
-        call(`${WINDOWS}?sessionRunId=${encodeURIComponent(runId)}`),
+        call(GYM_WINDOWS),
       ]);
       const keysBody = keys.ok ? ((await keys.json().catch(() => null)) as { keys?: unknown; skillCodes?: unknown } | null) : null;
       const windowsBody = windows.ok ? ((await windows.json().catch(() => null)) as { windows?: unknown } | null) : null;
@@ -181,7 +188,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
 
   const open = async (event: FormEvent) => {
     event.preventDefault();
-    if (view.state !== 'choose') return;
+    if (view.state !== 'choose' || runId === undefined) return;
     // A new generation: a Join read still in flight cannot land over this open (review of 2b).
     generation.current += 1;
     const seen = generation.current;
@@ -318,13 +325,15 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
           else setView({ state: 'closed' });
         }}
       >
-        {view.state === 'closed' ? 'Watch a behaviour' : 'Hide'}
-        <span className="sr-only">{view.state === 'closed' ? ` for ${athleteName}` : ` the behaviour window for ${athleteName}`}</span>
+        {view.state !== 'closed' ? 'Hide' : runId === undefined ? `Join on ${athleteName}` : 'Watch a behaviour'}
+        {view.state !== 'closed' || runId !== undefined ? (
+          <span className="sr-only">{view.state === 'closed' ? ` for ${athleteName}` : ` the behaviour window for ${athleteName}`}</span>
+        ) : null}
       </button>
 
       {view.state !== 'closed' ? (
         <div id={panelId} className="mt-[var(--s3)] space-y-[var(--s3)] text-[length:var(--t-md)]">
-          {view.state === 'loading' ? <p>Reading the behaviour names and this run&rsquo;s windows&hellip;</p> : null}
+          {view.state === 'loading' ? <p>Reading the behaviour names and the open windows&hellip;</p> : null}
 
           {view.state === 'unavailable' ? (
             <>
@@ -350,7 +359,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
                   ))}
                 </ul>
               ) : null}
-              {view.names.some((name) => name.status === 'active') ? (
+              {runId === undefined ? (
+                view.open.length === 0 ? <p>{`No window is open on ${athleteName} now.`}</p> : null
+              ) : view.names.some((name) => name.status === 'active') ? (
                 <form className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void open(event)}>
                   <div className="flex flex-col"><label htmlFor={`${id}-name`}>Behaviour</label>
                     <select id={`${id}-name`} className="select input--kiosk" value={form.behaviourKey} disabled={busy}
@@ -381,7 +392,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
               ) : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
-              {view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
+              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
             </>
           ) : null}
 
@@ -453,5 +464,49 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The gym's open windows, athlete by athlete, for a coach to join a colleague's with no session of their own
+ * (SHADOW-JOIN-1). It reads nothing until asked. A read that failed says so; it is never "none". A later read
+ * keeps the athletes already listed on screen while it is out, so a window being worked is not dropped.
+ */
+export function ColleagueBehaviourWindows() {
+  const [athletes, setAthletes] = useState<Array<{ athlete_id: string; athlete_name: string }> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [reading, setReading] = useState(false);
+  const headingId = useId();
+
+  const read = async () => {
+    setReading(true);
+    setFailed(false);
+    try {
+      const response = await call(GYM_WINDOWS);
+      const body = response.ok ? ((await response.json()) as { windows?: unknown }) : null;
+      if (!Array.isArray(body?.windows)) throw new Error('unreadable');
+      const rows = body.windows as Array<{ athlete_id: string; athlete_name: string }>;
+      setAthletes([...new Map(rows.map((row) => [row.athlete_id, row])).values()]);
+    } catch {
+      setFailed(true);
+    }
+    setReading(false);
+  };
+
+  return (
+    <section aria-labelledby={headingId} className="mt-[var(--s6)] text-[length:var(--t-md)]">
+      <h2 id={headingId} className="font-semibold">Open behaviour windows</h2>
+      <p>Join a window another coach has open. Your taps are your own.</p>
+      <button type="button" className={`${BUTTON} btn--ghost mt-[var(--s2)]`} disabled={reading} aria-busy={reading} onClick={() => void read()}>
+        {athletes === null && !failed ? 'Show open windows' : 'Read the open windows again'}
+      </button>
+      <div role="status">
+        {failed ? <p>The open windows could not be read just now.</p> : null}
+        {!failed && athletes?.length === 0 ? <p>No window was open when this was read.</p> : null}
+      </div>
+      {athletes?.map((athlete) => (
+        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} />
+      ))}
+    </section>
   );
 }

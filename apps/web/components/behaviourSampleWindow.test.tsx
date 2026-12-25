@@ -5,7 +5,7 @@
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import BehaviourSampleWindow from './BehaviourSampleWindow';
+import BehaviourSampleWindow, { ColleagueBehaviourWindows } from './BehaviourSampleWindow';
 
 // The coach's sampled-window screen for gym tablets (PATTERN-1f). The routes decide who may do
 // what (behaviour-windows route suites and behaviourSampleWindows.pg.test.ts); this suite asserts
@@ -51,7 +51,7 @@ function serve(handler: (call: Call) => Response | Promise<Response> | undefined
 
 const lists = (open: unknown[] = []) => (call: Call) => {
   if (call.method === 'GET' && call.url === KEYS) return respond({ ok: true, keys: NAMES, skillCodes: [] });
-  if (call.method === 'GET' && call.url === `${WINDOWS}?sessionRunId=run%201`) return respond({ ok: true, windows: open });
+  if (call.method === 'GET' && call.url === `${WINDOWS}?open=gym`) return respond({ ok: true, windows: open });
   return undefined;
 };
 
@@ -302,7 +302,7 @@ test('an answer that lands after the coach hid the screen does not open it again
 test('a list or a window it could not read says so, never "none", and Read again reads that same thing', async () => {
   serve((call) => (call.url === KEYS ? respond({ ok: false }, 500) : lists()(call)));
   await showOpened();
-  expect(screen.getByText('The behaviour names or this run\'s windows could not be read just now.')).toBeInTheDocument();
+  expect(screen.getByText('The behaviour names or the open windows could not be read just now.')).toBeInTheDocument();
   expect(screen.queryByLabelText('Behaviour')).toBeNull();
   serve((call) => (call.url === KEYS ? respond({ ok: true, keys: [NAMES[1]] }) : lists([OPEN_ROW])(call)));
   await press('Read again');
@@ -668,4 +668,69 @@ test('undo skip is not offered again after the coach hides and reopens the windo
   await reopen();
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: UNDO })).toBeNull();
+});
+
+// SHADOW-JOIN-1 (audit SIA-18): a second coach joins a colleague's window from the list, with no session of their own.
+const COLLEAGUES = { ...OPEN_ROW, run_id: undefined, athlete_name: 'Ada Reyes' };
+
+async function showColleagues() {
+  await act(async () => {
+    render(<ColleagueBehaviourWindows />);
+  });
+}
+
+test('the gym list reads nothing until asked, then lists each athlete once, and a colleague\'s window is joined and tapped with no session of the coach\'s own', async () => {
+  const rows = [COLLEAGUES, { ...COLLEAGUES, window_id: 'win-3', behaviour_key: 'k_old' }];
+  serve((call) => (call.url === WINDOW ? (call.method === 'GET' ? windowRead(3) : patchEcho(call)) : lists(rows)(call)));
+  await showColleagues();
+  expect(calls).toHaveLength(0);
+  await press('Show open windows');
+  expect(screen.getAllByRole('button', { name: 'Join on Ada Reyes' })).toHaveLength(1);
+  await press('Join on Ada Reyes');
+  // Join only: nothing to open or name here.
+  expect(screen.queryByRole('button', { name: 'Open the window' })).toBeNull();
+  expect(screen.queryByLabelText('Behaviour')).toBeNull();
+  expect(screen.getAllByRole('button', { name: /^Join:/ })).toHaveLength(2);
+  await press(/Join: Drops the lead hand/);
+  expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  await press(SHOWN);
+  expect(calls.at(-1)).toEqual({ url: WINDOW, method: 'PATCH', body: { action: 'tap', chance: 3, polarity: 'occurrence' } });
+  // No session was started, nobody was marked, and no window was opened.
+  expect(calls.filter((call) => call.method === 'POST')).toEqual([]);
+});
+
+test('the gym list with nothing open says so for when it was read; a read that fails is never "none"', async () => {
+  let status = 500;
+  serve((call) => (call.url === `${WINDOWS}?open=gym` ? respond({ ok: status === 200, windows: [] }, status) : undefined));
+  await showColleagues();
+  await press('Show open windows');
+  expect(screen.getByRole('status')).toHaveTextContent('The open windows could not be read just now.');
+  expect(screen.queryByText('No window was open when this was read.')).toBeNull();
+  status = 200;
+  await press('Read the open windows again');
+  expect(screen.getByRole('status')).toHaveTextContent('No window was open when this was read.');
+});
+
+test('reading the gym list again keeps a window being worked on screen, while the read is out and after it', async () => {
+  let release: (response: Response) => void = () => undefined;
+  let reads = 0;
+  serve((call) => {
+    if (call.url === WINDOW) return windowRead(2);
+    if (call.url === `${WINDOWS}?open=gym`) {
+      reads += 1;
+      // The block's first read, then the panel's, then the block's second, held.
+      if (reads === 3) return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return lists([COLLEAGUES])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press('Read the open windows again');
+  expect(screen.getByText('Chance 2 of 10')).toBeInTheDocument();
+  await act(async () => {
+    release(respond({ ok: true, windows: [COLLEAGUES] }));
+  });
+  expect(screen.getByText('Chance 2 of 10')).toBeInTheDocument();
 });

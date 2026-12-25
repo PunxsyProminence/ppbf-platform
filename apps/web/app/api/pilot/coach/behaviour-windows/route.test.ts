@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { listOpenBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
+import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
@@ -19,17 +19,19 @@ jest.mock('@/src/server/pilot/access', () => {
 
 jest.mock('@/src/server/pilot/behaviourSampleWindows', () => {
   const actual = jest.requireActual('@/src/server/pilot/behaviourSampleWindows');
-  return { ...actual, listOpenBehaviourWindows: jest.fn(), openBehaviourWindow: jest.fn() };
+  return { ...actual, listOpenBehaviourWindows: jest.fn(), listOpenGymBehaviourWindows: jest.fn(), openBehaviourWindow: jest.fn() };
 });
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockList = listOpenBehaviourWindows as jest.Mock;
 const mockOpen = openBehaviourWindow as jest.Mock;
+const mockGym = listOpenGymBehaviourWindows as jest.Mock;
 
 beforeEach(() => {
   mockAccess.mockResolvedValue(undefined);
   mockList.mockResolvedValue([]);
+  mockGym.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -144,4 +146,32 @@ test('the open windows of a run are listed for the caller, leaving out any whose
   expect(await response.json()).toEqual({ ok: true, windows: [{ window_id: 'win-1', athlete_id: 'ath-1' }] });
   expect(mockList).toHaveBeenCalledWith({ organizationId: 'org-1', runId: 'run-1', readerAccountId: 'acct-4' });
   expect((await GET(getRequest(''))).status).toBe(400);
+});
+
+// SHADOW-JOIN-1 (audit SIA-18): the gym-wide Join list.
+test('the gym\'s open windows are listed for the caller in the caller\'s gym, whatever the query says, less any athlete they may not reach, and never cached', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-4' }));
+  mockGym.mockResolvedValue([
+    { window_id: 'win-1', athlete_id: 'ath-1' },
+    { window_id: 'win-2', athlete_id: 'ath-hidden' },
+  ]);
+  mockAccess.mockImplementation(async (_actor: unknown, athleteId: string) => {
+    if (athleteId === 'ath-hidden') throw new Error('Forbidden');
+  });
+  const response = await GET(getRequest('?open=gym&organizationId=org-other&sessionRunId=run-9'));
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.json()).toEqual({ ok: true, windows: [{ window_id: 'win-1', athlete_id: 'ath-1' }] });
+  expect(mockGym).toHaveBeenCalledWith({ organizationId: 'org-1', readerAccountId: 'acct-4' });
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+test('athletes, parents and other non-staff roles get no gym list', async () => {
+  for (const role of ['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff'] as const) {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: role as PilotPrincipal['role'] }));
+    const response = await GET(getRequest('?open=gym'));
+    expect(response.status).toBe(403);
+    expect(await response.json()).not.toHaveProperty('windows');
+  }
+  expect(mockGym).not.toHaveBeenCalled();
 });

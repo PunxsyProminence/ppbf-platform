@@ -1884,3 +1884,14 @@ describe('the finish answer after a reload', () => {
     expect(screen.queryByText(/recorded as/)).toBeNull();
   });
 });
+
+// SHADOW-JOIN-1 (audit SIA-18): a second coach joins a colleague's window from this screen.
+test.each([
+  ['no live session of the coach\'s own', undefined],
+  ['a live session', () => jsonResponse({ run: plainRun() })],
+])('the open behaviour windows are offered with %s, and nothing of them is read until asked', async (_label, live) => {
+  const { fetchMock } = serve(live ? { live } : {});
+  render(<CoachClassPage />);
+  expect(await screen.findByRole('button', { name: 'Show open windows' })).toBeEnabled();
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('behaviour-windows'))).toEqual([]);
+});
