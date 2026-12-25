@@ -416,7 +416,6 @@ describe('moveGuardianToLogin', () => {
     ['a record with no login', async () => {
       await client.query('update pilot.parents set account_id = null where parent_id = $1', [PARENT_ID]);
     }, {}, 409, 'GUARDIAN_LOGIN_CHANGED'],
-    ['an email whose login is in another organization', async () => {}, { toEmail: mail(ELSEWHERE_PARENT) }, 409, 'GUARDIAN_MOVE_EMAIL_ELSEWHERE'],
     ['something that is not an email', async () => {}, { toEmail: 'not-an-email' }, 400, 'GUARDIAN_MOVE_BAD_EMAIL'],
     ['a new email whose account_id another identity holds', async () => {
       await client.query(
@@ -430,9 +429,6 @@ describe('moveGuardianToLogin', () => {
     }, { toEmail: FRESH }, 409, 'GUARDIAN_LOGIN_DELETED'],
     ['a coach login', async () => {}, { toEmail: mail(COACH) }, 409, 'GUARDIAN_MOVE_TARGET_NOT_PARENT'],
     ['an organization admin login', async () => {}, { toEmail: mail(ADMIN) }, 409, 'GUARDIAN_MOVE_TARGET_NOT_PARENT'],
-    ['a parent login flagged platform owner', async () => {
-      await client.query('update pilot.accounts set is_platform_owner = true where account_id = $1', [NEW_LOGIN]);
-    }, {}, 409, 'GUARDIAN_MOVE_TARGET_NOT_PARENT'],
     ['a parent login whose membership here is not parent', async () => {
       await client.query(`update pilot.organization_memberships set role = 'coach' where account_id = $1`, [NEW_LOGIN]);
     }, {}, 409, 'GUARDIAN_MOVE_TARGET_NOT_PARENT'],
@@ -511,6 +507,32 @@ describe('moveGuardianToLogin', () => {
       [FRESH],
     );
     expect(made.rows[0].n).toBe(0);
+  });
+
+  // Audit F-13 (A-017). The typed error is what the route turns into the one
+  // neutral 403; the columns it reads are what this proves.
+  const holdFresh = (role: string, organizationId: string, owner = false) => client.query(
+    `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider, is_platform_owner)
+     values ($1, 'someone-else@example.test', $2, $3, 'microsoft', $4)`,
+    [FRESH, role, organizationId, owner],
+  );
+  test.each<[string, () => Promise<unknown>, string, string]>([
+    ['an email whose login is in another organization', async () => {}, mail(ELSEWHERE_PARENT), 'other_organization'],
+    ['the email of a parent login flagged platform owner', () => client.query(
+      'update pilot.accounts set is_platform_owner = true where account_id = $1', [NEW_LOGIN],
+    ), mail(NEW_LOGIN), 'platform_owner'],
+    ['a new email that is an account_id in another organization', () => holdFresh('parent', OTHER_ORG), FRESH, 'other_organization'],
+    ['a new email that is the platform owner\'s account_id', () => holdFresh('platform_owner', ORG, true), FRESH, 'platform_owner'],
+  ])('refuses %s as held elsewhere and writes nothing', async (_name, arrange, toEmail, reason) => {
+    await arrange();
+    const accounts = () => client.query('select account_id, login_email, role, organization_id from pilot.accounts order by account_id');
+    const before = (await accounts()).rows;
+
+    await expect(move.moveGuardianToLogin(request({ toEmail }))).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason });
+
+    expect(await parentLogin()).toBe(OLD_LOGIN);
+    expect(await moveAudits()).toEqual([]);
+    expect((await accounts()).rows).toEqual(before);
   });
 
   test('a target that guards other children only still receives the record', async () => {

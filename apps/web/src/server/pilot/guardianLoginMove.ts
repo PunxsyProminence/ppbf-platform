@@ -23,7 +23,13 @@ import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { withTransaction } from './db';
 import { accountDeletedSql, deletedLoginConflict, isDeletedAccount } from './deletedAccountSignIn';
-import { ConflictError, NotFoundError, ValidationError } from './errors';
+import {
+  ConflictError,
+  LoginHeldElsewhereError,
+  NotFoundError,
+  ValidationError,
+  loginHeldElsewhereReason,
+} from './errors';
 import { linkedAthleteIdsIncludingAdults } from './guardianAccess';
 
 export interface GuardianLoginMove {
@@ -95,6 +101,14 @@ async function lockLogins(
   return new Map(rows.rows.map((row) => [row.account_id, row]));
 }
 
+type LoginHolder = Pick<LoginRow, 'account_id' | 'organization_id' | 'role' | 'is_platform_owner'>;
+
+/** Refuses a login of another gym, or the platform owner's; the route answers both the same way. */
+function refuseHeldElsewhere(login: LoginHolder, organizationId: string): void {
+  const reason = loginHeldElsewhereReason(login, organizationId);
+  if (reason) throw new LoginHeldElsewhereError('Forbidden: that login is held outside this organization', reason);
+}
+
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/;
 
 /**
@@ -109,19 +123,14 @@ async function resolveTargetLogin(
   organizationId: string,
   email: string,
 ): Promise<{ accountId: string; created: boolean }> {
-  const existing = await client.query<{ account_id: string; organization_id: string }>(
-    'select account_id, organization_id from pilot.accounts where lower(login_email) = $1',
+  const existing = await client.query<LoginHolder>(
+    'select account_id, organization_id, role, is_platform_owner from pilot.accounts where lower(login_email) = $1',
     [email],
   );
   if (existing.rows[0]) {
-    if (existing.rows[0].organization_id !== organizationId) {
-      // login_email is unique across the platform, so this email cannot be
-      // given a login here. Provisioning refuses the same case.
-      throw new ConflictError(
-        `Conflict: ${email} already belongs to a login that is not in your organization, so it cannot be used here.`,
-        'GUARDIAN_MOVE_EMAIL_ELSEWHERE',
-      );
-    }
+    // login_email is unique across the platform, so this email cannot be
+    // given a login here. Provisioning refuses the same cases.
+    refuseHeldElsewhere(existing.rows[0], organizationId);
     return { accountId: existing.rows[0].account_id, created: false };
   }
 
@@ -143,6 +152,11 @@ async function resolveTargetLogin(
     if (madeMeanwhile.rows[0]) {
       return { accountId: madeMeanwhile.rows[0].account_id, created: false };
     }
+    const holder = await client.query<LoginHolder>(
+      'select account_id, organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
+      [email],
+    );
+    if (holder.rows[0]) refuseHeldElsewhere(holder.rows[0], organizationId);
     throw new ConflictError(
       `Conflict: a login with the id "${email}" already exists for a different email, so no login can be made for it.`,
       'GUARDIAN_MOVE_ACCOUNT_ID_TAKEN',
@@ -254,10 +268,13 @@ async function moveInTransaction(
       // Another organization's login reads the same as no login at all.
       throw new NotFoundError(`No login "${toAccountId}" in your organization.`, 'GUARDIAN_MOVE_TARGET_NOT_FOUND');
     }
+    // Again on the locked row, for a login marked the platform owner's since
+    // resolveTargetLogin read it.
+    refuseHeldElsewhere(to, organizationId);
     if (isDeletedAccount(to)) {
       throw deletedLoginConflict(toAccountId);
     }
-    if (to.is_platform_owner || to.role !== 'parent' || to.membership_role !== 'parent') {
+    if (to.role !== 'parent' || to.membership_role !== 'parent') {
       throw new ConflictError(
         `Conflict: ${toEmail} belongs to a login that is not a parent login. A guardian record moves only to a `
         + 'parent login, so this email cannot be used for the move. Use another email for the parent.',
