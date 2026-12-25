@@ -31,6 +31,8 @@ afterEach(() => {
 test.each([
   ['dana@example.test', 'A display name cannot contain "@". Type the person\'s name, not their sign-in.'],
   ['Dana @ the gym', 'A display name cannot contain "@". Type the person\'s name, not their sign-in.'],
+  ['dana\uFF20example.test', 'A display name cannot contain "@". Type the person\'s name, not their sign-in.'],
+  ['\uFF43oach-login-7', 'A display name cannot be the account ID. Type the person\'s name.'],
   ['coach-login-7', 'A display name cannot be the account ID. Type the person\'s name.'],
   ['  Coach   COACH-LOGIN-7 ', 'A display name cannot be the account ID. Type the person\'s name.'],
 ])('refuses %j with a plain message and writes nothing', async (displayName, message) => {
@@ -39,6 +41,11 @@ test.each([
   expect(response.status).toBe(400);
   expect((await response.json()).error).toBe(message);
   expect(queryOne).not.toHaveBeenCalled();
+});
+
+test('a full-width name that is not a sign-in is stored as typed', async () => {
+  expect((await save('\uFF24ana Fox')).status).toBe(200);
+  expect(jest.mocked(queryOne).mock.calls[0][1]?.[2]).toBe('\uFF24ana Fox');
 });
 
 test('an ordinary name still saves', async () => {

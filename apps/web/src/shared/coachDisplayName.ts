@@ -74,13 +74,18 @@ const LEADING_TITLES = /^(?:(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*
 
 const ONE_TITLE = /^(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*/iu;
 
+/** A value as a sign-in is recognised: full-width and small forms read as ASCII. For comparing only. */
+export function foldForSignIn(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase();
+}
+
 /** Whether a typed name is the person's own account id, with or without a leading title. */
 export function isOwnAccountId(name: string | null | undefined, accountId: string | null | undefined): boolean {
-  const id = accountId?.toLowerCase();
+  const id = foldForSignIn(accountId ?? '');
   if (!id) return false;
   // One title at a time: an id can itself begin with one ("coach-7").
-  let rest = (name ?? '').trim();
-  while (rest.toLowerCase() !== id) {
+  let rest = foldForSignIn(name ?? '');
+  while (rest !== id) {
     const next = rest.replace(ONE_TITLE, '').trim();
     if (next === rest) return false;
     rest = next;
@@ -104,7 +109,7 @@ export function bareTypedStaffName(
   accountId?: string,
 ): string | null {
   const bare = (storedName ?? '').trim().replace(LEADING_TITLES, '').trim();
-  if (!bare || bare.includes('@')) return null;
+  if (!bare || foldForSignIn(bare).includes('@')) return null;
   if (isOwnAccountId(storedName, accountId)) return null;
   if (bare.split(/\s+/).every((part) => ROLE_WORDS.has(part.toLowerCase()))) return null;
   return bare;

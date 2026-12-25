@@ -54,7 +54,8 @@ export function normalizeStaffDisplayName(raw: unknown): StaffDisplayNameInput {
   if (!/[^\p{M}\p{Cf}\p{Z}\s]/u.test(name)) {
     return { ok: false, error: 'A display name needs at least one visible character.' };
   }
-  if (name.includes('@')) {
+  // NFKC so a full-width "@" counts; a real name is still stored as typed.
+  if (name.normalize('NFKC').includes('@')) {
     return { ok: false, error: 'A display name cannot contain "@". Type the person\'s name, not their sign-in.' };
   }
   return { ok: true, name };

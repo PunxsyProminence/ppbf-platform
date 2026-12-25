@@ -21,7 +21,8 @@ const mockQueryOne = queryOne as jest.Mock;
 const ID = 'Coach-Login-7';
 const LOGIN = 'dana.fox@example.test';
 // The id as stored (any case, with or without a title), and an address.
-const SIGN_INS = ['coach-login-7', 'Coach COACH-LOGIN-7', 'other@example.test'];
+// \uFF20 and \uFF43 are the full-width "@" and "c".
+const SIGN_INS = ['coach-login-7', 'Coach COACH-LOGIN-7', 'other@example.test', 'other\uFF20example.test', '\uFF43oach-login-7'];
 
 /** Every query answers `rows`; returns the SQL that was run. */
 function answer(rows: unknown[]): () => string {
