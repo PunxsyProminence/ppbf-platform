@@ -12,9 +12,10 @@ import { getOperatingOrganizationProfileOrNull } from '@/src/server/pilot/organi
  *
  * BEHIND A SESSION, which /wall deliberately is not. The television has no
  * keyboard and is bolted to a wall in one room; this is a page on the open
- * internet, so it takes the stricter option. Every signed-in role may read it,
- * because the payload is initials and years and carries no per-person fact at
- * all -- see app/api/pilot/wall-of-names/route.ts.
+ * internet, so it takes the stricter option. Members only: athlete, parent,
+ * coach and gym admin, the same list the route enforces -- see
+ * app/api/pilot/wall-of-names/route.ts. Any other role is sent to its own home
+ * rather than shown a wall that "did not load".
  */
 export async function generateMetadata(): Promise<Metadata> {
   // The gym's legal name, from its stored profile (lane L31); left out if it cannot be read.
@@ -35,10 +36,6 @@ export default function WallOfNamesPage() {
         'coach',
         'parent',
         'admin',
-        'platform_owner',
-        'staff',
-        'volunteer',
-        'board',
       ]}
     >
       <WallOfNames />
