@@ -65,6 +65,18 @@ export interface InterventionStart {
   decisionId: string;
 }
 
+/** The form after `sent` went through: an answer not touched since goes back to how the form opens, so
+ * it is never carried onto other work; one given while `sent` was on its way is for the next start. */
+export function startAfter(sent: InterventionStart, current: InterventionStart, opening: InterventionStart): InterventionStart {
+  const sameTime = current.when === sent.when && current.earlier === sent.earlier;
+  return {
+    setting: current.setting === sent.setting ? opening.setting : current.setting,
+    when: sameTime ? opening.when : current.when,
+    earlier: sameTime ? opening.earlier : current.earlier,
+    decisionId: current.decisionId === sent.decisionId ? opening.decisionId : current.decisionId,
+  };
+}
+
 interface DecisionOption {
   decision_id: string;
   decision_text: string;
