@@ -266,6 +266,37 @@ describe('answers are ordered by the server\'s time, not by when they were sent'
   });
 });
 
+describe('a sooner end date the page has received is not undone by an answer that does not know it', () => {
+  test('one that cut the "cleared" on screen short', async () => {
+    // "Ends 130" (the read of 60, evaluated at 105) lands at 108; the read of 90, evaluated at 95, at 112.
+    const { text, untrue } = await play({
+      dur: 300e3, returns: [92e3], tl: [START, at(59, 'cleared'), at(100, 'cleared', 130)],
+      lat: replies([reply(48, 45), reply(22, 5), reply(1, 0.25)]),
+    });
+    expect(text.at(-1)).toBe('130.5 cleared_expired');
+    expect(untrue).toBe(0.5);
+  });
+  test('one that was held back for a newer read', async () => {
+    const { text, untrue } = await play({
+      dur: 300e3, returns: [], tl: [START, at(59, 'cleared'), at(93, 'cleared', 130)], lat: replies([reply(40, 35), reply(15, 1)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '105 cleared #3', '130.5 cleared_expired']);
+    expect(untrue).toBe(0.5);
+  });
+  test('one that has passed when that answer lands: the clearance is unread, and asked about', async () => {
+    const { text } = await play({
+      dur: 200e3, returns: [], tl: [START, at(59, 'cleared'), at(93, 'cleared', 103)], lat: replies([reply(40, 35), reply(15, 1)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '135.5 cleared_expired']);
+  });
+  test('one on opening the page', async () => {
+    const { untrue } = await play({
+      dur: 200e3, returns: [2e3], tl: [at(-1e6, 'cleared'), at(5, 'cleared', 40)], lat: (_k, _s, n) => [reply(12, 10), reply(12, 1)][n - 1] ?? QUICK,
+    });
+    expect(untrue).toBe(0.5);
+  });
+});
+
 describe('a return read that a newer return has overtaken (CHATGPT R3, 8073849420)', () => {
   test('its "not cleared", evaluated last, replaces the newer return\'s "cleared"', async () => {
     const { text } = await play({
@@ -280,6 +311,13 @@ describe('a return read that a newer return has overtaken (CHATGPT R3, 807384942
     expect(text).toEqual(['0.5 cleared #1', '20.5 not_cleared #3']);
     expect(sent).toBe('R0 R10 R20');
   });
+  test.each([['silence', SILENT], ['failure', reply(20, 1, { fail: true })]])(
+    'its %s does not take down a "not cleared" that landed after it was sent', async (_what, overtaken) => {
+      const { text } = await play({
+        dur: 60e3, returns: [10e3, 12e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([overtaken, QUICK]),
+      });
+      expect(text).toEqual(['0.5 cleared #1', '12.5 not_cleared #3']);
+    });
   test('its failure after the newer return has answered changes nothing', async () => {
     const { text } = await play({
       dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared')], lat: replies([reply(20, 1, { fail: true }), QUICK]),
@@ -410,6 +448,20 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
     expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '105 unavailable', '135.5 cleared_expired']);
     const soon = await play(overlapping(reply(14, 12), { tl: [START, at(59, 'cleared'), at(100, 'cleared', 109)], serverClock: setBack(99, 108) }));
     expect(soon.text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '109.5 cleared_expired']);
+  });
+
+  test.each([
+    // The return of 10, evaluated at 12, lands at 22 with no end date. The one sent after it said "ends 60" at 21, on
+    // an older time than the "cleared" of 0, or (set back ten seconds) on one between the two.
+    ['an hour', 3600e3, ['0.5 cleared #1', '22 cleared #2', '60.5 unavailable']],
+    // At 60 this server still says "cleared" itself, and is asked again half a minute later.
+    ['ten seconds', 10e3, ['0.5 cleared #1', '21 cleared #3', '22 cleared #2', '60.5 cleared #4', '90.5 cleared_expired']],
+  ])('a sooner end date is not undone by a "cleared" sent before it, the clock set back %s', async (_what, by, shown) => {
+    const { text } = await play({
+      dur: 200e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(15, 'cleared', 60)],
+      lat: replies([reply(12, 2), reply(1, 0.5)]), serverClock: (t) => (t >= 13e3 ? -by : 0),
+    });
+    expect(text).toEqual(shown);
   });
 
   test('known limit: while the server\'s clock is behind, a fresh open says "cleared" past the end date, until that clock passes it', async () => {

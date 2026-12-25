@@ -230,6 +230,12 @@ interface LatestAnswer {
   readonly landed: number;
 }
 
+/** Of two end dates, the sooner; null is none. */
+function soonerEnd(a: string | null, b: string | null): string | null {
+  if (!a || !b) return a ?? b;
+  return new Date(b) < new Date(a) ? b : a;
+}
+
 /** Which of two answers the server evaluated later (over 0: this one); by the order they were sent if either has no time. */
 function evaluatedAfter(answer: ClearanceReading, seq: number, last: LatestAnswer): number {
   if (!answer.evaluated_at || !last.at) return seq - last.seq;
@@ -332,6 +338,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // The newest read that failed or passed its wait.
   const overdueSeq = useRef(0);
   const latest = useRef<LatestAnswer | null>(null);
+  // The end date of every "cleared" received, taken or not. One that was evaluated later than the answer being taken, or
+  // sent after it, still cuts it short.
+  const endsReceived = useRef<{ seq: number; at: string; ends_at: string }[]>([]);
   // Whether the confirming read has been asked for since the last answer taken.
   const confirming = useRef(false);
   // How long the last "cleared" held back for a newer read took to arrive (0: none held back).
@@ -364,7 +373,13 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const last = latest.current;
     const shown = shownClearance.current;
     const after = last ? evaluatedAfter(answer, read.seq, last) : 1;
+    let endsAt = answer.ends_at;
     if (answer.clearance === 'cleared') {
+      const at = answer.evaluated_at ?? '';
+      endsReceived.current.forEach((other) => {
+        if (other.at > at || other.seq > read.seq) endsAt = soonerEnd(endsAt, other.ends_at);
+      });
+      if (answer.ends_at) endsReceived.current.push({ seq: read.seq, at, ends_at: answer.ends_at });
       // Older than the answer taken last, and sent before it.
       if (last && after <= 0 && read.seq <= last.seq) return false;
       // Two that a "cleared" on screen may only be cut short by: one sent after it but with no later time (the server's
@@ -372,8 +387,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       if (shown?.clearance === 'cleared' && (after <= 0 || read.seq < overdueSeq.current)) {
         if (endHasPassed(answer) || endHasPassed(shown)) {
           showClearance({ ...CLEARANCE_UNREAD, ends_at: endHasPassed(answer) ? answer.ends_at : shown.ends_at });
-        } else if (answer.ends_at && (!shown.ends_at || new Date(answer.ends_at) < new Date(shown.ends_at))) {
-          showClearance({ ...shown, ends_at: answer.ends_at });
+        } else {
+          showClearance({ ...shown, ends_at: soonerEnd(shown.ends_at, answer.ends_at) });
         }
         return false;
       }
@@ -407,13 +422,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       landed: newestRead.current.seq,
     };
     // A "cleared" asked for before its own end date and answered after it says nothing about now: unread,
-    // until a read sent after that date answers.
-    if (answeredPastItsEnd(answer, read.sent.wall)) {
-      showClearance({ ...CLEARANCE_UNREAD, ends_at: answer.ends_at });
+    // until a read sent after that date answers. Nor does one cut short by a date that has passed.
+    const taken = { ...answer, ends_at: endsAt };
+    if (answeredPastItsEnd(answer, read.sent.wall) || (endsAt !== answer.ends_at && endHasPassed(taken))) {
+      showClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       return false;
     }
     setClearanceAnsweredAt(read.sent.wall);
-    showClearance(answer);
+    showClearance(taken);
     return false;
   }, [showClearance]);
   // Clearance reads already out, and their waits, last as long as the section does. An older answer that
