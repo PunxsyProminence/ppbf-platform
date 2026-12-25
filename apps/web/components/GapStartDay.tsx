@@ -138,6 +138,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const resumedVisit = useRef(0);
   const readerId = useRef<string | null>(null);
   const running = useRef(new Set<string>());
+  // Checks that found the server still holding a change open: the first read that knows the day finishes them.
+  const checks = useRef(new Map<string, () => void>());
   const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -187,7 +189,13 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       setRead({ athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current });
       const visitNow = visit.current;
       if (Array.isArray(items)) {
-        setSaves((all) => Object.fromEntries(Object.entries(all).map(([gapId, state]) => {
+        const finished = items.filter((item) => !item.change_pending && checks.current.has(item.gap_id)).map((item) => item.gap_id);
+        for (const gapId of finished) {
+          checks.current.get(gapId)?.();
+          checks.current.delete(gapId);
+        }
+        setSaves((all) => Object.fromEntries(Object.entries(all).map(([gapId, held]) => {
+          const state: SaveState = finished.includes(gapId) ? { phase: 'done', message: '' } : held;
           const item = items.find((entry) => entry.gap_id === gapId);
           return [gapId, state.phase !== 'done' || !item || item.change_pending ? state : {
             ...state,
@@ -198,7 +206,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         if (reader?.tag && resumedVisit.current !== visitNow) {
           resumedVisit.current = visitNow;
           for (const record of startDayRecordsFor(reader.tag, forAthlete)) {
-            if (running.current.has(record.gap_id)) continue;
+            if (running.current.has(record.gap_id) || checks.current.has(record.gap_id)) continue;
             // A gap the server no longer lists cannot take the change.
             if (items.some((item) => item.gap_id === record.gap_id)) void send(forAthlete, reader, record, true);
             else dropStartDayRecord(reader.tag, forAthlete, record);
@@ -269,6 +277,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       }),
     };
     running.current.add(gapId);
+    checks.current.delete(gapId);
     setSave(gapId, { phase: 'sending', message: again ? RESUMING : '' });
     if (reader.tag) keepStartDayRecord(reader.tag, forAthlete, change);
     try {
@@ -348,12 +357,15 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const checkStored = async (gapId: string, { change, reader: maker }: SaveState) => {
     const checking: SaveState = { phase: 'sending', message: '' };
     const startedVisit = visit.current;
+    const letGo = () => { if (maker?.tag && change) dropStartDayRecord(maker.tag, athleteId, change); };
+    checks.current.delete(gapId);
     setSave(gapId, checking);
     const items = await readStored(athleteId);
     if (gone()) return;
     const now = items?.find((entry) => entry.gap_id === gapId);
     const known = items !== null && !now?.change_pending && visit.current === startedVisit;
-    if (known && maker?.tag && change) dropStartDayRecord(maker.tag, athleteId, change);
+    if (known) letGo();
+    else if (now?.change_pending && !running.current.has(gapId)) checks.current.set(gapId, letGo);
     const next: SaveState = known
       ? { phase: 'done', message: '', version: now?.start_day_version, visit: visit.current }
       : { phase: 'held', message: now?.change_pending ? PENDING : UNSETTLED, change, reader: maker, check: true };

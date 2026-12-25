@@ -955,6 +955,42 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(field()).toBeEnabled();
     });
 
+    test.each([['staying', false], ['leaving and coming back', true]])('a check that found a change open is finished by the page’s own next read (%s)', async (_name, leaves) => {
+      const view = await held();
+      const count = sent.length;
+      const open = items(item({ change_pending: true, start_day_version: 1 }));
+      reads = [open];
+      await check();
+      if (leaves) {
+        view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+        await pass();
+        view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+        await pass();
+      }
+      expect(line()).toBe('A start-day change is pending confirmation.');
+      expect(kept()).toHaveLength(1);
+      reads = [items(item({ start_day: '2026-12-05', start_day_version: 2 }))];
+      await pass(3_000);
+      expect(line()).toBe('Start day: December 5, 2026.');
+      expect(field()).toBeEnabled();
+      expect(offers()).toEqual([false, false]);
+      expect(kept()).toEqual([]);
+      expect(sent).toHaveLength(count);
+    });
+
+    test('sending it again takes over from a check that is waiting: that check lets nothing go', async () => {
+      await held();
+      reads = [items(item({ change_pending: true, start_day_version: 1 }))];
+      await check();
+      writes = ['dropped'];
+      fireEvent.click(screen.getByRole('button', { name: 'Send it again: Load up' }));
+      await pass();
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      await pass(30_000);
+      expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+      expect(kept()).toHaveLength(1);
+    });
+
     test('left and come back during a check: the kept change is sent again, and the old check settles nothing', async () => {
       const view = await held();
       reads = ['dropped'];
