@@ -25,8 +25,16 @@ const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
    the page's own created_at. */
 type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused';
 let reply: Reply;
-let listAnswer: 'ok' | 'down' | 'error' | 'no-items';
+let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'signed-out' | 'forbidden-wordless';
 let stored: Array<Record<string, unknown>>;
+let listUrls: string[];
+let session: Record<string, unknown> | 'unreadable';
+/** Runs as a create or a list read is being answered: a switch, a late commit. */
+let onCreate: () => void;
+let onList: () => void;
+let hold: Promise<void> | null;
+
+const ME = { authenticated: true, organization_id: 'gym_a', account_id: 'acct_a', athlete_id: 'ath_test' };
 
 const store = (body: Record<string, unknown>) => {
   const row = { ...body, goal_id: `stored-${stored.length + 1}`, title: String(body.title).trim() };
@@ -39,15 +47,25 @@ beforeEach(() => {
   reply = 'ok';
   listAnswer = 'ok';
   stored = [];
+  listUrls = [];
+  session = ME;
+  onCreate = () => {};
+  onList = () => {};
+  hold = null;
   Element.prototype.scrollIntoView = jest.fn();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (body: unknown) => ({ ok: true, json: async () => body }) as unknown as Response;
     if (init?.method === 'POST' && typeof init.body === 'string') posts.push({ url, body: JSON.parse(init.body) });
-    if (url.includes('/api/pilot/auth/session')) return json({ authenticated: true, athlete_id: 'ath_test' });
+    if (url.includes('/api/pilot/auth/session')) {
+      if (session === 'unreadable') throw new TypeError('Failed to fetch');
+      return json(session);
+    }
     if (url.endsWith('/api/pilot/goals')) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       const status = (code: number, payload: unknown) => ({ ok: false, status: code, json: async () => payload }) as unknown as Response;
+      if (hold) await hold;
+      onCreate();
       if (reply === 'refused') return status(400, { error: 'That date is not allowed.' });
       if (reply === 'never-stored') throw new TypeError('Failed to fetch');
       const row = store(body);
@@ -61,7 +79,15 @@ beforeEach(() => {
       if (listAnswer === 'down') throw new TypeError('Failed to fetch');
       if (listAnswer === 'error') return { ok: false, status: 503, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'no-items') return json({});
-      return json({ items: stored });
+      if (listAnswer === 'signed-out') return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) } as unknown as Response;
+      if (listAnswer === 'forbidden-wordless') return { ok: false, status: 403, json: async () => ({}) } as unknown as Response;
+      listUrls.push(url);
+      const query = new URL(url, 'http://test').searchParams;
+      const offset = Number(query.get('offset'));
+      // What this read sees is fixed before anything that commits after it.
+      const page = stored.slice(offset, offset + Number(query.get('limit')));
+      onList();
+      return json({ items: page });
     }
     if (url.includes('/api/pilot/goals/active-count')) return json({ own_words_active: 0, own_words_total: 0 });
     if (url.includes('/api/pilot/announcements/get')) return json({ ok: true, announcements: [] });
@@ -268,5 +294,205 @@ describe('a goal save with no usable answer (A-013b)', () => {
     expect(await screen.findByText('That date is not allowed.')).toBeTruthy();
     expect(screen.queryByText(NOT_SAVED)).toBeNull();
     expect(screen.queryByText(NOT_KNOWN)).toBeNull();
+  });
+});
+
+const SWITCHED = 'The sign-in on this screen changed. Reload the page before you save a goal.';
+const noClaim = () => {
+  for (const words of [SAVED, NOT_SAVED, NOT_KNOWN]) expect(screen.queryByText(words)).toBeNull();
+  expect(cards()).toHaveLength(0);
+};
+
+describe('a goal answer that lands under another sign-in', () => {
+  const others: Array<[string, Record<string, unknown>]> = [
+    ['gym', { ...ME, organization_id: 'gym_b' }],
+    ['account', { ...ME, account_id: 'acct_b' }],
+    ['athlete', { ...ME, athlete_id: 'ath_other' }],
+  ];
+
+  test.each(others)('a different %s during the save: the answer is dropped', async (_what, other) => {
+    await openGoalForm();
+    onCreate = () => { session = other; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    noClaim();
+  });
+
+  test.each<Reply>(['stored-reply-lost', 'never-stored', 'refused'])('a switch during a save answered %s is dropped too', async (how) => {
+    reply = how;
+    await openGoalForm();
+    onCreate = () => { session = { ...ME, account_id: 'acct_b' }; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    expect(screen.queryByText('That date is not allowed.')).toBeNull();
+    noClaim();
+  });
+
+  test('a switch during the list read: the found goal is not shown, and the send is forgotten', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    onList = () => { session = { ...ME, organization_id: 'gym_b' }; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    noClaim();
+  });
+
+  test('a switch during the read before a retry: nothing is sent', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    onList = () => { session = { ...ME, account_id: 'acct_b' }; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('a session read with no answer is not a switch: a saved goal is shown', async () => {
+    await openGoalForm();
+    onCreate = () => { session = 'unreadable'; };
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(cards()).toHaveLength(1);
+  });
+});
+
+describe('what the read before a retry accepts', () => {
+  test.each([
+    ['no goal_id', { goal_id: undefined }],
+    ['an empty goal_id', { goal_id: '' }],
+    ['no title', { title: undefined }],
+    ['no created_at', { created_at: undefined }],
+    ['an unreadable created_at', { created_at: 'soon' }],
+  ])('a row with %s is not known, neither there nor absent', async (_what, broken) => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    onCreate = () => {
+      stored.push({ goal_id: 'other', title: 'Older', created_at: '2026-01-01T00:00:00.000Z', ...broken });
+    };
+    await pressCreate();
+
+    expect(await screen.findByText(NOT_KNOWN)).toBeTruthy();
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  });
+
+  test('it asks for this athlete\'s SMART goals and reads past the first page', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    for (let i = 0; i < 200; i += 1) {
+      store({ title: `Older ${i}`, metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+    }
+    listUrls.length = 0;
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(listUrls).toHaveLength(2);
+    expect(listUrls[0]).toContain('athlete_id=ath_test&smart_only=1&limit=200&offset=0');
+    expect(listUrls[1]).toContain('offset=200');
+  });
+
+  test.each<[typeof listAnswer, string]>([
+    ['signed-out', 'Unauthorized'],
+    ['forbidden-wordless', 'You are not signed in right now -- sign in again, then check your goal list.'],
+  ])('a refused read (%s) says the refusal, not "not known"', async (how, words) => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = how;
+    session = { authenticated: false };
+    await pressCreate();
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByText(NOT_KNOWN)).toBeNull();
+
+    // And again from the read before a retry, which sends nothing.
+    await pressCreate();
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+});
+
+describe('sends that are a new goal, and sends that are not', () => {
+  test('Cancel forgets the unanswered send: the same goal typed again is really sent', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'down';
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    listAnswer = 'ok';
+    reply = 'ok';
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(creates()).toHaveLength(2);
+  });
+
+  test.each([
+    ['Goal target date', '2027-04-01'],
+    ['Success metric', 'rounds'],
+    ['Goal category', 'Fitness'],
+  ])('a changed %s is a different goal: the earlier one is shown, nothing sent', async (label, value) => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'down';
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+
+    const field = screen.getByLabelText(label) as HTMLInputElement;
+    const before = field.value;
+    fireEvent.change(field, { target: { value } });
+    expect(field.value).not.toBe(before);
+    listAnswer = 'ok';
+    await pressCreate();
+
+    expect(await screen.findByText('Your earlier goal did save. Press Create Goal again to add this one.')).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('a second press while the send is in flight sends nothing', async () => {
+    let release = () => {};
+    hold = new Promise<void>((resolve) => { release = resolve; });
+    await openGoalForm();
+    await pressCreate();
+    const button = screen.getByRole('button', { name: 'Creating...' });
+    await act(async () => { fireEvent.click(button); });
+    await act(async () => { release(); });
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+  });
+
+  // Known limits, pinned so A-013c (a server key) changes them on purpose.
+  test('known limit: a first send that commits after the retry\'s read leaves two goals', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    reply = 'ok';
+    onList = () => { store(creates()[0]); onList = () => {}; };
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(stored).toHaveLength(2);
+  });
+
+  test('known limit: another goal with the same title and the same stamp is taken for this send', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    onCreate = () => { store({ ...creates()[0], metric: 'from another tab' }); };
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].metric).toBe('from another tab');
   });
 });

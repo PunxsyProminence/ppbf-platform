@@ -251,6 +251,10 @@ type SMARTCategory = (typeof SMART_GOAL_CATEGORIES)[number];
 type GoalStatus = 'Not Started' | 'Active' | 'Completed' | 'Paused';
 type PainType = 'Sharp' | 'Dull' | 'Burning' | 'Tight' | 'Pulling' | 'Throbbing' | 'Swollen' | 'Numbness/Tingling' | 'Instability' | 'Other';
 
+/* Who /api/pilot/auth/session says is signed in. */
+type SessionIdentity = { authenticated?: boolean; athlete_id?: string; account_id?: string; organization_id?: string };
+const sessionKeyOf = (who: SessionIdentity) => JSON.stringify([who.organization_id, who.account_id, who.athlete_id]);
+
 interface SMARTGoal {
   id: string;
   title: string;
@@ -1923,11 +1927,16 @@ export default function AthleteWorkspace() {
     ? 'Unavailable'
     : nextSessionRead;
 
+  /* The gym, account and athlete this page was loaded for, from the session
+     answer. A goal save is bound to it (A-013b). */
+  const sessionKeyRef = useRef<string | null>(null);
+
   const loadIdentity = useCallback(async () => {
     try {
       const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
-      const payload = (await response.json()) as { authenticated?: boolean; athlete_id?: string };
+      const payload = (await response.json()) as SessionIdentity;
       if (response.ok && payload.authenticated && payload.athlete_id) {
+        sessionKeyRef.current = sessionKeyOf(payload);
         setBackendAthleteId(payload.athlete_id);
         setAthleteIdentityState('resolved');
         return;
@@ -2768,6 +2777,7 @@ export default function AthleteWorkspace() {
      are how a goal that did land is known again in the list. */
   const unconfirmedGoalRef = useRef<{
     athleteId: string;
+    sessionKey: string | null;
     title: string;
     targetDate: string;
     metric: string;
@@ -2776,8 +2786,12 @@ export default function AthleteWorkspace() {
   } | null>(null);
 
   /* The stored goal's id; null when the whole list was read and it is not in
-     it; 'unknown' when the list could not be read. Never throws. */
-  const findSentGoal = async (sent: { athleteId: string; title: string; createdAt: string }): Promise<string | null> => {
+     it; 'unknown' when the list could not be read or holds a row that cannot
+     be checked; `refused` when the server would not show it to this sign-in.
+     Never throws. */
+  const findSentGoal = async (
+    sent: { athleteId: string; title: string; createdAt: string }
+  ): Promise<string | null | { refused: string }> => {
     try {
       const PAGE = 200;
       for (let offset = 0; ; offset += PAGE) {
@@ -2785,18 +2799,46 @@ export default function AthleteWorkspace() {
           `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(sent.athleteId)}&smart_only=1&limit=${PAGE}&offset=${offset}`,
           { method: 'GET', credentials: 'include' }
         );
+        if (response.status === 401 || response.status === 403) {
+          const refusal = (await response.json().catch(() => ({}))) as { error?: string };
+          return { refused: refusal.error || 'You are not signed in right now -- sign in again, then check your goal list.' };
+        }
         if (!response.ok) return 'unknown';
-        const { items } = (await response.json()) as { items?: Array<{ goal_id: string; title: string; created_at?: string }> };
+        const { items } = (await response.json()) as {
+          items?: Array<{ goal_id?: unknown; title?: unknown; created_at?: unknown } | null>;
+        };
         // An answer without the list is a failed read, not "not there".
         if (!Array.isArray(items)) return 'unknown';
-        const match = items.find((item) => (
-          item.title === sent.title.trim() && Date.parse(item.created_at || '') === Date.parse(sent.createdAt)
-        ));
-        if (match) return match.goal_id;
+        let match: string | null = null;
+        for (const item of items) {
+          // One row that cannot be checked: neither there nor not there.
+          if (
+            typeof item?.goal_id !== 'string' || !item.goal_id
+            || typeof item.title !== 'string' || !item.title
+            || typeof item.created_at !== 'string' || Number.isNaN(Date.parse(item.created_at))
+          ) return 'unknown';
+          if (item.title === sent.title.trim() && Date.parse(item.created_at) === Date.parse(sent.createdAt)) {
+            match = item.goal_id;
+          }
+        }
+        if (match) return match;
         if (items.length < PAGE) return null;
       }
     } catch {
       return 'unknown';
+    }
+  };
+
+  /* True only when the server now names somebody else than the sender: a goal
+     answer that lands then belongs to nobody on this screen. No answer, or
+     nobody signed in, is not a switch (the list read refuses the latter). */
+  const signInSwitched = async (sentKey: string | null): Promise<boolean> => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
+      const now = (await response.json()) as SessionIdentity;
+      return response.ok && now.authenticated === true && sessionKeyOf(now) !== sentKey;
+    } catch {
+      return false;
     }
   };
 
@@ -2810,7 +2852,9 @@ export default function AthleteWorkspace() {
       return;
     }
 
-    const unconfirmed = unconfirmedGoalRef.current?.athleteId === backendAthleteId ? unconfirmedGoalRef.current : null;
+    const sessionKey = sessionKeyRef.current;
+    const held = unconfirmedGoalRef.current;
+    const unconfirmed = held?.athleteId === backendAthleteId && held.sessionKey === sessionKey ? held : null;
     const sameGoalAgain = unconfirmed !== null
       // Trimmed, as the server stores them: a stray space is not a new goal.
       && unconfirmed.title.trim() === newGoalTitle.trim()
@@ -2820,6 +2864,7 @@ export default function AthleteWorkspace() {
     // The same goal sent again keeps its stamp, so whichever send landed is found.
     const sent = sameGoalAgain ? unconfirmed : {
       athleteId: backendAthleteId,
+      sessionKey,
       title: newGoalTitle,
       targetDate: newGoalTargetDate,
       metric: newGoalSuccessMetric,
@@ -2859,12 +2904,23 @@ export default function AthleteWorkspace() {
       setGoalSyncMessage("Goal's on the board. Now go work it.");
     };
 
+    // Another sign-in: drop the answer, forget the send, show none of it.
+    const dropped = async () => {
+      if (!(await signInSwitched(sent.sessionKey))) return false;
+      unconfirmedGoalRef.current = null;
+      setGoalSyncMessage('The sign-in on this screen changed. Reload the page before you save a goal.');
+      return true;
+    };
+
     /* No usable answer is not "nothing was saved". Read the list before
        inviting a retry, so a retry never makes a second goal (A-013b). */
     const readBack = async () => {
       unconfirmedGoalRef.current = sent;
       const goalId = await findSentGoal(sent);
-      if (goalId === 'unknown') {
+      if (await dropped()) return;
+      if (typeof goalId === 'object' && goalId !== null) {
+        setGoalSyncMessage(goalId.refused);
+      } else if (goalId === 'unknown') {
         setGoalSyncMessage(notKnown);
         // The board on screen is older than this send: read it again, so the
         // list they are told to check is current or says it did not load.
@@ -2882,6 +2938,11 @@ export default function AthleteWorkspace() {
       // An earlier send with no answer may have landed since: look before sending.
       if (unconfirmed) {
         const earlierId = await findSentGoal(unconfirmed);
+        if (await dropped()) return;
+        if (typeof earlierId === 'object' && earlierId !== null) {
+          setGoalSyncMessage(earlierId.refused);
+          return;
+        }
         if (earlierId === 'unknown') {
           setGoalSyncMessage(notKnown);
           return;
@@ -2928,6 +2989,7 @@ export default function AthleteWorkspace() {
       }
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({ error: "That goal did not take. Try it again." }))) as { error?: string };
+        if (await dropped()) return;
         setGoalSyncMessage(payload.error || "That goal did not take. Try it again.");
         return;
       }
@@ -2938,6 +3000,7 @@ export default function AthleteWorkspace() {
         await readBack();
         return;
       }
+      if (await dropped()) return;
       saved(sent, created.goal_id);
     } catch {
       // The send or its answer was lost. The browser's own error text is not shown.
@@ -5059,7 +5122,11 @@ export default function AthleteWorkspace() {
                       {isCreatingGoal ? 'Creating...' : 'Create Goal'}
                     </button>
                     <button
-                      onClick={() => setShowGoalForm(false)}
+                      onClick={() => {
+                        // Given up on: the same goal typed again is a new one.
+                        unconfirmedGoalRef.current = null;
+                        setShowGoalForm(false);
+                      }}
                       className="btn btn--kiosk btn--ghost flex-1"
                     >
                       Cancel
