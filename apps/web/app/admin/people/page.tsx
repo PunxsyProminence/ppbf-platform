@@ -400,19 +400,20 @@ function guardianRecordedName(member: Member): string | null {
 }
 
 /**
- * The name a roster row has, or null: the athlete's roster name, else for an
- * adult what staffListNameFor reads (the typed staff name, else the name the
- * login gives), and for a guardian with neither, the name the gym recorded for
- * them. An athlete is never named from a login. Never the sign-in address or
- * the account id (OD-2026-10-06-025).
+ * The name a roster row has, or null: a guardian's name as the gym recorded
+ * it (first, as in the session bar), else the athlete's roster name, else for
+ * an adult what staffListNameFor reads (the typed staff name, else the name the
+ * login gives). An athlete is never named from a login. Never the sign-in
+ * address or the account id (OD-2026-10-06-025).
  */
 function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
+  const guardianName = guardianRecordedName(member);
+  if (guardianName) return guardianName;
   const rosterName = athlete?.full_name?.trim();
   if (rosterName) return rosterName;
   if (member.role === 'athlete') return null;
   const name = staffListNameFor(member);
-  if (name !== STAFF_LIST_NAME_FLOOR) return name;
-  return guardianRecordedName(member);
+  return name === STAFF_LIST_NAME_FLOOR ? null : name;
 }
 
 /**
@@ -882,8 +883,7 @@ function PeopleConsoleContent({
    * box and a role filter, in Athlete Records' own pattern. They only narrow
    * what is shown; nothing is re-read.
    *
-   * The box searches the person's name, the staff name the gym typed, the name
-   * the gym recorded for a guardian (also when the row reads the login's), an
+   * The box searches the person's name and the staff name the gym typed, an
    * adult's sign-in address (not shown on the row), and a PIN athlete's sign-in
    * ID, which is what the athlete types at the tablet. A row with no name is
    * not found by the words standing in for one.
@@ -897,7 +897,7 @@ function PeopleConsoleContent({
     if (role !== 'all' && roleLabel(member.role) !== role) return false;
     const needle = find.trim().toLowerCase();
     if (!needle) return true;
-    const shown: Array<string | null | undefined> = [member.staff_display_name, guardianRecordedName(member)];
+    const shown: Array<string | null | undefined> = [member.staff_display_name];
     const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
     if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
     if (member.role !== 'athlete') shown.push(member.login_email);

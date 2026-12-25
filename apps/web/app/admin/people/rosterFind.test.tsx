@@ -164,7 +164,7 @@ test.each([
 // Lane PEOPLE-GUARDIAN-NAME.
 test.each([
   ['a guardian by the name the gym recorded', 'recorded guard', 'Test Recorded Guardian'],
-  ['a guardian by the recorded name when the row reads the login\'s', 'other record', 'Dana Fixture'],
+  ['a guardian by the recorded name when the login gives another', 'other record', 'Test Other Record'],
 ])('finds %s', async (_label, text, shownAs) => {
   installFetch([
     member({ account_id: 'acct-g1', login_email: 'office@example.test', role: 'parent', guardian_recorded_name: 'Test Recorded Guardian' }),

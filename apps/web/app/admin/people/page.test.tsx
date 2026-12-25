@@ -1635,14 +1635,16 @@ describe('a person is never shown by sign-in address or account id', () => {
     expectNeither(container, 'acct-g', '@example.test');
   });
 
-  test('a name the login gives is still the one shown, and the recorded name is used on a guardian row only', async () => {
+  test('the recorded name comes before the one the login gives, or a roster name, and on a guardian row only', async () => {
     await renderPeople([
       person('acct-g1', 'parent', { login_email: 'dana.fixture@example.test', guardian_recorded_name: 'Test Recorded Name' }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-1', guardian_recorded_name: 'Test Second Name' }),
+      person('acct-g3', 'parent', { login_email: 'robin.fixture@example.test', guardian_recorded_name: null }),
       person('acct-c1', 'coach', { login_email: 'coach@example.test', guardian_recorded_name: 'Test Coach Record' }),
     ]);
-    expect(listed()).toEqual(['Dana Fixture']);
+    expect(listed()).toEqual(['Test Recorded Name', 'Test Second Name', 'Robin Fixture']);
     expect(within(screen.getByRole('table')).getByText('Coach, name not recorded')).toBeTruthy();
-    expect(screen.queryByText(/Test Recorded Name|Test Coach Record/)).toBeNull();
+    expect(screen.queryByText(/Dana Fixture|Test Coach Record/)).toBeNull();
   });
 
   test('a staff name left from an earlier role does not name a guardian; the recorded name does', async () => {
