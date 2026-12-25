@@ -545,6 +545,13 @@ describe('a page opened while a change is running', () => {
   });
 });
 
+test('a role this page does not allow is never shown it, and goes to its own home', async () => {
+  render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+  await asked[0].answer(200, { ...COACH, role: 'parent' });
+  expectGone();
+  expect(mockRouter.replace).toHaveBeenCalledWith('/parent/dashboard');
+});
+
 test('a late answer is dropped: only the newest check changes what is shown', async () => {
   await openPage();
   await pass(RETURN_CHECK_MS);
