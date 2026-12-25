@@ -31,6 +31,13 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // opens on an unanswered date, not today, and says so before any press, so that
 // retyping after a reload cannot put the same numbers on a second date. It goes
 // on saying so after that save is settled, until the coach changes the date.
+// If an unanswered date is after this device's today, the clock is in doubt: the
+// page says so and opens on no date, so the coach picks one (DF-02).
+//
+// HELD SAVES BELONG TO ONE COACH AT ONE GYM (DF-03). Coaches share a tablet and a
+// tab, so they are stored under the signed-in account and gym, and who is signed
+// in is asked again before each send. The next coach never sees, sends or settles
+// them; they are still there when the first coach signs back in on this tab.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -133,10 +140,10 @@ const PENDING_STORE = 'ppbf.testDay.pendingSave';
 type Pending = { key: string; uncertain: boolean };
 /** One entry per test date (YYYY-MM-DD) whose save is not settled. */
 type PendingByDate = Record<string, Pending>;
-function readPending(): PendingByDate {
+const storeFor = (owner: string) => `${PENDING_STORE}:${owner}`;
+function readPending(owner: string): PendingByDate {
   try {
-    if (typeof window === 'undefined') return {};
-    const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Record<string, Partial<Pending> | null> | null;
+    const parsed = JSON.parse(window.sessionStorage.getItem(storeFor(owner)) ?? 'null') as Record<string, Partial<Pending> | null> | null;
     // A record from before dates were kept has no date to match, so it is not reused. Every answer
     // that settles a save removes its entry, so one still stored here was never answered. A date after
     // today is kept: this device's clock can have moved back, and a dropped key could save twice.
@@ -147,12 +154,25 @@ function readPending(): PendingByDate {
     return {};
   }
 }
-function writePending(value: PendingByDate): void {
+function writePending(owner: string, value: PendingByDate): void {
   try {
-    if (Object.keys(value).length > 0) window.sessionStorage.setItem(PENDING_STORE, JSON.stringify(value));
-    else window.sessionStorage.removeItem(PENDING_STORE);
+    if (Object.keys(value).length > 0) window.sessionStorage.setItem(storeFor(owner), JSON.stringify(value));
+    else window.sessionStorage.removeItem(storeFor(owner));
   } catch {
     // Memory only; nothing else depends on it.
+  }
+}
+
+/** Whose held saves these are: the gym and account signed in now, or null when that cannot be read. */
+async function signedInOwner(): Promise<string | null> {
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
+    const session = response.ok ? ((await response.json()) as Record<string, unknown> | null) : null;
+    const [gym, account] = [session?.organization_id, session?.account_id];
+    return session?.authenticated === true && typeof gym === 'string' && gym !== '' && typeof account === 'string' && account !== ''
+      ? `${gym}:${account}` : null;
+  } catch {
+    return null;
   }
 }
 
@@ -196,28 +216,35 @@ function isRecordableDay(value: string): boolean {
   return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
 }
 
-function TestDayForm() {
+function TestDayForm({ owner, notice, onOtherOwner }: {
+  readonly owner: string;
+  readonly notice: string | null;
+  readonly onOtherOwner: (owner: string) => void;
+}) {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(notice ? { kind: 'refused', text: notice } : null);
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
-  const pending = useRef<PendingByDate>(readPending());
-  const [held, setHeld] = useState<string[]>(() => unansweredIn(readPending()));
-  // One after today by this device's clock stays held, but is not opened on or named until it can be saved.
+  const pending = useRef<PendingByDate>(readPending(owner));
+  const [held, setHeld] = useState<string[]>(() => unansweredIn(readPending(owner)));
+  // One after today by this device's clock stays held, but cannot be saved on: it puts the clock in doubt.
   const unanswered = held.filter(isRecordableDay);
-  // The earliest unanswered date first; finishing or changing it is the coach's choice.
-  const [date, setDate] = useState(() => unanswered[0] ?? gymDayIso() ?? '');
+  const today = gymDayIso();
+  const afterToday = held.filter((day) => today !== null && day > today);
+  // The earliest unanswered date first; finishing or changing it is the coach's choice. With the
+  // clock in doubt its today is not offered: the box is empty until the coach picks a date.
+  const [date, setDate] = useState(() => unanswered[0] ?? (afterToday.length > 0 ? '' : today ?? ''));
   // The date is still the unanswered one the page opened on, not one the coach chose.
   const [openedOnUnanswered, setOpenedOnUnanswered] = useState(() => unanswered.length > 0);
   const setPending = (day: string, value: Pending | null) => {
     // Over what is stored now: an earlier copy of this page may still be settling its own date.
-    const next = { ...readPending(), ...pending.current };
+    const next = { ...readPending(owner), ...pending.current };
     if (value) next[day] = value;
     else delete next[day];
     pending.current = next;
-    writePending(next);
+    writePending(owner, next);
     setHeld(unansweredIn(next));
   };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
@@ -352,9 +379,17 @@ function TestDayForm() {
       return;
     }
     // The date input is disabled while a save is on its way, so `date` is the date sent.
+    setBusy(true);
+    // Another tab may have signed someone else in: this form and its keys are not theirs to send.
+    const signedIn = await signedInOwner();
+    if (signedIn !== owner) {
+      setBusy(false);
+      if (signedIn) onOtherOwner(signedIn);
+      else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
+      return;
+    }
     const key = pending.current[date]?.key ?? newKey();
     setPending(date, { key, uncertain: pending.current[date]?.uncertain ?? false });
-    setBusy(true);
     const unknown = () => {
       setPending(date, { key, uncertain: true });
       setMessage({
@@ -438,6 +473,18 @@ function TestDayForm() {
       </label>
       {/* Always on the page, like the class lines below, so what lands in it is read out. */}
       <div aria-live="polite" data-testid="unanswered-line">
+        {roster && afterToday.length > 0 ? (
+          <div className="alert alert--warning">
+            <span className="alert-icon" aria-hidden="true">▲</span>
+            <div className="alert-body">
+              <p className="alert-title">Check the date on this device</p>
+              <p className="alert-msg">
+                {`This device says today is ${dayWords(today ?? '')}, but an earlier press for ${afterToday.map(dayWords).join(', ')} got no answer and may have saved. `
+                  + 'If the device is wrong, correct its date and reload this page before saving. If it is right, choose the test date yourself.'}
+              </p>
+            </div>
+          </div>
+        ) : null}
         {roster && unanswered.includes(date) ? (
           <p className="t-body">
             {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
@@ -565,6 +612,44 @@ function TestDayForm() {
   );
 }
 
+/** The form of whoever is signed in: another coach or gym gets a new form, with their own held saves. */
+function TestDayForSignedIn() {
+  const [owner, setOwner] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    void (async () => {
+      const signedIn = await signedInOwner();
+      setOwner(signedIn);
+      setFailed(signedIn === null);
+    })();
+  }, []);
+
+  if (failed) {
+    return (
+      <div className="alert alert--warning" role="alert">
+        <span className="alert-icon" aria-hidden="true">▲</span>
+        <div className="alert-body">
+          <p className="alert-title">Not loaded</p>
+          <p className="alert-msg">Your sign-in could not be checked. Reload to try again.</p>
+        </div>
+      </div>
+    );
+  }
+  if (!owner) return <p className="t-body" role="status">Checking your sign-in…</p>;
+  return (
+    <TestDayForm
+      key={owner}
+      owner={owner}
+      notice={notice}
+      onOtherOwner={(other) => {
+        setNotice('A different account is now signed in on this device. Nothing was sent, and the form was cleared.');
+        setOwner(other);
+      }}
+    />
+  );
+}
+
 export default function TestDayPage() {
   return (
     <RoleStandaloneView
@@ -588,7 +673,7 @@ export default function TestDayPage() {
           </p>
         </header>
         {/* Inside the gate: nothing is read until the role check lets the page render. */}
-        <TestDayForm />
+        <TestDayForSignedIn />
       </div>
     </RoleStandaloneView>
   );

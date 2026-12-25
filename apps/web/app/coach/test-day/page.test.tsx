@@ -35,6 +35,11 @@ function respond(status: number, body: unknown): Response {
 }
 
 let saveAnswers: Array<Response | Error>;
+// Who POST /api/pilot/auth/session says is signed in.
+let signedIn: Record<string, unknown>;
+const COACH_A = { authenticated: true, account_id: 'coach-a', organization_id: 'gym-1' };
+const COACH_B = { ...COACH_A, account_id: 'coach-b' };
+const STORE = 'ppbf.testDay.pendingSave:gym-1:coach-a';
 let fetchMock: jest.Mock;
 // What GET /api/pilot/scheduler answers ("Whose numbers", lane 6C7): a schedule with no class
 // unless a test sets one.
@@ -44,9 +49,11 @@ let schedulerAnswer: (url: string) => Response | Promise<Response>;
 beforeEach(() => {
   window.sessionStorage.clear();
   saveAnswers = [];
+  signedIn = COACH_A;
   schedulerAnswer = () => respond(200, NO_CLASSES);
   fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes('/api/pilot/auth/session')) return respond(200, signedIn);
     if (url.includes('/api/pilot/athletes/list')) return respond(200, { items: ROSTER });
     if (url.includes('/api/pilot/scheduler')) {
       if (init?.method && init.method !== 'GET') throw new Error('Test Day never writes to the scheduler');
@@ -95,9 +102,11 @@ test('offers only the athletes the route will record for', async () => {
 });
 
 test('a roster that cannot be read is never shown as "no athletes"', async () => {
-  fetchMock.mockImplementationOnce(async () => respond(500, {}));
+  const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
+    String(input).includes('/api/pilot/athletes/list') ? respond(500, {}) : answered(input, init)));
   await renderPage();
-  expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/);
+  expect(screen.getByRole('alert').textContent).toMatch(/roster could not be loaded/);
   expect(screen.queryByText(/No athletes/)).toBeNull();
 });
 
@@ -254,11 +263,11 @@ test('"already recorded with different numbers" clears the boxes and the next pr
 });
 
 test('a roster whose access check fails is never shown as "no athletes"', async () => {
-  fetchMock.mockImplementation(async (input: unknown) => (String(input).includes('/api/pilot/athletes/list')
-    ? respond(200, { items: ROSTER })
-    : respond(500, {})));
+  const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
+    String(input).includes('/api/pilot/coach/test-day') ? respond(500, {}) : answered(input, init)));
   await renderPage();
-  expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/);
+  expect(screen.getByRole('alert').textContent).toMatch(/roster could not be loaded/);
   expect(screen.queryByText(/No athletes/)).toBeNull();
 });
 
@@ -267,6 +276,7 @@ test('a second press while saving sends nothing more', async () => {
   saveAnswers = [];
   const original = fetchMock.getMockImplementation();
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
     const body = JSON.parse(String(init?.body ?? '{}'));
     if (String(input).includes('/api/pilot/coach/test-day') && body.action === undefined) {
       return new Promise<Response>((resolve) => { release = resolve; });
@@ -289,6 +299,7 @@ test('a second press while saving sends nothing more', async () => {
 
 test('two athletes with the same name are told apart', async () => {
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
     const url = String(input);
     if (url.includes('/api/pilot/athletes/list')) {
       return respond(200, { items: [{ athlete_id: 'ath-1001', full_name: 'Sam Lee' }, { athlete_id: 'ath-2002', full_name: 'Sam Lee' }] });
@@ -324,6 +335,7 @@ test('centimetres are rounded as the server rounds them before the bounds are ch
 test('more than 100 athletes in one save is refused before sending', async () => {
   const many = Array.from({ length: 101 }, (_, i) => ({ athlete_id: `ath-m${i}`, full_name: `Athlete ${i}` }));
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
     if (String(input).includes('/api/pilot/athletes/list')) return respond(200, { items: many });
     const body = JSON.parse(String(init?.body ?? '{}'));
     if (body.action === 'accessible_athletes') return respond(200, { ok: true, athlete_ids: body.athlete_ids });
@@ -342,6 +354,7 @@ test('the access check runs in chunks of 1000 ids', async () => {
   const many = Array.from({ length: 1500 }, (_, i) => ({ athlete_id: `ath-c${i}`, full_name: `C ${i}` }));
   const chunks: number[] = [];
   fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    if (String(input).includes('/api/pilot/auth/session')) return respond(200, signedIn);
     if (String(input).includes('/api/pilot/athletes/list')) return respond(200, { items: many });
     const body = JSON.parse(String(init?.body ?? '{}'));
     chunks.push(body.athlete_ids.length);
@@ -368,7 +381,7 @@ test('an unanswered press is still the same save after the page is opened again 
   const [a, b] = saves();
   expect(b.request_key).toBe(a.request_key);
   // Settled: the stored key is gone.
-  expect(window.sessionStorage.getItem('ppbf.testDay.pendingSave')).toBeNull();
+  expect(window.sessionStorage.getItem(STORE)).toBeNull();
 });
 
 /*
@@ -429,7 +442,7 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-02');
     await pressSave();
-    expect(JSON.parse(window.sessionStorage.getItem('ppbf.testDay.pendingSave') ?? 'null'))
+    expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null'))
       .toEqual({ '2026-09-01': { key: sent()[0].key, uncertain: true } });
   });
 
@@ -542,7 +555,7 @@ describe('the save key belongs to one test date', () => {
   });
 
   test('a conflict on the date the page opened on names that date, and the page still says the box is set to it', async () => {
-    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
+    window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
     saveAnswers = [respond(409, { error: 'Other numbers.' })];
     await renderPage();
     type('Ana Boxer: Height (cm)', '152.4');
@@ -551,11 +564,11 @@ describe('the save key belongs to one test date', () => {
     expect(line()).toMatch(/^The test date is still set to 0?9\/0?1\/2026\./);
   });
 
-  test.each(['2999-01-01', '1999-12-31'])('a date the server never records (%s) is caught on the screen, and is not opened on', async (day) => {
-    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ [day]: { key: 'old-key', uncertain: true } }));
+  test.each([['2999-01-01', '', /^▲Check the date on this device/], ['1999-12-31', gymDayIso(), /^$/]])('a date the server never records (%s) is caught on the screen, and is not opened on', async (day, opensOn, says) => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({ [day]: { key: 'old-key', uncertain: true } }));
     await renderPage();
-    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
-    expect(line()).toBe('');
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(opensOn);
+    expect(line()).toMatch(says);
     pickDate(day);
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
@@ -579,11 +592,17 @@ describe('the save key belongs to one test date', () => {
       page.unmount();
       clock('2026-09-08');
       page = await reopen();
-      // Not a date this device can save on now, so it is neither opened on nor named; another date saves.
-      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-08');
-      expect(line()).toBe('');
+      // The clock is in doubt: the page says so before any press, and offers no date of its own.
+      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('');
+      expect(line()).toMatch(/This device says today is 0?9\/0?8\/2026, but an earlier press for 0?9\/10\/2026 got no answer and may have saved\./);
       type('Ben Boxer: Height (cm)', '140');
       await pressSave();
+      expect(screen.getByRole('alert').textContent).toBe('Choose the test date first. Nothing was sent.');
+      expect(sent()).toHaveLength(1);
+      // Only a date the coach picks is sent.
+      pickDate('2026-09-08');
+      await pressSave();
+      expect(sent()).toHaveLength(2);
       page.unmount();
       clock('2026-09-10');
       await reopen();
@@ -600,7 +619,7 @@ describe('the save key belongs to one test date', () => {
   });
 
   test('with two unanswered dates a reload opens on the earliest and names the other', async () => {
-    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({
+    window.sessionStorage.setItem(STORE, JSON.stringify({
       '2026-09-02': { key: 'key-b', uncertain: true }, '2026-09-01': { key: 'key-a', uncertain: true },
     }));
     await renderPage();
@@ -608,6 +627,89 @@ describe('the save key belongs to one test date', () => {
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
     expect(sent()).toEqual([{ date: '2026-09-01', key: 'key-a' }]);
+  });
+
+  test('a held date that can be saved is still opened on when another is after today, and the clock warning shows too', async () => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({
+      '2999-01-01': { key: 'key-b', uncertain: true }, '2026-09-01': { key: 'key-a', uncertain: true },
+    }));
+    await renderPage();
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-01');
+    expect(line()).toMatch(/Check the date on this device.*The test date is set to 0?9\/0?1\/2026\./);
+  });
+
+  test.each([['another coach', COACH_B], ['the same coach at another gym', { ...COACH_A, organization_id: 'gym-2' }]])(
+    'a held save is not shown to, sent by or settled by %s on the same tab, and its own coach still finishes it', async (_word, other) => {
+      const openAs = async (who: Record<string, unknown>) => {
+        signedIn = who;
+        const page = render(<TestDayPage />);
+        await act(async () => {});
+        return page;
+      };
+      saveAnswers = [new Error('network')];
+      let page = await openAs(COACH_A);
+      pickDate('2026-09-01');
+      type('Ana Boxer: Height (cm)', '151.4');
+      await pressSave();
+      page.unmount();
+      // The server's rule: the first key again with other numbers is a conflict that names the first save.
+      const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+      const firstKey = String(sent()[0].key);
+      fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
+        signedIn === other && String(init?.body ?? '').includes(firstKey) ? respond(409, { error: 'Other numbers.' }) : answered(input, init)));
+      page = await openAs(other);
+      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
+      expect(line()).toBe('');
+      pickDate('2026-09-01');
+      expect(line()).toBe('');
+      type('Ana Boxer: Height (cm)', '149');
+      await pressSave();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+      expect(screen.queryByText(/Still saved from an earlier press/)).toBeNull();
+      page.unmount();
+      await openAs(COACH_A);
+      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-01');
+      type('Ana Boxer: Height (cm)', '151.4');
+      await pressSave();
+      const [first, theirs, retry] = sent();
+      expect(theirs.date).toBe('2026-09-01');
+      expect(theirs.key).not.toBe(first.key);
+      expect(retry).toEqual(first);
+    });
+
+  test('someone else signed in from another tab: the press sends nothing, and the form becomes theirs', async () => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    signedIn = COACH_B;
+    await pressSave();
+    expect(sent()).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/^A different account is now signed in on this device\. Nothing was sent/);
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
+    expect(line()).toBe('');
+    expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null')).toEqual({ '2026-09-01': { key: 'key-a', uncertain: true } });
+    // Their own save is theirs, and the notice does not outlive it.
+    type('Ana Boxer: Height (cm)', '149');
+    await pressSave();
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0].key).not.toBe('key-a');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a sign-in that cannot be read sends nothing and keeps the numbers; at the start it loads no form', async () => {
+    const page = render(<TestDayPage />);
+    await act(async () => {});
+    type('Ana Boxer: Height (cm)', '151.4');
+    signedIn = { authenticated: false };
+    await pressSave();
+    expect(sent()).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/could not be checked, so nothing was sent/);
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+    page.unmount();
+    await renderPage();
+    expect(screen.getByRole('alert').textContent).toMatch(/Your sign-in could not be checked\. Reload/);
+    expect(screen.queryByLabelText('Test date')).toBeNull();
   });
 
   test('an earlier copy of the page settling its own date leaves another date\'s stored key', async () => {
@@ -628,7 +730,7 @@ describe('the save key belongs to one test date', () => {
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
     await act(async () => { settle(respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })); });
-    expect(JSON.parse(window.sessionStorage.getItem('ppbf.testDay.pendingSave') ?? 'null'))
+    expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null'))
       .toEqual({ '2026-09-02': { key: sent()[1].key, uncertain: true } });
   });
 
@@ -641,7 +743,7 @@ describe('the save key belongs to one test date', () => {
     ['a key that is not text', { '2026-09-01': { key: 7, uncertain: true } }],
     ['a name that is not a date', { x: { key: 'old-key', uncertain: true } }],
   ])('%s in storage is not reused and is never named as an earlier press', async (_word, stored) => {
-    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify(stored));
+    window.sessionStorage.setItem(STORE, JSON.stringify(stored));
     await renderPage();
     pickDate('2026-09-01');
     type('Ana Boxer: Height (cm)', '151.4');
@@ -866,7 +968,9 @@ describe('Whose numbers: one class, or everyone', () => {
   });
 
   test('a roster that failed says only that: no class line stands in for it', async () => {
-    fetchMock.mockImplementationOnce(async () => respond(500, {}));
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => (
+      String(input).includes('/api/pilot/athletes/list') ? respond(500, {}) : answered(input, init)));
     await renderPage();
     expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/);
     expect(screen.queryByText(/so everyone you can record for is listed/)).toBeNull();
