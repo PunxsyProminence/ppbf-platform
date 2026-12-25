@@ -844,6 +844,106 @@ test.each([401, 403])('a %i to one of a panel\'s two reads takes every name off 
   }
 });
 
+test('a panel\'s older answer that says no window is open does not show once a newer block read has the athlete', async () => {
+  let release: (response: Response) => void = () => undefined;
+  let hold = false;
+  serve((call) => {
+    if (hold && call.url === `${WINDOWS}?open=gym`) {
+      hold = false;
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return lists([COLLEAGUES, BEN])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  hold = true;
+  await press('Join on Ada Reyes');
+  await press('Read the open windows again');
+  await act(async () => {
+    release(respond({ ok: true, windows: [BEN] }));
+  });
+  expect(screen.queryByText('No window is open on Ada Reyes now.')).toBeNull();
+  expect(screen.getByRole('button', { name: /^Join:/ })).toBeInTheDocument();
+});
+
+test.each(['the tap first', 'the other request first'])('a refused tap keeps its own line when another request is refused too, %s', async (order) => {
+  let release: (response: Response) => void = () => undefined;
+  let releaseOther: (response: Response) => void = () => undefined;
+  serve((call) => {
+    if (call.method === 'PATCH') return new Promise<Response>((resolve) => { release = resolve; });
+    if (call.url === WINDOW) return windowRead(2);
+    if (call.url === `${WINDOWS}/win-2`) return new Promise<Response>((resolve) => { releaseOther = resolve; });
+    return lists([COLLEAGUES, BEN])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(SHOWN);
+  await press('Join on Ben Ito');
+  await press(/Drops the lead hand.*/);
+  const tapRefused = () => act(async () => release(respond({ ok: false }, 401)));
+  const otherRefused = () => act(async () => releaseOther(respond({ ok: false }, 403)));
+  if (order === 'the tap first') {
+    await tapRefused();
+    await otherRefused();
+  } else {
+    await otherRefused();
+    await tapRefused();
+  }
+  noNames();
+  expect(screen.getByText('This screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+  expect(screen.getByText('Not saved: this screen is signed out or not allowed. That athlete is no longer listed.')).toBeInTheDocument();
+});
+
+test('a tap answered not found after the names are off reads nothing by itself', async () => {
+  let release: (response: Response) => void = () => undefined;
+  serve((call) => {
+    if (call.method === 'PATCH') return new Promise<Response>((resolve) => { release = resolve; });
+    if (call.url === WINDOW) return windowRead(2);
+    if (call.url === `${WINDOWS}/win-2`) return respond({ ok: false }, 403);
+    return lists([COLLEAGUES, BEN])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(SHOWN);
+  await press('Join on Ben Ito');
+  await press(/Drops the lead hand.*/);
+  const before = calls.length;
+  await act(async () => {
+    release(respond({ error: 'Not found' }, 404));
+  });
+  expect(calls).toHaveLength(before);
+  expect(screen.getByText('This screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+});
+
+test('a tap answered not found after the block\'s own read is refused reads nothing by itself', async () => {
+  let release: (response: Response) => void = () => undefined;
+  let refuse = false;
+  serve((call) => {
+    if (call.method === 'PATCH') return new Promise<Response>((resolve) => { release = resolve; });
+    if (call.url === WINDOW) return windowRead(2);
+    if (refuse && call.url === `${WINDOWS}?open=gym`) return respond({ ok: false }, 403);
+    return lists([COLLEAGUES])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(SHOWN);
+  refuse = true;
+  await press('Read the open windows again');
+  const before = calls.length;
+  refuse = false;
+  await act(async () => {
+    release(respond({ error: 'Not found' }, 404));
+  });
+  expect(calls).toHaveLength(before);
+  noNames();
+});
+
 test('a tap still out when another panel is refused still says it was not saved, with no name', async () => {
   let release: (response: Response) => void = () => undefined;
   serve((call) => {
@@ -905,7 +1005,8 @@ describe.each([401, 403])('a panel refused with %i takes every name off the scre
     await press(/Join:/);
     await press(SHOWN);
     await refusedNames();
-    expect(screen.getByText('Not saved: this screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+    expect(screen.getByText('This screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+    expect(screen.getByText('Not saved: this screen is signed out or not allowed. That athlete is no longer listed.')).toBeInTheDocument();
   });
 });
 

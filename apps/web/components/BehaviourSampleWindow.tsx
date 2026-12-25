@@ -52,8 +52,8 @@ const TASKS: Array<{ value: string; label: string }> = [
 
 // The routes' own refusals: the server said no and saved nothing.
 const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
-/** One row of the gym list, as far as the block needs it. */
-type GymRow = { athlete_id: string; athlete_name: string };
+/** One row of the gym list: an open window and the athlete's name. */
+type GymRow = WindowRow & { athlete_name: string };
 const BUTTON = 'btn btn--tap';
 // The two tap buttons: twice --tap tall and at least 160px wide (the plan's floor for a tablet).
 const BIG_SIZE = { minHeight: 'calc(var(--tap) * 2)', minWidth: '160px' };
@@ -88,7 +88,7 @@ async function reasonOf(response: Response): Promise<string> {
   return typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`;
 }
 
-export default function BehaviourSampleWindow({ runId, athleteId, athleteName, onRefused, onUnsaved, onGymRead, onGone }: {
+export default function BehaviourSampleWindow({ runId, athleteId, athleteName, onRefused, onUnsaved, onGymRead, listedRows, onGone }: {
   /** The coach's own live session, where a window can be opened. Absent: join only. */
   runId?: string;
   athleteId: string;
@@ -99,6 +99,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
   onUnsaved?: (words: string) => void;
   /** Called before this panel reads the gym list; what it returns takes that read's answer. */
   onGymRead?: () => (rows: GymRow[]) => void;
+  /** This athlete's windows in the last gym answer the block accepted: what a join-only panel lists. */
+  listedRows?: WindowRow[];
   /** Told that the server answered this panel's window as not found: it may be an athlete out of reach. */
   onGone?: () => void;
 }) {
@@ -391,9 +393,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
 
           {view.state === 'choose' ? (
             <>
-              {view.open.length > 0 ? (
+              {(listedRows ?? view.open).length > 0 ? (
                 <ul className="space-y-[var(--s2)]" aria-label={`Open windows on ${athleteName}`}>
-                  {view.open.map((row) => (
+                  {(listedRows ?? view.open).map((row) => (
                     <li key={row.window_id}>
                       <button type="button" className={BUTTON} disabled={busy} onClick={() => void join(row.window_id, view.names)}>
                         {`Join: ${nameOf(view.names, row.behaviour_key)} (${wordOf(TASKS, row.task_constraint)}, ${contextOf(row)}, ${row.chances} chances)`}
@@ -403,7 +405,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
                 </ul>
               ) : null}
               {runId === undefined ? (
-                view.open.length === 0 ? <p>{`No window is open on ${athleteName} now.`}</p> : null
+                (listedRows ?? view.open).length === 0 ? <p>{`No window is open on ${athleteName} now.`}</p> : null
               ) : view.names.some((name) => name.status === 'active') ? (
                 <form className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void open(event)}>
                   <div className="flex flex-col"><label htmlFor={`${id}-name`}>Behaviour</label>
@@ -519,7 +521,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
  * signed out or not allowed, to the block or to any athlete's panel, takes every name off.
  */
 export function ColleagueBehaviourWindows() {
-  const [athletes, setAthletes] = useState<GymRow[] | null>(null);
+  const [rows, setRows] = useState<GymRow[] | null>(null);
+  const athletes = rows && [...new Map(rows.map((row) => [row.athlete_id, row])).values()];
+  // Set while a refusal has the names off: nothing but the coach's own press reads the list then.
+  const cleared = useRef(false);
   const [failed, setFailed] = useState(false);
   const [noneOpen, setNoneOpen] = useState(false);
   const [reading, setReading] = useState(false);
@@ -532,24 +537,28 @@ export function ColleagueBehaviourWindows() {
   const applied = useRef(0);
   const headingId = useId();
 
-  const takeNamesOff = (saving: boolean) => {
+  // A refused save's own line is kept apart from the refusal's, so a later refusal cannot replace it.
+  const takeNamesOff = (unsavedOn: string | null) => {
     applied.current = ++asked.current;
-    setAthletes(null);
-    setRefusal(`${saving ? 'Not saved: this' : 'This'} screen is signed out or not allowed, so the names were taken off.`);
+    cleared.current = true;
+    setRows(null);
+    if (unsavedOn !== null) setUnsaved({ athleteId: unsavedOn, words: 'Not saved: this screen is signed out or not allowed.', gone: true });
+    setRefusal('This screen is signed out or not allowed, so the names were taken off.');
   };
 
   const gymRead = () => {
     const ticket = ++asked.current;
-    return (rows: GymRow[]) => {
+    return (answer: GymRow[]) => {
       if (ticket < applied.current) return;
       applied.current = ticket;
       setFailed(false);
-      setNoneOpen(rows.length === 0);
-      setAthletes([...new Map(rows.map((row) => [row.athlete_id, row])).values()]);
+      setNoneOpen(answer.length === 0);
+      setRows(answer);
     };
   };
 
   const read = async () => {
+    cleared.current = false;
     setReading(true);
     setFailed(false);
     setRefusal('');
@@ -559,7 +568,8 @@ export function ColleagueBehaviourWindows() {
       const response = await call(GYM_WINDOWS);
       if (response.status === 401 || response.status === 403) {
         applied.current = ++asked.current;
-        setAthletes(null);
+        cleared.current = true;
+        setRows(null);
         setFailed(true);
       } else {
         const body = response.ok ? ((await response.json()) as { windows?: unknown }) : null;
@@ -574,9 +584,9 @@ export function ColleagueBehaviourWindows() {
 
   const remove = (athleteId: string) => {
     applied.current = ++asked.current;
-    setAthletes((now) => now?.filter((athlete) => athlete.athlete_id !== athleteId) ?? null);
+    setRows((now) => now?.filter((row) => row.athlete_id !== athleteId) ?? null);
     setUnsaved((now) => (now?.athleteId === athleteId ? { ...now, gone: true } : now));
-    void read();
+    if (!cleared.current) void read();
   };
 
   return (
@@ -598,7 +608,8 @@ export function ColleagueBehaviourWindows() {
         {!failed && noneOpen && athletes !== null ? <p>No window was open when this was read.</p> : null}
       </div>
       {athletes?.map((athlete) => (
-        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} onRefused={takeNamesOff}
+        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} onRefused={(saving) => takeNamesOff(saving ? athlete.athlete_id : null)}
+          listedRows={rows?.filter((row) => row.athlete_id === athlete.athlete_id)}
           onGymRead={gymRead} onGone={() => remove(athlete.athlete_id)}
           onUnsaved={(words) => setUnsaved((now) => (words ? { athleteId: athlete.athlete_id, words, gone: false }
             : now?.athleteId === athlete.athlete_id ? null : now))} />
