@@ -30,8 +30,9 @@ function toCapabilityAccess(value: unknown): Record<string, boolean> {
 // its admin for the gym of the session. That is gym work, and platform_owner
 // is refused there (OD-2026-10-10-004 ruling 3).
 //
-// One use is platform work and stays: the new-gym wizard, where the platform
-// owner sets the first flags of the gym it just created. So platform_owner is
+// One use is platform work and stays: seeding a new gym, where the platform
+// owner sets the first flags of a gym that has none. (No screen sends it today:
+// the new-gym wizard's feature step was removed.) So platform_owner is
 // refused on GET (it reads a gym's flags through platform/gym-summary), and
 // admitted on POST only when the body names the gym with organization_id.
 // Without that id the write would land on the gym of its own session, which is
@@ -63,9 +64,9 @@ function resolveWriteOrganizationId(
 // The platform owner's only write: the first flags of a gym that has none. The
 // check and the write are one statement, decided by the table's primary key on
 // organization_id, so there is no gap between "has it a row?" and the insert:
-// of two seeds at once the second waits for the first to commit, then inserts
-// nothing. Anything but one inserted row is refused, with the same answer a
-// role this route does not admit gets.
+// of two seeds at once the second waits for the first to finish, and inserts
+// only if the first rolled back. Anything but one inserted row is refused, with
+// the same answer a role this route does not admit gets.
 async function seedGymCapabilities(
   client: PoolClient,
   organizationId: string,

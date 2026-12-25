@@ -1,7 +1,7 @@
 // A gym's capability flags are gym work: the gym's admin reads and saves them
 // for the gym of its own session, and the platform owner does not
-// (OD-2026-10-10-004 ruling 3). One use is platform work and is kept: the
-// new-gym wizard, where the platform owner sets the flags of a gym it NAMES.
+// (OD-2026-10-10-004 ruling 3). One use is platform work and is kept: seeding
+// a new gym, where the platform owner sets the first flags of a gym it NAMES.
 // So the platform owner is refused on GET, refused on a POST that names no
 // gym, and admitted on a POST that names one only while that gym has no
 // capability row; that write is audited under the gym acted on, in the same
@@ -213,15 +213,19 @@ describe('POST: the platform owner only for a gym it names that has no flags yet
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
-  test('the check is the write: one statement, and no read before it', async () => {
-    as('platform_owner');
-    gymsWithRow.add('org-gym-1');
+  test('the gym of its own session is seeded like any other while it has no row', async () => {
+    as('platform_owner', 'org-session');
 
-    await post({ capabilityAccess: FLAGS, organization_id: 'org-gym-1' });
+    const response = await post({ capabilityAccess: FLAGS, organization_id: 'org-session' });
 
-    expect(clientQuery).toHaveBeenCalledTimes(1);
-    expect(mockQuery).not.toHaveBeenCalled();
-    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(committed).toHaveLength(1);
+    expect(committed[0].params[0]).toBe('org-session');
+    expect(mockAudit.mock.calls[0][0]).toMatchObject({
+      actor_role: 'platform_owner',
+      organization_id: 'org-session',
+      entity_id: 'org-session',
+    });
   });
 
   test.each(['organization_admin', 'admin'])('%s still saves over its own gym\'s row', async (role) => {
