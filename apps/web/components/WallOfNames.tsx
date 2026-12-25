@@ -57,6 +57,29 @@ interface WallBoard {
 
 type LoadState = 'loading' | 'ready' | 'failed';
 
+/**
+ * Whether this window can be told of a session change at all: the same two
+ * transports sessionChanged.ts listens on. Where it has neither,
+ * sessionChanging() is true for good, which is not a change running, and
+ * waiting for an end that cannot come would leave a member's wall empty.
+ */
+function canHearSessionChanges(): boolean {
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      new BroadcastChannel('ppbf-wall-of-names-probe').close();
+      return true;
+    }
+  } catch {
+    // Then storage, if there is any.
+  }
+  try {
+    window.localStorage.getItem('ppbf-wall-of-names-probe');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function WallOfNames() {
   const gym = useOrganizationProfile();
   const [board, setBoard] = useState<WallBoard | null>(null);
@@ -124,7 +147,9 @@ export default function WallOfNames() {
     };
 
     const unsubscribe = subscribeSessionChange(onSessionNotice);
-    void read();
+    // Opened while a change is running (F12-02): as for a notice, wait for its
+    // end or the next return. The wall starts out empty, so nothing to clear.
+    if (!sessionChanging() || !canHearSessionChanges()) void read();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onReturn);
     window.addEventListener('pagehide', onLeave);
