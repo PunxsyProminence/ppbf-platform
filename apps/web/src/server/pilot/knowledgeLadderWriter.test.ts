@@ -222,6 +222,8 @@ describe('the engine version saved in algorithm_version', () => {
     'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
     // The fingerprint now also covers the bars' selection, PATTERN_TIERS and the window episode ids (#2987 review F3, round 2).
     'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
+    // A pair in full agreement keeps the standing of its last window in which kappa had a value (SIA-20 ruling).
+    'tiers@3': '48c754d6de4dd070d55e2f59f345d49b142b161a7930075b7276502e26bc86ff',
   };
 
   const WEB = path.resolve(__dirname, '../../..');
@@ -298,8 +300,8 @@ describe('the engine version saved in algorithm_version', () => {
 
   test('the current version names the current fingerprint, and the saved version carries it', () => {
     const { fingerprint } = engine();
-    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@2', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
-    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@2+${fingerprint.slice(0, 12)}`);
+    expect({ version: PATTERN_ENGINE_VERSION, fingerprint }).toEqual({ version: 'tiers@3', fingerprint: PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION] });
+    expect(PATTERN_ALGORITHM_VERSION).toBe(`tiers@3+${fingerprint.slice(0, 12)}`);
     expect(PATTERN_ALGORITHM_VERSION).toMatch(/^[^\s]+$/);
   });
 
