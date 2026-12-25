@@ -12,7 +12,7 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024).
+ * or screen (so far the control that adds a behaviour name, SIA-01, #3024, and the colleague's Join list, SIA-18, #3067).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
@@ -283,21 +283,22 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   });
 });
 
-describe('SIA-18: a sampled window is reached only from a coach\'s own live session (pinned, no expected failure)', () => {
+describe('SIA-18: a coach joins a colleague\'s sampled window from the Join list (on main since #3067)', () => {
   const windowsRoute = '/api/pilot/coach/behaviour-windows';
   const mounting = (component: string) => CLIENT.filter((file) => code(file).includes(`<${component}`));
 
-  test('SIA-18 today: one screen file names the windows route; it is mounted only down the class page\'s own-session console, and its Join list asks for that session\'s windows', () => {
+  // This case replaced the "today" pin of the break. It is still a scan: what the screens do is tested in
+  // components/behaviourSampleWindow.test.tsx and app/coach/class/page.test.tsx, and what the route answers in
+  // behaviourSampleWindows.pg.test.ts.
+  test('one screen file names the windows route and asks it for the gym\'s open windows; the class page mounts the colleague\'s block only with no live session (#3067)', () => {
     expect(naming(CLIENT, windowsRoute)).toEqual(['components/BehaviourSampleWindow.tsx']);
-    expect(mounting('BehaviourSampleWindow')).toEqual(['components/SessionRunPresence.tsx']);
-    expect(mounting('SessionRunPresence')).toEqual(['components/SessionScriptLiveDelivery.tsx']);
-    expect(mounting('SessionScriptLiveDelivery')).toEqual(['app/coach/class/page.tsx']);
-    // The session that page shows is the signed-in coach's own: its route reads it by the caller's account.
-    expect(code('app/api/pilot/session-scripts/runs/route.ts')).toContain('getLiveRunForCoach(principal.organizationId, principal.accountId)');
-    // The panel's one list call names the session it was mounted under, so it lists that session's windows only.
+    // The panel is mounted down the own-session console, and by the colleague's block in its own file.
+    expect(mounting('BehaviourSampleWindow')).toEqual(['components/BehaviourSampleWindow.tsx', 'components/SessionRunPresence.tsx']);
+    expect(mounting('ColleagueBehaviourWindows')).toEqual(['app/coach/class/page.tsx']);
+    expect(code('app/coach/class/page.tsx')).toContain('!liveRun && liveRunCheck === \'checked\' && <ColleagueBehaviourWindows');
     const panel = code('components/BehaviourSampleWindow.tsx');
-    expect(panel.match(/sessionRunId=/g)).toHaveLength(1);
-    expect(panel).toContain('?sessionRunId=${encodeURIComponent(runId)}');
+    expect(panel).toContain('?open=gym');
+    expect(panel).not.toContain('sessionRunId=');
   });
 });
 

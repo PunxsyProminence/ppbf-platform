@@ -36,8 +36,7 @@
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
  * that screen's: its route, and the body its code sends when nothing optional is filled in. A second coach joins a
- * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
- * behaviour). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
+ * window from their own class screen with no session of their own: the gym's open windows, then Join (#3067). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
  * main since #3024, SIA-01; the control's own test pins that body). The names are added here before any class, where
  * the screen offers the control under a live session. Six kinds of request here are sent by no screen, each marked
  * where it is made: saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to
@@ -305,39 +304,29 @@ const markHere = (who: Who, runId: string) => call(who, postRunAthlete, `${RUNS}
 }, runContext(runId));
 
 /**
- * Another coach joins the class's windows the way their own class screen lets them (SIA-18): they start a "No class"
- * session of their own, mark the athlete here on it, and press Open for the same behaviour. The answer is the first
- * coach's window, which their screen then reads. Returns their own session's id.
+ * Another coach joins the class's windows from their own class screen (SIA-18, closed by #3067): with no session of
+ * their own they read the gym's open windows, and Join reads the window: where the count stands, and none of the
+ * other coach's taps.
  */
-async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[], started?: (runId: string) => void): Promise<string> {
-  const ownRun = await call(who, postRun, RUNS, {});
-  expectStatus(ownRun, 201);
-  const ownRunId = (ownRun.json.run as { run_id: string }).run_id;
-  started?.(ownRunId);
-  expectStatus(await markHere(who, ownRunId), 200);
-  // The Join list their panel reads is their own session's, so it never shows the other coach's window.
-  expect(await call(who, getWindows, `${WINDOWS}?sessionRunId=${ownRunId}`)).toMatchObject({ status: 200, json: { windows: [] } });
+async function joinFromClassScreen(who: Who, live: LiveClass, plans: WindowPlan[]): Promise<void> {
+  const listed = await call(who, getWindows, `${WINDOWS}?open=gym`);
+  expectStatus(listed, 200);
+  const open = (listed.json.windows as { window_id: string }[]).map((window) => window.window_id);
   for (const [index, plan] of plans.entries()) {
     if (!plan.taps.some(({ by }) => by.includes(who))) continue;
-    const joined = await call(who, postWindow, WINDOWS, {
-      athleteId: ATHLETE, behaviourKey: plan.behaviourKey, sessionRunId: ownRunId, attemptContext: plan.setting, taskConstraint: 'controlled',
-      chances: plan.taps.length,
-    });
-    expectStatus(joined, 201);
-    expect(joined.json.window).toMatchObject({ window_id: live.windowIds[index], run_id: live.runId });
-    // The screen reads the window it was handed: where the count stands, and none of the other coach's taps.
+    expect(open).toContain(live.windowIds[index]);
     const read = await call(who, getWindow, `${WINDOWS}/${live.windowIds[index]}`, undefined, windowContext(live.windowIds[index]));
     expect(read).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
   }
-  return ownRunId;
 }
 
 /**
  * One class on one gym day, as the live-session screen runs it: coach A starts a plain session, marks the athlete here,
- * and opens one sampled window per behaviour; every other coach named joins from their own screen; each chance is tapped
- * by the coaches named; the windows are closed and the sessions finished. Every step is a request a screen sends. The
- * clock moves on a minute for each chance. If a step fails, the sessions are still finished before the failure is
- * passed on: a session left live would stop the next class from starting, and that failure would hide this one.
+ * and opens one sampled window per behaviour; every other coach named joins from their class screen, with no session of
+ * their own; each chance is tapped by the coaches named; the windows are closed and coach A's session finished. Every
+ * step is a request a screen sends. The clock moves on a minute for each chance. If a step fails, the session is still
+ * finished before the failure is passed on: a session left live would stop the next class from starting, and that
+ * failure would hide this one.
  */
 async function runClass(day: string, plans: WindowPlan[], startMinute = 0, whileOpen?: (live: LiveClass) => Promise<void>): Promise<LiveClass> {
   let minute = startMinute;
@@ -345,8 +334,6 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
     const started = await call('coach-a', postRun, RUNS, {});
     expectStatus(started, 201);
     const runId = (started.json.run as { run_id: string }).run_id;
-    // Every session this class starts, coach A's first; they are finished in reverse, coach A's last.
-    const sessions: [Who, string][] = [['coach-a', runId]];
     const windowIds: string[] = [];
     const live = { runId, windowIds };
     try {
@@ -361,7 +348,7 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
       }
       await whileOpen?.(live);
       const others = [...new Set(plans.flatMap((plan) => plan.taps.flatMap(({ by }) => by)))].filter((who) => who !== 'coach-a');
-      for (const who of others) await joinFromOwnScreen(who, live, plans, (ownRunId) => sessions.push([who, ownRunId]));
+      for (const who of others) await joinFromClassScreen(who, live, plans);
       for (const [index, plan] of plans.entries()) {
         for (const [chance, { polarity, by }] of plan.taps.entries()) {
           minute += 1;
@@ -371,10 +358,10 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
         expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
       }
     } catch (error) {
-      for (const [who, sessionId] of [...sessions].reverse()) await abandonRun(who, sessionId).catch(() => undefined);
+      await abandonRun('coach-a', runId).catch(() => undefined);
       throw error;
     }
-    for (const [who, sessionId] of [...sessions].reverse()) expectStatus(await finishRun(who, sessionId), 200);
+    expectStatus(await finishRun('coach-a', runId), 200);
     return live;
   });
 }
@@ -581,32 +568,44 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(Object.values(behaviour)).size).toBe(3);
   });
 
-  test('SIA-18 today: a second coach reaches the first coach\'s window only through a session of their own; the Join list never shows it', async () => {
+  test('a second coach with no session of their own finds the first coach\'s windows on the Join list, and both coaches\' taps pair in them (SIA-18, #3067)', async () => {
     const live = await runClass(dayFromToday(CLASS_DAYS[0]), fixtureClass(0), 0, async ({ runId, windowIds }) => {
-      // Before coach B has a session of their own, their class screen has nothing to show: it reads the signed-in
-      // coach's own live session, and they have none. The window panel is mounted only under that session
-      // (shadowChainWiring.test.ts pins where).
+      // Coach B has no session, and starts none.
       const own = await call('coach-b', getRuns, RUNS);
       expectStatus(own, 200);
       expect(own.json.run).toBeNull();
+      // Their class screen's Join list is the gym's open windows: coach A's, by athlete name, with no coach's account
+      // id and no run id.
+      const gym = await call('coach-b', getWindows, `${WINDOWS}?open=gym`);
+      expectStatus(gym, 200);
+      const listed = gym.json.windows as Record<string, unknown>[];
+      expect(listed.map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
+      for (const window of listed) {
+        expect(window.athlete_name).toEqual(expect.any(String));
+        expect(window).not.toHaveProperty('opened_by_account_id');
+        expect(window).not.toHaveProperty('run_id');
+      }
+      for (const windowId of windowIds) {
+        const read = await call('coach-b', getWindow, `${WINDOWS}/${windowId}`, undefined, windowContext(windowId));
+        expect(read).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
+      }
       // The next two requests are probes: no screen sends them, because no screen hands coach B another coach's
       // session id. Coach A's session reads as missing to coach B: they cannot mark anyone here on it.
       const mark = await markHere('coach-b', runId);
       expect(mark).toMatchObject({ status: 404, json: { error: 'SESSION_RUN_NOT_FOUND' } });
-      // The list route would show coach B the session's open windows, given its id. No screen asks with another
-      // coach's session id, so this is the server's answer only.
-      const listed = await call('coach-b', getWindows, `${WINDOWS}?sessionRunId=${runId}`);
-      expectStatus(listed, 200);
-      expect((listed.json.windows as { window_id: string }[]).map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
-      // What coach B can do from their screen follows in runClass (joinFromOwnScreen): a session of their own, the
-      // athlete marked here on it, Open for the same behaviour. That hands back coach A's window.
+      // The list route's one-run form still answers for that session, given its id.
+      const ofRun = await call('coach-b', getWindows, `${WINDOWS}?sessionRunId=${runId}`);
+      expectStatus(ofRun, 200);
+      expect((ofRun.json.windows as { window_id: string }[]).map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
     });
     // Both coaches' taps landed on coach A's windows, under coach A's session: every chance of the class is one moment
-    // read by two coaches, and nothing is filed under coach B's own session.
+    // read by two coaches, and coach B, who has no session, files nothing anywhere else.
     expect(await rows(
       `select session_key, count(distinct episode_id)::int as chances, count(*)::int as reports, count(distinct observer_account_id)::int as coaches
          from pilot.behaviour_observations where organization_id = $1 group by session_key`, [ORG],
     )).toEqual([{ session_key: `run:${live.runId}`, chances: 2 * CHANCES_IN_CLASS[0], reports: 4 * CHANCES_IN_CLASS[0], coaches: 2 }]);
+    // The gym's only session is coach A's.
+    expect(await count('select count(*)::int as n from pilot.session_script_runs where organization_id = $1', [ORG])).toBe(1);
   });
 
   test('seven more classes: thirty chances of each behaviour, each tapped by both coaches through the window route', async () => {
