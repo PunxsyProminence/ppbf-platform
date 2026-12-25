@@ -622,6 +622,16 @@ describe('Cancel pressed while the save is still out', () => {
     noRetryLine();
   });
 
+  test('a retry line already showing is taken down by Cancel', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+  });
+
   test('a refusal with no words of its own does not say to try it again', async () => {
     await cancelThenAnswer('429');
     expect(await screen.findByText('That goal did not save.')).toBeTruthy();
@@ -645,7 +655,6 @@ describe('Cancel pressed while the save is still out', () => {
     await settle();
 
     expect(screen.queryByText(/Press Create Goal again/)).toBeNull();
-    // Only the line from before Cancel may still stand; nothing new is said or sent.
     expect(screen.queryByRole('button', { name: 'Create Goal' })).toBeNull();
     expect(creates()).toHaveLength(1);
   });

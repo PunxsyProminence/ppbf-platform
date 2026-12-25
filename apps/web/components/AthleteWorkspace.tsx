@@ -5205,6 +5205,8 @@ export default function AthleteWorkspace() {
                     <button
                       onClick={() => {
                         goalCancelsRef.current += 1;
+                        // A retry line must not stand beside a closed form.
+                        setGoalSyncMessage('');
                         // An unanswered send is given up on: forget it and empty
                         // the form, so only a goal typed again is sent again.
                         if (unconfirmedGoalRef.current) {
