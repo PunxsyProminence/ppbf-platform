@@ -14877,9 +14877,9 @@
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "platform_owner can read the gym-shelf review queue, which lists athlete-scoped documents (document_name + subject_id) that assertActorCanAccessAthlete would refuse it.",
+    "looksWrong": "",
     "confidence": "medium",
-    "notes": "evidence/review/route.ts:49-51 requireRole + resolveLibraryShelf(...,\"review\") which keeps gym-shelf review open to platform_owner (libraryShelf.ts:38-52). listShadowLibraryReviewQueue (shadowLibrary.ts ~:850) returns d.subject_id and d.document_name for athlete-filed documents. Coach not admitted so coach-reach n/a.",
+    "notes": "requireRole + resolveLibraryShelf(...,\"review\"), which keeps gym-shelf review open to platform_owner. listShadowLibraryReviewQueue returns d.subject_id and d.document_name for athlete-filed documents to organization_admin and admin only; for platform_owner the route passes gymWideDocumentsOnly, which leaves them out (OD-2026-09-28-005, audit F-02). Coach not admitted so coach-reach n/a.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14906,9 +14906,9 @@
     "writes": true,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "platform_owner can approve/reject/complete indexing on gym-shelf documents including athlete-scoped ones (subject_id), with no athlete-access check.",
+    "looksWrong": "",
     "confidence": "medium",
-    "notes": "evidence/review/route.ts:70,77 requireRole + resolveLibraryShelf(\"review\"); reviews sources/documents and completes indexing (:79-122). No assertActorCanAccessAthlete for athlete-scoped documents; org admin may reach any athlete so only the platform_owner admission is notable (per OD-2026-10-02-013 answer 5A comment at :21-25).",
+    "notes": "requireRole + resolveLibraryShelf(\"review\"); reviews sources/documents and completes indexing. platform_owner reviews gym-wide documents only (OD-2026-10-02-013 answer 5A): mayReviewDocument answers 404 for one filed against an athlete, in both document branches (OD-2026-09-28-005, audit F-03). Org admin may reach any athlete.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
