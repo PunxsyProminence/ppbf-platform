@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne, withTransaction } from './db';
-import { ATTEMPT_CONTEXTS } from './behaviourObservations';
 import { ConflictError, ValidationError } from './errors';
 import { getProtocol } from './interventionProtocols';
 import { recordChanged } from './interventionRecordChanged';
+import { ATTEMPT_CONTEXT_TYPES } from './trainingAttempts';
 
 export { RECORD_CHANGED_CODE, RECORD_CHANGED_MESSAGE, recordChanged } from './interventionRecordChanged';
 
@@ -53,8 +53,10 @@ export function trainedContextError(value: unknown): string | null {
 
 /** What an execution was trained in, in the key the behaviour reports carry (`context:<word>`): the
  * lesson engine compares the two as text. The reports' nine setting words and nothing else (App
- * Overwatch, comment 8071569751 on #3013: no drill or block from a screen). */
-const TRAINED_SETTING_KEYS: readonly string[] = ATTEMPT_CONTEXTS.map((word) => `context:${word}`);
+ * Overwatch, comment 8071569751 on #3013: no drill or block from a screen). Read from the attempts'
+ * own list, because only staff behaviour routes may import the behaviour writer;
+ * interventionTrainedSetting.test.ts holds the two lists equal. */
+const TRAINED_SETTING_KEYS: readonly string[] = ATTEMPT_CONTEXT_TYPES.map((word) => `context:${word}`);
 
 /** Returns the reason a trained-setting key is refused, or null. Unanswered (absent or null) is legal. */
 export function trainedSettingError(value: unknown): string | null {
