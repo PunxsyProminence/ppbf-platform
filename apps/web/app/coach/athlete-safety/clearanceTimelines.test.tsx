@@ -266,6 +266,34 @@ describe('answers are ordered by the server\'s time, not by when they were sent'
   });
 });
 
+describe('a return read that a newer return has overtaken (CHATGPT R3, 8073849420)', () => {
+  test('its "not cleared", evaluated last, replaces the newer return\'s "cleared"', async () => {
+    const { text } = await play({
+      dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(24, 'not_cleared')], lat: replies([reply(20, 15), reply(1, 0.5)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '21 cleared #3', '30 not_cleared #2']);
+  });
+  test('its "cleared", evaluated first, does not replace the newer return\'s "not cleared", nor is it asked about', async () => {
+    const { text, sent } = await play({
+      dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(15, 'not_cleared')], lat: replies([reply(20, 1), QUICK]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '20.5 not_cleared #3']);
+    expect(sent).toBe('R0 R10 R20');
+  });
+  test('its failure after the newer return has answered changes nothing', async () => {
+    const { text } = await play({
+      dur: 100e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared')], lat: replies([reply(20, 1, { fail: true }), QUICK]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '20.5 cleared #3']);
+  });
+  test('after the page has closed it lands nowhere and asks for nothing', async () => {
+    const { sent, after } = await play({
+      dur: 25e3, returns: [10e3, 20e3], tl: [at(-1e6, 'cleared'), at(15, 'not_cleared'), at(24, 'cleared')], lat: replies([reply(20, 18), QUICK]),
+    });
+    expect([sent, after]).toEqual(['R0 R10 R20', 0]);
+  });
+});
+
 describe('an answer with no usable time', () => {
   test.each([['none', undefined], ['cut short', '2026-10-01T17:00'], ['milliseconds only', '2026-10-01T17:00:10.000Z'], ['a number', 1790874010000]])(
     'a "cleared" is unread: %s', async (_what, stamp) => {
@@ -347,9 +375,11 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
 
   test('a "not cleared" is shown where the screen has no reading, whatever its time', async () => {
     const { text } = await play({
-      dur: 120e3, returns: [70e3], tl: [START, at(59, 'not_cleared')], lat: replies([reply(12), reply(20, 10)]), serverClock: setBack(75),
+      // The return of 73 fails; the one of 61, evaluated at 81 on the clock set back, lands at 101.
+      dur: 120e3, returns: [61e3, 73e3], tl: [START, at(59, 'not_cleared')],
+      lat: replies([reply(12), reply(40, 20), reply(1, 0, { fail: true })]), serverClock: setBack(75),
     });
-    expect(text).toEqual(['0.5 cleared #1', '72 not_cleared #2', '85 unavailable', '90 not_cleared #3']);
+    expect(text).toEqual(['0.5 cleared #1', '72 not_cleared #2', '74 unavailable', '101 not_cleared #3']);
   });
 
   test('a "not cleared" sent after the "cleared" on screen replaces it also when a newer read was answered before', async () => {
@@ -358,7 +388,26 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
       dur: 150e3, returns: [92e3], tl: [START, at(59, 'cleared'), at(100, 'not_cleared')],
       lat: replies([reply(38, 36), reply(20, 14), reply(3)]), serverClock: setBack(99),
     });
-    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '110 not_cleared #3']);
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '105 unavailable', '110 not_cleared #3']);
+  });
+
+  // CHATGPT R1 and R2 on 420ec873 (8073849420). The return of 92 shows "cleared" at 95; the read of 60, evaluated later,
+  // replaces it at 98. So the read of 90 was sent after the answer on screen, and before the newest one answered.
+  const overlapping = (third: Reply, more: Partial<Timeline>): Timeline => ({
+    dur: 150e3, returns: [92e3], tl: [START, at(59, 'cleared')], lat: replies([reply(38, 36), third, reply(3)]), ...more,
+  });
+  test.each([
+    ['fails', reply(20, 14, { fail: true })],
+    ['is silent', SILENT],
+  ])('a read sent after the "cleared" on screen that %s takes it down, and the page asks again, also when a newer read was answered before', async (_what, third) => {
+    const { text } = await play(overlapping(third, { tl: [START, at(59, 'cleared'), at(100, 'not_cleared')] }));
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '105 unavailable', '135.5 not_cleared #5']);
+  });
+  test('its sooner end date counts too, on a clock set back meanwhile', async () => {
+    const { text } = await play(overlapping(reply(20, 14), { tl: [START, at(59, 'cleared'), at(100, 'cleared', 109)], serverClock: setBack(99, 108) }));
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '105 unavailable', '135.5 cleared_expired']);
+    const soon = await play(overlapping(reply(14, 12), { tl: [START, at(59, 'cleared'), at(100, 'cleared', 109)], serverClock: setBack(99, 108) }));
+    expect(soon.text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '109.5 cleared_expired']);
   });
 
   // The case no rule on the page can see: OVERWATCH asked for it to be stated.
