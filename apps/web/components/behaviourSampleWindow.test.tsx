@@ -740,7 +740,7 @@ test('reading the gym list again keeps a window being worked on screen, while th
   expect(screen.getByText('Chance 2 of 10')).toBeInTheDocument();
 });
 
-test('a later gym read that no longer has the athlete, or fails, keeps the window being worked and its skip', async () => {
+test('a gym read that fails keeps the window being worked and its skip; one that succeeds without the athlete takes them off', async () => {
   let gym: () => Response = () => respond({ ok: true, windows: [COLLEAGUES] });
   serve((call) => {
     if (call.url === WINDOW) return windowRead(2);
@@ -752,13 +752,83 @@ test('a later gym read that no longer has the athlete, or fails, keeps the windo
   await press('Join on Ada Reyes');
   await press(/Join:/);
   await press(/^Skip this chance/);
-  gym = () => respond({ ok: true, windows: [] });
-  await press('Read the open windows again');
-  expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
-  expect(screen.getByText('No window was open when this was read.')).toBeInTheDocument();
   gym = () => respond({ ok: false }, 500);
   await press('Read the open windows again');
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  gym = () => respond({ ok: true, windows: [COLLEAGUES] });
+  await press('Read the open windows again');
+  expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  gym = () => respond({ ok: true, windows: [] });
+  await press('Read the open windows again');
+  expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
+  expect(screen.queryByText('Chance 3 of 10')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('No window was open when this was read.');
+});
+
+describe.each([401, 403])('a panel refused with %i takes every name off the screen', (status) => {
+  const refusedNames = async () => {
+    expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
+    expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+  };
+  const serveRefusing = (refuse: (call: { url: string; method: string }) => boolean) => serve((call) => {
+    if (refuse(call)) return respond({ ok: false }, status);
+    if (call.url === WINDOW) return windowRead(2);
+    return lists([COLLEAGUES])(call);
+  });
+
+  test('on the panel\'s list read', async () => {
+    let panel = false;
+    serveRefusing((call) => panel && call.url === `${WINDOWS}?open=gym`);
+    await showColleagues();
+    await press('Show open windows');
+    panel = true;
+    await press('Join on Ada Reyes');
+    await refusedNames();
+    expect(screen.getByText('This screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+  });
+
+  test('on the window read', async () => {
+    serveRefusing((call) => call.url === WINDOW);
+    await showColleagues();
+    await press('Show open windows');
+    await press('Join on Ada Reyes');
+    await press(/Join:/);
+    await refusedNames();
+  });
+
+  test('on a tap, saying it was not saved', async () => {
+    serveRefusing((call) => call.method === 'PATCH');
+    await showColleagues();
+    await press('Show open windows');
+    await press('Join on Ada Reyes');
+    await press(/Join:/);
+    await press(SHOWN);
+    await refusedNames();
+    expect(screen.getByText('Not saved: this screen is signed out or not allowed, so the names were taken off.')).toBeInTheDocument();
+  });
+});
+
+test('a gym read still out when a panel is refused does not put the names back', async () => {
+  let release: (response: Response) => void = () => undefined;
+  let hold = false;
+  serve((call) => {
+    if (call.url === WINDOW) return respond({ ok: false }, 401);
+    if (hold && call.url === `${WINDOWS}?open=gym`) {
+      hold = false;
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return lists([COLLEAGUES])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  hold = true;
+  await press('Read the open windows again');
+  await press(/Join:/);
+  await act(async () => {
+    release(respond({ ok: true, windows: [COLLEAGUES] }));
+  });
+  expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
 });
 
 test.each([401, 403])('a gym read refused with %i takes the names off the screen', async (status) => {

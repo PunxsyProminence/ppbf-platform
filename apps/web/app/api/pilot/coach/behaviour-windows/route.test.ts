@@ -1,11 +1,12 @@
 import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
-import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
+import { accessibleAthleteIds, assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { sweepIdleRuns } from '@/src/server/pilot/sessionScriptRuns';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -14,7 +15,7 @@ jest.mock('@/src/server/pilot/http', () => {
 
 jest.mock('@/src/server/pilot/access', () => {
   const actual = jest.requireActual('@/src/server/pilot/access');
-  return { ...actual, assertActorCanAccessAthlete: jest.fn() };
+  return { ...actual, assertActorCanAccessAthlete: jest.fn(), accessibleAthleteIds: jest.fn() };
 });
 
 jest.mock('@/src/server/pilot/behaviourSampleWindows', () => {
@@ -22,16 +23,22 @@ jest.mock('@/src/server/pilot/behaviourSampleWindows', () => {
   return { ...actual, listOpenBehaviourWindows: jest.fn(), listOpenGymBehaviourWindows: jest.fn(), openBehaviourWindow: jest.fn() };
 });
 
+jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({ sweepIdleRuns: jest.fn() }));
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockList = listOpenBehaviourWindows as jest.Mock;
 const mockOpen = openBehaviourWindow as jest.Mock;
 const mockGym = listOpenGymBehaviourWindows as jest.Mock;
+const mockMay = accessibleAthleteIds as jest.Mock;
+const mockSweep = sweepIdleRuns as jest.Mock;
+const notHidden = async (_actor: unknown, ids: string[]) => new Set(ids.filter((id) => id !== 'ath-hidden'));
 
 beforeEach(() => {
   mockAccess.mockResolvedValue(undefined);
   mockList.mockResolvedValue([]);
   mockGym.mockResolvedValue([]);
+  mockMay.mockImplementation(notHidden);
 });
 
 afterEach(() => {
@@ -138,9 +145,6 @@ test('the open windows of a run are listed for the caller, leaving out any whose
     { window_id: 'win-1', athlete_id: 'ath-1' },
     { window_id: 'win-2', athlete_id: 'ath-hidden' },
   ]);
-  mockAccess.mockImplementation(async (_actor: unknown, athleteId: string) => {
-    if (athleteId === 'ath-hidden') throw new Error('Forbidden');
-  });
   const response = await GET(getRequest());
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true, windows: [{ window_id: 'win-1', athlete_id: 'ath-1' }] });
@@ -155,14 +159,13 @@ test('the gym\'s open windows are listed for the caller in the caller\'s gym, wh
     { window_id: 'win-1', athlete_id: 'ath-1' },
     { window_id: 'win-2', athlete_id: 'ath-hidden' },
   ]);
-  mockAccess.mockImplementation(async (_actor: unknown, athleteId: string) => {
-    if (athleteId === 'ath-hidden') throw new Error('Forbidden');
-  });
   const response = await GET(getRequest('?open=gym&organizationId=org-other&sessionRunId=run-9'));
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
   expect(await response.json()).toEqual({ ok: true, windows: [{ window_id: 'win-1', athlete_id: 'ath-1' }] });
   expect(mockGym).toHaveBeenCalledWith({ organizationId: 'org-1', readerAccountId: 'acct-4' });
+  expect(mockSweep).toHaveBeenCalledWith('org-1');
+  expect(mockSweep.mock.invocationCallOrder[0]).toBeLessThan(mockGym.mock.invocationCallOrder[0]);
   expect(mockList).not.toHaveBeenCalled();
 });
 
@@ -174,4 +177,13 @@ test('athletes, parents and other non-staff roles get no gym list', async () => 
     expect(await response.json()).not.toHaveProperty('windows');
   }
   expect(mockGym).not.toHaveBeenCalled();
+});
+
+test('an athlete check that cannot be read is an error, never a shorter list', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockGym.mockResolvedValue([{ window_id: 'win-1', athlete_id: 'ath-1' }]);
+  mockMay.mockRejectedValue(new Error('connection lost'));
+  const response = await GET(getRequest('?open=gym'));
+  expect(response.status).toBe(500);
+  expect(await response.json()).not.toHaveProperty('windows');
 });

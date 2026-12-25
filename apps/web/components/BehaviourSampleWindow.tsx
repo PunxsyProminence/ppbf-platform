@@ -86,11 +86,13 @@ async function reasonOf(response: Response): Promise<string> {
   return typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`;
 }
 
-export default function BehaviourSampleWindow({ runId, athleteId, athleteName }: {
+export default function BehaviourSampleWindow({ runId, athleteId, athleteName, onRefused }: {
   /** The coach's own live session, where a window can be opened. Absent: join only. */
   runId?: string;
   athleteId: string;
   athleteName: string;
+  /** Told when a read or a save is refused as signed out or not allowed. */
+  onRefused?: (saving: boolean) => void;
 }) {
   const [view, setView] = useState<View>({ state: 'closed' });
   const [message, setMessage] = useState('');
@@ -112,6 +114,13 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
     if (seen === generation.current) setView(next);
   };
 
+  // Signed out, or no longer allowed: whoever holds this panel takes the names off the screen.
+  const refused = (response: Response, saving: boolean) => {
+    if (!onRefused || (response.status !== 401 && response.status !== 403)) return false;
+    onRefused(saving);
+    return true;
+  };
+
   const readList = async (seen: number) => {
     setJoining(false);
     show(seen, { state: 'loading' });
@@ -121,6 +130,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
         call('/api/pilot/coach/behaviour-keys'),
         call(GYM_WINDOWS),
       ]);
+      if (refused(keys, false) || refused(windows, false)) return;
       const keysBody = keys.ok ? ((await keys.json().catch(() => null)) as { keys?: unknown; skillCodes?: unknown } | null) : null;
       const windowsBody = windows.ok ? ((await windows.json().catch(() => null)) as { windows?: unknown } | null) : null;
       if (!Array.isArray(keysBody?.keys) || !Array.isArray(windowsBody?.windows)) {
@@ -165,6 +175,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
   const readWindow = async (seen: number, windowId: string, names: BehaviourName[], keepNext?: number) => {
     try {
       const response = await call(`${WINDOWS}/${encodeURIComponent(windowId)}`);
+      if (refused(response, false)) return;
       const body = response.ok ? ((await response.json().catch(() => null)) as Record<string, unknown> | null) : null;
       if (!body?.window || typeof body.currentChance !== 'number' || !Array.isArray(body.myTaps)) throw new Error('unreadable');
       const taps = body.myTaps as Tap[];
@@ -249,6 +260,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
     setMessage('Saving…');
     try {
       const response = await call(`${WINDOWS}/${encodeURIComponent(current.window.window_id)}`, { method: 'PATCH', ...jsonBody(body) });
+      if (refused(response, true)) return;
       if (response.ok) {
         const answer = (await response.json()) as { tap?: Tap; window?: WindowRow };
         if (live()) setConfirmClose(false);
@@ -471,28 +483,42 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
 
 /**
  * The gym's open windows, athlete by athlete, for a coach to join a colleague's with no session of their own
- * (SHADOW-JOIN-1). It reads nothing until asked. A read that failed says so; it is never "none". A later read
- * only adds athletes: one already listed stays, with its window, place and skips, even once nothing is open on
- * them (a read that finds nothing open says so above the names). A read refused as signed out or not allowed takes the names away.
+ * (SHADOW-JOIN-1). It reads nothing until asked. A read that failed says so; it is never "none", and the names
+ * already listed stay. A later read that succeeds lists what the server answered: an athlete still in it keeps
+ * their window, place and skips; one no longer in it is taken off. A refusal as signed out or not allowed, to
+ * the block or to any athlete's panel, takes every name off.
  */
 export function ColleagueBehaviourWindows() {
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; athlete_name: string }> | null>(null);
   const [failed, setFailed] = useState(false);
   const [noneOpen, setNoneOpen] = useState(false);
   const [reading, setReading] = useState(false);
+  const [refusal, setRefusal] = useState('');
+  // Refusals so far: a list asked for before one must not put the names back.
+  const refusals = useRef(0);
   const headingId = useId();
+
+  const takeNamesOff = (saving: boolean) => {
+    refusals.current += 1;
+    setAthletes(null);
+    setRefusal(`${saving ? 'Not saved: this' : 'This'} screen is signed out or not allowed, so the names were taken off.`);
+  };
 
   const read = async () => {
     setReading(true);
     setFailed(false);
+    setRefusal('');
+    const seen = refusals.current;
     try {
       const response = await call(GYM_WINDOWS);
       if (response.status === 401 || response.status === 403) setAthletes(null);
       const body = response.ok ? ((await response.json()) as { windows?: unknown }) : null;
       if (!Array.isArray(body?.windows)) throw new Error('unreadable');
       const rows = body.windows as Array<{ athlete_id: string; athlete_name: string }>;
-      setNoneOpen(rows.length === 0);
-      setAthletes((listed) => [...new Map([...(listed ?? []), ...rows].map((row) => [row.athlete_id, row])).values()]);
+      if (seen === refusals.current) {
+        setNoneOpen(rows.length === 0);
+        setAthletes([...new Map(rows.map((row) => [row.athlete_id, row])).values()]);
+      }
     } catch {
       setFailed(true);
     }
@@ -507,11 +533,12 @@ export function ColleagueBehaviourWindows() {
         {athletes === null && !failed ? 'Show open windows' : 'Read the open windows again'}
       </button>
       <div role="status">
+        {refusal ? <p>{refusal}</p> : null}
         {failed ? <p>The open windows could not be read just now.</p> : null}
         {!failed && noneOpen && athletes !== null ? <p>No window was open when this was read.</p> : null}
       </div>
       {athletes?.map((athlete) => (
-        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} />
+        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} onRefused={takeNamesOff} />
       ))}
     </section>
   );

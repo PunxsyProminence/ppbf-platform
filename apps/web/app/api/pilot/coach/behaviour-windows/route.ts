@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
+import { accessibleAthleteIds, assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import type { ContextRef } from '@/src/server/pilot/behaviourObservations';
 import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { sweepIdleRuns } from '@/src/server/pilot/sessionScriptRuns';
 
 export const runtime = 'nodejs';
 
@@ -14,7 +15,7 @@ export const runtime = 'nodejs';
 // running session of the caller's gym, whoever opened it (SHADOW-JOIN-1), which
 // is what the screens ask; with ?sessionRunId=, one run's. Staff only, like the
 // behaviour reports a window's taps become: no athlete, parent or public
-// surface. Every athlete goes through assertActorCanAccessAthlete, and one the
+// surface. Every athlete goes through the access check, and one the
 // caller may not reach answers exactly as one that does not exist. The opener,
 // role and gym are the session's, never the body's.
 
@@ -34,18 +35,13 @@ function contextFrom(body: Record<string, unknown>): ContextRef | null {
   return attemptContext ? { attemptContext } : null;
 }
 
-/** The windows on athletes this caller may reach; one on any other is left out, as if it were not there. */
+/**
+ * The windows on athletes this caller may reach; one on any other is left out, as if it were not there.
+ * One batched check: a failure to read it is an error, never a shorter list.
+ */
 async function reachable<T extends { athlete_id: string }>(principal: PilotPrincipal, open: T[]): Promise<T[]> {
-  const windows: T[] = [];
-  for (const window of open) {
-    try {
-      await assertActorCanAccessAthlete(principal, window.athlete_id);
-      windows.push(window);
-    } catch {
-      // An athlete the caller may not reach.
-    }
-  }
-  return windows;
+  const may = await accessibleAthleteIds(principal, open.map((window) => window.athlete_id));
+  return open.filter((window) => may.has(window.athlete_id));
 }
 
 export async function GET(request: NextRequest) {
@@ -53,6 +49,8 @@ export async function GET(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...WINDOW_ROLES]);
     if (request.nextUrl.searchParams.get('open') === 'gym') {
+      // A forgotten run is settled first, so a re-read never offers its windows.
+      await sweepIdleRuns(principal.organizationId);
       const inGym = await listOpenGymBehaviourWindows({
         organizationId: principal.organizationId, readerAccountId: principal.accountId,
       });
