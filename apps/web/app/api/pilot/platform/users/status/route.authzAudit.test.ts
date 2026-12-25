@@ -5,19 +5,19 @@
 // gym and the account id come from the request body, and only an athlete
 // target is refused. setAccountActiveStatus sets active_flag on the account
 // and its membership and leaves guardian links alone, so off ends that
-// family's access to its linked children and on restores it. The gym's own
-// admin cannot do either (admin/accounts/deactivate refuses a parent target).
-// The route's own comment gives its purpose as stopping a compromised staff
-// account from outside the gym; that stays.
+// family's access to its linked children and on restores it.
 //
 // Raised by the independent review of this audit (RV-01) and ruled part of
-// F-04 by App Overwatch; the audit's first version graded the row OK with a
-// question.
+// F-04 by App Overwatch, option B (PR #3012): the platform owner may switch a
+// parent login OFF (the quick cut-off for a compromised login or a
+// safeguarding concern; the gym's own admin route refuses parent targets)
+// and never ON (that re-attaches a login to children, which is gym work).
 //
-// `test.failing` is jest's expected failure: each case asserts the fixed
+// `test.failing` is jest's expected failure: the ON case asserts the fixed
 // behaviour and fails today, so CI is green. When the path is closed jest
-// reports "Failing test passed": delete `.failing` and the controls marked
-// "the hole as it stands" then.
+// reports "Failing test passed": delete `.failing` and the control marked
+// "the hole as it stands" then. The OFF case is an ordinary test: it is the
+// ruled behaviour and must keep working after the fix.
 
 import { NextRequest } from 'next/server';
 
@@ -74,25 +74,27 @@ test('control: the platform owner still suspends a staff account in any gym', as
   expect(mockSetStatus).toHaveBeenCalledWith('acct-coach-1', 'org-b', false);
 });
 
-// Control: the same requests the failing cases send are, today, accepted.
-test.each([false, true])(
-  'control (the hole as it stands): a parent login in another gym is set active_flag %s',
-  async (activeFlag) => {
-    mockGetRole.mockResolvedValue('parent');
-    const response = await post('acct-parent-1', activeFlag);
-    expect(response.status).toBe(200);
-    expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', activeFlag);
-  },
-);
+// Ruled behaviour (option B), today and after the fix: OFF is allowed.
+test('ruled: the platform owner can switch a parent login off', async () => {
+  mockGetRole.mockResolvedValue('parent');
+  const response = await post('acct-parent-1', false);
+  expect(response.status).toBe(200);
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', false);
+});
 
-test.failing.each([false, true])(
-  'F-04: the platform owner cannot set a parent login active_flag to %s',
-  async (activeFlag) => {
-    mockGetRole.mockResolvedValue('parent');
-    const response = await post('acct-parent-1', activeFlag);
-    // Any refusal (400, 403 or 404) counts; a 500 does not.
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
-    expect(mockSetStatus).not.toHaveBeenCalled();
-  },
-);
+// Control: the same request the failing case sends is, today, accepted.
+test('control (the hole as it stands): a parent login in another gym is switched back on', async () => {
+  mockGetRole.mockResolvedValue('parent');
+  const response = await post('acct-parent-1', true);
+  expect(response.status).toBe(200);
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', true);
+});
+
+test.failing('F-04: the platform owner cannot switch a parent login back on', async () => {
+  mockGetRole.mockResolvedValue('parent');
+  const response = await post('acct-parent-1', true);
+  // Any refusal (400, 403 or 404) counts; a 500 does not.
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(response.status).toBeLessThan(500);
+  expect(mockSetStatus).not.toHaveBeenCalled();
+});
