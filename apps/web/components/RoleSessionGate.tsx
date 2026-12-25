@@ -33,7 +33,8 @@ export const NO_ANSWER_MS = 20_000;
  * checking     the first check is out: nothing behind the gate is drawn
  * held         hidden by a session-change notice, until the server answers
  * ended        this tab ended its own session; its control is leaving
- * retryable    no answer, and nothing on screen to keep: Retry
+ * retryable    no answer, or a refusal after a change made here that was not a
+ *              sign-out: nothing on screen, and Retry
  * authorized   the server's last answer allows this page
  * unconfirmed  the page stays up, but the last check got no answer: Retry
  */
@@ -167,7 +168,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
           const ended = resolution.signedOut === true || resolution.statusCode === 401;
           // Or the session bar goes on showing somebody signed in.
           if (ended) clearRoleSession();
-          show(ended ? 'ended' : 'held', false);
+          show(ended ? 'ended' : 'retryable', false);
           return;
         }
         show('checking', false);

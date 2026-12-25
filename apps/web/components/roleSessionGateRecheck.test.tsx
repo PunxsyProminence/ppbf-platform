@@ -272,6 +272,7 @@ describe('a session-change notice', () => {
     await act(async () => { announceSessionChange(); window.dispatchEvent(new Event('focus')); });
     expect(asked).toHaveLength(2);
     expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(documentLoadCount()).toBe(0);
     expect(screen.getByRole('heading', { name: 'Signed out' })).toBeVisible();
     expect(readRoleSession()).toBeNull();
     // Sign out of every device can end here with the others still signed in.
@@ -289,6 +290,10 @@ describe('a session-change notice', () => {
     await asked[1].answer(403);
     expectGone();
     expect(screen.queryByText(/signed out/i)).toBeNull();
+    // Nothing is being checked, so it does not say so.
+    expect(screen.queryByText(/checking/i)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Unable to verify access' })).toBeVisible();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
   });
 
@@ -385,6 +390,18 @@ describe('coming back to the page', () => {
     await pass(IN_VIEW_CHECK_MS);
     await comeBack();
     await restoreFromCache(true);
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.device.gymTabletSignedOutAt', newValue: '1000' }));
+    });
+    expect(asked).toHaveLength(1);
+  });
+
+  test('closed while held by a running change, focus asks nothing', async () => {
+    const view = render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    await asked[0].answer(200, COACH);
+    await fromOtherTab('start:x');
+    view.unmount();
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(asked).toHaveLength(1);
   });
 
