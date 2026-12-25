@@ -13,11 +13,11 @@
 // safeguarding concern; the gym's own admin route refuses parent targets)
 // and never ON (that re-attaches a login to children, which is gym work).
 //
-// `test.failing` is jest's expected failure: the ON case asserts the fixed
-// behaviour and fails today, so CI is green. When the path is closed jest
-// reports "Failing test passed": delete `.failing` and the control marked
-// "the hole as it stands" then. The OFF case is an ordinary test: it is the
-// ruled behaviour and must keep working after the fix.
+// The ON case was a `test.failing` expected failure while the path was open.
+// PR #3012 closed it on main (merged 2026-12-25), jest reported "Failing test
+// passed", and `.failing` and the control that pinned the open path were
+// removed. Both cases are now ordinary tests: OFF is the ruled behaviour, ON
+// is refused.
 
 import { NextRequest } from 'next/server';
 
@@ -71,26 +71,18 @@ test('control: the platform owner still suspends a staff account in any gym', as
   mockGetRole.mockResolvedValue('coach');
   const response = await post('acct-coach-1', false);
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('acct-coach-1', 'org-b', false);
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-coach-1', 'org-b', false, 'platform');
 });
 
-// Ruled behaviour (option B), today and after the fix: OFF is allowed.
+// Ruled behaviour (option B): OFF is allowed.
 test('ruled: the platform owner can switch a parent login off', async () => {
   mockGetRole.mockResolvedValue('parent');
   const response = await post('acct-parent-1', false);
   expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', false);
+  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', false, 'platform');
 });
 
-// Control: the same request the failing case sends is, today, accepted.
-test('control (the hole as it stands): a parent login in another gym is switched back on', async () => {
-  mockGetRole.mockResolvedValue('parent');
-  const response = await post('acct-parent-1', true);
-  expect(response.status).toBe(200);
-  expect(mockSetStatus).toHaveBeenCalledWith('acct-parent-1', 'org-b', true);
-});
-
-test.failing('F-04: the platform owner cannot switch a parent login back on', async () => {
+test('F-04: the platform owner cannot switch a parent login back on', async () => {
   mockGetRole.mockResolvedValue('parent');
   const response = await post('acct-parent-1', true);
   // Any refusal (400, 403 or 404) counts; a 500 does not.
