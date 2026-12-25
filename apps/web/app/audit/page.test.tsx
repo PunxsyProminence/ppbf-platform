@@ -166,6 +166,7 @@ test('Show older adds the next page under the rows shown and stops at the end', 
   // Two presses before a render send one request.
   await act(async () => {
     const button = screen.getByRole('button', { name: 'Show older' });
+    button.focus();
     button.click();
     button.click();
   });
@@ -273,7 +274,10 @@ test.each([401, 403])('an older page refused with %i clears the rows shown and s
   expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
   expect(screen.getByRole('alert').textContent).toMatch(/refused under the current sign-in/);
 
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Load the audit trail again' }));
+
   await click('Load the audit trail again');
+  expect(document.activeElement).toBe(screen.getByRole('status'));
   expect(bodies(fetchMock)[2]).toEqual({ limit: 50 });
   expect(screen.getByText('drill-8')).toBeTruthy();
 });
@@ -302,4 +306,39 @@ test('when the session changes, the loaded trail and its older page are dropped 
   expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-8']);
   await act(async () => { clearRoleSession(); });
   expect(screen.queryByText('drill-8')).toBeNull();
+  // Then a sign-in in the role the page was first opened under: whoever it
+  // is, read afresh.
+  const before = auditCalls(fetchMock).length;
+  await act(async () => { createPersistentRoleSession('admin'); });
+  expect(auditCalls(fetchMock)).toHaveLength(before + 1);
+});
+
+test('a filter typed under one sign-in is not kept or sent under the next', async () => {
+  createPersistentRoleSession('admin');
+  const fetchMock = await renderPage(trailAnswers());
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'typed-id' } });
+  await click('Apply filter');
+  expect(bodies(fetchMock).at(-1)).toEqual({ limit: 50, entity_id: 'typed-id' });
+
+  await act(async () => { createPersistentRoleSession('coach'); });
+  expect(bodies(fetchMock).at(-1)).toEqual({ limit: 50 });
+  expect((screen.getByLabelText(/Entity ID/) as HTMLInputElement).value).toBe('');
+});
+
+test.each([
+  ['the last page', jsonResponse({ ok: true, events: [], next_before: null })],
+  ['a refusal', { ok: false, status: 403, json: async () => ({}) } as Response],
+])('%s does not take the focus from someone typing', async (_name, answer) => {
+  let answerOlder: (value: Response) => void = () => {};
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+    ),
+  );
+  await click('Show older');
+  const field = screen.getByLabelText(/Entity type/);
+  field.focus();
+  await act(async () => { answerOlder(answer); });
+  expect(document.activeElement).toBe(field);
 });

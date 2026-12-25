@@ -113,10 +113,19 @@ function AuditTrace() {
   const trailEndRef = useRef<HTMLDivElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
-  const retry = useCallback(() => setReloadNonce((value) => value + 1), []);
+  const olderButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [focusReload, setFocusReload] = useState(false);
 
-  // A sign-out or a change of role in this tab drops the trail and reads it
-  // again as whoever is signed in now. A sign-in in another tab is not seen
+  // The button pressed goes away with the message it is in; the always
+  // mounted status region takes the focus and says what came back.
+  const retry = useCallback(() => {
+    setReloadNonce((value) => value + 1);
+    trailEndRef.current?.focus();
+  }, []);
+
+  // A sign-out or a change of role in this tab drops the trail, and the filter
+  // typed for it (an id in it may be a child's), and reads again as whoever
+  // is signed in now. A sign-in in another tab is not seen
   // here; the route refuses the next older page instead.
   useEffect(() => {
     let role = getRoleSessionSnapshot()?.role;
@@ -124,10 +133,9 @@ function AuditTrace() {
       const now = getRoleSessionSnapshot()?.role;
       if (now === role) return;
       role = now;
-      readRef.current?.abort();
       setEvents([]);
-      setNext(null);
-      setLoadState('loading');
+      setDraft(NO_FILTER);
+      setFilter(NO_FILTER);
       setReloadNonce((value) => value + 1);
     });
   }, []);
@@ -159,9 +167,13 @@ function AuditTrace() {
     const page = await readPage(filter, next, controller.signal);
     if (!page) return;
     olderInFlight.current = null;
+    // Focus follows the button that goes away, never someone who moved on.
+    const focused = document.activeElement;
+    const onButton = !focused || focused === document.body || focused === olderButtonRef.current;
     if (page.kind === 'dropped') {
       setEvents([]);
       setNext(null);
+      setFocusReload(onButton);
       setLoadState('dropped');
       return;
     }
@@ -172,8 +184,7 @@ function AuditTrace() {
     setEvents((shown) => [...shown, ...page.events]);
     setNext(page.next);
     setOlderState('idle');
-    // The button goes away with the last page; keep the reader's place.
-    if (!page.next) trailEndRef.current?.focus();
+    if (!page.next && onButton) trailEndRef.current?.focus();
   }
 
   function applyFilter(event: FormEvent) {
@@ -316,7 +327,7 @@ function AuditTrace() {
             <p className="t-typed text-[length:var(--t-sm)]">
               Older events were refused under the current sign-in, so the events shown before were cleared.
             </p>
-            <button type="button" onClick={retry} autoFocus className="btn mt-[var(--s4)]">
+            <button type="button" onClick={retry} autoFocus={focusReload} className="btn mt-[var(--s4)]">
               Load the audit trail again
             </button>
           </div>
@@ -365,6 +376,7 @@ function AuditTrace() {
             )}
             {next && (
               <button
+                ref={olderButtonRef}
                 type="button"
                 onClick={() => void showOlder()}
                 aria-disabled={olderState === 'loading'}
