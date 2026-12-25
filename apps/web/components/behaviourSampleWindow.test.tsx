@@ -698,6 +698,8 @@ test('the gym list reads nothing until asked, then lists each athlete once, and 
   expect(screen.getAllByRole('button', { name: /^Join:/ })).toHaveLength(2);
   await press(/Join: Drops the lead hand/);
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  // The coach who opened it, or one running the session, closes it.
+  expect(screen.queryByRole('button', { name: 'Close the window' })).toBeNull();
   await press(SHOWN);
   expect(calls.at(-1)).toEqual({ url: WINDOW, method: 'PATCH', body: { action: 'tap', chance: 3, polarity: 'occurrence' } });
   // No session was started, nobody was marked, and no window was opened.

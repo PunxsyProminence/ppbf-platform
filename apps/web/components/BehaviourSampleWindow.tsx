@@ -22,7 +22,7 @@ import { apiBase } from '@/lib/apiBase';
 //
 // JOINING A COLLEAGUE (SHADOW-JOIN-1; audit SIA-18). The Join list is the gym's open windows on this athlete,
 // whoever opened them, not only this session's. Without a runId (ColleagueBehaviourWindows, on the class
-// screen) a coach joins with no session of their own: nothing is opened or added there, only joined, and the
+// screen) a coach joins with no session of their own: nothing is opened, added or closed there, and the
 // joining coach's taps go through the same route as any other, filed under the window's own session. The
 // class screen shows that block only while the coach has no live session, so one window never has two panels.
 //
@@ -453,7 +453,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
                 </button>
               ) : null}
               <p>{working.taps.length === 0 ? 'You: no taps yet' : `You: ${shown} shown of ${working.taps.length} tapped`}</p>
-              {!working.window.closed_at && !confirmClose ? (
+              {runId !== undefined && !working.window.closed_at && !confirmClose ? (
                 <button type="button" className={`${BUTTON} btn--ghost`} disabled={busy} onClick={() => setConfirmClose(true)}>
                   Close the window
                 </button>
