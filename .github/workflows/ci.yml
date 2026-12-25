@@ -820,8 +820,8 @@ jobs:
       CI: true
 
     steps:
-      # No suite here needs git history. It takes pg's inputs because those run
-      # on every change to them; a shallower fetch here has not run in Actions.
+      # No suite here needs git history. It takes the same inputs as classify,
+      # unit and pg; a shallower fetch here has not run in Actions.
       - name: Check out source
         uses: actions/checkout@v7
         timeout-minutes: 10
