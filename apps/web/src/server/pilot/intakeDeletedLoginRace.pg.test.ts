@@ -19,15 +19,17 @@
 //      The retire statement waits on that row while intake commits a new
 //      athlete and links the login to it; the retire then leaves it alone.
 //   5. THE PLATFORM OWNER'S LOGIN (A-017b). The athlete-login write refuses a
-//      login marked the platform owner's, whenever the mark lands, and changes
-//      nothing; the same write still takes an ordinary athlete login.
+//      login marked the platform owner's before its read, and changes nothing;
+//      a mark that comes after the read waits for the write to finish. The
+//      same write still takes an ordinary athlete login.
 //   6. ANOTHER GYM'S LOGIN (A-017b). The write refuses it with the typed
 //      LoginHeldElsewhereError, which neutralLoginRefusal answers neutrally.
 //
 // Each fails if its guard is removed: the unconditional check (1), intake's
 // lock or the runner's lock (2), intake's lock or the lock SQL (3), the
 // retire statement's planned-athlete_id clause (4), the write's
-// is_platform_owner clause (5), the typed throw (6). Without the locks the two
+// ownership check, its row lock or its is_platform_owner clause (5), the typed
+// throw (6). Without the locks the two
 // sides each check before the other writes.
 //
 // WHY REAL POSTGRES. The guarantee is about two connections and advisory
@@ -52,7 +54,7 @@ import { Client, Pool, type PoolClient } from 'pg';
 import { createOrUpdateAthleteAccountWithClient } from './auth';
 import { withTransaction } from './db';
 import { LOGIN_NOT_USABLE_HERE_MESSAGE, LoginHeldElsewhereError, neutralLoginRefusal } from './errors';
-import { writePromotedAthleteRecord } from './intake';
+import { assertAthleteAccountIdProvisionable, writePromotedAthleteRecord } from './intake';
 
 jest.setTimeout(420_000);
 
@@ -489,32 +491,46 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
     return { account: account.rows, membership: membership.rows, sessions: sessions.rows };
   }
 
-  // The write as intake promotion makes it. `afterRead` runs between its read
-  // of the login and its update.
-  function write(afterRead: () => Promise<unknown> = async () => undefined): Promise<void> {
-    return withTransaction((tx) => createOrUpdateAthleteAccountWithClient(
-      new Proxy(tx, {
-        get(target, prop) {
-          if (prop !== 'query') return Reflect.get(target, prop);
-          return async (text: string, values?: unknown[]) => {
-            const result = await target.query(text, values);
-            if (text.includes('from pilot.accounts where account_id = $1')) await afterRead();
-            return result;
-          };
-        },
-      }),
-      LOGIN,
-      'ATH-D',
-      ORG,
-    ));
+  // The write as intake promotion makes it, in one transaction with intake's
+  // own check. `afterCheck` runs between the two; `afterRead` runs between the
+  // write's read of the login and its update, and is given the connection.
+  function write(
+    { afterCheck, afterRead }: { afterCheck?: () => Promise<unknown>; afterRead?: (tx: PoolClient) => Promise<unknown> } = {},
+  ): Promise<void> {
+    return withTransaction(async (tx) => {
+      if (afterCheck) {
+        await assertAthleteAccountIdProvisionable({ accountId: LOGIN, athleteId: 'ATH-D', organizationId: ORG }, tx);
+        await afterCheck();
+      }
+      await createOrUpdateAthleteAccountWithClient(
+        new Proxy(tx, {
+          get(target, prop) {
+            if (prop !== 'query') return Reflect.get(target, prop);
+            return async (text: string, values?: unknown[]) => {
+              const result = await target.query(text, values);
+              if (afterRead && text.includes('from pilot.accounts where account_id = $1')) await afterRead(target);
+              return result;
+            };
+          },
+        }),
+        LOGIN,
+        'ATH-D',
+        ORG,
+      );
+    });
   }
 
-  // The answer any login this write cannot take gets. It must not say that
-  // the login is the platform owner's.
-  async function expectOrdinaryRefusal(refusal: Promise<unknown>): Promise<void> {
+  // The one neutral answer another gym's login gets too.
+  async function expectNeutralRefusal(refusal: Promise<unknown>): Promise<void> {
     const error = await refusal.then(() => null, (thrown: unknown) => thrown);
-    expect(error).toMatchObject({ status: 409, code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' });
-    expect((error as Error).message).not.toMatch(/owner|platform/i);
+    expect(error).toBeInstanceOf(LoginHeldElsewhereError);
+    expect(error).toMatchObject({ reason: 'platform_owner' });
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(neutralLoginRefusal(error, 'test')).toMatchObject({ status: 403, message: LOGIN_NOT_USABLE_HERE_MESSAGE });
+    } finally {
+      warn.mockRestore();
+    }
   }
 
   // An active athlete login with a PIN, a membership and a live session, so a
@@ -548,25 +564,58 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
     expect(after.sessions).toMatchObject([{ revoked_at: expect.any(Date) }]);
   });
 
-  test("a login already marked the platform owner's is refused and left as it was", async () => {
-    await client.query(MARK_SQL, [LOGIN]);
+  test.each([
+    ['the flag alone', MARK_SQL],
+    ['the role alone', "update pilot.accounts set role = 'platform_owner' where account_id = $1"],
+  ])("a login already marked the platform owner's is refused and left as it was (%s)", async (_label, markSql) => {
+    await client.query(markSql, [LOGIN]);
     const before = await wholeLogin();
 
-    await expectOrdinaryRefusal(write());
+    await expectNeutralRefusal(write());
 
     expect(await wholeLogin()).toEqual(before);
   });
 
-  test('a mark committed between the read and the write is refused and left as it was', async () => {
+  test("a mark committed between intake's check and the write is refused and left as it was", async () => {
     let marked: unknown = null;
 
-    await expectOrdinaryRefusal(write(async () => {
+    await expectNeutralRefusal(write({ afterCheck: async () => {
       await client.query(MARK_SQL, [LOGIN]);
       marked = await wholeLogin();
-    }));
+    } }));
 
     expect(marked).not.toBeNull();
     expect(await wholeLogin()).toEqual(marked);
+  });
+
+  test('a mark that starts after the read waits for the write to finish', async () => {
+    const marker = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await marker.connect();
+    let mark: Promise<unknown> = Promise.resolve();
+    let markWaited = false;
+    try {
+      await write({ afterRead: async () => {
+        mark = marker.query(MARK_SQL, [LOGIN]);
+        const settled = mark.then(() => false, () => false);
+        markWaited = await Promise.race([waitForLockWaiter('transactionid'), settled]);
+      } });
+      await mark;
+    } finally {
+      await marker.end();
+    }
+
+    expect(markWaited).toBe(true);
+  });
+
+  // The lock leaves no other connection a way in, so the mark is made on the
+  // write's own: only the update's own condition is left to refuse it.
+  test('the update refuses a marked login by itself, and nothing is kept', async () => {
+    const before = await wholeLogin();
+
+    await expect(write({ afterRead: (tx) => tx.query(MARK_SQL, [LOGIN]) }))
+      .rejects.toMatchObject({ status: 409, code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' });
+
+    expect(await wholeLogin()).toEqual(before);
   });
 
   test('a mark still uncommitted when the write starts is waited for, then refused', async () => {
@@ -581,7 +630,7 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
       expect(await Promise.race([waitForLockWaiter('transactionid'), settled])).toBe(true);
       await marker.query('commit');
 
-      await expectOrdinaryRefusal(refusal);
+      await expectNeutralRefusal(refusal);
     } finally {
       await marker.query('rollback').catch(() => {});
       await marker.end();

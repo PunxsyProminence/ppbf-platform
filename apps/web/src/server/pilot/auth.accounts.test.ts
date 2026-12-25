@@ -48,7 +48,7 @@ describe('createOrUpdateAthleteAccount', () => {
     expect(currentClient.query).toHaveBeenCalledTimes(3);
 
     const [selectSql, selectParams] = currentClient.query.mock.calls[0];
-    expect(selectSql).toContain('select organization_id from pilot.accounts');
+    expect(selectSql).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
     expect(selectParams).toEqual(['acct_1']);
 
     const [insertSql, insertParams] = currentClient.query.mock.calls[1];
@@ -168,7 +168,7 @@ describe('createOrUpdateAthleteAccount', () => {
 
     // The existence read only: nothing written.
     expect(currentClient.query).toHaveBeenCalledTimes(1);
-    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id from pilot.accounts');
+    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
   });
 });
 
