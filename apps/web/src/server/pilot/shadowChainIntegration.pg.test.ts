@@ -25,8 +25,8 @@
  * a "fixture" case included, something else changed: read that first. If ONLY a "today" case goes red, main changed in
  * a way the expected failure could not recognise: read the change and rewrite the pair. A "today" case with no expected
  * failure beside it pins behaviour that is by ruling or by design, or whose fix no source read for the audit defines.
- * Neither case of a pair makes a record a later case stands on. Where a pair needs a record of its own, a case named
- * "fixture" makes it just before the pair (SIA-20): keep that case when the pair is converted. Cases run in file order
+ * Neither case of a pair makes a record a later case stands on. Where a case needs a record of its own, a case named
+ * "fixture" makes it just before: keep that case. Cases run in file order
  * on one record, so a case outside a pair may be what a later case stands on: rewrite such a case, do not delete it.
  * Missing callers, missing writers and missing screens are in shadowChainWiring.test.ts, which runs with `npm test`.
  *
@@ -788,17 +788,10 @@ describe('track A: classes and taps to a ladder snapshot', () => {
   // the same answer on every judgment in the latest 30, the pair keeps the standing from its most recent window in which
   // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now. A build item after the audit.
   //
-  // Six cases, in two groups of three: the tier, then the ladder. In each group a "fixture" case makes the record (two
-  // taps; one save) and asserts only what holds with or without the ruling while `recent` reports the latest window,
-  // and a pair follows it: a "today" case and an expected failure, which read that record and change nothing.
-  // WHEN THE RULING IS BUILT, and the pair then reads as `calibrated`, both pairs go red and both fixture cases stay
-  // green. Delete the two "today" cases, remove `.failing` from the two expected failures, and keep the two fixture
-  // cases: the cases left need the taps and the save. Then rewrite the comments left here, which speak of pairs and of
-  // a tier that goes away. A build that leaves `calibrated` to the latest window and carries the ruling in another field
-  // leaves the tier's expected failure as it is and turns the other three red: rewrite that pair for the new field.
-  // A build that changes what `recent` reports turns the first fixture case red: rewrite its last check for that build.
-  // These cases cannot tell the ruling from "no kappa in the latest window, so judge the whole record": on this record
-  // both give one answer. The build brings its own unit cases for "the most recent window in which kappa had a value".
+  // Built (SIA-20, #3064). Four cases, in two groups of two: the tier, then the ladder. In each group a "fixture" case makes
+  // the record (two taps; one save) and asserts only what holds with or without the ruling, and the case after it reads that
+  // record and changes nothing. This record cannot tell the ruling from "no kappa in the latest window, so judge the whole
+  // record"; the engine's unit cases in patterns/inference/calibrationAndCdc.test.ts do.
   test('SIA-20 fixture: two more agreed "shown" give the pair thirty-two paired judgments', async () => {
     // The record so far sits on the edge: its only two "not shown" are the two oldest of exactly thirty paired judgments.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
@@ -808,23 +801,13 @@ describe('track A: classes and taps to a ladder snapshot', () => {
       taps: [{ polarity: 'occurrence', by: ['coach-a', 'coach-b'] }, { polarity: 'occurrence', by: ['coach-a', 'coach-b'] }],
     }], 20);
     // Both taps are filed as paired judgments, and the latest thirty now hold one answer, so kappa has no value there.
-    // That premise is checked here, where it outlives the "today" case. What standing the engine gives the pair is the
-    // pair's business, below.
+    // That premise is checked here. The standing the engine gives the pair is checked in the next case.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     expect((await pairOf(behaviour.main)).recent).toEqual({ pairedJudgments: 30, observedAgreement: 1, kappa: null });
   });
 
-  test('SIA-20 today: once the pair\'s latest thirty judgments are all "shown", its calibration and the tier are gone', async () => {
-    // The two agreed "shown" pushed both misses out of the latest thirty. The pair still agrees on everything, kappa has
-    // no value, and the engine reads an undefined kappa as not calibrated (patterns/inference/reliability.ts).
-    expect(await pairOf(behaviour.main)).toEqual({ pairedJudgments: 32, calibrated: false, recent: { pairedJudgments: 30, observedAgreement: 1, kappa: null } });
-    expect(await standingOf(behaviour.main)).toMatchObject({
-      tier: null, calibrationBarInForce: true, counts: { sessions: 0, codedChances: 0, coaches: 0 }, unverifiedCounts: { codedChances: 32 },
-    });
-  });
-
-  test.failing('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
-    // Only on the record the fixture case made: if its two taps were never filed, this must not read as fixed.
+  test('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
+    // Only on the record the fixture case made: without its two taps this would check nothing about the rule.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     // The window before this one (judgments 2 to 31) still held one agreed "not shown": kappa 1, agreement 1, calibrated.
     expect((await pairOf(behaviour.main)).calibrated).toBe(true);
@@ -839,16 +822,9 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(await ladderOfMain()).toHaveLength(3);
   });
 
-  test('SIA-20 today, on the ladder: the snapshot that save wrote has no tier and does not count', async () => {
+  test('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
     const [newest, ...older] = await ladderOfMain();
-    expect(newest).toMatchObject({ tier: null, counted: false, reasons: ['TIER_NOT_ESTABLISHED'] });
-    expect(older.map((state) => state.counted)).toEqual([false, false]);
-    expect(d23WordFor(newest)).toBeNull();
-  });
-
-  test.failing('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
-    const [newest, ...older] = await ladderOfMain();
-    // Only on the record the two fixture cases made: without the two taps, or without the save, this must not read as fixed.
+    // Only on the record the two fixture cases made: without the two taps, or without the save, this would check nothing.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     expect(older).toHaveLength(2);
     expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
