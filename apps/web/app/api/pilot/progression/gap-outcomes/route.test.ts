@@ -104,6 +104,29 @@ test.each([
   expect((await response.json()).items).toMatchObject([{ gap_id: 'gap-1', outcome: 'unassessed', reasons: [reason], checks: null }]);
 });
 
+test('no answer may be cached: 200, 400, 401, 403, 404 and 500', async () => {
+  const quiet = [jest.spyOn(console, 'warn'), jest.spyOn(console, 'error')].map((spy) => spy.mockImplementation(() => {}));
+  const statuses: number[] = [];
+  const check = async (response: Promise<Response>) => {
+    const { status, headers } = await response;
+    statuses.push(status);
+    expect(headers.get('Cache-Control')).toBe('private, no-store');
+  };
+  stored([]);
+  await check(get());
+  await check(get(''));
+  mockAccess.mockRejectedValueOnce(new Error('Forbidden: athlete does not belong to organization'));
+  await check(get());
+  mockAccess.mockRejectedValueOnce(new Error('connection lost'));
+  await check(get());
+  as('parent');
+  await check(get());
+  (requirePrincipal as jest.Mock).mockRejectedValue(new Error('Unauthorized'));
+  await check(get());
+  expect(statuses).toEqual([200, 400, 404, 500, 403, 401]);
+  quiet.forEach((spy) => spy.mockRestore());
+});
+
 test('the figures a check needs: to the half pair, and to the whole point', () => {
   expect(pairsNeeded(0.96, 25)).toBe(24);
   expect(pairsNeeded(0.961, 25)).toBe(24.5);

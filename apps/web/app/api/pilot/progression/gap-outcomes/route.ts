@@ -19,7 +19,16 @@ export const runtime = 'nodejs';
 // Coach and organization admin only; the platform owner never opens an athlete
 // record (OD-2026-09-28-005). An athlete of another gym, a deleted one and an id
 // that does not exist all get the same 404.
+//
+// Never cached, refusals included: a possibly minor athlete's readings, and a
+// pending start-day change must hide them on the very next read.
 export async function GET(request: NextRequest) {
+  const response = await answer(request);
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
+async function answer(request: NextRequest): Promise<NextResponse> {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, ['coach', 'admin', 'organization_admin']);
