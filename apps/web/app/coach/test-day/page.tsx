@@ -310,9 +310,9 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
   // Numbers the class reads: only the newest date's answer lands.
   const classReadSeq = useRef(0);
 
-  // The roster is read under whoever is signed in at that moment, so it is shown only if that was this
-  // form's owner throughout (DF-07): a sign-in change announced meanwhile reads it again, and the
-  // sign-in is asked once it is in.
+  // The roster is read under whoever is signed in at that moment, so it is shown only once the sign-in,
+  // asked after the read, is this form's owner (DF-07). A sign-in change announced meanwhile reads it
+  // again. The sign-in is asked after a failed read too: the reason may be that someone else is signed in.
   useEffect(() => {
     let changed = false;
     const unsubscribe = subscribeSessionChange(() => {
@@ -322,22 +322,20 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
       try {
         for (;;) {
           changed = false;
-          const read = await readRoster();
-          const signedIn = await askSignedIn();
+          const read = await readRoster().catch(() => null);
+          // Asked once more before a good roster is given up for one lost answer.
+          const signedIn = (await askSignedIn()) ?? (await askSignedIn());
           if (gone.current) return;
           if (signedIn && signedIn.owner !== owner) {
             onOtherOwner(signedIn, '');
             return;
           }
-          if (!signedIn) throw new Error('sign-in');
-          if (!changed) {
-            setRoster(read);
-            return;
-          }
+          if (changed) continue;
+          // A roster that could not be read, or whose owner is not known, is never shown as "no athletes".
+          if (read && signedIn) setRoster(read);
+          else setFailed(true);
+          return;
         }
-      } catch {
-        // A roster that could not be read is never shown as "no athletes".
-        setFailed(true);
       } finally {
         unsubscribe();
       }

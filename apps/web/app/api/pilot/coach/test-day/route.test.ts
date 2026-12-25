@@ -84,6 +84,7 @@ test.each([
   ['a different account', { expected_account_id: 'acct-other' }],
   ['a different gym', { expected_organization_id: 'org-2' }],
   ['the account in another case', { expected_account_id: 'ACCT-COACH' }],
+  ['the gym in another case', { expected_organization_id: 'ORG-1' }],
   ['the account with a trailing space', { expected_account_id: 'acct-coach ' }],
   ['the gym with a trailing space', { expected_organization_id: 'org-1 ' }],
   ['a different account and gym', { expected_account_id: 'acct-other', expected_organization_id: 'org-2' }],

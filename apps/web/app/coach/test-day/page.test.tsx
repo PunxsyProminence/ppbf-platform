@@ -1002,6 +1002,31 @@ describe('the save key belongs to one test date', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('a roster refused because someone else is signed in says to check who is signed in', async () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      if (!String(input).includes('/api/pilot/athletes/list')) return answered(input, init);
+      signedIn = COACH_B;
+      return respond(403, { error: 'Forbidden' });
+    });
+    await renderPage();
+    expect(screen.queryByText('Ana Boxer')).toBeNull();
+    expect(document.body.textContent).toContain('so the form was cleared. Check who is signed in.');
+  });
+
+  test('one sign-in check that fails after the roster is in does not lose the roster', async () => {
+    const roster = slowFirstRoster();
+    await renderPage();
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let lost = 0;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      String(input).includes('/api/pilot/auth/session') && lost++ === 0
+        ? Promise.reject(new Error('offline')) : answered(input, init)));
+    await roster.land();
+    expect(lost).toBe(2);
+    expect(screen.getByText('Other Gym Boxer')).toBeTruthy();
+  });
+
   test('a roster whose owner cannot be confirmed is not shown', async () => {
     const roster = slowFirstRoster();
     await renderPage();
