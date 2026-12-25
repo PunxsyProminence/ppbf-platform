@@ -45,7 +45,7 @@ export const STAFF_NAME_FLOOR = 'Staff member';
 
 function nameFor(role: PilotRole, loginEmail: string | null, accountId: string, storedName: string | null): string {
   // The name the gym typed (Q1 part B) reaches every reader; it was typed to be read.
-  if (isFamilyRecordCaller(role)) return staffDisplayNameFor(storedName, loginEmail) ?? STAFF_NAME_FLOOR;
+  if (isFamilyRecordCaller(role)) return staffDisplayNameFor(storedName, loginEmail, accountId) ?? STAFF_NAME_FLOOR;
   return staffDisplayName(loginEmail, accountId, storedName);
 }
 

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, nullIfAccessRefused, requirePrincipal } from '@/src/server/pilot/http';
 import { assertActorCanAccessIntakeCase, getIntakeCaseAggregate } from '@/src/server/pilot/intake';
 
 export const runtime = 'nodejs';
@@ -25,12 +25,14 @@ export async function POST(request: NextRequest) {
     // until 2026-10-05 (see resolveIntakeCaseAuthority), so the condition was
     // false on every row and the gate never ran once. The read
     // IS the disclosure; a check that happens after it is decoration.
-    const authority = await assertActorCanAccessIntakeCase(
+    //
+    // A refused case answers exactly as a case that does not exist (F-10).
+    const authority = await nullIfAccessRefused('intake/cases/get', () => assertActorCanAccessIntakeCase(
       principal,
       principal.organizationId,
       intakeCaseId,
-    );
-    if (!authority.found) {
+    ));
+    if (!authority?.found) {
       return NextResponse.json({ found: false });
     }
 

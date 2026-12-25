@@ -185,6 +185,27 @@ export function hiddenNotFound(): NextResponse {
   return NextResponse.json({ error: 'Not found' }, { status: 404 });
 }
 
+/**
+ * Runs a stored-owner access check and answers null when it REFUSES, so a
+ * by-id route can give the answer it already gives for an id that does not
+ * exist (audit F-10). The real reason is logged here and never sent.
+ *
+ * Only a refusal becomes null. Any other failure (a database error) is
+ * rethrown, so a check that could not run never reads as either answer.
+ * `route` is a fixed route name; never pass a record id into the log.
+ */
+export async function nullIfAccessRefused<T>(route: string, check: () => Promise<T>): Promise<T | null> {
+  try {
+    return await check();
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.startsWith('Forbidden')) {
+      throw error;
+    }
+    console.warn('record access refused, answered as not found', { route, reason: error.message });
+    return null;
+  }
+}
+
 export function jsonError(error: unknown, fallbackStatus = 500): NextResponse {
   const message = error instanceof Error ? error.message : 'Unknown server error';
 

@@ -106,6 +106,47 @@ export class ServiceUnavailableError extends PilotError {
   }
 }
 
+/** The one answer an organization admin gets for a login this gym may not
+    touch. It never says which reason applied (audit F-13). */
+export const LOGIN_NOT_USABLE_HERE_MESSAGE = 'This address or sign-in ID cannot be used here.';
+
+export type LoginHeldElsewhereReason = 'other_organization' | 'platform_owner';
+
+/**
+ * A guard found that the login is another gym's, or the platform owner's.
+ *
+ * Deliberately NOT a PilotError: its message names the real reason. The staff
+ * and athlete-accounts admin routes pass what they catch through
+ * `neutralLoginRefusal`. The platform owner's route does not, and neither does
+ * intake promotion, which is gym-scoped and still answers with this message.
+ */
+export class LoginHeldElsewhereError extends Error {
+  constructor(message: string, readonly reason: LoginHeldElsewhereReason) {
+    super(message);
+    this.name = 'LoginHeldElsewhereError';
+  }
+}
+
+/** Why a login is not this gym's to touch, or null when it is this gym's own. */
+export function loginHeldElsewhereReason(
+  login: { organization_id: string | null; role: string; is_platform_owner: boolean },
+  organizationId: string,
+): LoginHeldElsewhereReason | null {
+  if (login.is_platform_owner || login.role === 'platform_owner') return 'platform_owner';
+  return login.organization_id === organizationId ? null : 'other_organization';
+}
+
+/**
+ * For a gym-scoped route's catch: the one neutral refusal in place of a
+ * LoginHeldElsewhereError, with the real reason logged here and nowhere else.
+ * Any other error comes back untouched. The log names no address or id.
+ */
+export function neutralLoginRefusal(error: unknown, route: string): unknown {
+  if (!(error instanceof LoginHeldElsewhereError)) return error;
+  console.warn('login-held-elsewhere-refused', { route, reason: error.reason });
+  return new ForbiddenError(LOGIN_NOT_USABLE_HERE_MESSAGE);
+}
+
 /** The one message a caller is given for any missing runtime configuration.
     Named so a test can pin it without restating it, and so no call site is
     tempted to write a more "helpful" one. */
