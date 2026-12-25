@@ -33,12 +33,12 @@ export const NO_ANSWER_MS = 20_000;
  * checking     the first check is out: nothing behind the gate is drawn
  * held         hidden by a session-change notice, until the server answers
  * ended        this tab ended its own session; its control is leaving
- * retryable    no answer, or a refusal after a change made here that was not a
- *              sign-out: nothing on screen, and Retry
+ * refused      any other refusal after a change made in this tab: Retry
+ * retryable    no answer, and nothing on screen to keep: Retry
  * authorized   the server's last answer allows this page
  * unconfirmed  the page stays up, but the last check got no answer: Retry
  */
-type View = 'checking' | 'held' | 'ended' | 'retryable' | 'authorized' | 'unconfirmed';
+type View = 'checking' | 'held' | 'ended' | 'refused' | 'retryable' | 'authorized' | 'unconfirmed';
 
 /**
  * Asks the server who is signed in, and draws the page only for an allowed
@@ -168,7 +168,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
           const ended = resolution.signedOut === true || resolution.statusCode === 401;
           // Or the session bar goes on showing somebody signed in.
           if (ended) clearRoleSession();
-          show(ended ? 'ended' : 'retryable', false);
+          show(ended ? 'ended' : 'refused', false);
           return;
         }
         show('checking', false);
@@ -343,7 +343,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         <div className="text-center">
           <p className="text-xs font-mono uppercase tracking-[0.35em] text-[color:var(--brass-600)]">Secure Session</p>
           <h1 className="mt-3 font-display text-3xl tracking-tight">
-            {view === 'retryable' ? 'Unable to verify access' : view === 'ended' ? 'Signed out' : 'Checking access'}
+            {view === 'retryable' ? 'Unable to verify access' : view === 'ended' ? 'Signed out' : view === 'refused' ? 'Not available' : 'Checking access'}
           </h1>
           {/* What the wait is, said once (parent walk item 13: this screen sat
               for 2-5 s with no word of why). It is the sign-in check above. A
@@ -355,6 +355,9 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
             <p className="t-body mt-[var(--s3)]">Checking your sign-in. This can take a few seconds.</p>
           )}
           {/* Wording PROPOSED. */}
+          {view === 'refused' && (
+            <p className="t-body mt-[var(--s3)]">This page isn&apos;t available for this sign-in. Retry, or sign in again.</p>
+          )}
           {view === 'ended' && (
             <>
               <p className="t-body mt-[var(--s3)]">This device is signed out. Sign in again to go on.</p>

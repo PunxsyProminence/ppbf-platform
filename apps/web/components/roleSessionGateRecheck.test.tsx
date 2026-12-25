@@ -292,9 +292,15 @@ describe('a session-change notice', () => {
     expect(screen.queryByText(/signed out/i)).toBeNull();
     // Nothing is being checked, so it does not say so.
     expect(screen.queryByText(/checking/i)).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Unable to verify access' })).toBeVisible();
+    expect(screen.getByText("This page isn't available for this sign-in. Retry, or sign in again.")).toBeVisible();
     expect(mockRouter.replace).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(asked).toHaveLength(3);
+    // Now something is being checked. The same sign-in, allowed again, opens the page.
+    expect(screen.getByText(/Checking your sign-in/)).toBeVisible();
+    await asked[2].answer(200, COACH);
+    expect(asked).toHaveLength(3);
+    expect(screen.getByText('athlete list')).toBeVisible();
   });
 
   test('a sign-out in this tab that failed brings the page back', async () => {
