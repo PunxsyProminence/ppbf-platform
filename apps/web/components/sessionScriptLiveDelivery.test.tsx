@@ -1283,7 +1283,7 @@ describe('logging an intervention against this run', () => {
       });
       await pick(SETTING, 'context:open_floor');
       await log();
-      expect(screen.getByRole('alert')).toHaveTextContent('was already logged for this athlete in this session');
+      expect(screen.getByRole('alert')).toHaveTextContent('was already logged for Jordan P. in this session');
     });
 
     it('answers given while a log is on its way stay for the next one', async () => {
@@ -1322,7 +1322,7 @@ describe('logging an intervention against this run', () => {
       if (when) await pick('When it started (optional)', when);
       await log();
       expect(screen.getAllByText('logged')).toHaveLength(1);
-      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(said);
+      expect(screen.queryByText(/was already logged for Jordan P\. in this session/) !== null).toBe(said);
     });
   });
 });
@@ -2089,7 +2089,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     });
     await openLog();
     await logWith('proto-1');
-    expect(screen.getByRole('alert')).toHaveTextContent('"Round-3 endurance block" was already logged for this athlete in this session, so nothing new was logged.');
+    expect(screen.getByRole('alert')).toHaveTextContent('"Round-3 endurance block" was already logged for Jordan P. in this session, so nothing new was logged.');
     await logWith('proto-1');
     const sent = logPostCalls(fetchMock);
     expect(sent).toHaveLength(2);
@@ -3334,7 +3334,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await log(when, setting);
       await wait(RESEND_MS);
       expect(logPostCalls(fetchMock)).toHaveLength(3);
-      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
+      expect(screen.getByText(/was already logged for Jordan P\. in this session/)).toBeInTheDocument();
       expect(screen.getAllByText('logged')).toHaveLength(1);
       expect(waitingLine()).toBeNull();
     });
@@ -3357,7 +3357,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await open(() => jsonResponse({ item: { ...LOGGED.item, actual_start: '2026-08-17T00:00:00.000Z' }, replayed }));
       await log('now');
       expect(screen.getAllByText('logged')).toHaveLength(1);
-      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(replayed);
+      expect(screen.queryByText(/was already logged for Jordan P\. in this session/) !== null).toBe(replayed);
     });
 
     it('a "Now" whose first send is lost, after an earlier tap of the pair landed, is said too', async () => {
@@ -3373,7 +3373,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await wait(RESEND_MS);
       await wait(RESEND_MS);
       expect(posts).toBe(4);
-      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
+      expect(screen.getByText(/was already logged for Jordan P\. in this session/)).toBeInTheDocument();
     });
 
     it.each([
@@ -3385,11 +3385,11 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await log(when, setting);
       await wait(RESEND_MS);
       expect(screen.getAllByText('logged')).toHaveLength(1);
-      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(said);
+      expect(screen.queryByText(/was already logged for Jordan P\. in this session/) !== null).toBe(said);
     });
 
     it.each([
-      ['its answers were dropped', () => jsonResponse({ item: { ...LOGGED.item, trained_task_context_key: null }, replayed: true }), /was already logged for this athlete in this session/],
+      ['its answers were dropped', () => jsonResponse({ item: { ...LOGGED.item, trained_task_context_key: null }, replayed: true }), /was already logged for the same athlete in this session/],
       ['"Now" fell before the session', () => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400), /"Now" fell before this session began/],
     ])('with the panel closed by then, the page\'s own list says that %s', async (_what, answer, words) => {
       await open(lostThen(1, answer));
@@ -3447,7 +3447,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       }));
       await log('now', 'context:open_floor');
       await wait(RESEND_MS);
-      expect(screen.getByText(/was already logged for this athlete in this session/)).toBeInTheDocument();
+      expect(screen.getByText(/was already logged for Jordan P\. in this session/)).toBeInTheDocument();
       expect(waitingLine()).toBeNull();
     });
   });

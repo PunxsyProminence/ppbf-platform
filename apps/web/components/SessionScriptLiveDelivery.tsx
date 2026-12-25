@@ -227,8 +227,9 @@ const LOG_SAVED = 'No clear answer came back, but the server shows the intervent
 const LOG_NOT_SAVED = 'No clear answer came back, and the server does not show the intervention yet. Try again -- it will not be logged twice.';
 const LOG_UNCHECKED = 'No clear answer came back and the server could not be checked. Check The Work before logging it again.';
 // The ledger already holds this tap's key with answers other than, or perhaps other than, this tap's
-// (SHADOW-LEDGER-1, PROPOSED words). The protocol is named: another pair may be on screen by now.
-const alreadyLogged = (protocolTitle: string) => `"${protocolTitle}" was already logged for this athlete in this session, so nothing new was logged. `
+// (SHADOW-LEDGER-1, PROPOSED words). Both are named: another pair may be on screen by now.
+// The page's own list can outlive the panel on a shared screen, so there the athlete is not named.
+const alreadyLogged = (protocolTitle: string, athleteName: string | null) => `"${protocolTitle}" was already logged for ${athleteName ?? 'the same athlete'} in this session, so nothing new was logged. `
   + 'Check its setting and start time on The Work, and correct them if they are wrong. Its decision cannot be changed.';
 
 /** What the ledger's answer says about a start; a field left out (an older server) says nothing. */
@@ -1095,8 +1096,8 @@ export default function SessionScriptLiveDelivery({
             if (item) showLogged(item);
           })();
           if (!answersDropped) return undefined;
-          if (offPanel()) return alreadyLogged(protocolTitle);
-          setLogError(alreadyLogged(protocolTitle));
+          if (offPanel()) return alreadyLogged(protocolTitle, null);
+          setLogError(alreadyLogged(protocolTitle, athleteName));
           return undefined;
         },
         // Refused: said in the log panel, where the coach tapped.
@@ -1104,7 +1105,7 @@ export default function SessionScriptLiveDelivery({
           settleOnce();
           if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') forgetPairKey();
           const reason = refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED'
-            ? (keyUnread ? LOG_UNCHECKED : alreadyLogged(protocolTitle))
+            ? (keyUnread ? LOG_UNCHECKED : alreadyLogged(protocolTitle, offPanel() ? null : athleteName))
             : refusalWords({ error: refusal.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged.');
           // Off the page, the page's list says it, after the save's own name.
           if (offPanel()) {
@@ -1206,7 +1207,7 @@ export default function SessionScriptLiveDelivery({
         if (response.ok && payload.item) {
           showLogged(payload.item);
           if (payload.replayed === true && (logStart.when === 'now' || answersMissing(payload.item, logStart))) {
-            setLogError(alreadyLogged(protocolTitle));
+            setLogError(alreadyLogged(protocolTitle, athleteName));
           }
           return;
         }
@@ -1214,7 +1215,7 @@ export default function SessionScriptLiveDelivery({
           const reused = payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED';
           if (reused) keys.delete(pair);
           setLogError(reused
-            ? alreadyLogged(protocolTitle)
+            ? alreadyLogged(protocolTitle, athleteName)
             : refusalWords({ error: payload.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged. Try again.'));
           return;
         }
@@ -1245,7 +1246,7 @@ export default function SessionScriptLiveDelivery({
         return;
       }
       showLogged(fresh[0]);
-      setLogError(answersMissing(fresh[0], logStart) ? alreadyLogged(protocolTitle) : LOG_SAVED);
+      setLogError(answersMissing(fresh[0], logStart) ? alreadyLogged(protocolTitle, athleteName) : LOG_SAVED);
     } finally {
       setLogBusy(false);
     }
