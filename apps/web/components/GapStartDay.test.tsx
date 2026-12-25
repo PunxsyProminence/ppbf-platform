@@ -4,12 +4,15 @@
 // what it sends, and that it never shows a day, or lets go, before a definite answer and a read made after it.
 
 import '@testing-library/jest-dom';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import { GapStartDayControl, RESEND_WAITS_MS, useGapStartDays } from './GapStartDay';
 
 type Body = Record<string, unknown>;
-type Reply = { status: number; body: unknown } | 'dropped' | Promise<{ status: number; body: unknown }>;
+type Reply = { status: number; body: unknown } | 'dropped' | 'hangs' | Promise<{ status: number; body: unknown }>;
 
 const ME = 'acct-made-up-1';
 const item = (over: Body = {}): Body => ({
@@ -54,6 +57,11 @@ beforeEach(() => {
     } else {
       readUrls.push(url);
       reply = next(reads);
+    }
+    if (reply === 'hangs') {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      });
     }
     const answer = await reply;
     if (answer === 'dropped') throw new TypeError('network');
@@ -113,12 +121,17 @@ test('saves the day as the account that loaded the athlete, then shows the day t
 test('a recorded day can be changed or removed, against the version it read', async () => {
   const recorded = item({ start_day: '2026-12-05', start_day_version: 3, start_day_changed: true });
   reads = [items(recorded), items(item({ start_day_version: 4, start_day_changed: true }))];
-  writes = [applied(null, 4)];
   await show();
   expect(line()).toMatch(/ \(changed\)\.$/);
   expect(saveButton()).toBeDisabled(); // nothing to save: it is the stored day
+  let answer!: (reply: { status: number; body: unknown }) => void;
+  writes = [new Promise((resolve) => { answer = resolve; })];
   fireEvent.click(screen.getByRole('button', { name: 'Remove start day: Load up' }));
   await pass();
+  // Already gone from the field too, before any answer.
+  expect(field().value).toBe('');
+  expect(line()).toBe('Reading...');
+  await act(async () => { answer(await (applied(null, 4) as { status: number; body: unknown })); });
   expect(sent[0]).toMatchObject({ day: null, expected_start_day_version: 3 });
   expect(line()).toBe('Start day removed.');
   expect(field().value).toBe('');
@@ -198,7 +211,7 @@ test('a refusal after a re-send settles nothing', async () => {
 
 test('a version conflict reads again and says so', async () => {
   reads = [items(item()), items(item({ start_day: '2026-12-03', start_day_version: 1 }))];
-  writes = [refused(409, 'START_DAY_VERSION_CONFLICT')];
+  writes = [{ status: 409, body: { error: 'words', code: 'START_DAY_VERSION_CONFLICT', gap_id: 'gap-1', start_day: '2026-12-03', start_day_version: 1 } }];
   await show();
   await saveDay();
   expect(line()).toMatch(/^The start day was changed since this page read it\. Check it and save again\. Start day: .*December 3/);
@@ -320,6 +333,152 @@ test('a change still open when the coach looks at another athlete is still held 
   reads = [items(item({ start_day: '2026-12-05', start_day_version: 2 }))];
   await pass(RESEND_WAITS_MS[0]);
   expect(line()).toMatch(/December 5/);
+});
+
+// Review of SHADOW-SD-1, H1: what was read before the answer must not come back as the current day.
+test.each([['an athlete with no gaps', 'ath-2', [] as unknown[]], ['no athlete', '', [] as unknown[]]])(
+  'an answer that lands while %s is on screen: on return, no day and no control until a new read', async (_name, other, otherGaps) => {
+    let answer!: (reply: { status: number; body: unknown }) => void;
+    reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+    writes = [new Promise((resolve) => { answer = resolve; })];
+    const view = await show();
+    await saveDay();
+    view.rerender(<Card athleteId={other} gaps={otherGaps} />);
+    await pass();
+    await act(async () => { answer(await (applied('2026-12-05', 2) as { status: number; body: unknown })); });
+    reads = ['hangs'];
+    view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+    await pass();
+    expect(document.body.textContent).not.toMatch(/Start day: /);
+    expect(screen.queryByLabelText('First day the work was done: Load up')).toBeNull();
+  },
+);
+
+test('two reads of one athlete that answer in the wrong order: only the newest is shown', async () => {
+  let first!: (reply: { status: number; body: unknown }) => void;
+  reads = [new Promise((resolve) => { first = resolve; }), items(item({ start_day: '2026-12-09', start_day_version: 2 }))];
+  const view = await show();
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  await act(async () => { first({ status: 200, body: { items: [item({ start_day: '2026-12-02', start_day_version: 1 })] } }); });
+  expect(line()).toMatch(/December 9/);
+});
+
+test('the read after the answer is tried three times, then the page says it cannot confirm', async () => {
+  reads = [items(item()), 'dropped'];
+  await show();
+  await saveDay();
+  await pass(6_000);
+  expect(readUrls).toHaveLength(4);
+  expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+  await pass(120_000);
+  expect(readUrls).toHaveLength(4);
+});
+
+test('one dropped read after the answer is only a pause', async () => {
+  reads = [items(item()), 'dropped', items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+  await show();
+  await saveDay();
+  await pass(2_000);
+  expect(line()).toBe('Start day: December 5, 2026.');
+});
+
+test('a first send that hangs is given up on after 15 seconds and sent again', async () => {
+  writes = ['hangs', applied('2026-12-05')];
+  await show();
+  await saveDay();
+  await pass(15_000 + RESEND_WAITS_MS[0] - 1);
+  expect(sent).toHaveLength(1);
+  await pass(1);
+  expect(sent).toHaveLength(2);
+});
+
+test('either 409 settles a re-send too', async () => {
+  writes = ['dropped', refused(409, 'START_DAY_VERSION_CONFLICT')];
+  await show();
+  await saveDay();
+  await pass(RESEND_WAITS_MS[0]);
+  expect(readUrls).toHaveLength(2);
+  await pass(120_000);
+  expect(sent).toHaveLength(2);
+  cleanup();
+  writes = ['dropped', refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT')];
+  await show();
+  await saveDay();
+  await pass(RESEND_WAITS_MS[0]);
+  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+  await pass(120_000);
+  expect(sent).toHaveLength(4);
+});
+
+test('leaving the page ends the re-sends', async () => {
+  writes = ['dropped'];
+  const view = await show();
+  await saveDay();
+  view.unmount();
+  await pass(120_000);
+  expect(sent).toHaveLength(1);
+});
+
+test.each([
+  [401, 'Your sign-in has ended. Sign in again, then try again. Nothing changed.'],
+  [403, 'The request was refused. Nothing changed.'],
+  [404, 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed.'],
+])('a %i on the first send is said, and is not read over', async (status, words) => {
+  reads = [items(item()), refused(status)];
+  writes = [refused(status)];
+  await show();
+  await saveDay();
+  expect(line()).toBe(words);
+  expect(readUrls).toHaveLength(1);
+  expect(saveButton()).toBeDisabled();
+});
+
+test('what was said about a save goes when the stored day moves on, or the coach moves to another athlete', async () => {
+  reads = [items(item({ start_day: '2026-12-05', start_day_version: 1 })), items(item({ start_day_version: 2 }))];
+  writes = [applied(null, 2)];
+  const view = await show();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove start day: Load up' }));
+  await pass();
+  expect(line()).toBe('Start day removed.');
+  reads = [items(item({ start_day: '2026-12-07', start_day_version: 3, start_day_changed: true }))];
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  expect(line()).toBe('Start day: December 7, 2026 (changed).');
+
+  writes = [refused(400, 'START_DAY_IN_FUTURE', 'Pick a day that is not in the future.')];
+  await saveDay('2027-01-01');
+  expect(line()).toMatch(/^Pick a day/);
+  view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+  await pass();
+  view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+  await pass();
+  expect(line()).toBe('Start day: December 7, 2026 (changed).');
+});
+
+test('a day being typed survives a failed read for another gap, and after a removal the date field has the focus', async () => {
+  reads = [items(item({ start_day: '2026-12-05', start_day_version: 1 }), item({ gap_id: 'gap-2', change_pending: true })), 'dropped',
+    items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+  await show();
+  fireEvent.change(field(), { target: { value: '2026-12-08' } });
+  await pass(3_000);
+  expect(screen.queryByLabelText('First day the work was done: Load up')).toBeNull();
+  await pass(6_000);
+  expect(field().value).toBe('2026-12-08');
+
+  reads = [items(item({ start_day_version: 2 }))];
+  writes = [applied(null, 2)];
+  const remove = screen.getByRole('button', { name: 'Remove start day: Load up' });
+  remove.focus();
+  fireEvent.click(remove);
+  await pass();
+  expect(field()).toHaveFocus();
+});
+
+test('no string on the control uses a word the design bars (4.5)', () => {
+  const source = readFileSync(join(__dirname, 'GapStartDay.tsx'), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  expect(source).toContain('Couldn’t confirm the change');
+  expect(source).not.toMatch(/\b(worked|didn['’]t work|failed|regressed|declined|no effect|ineffective|proved|caused)\b/i);
 });
 
 test('two gaps: a change on one leaves the other as it is', async () => {

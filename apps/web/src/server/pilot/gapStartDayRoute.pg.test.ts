@@ -526,6 +526,19 @@ describe('settlement', () => {
     expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: ['refused'] });
   });
 
+  test('a commit that fails leaves neither the day nor an audit row', async () => {
+    const gap = await fresh();
+    await db.query(`create function pilot.zzz_sd_commit() returns trigger language plpgsql as $f$ begin raise exception 'commit refused'; end $f$`);
+    await db.query(`create constraint trigger zzz_sd_commit after update on pilot.progression_gaps
+      deferrable initially deferred for each row execute function pilot.zzz_sd_commit()`);
+    try {
+      expect((await post(gap)).status).toBe(500);
+    } finally {
+      await db.query('drop trigger zzz_sd_commit on pilot.progression_gaps');
+    }
+    expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: ['refused'] });
+  });
+
   test('a writer that cannot lock the gap within 2 seconds answers 5xx and writes nothing', async () => {
     const gap = await fresh();
     await db.query('begin');

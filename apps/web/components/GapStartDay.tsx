@@ -17,6 +17,8 @@ const ROUTE = '/api/pilot/progression/gaps/start-day';
 const ANSWER_WAIT_MS = 15_000;
 /** Waits before each re-send. Together longer than the 60 seconds after which the server lets go of an open send. */
 export const RESEND_WAITS_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
+/** Waits before each try at the read that follows a definite answer. */
+const READ_BACK_WAITS_MS = [0, 2_000, 4_000];
 /** While any gap has a change pending: read again after 3 seconds, doubling to 30. */
 const PENDING_READ_MS = { first: 3_000, most: 30_000 };
 
@@ -34,8 +36,11 @@ interface GapStartDay {
   change_pending: boolean;
 }
 
-/** sending: no definite answer yet. held: the page cannot say how it ended, so the control stays off. */
-interface SaveState { phase: 'sending' | 'held' | 'done'; message: string }
+/**
+ * sending: no definite answer yet. held: the control stays off until a reload. done: `message` is about the
+ * stored `version`, and is said during that `visit` to the athlete (null: it ended while the coach was away).
+ */
+interface SaveState { phase: 'sending' | 'held' | 'done'; message: string; version?: number; visit?: number | null }
 
 type Answer = { status: number; body: Record<string, unknown> } | null;
 
@@ -84,10 +89,11 @@ function refusalWords({ status, body }: { status: number; body: Record<string, u
  * athlete, a gap just confirmed) reads the start days again; an empty one reads nothing.
  */
 export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
-  const [read, setRead] = useState<{ athleteId: string; account: string | null; items: GapStartDay[] | null } | null>(null);
+  const [read, setRead] = useState<{ athleteId: string; account: string | null; items: GapStartDay[] | null; visit: number } | null>(null);
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   const mounted = useRef(true);
   const selected = useRef('');
+  const visit = useRef(0);
   const account = useRef<{ athleteId: string; id: string | null }>({ athleteId: '', id: null });
   const newest = useRef<{ controller: AbortController; done: Promise<boolean> } | null>(null);
   const pending = useRef(false);
@@ -110,7 +116,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (newest.current?.controller !== controller) return newest.current?.done ?? false;
       if (controller.signal.aborted) return false;
       account.current = { athleteId: forAthlete, id };
-      setRead({ athleteId: forAthlete, account: id, items: Array.isArray(items) ? items : null });
+      setRead({ athleteId: forAthlete, account: id, items: Array.isArray(items) ? items : null, visit: visit.current });
       // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
       if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
       else if (items === 'refused') pending.current = false;
@@ -142,7 +148,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   }, []);
 
   useEffect(() => {
-    if (selected.current !== athleteId) pending.current = false;
+    if (selected.current !== athleteId) {
+      pending.current = false;
+      visit.current += 1;
+    }
     selected.current = athleteId;
     if (athleteId && gaps.length > 0) void readNow();
     return () => {
@@ -158,13 +167,22 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     const set = (state: SaveState) => {
       if (mounted.current) setSaves((current) => ({ ...current, [item.gap_id]: state }));
     };
-    const settle = async (message: string) => {
-      // Only a read begun after the answer puts the day back. Another athlete's screen reads on its return.
-      let readBack = selected.current !== athleteId;
-      for (let tries = 0; !readBack && tries < 3 && mounted.current; tries += 1) {
-        readBack = await readNow() || selected.current !== athleteId;
+    const settle = async (message: string, version: number) => {
+      // Only a read begun after the answer puts the day back.
+      const away = () => selected.current !== athleteId;
+      let readBack = false;
+      for (const wait of READ_BACK_WAITS_MS) {
+        if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
+        if (!mounted.current || away()) break;
+        readBack = await readNow();
+        if (readBack) break;
       }
-      set(readBack ? { phase: 'done', message } : { phase: 'held', message: UNSETTLED });
+      // Another athlete is on screen: what was read of this one is from before the answer, so it is dropped,
+      // and the coach's return reads again.
+      if (away() && mounted.current) setRead((current) => (current?.athleteId === athleteId ? null : current));
+      set(readBack || away()
+        ? { phase: 'done', message, version, visit: away() ? null : visit.current }
+        : { phase: 'held', message: UNSETTLED });
     };
 
     const init = {
@@ -196,11 +214,11 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       const answer = await ask(ROUTE, init);
       if (!mounted.current) return false;
       if (answer?.status === 200 && (answer.body.status === 'applied' || answer.body.status === 'already_applied')) {
-        await settle(day === null ? 'Start day removed.' : '');
+        await settle(day === null ? 'Start day removed.' : '', Number(answer.body.start_day_version));
         return true;
       }
       if (answer?.body.code === 'START_DAY_VERSION_CONFLICT') {
-        await settle(CONFLICT);
+        await settle(CONFLICT, Number(answer.body.start_day_version));
         return false;
       }
       if (answer?.body.code === 'SAVE_MADE_BY_ANOTHER_ACCOUNT') {
@@ -209,7 +227,9 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       }
       // Any other refusal settles only the first send: after a re-send, an earlier one may still land.
       if (answer && answer.status >= 400 && answer.status < 500 && sends === 1) {
-        await settle(refusalWords(answer));
+        // The same cause would refuse the read too, so these words stand and nothing is read.
+        if ([401, 403, 404].includes(answer.status)) set({ phase: 'held', message: refusalWords(answer) });
+        else await settle(refusalWords(answer), item.start_day_version);
         return false;
       }
     }
@@ -218,7 +238,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   };
 
   const current = read?.athleteId === athleteId && gaps.length > 0 ? read : null;
-  return { items: current?.items ?? null, unreadable: current?.items === null, canSave: Boolean(current?.account) && typeof globalThis.crypto?.randomUUID === 'function', saves, save };
+  return { items: current?.items ?? null, visit: current?.visit ?? null, unreadable: current?.items === null, canSave: Boolean(current?.account) && typeof globalThis.crypto?.randomUUID === 'function', saves, save };
 }
 
 export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
@@ -227,35 +247,50 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
   startDays: ReturnType<typeof useGapStartDays>;
 }>) {
   const [draft, setDraft] = useState<string | null>(null);
+  const dayField = useRef<HTMLInputElement | null>(null);
+  const refocus = useRef(false);
   const item = startDays.items?.find((entry) => entry.gap_id === gapId);
   const state = startDays.saves[gapId];
   const unsettled = state?.phase === 'sending' || state?.phase === 'held';
+  const off = !item || unsettled || item.change_pending || !startDays.canSave;
+
+  // A save turns off (or removes) the button that had the focus; the date field takes it once the control is back.
+  useEffect(() => {
+    if (off || !refocus.current) return;
+    refocus.current = false;
+    if (document.activeElement === document.body) dayField.current?.focus();
+  }, [off]);
+
   if (!item) {
     return state?.phase === 'held'
       ? <p role="status" className="t-body mt-[var(--s2)] text-[color:var(--bone-200)]">{state.message}</p>
       : null;
   }
 
-  const off = unsettled || item.change_pending || !startDays.canSave;
   const shown = unsettled || item.change_pending ? null : item.start_day;
   const value = draft ?? shown ?? '';
   const stored = shown ? `Start day: ${formatGymDay(shown)}${item.start_day_changed ? ' (changed)' : ''}.` : '';
+  const said = state?.phase === 'done' && state.version === item.start_day_version
+    && (state.visit === null || state.visit === startDays.visit) ? state.message : '';
   const line = state?.phase === 'sending' ? 'Reading...'
     : state?.phase === 'held' ? state.message
       : item.change_pending ? 'A start-day change is pending confirmation.'
-        : [state?.message, stored, startDays.canSave ? '' : CANNOT_SAVE].filter(Boolean).join(' ');
+        : [said, stored, startDays.canSave ? '' : CANNOT_SAVE].filter(Boolean).join(' ');
   const send = async (day: string | null) => {
+    refocus.current = true;
     if (await startDays.save(item, day)) setDraft(null);
   };
 
   return (
     <div data-surface="kiosk" className="mt-[var(--s3)]" data-testid={`gap-start-day-${gapId}`}>
       <div className="field">
-        <label htmlFor={`start-day-${gapId}`} className="t-label">First day the work was done</label>
+        <label htmlFor={`start-day-${gapId}`} className="t-label" style={{ color: 'var(--bone-200)' }}>First day the work was done</label>
         <input
           id={`start-day-${gapId}`}
+          ref={dayField}
           type="date"
           className="input"
+          style={{ minHeight: 'var(--tap)', colorScheme: 'dark' }}
           aria-label={`First day the work was done: ${gapName}`}
           aria-describedby={`start-day-help-${gapId}`}
           min={item.evaluation_day}
