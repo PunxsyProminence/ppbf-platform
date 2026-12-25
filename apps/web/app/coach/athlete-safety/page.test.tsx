@@ -1760,6 +1760,53 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('▲clearance expired');
         });
 
+        test('nor by its failure', async () => {
+          await advance(55_000);
+          clearanceReplies([8_000, notCleared], [5_000, { ok: false }]);
+          await comeBack();
+          await advance(5_000); // the end-date read goes out
+          await advance(3_000);
+          expect(badgeText()).toBe('✕not cleared');
+          await advance(2_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test('nor when that read fails after a minute', async () => {
+          const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
+          clearanceReplies([35_000, lapsed], [60_000, { ok: false }]);
+          await advance(60_000);
+          await advance(30_000);
+          await advance(5_000);
+          expect(badgeText()).toBe('▲clearance expired');
+          await advance(60_000);
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
+        test('but a newer answer from a read already out is shown: "expired", then "not cleared"', async () => {
+          clearanceReplies([35_000, { ...until(FIRST_END), effectiveStatus: 'cleared_expired' }], [20_000, notCleared]);
+          await advance(60_000);
+          await advance(30_000);
+          await advance(5_000);
+          expect(badgeText()).toBe('▲clearance expired');
+          await advance(15_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test('that silence still counts against an older return read: it does not put "cleared" back', async () => {
+          clearanceReplies([4_000, until('2026-10-01 17:01:10+00')], [11_000, notCleared], [25_000, noEnd], [null, null]);
+          await advance(58_000);
+          await comeBack(); // answers at 62 with an end date of 70
+          await advance(2_000); // the end-date read of 60 goes out; answers "not cleared" at 71
+          await advance(2_000);
+          await advance(3_000);
+          await comeBack(); // at 65; answers "cleared" at 90
+          await advance(5_000); // the end-date read of 70 goes out, and is never answered
+          await advance(1_000);
+          expect(badgeText()).toBe('✕not cleared');
+          await advance(20_000);
+          expect(badgeText()).not.toBe('✓cleared');
+        });
+
         test('after "expired" then a newer "cleared", a still newer end-date read left silent is said as unread', async () => {
           const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
           clearanceReplies([31_000, lapsed], [12_000, until('2026-12-01 17:00:00+00')]);

@@ -220,7 +220,7 @@ function answeredPastItsEnd(answer: ClearanceReading, askedAt: number): boolean 
   return answer.clearance === 'cleared' && endHasPassed(answer) && askedAt < new Date(answer.ends_at ?? '').getTime();
 }
 
-/** The time of a reading's last answer, with its day: a tablet can be left open overnight. */
+/** When a reading's last answered read was sent, with its day: a tablet can be left open overnight. */
 function notCheckedSince(what: string, answeredAt: number): string {
   return `${what} not checked since ${formatGymDateTimeShort(new Date(answeredAt).toISOString())}.`;
 }
@@ -272,8 +272,8 @@ async function withinLimit<T>(run: (signal: AbortSignal) => Promise<T>): Promise
  *
  * A RE-READ ON RETURN WITH NO ANSWER (REREAD-6, 21E-F4). A hold or clearance
  * already on screen is said as unread once its re-read fails or has gone
- * READ_WAIT_MS with no answer, with "not checked since" the time of its last
- * answer, on every path. The wait runs from the first unanswered read, so
+ * READ_WAIT_MS with no answer, with "not checked since" the time its last
+ * answered read was sent, on every path. The wait runs from the first unanswered read, so
  * coming back again and again cannot keep an old reading up. The next answer
  * takes the line away.
  *
@@ -303,7 +303,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // ahead can date it after). Any later return read may, so the rules cannot shut every answer out between them.
   const endDateOverdue = useRef({ seq: 0, end: 0 });
   // The newest read sent when an answer that is not "cleared" was put on screen (0: "cleared" is). An end-date read
-  // already out by then may not bring "cleared" back, and its silence does not take that answer down.
+  // already out by then may not bring "cleared" back, and its silence or failure does not take that answer down.
   const notClearedSeq = useRef(0);
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
@@ -396,8 +396,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       // comes later, is still shown.
       const overdue = setTimeout(() => {
         reads.overdues.delete(overdue);
-        if (!reads.live || clearanceShownSeq.current >= seq || seq <= notClearedSeq.current) return;
+        if (!reads.live || clearanceShownSeq.current >= seq) return;
         endDateOverdue.current = { seq, end: new Date(endsAt).getTime() };
+        if (seq <= notClearedSeq.current) return;
         setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       }, READ_WAIT_MS);
       reads.overdues.add(overdue);
@@ -405,7 +406,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         clearTimeout(overdue);
         reads.overdues.delete(overdue);
         if (!reads.live || seq <= clearanceShownSeq.current) return;
-        if (reading.clearance === 'cleared' && (seq < returnOverdueSeq.current || seq <= notClearedSeq.current)) return;
+        if (reading.clearance === 'cleared' && seq < returnOverdueSeq.current) return;
+        if (seq <= notClearedSeq.current && (reading.clearance === 'cleared' || reading.clearance === 'unavailable')) return;
         clearanceShownSeq.current = seq;
         showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading, askedAt);
       });
