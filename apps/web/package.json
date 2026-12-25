@@ -938,8 +938,8 @@
     "@azure/storage-blob": "^12.34.0",
     "googleapis": "^190.0.0",
     "gym-tv-timer": "github:PunxsyProminence/gym-tv-timer#d24b44d123cf31b42699ee150d219479106ec474",
-    "jose": "^6.2.19",
-    "next": "16.4.6",
+    "jose": "^6.3.1",
+    "next": "16.5.3",
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
@@ -950,11 +950,11 @@
     "web-push": "3.6.7"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
-    "@testing-library/react": "^16.3.2",
+    "@testing-library/react": "^16.3.3",
     "@types/jest": "^30.0.0",
     "@types/node": "^22",
     "@types/pdfkit": "^0.17.7",
@@ -965,13 +965,13 @@
     "csv-parse": "^7.0.3",
     "embedded-postgres": "18.4.0-beta.17",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.3",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
     "jsqr": "^1.4.0",
     "tailwindcss": "^4.3.5",
     "ts-jest": "^29.4.15",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }
