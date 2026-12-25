@@ -10223,7 +10223,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. goals/route.ts role gate; access on the payload athlete; audit write.",
+    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. An optional request_key makes a repeated send return the goal it already made (A-013c), looked up under the gym and the athlete already authorized. goals/route.ts role gate; access on the payload athlete; audit write in the same transaction.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

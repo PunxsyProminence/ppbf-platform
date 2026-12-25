@@ -122,8 +122,14 @@ export async function insertAthleteIfAbsent(organizationId: string, payload: Pil
   return inserted.length > 0;
 }
 
+// Every column of pilot.goals except request_key, which is between one send and
+// its retry and is no reader's business (A-013c). Named, so the full rows
+// goals/list and goals/get send an athlete or a coach stay as they were.
+const GOAL_COLUMNS = 'organization_id, goal_id, athlete_id, title, target_date, metric, status, created_at, updated_at, '
+  + 'goal_kind, own_words, why_it_matters, set_by_role, reached_at, category, progress_percent';
+
 export async function getGoalById(organizationId: string, goalId: string): Promise<PilotGoal | null> {
-  return queryOne<PilotGoal>('select * from pilot.goals where organization_id = $1 and goal_id = $2', [organizationId, goalId]);
+  return queryOne<PilotGoal>(`select ${GOAL_COLUMNS} from pilot.goals where organization_id = $1 and goal_id = $2`, [organizationId, goalId]);
 }
 
 // Whole-record semantics, the same as every other field here: what the payload
@@ -156,11 +162,115 @@ export type WriteOwnerGuard =
   | { readonly mode: 'create' }
   | { readonly mode: 'update'; readonly expectedAthleteId: string };
 
+export interface GoalCreateOptions {
+  /** The request's key, when it sent one. See ONE ENTRY, ONE GOAL. */
+  readonly requestKey?: string | null;
+  /**
+   * Runs in the SAME transaction as a goal this call wrote, after it (the
+   * route's audit row), so both commit or neither does. Not run on a replay:
+   * the send that wrote the goal ran it.
+   */
+  readonly afterWrite?: (client: PoolClient) => Promise<void>;
+}
+
+/** The goal the call left stored: the one it wrote, or the one an earlier send of its key did. */
+export interface GoalWriteResult {
+  readonly goalId: string;
+  readonly replayed: boolean;
+}
+
+/**
+ * ONE ENTRY, ONE GOAL (A-013c). A create may carry a request key: a random id
+ * the page makes for one entry and sends again on every retry of it. The key
+ * names at most one goal of an athlete in a gym (pilot_goals_one_per_request_key),
+ * and another send of it writes nothing and is answered with that goal's id.
+ *
+ * The write comes first and the lookup second, with no read before the write.
+ * Two sends at once meet at the unique index: the second waits there until the
+ * first ends, then writes only if the first did not commit. The lookup is a new
+ * statement, so at READ COMMITTED it sees what the first one committed.
+ *
+ * The stored goal counts as this send only when every field the athlete enters
+ * is the same; a goal changed since is refused too (409, GOAL_REQUEST_KEY_REUSED,
+ * nothing written), as an injury's key is (athleteInjuries.ts). created_at and
+ * updated_at are clock stamps, not entries, and are not compared.
+ */
+async function goalOfRequestKey(
+  client: PoolClient,
+  organizationId: string,
+  payload: PilotGoal,
+  requestKey: string,
+): Promise<string | null> {
+  const found = await client.query<{ goal_id: string; same_entry: boolean }>(
+    `select goal_id,
+            (title = $4 and target_date is not distinct from $5::date and metric = $6 and status = $7
+             and category is not distinct from $8 and progress_percent is not distinct from $9::integer) as same_entry
+       from pilot.goals
+      where organization_id = $1 and athlete_id = $2 and request_key = $3`,
+    [
+      organizationId, payload.athlete_id, requestKey, payload.title, payload.target_date,
+      payload.metric, payload.status, payload.category, payload.progress_percent,
+    ],
+  );
+  const stored = found.rows[0];
+  if (!stored) return null;
+  if (!stored.same_entry) {
+    throw new ConflictError(
+      'This save was already used for a goal that is different now. Nothing new was saved.',
+      'GOAL_REQUEST_KEY_REUSED',
+    );
+  }
+  return stored.goal_id;
+}
+
+async function createGoal(
+  client: PoolClient,
+  organizationId: string,
+  payload: PilotGoal,
+  options: GoalCreateOptions,
+): Promise<GoalWriteResult> {
+  const requestKey = options.requestKey ?? null;
+  // request_key is named only when the request sent one, so a create without a
+  // key is the statement it always was. With one, the conflict target is left
+  // out so that the key's index is covered as well as the primary key.
+  const inserted = await client.query<{ goal_id: string }>(
+    `insert into pilot.goals (organization_id, goal_id, athlete_id, title, target_date, metric, status, category, progress_percent, created_at, updated_at${requestKey === null ? '' : ', request_key'})
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11${requestKey === null ? '' : ',$12'})
+     on conflict ${requestKey === null ? '(organization_id, goal_id) ' : ''}do nothing
+     returning goal_id`,
+    [
+      organizationId,
+      payload.goal_id,
+      payload.athlete_id,
+      payload.title,
+      payload.target_date,
+      payload.metric,
+      payload.status,
+      payload.category,
+      payload.progress_percent,
+      payload.created_at,
+      payload.updated_at,
+      ...(requestKey === null ? [] : [requestKey]),
+    ],
+  );
+  if (inserted.rows.length > 0) {
+    await options.afterWrite?.(client);
+    return { goalId: payload.goal_id, replayed: false };
+  }
+  const earlier = requestKey === null ? null : await goalOfRequestKey(client, organizationId, payload, requestKey);
+  if (earlier === null) {
+    throw new ConflictError('A goal with that id already exists. Reload before creating it again.');
+  }
+  return { goalId: earlier, replayed: true };
+}
+
+/** `create` options are read in create mode only; an update never touches a goal's request key. */
 export async function upsertGoal(
   organizationId: string,
   payload: PilotGoal,
   guard: WriteOwnerGuard,
-): Promise<void> {
+  create: GoalCreateOptions = {},
+): Promise<GoalWriteResult> {
   if (guard.mode === 'update') {
     const updated = await query<{ goal_id: string }>(
       `update pilot.goals
@@ -191,31 +301,10 @@ export async function upsertGoal(
     if (updated.length === 0) {
       throw new ConflictError('This goal changed before the update was applied. Reload it and try again.');
     }
-    return;
+    return { goalId: payload.goal_id, replayed: false };
   }
 
-  const inserted = await query<{ goal_id: string }>(
-    `insert into pilot.goals (organization_id, goal_id, athlete_id, title, target_date, metric, status, category, progress_percent, created_at, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-     on conflict (organization_id, goal_id) do nothing
-     returning goal_id`,
-    [
-      organizationId,
-      payload.goal_id,
-      payload.athlete_id,
-      payload.title,
-      payload.target_date,
-      payload.metric,
-      payload.status,
-      payload.category,
-      payload.progress_percent,
-      payload.created_at,
-      payload.updated_at,
-    ],
-  );
-  if (inserted.length === 0) {
-    throw new ConflictError('A goal with that id already exists. Reload before creating it again.');
-  }
+  return withTransaction((client) => createGoal(client, organizationId, payload, create));
 }
 
 export async function getSessionById(organizationId: string, sessionId: string): Promise<PilotSessionRecord | null> {
@@ -639,7 +728,7 @@ export async function getGoalsByAthlete(
 ): Promise<PilotGoal[]> {
   if (!page) {
     return query<PilotGoal>(
-      'select * from pilot.goals where organization_id = $1 and athlete_id = $2 order by created_at desc',
+      `select ${GOAL_COLUMNS} from pilot.goals where organization_id = $1 and athlete_id = $2 order by created_at desc`,
       [organizationId, athleteId]
     );
   }
@@ -647,7 +736,7 @@ export async function getGoalsByAthlete(
   // so the page limit counts only the rows it returns.
   const kind = page.smartOnly ? " and goal_kind <> 'own_words'" : '';
   return query<PilotGoal>(
-    `select * from pilot.goals where organization_id = $1 and athlete_id = $2${kind} order by created_at desc limit $3 offset $4`,
+    `select ${GOAL_COLUMNS} from pilot.goals where organization_id = $1 and athlete_id = $2${kind} order by created_at desc limit $3 offset $4`,
     [organizationId, athleteId, page.limit, page.offset ?? 0]
   );
 }
