@@ -501,7 +501,7 @@ describe('the save key belongs to one test date', () => {
     expect(line()).toBe('');
   });
 
-  test('after a reload the box opens on the unanswered date, the line shows before any press, and a press saves nothing on today', async () => {
+  test('after a reload the box opens on the unanswered date, the line shows before any press, and the retry saves nothing on today', async () => {
     saveAnswers = [new Error('network')];
     const first = render(<TestDayPage />);
     await act(async () => {});
@@ -521,6 +521,9 @@ describe('the save key belongs to one test date', () => {
     const [a, b] = sent();
     expect(b).toEqual(a);
     expect(sent()).toHaveLength(2);
+    // Finished, but the box is still on the past date: the page goes on saying so until the coach picks one.
+    expect(line()).toMatch(/^The test date is still set to 0?9\/0?1\/2026\. For another day, change the test date first\.$/);
+    pickDate(String(gymDayIso()));
     expect(line()).toBe('');
   });
 
@@ -534,6 +537,28 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-03');
     expect(line()).toMatch(/0?9\/0?1\/2026, 0?9\/0?2\/2026 got no answer .* choose each of those test dates/);
+  });
+
+  test('a conflict on the date the page opened on names that date, and the page still says the box is set to it', async () => {
+    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
+    saveAnswers = [respond(409, { error: 'Other numbers.' })];
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '152.4');
+    await pressSave();
+    expect(screen.getByRole('alert').textContent).toMatch(/enter only the missing boxes for 0?9\/0?1\/2026 again\.$/);
+    expect(line()).toMatch(/^The test date is still set to 0?9\/0?1\/2026\./);
+  });
+
+  test.each(['2999-01-01', '1999-12-31'])('a date the server never records (%s) is caught on the screen, and is not opened on', async (day) => {
+    window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({ [day]: { key: 'old-key', uncertain: true } }));
+    await renderPage();
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
+    expect(line()).toBe('');
+    pickDate(day);
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(screen.getByRole('alert').textContent).toBe('The test date must be from the year 2000 up to today. Nothing was sent.');
+    expect(sent()).toHaveLength(0);
   });
 
   test('with two unanswered dates a reload opens on the earliest and names the other', async () => {
@@ -797,7 +822,7 @@ describe('Whose numbers: one class, or everyone', () => {
     await pressSave();
     type('Ana Boxer: Height (cm)', '152.4');
     await pressSave();
-    expect(screen.getByRole('alert').textContent).toMatch(/enter only the missing boxes again/);
+    expect(screen.getByRole('alert').textContent).toMatch(/enter only the missing boxes for \S+ again/);
     expect((screen.getByLabelText('Whose numbers') as HTMLSelectElement).value).toBe('');
     expect(listed()).toEqual(['Ana Boxer', 'Ben Boxer']);
   });

@@ -29,7 +29,8 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // answer it from the first date's save. An unanswered date keeps its key while
 // other dates are pressed, so going back to it is still the same save. The page
 // opens on an unanswered date, not today, and says so before any press, so that
-// retyping after a reload cannot put the same numbers on a second date.
+// retyping after a reload cannot put the same numbers on a second date. It goes
+// on saying so after that save is settled, until the coach changes the date.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -139,7 +140,7 @@ function readPending(): PendingByDate {
     // A record from before dates were kept has no date to match, so it is not reused. Every answer
     // that settles a save removes its entry, so one still stored here was never answered.
     return Object.fromEntries(Object.entries(parsed ?? {})
-      .filter(([day, entry]) => isCompleteDay(day) && typeof entry?.key === 'string' && entry.key !== '')
+      .filter(([day, entry]) => isRecordableDay(day) && typeof entry?.key === 'string' && entry.key !== '')
       .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true }]));
   } catch {
     return {};
@@ -187,6 +188,12 @@ function isCompleteDay(value: string): boolean {
   return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
+/** The dates the server records for (testDay.ts parseTestDate): 2000-01-01 to today at the gym. */
+function isRecordableDay(value: string): boolean {
+  const today = gymDayIso();
+  return isCompleteDay(value) && value >= '2000-01-01' && (!today || value <= today);
+}
+
 function TestDayForm() {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -198,6 +205,8 @@ function TestDayForm() {
   const [unanswered, setUnanswered] = useState<string[]>(() => unansweredIn(readPending()));
   // The earliest unanswered date first; finishing or changing it is the coach's choice.
   const [date, setDate] = useState(() => unanswered[0] ?? gymDayIso() ?? '');
+  // The date is still the unanswered one the page opened on, not one the coach chose.
+  const [openedOnUnanswered, setOpenedOnUnanswered] = useState(() => unanswered.length > 0);
   const setPending = (day: string, value: Pending | null) => {
     // Over what is stored now: an earlier copy of this page may still be settling its own date.
     const next = { ...readPending(), ...pending.current };
@@ -300,6 +309,11 @@ function TestDayForm() {
       setMessage({ kind: 'refused', text: 'Choose the test date first. Nothing was sent.' });
       return;
     }
+    // Checked here first, like the boxes: a date the server always refuses could never be finished.
+    if (!isRecordableDay(date)) {
+      setMessage({ kind: 'refused', text: 'The test date must be from the year 2000 up to today. Nothing was sent.' });
+      return;
+    }
     const rows: Array<Record<string, unknown>> = [];
     for (const athlete of roster) {
       const typed = cells[athlete.athlete_id] ?? {};
@@ -380,7 +394,7 @@ function TestDayForm() {
         setMessage({
           kind: 'refused',
           text: `${refusalWords({ error: payload?.error, status: 409 }, {}, 'An earlier press already saved this test day. The first numbers are kept.')} `
-            + 'Anything you added or changed after that press was not saved: enter only the missing boxes again.',
+            + 'Anything you added or changed after that press was not saved: enter only the missing boxes for ' + `${dayWords(date)} again.`,
         });
         return;
       }
@@ -411,7 +425,10 @@ function TestDayForm() {
           value={date}
           max={gymDayIso() ?? undefined}
           disabled={busy}
-          onChange={(event) => setDate(event.target.value)}
+          onChange={(event) => {
+            setDate(event.target.value);
+            setOpenedOnUnanswered(false);
+          }}
           className="input input--kiosk"
         />
       </label>
@@ -423,10 +440,13 @@ function TestDayForm() {
               + 'enter its numbers again and press Save test day. For another day, change the test date first.'}
           </p>
         ) : null}
+        {roster && openedOnUnanswered && !unanswered.includes(date) ? (
+          <p className="t-body">{`The test date is still set to ${dayWords(date)}. For another day, change the test date first.`}</p>
+        ) : null}
         {roster && otherUnanswered.length > 0 ? (
           <p className="t-body">
             {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
-              + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day.`}
+              + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day. If you chose that date by mistake, do not save on it again.`}
           </p>
         ) : null}
       </div>
