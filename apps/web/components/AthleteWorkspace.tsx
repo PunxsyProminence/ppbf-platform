@@ -2785,6 +2785,9 @@ export default function AthleteWorkspace() {
     createdAt: string;
   } | null>(null);
 
+  // Counts Cancel presses, so a retry still reading the list sends nothing after one.
+  const goalCancelsRef = useRef(0);
+
   /* The stored goal's id; null when the whole list was read and it is not in
      it; 'unknown' when the list could not be read or holds a row that cannot
      be checked; `refused` when the server would not show it to this sign-in.
@@ -2937,6 +2940,7 @@ export default function AthleteWorkspace() {
     try {
       // An earlier send with no answer may have landed since: look before sending.
       if (unconfirmed) {
+        const cancels = goalCancelsRef.current;
         const earlierId = await findSentGoal(unconfirmed);
         if (await dropped()) return;
         if (typeof earlierId === 'object' && earlierId !== null) {
@@ -2958,6 +2962,7 @@ export default function AthleteWorkspace() {
           }
           return;
         }
+        if (goalCancelsRef.current !== cancels) return;
       }
 
       const response = await fetch(`${apiBase()}/api/pilot/goals`, {
@@ -5123,8 +5128,15 @@ export default function AthleteWorkspace() {
                     </button>
                     <button
                       onClick={() => {
-                        // Given up on: the same goal typed again is a new one.
-                        unconfirmedGoalRef.current = null;
+                        goalCancelsRef.current += 1;
+                        // An unanswered send is given up on: forget it and empty
+                        // the form, so only a goal typed again is sent again.
+                        if (unconfirmedGoalRef.current) {
+                          unconfirmedGoalRef.current = null;
+                          setNewGoalTitle('');
+                          setNewGoalTargetDate('');
+                          setNewGoalSuccessMetric('');
+                        }
                         setShowGoalForm(false);
                       }}
                       className="btn btn--kiosk btn--ghost flex-1"

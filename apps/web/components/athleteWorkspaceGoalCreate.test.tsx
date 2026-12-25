@@ -429,10 +429,40 @@ describe('sends that are a new goal, and sends that are not', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
     listAnswer = 'ok';
     reply = 'ok';
+    // The form is empty, so one press cannot send the old goal a second time.
+    expect((screen.getByLabelText('Goal title') as HTMLInputElement).value).toBe('');
+    await pressCreate();
+    expect(creates()).toHaveLength(1);
+
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Land the jab' } });
+    fireEvent.change(screen.getByLabelText('Goal target date'), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
     await pressCreate();
 
     expect(await screen.findByText(SAVED)).toBeTruthy();
     expect(creates()).toHaveLength(2);
+  });
+
+  test('Cancel with nothing unanswered keeps what was typed, as before', async () => {
+    await openGoalForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    expect((screen.getByLabelText('Goal title') as HTMLInputElement).value).toBe('Land the jab');
+  });
+
+  test('Cancel while the read before a retry is out: nothing is sent after it', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    reply = 'ok';
+    onList = () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); };
+    await pressCreate();
+
+    await act(async () => { await Promise.resolve(); });
+    expect(creates()).toHaveLength(1);
+    expect(stored).toHaveLength(0);
   });
 
   test.each([
