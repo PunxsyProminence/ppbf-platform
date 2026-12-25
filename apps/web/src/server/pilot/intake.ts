@@ -13,7 +13,7 @@ import type { PilotAthlete, PilotRole } from './contracts';
 import { query, queryOne, withTransaction } from './db';
 import { accountDeletedSql, isDeletedAccount } from './deletedAccountSignIn';
 import { upsertAthlete } from './entities';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, ValidationError, loginHeldElsewhereReason } from './errors';
 import {
   listFamilyGuardians,
   listFamilyWaivers,
@@ -1835,7 +1835,8 @@ export function intakeDocumentColumnsForReader(role: PilotRole): string[] {
  * writes. createOrUpdateAthleteAccount's own cross-organization refusal was
  * therefore a 409 ("Account already exists in another organization") that
  * landed only after upsertAthlete had written the athlete record. Here it is
- * refused first, as a 403, with the message provisioning uses elsewhere.
+ * refused first, and the platform owner's login with it, as the typed error
+ * review-action turns into the one neutral 403.
  *
  * createOrUpdateAthleteAccount's update branch sets role athlete, sets
  * athlete_id to the promoted athlete, clears the PIN, deactivates the login
@@ -1927,18 +1928,21 @@ export async function assertAthleteAccountIdProvisionable(params: {
   const existing = await readOne<{
     organization_id: string;
     role: PilotRole;
+    is_platform_owner: boolean;
     athlete_id: string | null;
     account_deleted: boolean;
   }>(
     client,
-    `select organization_id, role, athlete_id, ${accountDeletedSql('a')} as account_deleted
+    `select organization_id, role, is_platform_owner, athlete_id, ${accountDeletedSql('a')} as account_deleted
      from pilot.accounts a where account_id = $1`,
     [params.accountId],
   );
 
   if (existing) {
-    if (existing.organization_id !== params.organizationId) {
-      throw new Error('Forbidden: account already exists in another organization');
+    // Before the role is named: the platform owner's login may be homed here.
+    const heldElsewhere = loginHeldElsewhereReason(existing, params.organizationId);
+    if (heldElsewhere) {
+      throw new LoginHeldElsewhereError('Forbidden: account_id is already in use by another identity', heldElsewhere);
     }
 
     if (existing.role !== 'athlete') {

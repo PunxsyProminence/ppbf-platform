@@ -50,6 +50,21 @@ const SEVERITIES = ['low', 'moderate', 'high', 'critical'] as const;
 
 const EMPTY_POST_FORM = { standard_name: '', recognition_kind: '', description: '' };
 
+/* The retry key for one recognise send, or null when this browser cannot make
+   one. randomUUID exists only in a secure context; getRandomValues does not
+   need one. The fallback is the RFC 9562 version 4 layout: random octets, with
+   version 0100 in the top of octet 6 and variant 10 in the top of octet 8. */
+function newRecognitionId(): string | null {
+  const source = globalThis.crypto;
+  if (typeof source?.randomUUID === 'function') return source.randomUUID();
+  if (typeof source?.getRandomValues !== 'function') return null;
+  const octets = source.getRandomValues(new Uint8Array(16));
+  octets[6] = (octets[6] & 0x0f) | 0x40;
+  octets[8] = (octets[8] & 0x3f) | 0x80;
+  const hex = Array.from(octets, (octet) => octet.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 export default function BehaviorStandardsPage() {
   const [standards, setStandards] = useState<StandardRow[]>([]);
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
@@ -177,17 +192,21 @@ export default function BehaviorStandardsPage() {
     }
     const note = recognizeForm.note.trim();
     const sendKey = JSON.stringify([recognizeForm.athlete_id, recognizeForm.standard_id, note]);
-    let recognitionId = recognizeIds.current.get(sendKey);
-    if (!recognitionId && typeof globalThis.crypto?.randomUUID === 'function') {
-      recognitionId = globalThis.crypto.randomUUID();
-      recognizeIds.current.set(sendKey, recognitionId);
+    const failure = 'Unable to record the recognition.';
+    const recognitionId = recognizeIds.current.get(sendKey) ?? newRecognitionId();
+    // Without a retry key a retry could save a second recognition: do not send.
+    if (!recognitionId) {
+      setNotice(null);
+      setErrorMessage(failure);
+      return;
     }
+    recognizeIds.current.set(sendKey, recognitionId);
     const result = await send({
       action: 'recognize',
       ...recognizeForm,
       note,
-      ...(recognitionId ? { recognition_id: recognitionId } : {}),
-    }, 'Unable to record the recognition.');
+      recognition_id: recognitionId,
+    }, failure);
     if (!result) return;
     recognizeIds.current.delete(sendKey);
     setRecognizeForm({ standard_id: '', athlete_id: '', note: '' });
