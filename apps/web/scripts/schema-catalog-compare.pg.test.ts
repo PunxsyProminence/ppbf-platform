@@ -105,6 +105,9 @@ type Started = { child: ChildProcessByStdio<null, null, Readable>; stderr: () =>
 const started: Started[] = [];
 const slow = (seconds: number) => tree(BASE, [['slow', `select pg_sleep(${seconds});`]]);
 
+/** The script's exit code, or 'still running' when it has none after 40 seconds: a hang fails its own case. */
+const exitOf = (s: Started) => Promise.race([s.exited, new Promise<string>((r) => { setTimeout(r, 40_000, 'still running').unref(); })]);
+
 /** Starts the script on a tree with a slow migration, for a signal to stop. */
 const start = (nodeArgs: string[] = [], seconds = 30) => startNode([...nodeArgs, SCRIPT, '--pg', adminUrl(), '--older', tree(BASE), '--newer', slow(seconds)]);
 
@@ -668,6 +671,74 @@ describe('refusals (exit 2), never a guess', () => {
         expect(await left(admin)).toEqual([]);
         expect(s.stderr()).not.toContain('could not drop');
       } finally {
+        await locker.end();
+      }
+    });
+  });
+
+  /** Lets a stopped server process go on, unless it has ended. */
+  const resume = (pid: number) => { try { if (pid) process.kill(pid, 'SIGCONT'); } catch { /* gone */ } };
+
+  // A stopped server process is what a session that does not end, or a query that is never answered, looks like.
+  test.each([
+    ['ends late', true],
+    ['does not end', false],
+  ])('a signal during a create database whose session %s when terminated: dropped only once it is gone', async (_, resumes) => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      let pid = 0;
+      try {
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        const s = start();
+        await waitFor('create database waiting on the lock', async () => { pid = (await active(admin, 'create database goback%', true))[0]?.pid ?? 0; return pid > 0; });
+        process.kill(pid, 'SIGSTOP');
+        s.child.kill('SIGTERM');
+        const terminating = async () => (await active(admin, 'select pg_terminate_backend%')).length;
+        await waitFor('the session being terminated', async () => (await terminating()) === 1);
+        await waitFor('the server giving up on it (false)', async () => (await terminating()) === 0);
+        expect((await active(admin, 'create database goback%')).length).toBe(1);
+        if (resumes) {
+          resume(pid);
+          await locker.query('commit');
+        }
+        expect(await exitOf(s)).toBe(2);
+        expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+        if (resumes) {
+          expect(await left(admin)).toEqual([]);
+          expect(s.stderr()).not.toContain('clean-up incomplete');
+        } else {
+          expect(s.stderr()).toMatch(/clean-up incomplete: the database and role goback_\w+ may be left: its session \(pid \d+\) did not end/);
+        }
+      } finally {
+        resume(pid);
+        await locker.end();
+      }
+    });
+  });
+
+  test.each([
+    ['waits too long', false, 'statement timeout'],
+    ['is never answered', true, 'Query read timeout'],
+  ])('a signal whose own drop %s: exit 2 all the same, and it says what may be left', async (_, stopped, reason) => {
+    await withAdmin(async (admin) => {
+      const locker = new Client({ connectionString: adminUrl() });
+      await locker.connect();
+      let pid = 0;
+      try {
+        const s = start();
+        await waitFor('the slow migration', async () => (await active(admin, 'select pg_sleep(30)%')).length === 1);
+        await locker.query('begin');
+        await locker.query('lock table pg_database in share row exclusive mode');
+        s.child.kill('SIGTERM');
+        await waitFor('the drop waiting on the lock', async () => { pid = (await active(admin, 'drop database %goback%', true))[0]?.pid ?? 0; return pid > 0; });
+        if (stopped) process.kill(pid, 'SIGSTOP');
+        expect(await exitOf(s)).toBe(2);
+        expect(s.stderr()).toMatch(new RegExp(`clean-up incomplete: the database and role goback_\\w+ may be left: .*${reason}`));
+        expect(s.stderr()).toContain('refused: stopped by SIGTERM');
+      } finally {
+        if (stopped) resume(pid);
         await locker.end();
       }
     });

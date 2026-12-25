@@ -336,8 +336,8 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
 }
 
 /** A pg client whose lost connection is an error on its next query, never a crash. */
-function client(connectionString) {
-  const c = new pg.Client({ connectionString, connectionTimeoutMillis: 15000 });
+function client(connectionString, deadlines = {}) {
+  const c = new pg.Client({ connectionString, connectionTimeoutMillis: 15000, ...deadlines });
   c.on('error', () => {});
   return c;
 }
@@ -346,6 +346,19 @@ function client(connectionString) {
 async function dropOwn(admin, name) {
   await admin.query(`drop database if exists ${name} with (force)`).catch(() => {});
   await admin.query(`drop role if exists ${name}`).catch((e) => console.error(`could not drop role ${name}: ${e.message}`));
+}
+
+/**
+ * Ends the server session pid. pg_terminate_backend says false both when its wait ran out and when the session was
+ * already gone, so only the session's absence counts: its transaction is over before it leaves pg_stat_activity.
+ */
+async function endSession(admin, pid) {
+  await admin.query('select pg_terminate_backend($1, 5000)', [pid]);
+  for (let i = 0; i < 50; i += 1) {
+    if (!(await admin.query('select from pg_stat_activity where pid = $1', [pid])).rowCount) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`its session (pid ${pid}) did not end`);
 }
 
 // What is made and not yet dropped, so a signal drops it too. busy is the last create or drop its own connection was
@@ -361,14 +374,18 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     // A copy: a tree the main flow leaves meanwhile, undropped, stays in it.
     for (const own of [...live]) {
       const answered = !own.busy || await Promise.race([own.busy.then(() => true, () => false), new Promise((r) => setTimeout(r, 5000, false))]);
-      const admin = client(own.adminUrl);
+      // The server gives up on a statement after 10 seconds; the client, if the server says nothing, after 12.
+      const admin = client(own.adminUrl, { statement_timeout: 10000, query_timeout: 12000 });
       try {
         await admin.connect();
         // Still waiting (on a lock, say), or its connection lost: end that session, or its create could land after the drops.
-        if (!answered) await admin.query('select pg_terminate_backend($1, 5000)', [own.admin.processID]);
-        await dropOwn(admin, own.name);
-        await admin.end().catch(() => {});
-      } catch { /* the server is gone */ }
+        if (!answered) await endSession(admin, own.admin.processID);
+        await admin.query(`drop database if exists ${own.name} with (force)`);
+        await admin.query(`drop role if exists ${own.name}`);
+      } catch (e) {
+        console.error(`clean-up incomplete: the database and role ${own.name} may be left: ${why(e)}`);
+      }
+      admin.end().catch(() => {}); // not awaited: a server that says nothing would hold it
     }
     console.error(`refused: stopped by ${signal}`);
     process.exit(2);
