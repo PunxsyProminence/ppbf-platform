@@ -12,6 +12,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - The two CRITICAL findings are inside one gym: a family or athlete receiving another child's name and id (F-01, F-11).
 - By the letter of the brief F-04 is also CRITICAL; it was graded HIGH with the reason given and posted to App Overwatch as a CRITICAL question. App Overwatch answered: HIGH.
 - F-01 is fixed on main (PR #3011, App Overwatch's option A), merged while this pull request was open.
+- F-06 and F-13 (PR #3021), F-08 and F-09 (PR #3022) and F-10 (PR #3019) are fixed on main, merged on 2026-12-25 while this pull request was open. Each was built from this file's finding as its own pull request.
 - F-11 is fixed on main (PR #3007), merged while this pull request was open; the owner has ruled its remaining name question (first name and last initial), a separate small PR. Ruled "fix owed", not accepted, with the fixes as separate work outside this pull request: F-02, F-03, F-04 (PR #3012, three routes), F-05, F-14 (App Overwatch) and F-12 (the owner: members only). F-07 is ruled by the owner as intended (on by default), no fix. The answers are PR comments on #2997 and, for F-04's second route, on #3012; each finding quotes its own.
 - The staging-only development sign-in refuses production (section 6).
 - Feature switches: every switch found is off when unset except four, all listed in section 6: SHADOW personalization (F-07), the wall name mode (initials, F-12), the per-gym email-alert tick (sends nothing by itself) and one Library quality gate that is on by design and opens nothing.
@@ -23,14 +24,14 @@ An audit of who can call each API route and what it gives back or changes. It ch
 | F-03 | HIGH | `PATCH /api/pilot/shadow/evidence/review` | The platform owner can approve, reject or complete indexing of a gym document filed against an athlete | yes | RULED; FIX OWED |
 | F-04 | HIGH | `POST /api/pilot/platform/staff`<br>`POST /api/pilot/platform/organizations/memberships`<br>`POST /api/pilot/platform/users/status` | The platform owner can create a parent login linked to a named athlete in any gym, give an existing login the parent role, and switch a parent login back on | yes | RULED; FIX IN PR #3012 |
 | F-05 | HIGH | `POST /api/pilot/platform/athlete-shell` | The platform owner binds a login to an athlete record in any gym and learns whether the athlete id exists and already has a login | yes | RULED; FIX OWED |
-| F-06 | MEDIUM | `POST /api/pilot/safety-flags` | An organization admin can file a safety flag naming an account of another gym; the answer tells whether an account id exists anywhere | no (below HIGH) | not asked |
+| F-06 | MEDIUM | `POST /api/pilot/safety-flags` | An organization admin can file a safety flag naming an account of another gym; the answer tells whether an account id exists anywhere | no (below HIGH) | FIXED ON MAIN by PR #3021 (work item A-009, merged 2026-12-25 as main `bce9a5b`, while this pull request was open) |
 | F-07 | MEDIUM | `GET /api/pilot/shadow/unlocks`<br>`POST /api/pilot/shadow/unlocks` | SHADOW personalization is on by default for a gym and switches itself on per account | no (below HIGH) | RULED B: ON BY DEFAULT IS MEANT; NO FIX |
-| F-08 | LOW | `POST /api/pilot/coach/floor-groups` | add_group stores a coach account id from the request without checking it is a coach of the gym | no (below HIGH) | not asked |
-| F-09 | LOW | `POST /api/pilot/shadow/formulas/observations` | A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row | no (below HIGH) | not asked |
-| F-10 | LOW | `POST /api/pilot/goals/get`<br>`POST /api/pilot/sessions/get`<br>`POST /api/pilot/intake/cases/get`<br>`POST /api/pilot/goals/update`<br>`POST /api/pilot/goals` | Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else | no (below HIGH) | not asked |
+| F-08 | LOW | `POST /api/pilot/coach/floor-groups` | add_group stores a coach account id from the request without checking it is a coach of the gym | no (below HIGH) | FIXED ON MAIN by PR #3022 (work item A-011, merged 2026-12-25 as main `67ba6b5`, while this pull request was open) |
+| F-09 | LOW | `POST /api/pilot/shadow/formulas/observations` | A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row | no (below HIGH) | FIXED ON MAIN by PR #3022 (work item A-011, merged 2026-12-25 as main `67ba6b5`, while this pull request was open) |
+| F-10 | LOW | `POST /api/pilot/goals/get`<br>`POST /api/pilot/sessions/get`<br>`POST /api/pilot/intake/cases/get`<br>`POST /api/pilot/goals/update`<br>`POST /api/pilot/goals` | Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else | no (below HIGH) | FIXED ON MAIN by PR #3019 (work item A-010, merged 2026-12-25 as main `1cebed0`, while this pull request was open) |
 | F-11 | CRITICAL | `GET /api/pilot/achievements/mentorships` | A parent or athlete reading their own mentorship pairings is sent the other child's athlete id, full name and the coach's pairing note | yes | FIXED ON MAIN by PR #3007 (merged 2026-12-24, after this audit's subject commit) |
 | F-12 | MEDIUM | `GET /api/pilot/wall-of-names` | Every signed-in role, board and platform owner included, is sent one entry per child of the gym: initials, the year they joined and whether they still train | no (below HIGH) | RULED A; FIX OWED |
-| F-13 | MEDIUM | `POST /api/pilot/admin/staff`<br>`POST /api/pilot/admin/athlete-accounts` | An organization admin learns whether an email address or account id already holds a login at another gym | no (below HIGH) | not asked |
+| F-13 | MEDIUM | `POST /api/pilot/admin/staff`<br>`POST /api/pilot/admin/athlete-accounts` | An organization admin learns whether an email address or account id already holds a login at another gym | no (below HIGH) | FIXED ON MAIN by PR #3021 (work item A-009, merged 2026-12-25 as main `bce9a5b`, while this pull request was open) |
 | F-14 | MEDIUM | `POST /api/pilot/admin/gym-capabilities` | The platform owner can overwrite any gym's capability switches by naming the gym in the request | no (below HIGH) | RULED; FIX OWED |
 
 ## 2. Scope, method and limits
@@ -166,7 +167,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** In the POST, when `person_account_id` is set, require that account to be homed in or an active member of `principal.organizationId`, and answer one fixed 404 otherwise.
 - **Rule it meets:** Organization separation in code stays (OD-2026-10-06-018); the route comment at `route.ts:204-211` covers coaches only. No ruling found for an admin flagging an account outside the gym.
 - **Notes:** MEDIUM: one bit about another gym (an account id exists), no content. With one gym on the platform today (OD-2026-10-06-018) there is no second gym to probe. INFERRED from the constraint text, not executed: the stored row would also make a hard delete of that account fail (`on delete set null` would leave both subject columns null, which the table's subject check refuses).
-- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
+- **Status with App Overwatch:** FIXED ON MAIN by PR #3021 (work item A-009, merged 2026-12-25 as main `bce9a5b`, while this pull request was open). The fix is a separate pull request built from this finding and reviewed there; this audit did not re-read the fixed routes, so the route table row and the evidence below still describe the route as it was at the subject commit. This finding had no test in this pull request (below HIGH). Whether the fix is deployed is not known to this lane.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-07 (MEDIUM): SHADOW personalization is on by default for a gym and switches itself on per account
@@ -201,7 +202,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. If `acct-x` exists anywhere the group is saved naming it; if not, the request fails. The difference says whether the id exists.
 - **Smallest fix:** In the `add_group` branch, when the field is given, require the account to be an active coach or admin of the session gym and refuse otherwise. The existing `assertActiveCoachAccount` (`apps/web/src/server/pilot/access.ts:183-195`) is the nearest helper, but it accepts only an account whose home gym is this one and whose home role is `coach`, so used as it is it would refuse an organization admin or a coach who belongs through a membership; whether those may run a station is a product point.
 - **Rule it meets:** None found (searched "floor group", "coach_account_id").
-- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
+- **Status with App Overwatch:** FIXED ON MAIN by PR #3022 (work item A-011, merged 2026-12-25 as main `67ba6b5`, while this pull request was open). The fix is a separate pull request built from this finding and reviewed there; this audit did not re-read the fixed routes, so the route table row and the evidence below still describe the route as it was at the subject commit. This finding had no test in this pull request (below HIGH). Whether the fix is deployed is not known to this lane.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-09 (LOW): A correction request tells the caller whether another athlete's observation id is a body-mass or check-in row
@@ -216,7 +217,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. 409 with the body-mass or check-in sentence if it is one of those; 404 otherwise. No value is returned and nothing is written for `ath-2`.
 - **Smallest fix:** Add `and athlete_id = $3` (the body's athlete id, already access-checked) to the lookup at `route.ts:376-378`, as the later lookup at `route.ts:432-434` does.
 - **Rule it meets:** None found; the handler's own rule at `route.ts:381-384` states the intent.
-- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
+- **Status with App Overwatch:** FIXED ON MAIN by PR #3022 (work item A-011, merged 2026-12-25 as main `67ba6b5`, while this pull request was open). The fix is a separate pull request built from this finding and reviewed there; this audit did not re-read the fixed routes, so the route table row and the evidence below still describe the route as it was at the subject commit. This finding had no test in this pull request (below HIGH). Whether the fix is deployed is not known to this lane.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-10 (LOW): Five "by id" routes answer differently for an id that does not exist and an id that belongs to someone else
@@ -235,7 +236,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
   2. The difference says the id exists. No content of the other record is returned.
 - **Smallest fix:** In the three read routes, catch the Forbidden from the access check and answer the same `{found:false}` (or `hiddenNotFound()` in both cases) for athlete and parent callers. In the two goal write routes, answer the stored-owner refusal with the same status and text as the missing-record case.
 - **Rule it meets:** None found. The inventory row for `goals/get` carries the same note.
-- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
+- **Status with App Overwatch:** FIXED ON MAIN by PR #3019 (work item A-010, merged 2026-12-25 as main `1cebed0`, while this pull request was open). A residual is its own work item (A-013): `POST /api/pilot/goals` still takes the new goal's id from the client, so a taken id can be told from an unused one until that lands. The fix is a separate pull request built from this finding and reviewed there; this audit did not re-read the fixed routes, so the route table row and the evidence below still describe the route as it was at the subject commit. This finding had no test in this pull request (below HIGH). Whether the fix is deployed is not known to this lane.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-11 (CRITICAL): A parent or athlete reading their own mentorship pairings is sent the other child's athlete id, full name and the coach's pairing note
@@ -291,7 +292,7 @@ An audit of who can call each API route and what it gives back or changes. It ch
 - **Smallest fix:** Keep the guards; answer both cases with one neutral refusal ("This address cannot be invited here") and log the real reason server-side.
 - **Rule it meets:** Organization separation in code stays (OD-2026-10-06-018). No ruling found on these texts.
 - **Notes:** MEDIUM, the same class as F-06: one bit about another gym, no content. Raised from two questions after review; the email case is the stronger one because an address identifies a person. With one gym on the platform today there is no second gym to probe.
-- **Status with App Overwatch:** Not put as a question; listed for a fix lane to pick up.
+- **Status with App Overwatch:** FIXED ON MAIN by PR #3021 (work item A-009, merged 2026-12-25 as main `bce9a5b`, while this pull request was open). The fix is a separate pull request built from this finding and reviewed there; this audit did not re-read the fixed routes, so the route table row and the evidence below still describe the route as it was at the subject commit. This finding had no test in this pull request (below HIGH). Whether the fix is deployed is not known to this lane.
 - **Test:** none; the brief asks for tests on CRITICAL and HIGH only.
 
 ### F-14 (MEDIUM): The platform owner can overwrite any gym's capability switches by naming the gym in the request
