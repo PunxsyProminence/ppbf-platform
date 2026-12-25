@@ -31,15 +31,24 @@ export async function POST(request: NextRequest) {
     // session revocation for an athlete belongs to that gym's own admin, the
     // same boundary the PIN directory, PIN reset and revoke routes hold.
     //
-    // Scoped deliberately narrowly: this refuses athletes, not the route.
+    // A parent login may be switched OFF here, never ON (audit F-04, App
+    // Overwatch on #3012). Off is the quick cut-off for a compromised login or
+    // a safeguarding concern, and no other route is a direct one. On would
+    // give the login its children back, because its guardian links outlive the
+    // switch-off, and that is gym work: the gym's admin invites the parent
+    // again. The refusal is worded as an athlete's is.
+    //
+    // Scoped deliberately narrowly: this refuses those targets, not the route.
+    // It is the early answer; 'platform' below holds the same rule on both role
+    // rows, under lock, in the transaction that writes.
     const targetRole = await getAccountRoleInOrganization(accountId, organizationId);
-    if (targetRole === 'athlete') {
+    if (targetRole === 'athlete' || (targetRole === 'parent' && body.active_flag)) {
       throw new Error(
-        'Forbidden: an athlete account is administered by their own gym',
+        'Forbidden: athlete and parent accounts are administered by their own gym',
       );
     }
 
-    await setAccountActiveStatus(accountId, organizationId, body.active_flag);
+    await setAccountActiveStatus(accountId, organizationId, body.active_flag, 'platform');
 
     await writePilotAuditEvent({
       event_type: 'update',

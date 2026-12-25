@@ -1707,7 +1707,8 @@ export async function setOrganizationStatus(
 /**
  * The role an account holds in a gym, or null if it holds none there.
  *
- * Used to keep the platform tier off athlete accounts. A platform owner
+ * Used to keep the platform tier off athlete accounts, and from switching a
+ * parent login on. A platform owner
  * suspending a compromised staff account is legitimate cross-gym operation; a
  * platform owner deactivating a child and revoking their sessions is the thing
  * the PIN directory, PIN reset and revoke routes all already refuse.
@@ -1734,8 +1735,38 @@ export async function getAccountRoleInOrganization(
 export const ATHLETE_NOT_ACTIVATED_REFUSAL =
   'This athlete has not activated their sign-in yet, so there is nothing to switch off.';
 
-export async function setAccountActiveStatus(accountId: string, organizationId: string, activeFlag: boolean): Promise<void> {
+/**
+ * `caller: 'platform'` holds the platform owner's limits in this transaction
+ * (audit F-04, App Overwatch on #3012): an athlete's login in neither
+ * direction, and a parent's off but never on, because on returns its children.
+ * Both rows are read, because a session takes its role from the membership and
+ * the two can disagree; and under lock, so a role changed after the route's own
+ * read is still seen.
+ */
+export async function setAccountActiveStatus(
+  accountId: string,
+  organizationId: string,
+  activeFlag: boolean,
+  caller?: 'platform',
+): Promise<void> {
   await withTransaction(async (client) => {
+    if (caller === 'platform') {
+      // The account row, then its membership: the order every writer here
+      // takes. `for no key update` is the lock the updates below take.
+      const account = await client.query<{ role: PilotRole }>(
+        'select role from pilot.accounts where account_id = $1 and organization_id = $2 for no key update',
+        [accountId, organizationId],
+      );
+      const membership = await client.query<{ role: PilotRole }>(
+        'select role from pilot.organization_memberships where account_id = $1 and organization_id = $2 for no key update',
+        [accountId, organizationId],
+      );
+      const roles = [...account.rows, ...membership.rows].map((row) => row.role);
+      if (roles.includes('athlete') || (activeFlag && roles.includes('parent'))) {
+        throw new Error('Forbidden: athlete and parent accounts are administered by their own gym');
+      }
+    }
+
     // A deleted login is changed in neither direction (OD-2026-09-30-004 e2):
     // activating it left it shown as active while sign-in refused it.
     //
@@ -1744,9 +1775,10 @@ export async function setAccountActiveStatus(accountId: string, organizationId: 
     // between the caller's read and this write is still refused. Every other
     // role passes the condition unchanged.
     //
-    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken,
-    // the same first lock activation-code issuance, redemption, PIN reset and
-    // deletion take before they touch the account's codes (activation.ts).
+    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken
+    // (for a platform caller, the read above already took it), the same first
+    // lock activation-code issuance, redemption, PIN reset and deletion take
+    // before they touch the account's codes (activation.ts).
     const rows = await client.query<{ account_id: string; role: PilotRole }>(
       `update pilot.accounts a
        set active_flag = $3,
