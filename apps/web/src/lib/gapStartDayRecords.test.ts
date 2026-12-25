@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { TextEncoder } from 'node:util';
 
+import { endThisSession } from './signOut';
 import { accountTag, dropStartDayRecord, dropStartDayRecords, keepStartDayRecord, startDayRecordsFor } from './gapStartDayRecords';
 
 const record = (gap_id: string) => ({
@@ -46,4 +47,26 @@ test('another account drops every record but its own; a sign-out drops them all,
   expect(startDayRecordsFor('tag-b', 'ath-1')).toHaveLength(1);
   dropStartDayRecords();
   expect(Object.keys({ ...window.sessionStorage })).toEqual(['another.feature']);
+});
+
+describe('a confirmed sign-out clears them (design section 3)', () => {
+  const answering = (status: number) => (async () => ({ ok: status < 400, status })) as unknown as typeof fetch;
+
+  test.each([[200, true, 0], [401, true, 0], [500, false, 1]])('a sign-out answered %i is done: %s, and %i records are left', async (status, done, left) => {
+    keepStartDayRecord('tag-a', 'ath-1', record('gap-1'));
+    expect(await endThisSession(answering(status))).toBe(done);
+    expect(startDayRecordsFor('tag-a', 'ath-1')).toHaveLength(left);
+  });
+
+  test('a sign-out with no answer leaves them', async () => {
+    keepStartDayRecord('tag-a', 'ath-1', record('gap-1'));
+    expect(await endThisSession((async () => { throw new TypeError('network'); }) as unknown as typeof fetch)).toBe(false);
+    expect(startDayRecordsFor('tag-a', 'ath-1')).toHaveLength(1);
+  });
+
+  test('storage that cannot be cleared does not change the sign-out', async () => {
+    const blocked = jest.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); });
+    expect(await endThisSession(answering(200))).toBe(true);
+    blocked.mockRestore();
+  });
 });

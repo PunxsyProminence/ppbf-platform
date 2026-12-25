@@ -810,9 +810,14 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     await show();
     await saveDay();
     await reload();
-    await pass(120_000);
+    // Sent once by itself, under the same request id, and then it is the coach's choice.
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
     expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+    await pass(120_000);
+    expect(sent).toHaveLength(2);
     const before = sent.length;
+    writes = ['hangs'];
     fireEvent.click(screen.getByRole('button', { name: 'Send it again: Load up' }));
     await pass();
     expect(sent).toHaveLength(before + 1);
@@ -820,6 +825,7 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     expect(line()).toBe('An earlier change to this start day was not confirmed. Sending it again...');
     expect(screen.queryByRole('button', { name: /^Check the stored day/ })).toBeNull();
     await pass(120_000);
+    expect(sent).toHaveLength(before + 1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Check the stored day: Load up' }));
     await pass();
@@ -868,7 +874,7 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     await saveDay();
     writes = [refused(400, 'START_DAY_IN_FUTURE')];
     await reload();
-    expect(line()).toMatch(/^An earlier change/);
+    expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
     expect(kept()).toHaveLength(1);
   });
 

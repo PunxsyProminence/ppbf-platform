@@ -243,7 +243,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
 
   /**
    * Sends one change until it has a definite answer, then reads again. True when it was applied. `again`: it was
-   * sent before (by this page or by one since reloaded), so every send here is a re-send.
+   * sent before (by this page or by one since reloaded). It is then sent once, as a re-send, and with no answer
+   * the coach chooses what next.
    */
   const send = async (forAthlete: string, reader: Reader, change: StartDayRecord, again: boolean): Promise<boolean> => {
     const gapId = change.gap_id;
@@ -265,7 +266,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     if (reader.tag) keepStartDayRecord(reader.tag, forAthlete, change);
     try {
       let sends = again ? 1 : 0;
-      for (const wait of [0, ...RESEND_WAITS_MS]) {
+      for (const wait of again ? [0] : [0, ...RESEND_WAITS_MS]) {
         if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
         if (gone()) return false;
         if (sends > 0) {

@@ -1,4 +1,5 @@
 import { apiBase } from '@/lib/apiBase';
+import { dropStartDayRecords } from './gapStartDayRecords';
 import { changingSession } from './sessionChanged';
 
 /**
@@ -28,6 +29,8 @@ export function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> 
   const ended = sendSignOut(fetcher);
   unanswered.add(ended);
   void ended.finally(() => unanswered.delete(ended));
+  // Never throws, and nothing waits on it: the sign-out is the same whether or not it clears.
+  void ended.then((done) => { if (done) dropStartDayRecords(); });
   return ended;
 }
 
