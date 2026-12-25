@@ -1602,6 +1602,32 @@ describe('Athlete Safety (lane AS-5)', () => {
         expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
       });
 
+      test('a clock set back while a read is out does not restart the wait on each return', async () => {
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        await advance(5_000);
+        jest.setSystemTime(Date.now() - 3_000);
+        await comeBack();
+        await advance(5_000);
+        jest.setSystemTime(Date.now() - 3_000);
+        await comeBack();
+        await advance(4_000);
+        expect(badgeText()).toBe('✓cleared');
+        await advance(1_000);
+        expect(badgeText()).toBe('▲unavailable');
+        expect(within(section()).queryByText('TRAINING HOLD')).toBeNull();
+      });
+
+      test('time the tablet slept with a read out counts toward the wait', async () => {
+        silence('/training-holds', '/medical-status');
+        await comeBack();
+        jest.setSystemTime(Date.now() + 60_000); // only the wall clock moves on
+        await comeBack();
+        await advance(0);
+        expect(badgeText()).toBe('▲unavailable');
+        expect(within(section()).queryByText('TRAINING HOLD')).toBeNull();
+      });
+
       test('an answer held while the tablet slept is dated from when it was asked, not from when the tablet woke', async () => {
         const releases: Array<() => void> = [];
         global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
@@ -1687,6 +1713,65 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('▲unavailable');
           await advance(10_000);
           expect(badgeText()).toBe('✕not cleared');
+        });
+
+        const notCleared = { ...CLEARED_NOW, status: { ...CLEARED_NOW.status, status: 'not_cleared' }, effectiveStatus: 'not_cleared' };
+        const noEnd = { ...CLEARED_NOW, status: { ...CLEARED_NOW.status, expires_at: null } };
+        test.each([
+          ['a later end date', until('2026-12-01 17:00:00+00')],
+          ['no end date', noEnd],
+        ])('an older "cleared" with %s does not cancel the end-date read already out: its "not cleared" is shown', async (_what, older) => {
+          await advance(55_000);
+          clearanceReplies([8_000, older], [10_000, notCleared]);
+          await comeBack(); // answers 3 seconds after the end date
+          await advance(5_000); // the end-date read goes out
+          await advance(3_000);
+          expect(badgeText()).toBe('✓cleared');
+          await advance(7_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test.each([
+          ['a later end date', until('2026-12-01 17:00:00+00')],
+          ['no end date', noEnd],
+        ])('nor its wait: with %s and that read silent, "cleared" is said as unread and asked about again', async (_what, older) => {
+          await advance(55_000);
+          clearanceReplies([8_000, older], [null, null], [1_000, notCleared]);
+          await comeBack();
+          await advance(5_000);
+          await advance(3_000);
+          expect(badgeText()).toBe('✓cleared');
+          await advance(12_000);
+          expect(badgeText()).toBe('▲unavailable');
+          expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+          await advance(30_000);
+          await advance(1_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test('an answer that is not "cleared" is not taken down by the silence of an end-date read already out', async () => {
+          const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
+          clearanceReplies([35_000, lapsed]);
+          await advance(60_000);
+          await advance(30_000); // a second end-date read goes out, and is never answered
+          await advance(5_000);
+          expect(badgeText()).toBe('▲clearance expired');
+          await advance(60_000);
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
+        test('after "expired" then a newer "cleared", a still newer end-date read left silent is said as unread', async () => {
+          const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
+          clearanceReplies([31_000, lapsed], [12_000, until('2026-12-01 17:00:00+00')]);
+          await advance(60_000);
+          await advance(20_000);
+          await comeBack(); // answers at 32 seconds, after "expired" at 31 and the silent read sent at 30
+          await advance(11_000);
+          expect(badgeText()).toBe('▲clearance expired');
+          await advance(1_000);
+          expect(badgeText()).toBe('✓cleared');
+          await advance(13_000);
+          expect(badgeText()).toBe('▲unavailable');
         });
 
         test('a tablet clock that ran ahead and is put right does not lock "cleared" out', async () => {

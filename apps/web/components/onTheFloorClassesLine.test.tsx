@@ -259,6 +259,34 @@ describe('REREAD-6 (12C-F2): read when the page opens and on return, never on a 
     expect(shown()).toEqual([FAILED]);
   });
 
+  test('nor when the clock is set back between those returns', async () => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+    await comeBack(5000);
+    jest.setSystemTime(Date.now() - 3_000);
+    await comeBack(5000);
+    jest.setSystemTime(Date.now() - 3_000);
+    await comeBack(5000);
+    await act(async () => { jest.advanceTimersByTime(4_999); });
+    expect(shown().at(-1)).toBe('On the floor now: 7');
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(shown()).toEqual([FAILED]);
+  });
+
+  test('time the tablet slept with a read out counts toward the 15 seconds', async () => {
+    respond(200, BOARD);
+    render(<OnTheFloorClassesLine reader="board" />);
+    await settle();
+    global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+    await comeBack(5000);
+    jest.setSystemTime(Date.now() + 60_000); // only the wall clock moves on
+    await comeBack(0);
+    await act(async () => { jest.advanceTimersByTime(0); });
+    expect(shown()).toEqual([FAILED]);
+  });
+
   test('leaving the page cancels the read', async () => {
     let signal: AbortSignal | undefined;
     global.fetch = jest.fn((_url: unknown, init?: RequestInit) => {

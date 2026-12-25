@@ -128,13 +128,15 @@ export type LineRead<T> = { readonly state: 'loading' } | { readonly state: 'fai
  */
 export function useFloorLineRead<T>(read: (signal: AbortSignal) => Promise<T>): LineRead<T> {
   const [state, setState] = useState<LineRead<T>>({ state: 'loading' });
-  const waitingSince = useRef<number | null>(null);
+  // On both clocks: the wall clock can be set back, and the other may stop while a tablet sleeps.
+  const waitingSince = useRef<{ readonly wall: number; readonly steady: number } | null>(null);
   const load = useCallback(async (signal: AbortSignal) => {
-    waitingSince.current ??= Date.now();
-    const left = waitingSince.current + FLOOR_READ_WAIT_MS - Date.now();
+    const now = { wall: Date.now(), steady: performance.now() };
+    waitingSince.current ??= now;
+    const gone = Math.max(0, now.wall - waitingSince.current.wall, now.steady - waitingSince.current.steady);
     const overdue = setTimeout(() => {
       if (!signal.aborted) setState({ state: 'failed' });
-    }, Math.min(FLOOR_READ_WAIT_MS, Math.max(0, left)));
+    }, Math.max(0, FLOOR_READ_WAIT_MS - gone));
     signal.addEventListener('abort', () => clearTimeout(overdue), { once: true });
     let next: LineRead<T>;
     try {
