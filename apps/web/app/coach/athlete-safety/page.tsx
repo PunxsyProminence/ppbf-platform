@@ -344,6 +344,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const overdueSeq = useRef(0);
   // The newest read sent when a read was refused. Nothing from it, or from any before it, is shown.
   const refusedSeq = useRef(0);
+  // An answer other than "cleared" dropped for that: its time (null: it had none), and the newest read sent when it landed.
+  const doubt = useRef<{ at: string | null; landed: number } | null>(null);
   const latest = useRef<LatestAnswer | null>(null);
   // The end date of every "cleared" received, taken or not. One that was evaluated later than the answer being taken, or
   // sent after it, still cuts it short.
@@ -384,6 +386,29 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     // The end date is kept, not shown, so the page still asks again at it.
     showClearance({ ...answer, ends_at: endsAt ?? shownClearance.current?.ends_at ?? null });
   }, [showClearance]);
+  /**
+   * An answer from before a refusal. It is never shown, but no "cleared" may stand against it: one evaluated before it
+   * is unread and asked about once more (true), now or when it lands, and a sooner end date still cuts one short.
+   */
+  const dropClearance = useCallback((read: ClearanceRead, answer: ClearanceReading): boolean => {
+    const last = latest.current;
+    const shown = shownClearance.current;
+    const at = answer.evaluated_at ?? null;
+    const cleared = answer.clearance === 'cleared';
+    if (cleared && !answer.ends_at) return false;
+    if (cleared) endsReceived.current.push({ seq: read.seq, at: at ?? '', ends_at: answer.ends_at ?? '' });
+    if (last && at && evaluatedAfter(answer, read.seq, last) < 0) return false;
+    if (shown?.clearance === 'cleared') {
+      if (cleared && soonerEnd(shown.ends_at, answer.ends_at) === shown.ends_at) return false;
+      showClearance({ ...CLEARANCE_UNREAD, ends_at: shown.ends_at });
+      return true;
+    }
+    if (!cleared) {
+      const before = doubt.current;
+      doubt.current = { at: before && at && (!before.at || before.at > at) ? before.at : at, landed: newestRead.current.seq };
+    }
+    return false;
+  }, [showClearance]);
   /** Takes an answer or drops it. True: it is a "cleared" that must be confirmed, by a read sent now, before it is shown. */
   const landClearance = useCallback((read: ClearanceRead, answer: ClearanceReading): boolean => {
     const last = latest.current;
@@ -409,6 +434,10 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         return false;
       }
       if (last && after <= 0) return false;
+      if (doubt.current && read.seq <= doubt.current.landed && !(doubt.current.at && at > doubt.current.at)) {
+        doubt.current = null;
+        return true;
+      }
       const heldBack = () => { slowReply.current = Math.min(gone(read.sent), LONGEST_REPLY_MS); };
       // After any other answer it takes a second "cleared", from a read sent after the first one landed. That read is
       // asked for once: nothing but an answer taken ends the asking.
@@ -487,19 +516,13 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         if (!reads.live) return;
         if (answer.refused) clearanceRefused(answer, endsAt);
         else if (read.seq <= refusedSeq.current) {
-          // Never shown. But a "cleared" that is on screen again, and was not evaluated after it, is taken down and asked
-          // about once more: this answer may say otherwise.
-          const shown = shownClearance.current;
-          if (answer.clearance === 'unavailable' || shown?.clearance !== 'cleared' || !latest.current) return;
-          if (answer.evaluated_at && evaluatedAfter(answer, read.seq, latest.current) < 0) return;
-          showClearance({ ...CLEARANCE_UNREAD, ends_at: shown.ends_at });
-          void send(null, READ_WAIT_MS);
+          if (answer.clearance !== 'unavailable' && dropClearance(read, answer)) void send(null, READ_WAIT_MS);
         } else if (answer.clearance === 'unavailable') unread();
         else if (landClearance(read, answer)) void send(null, READ_WAIT_MS);
       });
     };
     return send(due, firstWait).then(settled);
-  }, [athleteId, clearanceRefused, clearanceUnread, landClearance, sendClearance, showClearance]);
+  }, [athleteId, clearanceRefused, clearanceUnread, dropClearance, landClearance, sendClearance]);
   const readBoth = useCallback(async (signal: AbortSignal) => {
     const askedAt = Date.now();
     holdWaitingSince.current ??= moment();

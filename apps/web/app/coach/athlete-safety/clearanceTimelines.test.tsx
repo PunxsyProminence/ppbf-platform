@@ -427,18 +427,53 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     expect(text).toEqual(['0.5 cleared #1', '12 unavailable', '20.5 not_cleared #4', '30 unavailable']);
   });
 
-  test.each<[string, Phase, Reply, string[]]>([
-    ['a "not cleared" evaluated after it', at(23, 'not_cleared'), reply(16, 15), ['26 unavailable', '26.5 not_cleared #5']],
-    ['one that has no time', at(23, 'not_cleared'), reply(16, 15, { stamp: undefined }), ['26 unavailable', '26.5 not_cleared #5']],
-    ['a sooner end date', at(23, 'cleared', 50), reply(16, 15), ['26 unavailable', '26.5 cleared #5', '50.5 cleared_expired']],
-    ['an answer evaluated before it', at(11, 'cleared', 500), reply(16, 5), []],
-    ['a failure', at(23, 'not_cleared'), reply(16, 15, { fail: true }), []],
-  ])('a "cleared" shown again after it, and an answer from before it that is dropped: %s', async (_what, phase, dropped, more) => {
+  test.each<[string, Phase[], Reply, string[]]>([
+    ['a "not cleared" evaluated after it', [at(23, 'not_cleared')], reply(16, 15), ['26 unavailable', '26.5 not_cleared #5']],
+    ['one that has no time', [at(23, 'not_cleared')], reply(16, 15, { stamp: undefined }), ['26 unavailable', '26.5 not_cleared #5']],
+    ['a sooner end date', [at(23, 'cleared', 50)], reply(16, 15), ['26 unavailable', '26.5 cleared #5', '50.5 cleared_expired']],
+    ['a "not cleared" evaluated before it', [at(14, 'not_cleared'), at(16, 'cleared')], reply(16, 5), []],
+    ['an end date evaluated before it', [at(14, 'cleared', 50), at(16, 'cleared')], reply(16, 5), []],
+    ['a "cleared" that agrees with it', [], reply(16, 15), []],
+    ['a failure', [at(23, 'not_cleared')], reply(16, 15, { fail: true }), []],
+  ])('a "cleared" shown again after it, and an answer from before it that is dropped: %s', async (_what, phases, dropped, more) => {
     // The read of 12 is refused at 13; that of 20 is let in. That of 10 answers at 26: not shown, but asked about.
     const { text } = await play({
-      dur: 60e3, returns: [10e3, 12e3, 20e3], tl: [at(-1e6, 'cleared'), phase], lat: replies([dropped, refused(1, 403)]),
+      dur: 60e3, returns: [10e3, 12e3, 20e3], tl: [at(-1e6, 'cleared'), ...phases], lat: replies([dropped, refused(1, 403)]),
     });
     expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '20.5 cleared #4', ...more]);
+  });
+
+  test.each<[string, Phase[], Reply, string[]]>([
+    ['a "not cleared"', [at(23, 'not_cleared')], reply(16, 15), ['30.5 not_cleared #5']],
+    ['one that has no time', [at(23, 'not_cleared')], reply(16, 15, { stamp: undefined }), ['30.5 not_cleared #5']],
+    ['a sooner end date', [at(23, 'cleared', 50)], reply(16, 15), ['30 cleared #4', '50.5 cleared_expired']],
+    ['a "not cleared" evaluated before it', [at(14, 'not_cleared'), at(16, 'cleared')], reply(16, 5), ['30 cleared #4']],
+  ])('an answer from before it, dropped while the clearance is unread, then a "cleared" evaluated earlier: %s', async (_what, phases, dropped, more) => {
+    // As above, but the read of 20, evaluated at 22, only answers at 30: after the read of 10 has been dropped at 26.
+    const { text } = await play({
+      dur: 60e3, returns: [10e3, 12e3, 20e3], tl: [at(-1e6, 'cleared'), ...phases], lat: replies([dropped, refused(1, 403), reply(10, 2)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', ...more]);
+  });
+
+  test('and one dropped while the page is asking once more counts against that answer too', async () => {
+    // Dropped at 25: the read of 10, "ends 100". Dropped at 28: the read of 8, "not cleared", evaluated at 27.5. The
+    // read of 25, evaluated at 25.5, answers "cleared" at 30.
+    const { text } = await play({
+      dur: 60e3, returns: [8e3, 10e3, 12e3, 20e3], tl: [at(-1e6, 'cleared'), at(23, 'cleared', 100), at(27, 'not_cleared')],
+      lat: replies([reply(20, 19.5), reply(15, 14.5), refused(1, 403), QUICK, reply(5, 0.5)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '20.5 cleared #5', '25 unavailable', '30.5 not_cleared #7']);
+  });
+
+  test('of two answers dropped like that, the one evaluated last counts', async () => {
+    // The reads of 10 and 11 answer "not cleared" at 27 (evaluated at 25) and at 28 (evaluated at 15).
+    const { text } = await play({
+      dur: 60e3, returns: [10e3, 11e3, 12e3, 20e3],
+      tl: [at(-1e6, 'cleared'), at(14, 'not_cleared'), at(16, 'cleared'), at(23, 'not_cleared')],
+      lat: replies([reply(17, 15), reply(17, 4), refused(1, 403), reply(10, 2)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '30.5 not_cleared #6']);
   });
 
   test('a failed read after it brings back no "not checked since" from before it', async () => {
