@@ -1101,25 +1101,33 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
 });
 
 describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, and has no writer of the start day and no caller', () => {
-  test('the stored gap is one the outcome adapter recognizes: rule 7, raised on energy', async () => {
+  test('the stored gap is one the outcome adapter recognizes (rule 7, raised on energy); as main stores it, the adapter stops at the start day', async () => {
     const gap = await storedGap();
-    const outcome = assessGapOutcome({
-      gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data, evaluationDay: null, deliveredDay: null, readings: [],
+    const fed = (evaluationDay: string | null) => assessGapOutcome({
+      gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data, evaluationDay, deliveredDay: null, readings: [],
     });
     // Past NOT_A_RULE_GAP and TARGET_MEASURE_NOT_IN_TRIGGER: the rule name and the evidence key agree between the two stages.
-    expect(outcome).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
+    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day (nothing writes one, SIA-09).
+    expect(fed(gap.detection_data?.evaluated_on as string)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['NOT_DELIVERED'] });
+    // A gap with no stamp stops one step earlier. That is a gap confirmed before #2992: nothing is back-filled (U5 design 7.2).
+    expect(fed(null)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
   });
 
   test('the server stamped the evaluation day on the confirmed suggestion: the gym\'s day at confirm (U5 design 7.2)', async () => {
     // SIA-08, closed on main by #2992. The body the board sent carried no such key (the card's evidence keys are pinned
-    // above); the route writes it.
+    // above); the route writes it. What this case tells apart depends on the hour: the gym's day, the UTC date and the
+    // date of a database kept on UTC are one date except from 00:00 UTC to the gym's midnight. The SIA-13 block confirms
+    // a second card with the database a day ahead, which rules out the connection's date at any hour. That the stamp is
+    // the gym's day and not the UTC date was read as well: the route stamps the gym day of the instant its re-check
+    // read at (app/api/pilot/progression/gaps/route.ts).
     const gap = await storedGap();
     expect(gap.detection_data?.evaluated_on).toBe(TODAY);
   });
 
   test('the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
-    // SIA-09: the storage is on main since #2994. The finding stays open for the rest: no route writes the column and
-    // no screen has the control (shadowChainWiring.test.ts).
+    // SIA-09: the storage is on main since #2994. The finding stays open for the rest. The route that would write the
+    // column is not in the tree (pinned in shadowChainWiring.test.ts); a search by hand found no other code that writes
+    // it and no screen with the control (the report's SIA-09).
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
@@ -1249,12 +1257,28 @@ describe('track B, one day (SIA-13, closed on main by #2992): rule 3 calls work 
   });
 
   // SIA-13, closed on main by #2992. What this case shows is that rule 3 does not follow the database connection's date.
-  // It cannot tell the gym's day from another fixed day, such as the UTC date, so the change was read as well: the board
-  // takes one instant from the database's clock, and rule 3 compares due dates with that instant's gym day
-  // (suggestionBoard.ts, and getStalledAssignments in progressionSuggestions.ts).
+  // It tells the gym's day from the UTC date only from 00:00 UTC to the gym's midnight, when the two differ: a rule on
+  // the UTC date then counts two, here and in the case above, and at any other hour passes both. So the change was read
+  // as well: the board takes one instant from the database's clock, and rule 3 compares due dates with that instant's
+  // gym day (suggestionBoard.ts, and getStalledAssignments in progressionSuggestions.ts).
   test('with the database\'s date a day ahead of the gym\'s, rule 3 still counts only the work due yesterday', async () => {
     // The same answer as on the gym's own day. A change that merely stops reporting these rows fails the case above.
     expect(await withDatabaseZone(aDayAheadOfTheGym(), overdueCards)).toMatchObject(counted(1));
+  });
+
+  test('confirmed with the database\'s date a day ahead, the rule 3 card is filed and stamped with the gym\'s day', async () => {
+    // The confirm route re-checks the card as of one instant and stamps that instant's gym day (#2992). A re-check on
+    // the database's date would count two and refuse this card; a stamp from the database's date would be tomorrow's.
+    const filed = await withDatabaseZone(aDayAheadOfTheGym(), async () => {
+      const [card] = await overdueCards();
+      return call('coach-a', postGap, '/api/pilot/progression/gaps', {
+        athlete_id: ATHLETE, gap_type: card.gap_type, gap_description: card.suggested_description, severity: 'medium',
+        detected_from: `deterministic_rule:${card.rule}`, detection_data: card.evidence,
+      });
+    });
+    expectStatus(filed, 201);
+    const stored = (await getAthleteGapDetectionSources(ORG, ATHLETE)).find((gap) => gap.gap_id === filed.json.gap_id)!;
+    expect(stored.detection_data?.evaluated_on).toBe(TODAY);
   });
 });
 
