@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -100,13 +100,19 @@ function signInCounter() {
   let count = 0;
   return {
     read: () => count,
-    subscribe: (notify: () => void) => subscribeRoleSession(() => {
-      const now = getRoleSessionSnapshot()?.role;
-      if (now === role) return;
-      role = now;
-      count += 1;
-      notify();
-    }),
+    subscribe: (notify: () => void) => {
+      const check = () => {
+        const now = getRoleSessionSnapshot()?.role;
+        if (now === role) return;
+        role = now;
+        count += 1;
+        notify();
+      };
+      const unsubscribe = subscribeRoleSession(check);
+      // A change between the first render and this subscription counts too.
+      check();
+      return unsubscribe;
+    },
   };
 }
 
@@ -140,20 +146,26 @@ function AuditTrace() {
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
   const olderButtonRef = useRef<HTMLButtonElement | null>(null);
+  const clearButtonRef = useRef<HTMLButtonElement | null>(null);
   const [focusReload, setFocusReload] = useState(false);
 
-  // The button pressed goes away with the message it is in; the always
-  // mounted status region takes the focus and says what came back.
-  const retry = useCallback(() => {
+  // Every new first read starts here, in the press itself: from this moment
+  // the rows, the position and the status of the read before are off the page.
+  function readFromTheTop(wanted: Filter) {
+    readRef.current?.abort();
+    setLoadState('loading');
+    setOlderState('idle');
+    setNext(null);
+    setFilter(wanted);
     setReloadNonce((value) => value + 1);
-    trailEndRef.current?.focus();
-  }, []);
+  }
 
-  // After a refusal the filter goes too: it was typed under the sign-in that
-  // was refused.
-  function reloadAfterRefusal() {
-    setFilter(NO_FILTER);
-    retry();
+  // The button pressed goes away with the message it is in; the always
+  // mounted status region takes the focus and says what came back. After a
+  // refusal the filter is not kept: it was typed under the sign-in refused.
+  function reload(wanted: Filter) {
+    readFromTheTop(wanted);
+    trailEndRef.current?.focus();
   }
 
   useEffect(() => {
@@ -161,10 +173,6 @@ function AuditTrace() {
     readRef.current = controller;
 
     void (async () => {
-      setLoadState('loading');
-      setOlderState('idle');
-      setNext(null);
-
       const page = await readPage(filter, null, controller.signal);
       if (!page) return;
       setEvents(page.kind === 'read' ? page.events : []);
@@ -177,7 +185,7 @@ function AuditTrace() {
 
   async function showOlder() {
     const controller = readRef.current;
-    if (!controller || !next || olderInFlight.current === controller) return;
+    if (!controller || controller.signal.aborted || !next || olderInFlight.current === controller) return;
     olderInFlight.current = controller;
     setOlderState('loading');
     const page = await readPage(filter, next, controller.signal);
@@ -189,7 +197,7 @@ function AuditTrace() {
     if (page.kind === 'dropped') {
       setEvents([]);
       setDraft(NO_FILTER);
-      setFocusReload(onButton);
+      setFocusReload(onButton || focused === clearButtonRef.current);
       setLoadState('dropped');
       return;
     }
@@ -205,12 +213,12 @@ function AuditTrace() {
 
   function applyFilter(event: FormEvent) {
     event.preventDefault();
-    setFilter({ entity_type: draft.entity_type.trim(), entity_id: draft.entity_id.trim() });
+    readFromTheTop({ entity_type: draft.entity_type.trim(), entity_id: draft.entity_id.trim() });
   }
 
   function clearFilter() {
     setDraft(NO_FILTER);
-    setFilter(NO_FILTER);
+    readFromTheTop(NO_FILTER);
     // The button goes away with the filter; keep the reader's place.
     firstFieldRef.current?.focus();
   }
@@ -296,7 +304,7 @@ function AuditTrace() {
             Apply filter
           </button>
           {filtered && loadState !== 'dropped' && (
-            <button type="button" onClick={clearFilter} className="btn">
+            <button ref={clearButtonRef} type="button" onClick={clearFilter} className="btn">
               Clear filter
             </button>
           )}
@@ -324,7 +332,7 @@ function AuditTrace() {
               The audit trail could not be loaded, so this is not a record of nothing happening -- it is a record of
               nothing being read.
             </p>
-            <button type="button" onClick={retry} className="btn btn--ghost mt-[var(--s4)]">
+            <button type="button" onClick={() => reload(filter)} className="btn btn--ghost mt-[var(--s4)]">
               Retry loading the audit trail
             </button>
           </div>
@@ -343,7 +351,7 @@ function AuditTrace() {
             <p className="t-typed text-[length:var(--t-sm)]">
               Older events were refused under the current sign-in, so the events shown before were cleared.
             </p>
-            <button type="button" onClick={reloadAfterRefusal} autoFocus={focusReload} className="btn mt-[var(--s4)]">
+            <button type="button" onClick={() => reload(NO_FILTER)} autoFocus={focusReload} className="btn mt-[var(--s4)]">
               Load the audit trail again
             </button>
           </div>

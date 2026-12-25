@@ -360,18 +360,75 @@ test('from the moment the session changes, no earlier row and no empty-trail mes
   const seen: string[] = [];
   const observer = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-  await act(async () => {
+  // Outside act, which would batch a bad commit out of sight.
+  const flags = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  flags.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
     // The older answer is already past the fetch when the change comes.
     answerOlder(jsonResponse({ ok: true, events: [auditEvent(1)], next_before: NEXT }));
     await Promise.resolve();
     createPersistentRoleSession('coach');
-  });
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  } finally {
+    flags.IS_REACT_ACT_ENVIRONMENT = true;
+  }
   await act(async () => { answerFirst(jsonResponse({ ok: true, events: [auditEvent(8)], next_before: null })); });
   observer.disconnect();
 
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter((text) => /drill-[15]\b|No audit events|match this filter/.test(text))).toEqual([]);
   expect(screen.getByText('drill-8')).toBeTruthy();
+});
+
+test('a role change before the page has subscribed is counted, so the change back drops the rows', async () => {
+  createPersistentRoleSession('coach');
+  // The page subscribes in an effect; the role changes just before it does.
+  const listen = window.addEventListener.bind(window);
+  const spy = jest.spyOn(window, 'addEventListener').mockImplementation((type: string, ...rest: unknown[]) => {
+    if (type === 'ppbf-role-session-change') {
+      spy.mockRestore();
+      createPersistentRoleSession('admin');
+    }
+    (listen as (...args: unknown[]) => void)(type, ...rest);
+  });
+  const fetchMock = await renderPage(jest.fn(async () => jsonResponse({ ok: true, events: [auditEvent(5)] })));
+  const before = auditCalls(fetchMock).length;
+  expect(before).toBeGreaterThan(0);
+
+  await act(async () => { createPersistentRoleSession('coach'); });
+  expect(auditCalls(fetchMock)).toHaveLength(before + 1);
+});
+
+test('while a new filter is being read, the rows and the status of the read before are off the page', async () => {
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>(() => {}),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-7' } });
+  await click('Apply filter');
+  expect(screen.queryByText('drill-5')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
+test('a refusal that takes away a focused Clear filter button moves the focus to the reload button', async () => {
+  let answerOlder: (value: Response) => void = () => {};
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [] }),
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'drill-5' } });
+  await click('Apply filter');
+  await click('Show older');
+  screen.getByRole('button', { name: 'Clear filter' }).focus();
+  await act(async () => { answerOlder({ ok: false, status: 403, json: async () => ({}) } as Response); });
+  expect(screen.queryByRole('button', { name: 'Clear filter' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Load the audit trail again' }));
 });
 
 test('an older page with more behind it leaves the button ready for the next one', async () => {
@@ -383,7 +440,9 @@ test('an older page with more behind it leaves the button ready for the next one
       jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
     ),
   );
+  screen.getByRole('button', { name: 'Show older' }).focus();
   await click('Show older');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show older' }));
   await click('Show older');
   expect(bodies(fetchMock)[2]).toEqual({ limit: 50, ...next });
   expect(screen.getAllByText(/^drill-\d$/)).toHaveLength(3);
