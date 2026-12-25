@@ -305,7 +305,7 @@ export default function ProgramPhasesPage() {
                   {cancellingPhase === phase.phase_id && (
                     <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s2)]">
                       <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
-                        Remove this phase before it starts? The phase it was going to replace carries on.
+                        Remove this phase before it starts? Any phase it was going to replace carries on.
                       </p>
                       <button type="button" className="btn" disabled={busy}
                         onClick={() => void handleCancel(phase.phase_id)}>

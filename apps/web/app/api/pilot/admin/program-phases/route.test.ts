@@ -96,11 +96,16 @@ test('ending an already-closed or unknown phase is a hidden not-found', async ()
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-gone', ended_on: '2026-05-31' }))).status).toBe(404);
   expect(mockAudit).not.toHaveBeenCalled();
 
-  mockEnd.mockResolvedValue({ phase_id: 'ph-1', program_name: 'Youth Boxing', ended_on: '2026-05-31' });
+  const ended = { phase_id: 'ph-1', program_name: 'Youth Boxing', ended_on: '2026-05-31' };
+  const txClient = {};
+  mockEnd.mockImplementation(async (input) => {
+    await input.record(txClient, ended);
+    return ended;
+  });
   expect((await PATCH(bodyRequest('PATCH', { phase_id: 'ph-1', ended_on: '2026-05-31' }))).status).toBe(200);
   expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
-    details: expect.objectContaining({ action: 'end_phase' }),
-  }));
+    details: expect.objectContaining({ action: 'end_phase', ended_on: '2026-05-31' }),
+  }), txClient);
 });
 
 test('cancel is for the write roles only', async () => {

@@ -100,12 +100,13 @@ export async function PATCH(request: NextRequest) {
       organizationId: principal.organizationId,
       phaseId: requireText(body.phase_id, 'phase_id'),
       endedOn: requireDate(body.ended_on, 'ended_on'),
+      // On the update's transaction: Cancel reads this end date back.
+      record: (client, ended) => audit(principal, ended.phase_id, {
+        action: 'end_phase', program_name: ended.program_name, ended_on: ended.ended_on,
+      }, client),
     });
     if (!item) return hiddenNotFound();
 
-    await audit(principal, item.phase_id, {
-      action: 'end_phase', program_name: item.program_name, ended_on: item.ended_on,
-    });
     return NextResponse.json({ item });
   } catch (error) {
     return jsonError(error);

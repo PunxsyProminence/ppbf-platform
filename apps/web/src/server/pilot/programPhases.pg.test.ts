@@ -425,9 +425,10 @@ describe('the real program-phase lifecycle against real rows', () => {
         organizationId: ORG_ID,
         phaseId: open!.phase_id,
         endedOn: '2025-12-31',
+        record: async () => {},
       })).resolves.toBeNull();
 
-      const ended = await endPhase({ organizationId: ORG_ID, phaseId: open!.phase_id, endedOn: '2026-04-30' });
+      const ended = await endPhase({ organizationId: ORG_ID, phaseId: open!.phase_id, endedOn: '2026-04-30', record: async () => {} });
       expect(ended).toMatchObject({ ended_on: '2026-04-30' });
 
       // Already closed: a second end attempt is a quiet null, not a rewrite.
@@ -435,6 +436,7 @@ describe('the real program-phase lifecycle against real rows', () => {
         organizationId: ORG_ID,
         phaseId: open!.phase_id,
         endedOn: '2026-05-31',
+        record: async () => {},
       })).resolves.toBeNull();
       await expect(getPhase(ORG_ID, open!.phase_id)).resolves.toMatchObject({ ended_on: '2026-04-30' });
     } finally {
@@ -554,19 +556,23 @@ describe('a phase that starts later, today, or in the past', () => {
   const record = async () => {};
   const cancel = (phaseId: string) => cancelPhase({ organizationId: ORG_ID, phaseId, record });
   // "End phase" as the route does it: the row, then the audit event Cancel reads back.
-  const endByHand = async (phaseId: string, endedOn: string) => {
-    await endPhase({ organizationId: ORG_ID, phaseId, endedOn });
-    await activeClient!.query(
-      `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
-       values ('update', $1, 'program_phase', $2, $3::jsonb)`,
-      [ORG_ID, phaseId, JSON.stringify({ action: 'end_phase', ended_on: endedOn })],
-    );
-  };
+  const endByHand = (phaseId: string, endedOn: string) => endPhase({
+    organizationId: ORG_ID,
+    phaseId,
+    endedOn,
+    record: async (client) => {
+      await client.query(
+        `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
+         values ('update', $1, 'program_phase', $2, $3::jsonb)`,
+        [ORG_ID, phaseId, JSON.stringify({ action: 'end_phase', ended_on: endedOn })],
+      );
+    },
+  });
 
   test('an upcoming phase given an end date holds its place until it is cancelled', async () => {
     await withRunningPhase('phases_ended_upcoming', async () => {
       const next = await start('Next', fromToday(10));
-      await endPhase({ organizationId: ORG_ID, phaseId: next!.phase_id, endedOn: fromToday(12) });
+      await endByHand(next!.phase_id, fromToday(12));
       await expect(start('Under it', today)).resolves.toBeNull();
       await cancel(next!.phase_id);
       await expect(states()).resolves.toEqual([['Running', 'current', null]]);
@@ -650,6 +656,70 @@ describe('a phase that starts later, today, or in the past', () => {
     });
   });
 
+  // A second connection, with each statement delayed, so two writers overlap.
+  async function overlapping(dbName: string, run: () => Promise<void>) {
+    const other = new Client({ connectionString: connectionStringFor(dbName) });
+    await other.connect();
+    for (const client of [activeClient!, other]) {
+      (withTransaction as jest.Mock).mockImplementationOnce(async (fn) => {
+        const slow = {
+          query: async (text: string, params: unknown[]) => {
+            const result = await client.query(text, params);
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            return result;
+          },
+        };
+        await client.query('BEGIN');
+        try {
+          const result = await fn(slow);
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+      });
+    }
+    try {
+      await run();
+    } finally {
+      await other.end();
+    }
+  }
+
+  test('two starts at once never leave overlapping phases', async () => {
+    await withRunningPhase('phases_start_race', async () => {
+      await overlapping('phases_start_race', async () => {
+        await Promise.all([start('Ten', fromToday(10)), start('Twenty', fromToday(20))]);
+      });
+      // Whichever went first, each phase ends the day before the next begins.
+      const rows = (await listPhases(ORG_ID)).sort((a, b) => a.started_on.localeCompare(b.started_on));
+      rows.slice(0, -1).forEach((row, i) => {
+        const nextStart = new Date(Date.parse(`${rows[i + 1].started_on}T00:00:00Z`) - 86_400_000);
+        expect(row.ended_on).toBe(nextStart.toISOString().slice(0, 10));
+      });
+      expect(rows[rows.length - 1]).toMatchObject({ phase_name: 'Twenty', ended_on: null });
+    });
+  });
+
+  test('a start whose insert fails leaves the running phase as it was', async () => {
+    await withRunningPhase('phases_start_rollback', async () => {
+      // The blank name breaks the table's own check, after the update has run.
+      await expect(start('   ', fromToday(10))).rejects.toMatchObject({ code: '23514' });
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+    });
+  });
+
+  test('an end whose audit write fails is not recorded either', async () => {
+    await withRunningPhase('phases_end_rollback', async () => {
+      await expect(endPhase({
+        organizationId: ORG_ID, phaseId: 'ph-running', endedOn: today,
+        record: async () => { throw new Error('audit down'); },
+      })).rejects.toThrow('audit down');
+      await expect(states()).resolves.toEqual([['Running', 'current', null]]);
+    });
+  });
+
   test('a failed audit write leaves the queued phase in place', async () => {
     await withRunningPhase('phases_cancel_rollback', async () => {
       const next = await start('Next', fromToday(10));
@@ -685,7 +755,7 @@ describe('a phase that starts later, today, or in the past', () => {
 
   test('a phase with an end date still ahead is cut short by the one that replaces it', async () => {
     await withRunningPhase('phases_end_ahead', async () => {
-      await endPhase({ organizationId: ORG_ID, phaseId: 'ph-running', endedOn: fromToday(30) });
+      await endByHand('ph-running', fromToday(30));
       await start('Next', today);
       await expect(states()).resolves.toEqual([['Next', 'current', null], ['Running', 'closed', fromToday(-1)]]);
     });

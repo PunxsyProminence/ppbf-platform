@@ -40,6 +40,16 @@ const STATE_ORDER: Record<ProgramPhaseState, number> = { current: 0, upcoming: 1
 
 const gymToday = (): string => gymDayIso(new Date()) as string;
 
+/** Writers of one program's timeline take turns, so each reads what the last one left. */
+const PROGRAM_LOCK = 'pg_advisory_xact_lock(hashtext(organization_id || \':\' || lower(btrim(program_name))))';
+
+async function lockProgramOfPhase(client: PoolClient, organizationId: string, phaseId: string): Promise<void> {
+  await client.query(
+    `select ${PROGRAM_LOCK} from pilot.program_phases where organization_id = $1 and phase_id = $2`,
+    [organizationId, phaseId],
+  );
+}
+
 /** A phase's first and last days both count as days it is current. */
 function dated(row: ProgramPhaseRow, today: string): DatedProgramPhase {
   if (row.started_on > today) return { ...row, state: 'upcoming' };
@@ -88,66 +98,78 @@ export async function startPhase(input: {
 }): Promise<DatedProgramPhase | null> {
   // Names come from the gym's program list; an unknown one is refused.
   const programName = await resolveProgramName(input.organizationId, input.programName, { refuseArchived: false });
-  // Older rows may hold a variant spelling ('junior boxing'), so this matches
-  // on the catalog's own key. A phase with a future end date is still running.
-  const livePhases = await query<{ phase_id: string; started_on: string; ended_on: string | null }>(
-    `select phase_id, started_on::text as started_on, ended_on::text as ended_on from pilot.program_phases
-     where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))
-       and (ended_on is null or ended_on >= $3::date)`,
-    [input.organizationId, programName, gymToday()],
-  );
-
-  if (livePhases.some((live) => input.startedOn <= live.started_on)) return null;
-  // Only those still running on the new start day are replaced by it.
-  const replaced = livePhases.filter((live) => live.ended_on === null || live.ended_on >= input.startedOn);
-  for (const open of replaced) {
-    await queryOne(
-      `update pilot.program_phases
-       set ended_on = ($3::date - 1), updated_at = now()
-       where organization_id = $1 and phase_id = $2
-       returning phase_id`,
-      [input.organizationId, open.phase_id, input.startedOn],
-    );
-  }
-
+  // One transaction: the phases being replaced never change without the new one.
   const phaseId = randomUUID();
-  await queryOne(
-    `insert into pilot.program_phases
-       (organization_id, phase_id, program_name, phase_name, focus, started_on, notes, created_by_account_id)
-     values ($1, $2, $3, $4, $5, $6::date, $7, $8)
-     returning phase_id`,
-    [
-      input.organizationId,
-      phaseId,
-      programName,
-      input.phaseName,
-      input.focus ?? '',
-      input.startedOn,
-      input.notes ?? '',
-      input.createdByAccountId,
-    ],
-  );
+  const started = await withTransaction(async (client) => {
+    await client.query(
+      `select pg_advisory_xact_lock(hashtext($1::text || ':' || lower(btrim($2::text))))`,
+      [input.organizationId, programName],
+    );
+    // Older rows may hold a variant spelling ('junior boxing'), so this matches
+    // on the catalog's own key. A phase with a future end date is still running.
+    const { rows: livePhases } = await client.query<{ phase_id: string; started_on: string; ended_on: string | null }>(
+      `select phase_id, started_on::text as started_on, ended_on::text as ended_on from pilot.program_phases
+       where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2))
+         and (ended_on is null or ended_on >= $3::date)`,
+      [input.organizationId, programName, gymToday()],
+    );
 
-  return getPhase(input.organizationId, phaseId);
+    if (livePhases.some((live) => input.startedOn <= live.started_on)) return false;
+    // Only those still running on the new start day are replaced by it.
+    const replaced = livePhases.filter((live) => live.ended_on === null || live.ended_on >= input.startedOn);
+    for (const open of replaced) {
+      await client.query(
+        `update pilot.program_phases
+         set ended_on = ($3::date - 1), updated_at = now()
+         where organization_id = $1 and phase_id = $2`,
+        [input.organizationId, open.phase_id, input.startedOn],
+      );
+    }
+
+    await client.query(
+      `insert into pilot.program_phases
+         (organization_id, phase_id, program_name, phase_name, focus, started_on, notes, created_by_account_id)
+       values ($1, $2, $3, $4, $5, $6::date, $7, $8)`,
+      [
+        input.organizationId,
+        phaseId,
+        programName,
+        input.phaseName,
+        input.focus ?? '',
+        input.startedOn,
+        input.notes ?? '',
+        input.createdByAccountId,
+      ],
+    );
+    return true;
+  });
+
+  return started ? getPhase(input.organizationId, phaseId) : null;
 }
 
 /** Ends an open phase without starting another -- a program between
- * blocks is an honest state, not a gap to paper over. */
+ * blocks is an honest state, not a gap to paper over. `record` writes the audit
+ * on the same transaction: cancelPhase reads the end date back from it. */
 export async function endPhase(input: {
   organizationId: string;
   phaseId: string;
   endedOn: string;
+  record: (client: PoolClient, ended: ProgramPhaseRow) => Promise<void>;
 }): Promise<DatedProgramPhase | null> {
-  const row = await queryOne<{ phase_id: string }>(
-    `update pilot.program_phases
-     set ended_on = $3::date, updated_at = now()
-     where organization_id = $1 and phase_id = $2 and ended_on is null
-       and $3::date >= started_on
-     returning phase_id`,
-    [input.organizationId, input.phaseId, input.endedOn],
-  );
-  if (!row) return null;
-  return getPhase(input.organizationId, input.phaseId);
+  return withTransaction(async (client) => {
+    await lockProgramOfPhase(client, input.organizationId, input.phaseId);
+    const { rows } = await client.query<ProgramPhaseRow>(
+      `update pilot.program_phases
+       set ended_on = $3::date, updated_at = now()
+       where organization_id = $1 and phase_id = $2 and ended_on is null
+         and $3::date >= started_on
+       returning ${FIELDS}`,
+      [input.organizationId, input.phaseId, input.endedOn],
+    );
+    if (!rows[0]) return null;
+    await input.record(client, rows[0]);
+    return dated(rows[0], gymToday());
+  });
 }
 
 export interface CancelledPhase {
@@ -168,12 +190,7 @@ export async function cancelPhase(input: {
   record: (client: PoolClient, result: CancelledPhase) => Promise<void>;
 }): Promise<CancelledPhase | null> {
   return withTransaction(async (client) => {
-    // One cancel at a time per program: each reads what the last one left.
-    await client.query(
-      `select pg_advisory_xact_lock(hashtext(organization_id || ':' || lower(btrim(program_name))))
-       from pilot.program_phases where organization_id = $1 and phase_id = $2`,
-      [input.organizationId, input.phaseId],
-    );
+    await lockProgramOfPhase(client, input.organizationId, input.phaseId);
     const found = await client.query<ProgramPhaseRow>(
       `select ${FIELDS} from pilot.program_phases
        where organization_id = $1 and phase_id = $2 for update`,
