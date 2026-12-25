@@ -355,18 +355,23 @@ export default function ProfileSettings() {
       {/* ----------------------------------------------------- RING NAME -- */}
       <section className={PANEL} aria-labelledby="ring-heading">
         <h2 id="ring-heading" className={HEADING}>Your ring name</h2>
-        {/* Says what the server does: POST /api/pilot/profile/nickname/clear and
-            resolveRelationship. Staff and parents have no coach or guardian
-            relationship, so only a gym administrator can clear theirs. */}
+        {/* Says what the server does. Who sees it: resolveRelationship and
+            decideRingName (an administrator sees an adult's, not a minor's; a
+            guardian's link ends at 18). Who clears it: POST
+            /api/pilot/profile/nickname/clear. Staff and parents have no coach
+            or guardian relationship, so only a gym administrator can clear
+            theirs. */}
         <p className={HELP}>
           {settings.has_athlete_record
-            ? 'What the gym calls you. Your coaches and your guardians can see it. It never appears '
-              + 'on a public page or in front of another family. Any coach at the gym, a gym '
-              + 'administrator or, while you are under 18, a parent or guardian linked to you can '
-              + 'clear it'
+            ? 'What the gym calls you. Coaches at your gym can see it. While you are under 18, '
+              + 'so can a parent or guardian linked to you; once you are 18 they cannot, and gym '
+              + 'administrators can. It never appears on a public page or in front of another '
+              + 'family. Any coach at the gym, a gym administrator or, while you are under 18, a '
+              + 'parent or guardian linked to you can clear it'
             : 'What the gym calls you. Gym coaches, staff and administrators can see it. If you '
-              + 'coach, so can the athletes you are coach of record for and their guardians. It '
-              + 'never appears on a public page. Only a gym administrator can clear it'}
+              + 'coach, so can the athletes you are coach of record for, and the guardians of '
+              + 'those under 18. It never appears on a public page. Only a gym administrator can '
+              + 'clear it'}
           , and if it is cleared you cannot set a new one for {NICKNAME_LOCK_HOURS} hours.
         </p>
         <label className="field">

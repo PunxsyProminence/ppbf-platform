@@ -114,6 +114,24 @@ describe('GET /api/pilot/profile/me: the member\'s own account id (F-119)', () =
   });
 });
 
+// U-09 (UI walk 2026-12-23): the settings screen words the ring-name line by
+// this. Without it every athlete, minors included, reads the staff sentence.
+describe('GET /api/pilot/profile/me: has_athlete_record', () => {
+  test.each([
+    ['an athlete', ATHLETE, 'athlete', 'ath-1', true],
+    ['a coach', COACH, 'coach', null, false],
+    ['a parent', 'acct-parent', 'parent', null, false],
+  ])('%s', async (_who, accountId, role, athleteId, expected) => {
+    mockPrincipal.mockResolvedValue({ accountId, role, organizationId: ORG, athleteId } as never);
+
+    const body = (await (await GET(new NextRequest('https://ppbf.example/api/pilot/profile/me'))).json()) as {
+      settings: { has_athlete_record: boolean };
+    };
+
+    expect(body.settings.has_athlete_record).toBe(expected);
+  });
+});
+
 // HALFSAVE-1, 14C-F9: the member's own settings name the photo a Remove removes.
 describe('GET /api/pilot/profile/me: the photo a Remove names', () => {
   const read = async () => {

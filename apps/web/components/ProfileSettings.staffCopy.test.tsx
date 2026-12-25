@@ -39,8 +39,13 @@ async function open(hasAthleteRecord: boolean, card: unknown): Promise<string> {
   return (heading.parentElement!.querySelector('p')!.textContent ?? '').replace(/\s+/g, ' ');
 }
 
-test('an athlete is told any coach, a gym administrator or, under 18, a linked guardian can clear it', async () => {
+test('an athlete is told who sees it under 18 and as an adult, and who can clear it', async () => {
   const line = await open(true, {});
+  expect(line).toContain(
+    'Coaches at your gym can see it. While you are under 18, so can a parent or guardian linked to you; '
+      + 'once you are 18 they cannot, and gym administrators can.',
+  );
+  expect(line).not.toContain('Your coaches and your guardians');
   expect(line).toContain(
     'Any coach at the gym, a gym administrator or, while you are under 18, a parent or guardian linked to you can clear it',
   );
@@ -51,6 +56,7 @@ test('an athlete is told any coach, a gym administrator or, under 18, a linked g
 test('a staff member is told only a gym administrator can, and gets no program picker', async () => {
   const line = await open(false, { staffOwnCard: true });
   expect(line).toContain('Only a gym administrator can clear it');
+  expect(line).toContain('and the guardians of those under 18.');
   expect(line).not.toContain('Your coaches and your guardians');
   expect(screen.queryByRole('heading', { name: 'Your program' })).toBeNull();
   expect(screen.queryByRole('group', { name: 'Program' })).toBeNull();
