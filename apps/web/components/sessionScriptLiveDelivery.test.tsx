@@ -1252,6 +1252,16 @@ describe('logging an intervention against this run', () => {
       expect(logPostCalls(fetchMock)[0].started_ms_ago).toBe(2_500);
     });
 
+    it('answers given while a log is on its way stay for the next one', async () => {
+      let release: (response: Response) => void = () => undefined;
+      await openPanel({ logPost: () => new Promise<Response>((resolve) => { release = resolve; }) });
+      await log();
+      await pick(SETTING, 'context:open_floor');
+      await act(async () => { release(jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } })); });
+      expect(screen.getByText('logged')).toBeInTheDocument();
+      expect(valueOf(SETTING)).toBe('context:open_floor');
+    });
+
     it('a decision picked for one athlete is dropped when another is chosen', async () => {
       const fetchMock = await openPanel({
         athletes: () => jsonResponse({ items: [...DEFAULT_LOG_ATHLETES, { athlete_id: 'ath-2', full_name: 'Sam K.' }] }),
@@ -3250,7 +3260,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     };
 
     it('sent late, "Now" is still the tap, and the setting goes with every send', async () => {
-      const fetchMock = await open(lostThen(1, () => jsonResponse(LOGGED)));
+      // The first send did land: the server answers the resend with the record it wrote.
+      const fetchMock = await open(lostThen(1, () => jsonResponse({ ...LOGGED, replayed: true })));
       await log('now', 'context:open_floor');
       // Kept: the next log is answered afresh.
       expect((screen.getByLabelText('When it started') as HTMLSelectElement).value).toBe('');
@@ -3292,6 +3303,20 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(screen.getByText(/already logged by an earlier tap/)).toBeInTheDocument();
       expect(screen.getAllByText('logged')).toHaveLength(1);
       expect(waitingLine()).toBeNull();
+    });
+
+    it('a second log of the pair that says nothing new is the same log, with nothing to tell', async () => {
+      let sent = 0;
+      await open(lostThen(1, () => {
+        sent += 1;
+        return jsonResponse(sent === 1 ? LOGGED : { ...LOGGED, replayed: true });
+      }));
+      await log('');
+      await log('');
+      await wait(RESEND_MS);
+      expect(sent).toBe(2);
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('a log whose resend is refused for its other answers is not taken for the one its key names', async () => {

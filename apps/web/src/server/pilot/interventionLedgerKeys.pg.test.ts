@@ -493,7 +493,8 @@ describe('when it started', () => {
     expect(inside.status).toBe(200);
     const before = await refused('intervention_executions', () => start({ session_run_id: RUN, started_ms_ago: RUN_BEGAN_MS_AGO + 60_000 }));
     expect(before.status).toBe(400);
-    expect(before.body.error).toMatch(/before this live session began/);
+    // The live console puts this exact text into a coach's words (LOG_REFUSALS).
+    expect(before.body.error).toBe('started_ms_ago puts the start before this live session began.');
     // Outside a live session the same time is simply when it started.
     expect((await start({ started_ms_ago: RUN_BEGAN_MS_AGO + 60_000 })).status).toBe(200);
   });
