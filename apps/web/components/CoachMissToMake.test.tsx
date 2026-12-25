@@ -77,7 +77,7 @@ test('a miss later made is shown beside the make, line by line, with what was re
   expect(rowText('Recorded by')).toBe('Recorded byathletecoachrecorded differently');
   expect(rowText('Note')).toBe('NoteNo noteNo notesame');
 
-  expect(screen.getByText(/Between them: 2 days · At this measure: no other attempts · 0 attempts read separately/)).toBeTruthy();
+  expect(screen.getByText(/Between them: 2 days · Read together: no other attempts · 0 attempts read separately/)).toBeTruthy();
   expect(screen.getByText(/^Footwork reset · completed · /)).toBeTruthy();
   expect(screen.queryByText(/Someone else/)).toBeNull();
   expect(screen.getByText(/^Guard drill · completed · start not on this corrected record to /)).toBeTruthy();
@@ -100,7 +100,7 @@ test('a same-metric attempt from another session is counted as read separately',
     attempt('att-6', 9, D2, inSession('ses-2')),
     attempt('att-2', 10, D3, inSession('ses-1')),
   ]);
-  expect(screen.getByText(/At this measure: no other attempts · 1 attempt read separately$/)).toBeTruthy();
+  expect(screen.getByText(/Read together: no other attempts · 1 attempt read separately$/)).toBeTruthy();
 });
 
 test('a read that fails says so, never "None recorded"', async () => {

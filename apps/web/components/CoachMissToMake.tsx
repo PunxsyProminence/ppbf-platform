@@ -106,7 +106,7 @@ function shortAttempt(attempt: ClassifiedAttempt): string {
 function betweenLine(pair: MissToMakePair): string {
   const days = pair.daysBetween === 0 ? 'same day' : plural(pair.daysBetween, 'day');
   const same = pair.between.length === 0 ? 'no other attempts' : pair.between.map(shortAttempt).join(', ');
-  return `Between them: ${days} · At this measure: ${same} · ${plural(pair.otherBetween, 'attempt')} read separately`;
+  return `Between them: ${days} · Read together: ${same} · ${plural(pair.otherBetween, 'attempt')} read separately`;
 }
 
 type Read<T> = { state: 'loading' } | { state: 'failed' } | { state: 'loaded'; items: T[] };
