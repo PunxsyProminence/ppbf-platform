@@ -26,7 +26,7 @@ import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne, withTransaction } from './db';
 import { ownNameColumns, type OwnNameColumns } from './sessionDisplayName';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, ValidationError } from './errors';
 import { DEFAULT_FIRST_LOGIN_PIN, assertChosenPinAllowed, validatePinPolicy } from './pinPolicy';
 
 /**
@@ -1363,8 +1363,9 @@ async function writeAthleteAccount(
   if (existingAccount.rows.length > 0) {
     const existingOrgId = existingAccount.rows[0].organization_id;
     if (existingOrgId !== organizationId) {
-      // Account exists in a different organization—reject to prevent cross-tenant takeover
-      throw new Error('Account already exists in another organization');
+      // Account exists in a different organization—reject to prevent cross-tenant takeover.
+      // Typed, so a route recognises it by class and not by these words.
+      throw new LoginHeldElsewhereError('Account already exists in another organization', 'other_organization');
     }
 
     // Same organization—update is allowed. The PIN is changing, so revoke

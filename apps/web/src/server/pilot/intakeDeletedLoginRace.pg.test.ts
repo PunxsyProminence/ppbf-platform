@@ -21,11 +21,13 @@
 //   5. THE PLATFORM OWNER'S LOGIN (A-017b). The athlete-login write refuses a
 //      login marked the platform owner's, whenever the mark lands, and changes
 //      nothing; the same write still takes an ordinary athlete login.
+//   6. ANOTHER GYM'S LOGIN (A-017b). The write refuses it with the typed
+//      LoginHeldElsewhereError, which is what makes a route's answer neutral.
 //
 // Each fails if its guard is removed: the unconditional check (1), intake's
 // lock or the runner's lock (2), intake's lock or the lock SQL (3), the
 // retire statement's planned-athlete_id clause (4), the write's
-// is_platform_owner clause (5). Without the locks the two
+// is_platform_owner clause (5), the typed throw (6). Without the locks the two
 // sides each check before the other writes.
 //
 // WHY REAL POSTGRES. The guarantee is about two connections and advisory
@@ -49,6 +51,7 @@ import { Client, Pool, type PoolClient } from 'pg';
 
 import { createOrUpdateAthleteAccountWithClient } from './auth';
 import { withTransaction } from './db';
+import { LOGIN_NOT_USABLE_HERE_MESSAGE, LoginHeldElsewhereError, neutralLoginRefusal } from './errors';
 import { writePromotedAthleteRecord } from './intake';
 
 jest.setTimeout(420_000);
@@ -590,4 +593,32 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
       sessions: [{ revoked_at: null }],
     });
   });
+});
+
+// Holds the class and the reason, and not the words: a route has to be able to
+// answer neutrally whatever the message says.
+test("another gym's login is refused with the typed error, which a route turns into the neutral answer (A-017b)", async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const login = () => client.query("select * from pilot.accounts where account_id = 'idlr-kid-there'");
+  await client.query(
+    `insert into pilot.organizations (organization_id, organization_name, status) values ('org-idlr-other', 'org-idlr-other', 'inactive')`,
+  );
+  try {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ('idlr-kid-there', 'athlete', 'org-idlr-other', 'ppbf_local')`,
+    );
+    const before = (await login()).rows;
+
+    const error = await withTransaction((tx) => createOrUpdateAthleteAccountWithClient(tx, 'idlr-kid-there', 'ATH-E', ORG))
+      .then(() => null, (thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(LoginHeldElsewhereError);
+    expect(error).toMatchObject({ reason: 'other_organization' });
+    expect(neutralLoginRefusal(error, 'test')).toMatchObject({ status: 403, message: LOGIN_NOT_USABLE_HERE_MESSAGE });
+    expect((await login()).rows).toEqual(before);
+  } finally {
+    warn.mockRestore();
+    await client.query("delete from pilot.accounts where account_id = 'idlr-kid-there'");
+    await client.query("delete from pilot.organizations where organization_id = 'org-idlr-other'");
+  }
 });
