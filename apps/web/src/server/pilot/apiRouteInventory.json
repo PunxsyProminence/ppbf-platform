@@ -10027,6 +10027,38 @@
     }
   },
   {
+    "id": "app/api/pilot/goals/active-count/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/goals/active-count",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach",
+      "athlete",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Counts one athlete's goals in SQL, no page limit (CORNERQ-1b, 28C-F6). Same role gate and assertActorCanAccessAthlete before read as goals/list (parent = linked child only). Roles outside readsFullGoals (goalProjection.ts: athlete, coach), the gym admin included, are sent smart_active only: no own-words number is read or sent.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach,organization_admin,parent"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/goals/get/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/goals/get",
