@@ -18,10 +18,14 @@
 //   4. A LOGIN LINKED MID-RETIRE. A login with no athlete_id gets no lock key.
 //      The retire statement waits on that row while intake commits a new
 //      athlete and links the login to it; the retire then leaves it alone.
+//   5. THE PLATFORM OWNER'S LOGIN (A-017b). The athlete-login write refuses a
+//      login marked the platform owner's, whenever the mark lands, and changes
+//      nothing; the same write still takes an ordinary athlete login.
 //
 // Each fails if its guard is removed: the unconditional check (1), intake's
 // lock or the runner's lock (2), intake's lock or the lock SQL (3), the
-// retire statement's planned-athlete_id clause (4). Without the locks the two
+// retire statement's planned-athlete_id clause (4), the write's
+// is_platform_owner clause (5). Without the locks the two
 // sides each check before the other writes.
 //
 // WHY REAL POSTGRES. The guarantee is about two connections and advisory
@@ -43,6 +47,8 @@ import { pathToFileURL } from 'node:url';
 
 import { Client, Pool, type PoolClient } from 'pg';
 
+import { createOrUpdateAthleteAccountWithClient } from './auth';
+import { withTransaction } from './db';
 import { writePromotedAthleteRecord } from './intake';
 
 jest.setTimeout(420_000);
@@ -463,4 +469,125 @@ test('a login linked to a new athlete while the retire waits on it is left alone
   expect(await loginDeleted('idlr-kid-c')).toBe(false);
   expect(await athleteRow('ATH-C')).toEqual({ deleted: false });
   expect(await liveRecordsHeldByDeletedLogins()).toEqual([]);
+});
+
+describe("the athlete-login write and the platform owner's login (A-017b)", () => {
+  const LOGIN = 'idlr-kid-d';
+  const MARK_SQL = 'update pilot.accounts set is_platform_owner = true where account_id = $1';
+
+  // The whole login: its row, its membership and its sessions. The write
+  // changes all three when it is allowed.
+  async function wholeLogin() {
+    const [account, membership, sessions] = [
+      await client.query('select * from pilot.accounts where account_id = $1', [LOGIN]),
+      await client.query('select * from pilot.organization_memberships where account_id = $1', [LOGIN]),
+      await client.query('select * from pilot.session_tokens where account_id = $1', [LOGIN]),
+    ];
+    return { account: account.rows, membership: membership.rows, sessions: sessions.rows };
+  }
+
+  // The write as intake promotion makes it. `afterRead` runs between its read
+  // of the login and its update.
+  function write(afterRead: () => Promise<unknown> = async () => undefined): Promise<void> {
+    return withTransaction((tx) => createOrUpdateAthleteAccountWithClient(
+      new Proxy(tx, {
+        get(target, prop) {
+          if (prop !== 'query') return Reflect.get(target, prop);
+          return async (text: string, values?: unknown[]) => {
+            const result = await target.query(text, values);
+            if (text.includes('from pilot.accounts where account_id = $1')) await afterRead();
+            return result;
+          };
+        },
+      }),
+      LOGIN,
+      'ATH-D',
+      ORG,
+    ));
+  }
+
+  // The answer any login this write cannot take gets. It must not say that
+  // the login is the platform owner's.
+  async function expectOrdinaryRefusal(refusal: Promise<unknown>): Promise<void> {
+    const error = await refusal.then(() => null, (thrown: unknown) => thrown);
+    expect(error).toMatchObject({ status: 409, code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' });
+    expect((error as Error).message).not.toMatch(/owner|platform/i);
+  }
+
+  // An active athlete login with a PIN, a membership and a live session, so a
+  // write that goes through shows on all of them.
+  beforeEach(async () => {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, pin_hash)
+       values ($1, 'athlete', $2, 'ppbf_local', true, 'made-up-hash')`,
+      [LOGIN, ORG],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $2, 'athlete', true)`,
+      [LOGIN, ORG],
+    );
+    await client.query(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id)
+       values ('made-up-token-hash', $1, $2)`,
+      [LOGIN, ORG],
+    );
+  });
+
+  test('an ordinary athlete login is taken', async () => {
+    await write();
+
+    const after = await wholeLogin();
+    expect(after.account).toMatchObject([
+      { role: 'athlete', athlete_id: 'ATH-D', active_flag: false, pin_hash: null, is_platform_owner: false },
+    ]);
+    expect(after.membership).toMatchObject([{ role: 'athlete', active_flag: false }]);
+    expect(after.sessions).toMatchObject([{ revoked_at: expect.any(Date) }]);
+  });
+
+  test("a login already marked the platform owner's is refused and left as it was", async () => {
+    await client.query(MARK_SQL, [LOGIN]);
+    const before = await wholeLogin();
+
+    await expectOrdinaryRefusal(write());
+
+    expect(await wholeLogin()).toEqual(before);
+  });
+
+  test('a mark committed between the read and the write is refused and left as it was', async () => {
+    let marked: unknown = null;
+
+    await expectOrdinaryRefusal(write(async () => {
+      await client.query(MARK_SQL, [LOGIN]);
+      marked = await wholeLogin();
+    }));
+
+    expect(marked).not.toBeNull();
+    expect(await wholeLogin()).toEqual(marked);
+  });
+
+  test('a mark still uncommitted when the write starts is waited for, then refused', async () => {
+    const marker = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await marker.connect();
+    try {
+      await marker.query('begin');
+      await marker.query(MARK_SQL, [LOGIN]);
+
+      const refusal = write();
+      const settled = refusal.then(() => false, () => false);
+      expect(await Promise.race([waitForLockWaiter('transactionid'), settled])).toBe(true);
+      await marker.query('commit');
+
+      await expectOrdinaryRefusal(refusal);
+    } finally {
+      await marker.query('rollback').catch(() => {});
+      await marker.end();
+    }
+
+    expect(await wholeLogin()).toMatchObject({
+      account: [{ is_platform_owner: true, athlete_id: null, active_flag: true, pin_hash: 'made-up-hash' }],
+      membership: [{ active_flag: true }],
+      sessions: [{ revoked_at: null }],
+    });
+  });
 });

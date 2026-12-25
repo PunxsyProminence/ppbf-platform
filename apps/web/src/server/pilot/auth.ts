@@ -1381,6 +1381,10 @@ async function writeAthleteAccount(
     // Nor a login marked deleted: this update left deleted_at set, so the
     // re-provisioned login could never sign in. A re-enrolled athlete gets a
     // new login and the deleted one stays deleted (OD-2026-09-30-004 e1).
+    //
+    // Nor a login marked the platform owner's, which never becomes an athlete
+    // login. Its miss gets the same answer as every other, so the caller is
+    // not told whose login it is.
     const updated = await client.query<{ account_id: string }>(
       `update pilot.accounts a set
          role = $1,
@@ -1392,6 +1396,7 @@ async function writeAthleteAccount(
          and role = 'athlete'
          and (athlete_id is null or athlete_id = $2)
          and not ${accountDeletedSql('a')}
+         and not a.is_platform_owner
        returning account_id`,
       ['athlete', athleteId, null, false, accountId, organizationId],
     );
