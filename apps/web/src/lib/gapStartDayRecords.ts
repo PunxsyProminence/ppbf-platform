@@ -47,8 +47,11 @@ export function keepStartDayRecord(tag: string, athleteId: string, record: Start
   withStorage((storage) => storage.setItem(keyOf(tag, athleteId, record.gap_id), JSON.stringify(record)), undefined);
 }
 
-export function dropStartDayRecord(tag: string, athleteId: string, gapId: string): void {
-  withStorage((storage) => storage.removeItem(keyOf(tag, athleteId, gapId)), undefined);
+/** Drops one change's record. A later change to the same gap keeps its own. */
+export function dropStartDayRecord(tag: string, athleteId: string, change: StartDayRecord): void {
+  const kept = startDayRecordsFor(tag, athleteId).find((record) => record.gap_id === change.gap_id);
+  if (kept?.request_id !== change.request_id) return;
+  withStorage((storage) => storage.removeItem(keyOf(tag, athleteId, change.gap_id)), undefined);
 }
 
 function isRecord(value: unknown): value is StartDayRecord {

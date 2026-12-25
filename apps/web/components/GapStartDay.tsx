@@ -32,6 +32,7 @@ const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload to check the start day.';
 const ACCESS_ENDED = 'Your account cannot open these start days. Reload to check.';
+const EARLIER_NOT_SAVED = 'An earlier change to this start day was not saved, because the day was changed after it. Check it and save again.';
 const RESUMING = 'An earlier change to this start day was not confirmed. Sending it again...';
 const NO_REQUEST_ID = 'This browser cannot save a start day. Use a newer one.';
 const CANNOT_SAVE = 'This page could not check who is signed in, so it cannot save a start day. Reload to try again.';
@@ -133,7 +134,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const selected = useRef('');
   const visit = useRef(0);
   const resumedVisit = useRef(0);
-  const reading = useRef<{ visit: number; id: string } | null>(null);
+  const readerId = useRef<string | null>(null);
   const running = useRef(new Set<string>());
   const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
@@ -173,12 +174,12 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         return null;
       }
       if (reader) {
-        // Someone else's read during one visit: what the last person typed is not saved as theirs.
-        if (reading.current?.visit === visit.current && reading.current.id !== reader.id) {
+        // Someone else is signed in now: nothing the last person typed or left unanswered here is sent as theirs.
+        if (readerId.current !== null && readerId.current !== reader.id) {
           end(ACCOUNT_CHANGED);
           return null;
         }
-        reading.current = { visit: visit.current, id: reader.id };
+        readerId.current = reader.id;
         if (reader.tag) dropStartDayRecords(reader.tag);
       }
       setRead({ athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current });
@@ -198,7 +199,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
             if (running.current.has(record.gap_id)) continue;
             // A gap the server no longer lists cannot take the change.
             if (items.some((item) => item.gap_id === record.gap_id)) void send(forAthlete, reader, record, true);
-            else dropStartDayRecord(reader.tag, forAthlete, record.gap_id);
+            else dropStartDayRecord(reader.tag, forAthlete, record);
           }
         }
       }
@@ -246,7 +247,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
    */
   const send = async (forAthlete: string, reader: Reader, change: StartDayRecord, again: boolean): Promise<boolean> => {
     const gapId = change.gap_id;
-    const answered = () => { if (reader.tag) dropStartDayRecord(reader.tag, forAthlete, gapId); };
+    const answered = () => { if (reader.tag) dropStartDayRecord(reader.tag, forAthlete, change); };
     const init = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -297,13 +298,15 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
           return true;
         }
         if (conflict) {
-          await settle(forAthlete, gapId, CONFLICT);
+          await settle(forAthlete, gapId, again ? EARLIER_NOT_SAVED : CONFLICT);
           return false;
         }
         if (refused && answer) {
-          // The same cause would refuse the read too, so these words stand and nothing is read.
-          if (status === 404) setSave(gapId, { phase: 'held', message: refusalWords(answer) });
-          else await settle(forAthlete, gapId, refusalWords(answer));
+          if (status === 404) {
+            // These words stand. The read after them says whether it was this gap or the whole athlete.
+            setSave(gapId, { phase: 'held', message: refusalWords(answer) });
+            if (selected.current === forAthlete) void readNow();
+          } else await settle(forAthlete, gapId, refusalWords(answer));
           return false;
         }
       }
@@ -328,8 +331,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   );
   const sendAgain = async (change: StartDayRecord): Promise<boolean> => reader !== null && send(athleteId, reader, change, true);
   /** The coach gives up on an unconfirmed change and asks for the day the server holds. */
-  const checkStored = async (gapId: string) => {
-    if (reader?.tag) dropStartDayRecord(reader.tag, athleteId, gapId);
+  const checkStored = async (gapId: string, change?: StartDayRecord) => {
+    if (reader?.tag && change) dropStartDayRecord(reader.tag, athleteId, change);
     setSave(gapId, { phase: 'sending', message: '' });
     await settle(athleteId, gapId, '');
   };
@@ -462,7 +465,7 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
             type="button"
             className="btn btn--ghost"
             aria-label={`Check the stored day: ${gapName}`}
-            onClick={() => { refocus.current = true; void startDays.checkStored(gapId); }}
+            onClick={() => { refocus.current = true; void startDays.checkStored(gapId, change); }}
           >
             Check the stored day
           </button>

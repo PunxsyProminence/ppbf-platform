@@ -31,7 +31,9 @@ test('records are kept apart by account, athlete and gap, whatever characters th
   keepStartDayRecord('tag-b', 'ath-1', record('gap-4'));
   expect(startDayRecordsFor('tag-a', 'ath-1').map((entry) => entry.gap_id).sort()).toEqual(['gap-2', 'gap/1']);
   expect(startDayRecordsFor('tag-a', 'ath-1/gap')).toEqual([record('gap-3')]);
-  dropStartDayRecord('tag-a', 'ath-1', 'gap/1');
+  dropStartDayRecord('tag-a', 'ath-1', { ...record('gap/1'), request_id: 'an-earlier-one' });
+  expect(startDayRecordsFor('tag-a', 'ath-1')).toHaveLength(2);
+  dropStartDayRecord('tag-a', 'ath-1', record('gap/1'));
   expect(startDayRecordsFor('tag-a', 'ath-1')).toEqual([record('gap-2')]);
 });
 

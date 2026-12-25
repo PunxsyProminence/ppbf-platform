@@ -32,6 +32,7 @@ let writes: Reply[];
 let account: string | null;
 /** Who the GET says read; the signed-in account unless a test says otherwise. */
 let readBy: string | null | undefined;
+let nobody: boolean;
 let sent: Body[];
 let readUrls: string[];
 let sessions: number;
@@ -45,6 +46,7 @@ beforeEach(() => {
   writes = [applied('2026-12-05')];
   account = ME;
   readBy = undefined;
+  nobody = false;
   sent = [];
   readUrls = [];
   sessions = 0;
@@ -61,7 +63,7 @@ beforeEach(() => {
     let reply: Reply;
     if (url.includes('/auth/session')) {
       sessions += 1;
-      reply = account === null ? 'dropped' : { status: 200, body: { authenticated: true, account_id: account } };
+      reply = nobody ? { status: 200, body: { authenticated: false } } : account === null ? 'dropped' : { status: 200, body: { authenticated: true, account_id: account } };
     } else if (init?.method === 'POST') {
       sent.push(JSON.parse(String(init.body)) as Body);
       reply = next(writes);
@@ -282,6 +284,35 @@ test('a later read by another account ends the page: nothing typed before is sav
   await pass();
   expect(notice()).toBe('The signed-in account changed. Reload to check the start day.');
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('another account on a later visit cannot send what the first one left unanswered', async () => {
+  writes = ['dropped'];
+  const view = await show();
+  await saveDay();
+  await pass(120_000);
+  expect(screen.getByRole('button', { name: 'Send it again: Load up' })).toBeInTheDocument();
+  const before = sent.length;
+  view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+  await pass();
+  account = 'acct-made-up-2';
+  view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+  await pass();
+  expect(document.body.textContent).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(screen.queryByRole('button')).toBeNull();
+  await pass(120_000);
+  expect(sent).toHaveLength(before);
+});
+
+test('nobody signed in when a re-send is due: it says so, sends nothing, and keeps the change for that account', async () => {
+  writes = ['dropped'];
+  await show();
+  await saveDay();
+  nobody = true;
+  await pass(120_000);
+  expect(notice()).toBe('Your sign-in has ended. Sign in again, then reload to check the start day.');
+  expect(sent).toHaveLength(1);
+  expect(window.sessionStorage).toHaveLength(1);
 });
 
 // Fix order 8073262738, item 2: what proves the session or the access is gone clears every gap, not only the one saved.
@@ -555,13 +586,21 @@ test('two reads of one athlete that answer in the wrong order: only the newest i
 
 test('the read after the answer is tried three times, then the page says it cannot confirm', async () => {
   reads = [items(item()), 'dropped'];
-  await show();
+  const view = await show();
   await saveDay();
   await pass(6_000);
   expect(readUrls).toHaveLength(4);
   expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
   await pass(120_000);
   expect(readUrls).toHaveLength(4);
+  // The change itself was answered, so only the stored day is left to ask for.
+  reads = [items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  expect(screen.queryByRole('button', { name: /^Send it again/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Check the stored day: Load up' }));
+  await pass();
+  expect(line()).toBe('Start day: December 5, 2026.');
 });
 
 test('one dropped read after the answer is only a pause', async () => {
@@ -609,14 +648,27 @@ test('leaving the page ends the re-sends', async () => {
   expect(sent).toHaveLength(1);
 });
 
-test('a 404 on the first send is said, and is not read over', async () => {
+test('a 404 on the first send is said, and the athlete is read again', async () => {
   reads = [items(item()), refused(404)];
   writes = [refused(404)];
   await show();
   await saveDay();
   expect(line()).toBe('This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.');
-  expect(readUrls).toHaveLength(1);
-  expect(saveButton()).toBeDisabled();
+  expect(readUrls).toHaveLength(2);
+  // The athlete is refused too, so no other gap's day is left on screen.
+  expect(notice()).toBe('The start days could not be read.');
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('a 404 for one gap leaves the others, and its own words stay', async () => {
+  const other = item({ gap_id: 'gap-2', start_day: '2026-12-04', start_day_version: 1 });
+  reads = [items(item(), other), items(other)];
+  writes = [refused(404)];
+  await show();
+  await saveDay();
+  const said = screen.getAllByRole('status').map((status) => status.textContent);
+  expect(said[0]).toMatch(/^This gap could not be found/);
+  expect(said[1]).toBe('Start day: December 4, 2026.');
 });
 
 test('what was said about a save goes when the stored day moves on, or the coach moves to another athlete', async () => {
@@ -777,6 +829,37 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     await reload();
     expect(sent).toHaveLength(settled);
     expect(line()).toBe('Start day: December 2, 2026.');
+  });
+
+  test('a resumed change that meets a newer day says the earlier change was not saved', async () => {
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    writes = [refused(409, 'START_DAY_VERSION_CONFLICT')];
+    reads = [items(item({ start_day: '2026-12-08', start_day_version: 1 }))];
+    await reload();
+    expect(line()).toBe('An earlier change to this start day was not saved, because the day was changed after it. Check it and save again. Start day: December 8, 2026.');
+    expect(kept()).toEqual([]);
+  });
+
+  test('an answer that lands after the page was left clears its own record, and never a newer change’s', async () => {
+    const answers: Array<(reply: { status: number; body: unknown }) => void> = [];
+    const later = () => new Promise<{ status: number; body: unknown }>((resolve) => { answers.push(resolve); });
+    writes = [later(), later(), later()];
+    await show();
+    await saveDay();
+    cleanup();
+    expect(kept()).toHaveLength(1);
+    await act(async () => { answers[0]({ status: 200, body: { status: 'applied', start_day: '2026-12-05', start_day_version: 1 } }); });
+    expect(kept()).toEqual([]);
+
+    await show();
+    await saveDay();
+    const newer = JSON.stringify({ ...JSON.parse(kept()[0][1]), request_id: 'a-newer-change' });
+    window.sessionStorage.setItem(kept()[0][0], newer);
+    cleanup();
+    await act(async () => { answers[1]({ status: 200, body: { status: 'applied', start_day: '2026-12-05', start_day_version: 1 } }); });
+    expect(kept().map(([, value]) => value)).toEqual([newer]);
   });
 
   test('a refusal of the resumed send settles nothing: the original may still land', async () => {
