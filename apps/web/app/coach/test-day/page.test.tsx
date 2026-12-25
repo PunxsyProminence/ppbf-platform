@@ -13,6 +13,9 @@
  * cells an earlier press saved are named.
  */
 
+import { createHash, webcrypto } from 'node:crypto';
+import { TextEncoder as NodeTextEncoder } from 'node:util';
+
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
@@ -37,9 +40,20 @@ function respond(status: number, body: unknown): Response {
 let saveAnswers: Array<Response | Error>;
 // Who POST /api/pilot/auth/session says is signed in.
 let signedIn: Record<string, unknown>;
-const COACH_A = { authenticated: true, account_id: 'coach-a', organization_id: 'gym-1' };
-const COACH_B = { ...COACH_A, account_id: 'coach-b' };
-const STORE = 'ppbf.testDay.pendingSave:gym-1:coach-a';
+const COACH_A = { authenticated: true, account_id: 'coach-a@example.com', organization_id: 'gym-1' };
+const COACH_B = { ...COACH_A, account_id: 'coach-b@example.com' };
+const STORE = `ppbf.testDay.pendingSave:${createHash('sha256').update(JSON.stringify(['gym-1', 'coach-a@example.com'])).digest('hex')}`;
+// jsdom has neither: a secure page in a browser has both.
+const setSubtle = (subtle: unknown) => Object.defineProperty(globalThis.crypto, 'subtle', { value: subtle, configurable: true });
+// Answers at once, so a render's act() sees it; the hash is Node's own.
+const HASHING = {
+  digest: async (name: string, data: Uint8Array) => {
+    if (name !== 'SHA-256') throw new Error('unexpected hash');
+    return new Uint8Array(createHash('sha256').update(Buffer.from(data)).digest()).buffer;
+  },
+};
+globalThis.TextEncoder ??= NodeTextEncoder as unknown as typeof TextEncoder;
+if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: { randomUUID: () => webcrypto.randomUUID() }, configurable: true });
 let fetchMock: jest.Mock;
 // What GET /api/pilot/scheduler answers ("Whose numbers", lane 6C7): a schedule with no class
 // unless a test sets one.
@@ -50,6 +64,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   saveAnswers = [];
   signedIn = COACH_A;
+  setSubtle(HASHING);
   schedulerAnswer = () => respond(200, NO_CLASSES);
   fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
@@ -847,6 +862,30 @@ describe('the save key belongs to one test date', () => {
     expect(finished.key).toBe('key-b');
     expect(lost.key).not.toBe('key-b');
     expect(retry).toEqual(lost);
+  });
+
+  test('the account and gym are never written to browser storage in plain text', async () => {
+    saveAnswers = [new Error('network')];
+    await renderPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    expect(Object.keys(window.sessionStorage)).toEqual([STORE]);
+    expect(`${STORE}${window.sessionStorage.getItem(STORE)}`).not.toMatch(/coach-a|example\.com|gym-1/);
+  });
+
+  test('where the browser cannot hash, nothing is stored, and a retry on the open page is still the same save', async () => {
+    setSubtle(undefined);
+    saveAnswers = [new Error('network')];
+    await renderPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    expect(window.sessionStorage).toHaveLength(0);
+    await pressSave();
+    const [first, retry] = sent();
+    expect(retry).toEqual(first);
+    // Another coach is still told apart.
+    signedIn = COACH_B;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(line()).toBe('');
+    expect(screen.getByRole('alert').textContent).toMatch(/has changed, so the form was cleared/);
   });
 
   test('coming back while the sign-in cannot be read keeps the form and its numbers', async () => {

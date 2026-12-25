@@ -36,7 +36,8 @@ import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 // page says so and opens on no date, so the coach picks one (DF-02).
 //
 // HELD SAVES BELONG TO ONE COACH AT ONE GYM (DF-03). Coaches share a tablet and a
-// tab, so they are stored under the signed-in account and gym, and who is signed
+// tab, so they are stored under a hash of the signed-in account and gym (an account
+// id is often a sign-in email, so it is never written there), and who is signed
 // in is asked again before each send. The next coach never sees, sends or settles
 // them; they are still there when the first coach signs back in on this tab.
 //
@@ -142,8 +143,11 @@ const PENDING_STORE = 'ppbf.testDay.pendingSave';
 type Pending = { key: string; uncertain: boolean; press?: string };
 /** One entry per test date (YYYY-MM-DD) whose save is not settled. */
 type PendingByDate = Record<string, Pending>;
+// An owner that could not be hashed: nothing of theirs is stored, and their keys live in memory only.
+const MEMORY_ONLY = 'memory-only:';
 const storeFor = (owner: string) => `${PENDING_STORE}:${owner}`;
 function readPending(owner: string): PendingByDate {
+  if (owner.startsWith(MEMORY_ONLY)) return {};
   try {
     const parsed = JSON.parse(window.sessionStorage.getItem(storeFor(owner)) ?? 'null') as Record<string, Partial<Pending> | null> | null;
     // A record from before dates were kept has no date to match, so it is not reused. Every answer
@@ -157,6 +161,7 @@ function readPending(owner: string): PendingByDate {
   }
 }
 function writePending(owner: string, value: PendingByDate): void {
+  if (owner.startsWith(MEMORY_ONLY)) return;
   try {
     if (Object.keys(value).length > 0) window.sessionStorage.setItem(storeFor(owner), JSON.stringify(value));
     else window.sessionStorage.removeItem(storeFor(owner));
@@ -165,14 +170,18 @@ function writePending(owner: string, value: PendingByDate): void {
   }
 }
 
-/** Whose held saves these are: the gym and account signed in now, or null when that cannot be read. */
+/** Whose held saves these are: a hash of the gym and account signed in now, or null when that cannot be read. */
 async function signedInOwner(): Promise<string | null> {
   try {
     const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store' });
     const session = response.ok ? ((await response.json()) as Record<string, unknown> | null) : null;
     const [gym, account] = [session?.organization_id, session?.account_id];
-    return session?.authenticated === true && typeof gym === 'string' && gym !== '' && typeof account === 'string' && account !== ''
-      ? `${gym}:${account}` : null;
+    if (session?.authenticated !== true || typeof gym !== 'string' || gym === '' || typeof account !== 'string' || account === '') return null;
+    const both = JSON.stringify([gym, account]);
+    // Browsers hash only on a secure page (https, or localhost).
+    if (!globalThis.crypto?.subtle) return `${MEMORY_ONLY}${both}`;
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(both));
+    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
   } catch {
     return null;
   }
