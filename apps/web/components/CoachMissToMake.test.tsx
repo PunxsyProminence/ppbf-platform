@@ -77,16 +77,30 @@ test('a miss later made is shown beside the make, line by line, with what was re
   expect(rowText('Recorded by')).toBe('Recorded byathletecoachrecorded differently');
   expect(rowText('Note')).toBe('NoteNo noteNo notesame');
 
-  expect(screen.getByText(/Between them: 2 days · At this measure: no other attempts · 0 attempts at other measures/)).toBeTruthy();
+  expect(screen.getByText(/Between them: 2 days · Read together: no other attempts · 0 attempts read separately/)).toBeTruthy();
   expect(screen.getByText(/^Footwork reset · completed · /)).toBeTruthy();
   expect(screen.queryByText(/Someone else/)).toBeNull();
   expect(screen.getByText(/^Guard drill · completed · start not on this corrected record to /)).toBeTruthy();
   expect(screen.getByText(/^No contact · placed .* · lifted /)).toBeTruthy();
   expect(screen.getByText(/from the training holds record/)).toBeTruthy();
-  expect(screen.getByText(/not which drill, scale level or session it was, so\s+those cannot be compared here/)).toBeTruthy();
+  expect(screen.getByRole('heading').parentElement?.textContent).toContain(
+    'When no assignment was recorded, attempts at the same metric and place are read together, whatever the drill; a recorded session id is its own place. Drill and scale level are not compared here.',
+  );
 
   const text = document.body.textContent ?? '';
   for (const word of [/because/i, /fixed/i, /caused/i, /improv/i, /score/i]) expect(text).not.toMatch(word);
+});
+
+// ATTREAD-1d: the count is every attempt not read with the pair, the same metric in another session included.
+test('a same-metric attempt from another session is counted as read separately', async () => {
+  global.fetch = mockFetch({ executions: { items: [] }, holds: { ok: true, holds: [] } });
+  const inSession = (id: string) => ({ context_type: 'session', context_id: id });
+  await show([
+    attempt('att-1', 8, D1, inSession('ses-1')),
+    attempt('att-6', 9, D2, inSession('ses-2')),
+    attempt('att-2', 10, D3, inSession('ses-1')),
+  ]);
+  expect(screen.getByText(/Read together: no other attempts · 1 attempt read separately$/)).toBeTruthy();
 });
 
 test('a read that fails says so, never "None recorded"', async () => {
