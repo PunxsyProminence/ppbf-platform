@@ -1286,14 +1286,28 @@ describe('logging an intervention against this run', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('was already logged for Jordan P. in this session');
     });
 
+    it.each([
+      ['2026-08-15T21:30:41.000Z', false],
+      ['2026-08-15T20:00:00.000Z', true],
+    ])('a record answered with another start than the one typed is said (%s)', async (actualStart, said) => {
+      await openPanel({ logPost: () => jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z', actual_start: actualStart }, replayed: true }) });
+      await pick('When it started (optional)', 'earlier');
+      await pick('Started at (gym time)', '2026-08-15T17:30');
+      await log();
+      expect(screen.queryByText(/was already logged for Jordan P\. in this session/) !== null).toBe(said);
+    });
+
     it('answers given while a log is on its way stay for the next one', async () => {
       let release: (response: Response) => void = () => undefined;
       await openPanel({ logPost: () => new Promise<Response>((resolve) => { release = resolve; }) });
+      await pick('When it started (optional)', 'now');
       await log();
       await pick(SETTING, 'context:open_floor');
       await act(async () => { release(jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } })); });
       expect(screen.getByText('logged')).toBeInTheDocument();
       expect(valueOf(SETTING)).toBe('context:open_floor');
+      // Untouched since, so it was the first log's: not carried onto the next.
+      expect(valueOf('When it started (optional)')).toBe('');
     });
 
     it('a decision picked for one athlete is dropped when another is chosen', async () => {
@@ -3405,6 +3419,17 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await open(() => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400));
       await log('now');
       expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began');
+    });
+
+    it('a reused key whose record was corrected by another account is this tap\'s log, not theirs: said, and not sent again', async () => {
+      let key: unknown;
+      const fetchMock = await open((body) => { key = body.request_key; return REUSED(); }, () => jsonResponse({
+        items: [{ ...LOGGED.item, session_run_id: 'ssrun_1', protocol_id: 'proto-1', request_key: key, version: 2, recorded_by_account_id: 'acct-b' }],
+      }));
+      await log('now');
+      await wait(RESEND_MS);
+      expect(logPostCalls(fetchMock)).toHaveLength(1);
+      expect(screen.getByText(/was already logged for Jordan P\. in this session/)).toBeInTheDocument();
     });
 
     it('when the record behind a reused key cannot be read, the coach is told to check, not that it was logged', async () => {
