@@ -10,6 +10,10 @@ updates:
     # Default is 5 open version-update PRs; once 5 sit unreviewed Dependabot
     # raises nothing newer (2026-10-08 bumps blocked it for two weeks).
     open-pull-requests-limit: 10
+    # A dependency that matches more than one group goes to the FIRST group it
+    # matches, in file order, so react stays first and keeps all four packages
+    # together at every level, major included (`groups`):
+    # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     groups:
       # react and react-dom are exact-pinned together in apps/web/package.json
       # and @types/react{,-dom} track them, so all four must move in ONE PR
@@ -19,6 +23,17 @@ updates:
           - "react"
           - "react-dom"
           - "@types/react*"
+      # Every other minor and patch update in ONE PR (CI-CAPACITY-1,
+      # 2026-12-24): 2026-12-24 brought five separate PRs (#3034-#3038), each
+      # starting ci, package-integrity, research-bridge-ci and
+      # migration-declaration on an account capped at 20 jobs at once. A
+      # major matches no group and still gets its own PR.
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
     ignore:
       # Never raise a @types/node major: web runs Node 22 (Dockerfile, engines)
       # and apps/research-bridge runs Node 24 (Dockerfile.research-bridge), so

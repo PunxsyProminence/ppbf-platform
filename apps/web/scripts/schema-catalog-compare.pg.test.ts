@@ -100,7 +100,7 @@ afterAll(async () => {
     serverProcess.once('exit', () => { clearTimeout(done); resolve(); });
     serverProcess.kill('SIGTERM');
   });
-  fs.rmSync(tmp, { recursive: true, force: true });
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
 });
 
 describe('real releases, read from git', () => {

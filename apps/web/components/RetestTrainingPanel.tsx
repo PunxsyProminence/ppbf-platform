@@ -97,8 +97,14 @@ function differenceText(group: Group, pair: Pair): string {
   if (d.kind === 'more' || d.kind === 'less') return `${amount(d.amount, group.unit)} ${d.kind} than on ${on}.`;
   if (d.kind === 'same') return `The same as on ${on}.`;
   if (d.kind === 'not_compared') {
-    const how = pair.earlier.method ? ` (${METHOD_WORDS[pair.earlier.method] ?? pair.earlier.method})` : ' (no method recorded)';
-    return `Taken another way on ${on}${how}, so not compared.`;
+    // A blank method is unknown, not different (retestTraining.ts differenceBetween).
+    const earlier = pair.earlier.method?.trim() ? pair.earlier.method : null;
+    const later = pair.later.method?.trim() ? pair.later.method : null;
+    if (!earlier || !later) {
+      const which = earlier ? 'the later result' : later ? 'the earlier result' : 'either result';
+      return `No method recorded for ${which}, so not compared.`;
+    }
+    return `Taken another way on ${on} (${METHOD_WORDS[earlier] ?? earlier}), so not compared.`;
   }
   return 'No difference is worked out for this test; both results are shown as recorded.';
 }
