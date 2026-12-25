@@ -203,9 +203,13 @@ describe('a session-change notice', () => {
     expect(asked).toHaveLength(2);
   });
 
-  test('a clip playing on the hidden page is paused', async () => {
+  test('a clip playing on the hidden page is paused; a live camera preview is not', async () => {
     const pause = jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
     await openPage();
+    await fromOtherTab('changed');
+    expect(pause).toHaveBeenCalledTimes(1);
+    await asked[1].answer(200, COACH);
+    Object.defineProperty(document.querySelector('video'), 'srcObject', { value: {} });
     await fromOtherTab('changed');
     expect(pause).toHaveBeenCalledTimes(1);
     pause.mockRestore();
