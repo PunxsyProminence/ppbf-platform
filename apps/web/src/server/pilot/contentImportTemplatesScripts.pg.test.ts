@@ -1198,10 +1198,11 @@ describe('the preview of a revision', () => {
     const dropped = templatePackage([templateRow(template, { intent: 'Second.' })], [items[0], items[1]]);
     const [shorter] = planView(await plan('gym_preview', admin, dropped), dropped).units;
     expect(shorter.changes).toEqual([]);
-    expect(shorter.row_changes?.map((row) => [row.row, row.change])).toEqual([['step 3', 'removed']]);
-    expect(shorter.row_changes?.[0].fields).toContainEqual({ field: 'details', before: '{"within_item_id":"step 1"}', after: '' });
+    // Step 2 is on the drill revised above, so it still moves; step 3 goes.
+    expect(shorter.row_changes?.map((row) => [row.row, row.change])).toEqual([['step 2', 'changed'], ['step 3', 'removed']]);
+    expect(shorter.row_changes?.[1].fields).toContainEqual({ field: 'details', before: '{"within_item_id":"step 1"}', after: '' });
     // A removed step lists only what it said: nothing is shown as becoming a default.
-    expect(shorter.row_changes?.[0].fields.filter((change) => change.after !== '')).toEqual([]);
+    expect(shorter.row_changes?.[1].fields.filter((change) => change.after !== '')).toEqual([]);
   });
 
   it('a changed session script carries no detail: the page says it changed without them', async () => {
