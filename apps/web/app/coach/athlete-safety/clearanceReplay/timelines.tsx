@@ -81,7 +81,7 @@ export async function run(Component: ComponentType<{ athleteId: string; name: st
         expires_at: p.end === null ? null : new Date(T0 + p.end).toISOString(),
       },
       effectiveStatus: st,
-evaluatedAt: 'stamp' in reply ? reply.stamp : serverTime(at + (env.serverClock?.(at) ?? 0)),
+      evaluatedAt: 'stamp' in reply ? reply.stamp : serverTime(at + (env.serverClock?.(at) ?? 0)),
     };
     return new Promise((resolve) => {
       setTimeout(() => resolve({ ok: !fail, status: fail ? 500 : 200, json: async () => body }), l);
