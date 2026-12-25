@@ -41,7 +41,7 @@ export interface GapOutcomeChecks {
   };
 }
 
-/** Design 7.1, "Response item". While change_pending, nothing judged or read from the start day is given. */
+/** Design 7.1, "Response item". While change_pending, the verdict, checks, readings and start day are withheld. */
 export interface GapOutcomeItem {
   gap_id: string;
   outcome: GapOutcome['outcome'] | null;

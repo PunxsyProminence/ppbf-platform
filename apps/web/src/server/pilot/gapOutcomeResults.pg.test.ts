@@ -390,6 +390,8 @@ describe('unassessed, never a judged result', () => {
       ['readiness', 'deterministic_rule:readiness_falling', ON_ENERGY, 'NO_SUPPORTED_BASELINE_VARIANT'],
       ['days', 'deterministic_rule:training_days_dropping', ON_ENERGY, 'NO_REPEATED_MEASURE'],
       ['stalled', 'deterministic_rule:assignments_stalled', ON_ENERGY, 'EVENT_TRIGGERED'],
+      ['transfer', 'deterministic_rule:transfer_check_failed', ON_ENERGY, 'EVENT_TRIGGERED'],
+      ['loss', 'deterministic_rule:competition_loss_unresolved', ON_ENERGY, 'EVENT_TRIGGERED'],
       ['load', 'deterministic_rule:load_jumped', ON_ENERGY, 'NO_FIXED_DIRECTION'],
     ];
     for (const [gap, detectedFrom, data] of kinds) await seedGap(ORG, 'ATH-KINDS', gap, { detectedFrom, data });
@@ -435,8 +437,11 @@ describe('who may read it', () => {
     await checkIn(NO_BAR_ORG, 'ATH-TWIN', BEFORE_DAYS[0], 1);
     await seedGap(NO_BAR_ORG, 'ATH-TWIN', 'gap-twin-other');
     expect(await item('ATH-TWIN')).toMatchObject({ gap_id: 'gap-ATH-TWIN', outcome: 'improvement_supported' });
+    const attempt = await pendingAttempt('ATH-TWIN', 300);
     as('coach', NO_BAR_ORG);
     expect(await item('ATH-TWIN')).toMatchObject({ gap_id: 'gap-twin-other', outcome: 'unassessed', baseline: [1], after: [] });
+    // The one write stays in the reader's gym too.
+    expect(await attemptStatus(attempt)).toBe('pending');
   });
 
   it('a deleted athlete is not found, by the access check and again inside the snapshot', async () => {
@@ -451,7 +456,7 @@ describe('a start-day change on its way (7.3)', () => {
   it('a pending attempt hides the verdict and the start day; only that gap', async () => {
     await seed('ATH-PEND', LOW, HIGH);
     await seedGap(ORG, 'ATH-PEND', 'gap-pend-second');
-    const attempt = await pendingAttempt('ATH-PEND', 5);
+    const attempt = await pendingAttempt('ATH-PEND', 50);
     const all = await items('ATH-PEND');
     expect(all.find((one) => one.gap_id === 'gap-ATH-PEND')).toEqual({
       ...HIDDEN, gap_id: 'gap-ATH-PEND', evaluation_day: '2026-10-10', start_day_version: 1,
@@ -474,6 +479,17 @@ describe('a start-day change on its way (7.3)', () => {
     expect(await attemptStatus(mine)).toBe('expired');
     expect(await attemptStatus(theirs)).toBe('pending');
     expect((await gapRow()).rows).toEqual(before);
+  });
+
+  it('101 expired attempts take two reads, 100 a pass, and then the verdict shows', async () => {
+    await seed('ATH-MANY', LOW, HIGH);
+    for (let n = 0; n < 101; n += 1) await pendingAttempt('ATH-MANY', 300);
+    expect(await item('ATH-MANY')).toMatchObject(HIDDEN);
+    const { rows } = await db.query(
+      `select count(*)::int as n from pilot.progression_gap_start_day_attempts where athlete_id = 'ATH-MANY' and status = 'pending'`,
+    );
+    expect(rows[0].n).toBe(1);
+    expect(await item('ATH-MANY')).toMatchObject({ change_pending: false, outcome: 'improvement_supported' });
   });
 
   it('one its writer still holds stays pending and hidden, and the read does not wait for it', async () => {
