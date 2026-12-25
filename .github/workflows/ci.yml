@@ -1,8 +1,38 @@
 name: ci
 
+# DRAFT PULL REQUESTS GET LIGHT CI (CI-CAPACITY-1, 2026-12-24). The contract:
+#
+#   LIGHT CI, on a pull request that is a draft: classify, static and unit
+#   run; pg and e2e are skipped; `validate` (the required check) is RED with
+#   "DRAFT: light CI only (classify, static, unit). Mark the PR ready for
+#   review to run full CI." A draft run never reads as tested.
+#
+#   FULL CI, every job the diff needs, judged by scripts/ci-validate-gate.mjs:
+#   when a draft is marked ready for review (ready_for_review); on every later
+#   push to a ready pull request (synchronize); when a pull request is opened
+#   or reopened as ready; on every push to main; on workflow_dispatch.
+#
+# WHY. The account runs at most 20 jobs at once on standard hosted runners
+# (GitHub Free). On 2026-12-24 the repository held 20 from 17:15Z on, and
+# main's release runs queued behind pull-request runs. A full pull-request
+# run is about 12 jobs (classify, static, unit, eight pg shards, validate, e2e
+# when needed); a draft run is now four, for every push while a lane builds.
+#
+# WHY RED, NOT SKIPPED. A job skipped by an `if:` reports Success, which would
+# satisfy the required check. Branch protection evaluates only the LATEST
+# check suite of a workflow on the commit, and every workflow run is its own
+# check suite, so once a draft is marked ready the full run's `validate`
+# decides, not the draft's:
+# https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks
+# pg, e2e and validate's draft step read the same flag from the run's event,
+# github.event.pull_request.draft, so either both heavy jobs skip and validate
+# is red, or neither. Converting a pull request back to draft starts no run
+# (converted_to_draft is not listed); its next push runs light.
 on:
   pull_request:
     branches: [main]
+    # GitHub's three default types, plus ready_for_review for the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch:
@@ -66,9 +96,11 @@ jobs:
   # containing this one, static, unit, pg and e2e skip and `validate` is RED
   # ("NOT VALIDATED: superseded"), so a replaced commit never reads as tested.
   # The newest commit always runs in full, and diffs from the last commit
-  # whose own run ran, so no skipped commit's diff falls out of every run; its
-  # summary lists those carried commits. An unreadable head or any doubt runs
-  # everything. See scripts/ci-validate-gate.mjs (decideSupersede).
+  # whose own run FINISHED GREEN (static and validate success; one still
+  # running does not count, it may yet be cancelled), so no skipped, failed or
+  # cancelled commit's diff falls out of every run; its summary lists those
+  # carried commits. An unreadable head or any doubt runs everything. See
+  # scripts/ci-validate-gate.mjs (decideSupersede, passed).
   classify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -723,7 +755,8 @@ jobs:
   # a suite unrun.
   pg:
     needs: classify
-    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.migrations == 'true'
+    # A draft skips it (the contract at the top); validate is then red.
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.migrations == 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -759,7 +792,8 @@ jobs:
   # Every browser suite the diff calls for, one runner, one Chromium install.
   e2e:
     needs: classify
-    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && (needs.classify.outputs.board_e2e == 'true' || needs.classify.outputs.homepage_e2e == 'true' || needs.classify.outputs.coach_e2e == 'true' || needs.classify.outputs.athlete_e2e == 'true' || needs.classify.outputs.guardian_e2e == 'true' || needs.classify.outputs.activation_e2e == 'true' || needs.classify.outputs.admin_narrow_e2e == 'true')
+    # A draft skips it (the contract at the top); validate is then red.
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && (needs.classify.outputs.board_e2e == 'true' || needs.classify.outputs.homepage_e2e == 'true' || needs.classify.outputs.coach_e2e == 'true' || needs.classify.outputs.athlete_e2e == 'true' || needs.classify.outputs.guardian_e2e == 'true' || needs.classify.outputs.activation_e2e == 'true' || needs.classify.outputs.admin_narrow_e2e == 'true') && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -877,6 +911,24 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      # LIGHT CI ON A DRAFT (the contract at the top). Red on purpose and
+      # first, so no later step runs: the gate never judges a draft run, and
+      # a draft run is never green. Same flag as pg's and e2e's `if:`.
+      - name: A draft gets light CI only
+        if: github.event.pull_request.draft == true
+        shell: bash
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          STATIC: ${{ needs.static.result }}
+          UNIT: ${{ needs.unit.result }}
+        run: |
+          message='DRAFT: light CI only (classify, static, unit). Mark the PR ready for review to run full CI.'
+          echo "light jobs: classify $CLASSIFY, static $STATIC, unit $UNIT"
+          printf '### %s\n\nLight jobs: classify %s, static %s, unit %s.\n' "$message" "$CLASSIFY" "$STATIC" "$UNIT" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=validate::$message"
+          echo 'validate: RED'
+          exit 1
+
       - name: Check out source
         uses: actions/checkout@v7
 

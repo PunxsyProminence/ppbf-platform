@@ -206,3 +206,21 @@ describe('the name the gym typed (Q1 part B)', () => {
     },
   );
 });
+
+// A name saved before the save refused it, equal to the person's own id.
+describe('a stored own account id is never the name a family is shown', () => {
+  test.each(['athlete', 'parent'] as const)('%s', async (role) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
+    mockList.mockResolvedValueOnce([{
+      ...staffRows()[0],
+      account_id: 'Coach-Login-7',
+      login_email: 'dana.fox@example.test',
+      staff_display_name: 'coach-login-7',
+    }]);
+
+    const body = (await (await GET(getReq())).json()) as { staff: Array<{ display_name: string }> };
+
+    expect(body.staff[0].display_name).toBe('Dana Fox');
+    expect(JSON.stringify(body)).not.toMatch(/login-7/i);
+  });
+});

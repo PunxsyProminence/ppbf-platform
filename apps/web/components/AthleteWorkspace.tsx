@@ -2080,8 +2080,7 @@ export default function AthleteWorkspace() {
       setGoalsLoading(true);
       setGoalsError(null);
       type GoalRow = NonNullable<{ items?: Array<{ goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null }> }['items']>[number];
-      const listUrl = (extra: string) =>
-        `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(backendAthleteId)}${extra}`;
+      const athleteParam = `athlete_id=${encodeURIComponent(backendAthleteId)}`;
       // The SMART goals are read on their own (smart_only) and paged, so an
       // older SMART goal is never pushed out by own-words rows or by the
       // 200-row page (ATHWORK-1, 21B-F1). A page that fails fails the load.
@@ -2089,7 +2088,7 @@ export default function AthleteWorkspace() {
       const smartRows: GoalRow[] = [];
       for (let offset = 0; ; offset += GOALS_PAGE) {
         const pageResponse = await fetch(
-          listUrl(`&smart_only=1&limit=${GOALS_PAGE}&offset=${offset}`),
+          `${apiBase()}/api/pilot/goals/list?${athleteParam}&smart_only=1&limit=${GOALS_PAGE}&offset=${offset}`,
           { method: 'GET', credentials: 'include' }
         );
         if (!pageResponse.ok) throw new Error('Your goals did not load. Try again.');
@@ -2097,13 +2096,19 @@ export default function AthleteWorkspace() {
         smartRows.push(...page);
         if (page.length < GOALS_PAGE) break;
       }
-      // The full list is still read for the own-words counts only; those live
-      // on PersonalGoalBoard, never as a SMART card.
-      const response = await fetch(listUrl(''), { method: 'GET', credentials: 'include' });
+      // Own-words goals live on PersonalGoalBoard, never as a SMART card; only
+      // their numbers are needed here, and the server counts them, so one older
+      // than a page of the list still counts (28C-F6).
+      const response = await fetch(
+        `${apiBase()}/api/pilot/goals/active-count?${athleteParam}`,
+        { method: 'GET', credentials: 'include' }
+      );
       if (!response.ok) throw new Error('Your goals did not load. Try again.');
-
-      const data = (await response.json()) as { items?: GoalRow[] };
-      const allItems = data.items || [];
+      const counts = (await response.json()) as { own_words_active?: unknown; own_words_total?: unknown };
+      // An answer without the numbers is a failed read, not "0 goals".
+      if (typeof counts.own_words_active !== 'number' || typeof counts.own_words_total !== 'number') {
+        throw new Error('Your goals did not load. Try again.');
+      }
       // Pages are separate reads, so a goal created between them can shift a
       // row onto two pages: one card per goal id.
       const seenGoalIds = new Set<string>();
@@ -2112,9 +2117,6 @@ export default function AthleteWorkspace() {
         seenGoalIds.add(item.goal_id);
         return true;
       });
-      const ownWordsStillOpen = allItems.filter(
-        (item) => item.goal_kind === 'own_words' && (item.status ?? '').toLowerCase() === 'active',
-      ).length;
 
       // Convert PilotGoal to SMARTGoal format.
       //
@@ -2140,8 +2142,8 @@ export default function AthleteWorkspace() {
         timeBound: ''
       }));
       setSmartGoals(goals);
-      setOwnWordsActive(ownWordsStillOpen);
-      setOwnWordsCount(allItems.filter((item) => item.goal_kind === 'own_words').length);
+      setOwnWordsActive(counts.own_words_active);
+      setOwnWordsCount(counts.own_words_total);
     } catch (error) {
       setGoalsError(error instanceof Error ? error.message : 'Your goals did not load. Try again.');
     } finally {

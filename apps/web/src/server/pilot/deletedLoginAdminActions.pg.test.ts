@@ -732,6 +732,35 @@ describe('a staff or guardian re-invite', () => {
     });
   });
 
+  // Audit F-13. The columns these reads select decide which refusal is thrown,
+  // and a mocked row cannot show that they exist.
+  test("another gym's login and the platform owner's are refused as held elsewhere, by address and by id", async () => {
+    await insertAthlete('ath-free');
+    await insertAccount('acct-there', 'coach', { organizationId: OTHER_ORG, email: EMAIL, microsoft: true });
+    await insertAccount('acct-owner', 'platform_owner', { email: 'owner@example.test', microsoft: true });
+    await insertAccount('acct-here', 'coach', { email: 'here@example.test', microsoft: true });
+
+    const invite = (loginEmail: string, accountIdHint?: string) => staffProvisioning.createOrUpdateMicrosoftStaffAccount({
+      loginEmail, organizationId: ORG, role: 'coach', accountIdHint,
+    });
+    const create = (accountId: string) => activation.provisionAthleteActivation({
+      accountId, athleteId: 'ath-free', organizationId: ORG,
+      issuedByAccountId: COACH_ID, issuedByRole: 'organization_admin', mode: 'create',
+    });
+    const elsewhere = (reason: string) => ({ name: 'LoginHeldElsewhereError', reason });
+
+    await expect(invite(EMAIL)).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(invite('owner@example.test')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(invite('new@example.test', 'acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(invite('new@example.test', 'acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(create('acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(create('acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+
+    // This gym's own taken id keeps the plain refusal.
+    await expect(invite('new@example.test', 'acct-here')).rejects.toMatchObject({ name: 'Error' });
+    await expect(create('acct-here')).rejects.toMatchObject({ name: 'Error', message: 'Account already exists' });
+  });
+
   test('a re-invite of a deactivated, not deleted, login still reactivates it', async () => {
     await insertAccount('acct-coach', 'coach', { email: EMAIL, microsoft: true, active: false });
 

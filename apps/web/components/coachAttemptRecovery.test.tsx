@@ -37,6 +37,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('CoachAttemptRecovery', () => {
+  // ATTREAD-1c (27C-F6): the panel says how attempts that name no drill are read.
+  test('says which attempts are read together', () => {
+    render(<CoachAttemptRecovery attempts={[attempt({})]} />);
+    expect(screen.getByRole('heading').parentElement?.textContent).toContain(
+      'Without an assignment, attempts at the same metric and place are read together, whatever the drill; a session picked for an attempt is its own place.',
+    );
+  });
+
   test('a miss, its next attempt and when it was made again', () => {
     render(
       <CoachAttemptRecovery

@@ -84,6 +84,7 @@ import { NextRequest } from 'next/server';
 
 import { GET as personalGET, PATCH as personalPATCH, POST as personalPOST } from '@/app/api/pilot/goals/personal/route';
 import { GET as listGET } from '@/app/api/pilot/goals/list/route';
+import { GET as activeCountGET } from '@/app/api/pilot/goals/active-count/route';
 import { POST as getGoalPOST } from '@/app/api/pilot/goals/get/route';
 import { POST as goalPOST } from '@/app/api/pilot/goals/route';
 import { POST as goalUpdatePOST } from '@/app/api/pilot/goals/update/route';
@@ -455,6 +456,97 @@ describe('the guardian reads the goals without the why line', () => {
     const response = await getGoalPOST(send('/api/pilot/goals/get', 'POST', { goal_id: ownWordsGoalId }));
     expect(response.status).toBe(403);
     expect(await response.text()).not.toContain(WHY);
+  });
+});
+
+// Lane CORNERQ-1b (28C-F6). The athlete home counted own-words goals out of
+// goals/list, whose page is the newest 200 rows.
+describe('goals/active-count: no goal is too old to be counted', () => {
+  const BUSY = 'ATH-GOALS-BUSY';
+
+  async function countsAs(who: PilotPrincipal, athleteId = BUSY) {
+    mockRequirePrincipal.mockResolvedValue(who);
+    const response = await activeCountGET(get(`/api/pilot/goals/active-count?athlete_id=${athleteId}`));
+    return { status: response.status, body: await response.json() as Record<string, unknown> };
+  }
+
+  async function insertGoals(organizationId: string, prefix: string, kind: string, status: string, count: number, createdAt: string) {
+    await activeClient!.query(
+      `insert into pilot.goals (organization_id, goal_id, athlete_id, title, metric, status, goal_kind, created_at, updated_at)
+       select $1, $2 || n, $3, 'Fake goal ' || n, '', $4, $5, $6::timestamptz, $6::timestamptz from generate_series(1, $7::int) n`,
+      [organizationId, prefix, BUSY, status, kind, createdAt, count],
+    );
+  }
+
+  beforeAll(async () => {
+    for (const [organizationId, coachId] of [[GYM, RECORD_COACH], [OTHER_GYM, OTHER_COACH]]) {
+      await activeClient!.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class,
+           gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Busy Setter', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [organizationId, BUSY, coachId],
+      );
+    }
+    await activeClient!.query(
+      `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+       values ($1, $2, $3, 'mother')`,
+      [GYM, PARENT_ID, BUSY],
+    );
+    // Oldest first: the goals the page loses, then 200 newer rows that fill it.
+    await insertGoals(GYM, 'old-own-active-', 'own_words', 'active', 2, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'old-own-case-', 'own_words', 'Active', 1, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'old-own-done-', 'own_words', 'completed', 4, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'old-smart-case-', 'smart', 'Active', 1, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'old-smart-done-', 'smart', 'completed', 5, '2026-01-01T12:00:00Z');
+    await insertGoals(GYM, 'new-smart-active-', 'smart', 'active', 200, '2026-06-01T12:00:00Z');
+    // The same athlete id in the other gym, whose goals must not be added in.
+    await insertGoals(OTHER_GYM, 'other-own-', 'own_words', 'active', 11, '2026-06-01T12:00:00Z');
+  });
+
+  const asBusyAthlete = () => principal('acct-goals-busy', 'athlete', GYM, BUSY);
+
+  test('the newest 200 goals hold no own-words goal, and the count still finds the older active ones', async () => {
+    mockRequirePrincipal.mockResolvedValue(asBusyAthlete());
+    const page = await (await listGET(get(`/api/pilot/goals/list?athlete_id=${BUSY}`))).json() as { items: Array<{ goal_kind: string }> };
+    expect(page.items).toHaveLength(200);
+    expect(page.items.filter((row) => row.goal_kind === 'own_words')).toEqual([]);
+
+    const expected = { status: 200, body: { smart_active: 201, own_words_active: 3, own_words_total: 7 } };
+    expect(await countsAs(asBusyAthlete())).toEqual(expected);
+    expect(await countsAs(asGymCoach())).toEqual(expected);
+  });
+
+  test("the same athlete id in another gym is that gym's count alone", async () => {
+    expect(await countsAs(asOtherCoach())).toEqual({ status: 200, body: { smart_active: 0, own_words_active: 11, own_words_total: 11 } });
+  });
+
+  test('a gym named in the address is ignored: the count is for the signed-in gym', async () => {
+    mockRequirePrincipal.mockResolvedValue(asGymCoach());
+    const response = await activeCountGET(get(`/api/pilot/goals/active-count?athlete_id=${BUSY}&organization_id=${OTHER_GYM}`));
+    expect(await response.json()).toEqual({ smart_active: 201, own_words_active: 3, own_words_total: 7 });
+  });
+
+  test.each([
+    ['the guardian', asGuardian],
+    ['the gym admin', asGymAdmin],
+  ])('%s is sent the SMART number and no own-words number', async (_who, as) => {
+    expect(await countsAs(as())).toEqual({ status: 200, body: { smart_active: 201 } });
+  });
+
+  test.each([
+    ['a coach of another gym', asOtherCoach],
+    ['the organization admin of another gym', asOtherAdmin],
+    ['another athlete of the gym', asBusyAthlete],
+  ])('%s is refused with the answer goals/list gives', async (_who, as) => {
+    const refused = await countsAs(as(), ATHLETE);
+    const fromList = await listGET(get(`/api/pilot/goals/list?athlete_id=${ATHLETE}`));
+    expect(refused.status).toBe(403);
+    expect(refused).toEqual({ status: fromList.status, body: await fromList.json() });
+  });
+
+  test('an athlete with no goals counts 0, not nothing', async () => {
+    await activeClient!.query('delete from pilot.goals where organization_id = $1 and athlete_id = $2', [OTHER_GYM, BUSY]);
+    expect(await countsAs(asOtherCoach())).toEqual({ status: 200, body: { smart_active: 0, own_words_active: 0, own_words_total: 0 } });
   });
 });
 
