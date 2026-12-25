@@ -23,7 +23,7 @@ export interface Timeline {
   returns: number[];
   strict?: boolean;
   lat: (kind: 'R' | 'E', sent: number, n: number) => Reply;
-  /** How far off the server's clock is when it stamps an answer it evaluates at `t`. */
+  /** How far off the server's clock is when it evaluates an answer at `t`: its stamp and "expired" both go by it. */
   serverClock?: (t: number) => number;
   other?: (url: string, init?: RequestInit) => Promise<unknown>;
   open?: () => Promise<void>;
@@ -31,11 +31,11 @@ export interface Timeline {
 export interface Sent { id: number; kind: 'R' | 'E'; sent: number; land: number | null; ans: string; endsAt: number | null; aborted: boolean }
 export interface Shown { t: number; s: string; id: number | null }
 
-/** What the server holds at `t`: the truth a badge is measured against. */
-export function truth(tl: Phase[], t: number): { p: Phase; st: string } {
+/** What the server holds at `t`: the truth a badge is measured against. `clock`: its own time then, which "expired" goes by. */
+export function truth(tl: Phase[], t: number, clock = t): { p: Phase; st: string } {
   let p = tl[0];
   for (const q of tl) if (q.from <= t) p = q;
-  return { p, st: p.status === 'cleared' && p.end !== null && p.end <= t ? 'cleared_expired' : p.status };
+  return { p, st: p.status === 'cleared' && p.end !== null && p.end <= clock ? 'cleared_expired' : p.status };
 }
 
 /** The route's form of `ms` after T0, to the microsecond. */
@@ -72,7 +72,8 @@ export async function run(Component: ComponentType<{ athleteId: string; name: st
     const reply = env.lat(kind, sent, id);
     const { l, up, fail } = reply;
     const at = sent + (l ?? 0) * up;
-    const { p, st } = truth(env.tl, at);
+    const clock = at + (env.serverClock?.(at) ?? 0);
+    const { p, st } = truth(env.tl, at, clock);
     reqs.push({ id, kind, sent, land: l === null ? null : sent + l, ans: fail ? 'unavailable' : st, endsAt: p.end, aborted: false });
     if (l === null) return new Promise(() => undefined);
     const body = {
@@ -82,7 +83,7 @@ export async function run(Component: ComponentType<{ athleteId: string; name: st
         expires_at: p.end === null ? null : new Date(T0 + p.end).toISOString(),
       },
       effectiveStatus: st,
-      evaluatedAt: 'stamp' in reply ? reply.stamp : serverTime(at + (env.serverClock?.(at) ?? 0)),
+      evaluatedAt: 'stamp' in reply ? reply.stamp : serverTime(clock),
     };
     return new Promise((resolve) => {
       setTimeout(() => resolve({ ok: !fail, status: fail ? 500 : 200, json: async () => body }), l);

@@ -330,7 +330,8 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
   });
 
   test('so does an "expired", and a read that fails', async () => {
-    const tl = [at(-1e6, 'cleared'), at(20, 'cleared', 25)];
+    // "Expired" goes by the server's clock, so this end date is one that has passed on the clock set back too.
+    const tl = [at(-1e6, 'cleared'), at(20, 'cleared', -4000)];
     expect((await play({ dur: 60e3, returns: [30e3], tl, lat: replies([]), serverClock: setBack(10) })).text).toEqual(['0.5 cleared #1', '30.5 cleared_expired']);
     expect((await play({ dur: 60e3, returns: [30e3], tl, lat: replies([reply(1, 0, { fail: true })]), serverClock: setBack(10) })).text).toEqual(['0.5 cleared #1', '31 unavailable']);
   });
@@ -354,15 +355,16 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
     const { text, untrue } = await play({
       dur: 90e3, returns: [30e3], tl: [at(-1e6, 'cleared'), at(20, 'cleared', 60)], lat: replies([]), serverClock: setBack(10),
     });
-    expect(text).toEqual(['0.5 cleared #1', '60.5 cleared_expired']);
+    // At 60 the server, an hour behind, still says "cleared, ends 60": unread, until its clock passes the times seen.
+    expect(text).toEqual(['0.5 cleared #1', '60.5 unavailable']);
     expect(untrue).toBe(0.5);
   });
 
   test.each([
     ['has passed by the time it lands, so the clearance is unread at once', [30e3], [reply(14)], [at(-1e6, 'cleared'), at(20, 'cleared', 40)],
-      ['0.5 cleared #1', '44 unavailable', '74.5 cleared_expired']],
+      ['0.5 cleared #1', '44 unavailable']],
     ['is later than one that has passed on screen: never kept up on an older time', [], [], [START, at(50, 'cleared', 63)],
-      ['0.5 cleared #1', '60.5 unavailable', '90.5 cleared_expired']],
+      ['0.5 cleared #1', '60.5 unavailable']],
   ])('a newer "cleared" whose end date %s', async (_what, returns, list, tl, shown) => {
     const { text } = await play({ dur: 120e3, returns, tl, lat: replies(list), serverClock: setBack(10) });
     expect(text).toEqual(shown);
@@ -408,6 +410,13 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
     expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '105 unavailable', '135.5 cleared_expired']);
     const soon = await play(overlapping(reply(14, 12), { tl: [START, at(59, 'cleared'), at(100, 'cleared', 109)], serverClock: setBack(99, 108) }));
     expect(soon.text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '109.5 cleared_expired']);
+  });
+
+  test('known limit: while the server\'s clock is behind, a fresh open says "cleared" past the end date, until that clock passes it', async () => {
+    // The end date passed ten seconds before the page opened, and the server's clock is a minute behind.
+    const { text } = await play({ dur: 120e3, returns: [], tl: [at(-1e6, 'cleared', -10)], lat: replies([]), serverClock: () => -60e3 });
+    expect(text.at(0)).toBe('0.5 cleared #1');
+    expect(text.at(-1)).toBe('61 cleared_expired');
   });
 
   // The case no rule on the page can see: OVERWATCH asked for it to be stated.
