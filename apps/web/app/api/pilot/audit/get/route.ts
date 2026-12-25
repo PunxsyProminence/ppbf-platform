@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { accessibleAthleteIds, requireRole } from '@/src/server/pilot/access';
@@ -95,6 +97,19 @@ interface AuditRow {
   position_at: string;
 }
 
+// WHICH SIGN-IN A TRAIL BELONGS TO. A page is read under the caller's session
+// as it is now, and the page adds it under rows read earlier. If someone else
+// signed in between (another tab, a shared desk computer), the two would make
+// one ledger out of two people's reach. So a position carries this mark, and
+// one made under another session, account, gym or role is refused. It decides
+// nothing about who may read: it only refuses. Keyed by the session token, so
+// it names nobody and cannot be worked out from an account id.
+function trailMark(principal: Awaited<ReturnType<typeof requirePrincipal>>): string {
+  return createHmac('sha256', principal.sessionToken)
+    .update(JSON.stringify(['audit-trail', principal.organizationId, principal.accountId, principal.role]))
+    .digest('base64url');
+}
+
 function positionOf(row: AuditRow): PagePosition {
   return { before: row.position_at, before_id: String(row.audit_id) };
 }
@@ -156,6 +171,9 @@ export async function POST(request: NextRequest) {
     }
 
     let position = pagePosition(body);
+    if (position && optionalFilter(body.trail, 'trail') !== trailMark(principal)) {
+      throw new Error('Forbidden: this trail was opened under another sign-in. Load it again.');
+    }
 
     const limit = Math.max(1, Math.min(100, Number(body.limit ?? 20)));
     // Not a number: refused, because the loop below would never run and an
@@ -244,7 +262,9 @@ export async function POST(request: NextRequest) {
         delete event.position_at;
         return event;
       }),
-      next_before: readable.length > limit ? positionOf(page[page.length - 1]) : null,
+      next_before: readable.length > limit
+        ? { ...positionOf(page[page.length - 1]), trail: trailMark(principal) }
+        : null,
     });
   } catch (error) {
     return jsonError(error);

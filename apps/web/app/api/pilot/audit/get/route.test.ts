@@ -44,7 +44,7 @@ function owners(entries: Record<string, Record<string, string[]>>) {
 }
 
 function principal(role: string) {
-  return { accountId: 'acct-caller', role, organizationId: 'org-a', athleteId: null };
+  return { accountId: 'acct-caller', role, organizationId: 'org-a', athleteId: null, sessionToken: 'session-one' };
 }
 
 function request(body: Record<string, unknown>): NextRequest {
@@ -507,7 +507,10 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
     });
   }
 
-  type Page = { events: Array<{ entity_id: string }>; next_before: { before: string; before_id: string } | null };
+  type Page = {
+    events: Array<{ entity_id: string }>;
+    next_before: { before: string; before_id: string; trail: string } | null;
+  };
 
   async function page(body: Record<string, unknown>): Promise<Page> {
     const response = await POST(request(body));
@@ -529,7 +532,7 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
 
     const first = await page({ limit: 3 });
     expect(ids(first)).toEqual(['e-5', 'e-4', 'e-3']);
-    expect(first.next_before).toEqual({ before: '2026-10-01T12:00:00.000003Z', before_id: '3' });
+    expect(first.next_before).toMatchObject({ before: '2026-10-01T12:00:00.000003Z', before_id: '3' });
 
     const second = await page({ limit: 3, ...first.next_before });
     expect(ids(second)).toEqual(['e-2', 'e-1']);
@@ -610,7 +613,7 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
 
     const first = await page({ limit: 10 });
     expect(first.events).toHaveLength(10);
-    expect(first.next_before).toEqual({ before: '2026-10-01T12:00:00.000191Z', before_id: '191' });
+    expect(first.next_before).toMatchObject({ before: '2026-10-01T12:00:00.000191Z', before_id: '191' });
     expect(ids(await page({ limit: 10, ...first.next_before }))).toEqual(['e-1']);
   });
 
@@ -619,9 +622,9 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
   // page: without them its "or" would step outside every other condition.
   test.each(['organization_admin', 'coach'])('the %s statement is the same on every page, with each condition joined by "and"', async (role) => {
     mockRequirePrincipal.mockResolvedValue(principal(role));
-    mockQuery.mockResolvedValue([]);
-    await page({});
-    await page({ before: '2026-10-01T12:00:00.000003Z', before_id: '3' });
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const { next_before: next } = await page({ limit: 1 });
+    await page({ limit: 1, ...next });
 
     const [first, older] = mockQuery.mock.calls as Array<[string, unknown[]]>;
     expect(older[0]).toBe(first[0]);
@@ -640,6 +643,32 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
     expect(older[1].slice(0, 7)).toEqual(first[1].slice(0, 7));
     expect(older[1][0]).toBe('org-a');
     expect(older[1].slice(7)).toEqual(['2026-10-01T12:00:00.000003Z', '3']);
+  });
+
+  test.each([
+    ['another session of the same account', { sessionToken: 'session-two' }],
+    ['another account', { accountId: 'acct-other' }],
+    ['another role', { role: 'organization_admin' }],
+    ['another organization', { organizationId: 'org-b' }],
+  ])('a position made under one sign-in is refused under %s, and nothing is read', async (_name, changed) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const first = await page({ limit: 1 });
+    mockQuery.mockClear();
+
+    mockRequirePrincipal.mockResolvedValueOnce({ ...principal('coach'), ...changed });
+    const response = await POST(request({ limit: 1, ...first.next_before }));
+    expect(response.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
+    // The mark names nobody.
+    expect(first.next_before?.trail).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  test('a position without its mark is refused', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    const response = await POST(request({ before: '2026-10-01T12:00:00Z', before_id: '9' }));
+    expect(response.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 
   test('a coach cannot page into a type the first page refuses', async () => {

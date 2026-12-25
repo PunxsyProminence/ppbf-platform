@@ -5,6 +5,7 @@ import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import ShadowChatButton from '@/components/ShadowChatButton';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 
@@ -23,6 +24,8 @@ interface AuditEvent {
 interface OlderPosition {
   before: string;
   before_id: string;
+  /** The route's mark for the sign-in this trail was opened under. */
+  trail: string;
 }
 
 interface Filter {
@@ -30,7 +33,7 @@ interface Filter {
   entity_id: string;
 }
 
-type LoadState = 'loading' | 'loaded' | 'failed' | 'refused';
+type LoadState = 'loading' | 'loaded' | 'failed' | 'refused' | 'dropped';
 type OlderState = 'idle' | 'loading' | 'failed';
 
 const PAGE_SIZE = 50;
@@ -39,6 +42,7 @@ const NO_FILTER: Filter = { entity_type: '', entity_id: '' };
 type PageRead =
   | { kind: 'read'; events: AuditEvent[]; next: OlderPosition | null }
   | { kind: 'refused' }
+  | { kind: 'dropped' }
   | { kind: 'failed' };
 
 /** One page of the trail; null when the read was abandoned and must not be shown. */
@@ -57,6 +61,9 @@ async function readPage(filter: Filter, older: OlderPosition | null, signal: Abo
       signal,
     });
     if (signal.aborted) return null;
+    // A refused older page means the sign-in is not the one these rows were
+    // read under, or may no longer read them: the rows go too.
+    if (older && (response.status === 401 || response.status === 403)) return { kind: 'dropped' };
     // Naming a type this role may not read is refused by the route. That is
     // an answer about the filter, not a trail that could not be read.
     if (response.status === 403 && filter.entity_type) return { kind: 'refused' };
@@ -103,9 +110,27 @@ function AuditTrace() {
   // Which read's older page is in flight: a ref, so two presses landing before
   // a render still send one request.
   const olderInFlight = useRef<AbortController | null>(null);
-  const trailEndRef = useRef<HTMLParagraphElement | null>(null);
+  const trailEndRef = useRef<HTMLDivElement | null>(null);
+  const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
   const retry = useCallback(() => setReloadNonce((value) => value + 1), []);
+
+  // A sign-out or a change of role in this tab drops the trail and reads it
+  // again as whoever is signed in now. A sign-in in another tab is not seen
+  // here; the route refuses the next older page instead.
+  useEffect(() => {
+    let role = getRoleSessionSnapshot()?.role;
+    return subscribeRoleSession(() => {
+      const now = getRoleSessionSnapshot()?.role;
+      if (now === role) return;
+      role = now;
+      readRef.current?.abort();
+      setEvents([]);
+      setNext(null);
+      setLoadState('loading');
+      setReloadNonce((value) => value + 1);
+    });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,6 +159,12 @@ function AuditTrace() {
     const page = await readPage(filter, next, controller.signal);
     if (!page) return;
     olderInFlight.current = null;
+    if (page.kind === 'dropped') {
+      setEvents([]);
+      setNext(null);
+      setLoadState('dropped');
+      return;
+    }
     if (page.kind !== 'read') {
       setOlderState('failed');
       return;
@@ -153,9 +184,18 @@ function AuditTrace() {
   function clearFilter() {
     setDraft(NO_FILTER);
     setFilter(NO_FILTER);
+    // The button goes away with the filter; keep the reader's place.
+    firstFieldRef.current?.focus();
   }
 
   const filtered = filter.entity_type !== '' || filter.entity_id !== '';
+
+  let trailStatus = next ? `${events.length} events shown.` : 'No older events to show.';
+  if (events.length === 0) {
+    trailStatus = filtered
+      ? 'No audit events you can read match this filter.'
+      : 'No audit events have been recorded for your organization yet.';
+  }
 
   const stats = [
     { label: 'Current Stage', value: 'Audit Trace' },
@@ -209,6 +249,7 @@ function AuditTrace() {
           <label className="t-typed min-w-[16ch] flex-1 text-[length:var(--t-sm)]">
             Entity type (exact, for example session)
             <input
+              ref={firstFieldRef}
               type="text"
               value={draft.entity_type}
               onChange={(event) => setDraft((value) => ({ ...value, entity_type: event.target.value }))}
@@ -270,13 +311,14 @@ function AuditTrace() {
           </div>
         )}
 
-        {loadState === 'loaded' && events.length === 0 && (
-          <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
+        {loadState === 'dropped' && (
+          <div className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]" role="alert">
             <p className="t-typed text-[length:var(--t-sm)]">
-              {filtered
-                ? 'No audit events you can read match this filter.'
-                : 'No audit events have been recorded for your organization yet.'}
+              Older events were refused under the current sign-in, so the events shown before were cleared.
             </p>
+            <button type="button" onClick={retry} autoFocus className="btn mt-[var(--s4)]">
+              Load the audit trail again
+            </button>
           </div>
         )}
 
@@ -321,14 +363,6 @@ function AuditTrace() {
                 Older events could not be read. The events above are unchanged. Try again.
               </p>
             )}
-            <p
-              ref={trailEndRef}
-              tabIndex={-1}
-              role="status"
-              className="t-typed mt-[var(--s3)] text-[length:var(--t-sm)]"
-            >
-              {next ? `${events.length} events shown.` : 'No older events to show.'}
-            </p>
             {next && (
               <button
                 type="button"
@@ -342,6 +376,15 @@ function AuditTrace() {
           </section>
         )}
 
+        {/* Always mounted, so what a read came back with is announced when it
+            changes, an empty answer included. */}
+        <div ref={trailEndRef} tabIndex={-1} role="status">
+          {loadState === 'loaded' && (
+            <p className="mat-paper note-torn t-typed rounded-[var(--r-sm)] p-[var(--s4)] text-[length:var(--t-sm)]">
+              {trailStatus}
+            </p>
+          )}
+        </div>
       </div>
     </main>
   );

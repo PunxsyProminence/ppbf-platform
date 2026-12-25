@@ -10,6 +10,8 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
+
 import AuditTracePage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -136,7 +138,7 @@ function auditEvent(id: number) {
   };
 }
 
-const NEXT = { before: '2026-07-30T12:00:00.000123Z', before_id: '2' };
+const NEXT = { before: '2026-07-30T12:00:00.000123Z', before_id: '2', trail: 'mark-of-this-sign-in' };
 
 function bodies(fetchMock: jest.Mock): Array<Record<string, unknown>> {
   return auditCalls(fetchMock).map((call) => JSON.parse(String((call[1] as RequestInit).body)));
@@ -208,6 +210,7 @@ test('a filter is sent with the first page and every older one, and Clear drops 
   expect(screen.queryByText('drill-9')).toBeNull();
   await click('Show older');
   await click('Clear filter');
+  expect(document.activeElement).toBe(screen.getByLabelText(/Entity type/));
 
   const filter = { entity_type: 'drill', entity_id: 'drill-2' };
   expect(bodies(fetchMock)).toEqual([
@@ -223,9 +226,12 @@ test('a filter with no matches, and a type the role may not read, are not report
       { ok: false, status: 403, json: async () => ({}) } as Response,
     ),
   );
+  const region = screen.getByRole('status');
   fireEvent.change(screen.getByLabelText(/Entity type/), { target: { value: 'nothing_like_it' } });
   await click('Apply filter');
-  expect(screen.getByText(/match this filter/)).toBeTruthy();
+  // Announced by a region that was there before the answer came.
+  expect(screen.getByRole('status')).toBe(region);
+  expect(region.textContent).toMatch(/match this filter/);
   expect(screen.queryByText(/have been recorded for your organization yet/)).toBeNull();
 
   fireEvent.change(screen.getByLabelText(/Entity type/), { target: { value: 'training_hold' } });
@@ -252,4 +258,48 @@ test('an older page still on its way when the filter changes is dropped', async 
 
   expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-7']);
   expect(screen.getByRole('button', { name: 'Show older' })).toBeTruthy();
+});
+
+test.each([401, 403])('an older page refused with %i clears the rows shown and says so', async (status) => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      { ok: false, status, json: async () => ({}) } as Response,
+      jsonResponse({ ok: true, events: [auditEvent(8)], next_before: null }),
+    ),
+  );
+  await click('Show older');
+  expect(screen.queryByText('drill-5')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  expect(screen.getByRole('alert').textContent).toMatch(/refused under the current sign-in/);
+
+  await click('Load the audit trail again');
+  expect(bodies(fetchMock)[2]).toEqual({ limit: 50 });
+  expect(screen.getByText('drill-8')).toBeTruthy();
+});
+
+test('when the session changes, the loaded trail and its older page are dropped and read again', async () => {
+  createPersistentRoleSession('admin');
+  let answerOlder: (value: Response) => void = () => {};
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+      jsonResponse({ ok: true, events: [auditEvent(8)], next_before: null }),
+    ),
+  );
+  // The same role confirmed again is not a change.
+  await act(async () => { createPersistentRoleSession('admin'); });
+  expect(auditCalls(fetchMock)).toHaveLength(1);
+
+  await click('Show older');
+  await act(async () => { createPersistentRoleSession('coach'); });
+  await act(async () => {
+    answerOlder(jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }));
+  });
+
+  expect(bodies(fetchMock)[2]).toEqual({ limit: 50 });
+  expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-8']);
+  await act(async () => { clearRoleSession(); });
+  expect(screen.queryByText('drill-8')).toBeNull();
 });
