@@ -27,27 +27,24 @@ export interface UnitChanges {
 }
 
 type Row = Readonly<Record<string, CellInput>>;
-type Shown = (field: string, value: string) => string;
 
-const asIs: Shown = (_field, value) => value;
-
-export function fieldChanges(spec: FileSpec, before: Row, after: Row, shown: Shown = asIs): FieldChange[] {
+export function fieldChanges(spec: FileSpec, before: Row, after: Row): FieldChange[] {
   const was = canonicalRow(spec, before);
   const is = canonicalRow(spec, after);
   // In spec order; a blank label cell is absent from canonicalRow, so it reads as ''.
   return spec.columns
     .map((column) => column.name)
     .filter((field) => (was[field] ?? '') !== (is[field] ?? ''))
-    .map((field) => ({ field, before: shown(field, was[field] ?? ''), after: shown(field, is[field] ?? '') }));
+    .map((field) => ({ field, before: was[field] ?? '', after: is[field] ?? '' }));
 }
 
 /** An added or removed row: only what it says. A blank, or a column left at its default, is not listed. */
-function wholeRow(spec: FileSpec, row: Row, side: 'before' | 'after', shown: Shown): FieldChange[] {
+function wholeRow(spec: FileSpec, row: Row, side: 'before' | 'after'): FieldChange[] {
   const says = canonicalRow(spec, row);
   const blank = canonicalRow(spec, {});
   return Object.entries(says)
     .filter(([field, value]) => value !== '' && value !== blank[field])
-    .map(([field, value]) => ({ field, before: '', after: '', [side]: shown(field, value) }));
+    .map(([field, value]) => ({ field, before: '', after: '', [side]: value }));
 }
 
 /**
@@ -60,7 +57,6 @@ export function rowChanges(
   before: readonly Row[],
   after: readonly Row[],
   keyOf: (row: Row) => string,
-  shown: Shown = asIs,
 ): RowChange[] {
   const text = (row: Row) => JSON.stringify(canonicalRow(spec, row));
   const left = [...before];
@@ -75,9 +71,9 @@ export function rowChanges(
     const at = left.findIndex((candidate) => keyOf(candidate) === keyOf(row));
     const [was] = at < 0 ? [] : left.splice(at, 1);
     out.push(was
-      ? { row: keyOf(row), change: 'changed', fields: fieldChanges(spec, was, row, shown) }
-      : { row: keyOf(row), change: 'added', fields: wholeRow(spec, row, 'after', shown) });
+      ? { row: keyOf(row), change: 'changed', fields: fieldChanges(spec, was, row) }
+      : { row: keyOf(row), change: 'added', fields: wholeRow(spec, row, 'after') });
   }
-  for (const row of left) out.push({ row: keyOf(row), change: 'removed', fields: wholeRow(spec, row, 'before', shown) });
+  for (const row of left) out.push({ row: keyOf(row), change: 'removed', fields: wholeRow(spec, row, 'before') });
   return out.sort((a, b) => a.row.localeCompare(b.row, 'en', { numeric: true }));
 }

@@ -435,14 +435,14 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
   }
 
   /** A child's sibling links (ChildTable.siblingLink) read as their sibling's key: ids differ per version, keys do not. */
-  function linksByKey(child: ChildTable, rows: Cells[]): Cells[] {
+  function linksByKey(child: ChildTable, rows: Cells[], prefix = 'key:'): Cells[] {
     const link = child.siblingLink;
     if (!link) return rows;
     const keyOf = new Map(rows.filter((cells) => cells[child.idColumn]).map((cells) => [cells[child.idColumn], link.key(cells)]));
     return rows.map((cells) => {
       const value = link.read(cells);
       const key = value === undefined ? undefined : keyOf.get(value);
-      return key === undefined ? cells : link.write(cells, `key:${key}`);
+      return key === undefined ? cells : link.write(cells, `${prefix}${key}`);
     });
   }
 
@@ -471,8 +471,6 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
     storedDrills: WeakMap<Cells, DrillShown>,
     writtenDrill: (lineage: string) => DrillShown | undefined,
   ): UnitChanges {
-    // A sibling link by the step it names.
-    const shown = (_field: string, value: string) => value.replace(/"within_item_id":"key:/, `"within_item_id":"${noun} `);
     const rows = config.children.flatMap((child) => {
       const drill = drillColumnOf(child.spec);
       // The preview's own column: which version of its drill the step is on.
@@ -480,7 +478,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         ? { ...child.spec, columns: [...child.spec.columns, { name: 'drill_version', role: 'content', type: 'text', description: '' }] }
         : child.spec;
       const named = (stored: Cells[], drillOf: (cells: Cells, lineage: string) => DrillShown | undefined) =>
-        linksByKey(child, stored).map((cells, index) => {
+        linksByKey(child, stored, `${noun} `).map((cells, index) => {
           const lineage = drill ? cells[drill.name] : undefined;
           const found = lineage ? drillOf(stored[index], lineage) : undefined;
           return drill && found ? { ...cells, [drill.name]: `${found.name} (${lineage})`, drill_version: String(found.version) } : cells;
@@ -490,7 +488,6 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         named(before.children.get(child.spec) ?? [], (cells) => storedDrills.get(cells)),
         named(after.children.get(child.spec) ?? [], (_cells, lineage) => writtenDrill(lineage)),
         (cells) => `${noun} ${integerText(String(cells.ordinal))}`,
-        shown,
       );
     });
     return { changes: fieldChanges(rootSpec, before.root, after.root), rows };

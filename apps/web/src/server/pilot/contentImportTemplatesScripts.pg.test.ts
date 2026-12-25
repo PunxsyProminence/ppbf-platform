@@ -1205,6 +1205,34 @@ describe('the preview of a revision', () => {
     expect(shorter.row_changes?.[1].fields.filter((change) => change.after !== '')).toEqual([]);
   });
 
+  // IMPORTVIEW-01: only the resolved details.within_item_id is reworded; what apply stores is what is shown.
+  it('text that looks like a resolved link, and a nested property of the same name, are shown as written', async () => {
+    const admin = await createGymWithDisciplines('gym_preview_text');
+    const template = `wtp_${hex14('fixture template:preview text')}`;
+    const first = MINT.templateItem(template, '1');
+    const lookalike = '"within_item_id":"key:7';
+    const nested = { within_item_id: 'key:7' };
+    const items = (note: string, details: Record<string, unknown>) => [
+      itemRow(template, 1, '', { item_id: first, free_text_drill: 'Fixture round.' }),
+      itemRow(template, 2, '', {
+        item_id: MINT.templateItem(template, '2'), free_text_drill: 'Fixture check.', coach_note: note, details: JSON.stringify(details),
+      }),
+    ];
+    await applyCommitted('gym_preview_text', admin, templatePackage([templateRow(template)], items('Plain.', { a: nested })));
+
+    const files = templatePackage([templateRow(template)], items(lookalike, { a: nested, within_item_id: first }));
+    const [unit] = planView(await plan('gym_preview_text', admin, files), files).units;
+
+    expect(unit.row_changes).toEqual([{
+      row: 'step 2',
+      change: 'changed',
+      fields: [
+        { field: 'coach_note', before: 'Plain.', after: lookalike },
+        { field: 'details', before: JSON.stringify({ a: nested }), after: JSON.stringify({ a: nested, within_item_id: 'step 1' }) },
+      ],
+    }]);
+  });
+
   it('a changed session script carries no detail: the page says it changed without them', async () => {
     const admin = await createGymWithDisciplines('gym_preview_script');
     const script = `scr_${hex14('fixture script:preview')}`;
