@@ -22,6 +22,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY |  | yes |
+| OD-2026-12-24-003 | 2026-12-24 | Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity" | PRIMARY |  | yes |
+| OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY |  | yes |
+| OD-2026-12-24-001 | 2026-12-24 | API authorization audit questions: families see the paired child as first name and last initial (F-11), the wall of names is for members only (F-12), SHADOW tailors its answers by default (F-07) | PRIMARY |  | yes |
 | OD-2026-12-23-001 | 2026-12-23 | An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and \|Kendall tau\| ceiling 0.9, for Rule 7 energy gap outcomes only | AI |  | yes |
 | OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
 | OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
@@ -813,6 +817,89 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-24-004 -- CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket)
+
+**Provenance: PRIMARY.** His two answers on two question cards in App Overwatch's session, read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (card questions at lines 63316 and 63725, his answers at lines 63350 and 63807; times UTC, US Eastern beside them).
+
+**Question "CI queue"** (asked 2026-12-24 21:52:21 UTC), App Overwatch, as written in part: "GitHub is running only about 3 jobs at a time for this account, not the usual 20. 37 runs are queued, mostly cloud-lane and Dependabot PR checks, and they sit ahead of the releases". Options as written: "Cancel PR runs (Recommended)", "Dependabot only", "Wait". He picked none of them and typed his own answer.
+
+**Jason (2026-12-24 22:15:29 UTC, 17:15 ET):** *"validate with outside source cause and fix"*
+
+**Question "GitHub cap"** (asked 22:24:01 UTC), App Overwatch, as written: "Cause confirmed from GitHub's limits page: the GitHub account is on Free, which runs at most 20 jobs at once, and we have been at exactly 20 since 17:15Z. I'm building a no-cost fix: draft PRs get light checks, and Dependabot's updates come as one PR. Should we also raise the cap itself?" Options as written: "Upgrade to Pro (Recommended)", "Ask GitHub Support", "Fix only" ("Official: change nothing on the account and rely on the light draft checks plus the single Dependabot PR. Plain: costs nothing; the queue should shrink a lot, but at busy times it can still back up.").
+
+**Jason (2026-12-25 00:29:22 UTC, 2026-12-24 19:29 ET), option-card answer:** *"Fix only"*
+
+**Ruling:** no paid upgrade and no support ticket. The CI queue is handled by the no-cost fix, which is PR #3039 (CI-CAPACITY-1: draft pull requests get light CI, full CI at ready for review; one grouped Dependabot PR for minor and patch updates). #3039 was open as a draft when this was written.
+
+**Earlier record on the same subject:** the "CI speed" card (2026-10-17, recorded further down this file) has him choosing to check the GitHub plan and, in its status line, answering "Upgraded" on 2026-10-18. The 2026-12-24 card says the account is on Free. Which is right for which account was not checked by this records pass.
+
+**Not ruled here:** any later upgrade; what to do with runs already queued, beyond fixing the cause.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-003 -- Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session and read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (lines 45763, 45904, 46140 and 61392; lines 45763, 45904 and 46140 were typed while a turn was running and are stored as queued human commands). His spelling is kept.
+
+**Jason (2026-12-24 10:43:39 UTC, 05:43 ET):** *"i a have a lot of usage to burn through withe the holiday 2x and a reset to use by tomorrow."*
+
+**Jason (2026-12-24 10:45:48 UTC, 05:45 ET):** *"ok we can run max lanes in the cloud"*
+
+**Jason (2026-12-24 10:47:50 UTC, 05:47 ET):** *"i have a lot of useage for the other two accounts to build in the cloaud"*
+
+**Jason (2026-12-24 20:24:49 UTC, 15:24 ET):** *"keep building and keep the cloude accounts operating at full capacity"*
+
+**Ruling:** keep building, and keep the cloud accounts working at full capacity. It goes with OD-2026-12-09-001 (the lane cap is as needed; about 400 lines per PR) and does not change it.
+
+**Applied (App Overwatch, not his words):** at 2026-12-24 20:25 UTC it lifted the 3-open-PR limit it had set for each cloud relay and gave both more work, saying once that every PR still needs both reviews, so more PRs would wait for review and more would touch the same files.
+
+**Not ruled here:** a number of lanes; any credit-billed feature; any change to the review a PR needs before it merges.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-002 -- "ok you guys are supposed to check on each other every 15 mins"
+
+**Provenance: PRIMARY.** Typed by Jason in App Overwatch's session and read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (line 61333). His spelling is kept.
+
+**Jason (2026-12-24 20:23:33 UTC, 15:23 ET):** *"ok you guys are supposed to check on each other every 15 mins"*
+
+**Ruling, as App Overwatch applies it:** "you guys" is read as App Overwatch and the two cloud relays (the admin@ relay on issue #3005 and the second-account relay on issue #3013); they check each other about every 15 minutes. Which sessions he meant is App Overwatch's reading; the message does not name them.
+
+**Related:** OD-2026-09-30-007 records an earlier overnight request, "can you chek on the lanes every 15 mins". OD-2026-11-24-001 sets a 30-minute check for every AI.
+
+**Not ruled here:** a new interval for any session outside this reading; whether OD-2026-11-24-001's 30 minutes changes for other AIs.
+
+**Status:** recorded 2026-12-24 by PR.
+
+---
+
+## OD-2026-12-24-001 -- API authorization audit questions: families see the paired child as first name and last initial (F-11), the wall of names is for members only (F-12), SHADOW tailors its answers by default (F-07)
+
+**Provenance: PRIMARY.** His request and his three option-card answers in App Overwatch's session, read by script from the transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` (lines 59141, 59156 and 59177). The questions come from the API authorization and data-boundary audit (PR #2997). His spelling is kept.
+
+**Jason (2026-12-24 18:16:26 UTC, 13:16 ET),** typed after the three questions (F-11, F-12, F-07), pasted as a list: *"give options withs pros and con"*
+
+**The card (asked 18:16:54 UTC), answered 2026-12-24 18:30:33 UTC (13:30 ET), option-card answers:**
+
+1. "F-11: what should a family see of the other child in a mentor pairing?" Options as written: "B: First + last initial (Recommended)", "A: Full name (today)", "C: Initials only". Jason: *"B: First + last initial (Recommended)"*
+2. "F-12: who may see the signed-in wall of names (each child's initials, join year, still training)?" Options as written: "A: Members only (Recommended)" ("Athletes, parents, coaches and gym admin only; board refused. Matches the board seeing totals, not kids."), "B: Every signed-in role", "C: Board sees counts only". Jason: *"A: Members only (Recommended)"*
+3. "F-07: should SHADOW tailor its answers to a person by default?" Options as written: "C: Adults on, minors coach-on (Recommended)", "A: Off until gym admin", "B: On by default (today)". Jason: *"B: On by default (today)"*
+
+**Rulings:**
+1. F-11: a family (a parent or athlete) sees the other child in a mentorship pairing as first name plus last initial. PR #3010 applies it (open as a draft when this was written). #3007 (merged) had already stopped sending the other child's id and the coach's note.
+2. F-12: the signed-in wall of names is for members only: athletes, parents, coaches and the gym admin; the board is refused. No fix PR was found when this was written. This is the signed-in wall; the public wall and the gym TV stay as OD-2026-10-07-008 rules them.
+3. F-07: SHADOW tailors its answers to a person by default, as today. Ruled as intended; no fix. The recommended option (C) was not chosen.
+
+**Not ruled here:** how two children whose short names match are told apart; any other audit finding.
+
+**Status:** recorded 2026-12-24 by PR.
 
 ---
 
