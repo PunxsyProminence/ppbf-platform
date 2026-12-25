@@ -7,6 +7,7 @@ import {
   persistAuthoritativeRoleSession,
   isRoleSessionAllowed,
   loadAuthoritativeRoleSession,
+  type AuthoritativeRoleSessionResolution,
 } from './roleSession';
 import { requiresDocumentLoad } from './cameraDocuments';
 import type { ClubRole } from './roleRoutes';
@@ -25,11 +26,12 @@ export const RETURN_CHECK_MS = 30_000;
 /*
  * checking     the first check is out: nothing behind the gate is drawn
  * held         hidden by a session-change notice, until the server answers
+ * ended        this tab ended its own session; its control is leaving
  * retryable    no answer, and nothing on screen to keep: Retry
  * authorized   the server's last answer allows this page
  * unconfirmed  the page stays up, but the last check got no answer: Retry
  */
-type View = 'checking' | 'held' | 'retryable' | 'authorized' | 'unconfirmed';
+type View = 'checking' | 'held' | 'ended' | 'retryable' | 'authorized' | 'unconfirmed';
 
 /**
  * Asks the server who is signed in, and draws the page only for an allowed
@@ -76,9 +78,13 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
   // `kept`: the page's content is still mounted, on screen or hidden.
   const [access, setAccess] = useState<{ rolesKey: string; view: View; kept: boolean } | null>(null);
   const { view, kept } = access?.rolesKey === allowedRolesKey ? access : { view: 'checking' as View, kept: false };
-  // Who the content was drawn for, and whether it is on screen now. Null until
-  // an answer has allowed it, and again once one refuses it.
-  const drawn = useRef<{ rolesKey: string; identity: string | undefined; onScreen: boolean } | null>(null);
+  // Whether the content is on screen or hidden. Null until an answer has
+  // allowed it, and again once one refuses it.
+  const drawn = useRef<{ rolesKey: string; onScreen: boolean } | null>(null);
+  // Who this page was first answered for ('' when the answer named nobody).
+  // Never forgotten while it is mounted: the page component around this gate
+  // may still hold what it read for them, even after a refusal.
+  const pageOf = useRef<string | null>(null);
   const askAgain = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -94,6 +100,8 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     // Hidden by a notice, with the server still to be asked: a return or focus
     // asks at once, whatever the time since the last check.
     let waiting = false;
+    // Another tab changed the session before this page had its first answer.
+    let changedBeforeFirst = false;
     // The change being checked was made in this tab.
     let ownChange = false;
 
@@ -121,16 +129,17 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       const resolution = await loadAuthoritativeRoleSession(
         `${apiBase()}/api/pilot/auth/session`,
         { signal: controller.signal },
-      ).catch(() => ({ ok: false, reason: 'server_error' }) as const);
+      ).catch((): AuthoritativeRoleSessionResolution => ({ ok: false, reason: 'server_error' }));
       if (mine !== latest) return;
 
       const before = drawn.current;
       if (!resolution.ok) {
-        const status = 'statusCode' in resolution ? resolution.statusCode : undefined;
-        // With the page on screen, only a refusal takes it down: 401, 403, or
-        // an answer that names no usable session. Any other failure is no answer.
+        // A page already drawn is lost only to a refusal: 401, 403, nobody
+        // signed in, or a session this gate cannot use. A server error, a 429
+        // or a cut-off body is no answer.
         const noAnswer = resolution.reason === 'server_error'
-          || (before?.onScreen === true && status !== undefined && status !== 401 && status !== 403);
+          || (before !== null && resolution.reason === 'unauthenticated' && !resolution.signedOut
+            && resolution.statusCode !== 401 && resolution.statusCode !== 403);
         if (noAnswer) {
           show(before?.onScreen ? 'unconfirmed' : 'retryable', before !== null);
           return;
@@ -142,6 +151,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         // asks again and leaves.
         if (before && ownChange) {
           waiting = true;
+          show(resolution.reason === 'unauthenticated' ? 'ended' : 'held', true);
           return;
         }
 
@@ -167,15 +177,22 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       }
 
       // Somebody else, or the same person in another gym, or no way to tell. A
-      // new document, not a soft navigation: the page component around this
-      // gate may hold what it read for the last person.
-      if (before && (!resolution.identity || resolution.identity !== before.identity)) {
+      // new document, not a soft navigation: nothing the page read for the last
+      // person survives it.
+      if (pageOf.current !== null && (!resolution.identity || resolution.identity !== pageOf.current)) {
         drawn.current = null;
         show('checking', false);
         clearRoleSession();
         window.location.replace(resolution.destination);
         return;
       }
+      // Nobody had been named yet, but the page's own reads may have gone out
+      // as the person before the change.
+      if (pageOf.current === null && changedBeforeFirst) {
+        window.location.reload();
+        return;
+      }
+      pageOf.current = resolution.identity ?? '';
 
       const session = persistAuthoritativeRoleSession(resolution.session);
       if (!isRoleSessionAllowed(session, expectedRoles)) {
@@ -185,7 +202,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         return;
       }
 
-      drawn.current = { rolesKey: allowedRolesKey, identity: resolution.identity, onScreen: true };
+      drawn.current = { rolesKey: allowedRolesKey, onScreen: true };
       show('authorized', true);
     };
 
@@ -196,6 +213,20 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         ownChange = own;
         waiting = true;
         show('held', true);
+        // Hiding does not stop sound. A live camera preview has none, and must
+        // run on if the page comes back.
+        document.querySelectorAll<HTMLMediaElement>('video, audio').forEach((media) => {
+          if (!media.srcObject) media.pause();
+        });
+      } else if (!own && pageOf.current === null) {
+        changedBeforeFirst = true;
+      }
+      // Nothing drawn yet, and a change is running: the check already out may
+      // answer for the session that is ending.
+      if (!drawn.current && sessionChanging()) {
+        drop();
+        waiting = true;
+        show('held', false);
       }
       // While a change is still running the server may answer for the session
       // before it. Its end is a notice too; a return, focus or Retry also asks.
@@ -257,8 +288,8 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
 
   const onScreen = view === 'authorized' || view === 'unconfirmed';
   const retry = (
-    <button type="button" onClick={() => askAgain.current()} className="btn mt-[var(--s5)]">
-      Retry
+    <button type="button" onClick={() => askAgain.current()} className="btn">
+      {view === 'ended' ? 'Sign in' : 'Retry'}
     </button>
   );
 
@@ -271,7 +302,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         <div className="text-center">
           <p className="text-xs font-mono uppercase tracking-[0.35em] text-[color:var(--brass-600)]">Secure Session</p>
           <h1 className="mt-3 font-display text-3xl tracking-tight">
-            {view === 'retryable' ? 'Unable to verify access' : 'Checking access'}
+            {view === 'retryable' ? 'Unable to verify access' : view === 'ended' ? 'Signed out' : 'Checking access'}
           </h1>
           {/* What the wait is, said once (parent walk item 13: this screen sat
               for 2-5 s with no word of why). It is the sign-in check above. A
@@ -279,16 +310,24 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
               alongside it (a read inside the children waits for it), and
               nothing behind the gate renders until it passes. Wording
               PROPOSED. */}
-          {view !== 'retryable' && (
+          {(view === 'checking' || view === 'held') && (
             <p className="t-body mt-[var(--s3)]">Checking your sign-in. This can take a few seconds.</p>
           )}
-          {view !== 'checking' && retry}
+          {/* Wording PROPOSED. */}
+          {view === 'ended' && <p className="t-body mt-[var(--s3)]">This device is signed out. Sign in again to go on.</p>}
+          {view !== 'checking' && <div className="mt-[var(--s5)]">{retry}</div>}
         </div>
       </main>
       )}
       {view === 'unconfirmed' && (
-        <div role="alert" className="flex flex-wrap items-center justify-center gap-[var(--s4)] p-[var(--s4)]">
-          <p className="t-body">Unable to verify access</p>
+        // Its own dark plate, as the page's ground may be light or dark. Sticky,
+        // so it is seen however far down a form the person is; over the
+        // session bar (z-50) once scrolled, under a page's own dialogs (z-60).
+        <div
+          role="alert"
+          className="mat-leather sticky top-0 z-[55] flex flex-wrap items-center justify-center gap-x-[var(--s4)] gap-y-[var(--s2)] px-[var(--s4)] py-[var(--s2)]"
+        >
+          <p className="t-body text-[color:var(--bone-100)]">Unable to verify access</p>
           {retry}
         </div>
       )}

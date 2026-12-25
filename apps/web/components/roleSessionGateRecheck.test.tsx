@@ -33,6 +33,7 @@ beforeEach(() => {
   visibility = 'visible';
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
   // jsdom cannot load a document: it reports the try as an error instead.
+  jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   documentLoads = jest.spyOn(console, 'error').mockImplementation(() => {});
   global.fetch = jest.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
     asked.push({
@@ -52,6 +53,7 @@ afterEach(() => {
   jest.clearAllMocks();
   jest.useRealTimers();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   delete (document as { visibilityState?: unknown }).visibilityState;
 });
 
@@ -62,6 +64,7 @@ function Page() {
     <>
       <p>athlete list</p>
       <input aria-label="note" />
+      <video />
       {createPortal(<p>open dialog</p>, document.body)}
     </>
   );
@@ -149,6 +152,83 @@ describe('a session-change notice', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 
+  test('a different account is never let in later, even if the document load did not happen', async () => {
+    window.sessionStorage.setItem('ppbf.parent.chosenChild', 'child-one');
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].answer(200, OTHER_COACH);
+    // What the last person picked is not left for the next one.
+    expect(window.sessionStorage.getItem('ppbf.parent.chosenChild')).toBeNull();
+    await fromOtherTab('changed');
+    await asked[2].answer(200, OTHER_COACH);
+    expectGone();
+    expect(documentLoadCount()).toBe(2);
+  });
+
+  test('a change that starts during the first check: its late answer does not show the page', async () => {
+    render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    await fromOtherTab('start:x');
+    await asked[0].answer(200, COACH);
+    expectGone();
+    await fromOtherTab('end:x');
+    await asked[1].answer(200, { authenticated: false });
+    expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a return check answered while a sign-out is running does not bring the page back', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await fromOtherTab('start:x');
+    await asked[1].answer(200, COACH);
+    expectHidden();
+  });
+
+  test('a change in another tab before the first answer: the page starts over', async () => {
+    render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    await asked[0].answer(500);
+    await fromOtherTab('changed');
+    await asked[1].answer(200, OTHER_COACH);
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
+  });
+
+  test('a sign-out missed while in the back-forward cache hides the page on Back, inside the 30 seconds', async () => {
+    await openPage();
+    window.localStorage.setItem('ppbf.sessionChangedAt', 'end:x elsewhere:2');
+    await restoreFromCache(true);
+    expectHidden();
+    expect(asked).toHaveLength(2);
+  });
+
+  test('a clip playing on the hidden page is paused', async () => {
+    const pause = jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    await openPage();
+    await fromOtherTab('changed');
+    expect(pause).toHaveBeenCalledTimes(1);
+    pause.mockRestore();
+  });
+
+  test('while hidden, a 429 is no answer: the same account still gets its page back', async () => {
+    await openPage();
+    await fromOtherTab('changed');
+    await asked[1].answer(429);
+    expectHidden();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await asked[2].answer(200, COACH);
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+  });
+
+  test('two answers that name nobody are not the same account', async () => {
+    const unnamed = { ...COACH, account_id: undefined };
+    render(<RoleSessionGate allowedRoles={['coach']}><Page /></RoleSessionGate>);
+    await asked[0].answer(200, unnamed);
+    await fromOtherTab('changed');
+    await asked[1].answer(200, unnamed);
+    expectGone();
+    expect(documentLoadCount()).toBe(1);
+  });
+
   test('no answer keeps it hidden, with Retry; Retry shows it to the same account', async () => {
     await openPage();
     await fromOtherTab('changed');
@@ -178,6 +258,8 @@ describe('a session-change notice', () => {
     await asked[1].answer(200, { authenticated: false });
     expectHidden();
     expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Signed out' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
     await restoreFromCache(true);
     await asked[2].answer(200, { authenticated: false });
     expectGone();
@@ -233,11 +315,11 @@ describe('coming back to the page', () => {
     expect(documentLoadCount()).toBe(1);
   });
 
-  test.each(['network', 500, 429] as const)('no usable answer (%s) keeps the page and says it is not confirmed', async (kind) => {
+  test.each(['network', 500, 429, 'cut-off body'] as const)('no usable answer (%s) keeps the page and says it is not confirmed', async (kind) => {
     await openPage();
     await pass(RETURN_CHECK_MS);
     await comeBack();
-    await (kind === 'network' ? asked[1].fail() : asked[1].answer(kind));
+    await (kind === 'network' ? asked[1].fail() : kind === 'cut-off body' ? asked[1].answer(200, null) : asked[1].answer(kind));
     expect(screen.getByLabelText('note')).toBeVisible();
     expect(screen.getByLabelText('note')).toHaveValue('half a note');
     expect(screen.getByRole('alert')).toHaveTextContent('Unable to verify access');
@@ -274,6 +356,17 @@ describe('coming back to the page', () => {
     expect(asked).toHaveLength(2);
     await pass(1);
     expect(asked).toHaveLength(3);
+  });
+
+  test('a delayed check is not sent while the person is away', async () => {
+    await openPage();
+    await comeBack();
+    visibility = 'hidden';
+    await pass(RETURN_CHECK_MS);
+    expect(asked).toHaveLength(1);
+    visibility = 'visible';
+    await comeBack();
+    expect(asked).toHaveLength(2);
   });
 
   test('a device clock set back does not stop the checks', async () => {
