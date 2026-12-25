@@ -118,6 +118,15 @@ test('saves the day as the account that loaded the athlete, then shows the day t
   expect(document.body.textContent).not.toContain(ME);
 });
 
+test('a browser with no crypto.randomUUID still saves, under a valid request id', async () => {
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: undefined });
+  Object.defineProperty(globalThis.crypto, 'getRandomValues', { configurable: true, value: (bytes: Uint8Array) => bytes.fill(255) });
+  await show();
+  await saveDay();
+  // The shape the route asks for (http.ts isUuid).
+  expect(sent[0].request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+});
+
 test('a recorded day can be changed or removed, against the version it read', async () => {
   const recorded = item({ start_day: '2026-12-05', start_day_version: 3, start_day_changed: true });
   reads = [items(recorded), items(item({ start_day_version: 4, start_day_changed: true }))];

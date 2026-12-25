@@ -47,6 +47,7 @@ import { databaseNow } from './databaseClock';
 import { deleteAthleteRecord } from './dataDeletion';
 import { closePool } from './db';
 import { requirePrincipal } from './http';
+import { getClosedGapDays } from './progressionSuggestions';
 
 jest.setTimeout(180_000);
 
@@ -255,6 +256,24 @@ describe('a coach of the gym', () => {
     for (const day of [EVALUATED, dayFrom(0)]) {
       expect(await post({ ...await fresh(), day })).toMatchObject({ status: 200, body: { start_day: day } });
     }
+  });
+
+  // The day a gap was closed is its updated_at (progressionSuggestions.ts getClosedGapDays), and it quiets
+  // that athlete's suggestions for weeks. A start day recorded later must not move it.
+  test('on a gap already marked done, the day is recorded and the day it was closed stays as it was', async () => {
+    const gap = await fresh();
+    await db.query(
+      `update pilot.progression_gaps set status = 'completed', updated_at = now() - interval '40 days' where gap_id = $1`, [gap.gap_id],
+    );
+    const closed = async () => ({
+      days: await getClosedGapDays(ORG, [gap.athlete_id]),
+      at: (await db.query('select updated_at::text as at, status from pilot.progression_gaps where gap_id = $1', [gap.gap_id])).rows[0],
+    });
+    const before = await closed();
+    expect(JSON.stringify([...before.days.values()].map((days) => [...days]))).toContain('recovery');
+    expect((await post(gap)).status).toBe(200);
+    expect((await post({ ...gap, day: null, expected_start_day_version: 1 })).status).toBe(200);
+    expect(await closed()).toEqual(before);
   });
 
   test('an organization admin of the gym can too, and the row says so', async () => {

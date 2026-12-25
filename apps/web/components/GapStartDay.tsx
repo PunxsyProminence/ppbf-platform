@@ -67,6 +67,16 @@ async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Prom
   }
 }
 
+/** A random (version 4) UUID, also where the browser has no crypto.randomUUID. */
+function newRequestId(): string {
+  if (typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 /** Who is signed in now, or null when that has no answer. Held in memory only; never shown or stored. */
 async function signedInAccount(signal?: AbortSignal): Promise<string | null> {
   const id = (await ask('/api/pilot/auth/session', { method: 'POST' }, signal))?.body.account_id;
@@ -211,7 +221,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         athlete_id: athleteId,
         gap_id: item.gap_id,
         day,
-        request_id: globalThis.crypto.randomUUID(),
+        request_id: newRequestId(),
         expected_start_day_version: item.start_day_version,
         made_by_account_id: madeBy,
       }),
@@ -257,7 +267,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   };
 
   const current = read?.athleteId === athleteId && gaps.length > 0 ? read : null;
-  return { items: current?.items ?? null, visit: current?.visit ?? null, unreadable: current?.items === null, canSave: Boolean(current?.account) && typeof globalThis.crypto?.randomUUID === 'function', saves, save };
+  return { items: current?.items ?? null, visit: current?.visit ?? null, unreadable: current?.items === null, canSave: Boolean(current?.account), saves, save };
 }
 
 export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{

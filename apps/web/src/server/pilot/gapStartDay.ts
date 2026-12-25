@@ -176,10 +176,11 @@ async function applyAttempt(change: StartDayChange, attemptId: string): Promise<
     }
 
     const version = gap.version + 1;
+    // updated_at stays: on a completed gap it is the day the gap was closed (progressionSuggestions.ts getClosedGapDays).
     await client.query(
       `update pilot.progression_gaps
           set delivered_on = $4::date, start_day_version = $5, start_day_recorded_by_account_id = $6,
-              start_day_recorded_by_role = $7, start_day_recorded_at = now(), updated_at = now(),
+              start_day_recorded_by_role = $7, start_day_recorded_at = now(),
               start_day_changed = start_day_changed or (delivered_on is not null and delivered_on is distinct from $4::date)
         where organization_id = $1 and athlete_id = $2 and gap_id = $3`,
       [actor.organizationId, athleteId, gapId, day, version, actor.accountId, actor.role],
