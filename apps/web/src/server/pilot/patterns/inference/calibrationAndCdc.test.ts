@@ -154,6 +154,21 @@ describe('coach-pair calibration', () => {
       expect(pair?.calibrated).toBe(false);
     });
 
+    // Known limit, kept as built (Overwatch on PR #3064, comment 8071266733;
+    // follow-up SIA-20b): the bar's measure under one-sided answers.
+    test('one split, then full agreement, stays uncalibrated however long it runs', () => {
+      // A good record: calibrated before the split.
+      const good = `${'PA'.repeat(30)}${'P'.repeat(10)}`;
+      expect(pairOf(good)?.calibrated).toBe(true);
+      for (const after of [30, 31, 300]) {
+        const pair = pairOf(`${good}S${'P'.repeat(after)}`);
+        expect(pair?.recent.kappa).toBeNull();
+        expect(pair?.calibrated).toBe(false);
+      }
+      // One agreed answer of the other kind gives the latest 30 a kappa again.
+      expect(pairOf(`${good}S${'P'.repeat(300)}A`)?.calibrated).toBe(true);
+    });
+
     test('the last window with a value decides, not the whole record', () => {
       // Splits on half of the first 30, so the whole record is below both bars.
       // The pair then agrees, and its last window with a value is one agreed
