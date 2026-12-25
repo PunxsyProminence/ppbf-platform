@@ -1585,22 +1585,16 @@ interface RecordedNames {
 }
 
 /**
- * A typed name with an "@" in it reads like a login address. In this app an account id IS the
- * login address, so this list never prints such a name: it reads as not recorded. Only this
- * response applies it; the rule for what may be typed is not changed here.
- */
-const LOGIN_SHAPED_NAME = /@/;
-
-/**
  * One name from the recorded ones: the athlete record, then the typed staff name (read through
- * bareTypedStaffName, as every staff list reads it, and dropped when it is login-shaped), then
- * the parent record. Null when none is recorded; the screen then says so beside the role.
+ * bareTypedStaffName, as every staff list reads it: it drops a name with an "@" in it, which
+ * reads like a login address, and the person's own account id), then the parent record. Null
+ * when none is recorded; the screen then says so beside the role.
  */
 function recordedReviewPersonName(names: RecordedNames, accountId: string | null): string | null {
   const athlete = names.athlete_name?.trim();
   if (athlete) return athlete;
   const staff = bareTypedStaffName(names.staff_name, accountId ?? undefined);
-  if (staff && !LOGIN_SHAPED_NAME.test(staff)) return staff;
+  if (staff) return staff;
   return names.parent_name?.trim() || null;
 }
 
@@ -1651,6 +1645,12 @@ const REVIEW_WORDS_WINDOW_MS = (168 + 1) * 60 * 60 * 1000;
  *     conversation, when its row is still stored: no words in it are older than that.
  *  3. Otherwise (the chat was cleared before the ticket was written, or purged since),
  *     REVIEW_WORDS_WINDOW_MS before the ticket.
+ * Then, when the ticket names a background job that is still stored (metadata.jobId, in the
+ * ticket's own organization and account), the earlier of that instant and the job's own start.
+ * The question is stored just before its job is queued, so the job's start is the question's
+ * time to within milliseconds; the paired question can be later than that, when a second
+ * question was stored while the job was pending. A job row is purged 30 days after it ends
+ * (purgeTerminalShadowJobs, shadowJobQueue.ts) or with its chat; then steps 1-3 alone apply.
  * The cost, in the direction OD-2026-10-04-010 sets (unknown age is treated as a minor's): a
  * background question asked before an 18th birthday and answered after it reads under 18, and so
  * does a ticket with no stored answer written within 169 hours of an 18th birthday or in a
@@ -1661,10 +1661,21 @@ function reviewTicketWordsInstant(
   answerAt: Date | string | null,
   conversationAt: Date | string | null,
   ticketAt: Date | string,
+  jobAt: Date | string | null,
 ): Date {
-  if (answerAt !== null) return new Date(questionAt ?? conversationAt ?? answerAt);
-  if (conversationAt !== null) return new Date(conversationAt);
-  return new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
+  const words = answerAt !== null
+    ? new Date(questionAt ?? conversationAt ?? answerAt)
+    : conversationAt !== null
+      ? new Date(conversationAt)
+      : new Date(new Date(ticketAt).getTime() - REVIEW_WORDS_WINDOW_MS);
+  return earlierOf(words, jobAt);
+}
+
+/** The earlier of an instant and a background job's start, when the job is stored. */
+function earlierOf(words: Date, jobAt: Date | string | null): Date {
+  if (jobAt === null) return words;
+  const job = new Date(jobAt);
+  return job.getTime() < words.getTime() ? job : words;
 }
 
 /**
@@ -1747,13 +1758,16 @@ export async function listHumanReviews(
       question_created_at: Date | string | null;
       answer_created_at: Date | string | null;
       conversation_created_at: Date | string | null;
+      job_created_at: Date | string | null;
     }
     & PersonColumns<'reviewer'>
   >(
     // answer_created_at: the named answer's time; question_created_at: the latest 'user' row of
     // that conversation at or before it, compared in SQL against the answer's own created_at
     // (microseconds, see loadHumanReviewExchange); conversation_created_at: that conversation's
-    // start, in the same organization. All only for the age band (reviewTicketWordsInstant).
+    // start, in the same organization; job_created_at: the start of the background job the ticket
+    // names (metadata.jobId, uuid-shaped only), in the ticket's own organization and account. All
+    // only for the age band (reviewTicketWordsInstant).
     `select q.review_id, q.conversation_id, q.category, q.severity, q.summary,
             q.status, q.metadata, q.reviewed_by is not null as reviewed, q.reviewed_at, q.created_at,
             ${namedAnswerAt} as answer_created_at,
@@ -1767,6 +1781,12 @@ export async function listHumanReviews(
                from pilot.shadow_chat_sessions conv
               where conv.conversation_id = q.conversation_id
                 and conv.organization_id = q.organization_id) as conversation_created_at,
+            (select j.created_at
+               from pilot.shadow_jobs j
+              where j.job_id = case when q.metadata->>'jobId' ~* $5
+                                    then (q.metadata->>'jobId')::uuid end
+                and j.organization_id = q.organization_id
+                and j.account_id = q.account_id) as job_created_at,
             ${reviewPersonColumnsSql('account_id', 'person')},
             ${reviewPersonColumnsSql('reviewed_by', 'reviewer')}
      from pilot.shadow_human_review_queue q
@@ -1803,7 +1823,9 @@ export async function listHumanReviews(
       row.person_role,
       row.person_athlete_name,
       row.person_athlete_dob,
-      reviewTicketWordsInstant(row.question_created_at, row.answer_created_at, row.conversation_created_at, row.created_at),
+      reviewTicketWordsInstant(
+        row.question_created_at, row.answer_created_at, row.conversation_created_at, row.created_at, row.job_created_at,
+      ),
     ),
     reviewer_name: row.reviewed === true
       ? recordedReviewPersonName({
@@ -1956,6 +1978,9 @@ export async function loadHumanReviewExchange(input: {
     // question (reviewTicketWordsInstant). With no question row, the start
     // of the ticket's conversation (no question in it is older), read in the
     // ticket's own conversation and organization; else the answer's own time.
+    // Then the earlier of that and the start of the background job the ticket
+    // names, when it is still stored: a second question stored while the job
+    // was pending is later than the question that queued it.
     const subject = await client.query<{ role: string; dob: string | null }>(
       `select a.role, to_char(ath.dob, 'YYYY-MM-DD') as dob
        from pilot.accounts a
@@ -1974,6 +1999,15 @@ export async function loadHumanReviewExchange(input: {
         [row.conversation_id, input.organizationId],
       );
       wordsAt = conversation.rows[0]?.created_at ?? assistantRow.created_at;
+    }
+    const namedJobId = row.metadata?.jobId;
+    if (typeof namedJobId === 'string' && UUID_SHAPE.test(namedJobId)) {
+      const job = await client.query<{ created_at: Date }>(
+        `select created_at from pilot.shadow_jobs
+         where job_id = $1 and organization_id = $2 and account_id = $3`,
+        [namedJobId, input.organizationId, row.account_id],
+      );
+      wordsAt = earlierOf(wordsAt, job.rows[0]?.created_at ?? null);
     }
     const ageBand: ShadowReviewSubjectAgeBand = subjectRow?.dob
       ? (isMinor(subjectRow.dob, wordsAt) ? 'under_18' : 'adult')

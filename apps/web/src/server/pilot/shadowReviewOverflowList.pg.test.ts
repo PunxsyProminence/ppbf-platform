@@ -601,7 +601,7 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(audit.rows).toEqual([{ subject: ATHLETE }]);
   });
 
-  test("a background answer stored after an 18th birthday is read at its question's time, on the list and in the panel", async () => {
+  test("a background answer stored after an 18th birthday is read at its question's time, or its job's start when that is earlier, on the list and in the panel", async () => {
     // 18 at 04:00Z on 2026-06-01. Background Heavy Bag: the question stored at 23:59 on 31 May,
     // the job's answer at 00:01 on the birthday, the ticket a minute later.
     const client = await freshDatabase('review_names_birthday_delayed');
@@ -645,9 +645,36 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
       ...ticket(ORG_A, ATHLETE, 'answer without its question', { metadata: { assistantMessageId: loneAnswerId } }),
       conversationId: loneConversationId,
     });
+    // Two questions around a pending job: the first queued the job just before the birthday, the
+    // second was stored after it while the job was pending, and the job's answer came after both.
+    // The paired question is the second; the job's start is earlier, so the band is read there.
+    const pendingConversationId = '00000000-0000-4000-8000-00000000d1a9';
+    const pendingAnswerId = '00000000-0000-4000-8000-0000000000e6';
+    const pendingJobId = '00000000-0000-4000-8000-0000000000f1';
+    await client.query(
+      `insert into pilot.shadow_chat_sessions (conversation_id, organization_id, account_id, title, created_at)
+       values ($1, $2, $3, 'chat', '2026-05-31 20:00:00+00')`,
+      [pendingConversationId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_jobs (job_id, job_type, organization_id, account_id, role, status, created_at, updated_at)
+       values ($1, 'heavy_bag_session', $2, $3, 'athlete', 'completed', '2026-06-01 03:59:00.5+00', '2026-06-01 04:01:00+00')`,
+      [pendingJobId, ORG_A, ATHLETE],
+    );
+    await client.query(
+      `insert into pilot.shadow_chat_messages (message_id, conversation_id, organization_id, account_id, role, content, response_state, created_at)
+       values ('00000000-0000-4000-8000-0000000000e4', $2, $3, $4, 'user', 'the first question', null, '2026-06-01 03:59:00+00'),
+              ('00000000-0000-4000-8000-0000000000e5', $2, $3, $4, 'user', 'the second question', null, '2026-06-01 04:00:30+00'),
+              ($1, $2, $3, $4, 'assistant', 'the job answer', 'ok', '2026-06-01 04:01:00+00')`,
+      [pendingAnswerId, pendingConversationId, ORG_A, ATHLETE],
+    );
+    const pendingId = await queueHumanReview({
+      ...ticket(ORG_A, ATHLETE, 'two questions around a job', { metadata: { assistantMessageId: pendingAnswerId, jobId: pendingJobId } }),
+      conversationId: pendingConversationId,
+    });
     await client.query(
       `update pilot.shadow_human_review_queue set created_at = '2026-06-01 04:02:00+00' where review_id = any($1::uuid[])`,
-      [[reviewId, loneId]],
+      [[reviewId, loneId, pendingId]],
     );
 
     signIn(ADMIN_A, ORG_A);
@@ -655,9 +682,11 @@ describe('U-14: who a ticket is about, by recorded name and role', () => {
     expect(Object.fromEntries(reviews.map((row) => [row.summary, row.account_age_band]))).toEqual({
       'delayed answer': 'under_18',
       'answer without its question': 'under_18',
+      'two questions around a job': 'under_18',
     });
     expect(Object.keys(reviews[0] ?? {})).not.toContain('question_created_at');
-    for (const id of [reviewId, loneId]) {
+    expect(Object.keys(reviews[0] ?? {})).not.toContain('job_created_at');
+    for (const id of [reviewId, loneId, pendingId]) {
       const exchange = await (await GET(new NextRequest(`https://example.test/api/pilot/shadow/reviews?reviewId=${id}`))).json();
       expect({ id, subject: exchange.exchange.subject }).toEqual({ id, subject: { role: 'athlete', ageBand: 'under_18' } });
       expectNoLoginOrAccountId(exchange);

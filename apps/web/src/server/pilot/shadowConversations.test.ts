@@ -405,7 +405,7 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
   const row = (overrides: Record<string, unknown> = {}) => ({
     review_id: 'r-1', conversation_id: null, category: 'c', severity: 'high',
     summary: 's', status: 'open', metadata: {}, reviewed: false, reviewed_at: null, created_at: '2026-12-01T00:00:00Z',
-    question_created_at: null, answer_created_at: null, conversation_created_at: null,
+    question_created_at: null, answer_created_at: null, conversation_created_at: null, job_created_at: null,
     person_account_id: 'acct-person', person_role: 'athlete', person_athlete_name: null, person_athlete_dob: null, person_staff_name: null, person_parent_name: null,
     reviewer_account_id: null, reviewer_role: null, reviewer_athlete_name: null, reviewer_staff_name: null, reviewer_parent_name: null,
     ...overrides,
@@ -509,11 +509,16 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
     expect(sql).toMatch(/qu\.role = 'user'/);
     expect(sql).toMatch(/qu\.created_at <= \(select ans\.created_at\s+from pilot\.shadow_chat_messages ans\s+where ans\.message_id = case when/);
     expect(sql).toMatch(/\) as question_created_at/);
+    // The background job the ticket names: its uuid-shaped metadata id, the ticket's own
+    // organization and account.
+    expect(sql).toMatch(/j\.job_id = case when q\.metadata->>'jobId' ~\* \$5\s+then \(q\.metadata->>'jobId'\)::uuid end/);
+    expect(sql).toMatch(/j\.organization_id = q\.organization_id/);
+    expect(sql).toMatch(/j\.account_id = q\.account_id\) as job_created_at/);
     // The same shape loadHumanReviewExchange checks before it reads (UUID_SHAPE), matched case-insensitively.
     expect(params[4]).toBe('^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$');
   });
 
-  it("reads the age band at the named answer's question (else the conversation's start, else the answer), as the exchange panel does, so the night before an 18th birthday stays a minor's", async () => {
+  it("reads the age band at the named answer's question (else the conversation's start, else the answer), or the named job's start when earlier, as the exchange panel does, so the night before an 18th birthday stays a minor's", async () => {
     // 18 on 2026-06-01 in the gym's zone (America/New_York, EDT, UTC-4): the answer is at 23:59 on
     // 31 May, the ticket written two minutes later, at 00:01 on the birthday. The exchange panel
     // reads the answer's time (loadHumanReviewExchange); so must the list.
@@ -552,6 +557,36 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
         answer_created_at: new Date('2026-06-01T04:01:00Z'),
         created_at: new Date('2026-06-01T04:02:00Z'),
       }),
+      // Two questions around a pending job: the first queued the job at 23:59 (job start a moment
+      // later), the second was stored after midnight while the job was pending. The paired
+      // question is the second; the job's start is earlier, so the band is read there.
+      row({
+        review_id: 'second-question-pending-job',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T04:00:30Z'),
+        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        job_created_at: new Date('2026-06-01T03:59:00.500Z'),
+        created_at: new Date('2026-06-01T04:02:00Z'),
+      }),
+      // A job started after its paired question changes nothing: the earlier of the two.
+      row({
+        review_id: 'job-after-question',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        question_created_at: new Date('2026-06-01T03:59:00Z'),
+        answer_created_at: new Date('2026-06-01T04:01:00Z'),
+        job_created_at: new Date('2026-06-01T04:00:30Z'),
+        created_at: new Date('2026-06-01T04:02:00Z'),
+      }),
+      // With no stored answer, the job's start still counts when it is earlier than the window.
+      row({
+        review_id: 'gone-job-earlier',
+        person_athlete_name: 'Sample Athlete',
+        person_athlete_dob: '2008-06-01',
+        job_created_at: new Date('2026-06-01T03:59:00Z'),
+        created_at: new Date('2026-06-08T05:00:01Z'),
+      }),
     ]);
     const reviews = await listHumanReviews('org-a', 'open');
     expect(reviews.map((r) => [r.review_id, r.account_age_band])).toEqual([
@@ -559,8 +594,12 @@ describe('listHumanReviews: who a ticket is about, by recorded name and role (U-
       ['delayed-answer', 'under_18'],
       ['answer-no-question', 'under_18'],
       ['question-after', 'adult'],
+      ['second-question-pending-job', 'under_18'],
+      ['job-after-question', 'under_18'],
+      ['gone-job-earlier', 'under_18'],
     ]);
     expect(Object.keys(reviews[1])).not.toContain('question_created_at');
+    expect(Object.keys(reviews[4])).not.toContain('job_created_at');
     expect(Object.keys(reviews[0])).not.toContain('answer_created_at');
   });
 
@@ -839,6 +878,44 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
       .find((statement) => statement.sql.includes('from pilot.shadow_chat_sessions'));
     expect(sessionRead?.sql).toContain('where conversation_id = $1 and organization_id = $2');
     expect(sessionRead?.params).toEqual([CONVERSATION_ID, 'org-a']);
+  });
+
+  it("two questions around a pending job: read at the job's start, the earlier one, in the ticket's own organization and account", async () => {
+    // 18 at 04:00Z on 2026-06-01. The first question queued the job at 03:59Z; a second question
+    // was stored at 04:00:30Z while the job was pending; the job's answer came at 04:01Z. The
+    // paired question is the second.
+    const JOB_ID = 'f1f1f1f1-2222-4333-8444-555555555555';
+    const client = clientReturning([
+      [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID, jobId: JOB_ID })]],
+      [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:00Z') }]],
+      [/role = 'user'/, [{ message_id: USER_ID, content: 'second question', created_at: new Date('2026-06-01T04:00:30Z') }]],
+      [/from pilot\.shadow_jobs/, [{ created_at: new Date('2026-06-01T03:59:00.500Z') }]],
+      [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+    ]);
+    const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+    expect(result).toMatchObject({ recorded: true, subject: { ageBand: 'under_18' } });
+    expect(mockedWriteAudit.mock.calls[0][0]).toMatchObject({ details: { subjectAgeBand: 'under_18' } });
+    const jobRead = client.query.mock.calls
+      .map(([sql, params]) => ({ sql: String(sql), params: params ?? [] }))
+      .find((statement) => statement.sql.includes('from pilot.shadow_jobs'));
+    expect(jobRead?.sql).toContain('where job_id = $1 and organization_id = $2 and account_id = $3');
+    expect(jobRead?.params).toEqual([JOB_ID, 'org-a', 'athlete-9']);
+  });
+
+  it('with no stored job, or a job id that is not uuid-shaped, the paired question rules', async () => {
+    for (const jobId of ['f1f1f1f1-2222-4333-8444-555555555555', 'not-a-uuid']) {
+      mockedWriteAudit.mockClear();
+      const client = clientReturning([
+        [/from pilot\.shadow_human_review_queue/, [ticketRow({ assistantMessageId: ASSISTANT_ID, jobId })]],
+        [/role = 'assistant'/, [{ message_id: ASSISTANT_ID, content: 'answer', response_state: 'ok', created_at: new Date('2026-06-01T04:01:00Z') }]],
+        [/role = 'user'/, [{ message_id: USER_ID, content: 'second question', created_at: new Date('2026-06-01T04:00:30Z') }]],
+        [/from pilot\.accounts a/, [{ role: 'athlete', dob: '2008-06-01' }]],
+      ]);
+      const result = await loadHumanReviewExchange({ organizationId: 'org-a', reviewId: REVIEW_ID, reader });
+      expect({ jobId, result }).toMatchObject({ jobId, result: { recorded: true, subject: { ageBand: 'adult' } } });
+      const jobReads = client.query.mock.calls.filter(([sql]) => String(sql).includes('from pilot.shadow_jobs'));
+      expect({ jobId, reads: jobReads.length }).toEqual({ jobId, reads: jobId === 'not-a-uuid' ? 0 : 1 });
+    }
   });
 
   it('a missing date of birth is reported as missing, never read as adult', async () => {
