@@ -13,7 +13,7 @@ import { requiresDocumentLoad } from './cameraDocuments';
 import type { ClubRole } from './roleRoutes';
 import { groundClasses } from './roleGround';
 import { apiBase } from '@/lib/apiBase';
-import { SIGNED_OUT_KEY } from '@/src/lib/gymTabletMark';
+import { SIGNED_OUT_KEY, readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 import { sessionChangeRunning, subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 interface RoleSessionGateProps {
@@ -26,6 +26,8 @@ export const RETURN_CHECK_MS = 30_000;
 /** A page left in view is asked about this often, as the session bar's name is
     (SignedInName): a membership ended on another device raises no event here. */
 export const IN_VIEW_CHECK_MS = 5 * 60 * 1000;
+/** With a page already drawn, a check out this long is no answer. */
+export const NO_ANSWER_MS = 20_000;
 
 /*
  * checking     the first check is out: nothing behind the gate is drawn
@@ -123,6 +125,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       const mine = latest;
       const controller = new AbortController();
       request = controller;
+      const giveUp = drawn.current ? window.setTimeout(() => controller.abort(), NO_ANSWER_MS) : undefined;
       askedAt = { wall: Date.now(), monotonic: performance.now() };
       // POST: /api/pilot/auth/session only ever implemented POST (see its
       // route.ts -- there is no GET export). This briefly read 'GET' here,
@@ -134,6 +137,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         `${apiBase()}/api/pilot/auth/session`,
         { signal: controller.signal },
       ).catch((): AuthoritativeRoleSessionResolution => ({ ok: false, reason: 'server_error' }));
+      window.clearTimeout(giveUp);
       if (mine !== latest) return;
 
       const before = drawn.current;
@@ -270,7 +274,10 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       if (document.visibilityState === 'visible') onReturn();
     };
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) onReturn();
+      if (!event.persisted) return;
+      // A frozen page hears no storage event either.
+      if ((readGymTabletSignedOutAt() ?? 0) > askedAt.wall) onNotice(false);
+      else onReturn();
     };
     const onFocus = () => {
       if (waiting) void ask();

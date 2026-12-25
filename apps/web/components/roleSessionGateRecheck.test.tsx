@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 
 import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 
-import RoleSessionGate, { IN_VIEW_CHECK_MS, RETURN_CHECK_MS } from './RoleSessionGate';
+import RoleSessionGate, { IN_VIEW_CHECK_MS, NO_ANSWER_MS, RETURN_CHECK_MS } from './RoleSessionGate';
 
 /* A-018 (finding F12-01): an open page is checked again on a session-change
    notice and when the person comes back to it. The real gate, resolver and
@@ -21,6 +21,8 @@ jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 const originalFetch = global.fetch;
 type Asked = { signal: AbortSignal; answer: (status: number, body?: unknown) => Promise<void>; fail: () => Promise<void> };
 let asked: Asked[] = [];
+// Off by default: a stand-in that answers after an abort proves late answers are dropped.
+let honoursAbort = false;
 let documentLoads: jest.SpyInstance;
 let visibility: DocumentVisibilityState = 'visible';
 
@@ -30,12 +32,14 @@ const OTHER_COACH = { ...COACH, account_id: 'acct-two' };
 beforeEach(() => {
   jest.useFakeTimers();
   asked = [];
+  honoursAbort = false;
   visibility = 'visible';
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
   // jsdom cannot load a document: it reports the try as an error instead.
   jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   documentLoads = jest.spyOn(console, 'error').mockImplementation(() => {});
   global.fetch = jest.fn((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+    if (honoursAbort) init.signal?.addEventListener('abort', () => reject(new DOMException('gone', 'AbortError')));
     asked.push({
       signal: init.signal as AbortSignal,
       answer: (status, body = {}) => act(async () => {
@@ -398,6 +402,17 @@ describe('a page left in view', () => {
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
   });
 
+  test('a check that never answers says the page is not confirmed', async () => {
+    honoursAbort = true;
+    await openPage();
+    await pass(IN_VIEW_CHECK_MS);
+    await pass(NO_ANSWER_MS - 1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await pass(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to verify access');
+    expect(screen.getByLabelText('note')).toHaveValue('half a note');
+  });
+
   test('a tab nobody is looking at is not asked about', async () => {
     await openPage();
     visibility = 'hidden';
@@ -425,6 +440,15 @@ describe('the "nobody is signed in" mark from another tab', () => {
     expect(asked).toHaveLength(2);
     await asked[1].answer(200, { authenticated: false });
     expectGone();
+  });
+
+  test('one written while this page was in the back-forward cache is found on Back', async () => {
+    await openPage();
+    await pass(1000);
+    window.localStorage.setItem('ppbf.device.gymTabletSignedOutAt', String(Date.now()));
+    await restoreFromCache(true);
+    expectHidden();
+    expect(asked).toHaveLength(2);
   });
 
   test('its removal, and other keys, change nothing', async () => {
