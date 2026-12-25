@@ -79,6 +79,8 @@ interface Member {
   membership_active: boolean;
   /** The name the gym typed (Q1 part B), or null. Absent from an older server. */
   staff_display_name?: string | null;
+  /** On a guardian's row: the name the gym recorded for them, or null. Absent from an older server. */
+  guardian_recorded_name?: string | null;
   /** When the account was added; tells apart two coaches whose names read the same. */
   created_at?: string | null;
 }
@@ -392,18 +394,25 @@ function roleLabel(role: string): string {
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
 
+/** The name the gym recorded for a guardian, or null; no other role has one. */
+function guardianRecordedName(member: Member): string | null {
+  return (member.role === 'parent' && member.guardian_recorded_name?.trim()) || null;
+}
+
 /**
  * The name a roster row has, or null: the athlete's roster name, else for an
  * adult what staffListNameFor reads (the typed staff name, else the name the
- * login gives). An athlete is never named from a login. Never the sign-in
- * address or the account id (OD-2026-10-06-025).
+ * login gives), and for a guardian with neither, the name the gym recorded for
+ * them. An athlete is never named from a login. Never the sign-in address or
+ * the account id (OD-2026-10-06-025).
  */
 function recordedNameFor(member: Member, athlete: RosterAthlete | undefined): string | null {
   const rosterName = athlete?.full_name?.trim();
   if (rosterName) return rosterName;
   if (member.role === 'athlete') return null;
   const name = staffListNameFor(member);
-  return name === STAFF_LIST_NAME_FLOOR ? null : name;
+  if (name !== STAFF_LIST_NAME_FLOOR) return name;
+  return guardianRecordedName(member);
 }
 
 /**
@@ -873,7 +882,8 @@ function PeopleConsoleContent({
    * box and a role filter, in Athlete Records' own pattern. They only narrow
    * what is shown; nothing is re-read.
    *
-   * The box searches the person's name and the staff name the gym typed, an
+   * The box searches the person's name, the staff name the gym typed, the name
+   * the gym recorded for a guardian (also when the row reads the login's), an
    * adult's sign-in address (not shown on the row), and a PIN athlete's sign-in
    * ID, which is what the athlete types at the tablet. A row with no name is
    * not found by the words standing in for one.
@@ -887,7 +897,7 @@ function PeopleConsoleContent({
     if (role !== 'all' && roleLabel(member.role) !== role) return false;
     const needle = find.trim().toLowerCase();
     if (!needle) return true;
-    const shown: Array<string | null | undefined> = [member.staff_display_name];
+    const shown: Array<string | null | undefined> = [member.staff_display_name, guardianRecordedName(member)];
     const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
     if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
     if (member.role !== 'athlete') shown.push(member.login_email);
