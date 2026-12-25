@@ -240,7 +240,8 @@ describe('SIA-05: the intervention ledger is given what the lesson engine reads 
 
   test('the protocol form sends the behaviour, and The Work the setting and the start time, in a request body (SIA-05, #3072)', () => {
     // The form picks one of two bodies inside JSON.stringify (a new protocol, a revision), a shape sendsInBody misses.
-    expect(naming(CLIENT, '/api/pilot/coach/intervention-protocols').filter((file) => /\bbehaviour_key: behaviourKey\b/.test(code(file))))
+    expect(naming(CLIENT, '/api/pilot/coach/intervention-protocols').filter((file) => (
+      /\bbehaviour_key: behaviourKey \|\| undefined\b/.test(code(file)) && /\bbehaviour_key: behaviourKey \|\| null\b/.test(code(file)))))
       .toEqual(['app/coach/intervention-protocols/page.tsx']);
     expect(CLIENT.filter((file) => sendsInBody(file, 'trained_task_context_key'))).toEqual(['app/coach/intervention-executions/page.tsx']);
     expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start'))).toEqual(['app/coach/intervention-executions/page.tsx']);
