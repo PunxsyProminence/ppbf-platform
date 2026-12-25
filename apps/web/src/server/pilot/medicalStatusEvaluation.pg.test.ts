@@ -192,6 +192,12 @@ describe('the read that answers a clearance with the time it was evaluated', () 
     expect((await medical.evaluateMedicalAdministrativeStatus('org-other', ATHLETE_ID)).status).toBeNull();
   });
 
+  test('it keeps the microseconds: ten reads do not all end on a whole millisecond', async () => {
+    const ends: string[] = [];
+    for (let i = 0; i < 10; i += 1) ends.push((await evaluatedNow()).evaluatedAt.slice(23));
+    expect(ends.filter((end) => end !== '000Z')).not.toEqual([]);
+  });
+
   test('inside a transaction, after a wait, it is the time of the statement and not of the transaction', async () => {
     await db.withTransaction(async (client) => {
       const { rows: [{ began }] } = await client.query<{ began: string }>(

@@ -334,8 +334,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // The newest end-date or confirming read that failed or passed its wait.
   const overdueSeq = useRef(0);
   const latest = useRef<LatestAnswer | null>(null);
-  // The number of the confirming read (0: none asked for).
-  const confirmSeq = useRef(0);
+  // Whether the confirming read has been asked for since the last answer taken.
+  const confirming = useRef(false);
   // How long the last "cleared" held back for a newer read took to arrive (0: none held back).
   const slowReply = useRef(0);
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
@@ -383,10 +383,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       const heldBack = () => { slowReply.current = Math.min(gone(read.sent), LONGEST_REPLY_MS); };
       // After any other answer it takes a second "cleared", from a read sent after the first one landed. That read is
       // asked for once: nothing but an answer taken ends the asking.
-      if (last && !last.cleared && (confirmSeq.current === 0 || read.seq < confirmSeq.current)) {
-        if (confirmSeq.current !== 0) return false;
+      if (last && !last.cleared && !confirming.current) {
         heldBack();
-        confirmSeq.current = newestRead.current.seq + 1;
+        confirming.current = true;
         return true;
       }
       // Only from the newest read: a newer one that is out, silent or failed may know better.
@@ -395,12 +394,12 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         return false;
       }
     } else if (last && after <= 0 && read.seq <= last.landed
-      && !(last.cleared ? after === 0 || read.seq > last.seq : shown?.clearance === 'unavailable')) {
-      // Dropped only when it is older by the server's time, was not sent after the "cleared" it would replace, and
+      && !(last.cleared ? after === 0 || !answer.evaluated_at || read.seq > last.seq : shown?.clearance === 'unavailable')) {
+      // Dropped only when it has a time and is older by it, was not sent after the "cleared" it would replace, and
       // would not be an answer where the screen has none.
       return false;
     }
-    confirmSeq.current = 0;
+    confirming.current = false;
     slowReply.current = 0;
     clearanceWaitingSince.current = null;
     latest.current = {
