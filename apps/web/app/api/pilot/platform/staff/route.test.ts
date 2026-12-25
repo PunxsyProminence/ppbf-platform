@@ -8,7 +8,6 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
-import { GuardianLinkEndedError } from '@/src/server/pilot/guardianAccess';
 import {
   createOrUpdateMicrosoftStaffAccount,
   listOrganizationMembers,
@@ -122,24 +121,24 @@ describe('POST platform staff provisioning still works for the platform owner', 
     }));
   });
 
-  // Lane GA: the platform owner's parent invite for an athlete who is 18 or
-  // over. Provisioning refuses it (staffProvisioning.test.ts,
-  // guardianInviteLink.pg.test.ts); the route answers 403 with the code.
-  test('a parent invite for an athlete 18 or over answers 403 GUARDIAN_LINK_ENDED, and audits nothing', async () => {
-    mockProvision.mockRejectedValue(new GuardianLinkEndedError());
-
+  // Audit F-04: guardian invites belong to the gym's organization admin, so
+  // the route refuses the role before provisioning is asked. The 18-or-over
+  // refusal this case used to pin is still held for that admin's own invite
+  // (route.parentRefusal.test.ts, staffProvisioning.test.ts,
+  // guardianInviteLink.pg.test.ts).
+  test('a parent invite answers 403 without reaching provisioning, and audits nothing', async () => {
     const response = await POST(post({
       organization_id: 'gym-a',
       login_email: 'parent@example.org',
       role: 'parent',
-      guardian: { athlete_id: 'ath-adult', full_name: 'Dana Johnson', relationship_to_athlete: 'mother' },
+      guardian: { athlete_id: 'ath-1', full_name: 'New Parent', relationship_to_athlete: 'guardian' },
     }));
 
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({
-      error: 'Forbidden: this athlete is 18 or older; guardian access has ended',
-      code: 'GUARDIAN_LINK_ENDED',
+      error: "Forbidden: the platform account does not create parent logins. Guardian invites are made by the gym's organization admin.",
     });
+    expect(mockProvision).not.toHaveBeenCalled();
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
