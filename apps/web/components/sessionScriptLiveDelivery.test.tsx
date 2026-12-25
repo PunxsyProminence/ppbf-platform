@@ -3353,6 +3353,13 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it.each([[true], [false]])('a first send of "Now" is said to be an earlier tap\'s only when the server says its record was there already (%s)', async (replayed) => {
+      await open(() => jsonResponse({ item: { ...LOGGED.item, actual_start: '2026-08-17T00:00:00.000Z' }, replayed }));
+      await log('now');
+      expect(screen.getAllByText('logged')).toHaveLength(1);
+      expect(screen.queryByText(/was already logged for this athlete in this session/) !== null).toBe(replayed);
+    });
+
     it('a "Now" whose first send is lost, after an earlier tap of the pair landed, is said too', async () => {
       let posts = 0;
       await open(() => {
