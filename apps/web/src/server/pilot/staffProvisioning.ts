@@ -299,6 +299,27 @@ function deactivatedGuardianLoginConflict(loginEmail: string): ConflictError {
   );
 }
 
+interface GuardianAthleteRow {
+  athlete_id: string;
+  deleted: boolean;
+  dob: string | null;
+}
+
+// to_char, not ::text, whose shape follows the session DateStyle.
+const GUARDIAN_ATHLETE_SQL = `select athlete_id, deleted_at is not null as deleted, to_char(dob, 'YYYY-MM-DD') as dob
+   from pilot.athletes where organization_id = $1 and athlete_id = $2`;
+
+/** Refuses a parent invite naming an athlete this gym does not have, or one that is deleted. The caller refuses an adult. */
+function requireInvitedAthlete(athlete: GuardianAthleteRow | null | undefined, athleteId: string): GuardianAthleteRow {
+  if (!athlete) {
+    throw new Error(`Missing athlete_id: no athlete record "${athleteId}" in this organization`);
+  }
+  if (athlete.deleted) {
+    throw new Error(`Forbidden: athlete record "${athleteId}" is deleted; a guardian cannot be linked to it`);
+  }
+  return athlete;
+}
+
 /**
  * Creates or updates a Microsoft-authenticated staff account and its
  * organization membership.
@@ -424,6 +445,14 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     throw new Error('Missing organization_id: organization does not exist');
   }
 
+  // The named athlete before the address: refused after it, an invite for a
+  // made-up athlete told a free address (400) from one held elsewhere (403)
+  // while creating nothing (A-017). The locked read below decides the write.
+  if (guardian) {
+    const named = await readOne<GuardianAthleteRow>(GUARDIAN_ATHLETE_SQL, [organizationId, guardian.athleteId]);
+    refuseGuardianLinkToAdult(requireInvitedAthlete(named, guardian.athleteId).dob);
+  }
+
   const existing = await readOne<{
     account_id: string;
     organization_id: string | null;
@@ -537,7 +566,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // caller) and, for intake, a role change: each is a condition of the
     // update, so the row is written only if it is still what the read above
     // saw. Without the organization condition a login moved to another gym
-    // after the read was pulled back into this one.
+    // after the read was pulled back into this one. Without the owner ones, a
+    // login marked the platform owner's after the read lost that mark here.
     const written = await client.query<{ account_id: string }>(
       `insert into pilot.accounts as acct (
          account_id,
@@ -563,6 +593,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
          updated_at = now()
        where not ${accountDeletedSql('acct')}
          and acct.organization_id = excluded.organization_id
+         and not acct.is_platform_owner
+         and acct.role <> 'platform_owner'
          and (not $5::boolean or acct.active_flag)
          and (not $6::boolean or acct.role = excluded.role)
          and (not $7::boolean or acct.role = excluded.role or acct.role = $8::text)
@@ -585,8 +617,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // Which condition refused it, read in the same transaction and only
       // within this organization: a login that is now another gym's gets the
       // answer the read above gives for one, and nothing about it is said.
-      const current = await client.query<{ role: PilotRole; account_deleted: boolean }>(
-        `select role, ${accountDeletedSql('a')} as account_deleted
+      const current = await client.query<{ role: PilotRole; is_platform_owner: boolean; account_deleted: boolean }>(
+        `select role, is_platform_owner, ${accountDeletedSql('a')} as account_deleted
          from pilot.accounts a where account_id = $1 and organization_id = $2`,
         [accountId, organizationId],
       );
@@ -594,6 +626,10 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
 
       if (!row) {
         throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
+      }
+      // The lookup is scoped to this organization, so only the owner marks are left to tell.
+      if (loginHeldElsewhereReason({ ...row, organization_id: organizationId }, organizationId)) {
+        throw new LoginHeldElsewhereError('Forbidden: cannot modify a platform owner account', 'platform_owner');
       }
       if (isDeletedAccount(row)) {
         throw deletedLoginRefusal();
@@ -653,21 +689,13 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // the same locked read, so it cannot change before the link is written,
       // and the refusal comes before the guardian record and the link. The
       // whole invite rolls back with it, the account and membership included.
-      // to_char, not ::text, whose shape follows the session DateStyle.
-      const athlete = await client.query<{ athlete_id: string; deleted: boolean; dob: string | null }>(
-        `select athlete_id, deleted_at is not null as deleted, to_char(dob, 'YYYY-MM-DD') as dob
-           from pilot.athletes where organization_id = $1 and athlete_id = $2
-           for share`,
+      // The same three refusals ran before the address was looked up; these
+      // hold them for an athlete deleted or changed since.
+      const athlete = await client.query<GuardianAthleteRow>(
+        `${GUARDIAN_ATHLETE_SQL} for share`,
         [organizationId, guardian.athleteId],
       );
-
-      if (athlete.rowCount === 0) {
-        throw new Error(`Missing athlete_id: no athlete record "${guardian.athleteId}" in this organization`);
-      }
-      if (athlete.rows[0]?.deleted) {
-        throw new Error(`Forbidden: athlete record "${guardian.athleteId}" is deleted; a guardian cannot be linked to it`);
-      }
-      refuseGuardianLinkToAdult(athlete.rows[0]?.dob);
+      refuseGuardianLinkToAdult(requireInvitedAthlete(athlete.rows[0], guardian.athleteId).dob);
 
       // One pilot.parents record per account, reused across invites so a
       // guardian of two athletes ends up with two links rather than two
@@ -895,8 +923,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
  * has; this only moves the refusals earlier.
  *
  * Refused:
- *  - the platform owner's account, and an account in another organization --
- *    provisioning's own messages, word for word;
+ *  - the platform owner's account, and an account in another organization, by
+ *    email or by account_id -- LoginHeldElsewhereError, as provisioning does;
  *  - an existing account whose role is not parent (R5, Jason 2026-09-29) --
  *    409, and the account is left exactly as it was;
  *  - an existing parent login that was deleted (deleted_at set) -- 409.
@@ -912,8 +940,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
  *    intake linking the guardian record to it -- pointed at an account the
  *    email does not belong to, possibly another family's parent login;
  *  - for a new email, an account_id another identity already holds. When
- *    that identity is a non-parent account in this organization, the R5
- *    refusal names it.
+ *    that identity is a non-parent account in this organization, and not the
+ *    platform owner's, the R5 refusal names it.
  */
 export async function assertGuardianLoginProvisionable(params: {
   loginEmail: string;
@@ -942,12 +970,14 @@ export async function assertGuardianLoginProvisionable(params: {
   );
 
   if (existing) {
-    if (existing.is_platform_owner || existing.role === 'platform_owner') {
-      throw new Error('Forbidden: cannot modify a platform owner account');
-    }
-
-    if (existing.organization_id && existing.organization_id !== organizationId) {
-      throw new Error('Forbidden: account already exists in another organization');
+    const heldElsewhere = loginHeldElsewhereReason(existing, organizationId);
+    if (heldElsewhere) {
+      throw new LoginHeldElsewhereError(
+        heldElsewhere === 'platform_owner'
+          ? 'Forbidden: cannot modify a platform owner account'
+          : 'Forbidden: account already exists in another organization',
+        heldElsewhere,
+      );
     }
 
     if (existing.role !== role) {
@@ -978,18 +1008,28 @@ export async function assertGuardianLoginProvisionable(params: {
     return;
   }
 
-  const accountIdCollision = await queryOne<{ account_id: string; organization_id: string; role: PilotRole }>(
-    'select account_id, organization_id, role from pilot.accounts where account_id = $1',
+  const accountIdCollision = await queryOne<{
+    account_id: string;
+    organization_id: string;
+    role: PilotRole;
+    is_platform_owner: boolean;
+  }>(
+    'select account_id, organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
     [hint || loginEmail],
   );
 
   if (accountIdCollision) {
-    if (accountIdCollision.organization_id === organizationId && accountIdCollision.role !== role) {
+    // Provisioning's own message for the same refusal, word for word.
+    const message = 'Forbidden: account_id is already in use by another identity';
+    // Before the role is named: the platform owner's login may be homed here.
+    const heldElsewhere = loginHeldElsewhereReason(accountIdCollision, organizationId);
+    if (heldElsewhere) throw new LoginHeldElsewhereError(message, heldElsewhere);
+
+    if (accountIdCollision.role !== role) {
       throw existingRoleConflict({ accountId: accountIdCollision.account_id }, accountIdCollision.role, role);
     }
 
-    // Provisioning's own message for the same refusal, word for word.
-    throw new Error('Forbidden: account_id is already in use by another identity');
+    throw new Error(message);
   }
 }
 
