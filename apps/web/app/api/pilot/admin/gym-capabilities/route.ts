@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import type { PoolClient } from 'pg';
 
 import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
@@ -34,9 +35,9 @@ function toCapabilityAccess(value: unknown): Record<string, boolean> {
 // refused on GET (it reads a gym's flags through platform/gym-summary), and
 // admitted on POST only when the body names the gym with organization_id.
 // Without that id the write would land on the gym of its own session, which is
-// exactly the gym work the ruling removes, so it is refused. The route does not
-// check that the named gym is new: any gym the platform owner names is
-// admitted, its own session gym included, and every such write is audited
+// exactly the gym work the ruling removes, so it is refused. And it only seeds:
+// a gym that already has a capability row, its own session gym included, is
+// refused by the write itself (seedGymCapabilities). Every seed is audited
 // under the gym acted on. Every other role keeps resolving strictly from its
 // own session; an organization_id it sends is ignored.
 const GYM_ADMIN_ROLES = ['organization_admin', 'admin'] as const;
@@ -57,6 +58,33 @@ function resolveWriteOrganizationId(
     throw new Error('Unsupported organization_id');
   }
   return named;
+}
+
+// The platform owner's only write: the first flags of a gym that has none. The
+// check and the write are one statement, decided by the table's primary key on
+// organization_id, so there is no gap between "has it a row?" and the insert:
+// of two seeds at once the second waits for the first to commit, then inserts
+// nothing. Anything but one inserted row is refused, with the same answer a
+// role this route does not admit gets.
+async function seedGymCapabilities(
+  client: PoolClient,
+  organizationId: string,
+  capabilityAccess: Record<string, boolean>,
+  accountId: string,
+): Promise<void> {
+  const inserted = await client.query(
+    `insert into pilot.admin_gym_capability_access (
+       organization_id,
+       capability_access,
+       updated_by_account_id,
+       updated_at
+     ) values ($1, $2, $3, now())
+     on conflict (organization_id) do nothing`,
+    [organizationId, JSON.stringify(capabilityAccess), accountId],
+  );
+  if (inserted.rowCount !== 1) {
+    throw new Error('Forbidden: role not allowed');
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -107,21 +135,8 @@ export async function POST(request: NextRequest) {
     // One transaction, so the platform owner's write to a gym always has its
     // record and a failed record leaves the gym's flags unchanged.
     await withTransaction(async (client) => {
-      await client.query(
-        `insert into pilot.admin_gym_capability_access (
-           organization_id,
-           capability_access,
-           updated_by_account_id,
-           updated_at
-         ) values ($1, $2, $3, now())
-         on conflict (organization_id) do update
-         set capability_access = excluded.capability_access,
-             updated_by_account_id = excluded.updated_by_account_id,
-             updated_at = now()`,
-        [organizationId, JSON.stringify(capabilityAccess), principal.accountId],
-      );
-
       if (principal.role === 'platform_owner') {
+        await seedGymCapabilities(client, organizationId, capabilityAccess, principal.accountId);
         await writePilotAuditEvent(
           {
             event_type: 'update',
@@ -136,7 +151,22 @@ export async function POST(request: NextRequest) {
           },
           client,
         );
+        return;
       }
+
+      await client.query(
+        `insert into pilot.admin_gym_capability_access (
+           organization_id,
+           capability_access,
+           updated_by_account_id,
+           updated_at
+         ) values ($1, $2, $3, now())
+         on conflict (organization_id) do update
+         set capability_access = excluded.capability_access,
+             updated_by_account_id = excluded.updated_by_account_id,
+             updated_at = now()`,
+        [organizationId, JSON.stringify(capabilityAccess), principal.accountId],
+      );
     });
 
     return NextResponse.json({ ok: true });

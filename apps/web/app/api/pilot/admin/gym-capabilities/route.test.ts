@@ -3,8 +3,10 @@
 // (OD-2026-10-10-004 ruling 3). One use is platform work and is kept: the
 // new-gym wizard, where the platform owner sets the flags of a gym it NAMES.
 // So the platform owner is refused on GET, refused on a POST that names no
-// gym, and admitted on a POST that names one; that write is audited under the
-// gym acted on, in the same transaction.
+// gym, and admitted on a POST that names one only while that gym has no
+// capability row; that write is audited under the gym acted on, in the same
+// transaction. platformShelfWrites.pg.test.ts runs the write, and two at once,
+// against a real database.
 
 import { NextRequest } from 'next/server';
 
@@ -38,6 +40,9 @@ const FLAGS = { attendance: true, sparring: false };
 const clientQuery = jest.fn();
 const client = { query: clientQuery };
 let committed: Array<{ sql: string; params: unknown[] }> = [];
+// The gyms that already have a capability row. The mock answers an insert the
+// way its conflict clause says: `do nothing` over a row affects none.
+let gymsWithRow = new Set<unknown>();
 // Set by a test to make the write itself fail inside the transaction.
 let writeFailure: Error | null = null;
 
@@ -68,6 +73,7 @@ function expectNothingTouched() {
 beforeEach(() => {
   jest.resetAllMocks();
   committed = [];
+  gymsWithRow = new Set();
   writeFailure = null;
   mockQueryOne.mockResolvedValue({ capability_access: FLAGS } as never);
   mockAudit.mockResolvedValue(undefined);
@@ -75,8 +81,9 @@ beforeEach(() => {
     const pending: Array<{ sql: string; params: unknown[] }> = [];
     clientQuery.mockImplementation(async (sql: string, params: unknown[]) => {
       if (writeFailure) throw writeFailure;
+      if (gymsWithRow.has(params[0]) && /do nothing/i.test(sql)) return { rows: [], rowCount: 0 };
       pending.push({ sql, params });
-      return { rows: [] };
+      return { rows: [], rowCount: 1 };
     });
     const result = await body(client as never);
     committed.push(...pending);
@@ -129,7 +136,7 @@ describe('GET: the gym admin only', () => {
   );
 });
 
-describe('POST: the platform owner only for a gym it names', () => {
+describe('POST: the platform owner only for a gym it names that has no flags yet', () => {
   test.each([
     ['no organization_id', { capabilityAccess: FLAGS }],
     ['no organization_id and no flags', {}],
@@ -185,23 +192,47 @@ describe('POST: the platform owner only for a gym it names', () => {
     expect(committed).toEqual([]);
   });
 
-  // The route does not ask whether the named gym is new. Naming an established
-  // gym, or the gym of its own session, is admitted like any other named gym,
-  // and leaves its record in that gym's log.
-  test('the platform owner naming the gym of its own session writes it, audited under that gym', async () => {
+  // F-14: seeding a new gym is platform work; overwriting a running gym's
+  // switches is not (OD-2026-10-10-004 ruling 3).
+  test.each([
+    ['another gym', 'org-gym-1', FLAGS],
+    ['another gym, with an empty set', 'org-gym-1', {}],
+    ['the gym of its own session', 'org-session', FLAGS],
+  ])('refuses the platform owner over a row that exists: %s', async (_label, gym, capabilityAccess) => {
     as('platform_owner', 'org-session');
+    gymsWithRow.add(gym);
 
-    const response = await post({ capabilityAccess: FLAGS, organization_id: 'org-session' });
+    const response = await post({ capabilityAccess, organization_id: gym });
+
+    expect(response.status).toBe(403);
+    // The answer a role this route does not admit gets, word for word.
+    const refused = await response.json();
+    as('coach');
+    expect(refused).toEqual(await (await post({ capabilityAccess })).json());
+    expect(committed).toEqual([]);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('the check is the write: one statement, and no read before it', async () => {
+    as('platform_owner');
+    gymsWithRow.add('org-gym-1');
+
+    await post({ capabilityAccess: FLAGS, organization_id: 'org-gym-1' });
+
+    expect(clientQuery).toHaveBeenCalledTimes(1);
+    expect(mockQuery).not.toHaveBeenCalled();
+    expect(mockQueryOne).not.toHaveBeenCalled();
+  });
+
+  test.each(['organization_admin', 'admin'])('%s still saves over its own gym\'s row', async (role) => {
+    as(role, 'org-gym-1');
+    gymsWithRow.add('org-gym-1');
+
+    const response = await post({ capabilityAccess: FLAGS });
 
     expect(response.status).toBe(200);
     expect(committed).toHaveLength(1);
-    expect(committed[0].params[0]).toBe('org-session');
-    expect(mockAudit).toHaveBeenCalledTimes(1);
-    expect(mockAudit.mock.calls[0][0]).toMatchObject({
-      actor_role: 'platform_owner',
-      organization_id: 'org-session',
-      entity_id: 'org-session',
-    });
+    expect(committed[0].sql).toContain('do update');
   });
 
   test('a gym that does not exist: the write fails, nothing is committed or audited', async () => {
@@ -263,7 +294,7 @@ describe('POST: the platform owner only for a gym it names', () => {
   test.each([
     ['platform_owner', 'org-gym-2'],
     ['organization_admin', 'org-gym-1'],
-  ])('%s: an explicit empty object still clears the flags', async (role, expectedGym) => {
+  ])('%s: an explicit empty object is stored as an empty set', async (role, expectedGym) => {
     as(role, 'org-gym-1');
 
     const response = await post({ organization_id: 'org-gym-2', capabilityAccess: {} });
