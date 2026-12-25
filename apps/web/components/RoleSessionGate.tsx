@@ -355,7 +355,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
             <>
               <p className="t-body mt-[var(--s3)]">This device is signed out. Sign in again to go on.</p>
               {/* "Sign out of every device" can end here with nothing signed out elsewhere (24F-F6). */}
-              <p className="t-body mt-[var(--s3)]">This does not confirm that your other devices are signed out.</p>
+              <p className="t-body mt-[var(--s3)]">If this screen stays up after you pressed Sign out of every device, sign in and press it again.</p>
             </>
           )}
           {view !== 'checking' && <div className="mt-[var(--s5)]">{retry}</div>}

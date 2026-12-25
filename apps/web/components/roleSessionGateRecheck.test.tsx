@@ -273,7 +273,7 @@ describe('a session-change notice', () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Signed out' })).toBeVisible();
     // Sign out of every device can end here with the others still signed in.
-    expect(screen.getByText('This does not confirm that your other devices are signed out.')).toBeVisible();
+    expect(screen.getByText('If this screen stays up after you pressed Sign out of every device, sign in and press it again.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
     await restoreFromCache(true);
     await asked[2].answer(200, { authenticated: false });
