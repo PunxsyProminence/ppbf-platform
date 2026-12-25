@@ -33,6 +33,8 @@ let account: string | null;
 /** Who the GET says read; the signed-in account unless a test says otherwise. */
 let readBy: string | null | undefined;
 let nobody: boolean;
+/** When set, the session answers only once it resolves. */
+let sessionGate: Promise<void> | null;
 let sent: Body[];
 let readUrls: string[];
 let sessions: number;
@@ -47,6 +49,7 @@ beforeEach(() => {
   account = ME;
   readBy = undefined;
   nobody = false;
+  sessionGate = null;
   sent = [];
   readUrls = [];
   sessions = 0;
@@ -63,6 +66,7 @@ beforeEach(() => {
     let reply: Reply;
     if (url.includes('/auth/session')) {
       sessions += 1;
+      await sessionGate;
       reply = nobody ? { status: 200, body: { authenticated: false } } : account === null ? 'dropped' : { status: 200, body: { authenticated: true, account_id: account } };
     } else if (init?.method === 'POST') {
       sent.push(JSON.parse(String(init.body)) as Body);
@@ -313,6 +317,22 @@ test('nobody signed in when a re-send is due: it says so, sends nothing, and kee
   expect(notice()).toBe('Your sign-in has ended. Sign in again, then reload to check the start day.');
   expect(sent).toHaveLength(1);
   expect(window.sessionStorage).toHaveLength(1);
+});
+
+test('the page ending while it asks who is signed in stops the re-send', async () => {
+  writes = ['dropped'];
+  const view = await show();
+  await saveDay();
+  let open!: () => void;
+  sessionGate = new Promise((resolve) => { open = resolve; });
+  await pass(RESEND_WAITS_MS[0]);
+  reads = [refused(401)];
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  expect(notice()).toBe('Your sign-in has ended. Sign in again, then reload to check the start day.');
+  await act(async () => { open(); });
+  await pass(120_000);
+  expect(sent).toHaveLength(1);
 });
 
 // Fix order 8073262738, item 2: what proves the session or the access is gone clears every gap, not only the one saved.
@@ -866,6 +886,20 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     cleanup();
     await act(async () => { answers[1]({ status: 200, body: { status: 'applied', start_day: '2026-12-05', start_day_version: 1 } }); });
     expect(kept().map(([, value]) => value)).toEqual([newer]);
+  });
+
+  test('it is sent once for the visit, however often the page reads again while it is open', async () => {
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    reads = [items(item({ change_pending: true }))];
+    const view = await reload();
+    expect(sent).toHaveLength(2);
+    await pass(60_000);
+    view.rerender(<Card gaps={[{}]} />);
+    await pass();
+    expect(readUrls.length).toBeGreaterThan(4);
+    expect(sent).toHaveLength(2);
   });
 
   test('a refusal of the resumed send settles nothing: the original may still land', async () => {
