@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -94,6 +94,32 @@ function formatDetails(details: Record<string, unknown> | null): string {
   }
 }
 
+/** A store that counts the sign-outs and changes of role seen in this tab. */
+function signInCounter() {
+  let role = getRoleSessionSnapshot()?.role;
+  let count = 0;
+  return {
+    read: () => count,
+    subscribe: (notify: () => void) => subscribeRoleSession(() => {
+      const now = getRoleSessionSnapshot()?.role;
+      if (now === role) return;
+      role = now;
+      count += 1;
+      notify();
+    }),
+  };
+}
+
+// The trail is mounted afresh for each sign-in, so its rows, its position, a
+// read on its way and a typed filter (an id in it may be a child's) all go
+// with the one before. A sign-in in another tab is not seen here; the route
+// refuses the next older page instead.
+function AuditTrailForSignIn() {
+  const [counter] = useState(signInCounter);
+  const signIn = useSyncExternalStore(counter.subscribe, counter.read, counter.read);
+  return <AuditTrace key={signIn} />;
+}
+
 function AuditTrace() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loadState, setLoadState] = useState<LoadState>('loading');
@@ -123,22 +149,12 @@ function AuditTrace() {
     trailEndRef.current?.focus();
   }, []);
 
-  // A sign-out or a change of role in this tab drops the trail, and the filter
-  // typed for it (an id in it may be a child's), and reads again as whoever
-  // is signed in now. A sign-in in another tab is not seen
-  // here; the route refuses the next older page instead.
-  useEffect(() => {
-    let role = getRoleSessionSnapshot()?.role;
-    return subscribeRoleSession(() => {
-      const now = getRoleSessionSnapshot()?.role;
-      if (now === role) return;
-      role = now;
-      setEvents([]);
-      setDraft(NO_FILTER);
-      setFilter(NO_FILTER);
-      setReloadNonce((value) => value + 1);
-    });
-  }, []);
+  // After a refusal the filter goes too: it was typed under the sign-in that
+  // was refused.
+  function reloadAfterRefusal() {
+    setFilter(NO_FILTER);
+    retry();
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -172,7 +188,7 @@ function AuditTrace() {
     const onButton = !focused || focused === document.body || focused === olderButtonRef.current;
     if (page.kind === 'dropped') {
       setEvents([]);
-      setNext(null);
+      setDraft(NO_FILTER);
       setFocusReload(onButton);
       setLoadState('dropped');
       return;
@@ -279,7 +295,7 @@ function AuditTrace() {
           <button type="submit" className="btn">
             Apply filter
           </button>
-          {filtered && (
+          {filtered && loadState !== 'dropped' && (
             <button type="button" onClick={clearFilter} className="btn">
               Clear filter
             </button>
@@ -327,7 +343,7 @@ function AuditTrace() {
             <p className="t-typed text-[length:var(--t-sm)]">
               Older events were refused under the current sign-in, so the events shown before were cleared.
             </p>
-            <button type="button" onClick={retry} autoFocus={focusReload} className="btn mt-[var(--s4)]">
+            <button type="button" onClick={reloadAfterRefusal} autoFocus={focusReload} className="btn mt-[var(--s4)]">
               Load the audit trail again
             </button>
           </div>
@@ -408,7 +424,7 @@ export default function AuditTracePage() {
   // page whose only content is a 403.
   return (
     <RoleSessionGate allowedRoles={['admin', 'coach']}>
-      <AuditTrace />
+      <AuditTrailForSignIn />
     </RoleSessionGate>
   );
 }

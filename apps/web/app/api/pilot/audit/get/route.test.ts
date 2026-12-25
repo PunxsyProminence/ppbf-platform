@@ -671,11 +671,14 @@ describe('POST /api/pilot/audit/get \u2014 show older', () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  test('a coach cannot page into a type the first page refuses', async () => {
+  test('a coach cannot page into a type the first page refuses, even with a position that is their own', async () => {
     mockRequirePrincipal.mockResolvedValue(principal('coach'));
-    const response = await POST(request({
-      entity_type: 'training_hold', before: '2026-10-01T12:00:00Z', before_id: '9',
-    }));
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const first = await page({ limit: 1 });
+    expect(ids(await page({ limit: 1, ...first.next_before }))).toEqual(['e-2']);
+    mockQuery.mockClear();
+
+    const response = await POST(request({ limit: 1, ...first.next_before, entity_type: 'training_hold' }));
     expect(response.status).toBe(403);
     expect(mockQuery).not.toHaveBeenCalled();
   });

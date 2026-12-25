@@ -325,6 +325,75 @@ test('a filter typed under one sign-in is not kept or sent under the next', asyn
   expect((screen.getByLabelText(/Entity ID/) as HTMLInputElement).value).toBe('');
 });
 
+test('a filter typed before an older page is refused is cleared, and not sent again', async () => {
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      { ok: false, status: 403, json: async () => ({}) } as Response,
+      jsonResponse({ ok: true, events: [auditEvent(8)], next_before: null }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText(/Entity ID/), { target: { value: 'typed-id' } });
+  await click('Apply filter');
+  await click('Show older');
+  expect((screen.getByLabelText(/Entity ID/) as HTMLInputElement).value).toBe('');
+
+  await click('Load the audit trail again');
+  expect(auditCalls(fetchMock)).toHaveLength(4);
+  expect(bodies(fetchMock)[3]).toEqual({ limit: 50 });
+});
+
+test('from the moment the session changes, no earlier row and no empty-trail message is ever put on screen', async () => {
+  createPersistentRoleSession('admin');
+  let answerFirst: (value: Response) => void = () => {};
+  let answerOlder: (value: Response) => void = () => {};
+  await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(5)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+      new Promise<Response>((resolve) => { answerFirst = resolve; }),
+    ),
+  );
+  await click('Show older');
+
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  await act(async () => {
+    // The older answer is already past the fetch when the change comes.
+    answerOlder(jsonResponse({ ok: true, events: [auditEvent(1)], next_before: NEXT }));
+    await Promise.resolve();
+    createPersistentRoleSession('coach');
+  });
+  await act(async () => { answerFirst(jsonResponse({ ok: true, events: [auditEvent(8)], next_before: null })); });
+  observer.disconnect();
+
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((text) => /drill-[15]\b|No audit events|match this filter/.test(text))).toEqual([]);
+  expect(screen.getByText('drill-8')).toBeTruthy();
+});
+
+test('an older page with more behind it leaves the button ready for the next one', async () => {
+  const next = { ...NEXT, before_id: '1' };
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(3)], next_before: NEXT }),
+      jsonResponse({ ok: true, events: [auditEvent(2)], next_before: next }),
+      jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
+    ),
+  );
+  await click('Show older');
+  await click('Show older');
+  expect(bodies(fetchMock)[2]).toEqual({ limit: 50, ...next });
+  expect(screen.getAllByText(/^drill-\d$/)).toHaveLength(3);
+});
+
+test('a refused first page with no type named is a failed read, not a refused type', async () => {
+  await renderPage(trailAnswers({ ok: false, status: 403, json: async () => ({}) } as Response));
+  expect(screen.getByRole('alert').textContent).toMatch(/nothing being read/);
+});
+
 test.each([
   ['the last page', jsonResponse({ ok: true, events: [], next_before: null })],
   ['a refusal', { ok: false, status: 403, json: async () => ({}) } as Response],
