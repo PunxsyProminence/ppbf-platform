@@ -231,6 +231,7 @@
     "test:migrations:shadow-research-submissions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowResearchSubmissions.pg.test.ts --testTimeout=180000",
     "test:migrations:shadow-event-athlete-scope": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowEventAthleteScope.pg.test.ts --testTimeout=180000",
     "test:migrations:knowledge-ladder-reader": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/knowledgeLadderReader.pg.test.ts --testTimeout=300000",
+    "test:migrations:shadow-chain-integration": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowChainIntegration.pg.test.ts --testTimeout=300000",
     "test:migrations:shadow-audit-mirror-scope": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowAuditMirrorScope.pg.test.ts --testTimeout=180000",
     "test:migrations:wrestling-league": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/wrestlingLeague.pg.test.ts --testTimeout=180000",
     "test:migrations:club-members": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/clubMembers.pg.test.ts --testTimeout=180000",
