@@ -294,3 +294,29 @@ describe('GET ?lineage_id= (every version of one protocol)', () => {
     expect(mockListVersions).not.toHaveBeenCalled();
   });
 });
+
+describe('the behaviour a protocol targets (SIA-05)', () => {
+  const writes: Array<[string, (body: Record<string, unknown>) => Promise<Response>, jest.Mock]> = [
+    ['filing', (body) => POST(bodyRequest('POST', { ...CONTENT, ...body })), mockCreate],
+    ['revising', (body) => PATCH(bodyRequest('PATCH', { action: 'revise', protocol_id: 'p-1', ...CONTENT, ...body })), mockRevise],
+  ];
+
+  test.each(writes)('%s hands the module the name, null for none, and nothing when it is left out', async (_label, write, mock) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mock.mockResolvedValue({ protocol_id: 'p-1', lineage_id: 'p-1', version: 1, athlete_id: null });
+    expect((await write({ behaviour_key: 'hands_drop' })).status).toBe(200);
+    expect(mock.mock.lastCall[0].behaviourKey).toBe('hands_drop');
+    await write({ behaviour_key: null });
+    expect(mock.mock.lastCall[0].behaviourKey).toBeNull();
+    await write({});
+    expect(mock.mock.lastCall[0].behaviourKey).toBeUndefined();
+  });
+
+  test.each(writes)('%s refuses a blank name or one that is not text', async (_label, write, mock) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const behaviour_key of ['', '   ', 7, ['hands_drop']]) {
+      expect((await write({ behaviour_key })).status).toBe(400);
+    }
+    expect(mock).not.toHaveBeenCalled();
+  });
+});

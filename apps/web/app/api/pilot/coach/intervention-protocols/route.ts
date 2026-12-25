@@ -43,6 +43,14 @@ function parseContent(body: Record<string, unknown>): ProtocolContentInput {
   const exposureError = exposureShapeError(exposure);
   if (exposureError) throw new ValidationError(exposureError);
 
+  // Left out is "say nothing" (a revision keeps its behaviour); null is "not named". Whether a key
+  // is one of this gym's names is the module's check.
+  const behaviourKey = body.behaviour_key;
+  if (behaviourKey !== undefined && behaviourKey !== null
+    && (typeof behaviourKey !== 'string' || !behaviourKey.trim())) {
+    throw new ValidationError('behaviour_key must be one of the behaviour names, or null for none.');
+  }
+
   return {
     title: required('title'),
     targetProblem: required('target_problem'),
@@ -54,6 +62,7 @@ function parseContent(body: Record<string, unknown>): ProtocolContentInput {
     contradictingEvidence: typeof body.contradicting_evidence === 'string' ? body.contradicting_evidence : undefined,
     alternativeExplanations: typeof body.alternative_explanations === 'string' ? body.alternative_explanations : undefined,
     evaluationPlan: typeof body.evaluation_plan === 'string' ? body.evaluation_plan : undefined,
+    behaviourKey: typeof behaviourKey === 'string' ? behaviourKey.trim() : behaviourKey,
   };
 }
 

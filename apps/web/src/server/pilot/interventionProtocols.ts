@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne, withTransaction } from './db';
+import { ValidationError } from './errors';
 import { recordChanged } from './interventionRecordChanged';
 
 // Intervention protocols (register module 026 slice 1) -- what PPBF
@@ -43,6 +44,8 @@ export interface InterventionProtocolRow {
   status: ProtocolStatus;
   created_by_account_id: string;
   created_at: string;
+  /** The gym's behaviour name this protocol targets, or null: not named. */
+  behaviour_key: string | null;
 }
 
 const FIELDS = `p.organization_id, p.protocol_id, p.lineage_id, p.version,
@@ -50,7 +53,10 @@ const FIELDS = `p.organization_id, p.protocol_id, p.lineage_id, p.version,
   p.title, p.target_problem, p.hypothesis, p.intervention_description,
   p.intended_task_context, p.intended_exposure, p.expected_outcome,
   p.contradicting_evidence, p.alternative_explanations,
-  p.evaluation_plan, p.status, p.created_by_account_id, p.created_at`;
+  p.evaluation_plan, p.status, p.created_by_account_id, p.created_at,
+  to_jsonb(p) ->> 'behaviour_key' as behaviour_key`;
+// (behaviour_key is read through to_jsonb, and the inserts below name the column only when there is a
+// value, so a database without the learning-loop migration files and reads a protocol as before.)
 
 const FROM = `from pilot.intervention_protocols p
   left join pilot.athletes a
@@ -86,6 +92,19 @@ export interface ProtocolContentInput {
   contradictingEvidence?: string;
   alternativeExplanations?: string;
   evaluationPlan?: string;
+  /** The behaviour it targets. On a revision, left out keeps the version's own and null clears it. */
+  behaviourKey?: string | null;
+}
+
+/** A newly chosen behaviour is one of this gym's active names. The table's foreign key refuses
+ * another gym's too; asked here so the coach is told why. */
+async function assertChoosableBehaviour(organizationId: string, behaviourKey: string): Promise<void> {
+  const name = await queryOne<{ status: string }>(
+    'select status from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2',
+    [organizationId, behaviourKey],
+  );
+  if (!name) throw new ValidationError("That behaviour is not one of this gym's behaviour names.");
+  if (name.status !== 'active') throw new ValidationError('That behaviour name is retired. Pick an active one.');
 }
 
 export async function createProtocol(input: ProtocolContentInput & {
@@ -102,13 +121,16 @@ export async function createProtocol(input: ProtocolContentInput & {
     if (!athlete) return null;
   }
 
+  const behaviourKey = input.behaviourKey ?? null;
+  if (behaviourKey !== null) await assertChoosableBehaviour(input.organizationId, behaviourKey);
+
   const protocolId = randomUUID();
   await queryOne(
     `insert into pilot.intervention_protocols
        (organization_id, protocol_id, lineage_id, version, athlete_id, title, target_problem,
         hypothesis, intervention_description, intended_task_context, intended_exposure,
-        expected_outcome, contradicting_evidence, alternative_explanations, evaluation_plan, created_by_account_id)
-     values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14)
+        expected_outcome, contradicting_evidence, alternative_explanations, evaluation_plan, created_by_account_id${behaviourKey === null ? '' : ', behaviour_key'})
+     values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14${behaviourKey === null ? '' : ', $15'})
      returning protocol_id`,
     [
       input.organizationId,
@@ -125,6 +147,7 @@ export async function createProtocol(input: ProtocolContentInput & {
       input.alternativeExplanations ?? '',
       input.evaluationPlan ?? '',
       input.createdByAccountId,
+      ...(behaviourKey === null ? [] : [behaviourKey]),
     ],
   );
 
@@ -176,6 +199,13 @@ export async function reviseProtocol(input: ProtocolContentInput & {
   const current = await getProtocol(input.organizationId, input.protocolId);
   if (!current) return null;
 
+  // Left out (a page opened before the field existed), the behaviour stays what this version says. A
+  // name retired since is kept while it is unchanged; only a new choice has to be an active one.
+  const behaviourKey = input.behaviourKey === undefined ? current.behaviour_key ?? null : input.behaviourKey;
+  if (behaviourKey !== null && behaviourKey !== current.behaviour_key) {
+    await assertChoosableBehaviour(input.organizationId, behaviourKey);
+  }
+
   const newId = randomUUID();
 
   // ONE TRANSACTION, AND THE FLIP CARRIES THE STATE IT READ.
@@ -213,9 +243,9 @@ export async function reviseProtocol(input: ProtocolContentInput & {
          (organization_id, protocol_id, lineage_id, version, supersedes_protocol_id, athlete_id,
           title, target_problem, hypothesis, intervention_description, intended_task_context,
           intended_exposure, expected_outcome, contradicting_evidence, alternative_explanations,
-          evaluation_plan, status, created_by_account_id)
+          evaluation_plan, status, created_by_account_id${behaviourKey === null ? '' : ', behaviour_key'})
        select organization_id, $3, lineage_id, version + 1, protocol_id, athlete_id,
-              $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, 'superseded', $14
+              $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, 'superseded', $14${behaviourKey === null ? '' : ', $15'}
        from pilot.intervention_protocols
        where organization_id = $1 and protocol_id = $2
        returning protocol_id`,
@@ -234,6 +264,7 @@ export async function reviseProtocol(input: ProtocolContentInput & {
         input.alternativeExplanations ?? '',
         input.evaluationPlan ?? '',
         input.revisedByAccountId,
+        ...(behaviourKey === null ? [] : [behaviourKey]),
       ],
     );
 
