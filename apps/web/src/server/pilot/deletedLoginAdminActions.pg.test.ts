@@ -769,6 +769,10 @@ describe('a staff or guardian re-invite', () => {
     await insertAccount('acct-owner', 'platform_owner', { email: 'owner@example.test', microsoft: true });
     await insertAccount('acct-here', 'coach', { email: 'here@example.test', microsoft: true });
 
+    // Homed here with an ordinary role: only the flag says whose it is.
+    await insertAccount('acct-flag', 'coach', { email: 'flag@example.test', microsoft: true });
+    await db.query("update pilot.accounts set is_platform_owner = true where account_id = 'acct-flag'");
+
     const guardian = (loginEmail: string, accountIdHint: string) => staffProvisioning.assertGuardianLoginProvisionable({
       loginEmail, organizationId: ORG, accountIdHint,
     });
@@ -783,6 +787,9 @@ describe('a staff or guardian re-invite', () => {
     await expect(guardian('new@example.test', 'acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
     await expect(athlete('acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
     await expect(athlete('acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(guardian('flag@example.test', 'acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(guardian('new@example.test', 'acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(athlete('acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
 
     // This gym's own coach is still named, and free ids still pass.
     const ownCoach = { status: 409, code: 'EXISTING_ACCOUNT_ROLE_CONFLICT' };

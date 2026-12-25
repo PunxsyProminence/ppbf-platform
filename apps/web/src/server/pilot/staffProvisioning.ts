@@ -935,8 +935,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
  *    intake linking the guardian record to it -- pointed at an account the
  *    email does not belong to, possibly another family's parent login;
  *  - for a new email, an account_id another identity already holds. When
- *    that identity is a non-parent account in this organization, the R5
- *    refusal names it.
+ *    that identity is a non-parent account in this organization, and not the
+ *    platform owner's, the R5 refusal names it.
  */
 export async function assertGuardianLoginProvisionable(params: {
   loginEmail: string;

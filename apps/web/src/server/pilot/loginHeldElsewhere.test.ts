@@ -223,10 +223,16 @@ describe('POST /api/pilot/admin/guardian-login', () => {
     expect(moved()).toBe(false);
   });
 
-  test('a login marked the platform owner\'s between the read and the lock gets the same refusal', async () => {
-    moveRows({ byEmail: here(), locked: here({ is_platform_owner: true }) });
+  test.each([
+    ['flag', { is_platform_owner: true }],
+    ['role', { is_platform_owner: true, role: 'platform_owner' }],
+  ])('a login marked the platform owner\'s (%s) between the read and the lock gets the same refusal', async (_l, mark) => {
+    moveRows({ byEmail: here(), locked: here(mark) });
     expect(await send(moveGuardian, move)).toEqual(NEUTRAL);
     expect(moved()).toBe(false);
+    // The rows are faked, so that the locked read selects the flag is pinned here.
+    const locked = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('for update of a'));
+    expect(String(locked?.[0])).toContain('a.is_platform_owner');
   });
 
   test("this gym's own refusals keep their status and code", async () => {

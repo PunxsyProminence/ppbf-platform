@@ -510,7 +510,8 @@ describe('moveGuardianToLogin', () => {
   });
 
   // Audit F-13 (A-017). The typed error is what the route turns into the one
-  // neutral 403; the columns it reads are what this proves.
+  // neutral 403; that both lookups read the gym and the owner mark is what
+  // this proves. loginHeldElsewhere.test.ts covers the locked re-check.
   const holdFresh = (role: string, organizationId: string, owner = false) => client.query(
     `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider, is_platform_owner)
      values ($1, 'someone-else@example.test', $2, $3, 'microsoft', $4)`,
@@ -521,6 +522,11 @@ describe('moveGuardianToLogin', () => {
     ['the email of a parent login flagged platform owner', () => client.query(
       'update pilot.accounts set is_platform_owner = true where account_id = $1', [NEW_LOGIN],
     ), mail(NEW_LOGIN), 'platform_owner'],
+    // Either gives the same refusal; the reason shows this lookup read the flag.
+    ['the email of an owner login homed elsewhere, by the flag alone', () => client.query(
+      'update pilot.accounts set is_platform_owner = true where account_id = $1', [ELSEWHERE_PARENT],
+    ), mail(ELSEWHERE_PARENT), 'platform_owner'],
+    ['a new email that is the account_id of an owner login, by the flag alone', () => holdFresh('parent', ORG, true), FRESH, 'platform_owner'],
     ['a new email that is an account_id in another organization', () => holdFresh('parent', OTHER_ORG), FRESH, 'other_organization'],
     ['a new email that is the platform owner\'s account_id', () => holdFresh('platform_owner', ORG, true), FRESH, 'platform_owner'],
   ])('refuses %s as held elsewhere and writes nothing', async (_name, arrange, toEmail, reason) => {
