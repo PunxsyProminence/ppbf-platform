@@ -245,7 +245,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       ['no space', 'MentorSampleton', ''],
       ['an email stored as the name', 'mentor.sampleton@example.test', ''],
       ['a login stored as the name', 'Mentor mentor_sampleton', ''],
-      ['a full-width at sign', 'Mentor Sampleton＠example.test', ''],
+      ['a full-width at sign', 'Mentor Sampleton＠example', ''],
       ['a normal two-word name', 'Mentor Sampleton', 'Mentor S.'],
     ])('%s: the other child is sent %p, never the recorded name', async (_case, recorded, sent) => {
       as(role);

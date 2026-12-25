@@ -48,14 +48,16 @@ describe('familyPartnerName: a name that cannot be read first-name-first is not 
     ['a full-width comma', 'Sampleton， Rowan'],
     ['an email stored as the name', 'rowan.sampleton@example.test'],
     ['an email after a name', 'Rowan rowan@example.test'],
-    ['a full-width at sign', 'Rowan Sampleton＠example.test'],
-    ['a small at sign', 'Rowan Sampleton﹫example.test'],
+    ['an at sign with no dot', 'Rowan rowan@example'],
+    ['a full-width at sign', 'Rowan Sampleton＠example'],
+    ['a small at sign', 'Rowan Sampleton﹫example'],
     ['a login with a dot inside a word', 'Rowan rowan.sampleton'],
     ['a login with an underscore', 'Rowan rowan_sampleton'],
     ['a login with a plus tag', 'Rowan rowan+test'],
     ['digits', 'Rowan Sampleton2'],
     ['full-width digits', 'Rowan Sampleton２'],
     ['a word with no letter', 'Rowan -'],
+    ['a first word with no letter', '- Sampleton'],
   ])('%s', (_case, name) => {
     expect(familyPartnerName(name)).toBe('');
   });
