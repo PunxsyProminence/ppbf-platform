@@ -513,7 +513,7 @@ const NICKNAME_LOCK_ACTIVE_SQL =
 /**
  * Set a ring name, unless a takedown lock is active on it; false when one is,
  * and nothing is written. An expired lock's timestamp is cleared in the same
- * statement -- leaving it behind would keep the field looking locked forever.
+ * statement -- decideRingName shows no name while one is stored.
  */
 export async function setNickname(
   organizationId: string,
@@ -541,7 +541,8 @@ export async function setNickname(
  * `clearedBy` is null when the member clears their own -- that is a member
  * changing their mind, not a moderation event, and it must not leave a record
  * that reads as staff having intervened. It sets no lock, and it does not end
- * one: a takedown still in force keeps its time and who made it (A-015).
+ * one: a takedown still in force keeps its time and who made it (#3005,
+ * WORK ITEM A-015).
  */
 export async function clearNickname(
   organizationId: string,

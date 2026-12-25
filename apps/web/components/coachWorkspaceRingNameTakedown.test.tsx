@@ -321,9 +321,9 @@ describe('taking a ring name down', () => {
     expect(screen.queryByText(/for 72 hours\.$/)).toBeNull();
   });
 
-  it('states the lock length the server enforces, before and after', async () => {
-    // The clear route answers NICKNAME_LOCK_HOURS and profileDb's own writes
-    // hold the lock that long; ringNameLock.pg.test.ts proves both ends of it.
+  it('states NICKNAME_LOCK_HOURS, the constant the server holds the lock to, before and after', async () => {
+    // This ties the words to the constant only. That the server holds the lock
+    // that long is proved in ringNameLock.pg.test.ts.
     await renderWorkspace({ clear: () => jsonResponse({ ok: true, locked_for_hours: NICKNAME_LOCK_HOURS }) });
     await selectAthlete('ath_mine');
 

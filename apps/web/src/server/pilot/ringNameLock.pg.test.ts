@@ -57,6 +57,7 @@ const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const ORG = 'org-rnl';
 const ATHLETE = 'acct-rnl-athlete';
 const COACH = 'acct-rnl-coach';
+const SECOND_COACH = 'acct-rnl-coach-2';
 
 /** Two connections, so a takedown can be held open while the member writes. */
 let member: Client;
@@ -201,6 +202,7 @@ beforeAll(async () => {
   );
   await addAccount(member, ATHLETE, 'athlete', ORG);
   await addAccount(member, COACH, 'coach', ORG);
+  await addAccount(member, SECOND_COACH, 'coach', ORG);
 });
 
 beforeEach(() => {
@@ -269,6 +271,17 @@ describe('the lock lasts NICKNAME_LOCK_HOURS', () => {
     expect(await patchNickname(null)).toEqual({ status: 200 });
     expect(await patchNickname('Lightning')).toEqual({ status: 409, reason: 'locked_by_staff' });
     expect(await stored()).toEqual(taken);
+  });
+
+  test('a second takedown starts the full length again, under the person who made it', async () => {
+    await seed(null, `${lock} -60 minutes`);
+    await clearNickname(ORG, ATHLETE, SECOND_COACH);
+    const { rows } = await member.query(
+      `select nickname_cleared_at > now() - interval '1 minute' as fresh, nickname_cleared_by_account_id as cleared_by
+         from pilot.account_profiles where organization_id = $1 and account_id = $2`,
+      [ORG, ATHLETE],
+    );
+    expect(rows).toEqual([{ fresh: true, cleared_by: SECOND_COACH }]);
   });
 
   test('once it has run out, the member can set a name again', async () => {
