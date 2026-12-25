@@ -139,9 +139,9 @@ function AuditTrace() {
   // it, so rows of one filter are never added under another's.
   const readRef = useRef<AbortController | null>(null);
 
-  // Which read's older page is in flight: a ref, so two presses landing before
-  // a render still send one request.
-  const olderInFlight = useRef<AbortController | null>(null);
+  // The position last asked for. It stays set once answered, so a press that
+  // lands before the new position renders cannot add the same page twice.
+  const askedFrom = useRef<OlderPosition | null>(null);
   const trailEndRef = useRef<HTMLDivElement | null>(null);
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
 
@@ -185,12 +185,11 @@ function AuditTrace() {
 
   async function showOlder() {
     const controller = readRef.current;
-    if (!controller || controller.signal.aborted || !next || olderInFlight.current === controller) return;
-    olderInFlight.current = controller;
+    if (!controller || controller.signal.aborted || !next || askedFrom.current === next) return;
+    askedFrom.current = next;
     setOlderState('loading');
     const page = await readPage(filter, next, controller.signal);
     if (!page) return;
-    olderInFlight.current = null;
     // Focus follows the button that goes away, never someone who moved on.
     const focused = document.activeElement;
     const onButton = !focused || focused === document.body || focused === olderButtonRef.current;
@@ -202,13 +201,15 @@ function AuditTrace() {
       return;
     }
     if (page.kind !== 'read') {
+      askedFrom.current = null;
       setOlderState('failed');
       return;
     }
     setEvents((shown) => [...shown, ...page.events]);
     setNext(page.next);
     setOlderState('idle');
-    if (!page.next && onButton) trailEndRef.current?.focus();
+    // Without a scroll: the rows just added are above it.
+    if (!page.next && onButton) trailEndRef.current?.focus({ preventScroll: true });
   }
 
   function applyFilter(event: FormEvent) {

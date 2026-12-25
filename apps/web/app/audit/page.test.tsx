@@ -27,7 +27,8 @@ jest.mock('next/link', () => ({
 }));
 
 function jsonResponse(body: unknown, ok = true): Response {
-  return { ok, json: async () => body } as Response;
+  // A real answer is parsed afresh each time, never the same object twice.
+  return { ok, json: async () => JSON.parse(JSON.stringify(body)) } as Response;
 }
 
 const originalFetch = global.fetch;
@@ -163,6 +164,7 @@ test('Show older adds the next page under the rows shown and stops at the end', 
       jsonResponse({ ok: true, events: [auditEvent(1)], next_before: null }),
     ),
   );
+  const focus = jest.spyOn(screen.getByRole('status'), 'focus');
   // Two presses before a render send one request.
   await act(async () => {
     const button = screen.getByRole('button', { name: 'Show older' });
@@ -177,6 +179,31 @@ test('Show older adds the next page under the rows shown and stops at the end', 
   // The end is announced, and focus lands there rather than on a button that is gone.
   expect(screen.getByRole('status').textContent).toBe('No older events to show.');
   expect(document.activeElement).toBe(screen.getByRole('status'));
+  // The page is not scrolled past the rows just added.
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+});
+
+test('a press after an older page is read, but before it is on screen, does not add it twice', async () => {
+  let answerOlder: (value: Response) => void = () => {};
+  const page = () => jsonResponse({ ok: true, events: [auditEvent(8)], next_before: { ...NEXT, before_id: '8' } });
+  const fetchMock = await renderPage(
+    trailAnswers(
+      jsonResponse({ ok: true, events: [auditEvent(9)], next_before: NEXT }),
+      new Promise<Response>((resolve) => { answerOlder = resolve; }),
+      page(),
+    ),
+  );
+  await click('Show older');
+  await act(async () => {
+    answerOlder(page());
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    // The answer is in, and the page has not drawn it yet.
+    expect(screen.queryByText('drill-8')).toBeNull();
+    screen.getByRole('button', { name: /older/i }).click();
+  });
+
+  expect(bodies(fetchMock)).toEqual([{ limit: 50 }, { limit: 50, ...NEXT }]);
+  expect(screen.getAllByText(/^drill-\d$/).map((node) => node.textContent)).toEqual(['drill-9', 'drill-8']);
 });
 
 test('an older page that fails keeps the rows shown, says so, and can be tried again', async () => {
