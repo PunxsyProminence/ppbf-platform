@@ -87,6 +87,37 @@ export function openTabHere(href: string): boolean {
   return true;
 }
 
+/**
+ * A click on a link in the chrome (the job bar, the session bar's Home) that
+ * points at the page the reader is already on, where either address carries a
+ * tab (lane AS4-4D4E; reviews on #2130 and #3017): Next keys a page without its
+ * search, so its soft navigation would change only the address and leave the
+ * open tab as it was. Such a click opens the named tab, or the page's first
+ * tab, in place instead, and reports true. A plain click only: Ctrl, Cmd, Shift
+ * or Alt, or another button, is left to the browser (a new tab or window), as
+ * Next's own link leaves it. Call it in the capture phase, before the link's
+ * handler, which stands down on a prevented click.
+ */
+export function openInPlaceOnClick(
+  event: {
+    readonly button: number;
+    readonly metaKey: boolean;
+    readonly ctrlKey: boolean;
+    readonly shiftKey: boolean;
+    readonly altKey: boolean;
+    preventDefault(): void;
+  },
+  href: string,
+): boolean {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  if (typeof window === 'undefined') return false;
+  const namesTab = (search: string) => new URLSearchParams(search).has('tab');
+  if (!namesTab(new URL(href, window.location.href).search) && !namesTab(window.location.search)) return false;
+  if (!openTabHere(href)) return false;
+  event.preventDefault();
+  return true;
+}
+
 export function useTabParam<T extends string>(allowed: readonly T[], fallback: T): readonly [T, (tab: T) => void] {
   const search = useSyncExternalStore(subscribe, readSearch, noSearch);
   const tab = useMemo(() => tabFromSearch(search, allowed, fallback), [search, allowed, fallback]);

@@ -1570,7 +1570,7 @@
     "id": "app/api/pilot/admin/gym-capabilities/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/gym-capabilities",
-    "gate": "requirePrincipal + requireRole + resolveWriteOrganizationId (platform_owner only for a gym it names)",
+    "gate": "requirePrincipal + requireRole + resolveWriteOrganizationId + seedGymCapabilities (platform_owner only for a gym it names that has no capability row)",
     "rolesAdmitted": [
       "platform_owner",
       "organization_admin",
@@ -1582,7 +1582,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole(platform_owner + GYM_ADMIN_ROLES), then resolveWriteOrganizationId: organization_admin/admin write the session gym's flags only (a body organization_id is ignored); platform_owner is kept for the new-gym wizard only (OD-2026-10-10-004 ruling 3, \"truly platform-level\") and must name the gym in body.organization_id, else 403; the reserved platform shelf is refused 400. Any gym it names is admitted, its own session gym included. A body that is not a JSON object, or carries no capabilityAccess object, is refused 400 for every role. The platform_owner write is audited (entity gym_capability_access) under the gym acted on, in the same transaction as the upsert. Not athlete data.",
+    "notes": "requireRole(platform_owner + GYM_ADMIN_ROLES), then resolveWriteOrganizationId: organization_admin/admin write the session gym's flags only (a body organization_id is ignored); platform_owner is kept for seeding a new gym only (OD-2026-10-10-004 ruling 3, \"truly platform-level\") and must name the gym in body.organization_id, else 403; the reserved platform shelf is refused 400. It only seeds: a gym that already has a capability row, its own session gym included, is refused 403 by the insert itself (on conflict do nothing, one inserted row required). A body that is not a JSON object, or carries no capabilityAccess object, is refused 400 for every role. The platform_owner write is audited (entity gym_capability_access) under the gym acted on, in the same transaction as the seed insert. Not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -10024,6 +10024,38 @@
       "sessionGates": [],
       "authorizationGates": [],
       "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/goals/active-count/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/goals/active-count",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach",
+      "athlete",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Counts one athlete's goals in SQL, no page limit (CORNERQ-1b, 28C-F6). Same role gate and assertActorCanAccessAthlete before read as goals/list (parent = linked child only). Roles outside readsFullGoals (goalProjection.ts: athlete, coach), the gym admin included, are sent smart_active only: no own-words number is read or sent.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach,organization_admin,parent"
+      ]
     }
   },
   {
