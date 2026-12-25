@@ -24,6 +24,8 @@ import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 // server writes what is new, never a second copy, and names any earlier box
 // this form no longer carries. A 409 means an earlier press landed with other
 // numbers: the first numbers are kept, the boxes clear and nothing is resent.
+// One 409 is different: it says the sign-in changed, and keeps the numbers and
+// what was held (DF-05).
 // A refusal (4xx) drops the key only if no earlier press on it went unanswered.
 // Each test date has its own key (25D-F8): a press on another date is that
 // date's own save, because the server's save ids do not hold the date and would

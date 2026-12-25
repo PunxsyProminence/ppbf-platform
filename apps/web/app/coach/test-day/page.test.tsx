@@ -7,7 +7,7 @@
  * (route.test.ts, testDay.pg.test.ts). Pinned here: only the athletes the route will record for
  * are offered; a blank box sends nothing and an all-blank athlete is left off; a non-number or an
  * out-of-bounds box is caught before anything is sent, naming the athlete; the save key is kept
- * from the first press until the server answers 2xx (even across edits), a 409 clears the form,
+ * from the first press until the server answers 2xx (even across edits), a 409 clears the form (but not the one that says the sign-in changed),
  * and a refusal drops the key only when no earlier press went unanswered; a confirmed save clears
  * the boxes; a refusal says nothing from this press was saved, an unknown outcome never does;
  * cells an earlier press saved are named.
