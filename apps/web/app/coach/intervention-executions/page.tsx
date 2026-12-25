@@ -7,7 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import { formatGymDateShort, formatGymDateTimeShort } from '@/src/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
-import InterventionStartFields, { gymDateTimeBox, SettingField, settingLabel, type InterventionStart } from '@/components/InterventionStartFields';
+import InterventionStartFields, { gymDateTimeBox, SettingField, settingLabel, startAfter, type InterventionStart } from '@/components/InterventionStartFields';
 import KioskSurface from '@/components/KioskSurface';
 import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
@@ -291,7 +291,7 @@ export default function InterventionExecutionsPage() {
       startKeysRef.current.delete(pair);
       // The next start is answered afresh, so no answer is carried onto other work unseen. Answers
       // given while this one was on its way are for the next start, and stay.
-      setStart((current) => (current === start ? EMPTY_START : current));
+      setStart((current) => startAfter(start, current, EMPTY_START));
       const started = (await response.json().catch(() => ({}))) as { replayed?: boolean; item?: ExecutionRow };
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and

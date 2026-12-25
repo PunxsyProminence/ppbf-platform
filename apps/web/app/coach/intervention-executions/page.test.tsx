@@ -1508,12 +1508,16 @@ describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
       if (init?.method === 'POST') await held;
       return answered(input, init);
     }) as unknown as typeof fetch;
+    await change('When it started', 'earlier');
+    await change('Started at (gym time)', '2026-08-15T17:30');
     await press('Start execution');
     await change('Athlete', 'ath-2');
     await change(SETTING, 'context:open_floor');
     await change(DECISION, 'd-2');
     await act(async () => { release(); });
     expect([valueOf(SETTING), valueOf(DECISION)]).toEqual(['context:open_floor', 'd-2']);
+    // The start time was the first one's, untouched since: it is not carried onto the next.
+    expect(valueOf('When it started')).toBe('now');
     await press('Start execution');
     expect(starts[1]).toMatchObject({ athlete_id: 'ath-2', trained_task_context_key: 'context:open_floor', decision_id: 'd-2' });
   });
