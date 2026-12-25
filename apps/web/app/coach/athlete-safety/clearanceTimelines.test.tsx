@@ -97,10 +97,38 @@ describe('the limits #3028 listed, and Claude R1 on it', () => {
     ['50 seconds, nobody returning', 50, [], '140 cleared #3', 'R0 E60 E90'],
     ['50 seconds, a return at 130', 50, [130e3], '180 cleared #4', 'R0 E60 E90 R130'],
     ['75 seconds, nobody returning', 75, [], '195 cleared #4', 'R0 E60 E90 E120'],
+    ['119 seconds, nobody returning', 119, [], '269 cleared #5', 'R0 E60 E90 E120 E150'],
   ])('limit 5, every reply takes %s: "cleared" shows, stays, and nothing more is sent', async (_what, seconds, returns, shown, reads) => {
     const { text, sent } = await play({ dur: 600e3, returns, tl: [START, at(59, 'cleared')], lat: replies([], reply(seconds)) });
     expect(text).toEqual(['0.5 cleared #1', '75 unavailable', shown]);
     expect(sent).toBe(reads);
+  });
+});
+
+describe('asking again at the end date', () => {
+  test('known limit: replies slower than two minutes are not waited for, so a renewed clearance stays unread', async () => {
+    const { text, sent } = await play({ dur: 600e3, returns: [], tl: [START, at(59, 'cleared')], lat: replies([], reply(130)) });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable']);
+    expect(sent).toBe('R0 E60 E90 E120 E150 E180 E300 E420 E540');
+  });
+
+  test('a newer read that has already failed is not waited for: the page asks at the next half minute', async () => {
+    const failed = reply(1, 0, { fail: true });
+    const { text, sent } = await play({
+      dur: 260e3, returns: [], tl: [START, at(59, 'cleared'), at(170, 'not_cleared')], lat: replies([reply(115), failed, failed, failed]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '180.5 not_cleared #6']);
+    expect(sent).toBe('R0 E60 E90 E120 E150 E180');
+  });
+
+  test('an older read\'s "cleared" does not put off the end date on screen while a newer one is overdue (OVERWATCH 8066276959)', async () => {
+    // The read of 60, evaluated at 108, says "ends 250"; the read of 90 is silent; the return of 106 says "ends 130".
+    const { text, untrue } = await play({
+      dur: 260e3, returns: [106e3], lat: replies([reply(50, 48), SILENT, QUICK]),
+      tl: [START, at(59, 'cleared', 130), at(107, 'cleared', 250), at(120, 'not_cleared')],
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '106.5 cleared #4', '130.5 not_cleared #5']);
+    expect(untrue).toBe(10.5);
   });
 });
 
@@ -275,6 +303,32 @@ describe('the server\'s clock set back an hour (OVERWATCH 8064555824)', () => {
     });
     expect(text).toEqual(['0.5 cleared #1', '60.5 cleared_expired']);
     expect(untrue).toBe(0.5);
+  });
+
+  test.each([
+    ['has passed by the time it lands, so the clearance is unread at once', [30e3], [reply(14)], [at(-1e6, 'cleared'), at(20, 'cleared', 40)],
+      ['0.5 cleared #1', '44 unavailable', '74.5 cleared_expired']],
+    ['is later than one that has passed on screen: never kept up on an older time', [], [], [START, at(50, 'cleared', 63)],
+      ['0.5 cleared #1', '60.5 unavailable', '90.5 cleared_expired']],
+  ])('a newer "cleared" whose end date %s', async (_what, returns, list, tl, shown) => {
+    const { text } = await play({ dur: 120e3, returns, tl, lat: replies(list), serverClock: setBack(10) });
+    expect(text).toEqual(shown);
+  });
+
+  test('a "not cleared" is shown where the screen has no reading, whatever its time', async () => {
+    const { text } = await play({
+      dur: 120e3, returns: [70e3], tl: [START, at(59, 'not_cleared')], lat: replies([reply(12), reply(20, 10)]), serverClock: setBack(75),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '72 not_cleared #2', '85 unavailable', '90 not_cleared #3']);
+  });
+
+  test('a "not cleared" sent after the "cleared" on screen replaces it also when a newer read was answered before', async () => {
+    // The return of 92 shows at 95, then the read of 60, evaluated later, at 98. The read of 90 is evaluated at 104.
+    const { text } = await play({
+      dur: 150e3, returns: [92e3], tl: [START, at(59, 'cleared'), at(100, 'not_cleared')],
+      lat: replies([reply(38, 36), reply(20, 14), reply(3)]), serverClock: setBack(99),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '95 cleared #4', '98 cleared #2', '110 not_cleared #3']);
   });
 
   // The case no rule on the page can see: OVERWATCH asked for it to be stated.

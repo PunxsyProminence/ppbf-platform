@@ -2,11 +2,12 @@
  * The clearance replay: the generator and driver posted on #3028 (comment 8064633439), which made its 123 aimed and
  * 366 general timelines. Used by replay.fuzz.tsx (the totals) and by ../clearanceTimelines.test.tsx (fixed cases).
  *
- * Changed here, and nothing else: types; each clearance answer carries the server's time, `sent + latency * up`, the
- * moment the generator already read the server's state at (a fixed case can set that clock back, or send another
- * `stamp`); a url that is neither a hold nor a clearance read goes to
- * `env.other`, and `env.open` runs before the clock starts, so the fixed cases can drive the whole page. A confirming
- * read is counted as an end-date read ('E'), as the comment warned.
+ * Changed here, and nothing else: types; the generator's modes those totals do not use are gone; the badge names
+ * not seen in them ("pending", "restricted", "no record") are known; each clearance answer carries the server's
+ * time, `sent + latency * up`, the moment the generator already read the server's state at (a fixed case can set
+ * that clock back, or send another `stamp`); a url that is neither a hold nor a clearance read goes to `env.other`,
+ * and `env.open` runs before the clock starts, so the fixed cases can drive the whole page. A confirming read is
+ * counted as an end-date read ('E'), as the comment warned.
  */
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { type ComponentType, StrictMode } from 'react';
