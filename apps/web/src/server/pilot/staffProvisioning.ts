@@ -309,15 +309,15 @@ interface GuardianAthleteRow {
 const GUARDIAN_ATHLETE_SQL = `select athlete_id, deleted_at is not null as deleted, to_char(dob, 'YYYY-MM-DD') as dob
    from pilot.athletes where organization_id = $1 and athlete_id = $2`;
 
-/** Refuses a parent invite naming an athlete this gym does not have, one that is deleted, or one 18 or over. */
-function refuseUnlinkableAthlete(athlete: GuardianAthleteRow | null | undefined, athleteId: string): void {
+/** Refuses a parent invite naming an athlete this gym does not have, or one that is deleted. The caller refuses an adult. */
+function requireInvitedAthlete(athlete: GuardianAthleteRow | null | undefined, athleteId: string): GuardianAthleteRow {
   if (!athlete) {
     throw new Error(`Missing athlete_id: no athlete record "${athleteId}" in this organization`);
   }
   if (athlete.deleted) {
     throw new Error(`Forbidden: athlete record "${athleteId}" is deleted; a guardian cannot be linked to it`);
   }
-  refuseGuardianLinkToAdult(athlete.dob);
+  return athlete;
 }
 
 /**
@@ -449,10 +449,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
   // made-up athlete told a free address (400) from one held elsewhere (403)
   // while creating nothing (A-017). The locked read below decides the write.
   if (guardian) {
-    refuseUnlinkableAthlete(
-      await readOne<GuardianAthleteRow>(GUARDIAN_ATHLETE_SQL, [organizationId, guardian.athleteId]),
-      guardian.athleteId,
-    );
+    const named = await readOne<GuardianAthleteRow>(GUARDIAN_ATHLETE_SQL, [organizationId, guardian.athleteId]);
+    refuseGuardianLinkToAdult(requireInvitedAthlete(named, guardian.athleteId).dob);
   }
 
   const existing = await readOne<{
@@ -690,7 +688,7 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
         `${GUARDIAN_ATHLETE_SQL} for share`,
         [organizationId, guardian.athleteId],
       );
-      refuseUnlinkableAthlete(athlete.rows[0], guardian.athleteId);
+      refuseGuardianLinkToAdult(requireInvitedAthlete(athlete.rows[0], guardian.athleteId).dob);
 
       // One pilot.parents record per account, reused across invites so a
       // guardian of two athletes ends up with two links rather than two
