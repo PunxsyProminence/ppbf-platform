@@ -10,16 +10,16 @@
 //
 // The route runs against the REAL shadowLibrary helpers here, with only the
 // database module replaced, so a fix in the route or in the helper is seen.
-// What the fake database cannot see: a fix written purely as a SQL predicate
-// (for example `and subject_id is null` for this role). The fake answers every
-// statement with the athlete-filed row, so after such a fix these cases keep
-// failing until the fake is taught the predicate; the SQL itself is then
-// proved in a pg suite, which this audit could not add (new files only, and a
-// pg suite must be registered in package.json).
 //
-// `test.failing` is jest's expected failure: each case asserts the fixed
-// behaviour and fails today, so CI is green. When the hole is closed jest
-// reports "Failing test passed": delete `.failing` then.
+// The three cases were `test.failing` expected failures while the hole was
+// open. PR #3047 closed it on main (merged 2026-12-25). Jest then reported
+// "Failing test passed" for the two F-03 cases and `.failing` was removed.
+// The F-02 fix is a SQL predicate, which this file's first fake database
+// could not see, so that case kept failing with the hole closed: the fake
+// below now applies the predicate, copied from PR #3047's
+// route.platformOwnerSubject.test.ts as that pull request's body asked, and
+// `.failing` was removed there too. The SQL itself is proved on a real
+// database in PR #3047's platformOwnerAthleteDocuments.pg.test.ts.
 
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
@@ -98,16 +98,20 @@ function documentWrites(): unknown[][] {
 beforeEach(() => {
   jest.clearAllMocks();
   // The queue runs two selects: sources, then documents.
-  mockQuery.mockImplementation(async (sql: string) => (
-    /from\s+pilot\.shadow_library_documents/i.test(sql) ? [ATHLETE_DOCUMENT, GYM_DOCUMENT] : []
-  ) as never);
+  // The documents select carries the predicate PR #3047 added; the fake
+  // applies it the way the database would.
+  mockQuery.mockImplementation(async (sql: string, params: unknown[] = []) => {
+    if (!/from\s+pilot\.shadow_library_documents/i.test(sql)) return [] as never;
+    const gymWideOnly = sql.includes('(not $3::boolean or d.subject_id is null)') && params[2] === true;
+    return (gymWideOnly ? [GYM_DOCUMENT] : [ATHLETE_DOCUMENT, GYM_DOCUMENT]) as never;
+  });
   // Every single-row statement finds the athlete-filed document.
   mockQueryOne.mockResolvedValue({ ...ATHLETE_DOCUMENT, organization_id: 'org-a' } as never);
 });
 
-// Positive controls. They pin the path the failing cases walk: the real
-// helper, this gym, this document. If one of these breaks, the failing cases
-// below prove nothing.
+// Positive controls. They pin the path the F-02 and F-03 cases walk: the real
+// helper, this gym, this document. If one of these breaks, those cases
+// prove nothing.
 test('control: an organization admin is sent both documents of the gym shelf queue', async () => {
   as('organization_admin');
   const response = await getQueue();
@@ -132,8 +136,8 @@ test('control: an organization admin may complete indexing of the athlete-filed 
 });
 
 // The platform owner stays an approver of the gym shelf (OD-2026-10-02-013
-// answer 5A). These two controls hold that, so the failing cases below cannot
-// be turned green by simply taking the role off the route.
+// answer 5A). These two controls hold that, so the cases below cannot be
+// passed by simply taking the role off the route.
 test('control: the platform owner is sent the gym shelf queue', async () => {
   as('platform_owner');
   const response = await getQueue();
@@ -148,7 +152,7 @@ test('control: the platform owner may approve a gym-wide document', async () => 
   expect(response.status).toBe(200);
 });
 
-test.failing('F-02: the platform owner is not sent a document filed against an athlete (name or athlete id)', async () => {
+test('F-02: the platform owner is not sent a document filed against an athlete (name or athlete id)', async () => {
   as('platform_owner');
   const response = await getQueue();
   // Still answered, still holding the gym-wide document: an error answer is
@@ -167,12 +171,12 @@ function expectRefusedWithoutWrite(response: Response): void {
   expect(documentWrites()).toHaveLength(0);
 }
 
-test.failing('F-03: the platform owner cannot approve a document filed against an athlete', async () => {
+test('F-03: the platform owner cannot approve a document filed against an athlete', async () => {
   as('platform_owner');
   expectRefusedWithoutWrite(await patch(approveAthleteDocument));
 });
 
-test.failing('F-03: the platform owner cannot complete indexing of a document filed against an athlete', async () => {
+test('F-03: the platform owner cannot complete indexing of a document filed against an athlete', async () => {
   as('platform_owner');
   expectRefusedWithoutWrite(await patch(completeIndexingOfAthleteDocument));
 });
