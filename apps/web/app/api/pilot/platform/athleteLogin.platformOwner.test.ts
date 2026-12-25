@@ -1,7 +1,7 @@
 // Audit finding F-05: the platform owner bound a login to a named athlete
 // record in any gym through POST /api/pilot/platform/athlete-shell. Preparing
-// an athlete login is gym work (OD-2026-09-28-005; OD-2026-10-02-015 D3), so
-// that route is gone and the gym's own admin does it at
+// an athlete login is gym work (OD-2026-10-07-011 ruling 2, as applied in
+// issue #3005, A-006), so that route is gone and the gym's own admin does it at
 // /api/pilot/admin/athlete-accounts.
 
 import fs from 'node:fs';
