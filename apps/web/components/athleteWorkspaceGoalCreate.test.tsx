@@ -23,7 +23,7 @@ const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
 /* The goal create and the goal list, with each way a reply can go missing.
    The store keeps what the server keeps: a picked id, the trimmed title and
    the page's own created_at. */
-type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403';
+type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403' | '429';
 let reply: Reply;
 let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
 let stored: Array<Record<string, unknown>>;
@@ -81,6 +81,7 @@ beforeEach(() => {
       if (reply === 'refused') return status(400, { error: 'That date is not allowed.' });
       if (reply === '401') return status(401, {});
       if (reply === '403') return status(403, null);
+      if (reply === '429') return status(429, null);
       if (reply === 'never-stored') throw new TypeError('Failed to fetch');
       const row = store(body);
       if (reply === 'stored-reply-lost') throw new TypeError('Failed to fetch');
@@ -131,6 +132,8 @@ async function openGoalForm(title = 'Land the jab') {
   fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
 }
 
+// Lets every read the press started finish before an absence is asserted.
+const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const pressCreate = async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Goal' })); });
 };
@@ -619,13 +622,55 @@ describe('Cancel pressed while the save is still out', () => {
     noRetryLine();
   });
 
+  test('a refusal with no words of its own does not say to try it again', async () => {
+    await cancelThenAnswer('429');
+    expect(await screen.findByText('That goal did not save.')).toBeTruthy();
+    expect(screen.queryByText(/Try it again/)).toBeNull();
+  });
+
+  test.each<[string, typeof listAnswer, string]>([
+    ['the earlier goal is found and the form holds another', 'ok', 'Double end bag'],
+    ['the list cannot be read', 'down', 'Land the jab'],
+  ])('Cancel while the check before a retry is out, %s: no retry line', async (_what, list, title) => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'down';
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: title } });
+    listAnswer = list;
+    onSession = () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); };
+    await pressCreate();
+    await settle();
+
+    expect(screen.queryByText(/Press Create Goal again/)).toBeNull();
+    // Only the line from before Cancel may still stand; nothing new is said or sent.
+    expect(screen.queryByRole('button', { name: 'Create Goal' })).toBeNull();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('Cancel while a failing check before a first send is out: nothing is said', async () => {
+    await openGoalForm();
+    onSession = () => {
+      session = 'error';
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    };
+    await pressCreate();
+    await settle();
+
+    expect(screen.queryByText(NOT_SENT)).toBeNull();
+    expect(creates()).toHaveLength(0);
+  });
+
   test('Cancel while the check before a first send is out: nothing is sent', async () => {
     await openGoalForm();
     onSession = () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); };
     await pressCreate();
-    await act(async () => { await Promise.resolve(); });
+    await settle();
 
     expect(creates()).toHaveLength(0);
+    expect(screen.queryByText(/before you save a goal/)).toBeNull();
   });
 });
 

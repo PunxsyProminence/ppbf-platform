@@ -3002,6 +3002,8 @@ export default function AthleteWorkspace() {
         }
         // This also confirms the sign-in just before a retry is sent.
         if (await notMine(sent.sessionKey, unconfirmed)) return;
+        // Cancel may have been pressed while that check was out.
+        if (cancelled()) return;
         if (earlierId === 'unknown') {
           setGoalSyncMessage(notKnown);
           return;
@@ -3020,6 +3022,7 @@ export default function AthleteWorkspace() {
       } else {
         // Nothing is sent unless this is still the sign-in the form was loaded for.
         const who = await checkSignIn(sent.sessionKey);
+        if (cancelled()) return;
         if (who !== 'same') {
           setGoalSyncMessage(who === 'other'
             ? GOAL_SIGN_IN_CHANGED
@@ -3065,7 +3068,9 @@ export default function AthleteWorkspace() {
           return;
         }
         if (await notMine(sent.sessionKey, sent)) return;
-        setGoalSyncMessage(payload?.error || "That goal did not take. Try it again.");
+        setGoalSyncMessage(cancelled()
+          ? 'That goal did not save.'
+          : payload?.error || "That goal did not take. Try it again.");
         return;
       }
 
