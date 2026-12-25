@@ -37,7 +37,8 @@
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
  * that screen's: its route, and the body its code sends when nothing optional is filled in, but for the intervention's
- * behaviour, setting, start and decision, which are filled in because the lesson stage reads them. A second coach joins a
+ * behaviour, setting, start and decision, which are filled in because the lesson stage reads them, and the adherence,
+ * setting kind and notes of its close. A second coach joins a
  * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
  * behaviour). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
  * main since #3024, SIA-01; the control's own test pins that body). The names are added here before any class, where
@@ -907,7 +908,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
       deviations: '', deviation_reason: '', stop_change_reason: '', notes: 'fixture', actual_exposure: {},
     }, { method: 'PATCH' });
     expectStatus(closed, 200);
-    expect(closed.json.item).toMatchObject({ status: 'completed' });
+    expect(closed.json.item).toMatchObject({ status: 'completed', trained_context: 'controlled' });
     // The review form's body (app/coach/intervention-review/page.tsx): a first review replaces none.
     const reviewed = await call('coach-a', postReview, '/api/pilot/coach/intervention-review', {
       action: 'review_outcome', execution_id: executionId, expected_review_id: null, performance_result: 'improved', performance_notes: 'fixture',

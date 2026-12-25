@@ -245,6 +245,19 @@ describe('SIA-05: the intervention ledger is given what the lesson engine reads 
       .toEqual(['app/coach/intervention-protocols/page.tsx']);
     expect(CLIENT.filter((file) => sendsInBody(file, 'trained_task_context_key'))).toEqual(['app/coach/intervention-executions/page.tsx']);
     expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start'))).toEqual(['app/coach/intervention-executions/page.tsx']);
+    // The Work's correction names the start too, so the start form's own two ways to say it are pinned by their text.
+    const theWork = code('app/coach/intervention-executions/page.tsx');
+    expect(theWork).toContain("start.when === 'now' ? { started_ms_ago: 0 }");
+    expect(theWork).toContain("start.when === 'earlier' ? { actual_start: start.earlier }");
+  });
+
+  test('the live console sends the setting and the start time in both of its start bodies (SIA-05, #3072)', () => {
+    // It builds them in a function (startBody), a shape sendsInBody misses.
+    const liveConsole = code('components/SessionScriptLiveDelivery.tsx');
+    expect(liveConsole).toContain('trained_task_context_key: answers.setting');
+    expect(liveConsole).toContain('started_ms_ago: msAgo');
+    expect(liveConsole).toContain('actual_start: answers.earlier');
+    expect(liveConsole.match(/\.\.\.startBody\(/g)).toHaveLength(2);
   });
 });
 
