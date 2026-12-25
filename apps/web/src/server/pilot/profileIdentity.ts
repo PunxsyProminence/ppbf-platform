@@ -348,8 +348,7 @@ export interface FightCardInput {
  * family is given is the routes' job (coachNameForViewer in
  * profileCardSubject.ts): it comes from getCoachDisplayName, the reader every
  * other family screen uses, because the staff name this file is otherwise
- * handed (profileDb.staffDisplayName) can be the account id, or the id with
- * its first letter capitalised.
+ * handed (profileDb.staffDisplayName) keeps the login's digits.
  *
  * The card's coach portrait does not need the id: it is fetched by the card's
  * own subject from /api/pilot/profile/card/coach-photo, which finds the coach
@@ -381,9 +380,10 @@ export function cardSubjectQuery(
 }
 
 /**
- * The name a family is shown when the only name the platform has is the
- * account id itself (profileDb.staffDisplayName's fallback for a login with no
- * usable email stem). A parent's id is email-shaped (F-119). PROPOSED copy.
+ * The name shown when the platform has none: what profileDb.staffDisplayName
+ * answers, to every reader, for a login that gives no name (A-016). The check
+ * in buildFightCard stays as a second guard for a family: a parent's id is
+ * email-shaped (F-119). PROPOSED copy.
  */
 export const FAMILY_NAME_FLOOR = 'Gym member';
 

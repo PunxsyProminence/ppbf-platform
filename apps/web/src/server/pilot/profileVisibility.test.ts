@@ -341,8 +341,11 @@ describe('staff names come from what the platform actually knows', () => {
     expect(staffDisplayName('ray_nolan@example.org', 'acct-9', null)).toBe('Ray Nolan');
   });
 
-  it('falls back to the account id rather than inventing a name', () => {
-    expect(staffDisplayName(null, 'acct-9', null)).toBe('acct-9');
-    expect(staffDisplayName('12345@example.org', 'acct-9', null)).toBe('acct-9');
+  it('with no name to give, says "Gym member", never the account id (A-016)', () => {
+    expect(staffDisplayName(null, 'acct-9', null)).toBe('Gym member');
+    expect(staffDisplayName('@example.org', 'acct-9', null)).toBe('Gym member');
+    expect(staffDisplayName('12345@example.org', 'acct-9', null)).toBe('Gym member');
+    // A login that only repeats the id would print it with a capital letter.
+    expect(staffDisplayName('rnolan7@example.org', 'rnolan7', null)).toBe('Gym member');
   });
 });
