@@ -279,6 +279,10 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // over it, and a newer one always may.
   const clearanceReadSeq = useRef(0);
   const clearanceShownSeq = useRef(0);
+  // The newest end-date read that went unanswered past the wait. A return read sent before it was sent
+  // before the end date, so its late "cleared" is not shown. End-date reads are not held to this: they
+  // repeat every 30 seconds, and on a slower network that would throw every answer away.
+  const endDateOverdueSeq = useRef(0);
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
   const [holdAnsweredAt, setHoldAnsweredAt] = useState<number | null>(null);
@@ -326,7 +330,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const clearanceRead = readClearance(athleteId).then((reading) => {
       if (signal.aborted) return;
       clearTimeout(clearanceOverdue);
-      if (seq <= clearanceShownSeq.current) return;
+      if (seq <= clearanceShownSeq.current || seq < endDateOverdueSeq.current) return;
       clearanceShownSeq.current = seq;
       showClearance(reading, askedAt);
     });
@@ -352,7 +356,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       // comes later, is still shown.
       const overdue = setTimeout(() => {
         overdues.delete(overdue);
-        if (live && clearanceShownSeq.current < seq) setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
+        if (!live || clearanceShownSeq.current >= seq) return;
+        endDateOverdueSeq.current = seq;
+        setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       }, READ_WAIT_MS);
       overdues.add(overdue);
       void readClearance(athleteId).then((reading) => {

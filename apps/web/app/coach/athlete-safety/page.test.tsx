@@ -1663,6 +1663,29 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('✓cleared');
         });
 
+        test('a return read sent before the end date, answering late, does not put "cleared" back once the end-date read is overdue', async () => {
+          await advance(55_000);
+          clearanceReplies([25_000, until(FIRST_END)]);
+          await comeBack(); // 5 seconds before the end date; answers 20 seconds after it
+          await advance(5_000); // the end-date read goes out, and is never answered
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('▲unavailable');
+          expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
+        });
+
+        test('end-date reads that each take 50 seconds, longer than their repeat, are still shown', async () => {
+          const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
+          clearanceReplies([50_000, lapsed], [50_000, lapsed], [50_000, lapsed]);
+          await advance(60_000);
+          await advance(30_000);
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
         test('an older end-date read answering late does not put "cleared" back once a newer return read is overdue', async () => {
           clearanceReplies([25_000, until('2026-12-01 17:00:00+00')]);
           await advance(60_000);
