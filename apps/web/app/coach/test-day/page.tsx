@@ -138,9 +138,10 @@ function readPending(): PendingByDate {
     if (typeof window === 'undefined') return {};
     const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Record<string, Partial<Pending> | null> | null;
     // A record from before dates were kept has no date to match, so it is not reused. Every answer
-    // that settles a save removes its entry, so one still stored here was never answered.
+    // that settles a save removes its entry, so one still stored here was never answered. A date after
+    // today is kept: this device's clock can have moved back, and a dropped key could save twice.
     return Object.fromEntries(Object.entries(parsed ?? {})
-      .filter(([day, entry]) => isRecordableDay(day) && typeof entry?.key === 'string' && entry.key !== '')
+      .filter(([day, entry]) => isCompleteDay(day) && day >= FIRST_DAY && typeof entry?.key === 'string' && entry.key !== '')
       .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true }]));
   } catch {
     return {};
@@ -188,10 +189,11 @@ function isCompleteDay(value: string): boolean {
   return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
+const FIRST_DAY = '2000-01-01';
 /** The dates the server records for (testDay.ts parseTestDate): 2000-01-01 to today at the gym. */
 function isRecordableDay(value: string): boolean {
   const today = gymDayIso();
-  return isCompleteDay(value) && value >= '2000-01-01' && (!today || value <= today);
+  return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
 }
 
 function TestDayForm() {
@@ -202,7 +204,9 @@ function TestDayForm() {
   const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
   const pending = useRef<PendingByDate>(readPending());
-  const [unanswered, setUnanswered] = useState<string[]>(() => unansweredIn(readPending()));
+  const [held, setHeld] = useState<string[]>(() => unansweredIn(readPending()));
+  // One after today by this device's clock stays held, but is not opened on or named until it can be saved.
+  const unanswered = held.filter(isRecordableDay);
   // The earliest unanswered date first; finishing or changing it is the coach's choice.
   const [date, setDate] = useState(() => unanswered[0] ?? gymDayIso() ?? '');
   // The date is still the unanswered one the page opened on, not one the coach chose.
@@ -214,7 +218,7 @@ function TestDayForm() {
     else delete next[day];
     pending.current = next;
     writePending(next);
-    setUnanswered(unansweredIn(next));
+    setHeld(unansweredIn(next));
   };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until

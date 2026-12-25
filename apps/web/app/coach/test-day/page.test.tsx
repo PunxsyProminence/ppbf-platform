@@ -563,6 +563,42 @@ describe('the save key belongs to one test date', () => {
     expect(sent()).toHaveLength(0);
   });
 
+  test('a device clock that moves back and is put right never loses an unanswered key', async () => {
+    const clock = (day: string) => jest.useFakeTimers({ now: new Date(`${day}T16:00:00Z`), advanceTimers: true });
+    const reopen = async () => {
+      const page = render(<TestDayPage />);
+      await act(async () => {});
+      return page;
+    };
+    try {
+      clock('2026-09-10');
+      saveAnswers = [new Error('network')];
+      let page = await reopen();
+      type('Ana Boxer: Height (cm)', '151.4');
+      await pressSave();
+      page.unmount();
+      clock('2026-09-08');
+      page = await reopen();
+      // Not a date this device can save on now, so it is neither opened on nor named; another date saves.
+      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-08');
+      expect(line()).toBe('');
+      type('Ben Boxer: Height (cm)', '140');
+      await pressSave();
+      page.unmount();
+      clock('2026-09-10');
+      await reopen();
+      expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-10');
+      expect(line()).toMatch(/^The test date is set to 0?9\/10\/2026\./);
+      type('Ana Boxer: Height (cm)', '151.4');
+      await pressSave();
+      const [first, other, retry] = sent();
+      expect(other.date).toBe('2026-09-08');
+      expect(retry).toEqual(first);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('with two unanswered dates a reload opens on the earliest and names the other', async () => {
     window.sessionStorage.setItem('ppbf.testDay.pendingSave', JSON.stringify({
       '2026-09-02': { key: 'key-b', uncertain: true }, '2026-09-01': { key: 'key-a', uncertain: true },
