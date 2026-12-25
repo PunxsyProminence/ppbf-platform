@@ -318,7 +318,7 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
   // The same engine; the fingerprint now covers more of what it runs (#2987 review F3, round 2).
   'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
   // A pair in full agreement keeps the standing of its last window in which kappa had a value (SIA-20 ruling).
-  'tiers@3': '48c754d6de4dd070d55e2f59f345d49b142b161a7930075b7276502e26bc86ff',
+  'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
 });
 export const PATTERN_ENGINE_VERSION = 'tiers@3';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;

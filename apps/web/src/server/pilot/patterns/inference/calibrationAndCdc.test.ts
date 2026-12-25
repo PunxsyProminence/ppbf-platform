@@ -165,9 +165,14 @@ describe('coach-pair calibration', () => {
     });
 
     test('the windows are taken in time order, whatever order the readings came in', () => {
-      const reversed = (record: string) => assessPairCalibration([...readingsOf(record)].reverse(), bar).get(pairKey('coach-a', 'coach-b'));
-      expect(reversed(`SA${'P'.repeat(40)}`)?.calibrated).toBe(true);
-      expect(reversed(`AS${'P'.repeat(40)}`)?.calibrated).toBe(false);
+      // The oldest judgment's two readings arrive almost last.
+      const late = (record: string) => {
+        const readings = readingsOf(record);
+        const shuffled = [...readings.slice(2, -2), ...readings.slice(0, 2), ...readings.slice(-2)];
+        return assessPairCalibration(shuffled, bar).get(pairKey('coach-a', 'coach-b'));
+      };
+      expect(late(`SA${'P'.repeat(40)}`)?.calibrated).toBe(true);
+      expect(late(`AS${'P'.repeat(40)}`)?.calibrated).toBe(false);
     });
 
     test('keeping a standing does not excuse too few judgments', () => {

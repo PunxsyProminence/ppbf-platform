@@ -318,10 +318,11 @@ export function assessObserverReliability(
 // POOLED COUNT, RECENT AGREEMENT (R4, "a pair falls below": Overwatch
 // 2026-10-21, "Use BOTH"). The pair needs the bar's number of paired
 // judgments over its whole record, and its LATEST that-many judgments must
-// meet the agreement and kappa bars. A long good record therefore cannot
-// carry a pair that has drifted apart lately, and a pair that agrees again
-// over its latest judgments is calibrated again. A judgment's time is the
-// later of the two coaches' readings of that attempt.
+// meet the agreement and kappa bars (full agreement, below, is the one
+// exception). A long good record therefore cannot carry a pair that has
+// drifted apart lately, and a pair whose latest judgments meet the bars again
+// is calibrated again. A judgment's time is the later of the two coaches'
+// readings of that attempt.
 //
 // FULL AGREEMENT (SIA-20; Overwatch 2026-12-24, PR #3002 comment 8036829339).
 // When the latest judgments all hold one answer from both coaches, kappa has no
