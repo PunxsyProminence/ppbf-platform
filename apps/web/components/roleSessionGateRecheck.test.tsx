@@ -159,7 +159,8 @@ describe('a session-change notice', () => {
     await asked[1].answer(200, OTHER_COACH);
     // What the last person picked is not left for the next one.
     expect(window.sessionStorage.getItem('ppbf.parent.chosenChild')).toBeNull();
-    await fromOtherTab('changed');
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
     await asked[2].answer(200, OTHER_COACH);
     expectGone();
     expect(documentLoadCount()).toBe(2);
@@ -170,6 +171,7 @@ describe('a session-change notice', () => {
     await fromOtherTab('start:x');
     await asked[0].answer(200, COACH);
     expectGone();
+    expect(documentLoadCount()).toBe(0);
     await fromOtherTab('end:x');
     await asked[1].answer(200, { authenticated: false });
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');

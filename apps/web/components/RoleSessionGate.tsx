@@ -179,7 +179,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       // Somebody else, or the same person in another gym, or no way to tell. A
       // new document, not a soft navigation: nothing the page read for the last
       // person survives it.
-      if (pageOf.current !== null && (!resolution.identity || resolution.identity !== pageOf.current)) {
+      if (pageOf.current !== null && resolution.identity !== pageOf.current) {
         drawn.current = null;
         show('checking', false);
         clearRoleSession();
