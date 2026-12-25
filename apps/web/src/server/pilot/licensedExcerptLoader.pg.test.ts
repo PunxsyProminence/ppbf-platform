@@ -268,7 +268,7 @@ beforeEach(async () => {
 afterAll(async () => {
   const { closePool } = await import('./db');
   await closePool();
-  if (workDir) await fs.rm(workDir, { recursive: true, force: true });
+  if (workDir) await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
   await new Promise<void>((resolve) => {
     let done = false;
     const finish = () => {
