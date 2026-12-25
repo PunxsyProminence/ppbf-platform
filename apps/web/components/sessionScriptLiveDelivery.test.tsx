@@ -1222,7 +1222,7 @@ describe('logging an intervention against this run', () => {
 
     it('asks the server for no decision details, whichever athlete is picked', async () => {
       const fetchMock = await openPanel({
-        athletes: () => jsonResponse({ athletes: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-2', full_name: 'Sam Q.' }] }),
+        athletes: () => jsonResponse({ items: [...DEFAULT_LOG_ATHLETES, { athlete_id: 'ath-2', full_name: 'Sam Q.' }] }),
       });
       await pick('Athlete', 'ath-2');
       const asked = fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/shadow/decisions'));
