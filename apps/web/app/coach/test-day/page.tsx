@@ -437,7 +437,7 @@ function TestDayForm() {
         {roster && unanswered.includes(date) ? (
           <p className="t-body">
             {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
-              + 'enter its numbers again and press Save test day. For another day, change the test date first.'}
+              + 'enter its numbers again and press Save test day. For another day, or if this date was a mistake, change the test date first.'}
           </p>
         ) : null}
         {roster && openedOnUnanswered && !unanswered.includes(date) ? (

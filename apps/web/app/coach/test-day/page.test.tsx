@@ -515,6 +515,7 @@ describe('the save key belongs to one test date', () => {
     expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe('2026-09-01');
     expect(sent()).toHaveLength(1);
     expect(line()).toMatch(/^The test date is set to 0?9\/0?1\/2026\. An earlier press for it got no answer and may have saved\./);
+    expect(line()).toMatch(/For another day, or if this date was a mistake, change the test date first\.$/);
     // The coach picks no date: the retry is the held save, never a second one on today.
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
@@ -537,6 +538,7 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-03');
     expect(line()).toMatch(/0?9\/0?1\/2026, 0?9\/0?2\/2026 got no answer .* choose each of those test dates/);
+    expect(line()).toMatch(/If you chose that date by mistake, do not save on it again\.$/);
   });
 
   test('a conflict on the date the page opened on names that date, and the page still says the box is set to it', async () => {
