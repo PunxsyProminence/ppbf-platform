@@ -91,6 +91,52 @@ test('refuses to assign the athlete role (audit CL-A5)', async () => {
   expect(mockUpsertMembership).not.toHaveBeenCalled();
 });
 
+// Audit F-04, App Overwatch on #3012.
+test.each([
+  ['switched on', 'parent', true],
+  ['switched off', 'parent', false],
+  ['with spaces around the role', ' parent ', true],
+])('refuses to assign the parent role, %s', async (_label, role, activeFlag) => {
+  const response = await POST(new NextRequest(
+    'http://localhost/api/pilot/platform/organizations/memberships',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organization_id: 'org-1',
+        account_id: 'coach-account',
+        role,
+        active_flag: activeFlag,
+      }),
+    },
+  ));
+
+  expect(response.status).toBe(403);
+  await expect(response.json()).resolves.toEqual({
+    error: "Forbidden: the platform account does not set the parent role. Guardian invites are made by the gym's organization admin.",
+  });
+  expect(mockUpsertMembership).not.toHaveBeenCalled();
+});
+
+test.each(['organization_admin', 'admin', 'coach', 'volunteer', 'staff'])('still assigns %s', async (role) => {
+  const response = await POST(new NextRequest(
+    'http://localhost/api/pilot/platform/organizations/memberships',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organization_id: 'org-1',
+        account_id: 'coach-account',
+        role,
+        active_flag: true,
+      }),
+    },
+  ));
+
+  expect(response.status).toBe(200);
+  expect(mockUpsertMembership).toHaveBeenCalledWith('coach-account', 'org-1', role, true);
+});
+
 test('a session that did not sign in with Microsoft is refused, and no membership is written', async () => {
   mockRequirePrincipal.mockRejectedValue(new Error('Forbidden: Microsoft-authenticated session required'));
 
