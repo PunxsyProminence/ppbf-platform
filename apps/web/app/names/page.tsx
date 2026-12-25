@@ -15,7 +15,7 @@ import { getOperatingOrganizationProfileOrNull } from '@/src/server/pilot/organi
  * internet, so it takes the stricter option. Members only: athlete, parent,
  * coach and gym admin, the same list the route enforces -- see
  * app/api/pilot/wall-of-names/route.ts. Any other role is sent to its own home
- * rather than shown a wall that "did not load".
+ * when the page opens, rather than shown a wall that "did not load".
  */
 export async function generateMetadata(): Promise<Metadata> {
   // The gym's legal name, from its stored profile (lane L31); left out if it cannot be read.

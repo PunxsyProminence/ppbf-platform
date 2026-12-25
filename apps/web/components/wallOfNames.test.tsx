@@ -247,6 +247,18 @@ describe('the names come down when the session may have changed', () => {
     expect(screen.getByText('The wall did not load')).toBeTruthy();
   });
 
+  it.each([
+    ['the tab was hidden', () => show('hidden')],
+    ['a sign-out began', () => void changingSession(new Promise<void>(() => {}))],
+  ])('drops an answer that arrives after %s, with no newer read out', async (_what, happen) => {
+    await openWall();
+    act(() => window.dispatchEvent(new Event('focus')));
+    act(() => happen());
+    expect(waiting).toHaveLength(2);
+    await answer(1, allowed);
+    noNames();
+  });
+
   it('waits for a sign-out to end before it asks again', async () => {
     await openWall();
     let finish!: () => void;
@@ -306,6 +318,12 @@ describe('the names come down when the session may have changed', () => {
       expect(page?.style.minHeight).toBe('4000px');
 
       await answer(2, allowed);
+      expect(page?.style.minHeight).toBe('');
+
+      // A refusal lets the room go too, so its message is not left off screen.
+      act(() => window.dispatchEvent(new Event('focus')));
+      expect(page?.style.minHeight).toBe('4000px');
+      await answer(3, refused);
       expect(page?.style.minHeight).toBe('');
     } finally {
       height.mockRestore();
