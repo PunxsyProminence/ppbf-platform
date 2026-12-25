@@ -400,7 +400,7 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     expect(cleared.text).toEqual(['0.5 cleared #1', '21 unavailable']);
     for (const earlier of [SILENT, reply(20, 5, { fail: true })]) {
       const words = await wordsAtLastRead({ dur: 41e3, returns: [10e3, 20e3, 40e3], tl: [at(-1e6, 'cleared')], lat: replies([earlier, refused(1, 403), SILENT]) });
-      expect(words).toContain('Your account cannot read this athlete’s clearance. Unknown is not cleared.');
+      expect(words).toContain('Your account cannot read this athlete’s clearance right now. Unknown is not cleared.');
       expect(words).not.toMatch(/could not be read|not checked since|since /);
     }
   });
@@ -420,12 +420,36 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     expect(text).toEqual(['0.5 cleared #1', '12.5 not_cleared #3', '18 unavailable']);
   });
 
+  test('a second refusal counts too, though its read was sent before the first one came back', async () => {
+    const { text } = await play({
+      dur: 60e3, returns: [8e3, 10e3, 20e3], tl: [at(-1e6, 'cleared'), at(5, 'not_cleared')], lat: replies([refused(4, 403), refused(20, 403)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '12 unavailable', '20.5 not_cleared #4', '30 unavailable']);
+  });
+
+  test('a failed read after it brings back no "not checked since" from before it', async () => {
+    const words = await wordsAtLastRead({
+      dur: 41e3, returns: [10e3, 20e3, 40e3], tl: [at(-1e6, 'cleared')], lat: replies([refused(1, 403), reply(1, 0, { fail: true })]),
+    });
+    expect(words).toContain('Clearance could not be read just now.');
+    expect(words).not.toContain('not checked since');
+  });
+
   test('refused at the end date, it is asked about again, and comes back when a later read is let in', async () => {
     const { text, sent } = await play({
       dur: 150e3, returns: [], tl: [START, at(59, 'cleared')], lat: replies([refused(1, 401), refused(1, 401)]),
     });
     expect(text).toEqual(['0.5 cleared #1', '61 unavailable', '120.5 cleared #4']);
     expect(sent).toBe('R0 E60 E90 E120');
+  });
+
+  test('the page does not wait for a read that can no longer count: it asks at the next half minute', async () => {
+    // The "cleared" of 110 is held back for the newer reads. The read of 90 is refused at 112; that of 95 stays silent.
+    const { text, sent } = await play({
+      dur: 160e3, returns: [95e3], tl: [START, at(59, 'cleared')], lat: replies([reply(50, 1), refused(22, 403), SILENT]),
+    });
+    expect(sent).toBe('R0 E60 E90 R95 E120');
+    expect(text).toEqual(['0.5 cleared #1', '75 unavailable', '120.5 cleared #5']);
   });
 
   test('refused while a "cleared" is being confirmed: neither "cleared" is shown', async () => {

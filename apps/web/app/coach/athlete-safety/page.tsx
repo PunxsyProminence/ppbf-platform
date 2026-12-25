@@ -378,8 +378,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   /** A refused read, whatever is on screen: a refusal has no server time, so it cannot be placed before an answer. */
   const clearanceRefused = useCallback((answer: ClearanceReading, endsAt: string | null) => {
     refusedSeq.current = newestRead.current.seq;
+    // Nor is any of them waited for before the page asks again.
     slowReply.current = 0;
-    clearanceWaitingSince.current = null;
+    setClearanceAnsweredAt(null);
     // The end date is kept, not shown, so the page still asks again at it.
     showClearance({ ...answer, ends_at: endsAt ?? shownClearance.current?.ends_at ?? null });
   }, [showClearance]);
@@ -483,8 +484,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         clearTimeout(overdue);
         reads.overdues.delete(overdue);
         read.out = false;
-        if (!reads.live || read.seq <= refusedSeq.current) return;
+        if (!reads.live) return;
         if (answer.refused) clearanceRefused(answer, endsAt);
+        else if (read.seq <= refusedSeq.current) return;
         else if (answer.clearance === 'unavailable') unread();
         else if (landClearance(read, answer)) void send(null, READ_WAIT_MS);
       });
@@ -564,7 +566,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
               {reading.refused === 'signed_out'
                 ? 'Your session has ended. Sign in again to see this clearance.'
-                : 'Your account cannot read this athlete’s clearance.'}{' '}
+                : 'Your account cannot read this athlete’s clearance right now.'}{' '}
               Unknown is not cleared.
             </p>
           )}
@@ -574,7 +576,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
               depends on it.
             </p>
           )}
-          {reading.clearance === 'unavailable' && !reading.refused && clearanceAnsweredAt !== null && (
+          {reading.clearance === 'unavailable' && clearanceAnsweredAt !== null && (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">{notCheckedSince('Clearance', clearanceAnsweredAt)}</p>
           )}
         </div>
