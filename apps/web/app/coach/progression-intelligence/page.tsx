@@ -1711,8 +1711,8 @@ export default function CoachProgressionIntelligencePage() {
                 ) : gaps.length === 0 ? (
                   <p className="t-body text-[color:var(--bone-300)]">No gaps identified yet.</p>
                 ) : (<>
-                  {startDays.unreadable ? (
-                    <p role="status" data-surface="kiosk" className="t-body text-[color:var(--bone-300)]">The start days could not be read.</p>
+                  {startDays.notice ? (
+                    <p role="status" data-surface="kiosk" className="t-body text-[color:var(--bone-300)]">{startDays.notice}</p>
                   ) : null}
                   {gaps.map((gap) => (
                     <div key={gap.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">

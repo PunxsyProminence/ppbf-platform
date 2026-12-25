@@ -4,8 +4,10 @@
 // what it sends, and that it never shows a day, or lets go, before a definite answer and a read made after it.
 
 import '@testing-library/jest-dom';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TextEncoder } from 'node:util';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
@@ -28,6 +30,8 @@ const refused = (status: number, code?: string, error = 'words'): Reply => ({ st
 let reads: Reply[];
 let writes: Reply[];
 let account: string | null;
+/** Who the GET says read; the signed-in account unless a test says otherwise. */
+let readBy: string | null | undefined;
 let sent: Body[];
 let readUrls: string[];
 let sessions: number;
@@ -40,9 +44,16 @@ beforeEach(() => {
   reads = [items(item())];
   writes = [applied('2026-12-05')];
   account = ME;
+  readBy = undefined;
   sent = [];
   readUrls = [];
   sessions = 0;
+  window.sessionStorage.clear();
+  // jsdom has neither; every browser this app supports has both.
+  globalThis.TextEncoder ??= TextEncoder as typeof globalThis.TextEncoder;
+  Object.defineProperty(globalThis.crypto, 'subtle', { configurable: true, value: {
+    digest: async (_name: string, data: Uint8Array) => new Uint8Array(createHash('sha256').update(data).digest()).buffer,
+  } });
   let made = 0;
   Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: () => `request-${made += 1}` });
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -64,6 +75,10 @@ beforeEach(() => {
       });
     }
     const answer = await reply;
+    if (init?.method !== 'POST' && typeof answer === 'object' && answer.status === 200) {
+      const id = readBy === undefined ? account : readBy;
+      answer.body = { ...(answer.body as Body), ...(id === null ? {} : { read_by_account_id: id }) };
+    }
     if (answer === 'dropped') throw new TypeError('network');
     return { ok: answer.status < 400, status: answer.status, json: async () => answer.body } as Response;
   }) as unknown as typeof fetch;
@@ -79,7 +94,7 @@ function Card({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?:
   const startDays = useGapStartDays(athleteId, gaps);
   return (
     <>
-      {startDays.unreadable ? <p>unreadable</p> : null}
+      {startDays.notice ? <p data-testid="notice">{startDays.notice}</p> : null}
       <GapStartDayControl gapId="gap-1" gapName="Load up" startDays={startDays} />
       <GapStartDayControl gapId="gap-2" gapName="Second" startDays={startDays} />
     </>
@@ -89,6 +104,7 @@ function Card({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?:
 const pass = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 const field = () => screen.getByLabelText('First day the work was done: Load up') as HTMLInputElement;
 const saveButton = () => screen.getByRole('button', { name: 'Save start day: Load up' });
+const notice = () => screen.queryByTestId('notice')?.textContent ?? null;
 const line = () => screen.getByRole('status').textContent;
 
 async function show(props: { athleteId?: string; gaps?: unknown[] } = {}) {
@@ -156,6 +172,7 @@ test('from the send until the re-read, the old day is gone and the control is of
   await saveDay();
   const held = () => {
     expect(line()).toBe('Reading...');
+    expect(field().value).toBe('');
     expect(field()).toBeDisabled();
     expect(saveButton()).toBeDisabled();
   };
@@ -191,6 +208,7 @@ test('past the bound: said so, no day, and the control stays off through later r
   expect(sent).toHaveLength(1 + RESEND_WAITS_MS.length);
   expect(RESEND_WAITS_MS.reduce((sum, wait) => sum + wait, 0)).toBeGreaterThan(60_000);
   expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+  expect(field().value).toBe('');
   view.rerender(<Card gaps={[{}]} />);
   await pass();
   expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
@@ -234,7 +252,7 @@ test('another account signed in elsewhere: the server refuses the first send, an
   account = 'acct-made-up-2';
   await saveDay();
   expect(sent[0].made_by_account_id).toBe(ME);
-  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(notice()).toBe('The signed-in account changed. Reload to check the start day.');
   cleanup();
 
   writes = ['dropped'];
@@ -244,8 +262,57 @@ test('another account signed in elsewhere: the server refuses the first send, an
   account = 'acct-made-up-2';
   await pass(120_000);
   expect(sent).toHaveLength(2);
-  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(notice()).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(window.sessionStorage).toHaveLength(0);
 });
+
+test('the save is made as the account whose read is on screen, whoever is signed in by then', async () => {
+  readBy = ME;
+  account = 'acct-made-up-2';
+  await show();
+  await saveDay();
+  expect(sent[0].made_by_account_id).toBe(ME);
+});
+
+test('a later read by another account ends the page: nothing typed before is saved as theirs', async () => {
+  const view = await show();
+  fireEvent.change(field(), { target: { value: '2026-12-05' } });
+  account = 'acct-made-up-2';
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  expect(notice()).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+// Fix order 8073262738, item 2: what proves the session or the access is gone clears every gap, not only the one saved.
+test.each([
+  ['a 401 on the save', refused(401), undefined, 'Your sign-in has ended. Sign in again, then reload to check the start day.'],
+  ['a 403 on the save', refused(403), undefined, 'Your account cannot open these start days. Reload to check.'],
+  ['a save made by another account', refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT'), undefined, 'The signed-in account changed. Reload to check the start day.'],
+  ['a 401 on a read', undefined, refused(401), 'Your sign-in has ended. Sign in again, then reload to check the start day.'],
+  ['a 403 on a read', undefined, refused(403), 'Your account cannot open these start days. Reload to check.'],
+] as Array<[string, Reply | undefined, Reply | undefined, string]>)(
+  '%s takes every gap’s day off the page, and nothing is read or sent after it', async (_name, write, reread, words) => {
+    reads = [items(item(), item({ gap_id: 'gap-2', start_day: '2026-12-04', start_day_version: 1 }))];
+    const view = await show();
+    expect(document.body.textContent).toContain('December 4');
+    if (write) {
+      writes = [write];
+      await saveDay();
+    } else {
+      reads = [reread!];
+      view.rerender(<Card gaps={[{}]} />);
+      await pass();
+    }
+    expect(notice()).toBe(words);
+    expect(document.body.textContent).toBe(words);
+    expect(screen.queryByRole('button')).toBeNull();
+    const [readsSoFar, sentSoFar] = [readUrls.length, sent.length];
+    view.rerender(<Card athleteId="ath-2" gaps={[{}]} />);
+    await pass(120_000);
+    expect([readUrls.length, sent.length]).toEqual([readsSoFar, sentSoFar]);
+  },
+);
 
 test('no answer about who is signed in: nothing is sent again until there is one', async () => {
   writes = ['dropped', applied('2026-12-05')];
@@ -277,7 +344,7 @@ test('a pending change hides the day and is read again after 3, 6 and 12 seconds
   expect(line()).toMatch(/^Start day: /);
   await pass(120_000);
   expect(readUrls).toHaveLength(4);
-  expect(sessions).toBe(1);
+  expect(sessions).toBe(0);
 });
 
 test('those reads never wait more than 30 seconds', async () => {
@@ -314,7 +381,7 @@ test('those reads go on after one that failed, stop on a refusal, and stop when 
   reads = [pending, 'dropped', pending, refused(404)];
   await show();
   await pass(3_000);
-  expect(screen.getByText('unreadable')).toBeInTheDocument();
+  expect(notice()).toBe('The start days could not be read.');
   await pass(6_000 + 12_000);
   expect(readUrls).toHaveLength(4);
   await pass(120_000);
@@ -376,6 +443,26 @@ test.each([['on another athlete', true], ['here, with another change pending', f
     expect(line()).toBe('Start day: December 8, 2026.');
   },
 );
+
+test('a conflict met on return by another pending change is still said on the visit after that', async () => {
+  let answer!: (reply: { status: number; body: unknown }) => void;
+  writes = [new Promise((resolve) => { answer = resolve; })];
+  const view = await show();
+  await saveDay();
+  const visitTo = async (athleteId: string) => {
+    view.rerender(<Card athleteId={athleteId} gaps={athleteId === 'ath-1' ? [{}] : []} />);
+    await pass();
+  };
+  await visitTo('ath-2');
+  await act(async () => { answer({ status: 409, body: { code: 'START_DAY_VERSION_CONFLICT', start_day_version: 1 } }); });
+  reads = [items(item({ change_pending: true, start_day_version: 1 }))];
+  await visitTo('ath-1');
+  expect(line()).toBe('A start-day change is pending confirmation.');
+  await visitTo('ath-2');
+  reads = [items(item({ start_day: '2026-12-08', start_day_version: 2 }))];
+  await visitTo('ath-1');
+  expect(line()).toMatch(/^The start day was changed since .* Start day: December 8/);
+});
 
 test('coming back to an athlete shows nothing until a new read, even with no save made', async () => {
   reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), 'hangs'];
@@ -508,7 +595,7 @@ test('either 409 settles a re-send too', async () => {
   await show();
   await saveDay();
   await pass(RESEND_WAITS_MS[0]);
-  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+  expect(notice()).toBe('The signed-in account changed. Reload to check the start day.');
   await pass(120_000);
   expect(sent).toHaveLength(4);
 });
@@ -522,16 +609,12 @@ test('leaving the page ends the re-sends', async () => {
   expect(sent).toHaveLength(1);
 });
 
-test.each([
-  [401, 'Your sign-in has ended. Nothing changed. Sign in again, then reload.'],
-  [403, 'The request was refused. Nothing changed. Reload to check.'],
-  [404, 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.'],
-])('a %i on the first send is said, and is not read over', async (status, words) => {
-  reads = [items(item()), refused(status)];
-  writes = [refused(status)];
+test('a 404 on the first send is said, and is not read over', async () => {
+  reads = [items(item()), refused(404)];
+  writes = [refused(404)];
   await show();
   await saveDay();
-  expect(line()).toBe(words);
+  expect(line()).toBe('This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.');
   expect(readUrls).toHaveLength(1);
   expect(saveButton()).toBeDisabled();
 });
@@ -605,9 +688,163 @@ test('nothing is offered for a gap the server did not list, and with no gaps not
   expect(readUrls).toEqual([]);
 });
 
-test('when the page cannot tell who is signed in, it says so and saves nothing', async () => {
+test('when the page cannot tell who is signed in, or make a request id, it says which, and saves nothing', async () => {
   account = null;
   await show();
   expect(field()).toBeDisabled();
   expect(line()).toMatch(/^This page could not check who is signed in/);
+  cleanup();
+
+  account = ME;
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: undefined });
+  const getRandomValues = globalThis.crypto.getRandomValues;
+  Object.defineProperty(globalThis.crypto, 'getRandomValues', { configurable: true, value: undefined });
+  await show();
+  expect(field()).toBeDisabled();
+  expect(line()).toBe('This browser cannot save a start day. Use a newer one.');
+  Object.defineProperty(globalThis.crypto, 'getRandomValues', { configurable: true, value: getRandomValues });
+});
+
+describe('a change with no answer, after a reload (design section 3)', () => {
+  /** What a reload is to this control: a new mount over the same sessionStorage. */
+  async function reload() {
+    cleanup();
+    return show();
+  }
+  const kept = () => Object.entries({ ...window.sessionStorage });
+
+  test('the record holds only the listed fields, under a tag that is not the account id, and a definite answer clears it', async () => {
+    let answer!: (reply: { status: number; body: unknown }) => void;
+    writes = [new Promise((resolve) => { answer = resolve; })];
+    await show();
+    await saveDay();
+    expect(kept()).toHaveLength(1);
+    const [key, value] = kept()[0];
+    expect(Object.keys(JSON.parse(value)).sort()).toEqual(['day', 'expected_start_day_version', 'gap_id', 'request_id', 'sent_at']);
+    expect(key + value).not.toContain(ME);
+    expect(key).toMatch(/^ppbf\.gapStartDay\.[0-9a-f]{64}\.ath-1\/gap-1$/);
+    await act(async () => { answer(await (applied('2026-12-05') as { status: number; body: unknown })); });
+    expect(kept()).toEqual([]);
+  });
+
+  test.each([['a correction', '2026-12-05'], ['a removal', null]])('%s is said to be unconfirmed, and the same request is sent again', async (_name, day) => {
+    reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+    writes = ['dropped'];
+    await show();
+    if (day === null) {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove start day: Load up' }));
+      await pass();
+    } else await saveDay(day);
+
+    let answer!: (reply: { status: number; body: unknown }) => void;
+    writes = [new Promise((resolve) => { answer = resolve; })];
+    await reload();
+    expect(line()).toBe('An earlier change to this start day was not confirmed. Sending it again...');
+    expect(document.body.textContent).not.toContain('December 2');
+    expect(field()).toBeDisabled();
+    expect(field().value).toBe('');
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+
+    reads = [items(item({ start_day: day, start_day_version: 2, start_day_changed: true }))];
+    await act(async () => { answer(await (applied(day, 2) as { status: number; body: unknown })); });
+    expect(line()).toBe(day === null ? 'Start day removed.' : 'Start day: December 5, 2026 (changed).');
+    expect(kept()).toEqual([]);
+  });
+
+  test('still no answer: the coach can send it again, or check the stored day, which lets the change go', async () => {
+    reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    await reload();
+    await pass(120_000);
+    expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+    const before = sent.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Send it again: Load up' }));
+    await pass();
+    expect(sent).toHaveLength(before + 1);
+    expect(sent[before]).toEqual(sent[0]);
+    expect(line()).toBe('An earlier change to this start day was not confirmed. Sending it again...');
+    expect(screen.queryByRole('button', { name: /^Check the stored day/ })).toBeNull();
+    await pass(120_000);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check the stored day: Load up' }));
+    await pass();
+    expect(line()).toBe('Start day: December 2, 2026.');
+    expect(field()).toBeEnabled();
+    const settled = sent.length;
+    await reload();
+    expect(sent).toHaveLength(settled);
+    expect(line()).toBe('Start day: December 2, 2026.');
+  });
+
+  test('a refusal of the resumed send settles nothing: the original may still land', async () => {
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    writes = [refused(400, 'START_DAY_IN_FUTURE')];
+    await reload();
+    expect(line()).toMatch(/^An earlier change/);
+    expect(kept()).toHaveLength(1);
+  });
+
+  test('two gaps each keep their own record, and both are sent again', async () => {
+    reads = [items(item(), item({ gap_id: 'gap-2' }))];
+    writes = ['dropped'];
+    await show();
+    await saveDay('2026-12-05');
+    fireEvent.change(screen.getByLabelText('First day the work was done: Second'), { target: { value: '2026-12-06' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save start day: Second' }));
+    await pass();
+    expect(kept()).toHaveLength(2);
+    await reload();
+    expect(sent.slice(2).map((body) => [body.gap_id, body.day]).sort()).toEqual([['gap-1', '2026-12-05'], ['gap-2', '2026-12-06']]);
+  });
+
+  test('a different account drops it and sends nothing; a sign-in that only ended keeps it', async () => {
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    reads = [refused(401)];
+    await reload();
+    expect(kept()).toHaveLength(1);
+    reads = [items(item())];
+    account = 'acct-made-up-2';
+    await reload();
+    await pass(120_000);
+    expect(sent).toHaveLength(1);
+    expect(kept()).toEqual([]);
+  });
+
+  test('a record that cannot be read, or for a gap no longer listed, is dropped and not sent', async () => {
+    writes = ['dropped'];
+    await show();
+    await saveDay();
+    const [key, value] = kept()[0];
+    reads = [items(item({ gap_id: 'gap-2' }))];
+    await reload();
+    expect(kept()).toEqual([]);
+    reads = [items(item())];
+    for (const bad of ['not json', JSON.stringify({ ...JSON.parse(value), request_id: 5 })]) {
+      window.sessionStorage.setItem(key, bad);
+      await reload();
+      expect(kept()).toEqual([]);
+    }
+    expect(sent).toHaveLength(1);
+  });
+
+  test('with storage or the tag unavailable the save is still sent', async () => {
+    const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+    await show();
+    await saveDay();
+    expect(sent).toHaveLength(1);
+    setItem.mockRestore();
+    cleanup();
+    Object.defineProperty(globalThis.crypto, 'subtle', { configurable: true, value: undefined });
+    await show();
+    await saveDay();
+    expect(sent).toHaveLength(2);
+    expect(kept()).toEqual([]);
+  });
 });

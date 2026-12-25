@@ -13,6 +13,7 @@ export const runtime = 'nodejs';
 
   POST sets, changes or clears it. GET is what the control on the gap's card reads: the start-day
   fields only, for the gaps that can take one. No reading, outcome or verdict is on this route.
+  GET also names the account that read (the caller's own), so the page saves as the account whose read it shows.
 
   WHO: staff of the athlete's gym. The organization is the session's, never the body's. An athlete or
   gap in another gym, one that is not there and one that was deleted all answer the same hidden not-found.
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest) {
       await assertActorCanAccessAthlete(principal, athleteId);
       return readGapStartDays(principal.organizationId, athleteId);
     });
-    return items ? NextResponse.json({ items }) : hiddenNotFound();
+    return items ? NextResponse.json({ items, read_by_account_id: principal.accountId }) : hiddenNotFound();
   } catch (error) {
     return jsonError(error);
   }

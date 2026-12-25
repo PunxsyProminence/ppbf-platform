@@ -149,7 +149,7 @@ test('a gap that can take a start day carries its control, showing the stored da
       ? { ok: true, status: 200, json: async () => ({ items: [{
         gap_id: GAP.gap_id, evaluation_day: '2026-12-01', start_day: '2026-12-05', start_day_version: 1,
         start_day_changed: false, can_record_start_day: true, change_pending: false,
-      }] }) } as Response
+      }], read_by_account_id: 'acct-made-up' }) } as Response
       : base(input, init)
   )));
 

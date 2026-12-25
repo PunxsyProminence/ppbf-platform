@@ -279,6 +279,8 @@ describe('a coach of the gym', () => {
   test('an organization admin of the gym can too, and the row says so', async () => {
     const gap = await fresh();
     as(ADMIN, 'organization_admin');
+    // The read names its own reader, which is what the page then saves as.
+    expect((await read(gap.athlete_id)).body).toMatchObject({ read_by_account_id: ADMIN });
     expect((await post({ ...gap, made_by_account_id: ADMIN })).status).toBe(200);
     expect(await stored(gap.gap_id)).toMatchObject({ by: ADMIN, role: 'organization_admin' });
   });
@@ -606,6 +608,33 @@ describe('settlement', () => {
     expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: ['refused'] });
   });
 
+  test('the writer holds its own attempt while it waits for the gap: nothing else can take or close it', async () => {
+    const gap = await fresh();
+    await db.query('begin');
+    let writing: ReturnType<typeof post> | null = null;
+    const other = new Client({ connectionString: connectionStringFor(DATABASE) });
+    await other.connect();
+    try {
+      await db.query('select 1 from pilot.progression_gaps where gap_id = $1 for no key update', [gap.gap_id]);
+      writing = post(gap);
+      // The writer has reached the gap once a backend waits on it.
+      for (let tries = 0; ; tries += 1) {
+        const waiting = await other.query(
+          `select 1 from pg_stat_activity where datname = $1 and wait_event_type = 'Lock' and query like '%from pilot.progression_gaps%for update%'`, [DATABASE],
+        );
+        if (waiting.rows.length > 0) break;
+        if (tries > 150) throw new Error('the writer never reached the gap');
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+      }
+      expect((await other.query(`select status from ${ATTEMPTS} where gap_id = $1`, [gap.gap_id])).rows).toEqual([{ status: 'pending' }]);
+      expect((await other.query(`select 1 from ${ATTEMPTS} where gap_id = $1 for update skip locked`, [gap.gap_id])).rows).toEqual([]);
+    } finally {
+      await db.query('rollback');
+      await other.end();
+    }
+    expect((await writing)?.status).toBe(200);
+  });
+
   test('a writer that stops mid-transaction loses its session after 5 seconds, with no uncaught error', async () => {
     const gap = await fresh();
     jest.mocked(databaseNow).mockImplementationOnce(async () => {
@@ -636,7 +665,7 @@ describe('an athlete being deleted', () => {
       await jest.requireActual('./access').assertActorCanAccessAthlete(actor, athleteId);
       await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [athleteId]);
     });
-    expect(await read(gap.athlete_id)).toEqual({ status: 200, body: { items: [] } });
+    expect(await read(gap.athlete_id)).toEqual({ status: 200, body: { items: [], read_by_account_id: COACH } });
   });
 
   test('racing the real soft delete: no deadlock, and the day, its audit row and its attempt agree', async () => {
