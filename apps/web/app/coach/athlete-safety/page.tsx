@@ -298,9 +298,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // The newest return read said as unread. An older read answering late may not put "cleared" back over
   // it. Any other answer is shown: on a slow network, dropping those too would leave this unread for ever.
   const returnOverdueSeq = useRef(0);
-  // The newest end-date read said as unread, and its end date. A return read sent before that read may not put
-  // "cleared" back if it was sent before the end date, or if its own end date has passed (a tablet clock running
-  // ahead can date it after). Any later return read may, so the rules cannot shut every answer out between them.
+  // The newest end-date read that failed or passed its wait, and its end date. A return read sent before that read
+  // may not put "cleared" back if it was sent before the end date, or if its own end date has passed (a tablet clock
+  // running ahead can date it after). Any later return read may, so the rules cannot shut every answer out between them.
   const endDateOverdue = useRef({ seq: 0, end: 0 });
   // The newest read sent when an answer that is not "cleared" was put on screen (0: "cleared" is). An end-date read
   // already out by then may not bring "cleared" back, and its silence or failure does not take that answer down.
@@ -393,11 +393,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       const askedAt = Date.now();
       // Unanswered after the wait, and nothing as new has answered: unread,
       // keeping the end date so it goes on being asked. Its answer, if it
-      // comes later, is still shown.
+      // comes later, is still shown, but for the "cleared" rules below.
+      const noAnswer = () => {
+        if (seq > endDateOverdue.current.seq) endDateOverdue.current = { seq, end: new Date(endsAt).getTime() };
+      };
       const overdue = setTimeout(() => {
         reads.overdues.delete(overdue);
         if (!reads.live || clearanceShownSeq.current >= seq) return;
-        endDateOverdue.current = { seq, end: new Date(endsAt).getTime() };
+        noAnswer();
         if (seq <= notClearedSeq.current) return;
         setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       }, READ_WAIT_MS);
@@ -407,6 +410,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         reads.overdues.delete(overdue);
         if (!reads.live || seq <= clearanceShownSeq.current) return;
         if (reading.clearance === 'cleared' && seq < returnOverdueSeq.current) return;
+        if (reading.clearance === 'unavailable') noAnswer();
         if (seq <= notClearedSeq.current && (reading.clearance === 'cleared' || reading.clearance === 'unavailable')) return;
         clearanceShownSeq.current = seq;
         showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading, askedAt);

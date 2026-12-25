@@ -1792,18 +1792,22 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('✕not cleared');
         });
 
-        test('that silence still counts against an older return read: it does not put "cleared" back', async () => {
-          clearanceReplies([4_000, until('2026-10-01 17:01:10+00')], [11_000, notCleared], [25_000, noEnd], [null, null]);
+        test.each([
+          ['silence', null, null],
+          ['failure', 5_000, { ok: false }],
+        ])('that %s still counts against an older return read: it does not put "cleared" back', async (_what, ms, last) => {
+          clearanceReplies([4_000, until('2026-10-01 17:01:10+00')], [11_000, notCleared], [25_000, noEnd], [ms, last]);
           await advance(58_000);
           await comeBack(); // answers at 62 with an end date of 70
           await advance(2_000); // the end-date read of 60 goes out; answers "not cleared" at 71
           await advance(2_000);
           await advance(3_000);
           await comeBack(); // at 65; answers "cleared" at 90
-          await advance(5_000); // the end-date read of 70 goes out, and is never answered
+          await advance(5_000); // the end-date read of 70 goes out
           await advance(1_000);
           expect(badgeText()).toBe('✕not cleared');
-          await advance(20_000);
+          await advance(5_000);
+          await advance(15_000);
           expect(badgeText()).not.toBe('✓cleared');
         });
 
