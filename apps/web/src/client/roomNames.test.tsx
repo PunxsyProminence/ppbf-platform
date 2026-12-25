@@ -269,6 +269,7 @@ describe('REREAD-6 (18C-F9): read again on return', () => {
     ['set back to just after the last read', 200, 5_000],
     ['set back to just before it', -200, 5_000],
     ['right, and the tablet slept', 5_000, 0],
+    ['set back to just before it, and the tablet slept', -200, 0],
   ])('a return is read when the clock was %s', async (_what, wall, steady) => {
     let ran = 1_000;
     const clock = jest.spyOn(performance, 'now').mockImplementation(() => ran);
