@@ -467,6 +467,25 @@ describe('a refused clearance read (CHATGPT D2, 8078639910; OVERWATCH 8078640842
     expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '20.5 cleared #5', '25 unavailable', '30.5 not_cleared #7']);
   });
 
+  test('it does not count against a "cleared" from a read sent after it landed, also when it has no time', async () => {
+    const { text, sent } = await play({
+      dur: 60e3, returns: [10e3, 12e3, 40e3], tl: [at(-1e6, 'cleared'), at(14, 'not_cleared'), at(16, 'cleared')],
+      lat: replies([reply(16, 5, { stamp: undefined }), refused(1, 403)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '40.5 cleared #4']);
+    expect(sent).toBe('R0 R10 R12 R40');
+  });
+
+  test('two "cleared" answers evaluated before it: the page asks once', async () => {
+    // Dropped at 26. The reads of 20 and 21, evaluated at 22, answer at 30 and 31; the read of 30 answers at 35.
+    const { text, sent } = await play({
+      dur: 60e3, returns: [10e3, 12e3, 20e3, 21e3], tl: [at(-1e6, 'cleared'), at(23, 'not_cleared')],
+      lat: replies([reply(16, 15), refused(1, 403), reply(10, 2), reply(10, 1), reply(5, 1)]),
+    });
+    expect(text).toEqual(['0.5 cleared #1', '13 unavailable', '35 not_cleared #6']);
+    expect(sent).toBe('R0 R10 R12 R20 R21 E30');
+  });
+
   test('of two answers dropped like that, the one evaluated last counts', async () => {
     // The reads of 10 and 11 answer "not cleared" at 27 (evaluated at 25) and at 28 (evaluated at 15).
     const { text } = await play({
