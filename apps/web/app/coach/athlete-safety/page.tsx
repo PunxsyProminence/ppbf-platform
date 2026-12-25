@@ -289,9 +289,10 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // The newest return read said as unread. An older read answering late may not put "cleared" back over
   // it. Any other answer is shown: on a slow network, dropping those too would leave this unread for ever.
   const returnOverdueSeq = useRef(0);
-  // The end date whose own read was said as unread (0: none). A return read sent before it may not put
-  // "cleared" back either. One sent after it may, so the two rules cannot shut every answer out between them.
-  const endDateOverdue = useRef(0);
+  // The newest end-date read said as unread, and its end date. A return read sent before both may not put
+  // "cleared" back either. One sent after may, so the two rules cannot shut every answer out between them
+  // (and a tablet clock put back cannot make every later read look early).
+  const endDateOverdue = useRef({ seq: 0, end: 0 });
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
   const [holdAnsweredAt, setHoldAnsweredAt] = useState<number | null>(null);
@@ -342,7 +343,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       if (signal.aborted) return;
       clearTimeout(clearanceOverdue);
       if (seq <= clearanceShownSeq.current) return;
-      if (reading.clearance === 'cleared' && askedAt < endDateOverdue.current) return;
+      const overdueEnd = endDateOverdue.current;
+      if (reading.clearance === 'cleared' && seq < overdueEnd.seq && askedAt < overdueEnd.end) return;
       clearanceShownSeq.current = seq;
       showClearance(reading, askedAt);
     });
@@ -369,7 +371,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       const overdue = setTimeout(() => {
         overdues.delete(overdue);
         if (!live || clearanceShownSeq.current >= seq) return;
-        endDateOverdue.current = new Date(endsAt).getTime();
+        endDateOverdue.current = { seq, end: new Date(endsAt).getTime() };
         setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       }, READ_WAIT_MS);
       overdues.add(overdue);

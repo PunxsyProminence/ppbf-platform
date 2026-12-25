@@ -1689,6 +1689,17 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('✕not cleared');
         });
 
+        test('a tablet clock that ran ahead and is put right does not lock "cleared" out', async () => {
+          clearanceReplies([null, null], [1_000, until(FIRST_END)]);
+          await advance(60_000);
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          jest.setSystemTime(new Date('2026-10-01T17:00:20.000Z')); // back to before the end date
+          await comeBack();
+          await advance(1_000);
+          expect(badgeText()).toBe('✓cleared');
+        });
+
         test('a clearance really extended is shown on a slow network, however often the coach comes back', async () => {
           clearanceReplies(...Array.from({ length: 40 }, (): [number, unknown] => [45_000, until('2026-12-01 17:00:00+00')]));
           await advance(60_000);
