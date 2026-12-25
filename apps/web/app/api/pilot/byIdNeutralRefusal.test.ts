@@ -158,24 +158,18 @@ test('intake/cases/get: a parent sees the same answer for another family\'s case
   expect((await own.json()).found).toBe(true);
 });
 
-// goals checks the athlete named in the body first, so its stored-owner check
-// is the second live-athlete read; goals/update checks the stored owner first.
-test.each([['goals', goalsPOST, 2], ['goals/update', goalsUpdatePOST, 1]] as Array<[string, Handler, number]>)(
-  '%s: a stored-owner check that could not run is an error, and nothing is written', async (_route, handler, failingRead) => {
-    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const normal = mockQueryOne.getMockImplementation()!;
-    let reads = 0;
-    mockQueryOne.mockImplementation((async (sql: string, params: string[]) => {
-      if (sql.includes('from pilot.athletes') && (reads += 1) === failingRead) throw new Error('connection reset');
-      return normal(sql, params);
-    }) as never);
+test('goals/update: a stored-owner check that could not run is an error, and nothing is written', async () => {
+  const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const normal = mockQueryOne.getMockImplementation()!;
+  mockQueryOne.mockImplementation((async (sql: string, params: string[]) => {
+    if (sql.includes('from pilot.athletes')) throw new Error('connection reset');
+    return normal(sql, params);
+  }) as never);
 
-    expect((await call(handler, goalBody(MINE))).status).toBe(500);
-    expect(reads).toBe(failingRead);
-    expect(goalWrites()).toHaveLength(0);
-    quiet.mockRestore();
-  },
-);
+  expect((await call(goalsUpdatePOST, goalBody(MINE))).status).toBe(500);
+  expect(goalWrites()).toHaveLength(0);
+  quiet.mockRestore();
+});
 
 describe('POST /api/pilot/goals/update', () => {
   // ath-3 in the body: the payload athlete is not checked before the stored
@@ -202,23 +196,21 @@ describe('POST /api/pilot/goals/update', () => {
   });
 });
 
+// A create takes no id from the caller (A-013), so there is no stored goal to
+// refuse: naming someone's goal and naming an unused id are the same create.
 describe('POST /api/pilot/goals', () => {
-  // An unused id here CREATES the caller's goal, so the route has no
-  // not-found answer of its own. The refusal is goals/update's.
-  test('another athlete\'s goal id gets the neutral missing-goal answer and nothing is written', async () => {
-    const theirs = await seen(await call(goalsPOST, goalBody(THEIRS)));
-    expectLoggedReason('goals', /^Forbidden: athlete cannot access another athlete record$/);
-
-    expect(theirs).toEqual(await seen(await call(goalsUpdatePOST, goalBody(UNUSED))));
-    expect(theirs).toMatchObject({ status: 400, text: '{"error":"Missing goal record"}' });
-    expect(goalWrites()).toHaveLength(0);
-    expect(writePilotAuditEvent).not.toHaveBeenCalled();
-  });
-
-  test('an unused id still creates and the caller\'s own id still updates', async () => {
-    expect((await call(goalsPOST, goalBody(UNUSED))).status).toBe(200);
-    expect(String(goalWrites()[0][0])).toContain('insert into pilot.goals');
-    expect((await call(goalsPOST, goalBody(MINE))).status).toBe(200);
-    expect(String(goalWrites()[1][0])).toContain('update pilot.goals');
+  test('another athlete\'s goal id, an unused id and an own id all just create', async () => {
+    for (const id of [THEIRS, UNUSED, MINE]) {
+      const response = await call(goalsPOST, goalBody(id));
+      expect(response.status).toBe(200);
+      expect((await response.json()).goal_id).not.toBe(id);
+    }
+    expect(goalWrites()).toHaveLength(3);
+    for (const [sql, params] of goalWrites()) {
+      expect(String(sql)).toContain('insert into pilot.goals');
+      expect(params).not.toEqual(expect.arrayContaining([expect.stringMatching(/^rec-/)]));
+    }
+    expect(mockQueryOne.mock.calls.filter(([sql]) => /from pilot\.goals/.test(String(sql)))).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
   });
 });

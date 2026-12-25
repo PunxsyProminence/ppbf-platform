@@ -10181,7 +10181,7 @@
     "id": "app/api/pilot/goals/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/goals",
-    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete (payload and stored owner)",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "athlete"
     ],
@@ -10191,7 +10191,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Creates or updates a SMART goal; athlete only (lane N8-05). goals/route.ts role gate; access on the payload athlete and on an existing goal's stored owner with compare-and-set; audit write.",
+    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. goals/route.ts role gate; access on the payload athlete; audit write.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
