@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import Link from 'next/link';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
+import { GapStartDayControl, useGapStartDays } from '@/components/GapStartDay';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { useRereadOnReturn } from '@/components/useRereadOnReturn';
@@ -1189,6 +1190,7 @@ export default function CoachProgressionIntelligencePage() {
   // The lists below are the selected athlete's only once their read has landed (loadedFor); until
   // then they are a loading line, never the previous athlete's rows and never "none yet".
   const dataCurrent = loadedFor === selectedAthlete;
+  const startDays = useGapStartDays(dataCurrent ? selectedAthlete : '', gaps);
   const openGaps = (dataCurrent ? gaps : []).filter(
     (g) => g.status === 'identified' || g.status === 'assigned' || g.status === 'in_progress',
   );
@@ -1708,8 +1710,11 @@ export default function CoachProgressionIntelligencePage() {
                   </p>
                 ) : gaps.length === 0 ? (
                   <p className="t-body text-[color:var(--bone-300)]">No gaps identified yet.</p>
-                ) : (
-                  gaps.map((gap) => (
+                ) : (<>
+                  {startDays.unreadable ? (
+                    <p role="status" className="t-body text-[color:var(--bone-300)]">The start days could not be read.</p>
+                  ) : null}
+                  {gaps.map((gap) => (
                     <div key={gap.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                       <div className="flex items-start justify-between gap-[var(--s3)]">
                         <div className="flex-1">
@@ -1803,6 +1808,7 @@ export default function CoachProgressionIntelligencePage() {
                           </div>
                         );
                       })() : null}
+                      <GapStartDayControl gapId={gap.gap_id} gapName={gap.gap_description} startDays={startDays} />
                       <RabbitHole
                         anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }}
                         className={GAP_RABBIT_HOLE_CLASS}
@@ -1812,8 +1818,8 @@ export default function CoachProgressionIntelligencePage() {
                         className={GAP_RABBIT_HOLE_CLASS}
                       />
                     </div>
-                  ))
-                )}
+                  ))}
+                </>)}
               </div>
             </section>
 

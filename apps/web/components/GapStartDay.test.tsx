@@ -1,0 +1,352 @@
+/** @jest-environment jsdom */
+
+// The start-day control (SHADOW U5 design 7.3 and section 3's send and re-read rules): what it shows,
+// what it sends, and that it never shows a day, or lets go, before a definite answer and a read made after it.
+
+import '@testing-library/jest-dom';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+import { GapStartDayControl, RESEND_WAITS_MS, useGapStartDays } from './GapStartDay';
+
+type Body = Record<string, unknown>;
+type Reply = { status: number; body: unknown } | 'dropped' | Promise<{ status: number; body: unknown }>;
+
+const ME = 'acct-made-up-1';
+const item = (over: Body = {}): Body => ({
+  gap_id: 'gap-1', evaluation_day: '2026-12-01', start_day: null, start_day_version: 0,
+  start_day_changed: false, can_record_start_day: true, change_pending: false, ...over,
+});
+const items = (...list: Body[]): Reply => ({ status: 200, body: { items: list } });
+const applied = (day: string | null, version = 1): Reply => ({
+  status: 200, body: { gap_id: 'gap-1', status: 'applied', start_day: day, start_day_version: version },
+});
+const refused = (status: number, code?: string, error = 'words'): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
+
+let reads: Reply[];
+let writes: Reply[];
+let account: string | null;
+let sent: Body[];
+let readUrls: string[];
+let sessions: number;
+
+/** The last reply given is repeated once the list runs out. */
+const next = (list: Reply[]) => (list.length > 1 ? list.shift()! : list[0]);
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  reads = [items(item())];
+  writes = [applied('2026-12-05')];
+  account = ME;
+  sent = [];
+  readUrls = [];
+  sessions = 0;
+  let made = 0;
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { configurable: true, value: () => `request-${made += 1}` });
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    let reply: Reply;
+    if (url.includes('/auth/session')) {
+      sessions += 1;
+      reply = account === null ? 'dropped' : { status: 200, body: { authenticated: true, account_id: account } };
+    } else if (init?.method === 'POST') {
+      sent.push(JSON.parse(String(init.body)) as Body);
+      reply = next(writes);
+    } else {
+      readUrls.push(url);
+      reply = next(reads);
+    }
+    const answer = await reply;
+    if (answer === 'dropped') throw new TypeError('network');
+    return { ok: answer.status < 400, status: answer.status, json: async () => answer.body } as Response;
+  }) as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  cleanup();
+  jest.useRealTimers();
+});
+
+const GAPS = [{}];
+function Card({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?: unknown[] }) {
+  const startDays = useGapStartDays(athleteId, gaps);
+  return (
+    <>
+      {startDays.unreadable ? <p>unreadable</p> : null}
+      <GapStartDayControl gapId="gap-1" gapName="Load up" startDays={startDays} />
+      <GapStartDayControl gapId="gap-2" gapName="Second" startDays={startDays} />
+    </>
+  );
+}
+
+const pass = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+const field = () => screen.getByLabelText('First day the work was done: Load up') as HTMLInputElement;
+const saveButton = () => screen.getByRole('button', { name: 'Save start day: Load up' });
+const line = () => screen.getByRole('status').textContent;
+
+async function show(props: { athleteId?: string; gaps?: unknown[] } = {}) {
+  const view = render(<Card {...props} />);
+  await pass();
+  return view;
+}
+async function saveDay(day = '2026-12-05') {
+  fireEvent.change(field(), { target: { value: day } });
+  fireEvent.click(saveButton());
+  await pass();
+}
+
+test('saves the day as the account that loaded the athlete, then shows the day the server read back', async () => {
+  reads = [items(item()), items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+  await show();
+  expect(saveButton()).toBeDisabled();
+  expect(field().min).toBe('2026-12-01');
+  expect(screen.getByText('The day the athlete first did this work, not the day it was assigned.')).toBeInTheDocument();
+
+  await saveDay();
+  expect(sent).toEqual([{
+    athlete_id: 'ath-1', gap_id: 'gap-1', day: '2026-12-05', request_id: 'request-1', expected_start_day_version: 0, made_by_account_id: ME,
+  }]);
+  expect(line()).toBe('Start day: December 5, 2026.');
+  expect(field().value).toBe('2026-12-05');
+  expect(document.body.textContent).not.toContain(ME);
+});
+
+test('a recorded day can be changed or removed, against the version it read', async () => {
+  const recorded = item({ start_day: '2026-12-05', start_day_version: 3, start_day_changed: true });
+  reads = [items(recorded), items(item({ start_day_version: 4, start_day_changed: true }))];
+  writes = [applied(null, 4)];
+  await show();
+  expect(line()).toMatch(/ \(changed\)\.$/);
+  expect(saveButton()).toBeDisabled(); // nothing to save: it is the stored day
+  fireEvent.click(screen.getByRole('button', { name: 'Remove start day: Load up' }));
+  await pass();
+  expect(sent[0]).toMatchObject({ day: null, expected_start_day_version: 3 });
+  expect(line()).toBe('Start day removed.');
+  expect(field().value).toBe('');
+  expect(screen.queryByRole('button', { name: /Remove start day/ })).toBeNull();
+});
+
+test('from the send until the re-read, the old day is gone and the control is off', async () => {
+  let answer!: (reply: { status: number; body: unknown }) => void;
+  let reread!: (reply: { status: number; body: unknown }) => void;
+  reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), new Promise((resolve) => { reread = resolve; })];
+  writes = [new Promise((resolve) => { answer = resolve; })];
+  await show();
+  await saveDay();
+  const held = () => {
+    expect(line()).toBe('Reading...');
+    expect(field()).toBeDisabled();
+    expect(saveButton()).toBeDisabled();
+  };
+  held();
+  await act(async () => { answer(await (applied('2026-12-05', 2) as { status: number; body: unknown })); });
+  held();
+  await act(async () => { reread({ status: 200, body: { items: [item({ start_day: '2026-12-05', start_day_version: 2, start_day_changed: true })] } }); });
+  expect(line()).toMatch(/^Start day: .*December 5.* \(changed\)\.$/);
+  expect(field()).toBeEnabled();
+});
+
+test.each([['a dropped connection', 'dropped' as Reply], ['a 5xx', refused(503)], ['a success it cannot read', { status: 200, body: null } as Reply]])(
+  '%s is no answer: the same request is sent again', async (_name, first) => {
+    reads = [items(item()), items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+    writes = [first, { status: 200, body: { gap_id: 'gap-1', status: 'already_applied', start_day: '2026-12-05', start_day_version: 1 } }];
+    await show();
+    await saveDay();
+    expect(line()).toBe('Reading...');
+    expect(readUrls).toHaveLength(1);
+    await pass(RESEND_WAITS_MS[0]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(line()).toMatch(/^Start day: /);
+  },
+);
+
+test('past the bound: said so, no day, and the control stays off through later reads', async () => {
+  reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+  writes = ['dropped'];
+  const view = await show();
+  await saveDay();
+  await pass(RESEND_WAITS_MS.reduce((sum, wait) => sum + wait, 0));
+  expect(sent).toHaveLength(1 + RESEND_WAITS_MS.length);
+  expect(RESEND_WAITS_MS.reduce((sum, wait) => sum + wait, 0)).toBeGreaterThan(60_000);
+  expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+  view.rerender(<Card gaps={[{}]} />);
+  await pass();
+  expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+  expect(saveButton()).toBeDisabled();
+});
+
+test('a refusal on the first send is said in the server’s words; the typed day stays to be corrected', async () => {
+  writes = [refused(400, 'START_DAY_IN_FUTURE', 'Pick a day that is not in the future.')];
+  await show();
+  await saveDay('2027-01-01');
+  await pass(60_000);
+  expect(sent).toHaveLength(1);
+  expect(line()).toBe('Pick a day that is not in the future.');
+  expect(field().value).toBe('2027-01-01');
+  expect(saveButton()).toBeEnabled();
+});
+
+test('a refusal after a re-send settles nothing', async () => {
+  writes = ['dropped', refused(404), applied('2026-12-05')];
+  await show();
+  await saveDay();
+  await pass(RESEND_WAITS_MS[0]);
+  expect(line()).toBe('Reading...');
+  await pass(RESEND_WAITS_MS[1]);
+  expect(sent).toHaveLength(3);
+});
+
+test('a version conflict reads again and says so', async () => {
+  reads = [items(item()), items(item({ start_day: '2026-12-03', start_day_version: 1 }))];
+  writes = [refused(409, 'START_DAY_VERSION_CONFLICT')];
+  await show();
+  await saveDay();
+  expect(line()).toMatch(/^The start day was changed since this page read it\. Check it and save again\. Start day: .*December 3/);
+  await saveDay('2026-12-06');
+  expect(sent[1]).toMatchObject({ expected_start_day_version: 1, request_id: 'request-2' });
+});
+
+test('another account signed in elsewhere: the server refuses the first send, and a re-send is never made', async () => {
+  writes = [refused(409, 'SAVE_MADE_BY_ANOTHER_ACCOUNT')];
+  await show();
+  account = 'acct-made-up-2';
+  await saveDay();
+  expect(sent[0].made_by_account_id).toBe(ME);
+  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+  cleanup();
+
+  writes = ['dropped'];
+  account = ME;
+  await show();
+  await saveDay();
+  account = 'acct-made-up-2';
+  await pass(120_000);
+  expect(sent).toHaveLength(2);
+  expect(line()).toBe('The signed-in account changed. Reload to check the start day.');
+});
+
+test('no answer about who is signed in: nothing is sent again until there is one', async () => {
+  writes = ['dropped', applied('2026-12-05')];
+  await show();
+  await saveDay();
+  account = null;
+  await pass(RESEND_WAITS_MS[0]);
+  expect(sent).toHaveLength(1);
+  account = ME;
+  await pass(RESEND_WAITS_MS[1]);
+  expect(sent).toHaveLength(2);
+});
+
+test('a pending change hides the day and is read again after 3, 6 and 12 seconds, until it clears', async () => {
+  const pending = items(item({ change_pending: true }));
+  reads = [pending, pending, pending, items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
+  await show();
+  expect(line()).toBe('A start-day change is pending confirmation.');
+  expect(saveButton()).toBeDisabled();
+  await pass(2_999);
+  expect(readUrls).toHaveLength(1);
+  await pass(1);
+  expect(readUrls).toHaveLength(2);
+  await pass(6_000);
+  expect(readUrls).toHaveLength(3);
+  await pass(12_000);
+  expect(readUrls).toHaveLength(4);
+  expect(line()).toMatch(/^Start day: /);
+  await pass(120_000);
+  expect(readUrls).toHaveLength(4);
+  expect(sessions).toBe(1);
+});
+
+test('those reads go on after one that failed, stop on a refusal, and stop when the page is left', async () => {
+  const pending = items(item({ change_pending: true }));
+  reads = [pending, 'dropped', pending, refused(404)];
+  await show();
+  await pass(3_000);
+  expect(screen.getByText('unreadable')).toBeInTheDocument();
+  await pass(6_000 + 12_000);
+  expect(readUrls).toHaveLength(4);
+  await pass(120_000);
+  expect(readUrls).toHaveLength(4);
+  cleanup();
+
+  reads = [pending];
+  const view = await show();
+  view.unmount();
+  await pass(120_000);
+  expect(readUrls).toHaveLength(5);
+});
+
+test('while the page is hidden they pause, and start again at 3 seconds on return', async () => {
+  let visibility = 'visible';
+  const spy = jest.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility as DocumentVisibilityState);
+  reads = [items(item({ change_pending: true }))];
+  await show();
+  await pass(3_000);
+  visibility = 'hidden';
+  fireEvent(document, new Event('visibilitychange'));
+  await pass(120_000);
+  expect(readUrls).toHaveLength(2);
+  visibility = 'visible';
+  fireEvent(document, new Event('visibilitychange'));
+  await pass(3_000);
+  expect(readUrls).toHaveLength(3);
+  spy.mockRestore();
+});
+
+test('a late answer for the athlete before is never shown for this one', async () => {
+  let late!: (reply: { status: number; body: unknown }) => void;
+  reads = [new Promise((resolve) => { late = resolve; }), items(item({ start_day: '2026-12-09', start_day_version: 1 }))];
+  const view = await show();
+  view.rerender(<Card athleteId="ath-2" gaps={[{}]} />);
+  await pass();
+  await act(async () => { late({ status: 200, body: { items: [item({ start_day: '2026-12-02', start_day_version: 1 })] } }); });
+  expect(line()).toMatch(/December 9/);
+  expect(readUrls[1]).toContain('athlete_id=ath-2');
+});
+
+test('a change still open when the coach looks at another athlete is still held on return', async () => {
+  writes = ['dropped'];
+  const view = await show();
+  await saveDay();
+  reads = [items()];
+  view.rerender(<Card athleteId="ath-2" gaps={[{}]} />);
+  await pass();
+  expect(screen.queryByRole('status')).toBeNull();
+  reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+  view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+  await pass();
+  expect(line()).toBe('Reading...');
+  writes = [applied('2026-12-05', 2)];
+  reads = [items(item({ start_day: '2026-12-05', start_day_version: 2 }))];
+  await pass(RESEND_WAITS_MS[0]);
+  expect(line()).toMatch(/December 5/);
+});
+
+test('two gaps: a change on one leaves the other as it is', async () => {
+  reads = [items(item(), item({ gap_id: 'gap-2', start_day: '2026-12-04', start_day_version: 1 }))];
+  writes = ['dropped'];
+  await show();
+  await saveDay();
+  const [first, second] = screen.getAllByRole('status').map((status) => status.textContent);
+  expect(first).toBe('Reading...');
+  expect(second).toMatch(/December 4/);
+  expect(screen.getByLabelText('First day the work was done: Second')).toBeEnabled();
+});
+
+test('nothing is offered for a gap the server did not list, and with no gaps nothing is asked', async () => {
+  reads = [items(item({ can_record_start_day: false }))];
+  await show();
+  expect(screen.queryByText('First day the work was done')).toBeNull();
+  expect(sessions).toBe(0);
+  cleanup();
+  readUrls = [];
+  await show({ gaps: [] });
+  expect(readUrls).toEqual([]);
+});
+
+test('when the page cannot tell who is signed in, it says so and saves nothing', async () => {
+  account = null;
+  await show();
+  expect(field()).toBeDisabled();
+  expect(line()).toMatch(/^This page could not check who is signed in/);
+});
