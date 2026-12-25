@@ -617,7 +617,7 @@ describe('an athlete being deleted', () => {
       const gap = await fresh();
       const [answer] = await Promise.all([
         post(gap),
-        deleteAthleteRecord({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG, athleteId: null }, gap.athlete_id),
+        deleteAthleteRecord({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG }, gap.athlete_id),
       ]);
       expect([200, 404]).toContain(answer.status);
       const after = await stored(gap.gap_id);
