@@ -53,7 +53,10 @@ beforeEach(() => {
   schedulerAnswer = () => respond(200, NO_CLASSES);
   fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes('/api/pilot/auth/session')) return respond(200, signedIn);
+    if (url.includes('/api/pilot/auth/session')) {
+      // The route has only POST, and answers from the cookie.
+      return init?.method === 'POST' && init.credentials === 'include' ? respond(200, signedIn) : respond(405, {});
+    }
     if (url.includes('/api/pilot/athletes/list')) return respond(200, { items: ROSTER });
     if (url.includes('/api/pilot/scheduler')) {
       if (init?.method && init.method !== 'GET') throw new Error('Test Day never writes to the scheduler');
@@ -443,7 +446,7 @@ describe('the save key belongs to one test date', () => {
     pickDate('2026-09-02');
     await pressSave();
     expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null'))
-      .toEqual({ '2026-09-01': { key: sent()[0].key, uncertain: true } });
+      .toEqual({ '2026-09-01': { key: sent()[0].key, uncertain: true, press: expect.any(String) } });
   });
 
   test('a date changed and put back before the retry is still the same save', async () => {
@@ -685,7 +688,7 @@ describe('the save key belongs to one test date', () => {
     signedIn = COACH_B;
     await pressSave();
     expect(sent()).toHaveLength(0);
-    expect(screen.getByRole('alert').textContent).toMatch(/^A different account is now signed in on this device\. Nothing was sent/);
+    expect(screen.getByRole('alert').textContent).toMatch(/^The account or gym signed in on this device has changed, so the form was cleared\. Nothing was sent\.$/);
     expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
     expect(line()).toBe('');
     expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null')).toEqual({ '2026-09-01': { key: 'key-a', uncertain: true } });
@@ -697,6 +700,99 @@ describe('the save key belongs to one test date', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  // Holds the sign-in answers from now on; each release answers with who was signed in when it was asked.
+  const holdSignIn = () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    const held: Array<() => void> = [];
+    let holding = true;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => {
+      if (!holding || !String(input).includes('/api/pilot/auth/session')) return answered(input, init);
+      const answer = respond(200, signedIn);
+      return new Promise<Response>((resolve) => { held.push(() => resolve(answer)); });
+    });
+    return { stop: () => { holding = false; }, release: () => act(async () => { held.forEach((go) => go()); }) };
+  };
+
+  test('a press left behind while the sign-in is asked is never sent; the page names it, and the retry is one save', async () => {
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    const check = holdSignIn();
+    await pressSave();
+    // A second press while it is asked does nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Saving…' }));
+    const pressed = JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null')['2026-09-01'].key;
+    first.unmount();
+    check.stop();
+    await renderPage();
+    expect(line()).toMatch(/^The test date is set to 0?9\/0?1\/2026\. An earlier press for it got no answer/);
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    await check.release();
+    expect(sent()).toEqual([{ date: '2026-09-01', key: pressed }]);
+  });
+
+  test('a press left behind is not sent under the next coach, and stays its own coach\'s', async () => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    type('Ana Boxer: Height (cm)', '151.4');
+    const check = holdSignIn();
+    await pressSave();
+    first.unmount();
+    check.stop();
+    signedIn = COACH_B;
+    await renderPage();
+    await check.release();
+    expect(sent()).toHaveLength(0);
+    expect(line()).toBe('');
+    expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null')['2026-09-01'].key).toBe('key-a');
+  });
+
+  test('a slow answer to an earlier press leaves a newer unanswered press on the same date held', async () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let settle: ((value: Response) => void) | null = null;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      !settle && String(init?.body ?? '').includes('request_key')
+        ? new Promise<Response>((resolve) => { settle = resolve; }) : answered(input, init)));
+    saveAnswers = [new Error('network')];
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    first.unmount();
+    const second = render(<TestDayPage />);
+    await act(async () => {});
+    type('Ana Boxer: Height (cm)', '151.4');
+    type('Ben Boxer: Height (cm)', '140');
+    await pressSave();
+    await act(async () => { settle?.(respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })); });
+    second.unmount();
+    await renderPage();
+    type('Ben Boxer: Height (cm)', '140');
+    await pressSave();
+    const [a, b, c] = sent();
+    expect(b).toEqual(a);
+    expect(c).toEqual(a);
+  });
+
+  test('someone else signed in from another tab: coming back to this one takes the form down before any press', async () => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    // The same coach coming back loses nothing.
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+    signedIn = COACH_B;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
+    expect(line()).toBe('');
+    expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared.');
+    expect(sent()).toHaveLength(0);
+  });
+
   test('a sign-in that cannot be read sends nothing and keeps the numbers; at the start it loads no form', async () => {
     const page = render(<TestDayPage />);
     await act(async () => {});
@@ -706,6 +802,12 @@ describe('the save key belongs to one test date', () => {
     expect(sent()).toHaveLength(0);
     expect(screen.getByRole('alert').textContent).toMatch(/could not be checked, so nothing was sent/);
     expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+    expect(window.sessionStorage.getItem(STORE)).toBeNull();
+    // The button works again, and the next press goes out.
+    signedIn = COACH_A;
+    await pressSave();
+    expect(sent()).toHaveLength(1);
+    signedIn = { ...COACH_A, authenticated: false };
     page.unmount();
     await renderPage();
     expect(screen.getByRole('alert').textContent).toMatch(/Your sign-in could not be checked\. Reload/);
@@ -731,7 +833,7 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     await act(async () => { settle(respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })); });
     expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null'))
-      .toEqual({ '2026-09-02': { key: sent()[1].key, uncertain: true } });
+      .toEqual({ '2026-09-02': { key: sent()[1].key, uncertain: true, press: expect.any(String) } });
   });
 
   test.each([

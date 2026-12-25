@@ -6,6 +6,7 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 // THE QUARTERLY TEST DAY (OD-2026-10-17-026: "A: 20-m shuttle (Rec.)", and
 // (b) the coach-entered standing height; the jumps as OD-2026-10-04-020 rules
@@ -137,7 +138,8 @@ function boundsProblem(key: FieldKey, value: number): string | null {
 // that went unanswered is still the same save afterwards. Per-tab, best effort:
 // storage can be missing or refuse, and then the key lives in memory only.
 const PENDING_STORE = 'ppbf.testDay.pendingSave';
-type Pending = { key: string; uncertain: boolean };
+/** `press` marks the newest press on the date, so an older press answered late does not settle it. */
+type Pending = { key: string; uncertain: boolean; press?: string };
 /** One entry per test date (YYYY-MM-DD) whose save is not settled. */
 type PendingByDate = Record<string, Pending>;
 const storeFor = (owner: string) => `${PENDING_STORE}:${owner}`;
@@ -149,7 +151,7 @@ function readPending(owner: string): PendingByDate {
     // today is kept: this device's clock can have moved back, and a dropped key could save twice.
     return Object.fromEntries(Object.entries(parsed ?? {})
       .filter(([day, entry]) => isCompleteDay(day) && day >= FIRST_DAY && typeof entry?.key === 'string' && entry.key !== '')
-      .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true }]));
+      .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true, press: entry?.press }]));
   } catch {
     return {};
   }
@@ -247,6 +249,14 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
     writePending(owner, next);
     setHeld(unansweredIn(next));
   };
+  // This copy of the form is no longer on the page.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until
   // this date's lands, it is loading (null).
@@ -379,19 +389,30 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       return;
     }
     // The date input is disabled while a save is on its way, so `date` is the date sent.
+    // The key is stored at the press, before the sign-in is checked: a press left behind is still named.
+    const before = pending.current[date];
+    const key = before?.key ?? newKey();
+    const press = newKey();
+    setPending(date, { key, uncertain: before?.uncertain ?? false, press });
     setBusy(true);
     // Another tab may have signed someone else in: this form and its keys are not theirs to send.
     const signedIn = await signedInOwner();
+    // Left while that was asked: someone else may be signed in by now, or the save made again.
+    if (gone.current) return;
     if (signedIn !== owner) {
+      setPending(date, before ?? null);
       setBusy(false);
       if (signedIn) onOtherOwner(signedIn);
       else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
       return;
     }
-    const key = pending.current[date]?.key ?? newKey();
-    setPending(date, { key, uncertain: pending.current[date]?.uncertain ?? false });
+    const settle = () => {
+      const stored = readPending(owner)[date];
+      // A newer press on this date, from a later copy of this page, is still held under the same key.
+      if (!stored?.press || stored.press === press) setPending(date, null);
+    };
     const unknown = () => {
-      setPending(date, { key, uncertain: true });
+      setPending(date, { key, uncertain: true, press });
       setMessage({
         kind: 'refused',
         text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
@@ -406,7 +427,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (response.ok && payload?.ok === true && typeof payload.written === 'number') {
-        setPending(date, null);
+        settle();
         const written = payload.written;
         const already = typeof payload.already_saved === 'number' ? payload.already_saved : 0;
         const earlier = Array.isArray(payload.earlier_not_on_form)
@@ -426,7 +447,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       if (response.status === 409) {
         // An earlier press landed with other numbers. Those are kept; resending
         // this form under a new key would save the whole group twice.
-        setPending(date, null);
+        settle();
         setCells({});
         // The boxes are cleared, so a narrowed list would hide whoever has a missing box: everyone again.
         setClassId('');
@@ -440,7 +461,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       if (response.status >= 400 && response.status < 500) {
         // Nothing from THIS press was written. Keep the key if an earlier press
         // went unanswered, so the next try is still the same save.
-        if (!pending.current[date]?.uncertain) setPending(date, null);
+        if (!pending.current[date]?.uncertain) settle();
         setMessage({
           kind: 'refused',
           text: refusalWords({ error: payload?.error, status: response.status }, {}, 'Nothing from this press was saved. Check the boxes and try again.'),
@@ -617,12 +638,39 @@ function TestDayForSignedIn() {
   const [owner, setOwner] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const shown = useRef<string | null>(null);
+  // Numbers the sign-in reads: only the newest answer lands.
+  const askSeq = useRef(0);
+  const show = (signedIn: string, sent: string) => {
+    askSeq.current += 1;
+    if (shown.current && shown.current !== signedIn) {
+      setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent}`);
+    }
+    shown.current = signedIn;
+    setOwner(signedIn);
+    setFailed(false);
+  };
+  // Asked again when the sign-in may have changed (another tab) and when this tab is come back to,
+  // so one coach's form does not stay up for the next.
   useEffect(() => {
-    void (async () => {
+    const ask = async () => {
+      const seq = ++askSeq.current;
       const signedIn = await signedInOwner();
-      setOwner(signedIn);
-      setFailed(signedIn === null);
-    })();
+      if (seq !== askSeq.current) return;
+      if (signedIn) show(signedIn, '');
+      else if (!shown.current) setFailed(true);
+    };
+    const again = () => void ask();
+    again();
+    const unsubscribe = subscribeSessionChange(again);
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      askSeq.current += 1;
+      unsubscribe();
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
   }, []);
 
   if (failed) {
@@ -638,15 +686,7 @@ function TestDayForSignedIn() {
   }
   if (!owner) return <p className="t-body" role="status">Checking your sign-in…</p>;
   return (
-    <TestDayForm
-      key={owner}
-      owner={owner}
-      notice={notice}
-      onOtherOwner={(other) => {
-        setNotice('A different account is now signed in on this device. Nothing was sent, and the form was cleared.');
-        setOwner(other);
-      }}
-    />
+    <TestDayForm key={owner} owner={owner} notice={notice} onOtherOwner={(other) => show(other, ' Nothing was sent.')} />
   );
 }
 
