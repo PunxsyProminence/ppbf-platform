@@ -18731,12 +18731,12 @@
       "admin"
     ],
     "athleteData": true,
-    "writes": false,
+    "writes": true,
     "coachReachRule": "applied",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "PATTERN-1e-3. The open sampled windows of the caller's gym (?open=gym, after the idle sweep) or of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id).",
+    "notes": "PATTERN-1e-3. The open sampled windows of the caller's gym (?open=gym, after the idle sweep) or of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id). writes: with ?open=gym, before listing it settles this gym's runs idle past 3 hours and closes their windows (closeIdleSessionRuns, which throws, so a failed close fails the read; no audit row).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

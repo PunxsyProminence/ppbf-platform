@@ -6,7 +6,7 @@ import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { sweepIdleRuns } from '@/src/server/pilot/sessionScriptRuns';
+import { closeIdleSessionRuns } from '@/src/server/pilot/sessionScriptRuns';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -23,7 +23,7 @@ jest.mock('@/src/server/pilot/behaviourSampleWindows', () => {
   return { ...actual, listOpenBehaviourWindows: jest.fn(), listOpenGymBehaviourWindows: jest.fn(), openBehaviourWindow: jest.fn() };
 });
 
-jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({ sweepIdleRuns: jest.fn() }));
+jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({ closeIdleSessionRuns: jest.fn() }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
@@ -31,7 +31,7 @@ const mockList = listOpenBehaviourWindows as jest.Mock;
 const mockOpen = openBehaviourWindow as jest.Mock;
 const mockGym = listOpenGymBehaviourWindows as jest.Mock;
 const mockMay = accessibleAthleteIds as jest.Mock;
-const mockSweep = sweepIdleRuns as jest.Mock;
+const mockSweep = closeIdleSessionRuns as jest.Mock;
 const notHidden = async (_actor: unknown, ids: string[]) => new Set(ids.filter((id) => id !== 'ath-hidden'));
 
 beforeEach(() => {
@@ -186,4 +186,13 @@ test('an athlete check that cannot be read is an error, never a shorter list', a
   const response = await GET(getRequest('?open=gym'));
   expect(response.status).toBe(500);
   expect(await response.json()).not.toHaveProperty('windows');
+});
+
+test('a failed idle sweep is a failed read, never a list that may hold an expired run', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockSweep.mockRejectedValueOnce(new Error('connection lost'));
+  const response = await GET(getRequest('?open=gym'));
+  expect(response.status).toBe(500);
+  expect(await response.json()).not.toHaveProperty('windows');
+  expect(mockGym).not.toHaveBeenCalled();
 });

@@ -767,15 +767,114 @@ test('a gym read that fails keeps the window being worked and its skip; one that
   expect(screen.getByRole('status')).toHaveTextContent('No window was open when this was read.');
 });
 
+const BEN = { ...COLLEAGUES, window_id: 'win-2', athlete_id: 'ath-2', athlete_name: 'Ben Ito' };
+const noNames = () => expect(screen.queryByText(/Ada Reyes|Ben Ito/)).toBeNull();
+
+test('a panel\'s own read that no longer has its athlete takes that name and panel off, and no other', async () => {
+  let gym = [COLLEAGUES, BEN];
+  serve((call) => lists(gym)(call));
+  await showColleagues();
+  await press('Show open windows');
+  gym = [BEN];
+  await press('Join on Ada Reyes');
+  expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Join on Ben Ito' })).toBeInTheDocument();
+});
+
+test('a block read asked before a panel\'s newer one cannot put a name back', async () => {
+  let release: (response: Response) => void = () => undefined;
+  let hold = false;
+  let gym = [COLLEAGUES, BEN];
+  serve((call) => {
+    if (hold && call.url === `${WINDOWS}?open=gym`) {
+      hold = false;
+      return new Promise<Response>((resolve) => { release = resolve; });
+    }
+    return lists(gym)(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  hold = true;
+  await press('Read the open windows again');
+  gym = [BEN];
+  await press('Join on Ada Reyes');
+  await act(async () => {
+    release(respond({ ok: true, windows: [COLLEAGUES, BEN] }));
+  });
+  expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+});
+
+test.each(['window read', 'tap'])('a %s answered not found takes that athlete off and reads the list again', async (where) => {
+  let gym = [COLLEAGUES, BEN];
+  serve((call) => {
+    if (call.url === WINDOW) {
+      if (where === 'tap' && call.method === 'GET') return windowRead(2);
+      gym = [BEN];
+      return respond({ error: 'Not found' }, 404);
+    }
+    return lists(gym)(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  if (where === 'tap') await press(SHOWN);
+  expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Join on Ben Ito' })).toBeInTheDocument();
+  expect(calls.at(-1)?.url).toBe(`${WINDOWS}?open=gym`);
+  if (where === 'tap') expect(screen.getByText('Not saved: Not found That athlete is no longer listed.')).toBeInTheDocument();
+});
+
+test.each([401, 403])('a %i to one of a panel\'s two reads takes every name off though the other rejects or never answers', async (status) => {
+  let panel = false;
+  let other: () => Promise<Response> = () => Promise.reject(new Error('offline'));
+  serve((call) => {
+    if (panel && call.url === KEYS) return respond({ ok: false }, status);
+    if (panel && call.url === `${WINDOWS}?open=gym`) return other();
+    return lists([COLLEAGUES, BEN])(call);
+  });
+  await showColleagues();
+  for (const [answer, button] of [[other, 'Show open windows'], [() => new Promise<Response>(() => undefined), 'Show open windows']] as const) {
+    other = answer;
+    panel = false;
+    await press(button);
+    panel = true;
+    await press('Join on Ada Reyes');
+    noNames();
+  }
+});
+
+test('a tap still out when another panel is refused still says it was not saved, with no name', async () => {
+  let release: (response: Response) => void = () => undefined;
+  serve((call) => {
+    if (call.method === 'PATCH') return new Promise<Response>((resolve) => { release = resolve; });
+    if (call.url === WINDOW) return windowRead(2);
+    if (call.url === `${WINDOWS}/win-2`) return respond({ ok: false }, 403);
+    return lists([COLLEAGUES, BEN])(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(SHOWN);
+  await press('Join on Ben Ito');
+  await press(/Drops the lead hand.*/);
+  noNames();
+  await act(async () => {
+    release(respond({ error: 'That window is closed.' }, 400));
+  });
+  expect(screen.getByText('Not saved: That window is closed. That athlete is no longer listed.')).toBeInTheDocument();
+  noNames();
+});
+
 describe.each([401, 403])('a panel refused with %i takes every name off the screen', (status) => {
   const refusedNames = async () => {
-    expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
-    expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+    noNames();
   };
   const serveRefusing = (refuse: (call: { url: string; method: string }) => boolean) => serve((call) => {
     if (refuse(call)) return respond({ ok: false }, status);
     if (call.url === WINDOW) return windowRead(2);
-    return lists([COLLEAGUES])(call);
+    return lists([COLLEAGUES, BEN])(call);
   });
 
   test('on the panel\'s list read', async () => {

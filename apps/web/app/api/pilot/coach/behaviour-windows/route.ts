@@ -5,7 +5,7 @@ import type { ContextRef } from '@/src/server/pilot/behaviourObservations';
 import { listOpenBehaviourWindows, listOpenGymBehaviourWindows, openBehaviourWindow } from '@/src/server/pilot/behaviourSampleWindows';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { sweepIdleRuns } from '@/src/server/pilot/sessionScriptRuns';
+import { closeIdleSessionRuns } from '@/src/server/pilot/sessionScriptRuns';
 
 export const runtime = 'nodejs';
 
@@ -49,8 +49,9 @@ export async function GET(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...WINDOW_ROLES]);
     if (request.nextUrl.searchParams.get('open') === 'gym') {
-      // A forgotten run is settled first, so a re-read never offers its windows.
-      await sweepIdleRuns(principal.organizationId);
+      // A forgotten run is settled first, so a re-read never offers its windows. It throws: a sweep that
+      // failed is a failed read, not a list that may still hold an expired run.
+      await closeIdleSessionRuns(principal.organizationId);
       const inGym = await listOpenGymBehaviourWindows({
         organizationId: principal.organizationId, readerAccountId: principal.accountId,
       });
