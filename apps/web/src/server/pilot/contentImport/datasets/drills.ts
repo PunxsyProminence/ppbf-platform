@@ -4,6 +4,7 @@ import { heldReason, type InAppEditedHead, inAppEditedHeads } from '../inAppEdit
 import { datasetSpec, rootFileSpec } from '../specs';
 import type { FileSpec, Finding, ParsedFile, ParsedRow } from '../types';
 import type { ValidationResult } from '../validate';
+import { fieldChanges, rowChanges, type UnitChanges } from '../unitChanges';
 import { countKind, isTableContent, overlayStoredLabels, withStoredLabels, writeItemLabels } from './contentLabels';
 import type { DatasetEngine, DatasetPlan, DatasetWriteResult, EngineContext, UnitPlan } from './index';
 import {
@@ -194,6 +195,27 @@ function unitHash(content: UnitContentRows): string {
   // Claims joined in only when there are any, so a drill without claims hashes
   // exactly as canonical.ts hashes the package (UnitPlan.fileSha256).
   return sha256Hex(JSON.stringify([base, content.transfers.map((row) => JSON.stringify(row)).sort()]));
+}
+
+/** Each child file's rows as the preview names them: by the file's own key. */
+const ROW_NAMES: ReadonlyMap<string, (row: Readonly<Record<string, unknown>>) => string> = new Map([
+  ['drill_scale_levels', (row) => `scale level ${row.scale_level}`],
+  ['drill_stop_rules', (row) => `stop rule ${row.ordinal}`],
+  ['drill_cues', (row) => `cue “${row.cue_text}”`],
+  ['drill_secondary_skills', (row) => `secondary skill ${row.skill_id}`],
+]);
+
+/** What the new version says that the current one does not. Claims are carried as they are, so never differ. */
+function drillChanges(before: UnitContentRows, after: UnitContentRows): UnitChanges {
+  return {
+    changes: fieldChanges(ROOT, before.root ?? {}, after.root ?? {}),
+    rows: CHILD_TABLES.flatMap((child) => rowChanges(
+      child.spec,
+      (before.children.get(child.spec) ?? []).map((row) => row.content),
+      (after.children.get(child.spec) ?? []).map((row) => row.content),
+      ROW_NAMES.get(child.table) as (row: Readonly<Record<string, unknown>>) => string,
+    )),
+  };
 }
 
 function transferContent(row: DbRow): Record<string, string> {
@@ -587,6 +609,9 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
         item.unit.reasons = why;
         delete item.unit.fromVersion;
         delete item.unit.toVersion;
+      }
+      if (item.unit.outcome === 'new_version') {
+        item.unit.detail = drillChanges(databaseUnit(item.head as Head, children, transfers), item.effective as UnitContentRows);
       }
     }
 
