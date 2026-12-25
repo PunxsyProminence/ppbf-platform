@@ -7,7 +7,7 @@ import { query, queryOne, withTransaction } from './db';
 import { clearMicrosoftIdentityOnLoginEmailChangeTx } from './auth';
 import { accountDeletedSql, deletedLoginConflict, isDeletedAccount } from './deletedAccountSignIn';
 import { athleteNotDeletedSql } from './deletedAthletes';
-import { ConflictError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, loginHeldElsewhereReason } from './errors';
 import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // The waiver_type string only, not the readers. Imported rather than
 // re-typed because a second copy of 'photo_media' is exactly how one of the
@@ -444,14 +444,14 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // Never let an org-scoped invite touch the platform owner's account. That
     // account is managed solely by the bootstrap path.
     if (existing.is_platform_owner || existing.role === 'platform_owner') {
-      throw new Error('Forbidden: cannot modify a platform owner account');
+      throw new LoginHeldElsewhereError('Forbidden: cannot modify a platform owner account', 'platform_owner');
     }
 
     // Cross-organization takeover guard, matching the athlete create path: an
     // identity already provisioned in one organization cannot be silently
     // re-pointed at another by whoever invites that email next.
     if (existing.organization_id && existing.organization_id !== organizationId) {
-      throw new Error('Forbidden: account already exists in another organization');
+      throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
     }
 
     // Intake's guardian login (R5). After the cross-organization guard, so an
@@ -507,13 +507,16 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // The account_id is a separate primary key from the email. If the caller
     // supplied a hint that collides with an unrelated account, fail rather
     // than overwrite that account's role and organization.
-    const accountIdCollision = await readOne<{ account_id: string }>(
-      'select account_id from pilot.accounts where account_id = $1',
+    const accountIdCollision = await readOne<{ organization_id: string | null; role: PilotRole; is_platform_owner: boolean }>(
+      'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
       [accountId],
     );
 
     if (accountIdCollision) {
-      throw new Error('Forbidden: account_id is already in use by another identity');
+      const message = 'Forbidden: account_id is already in use by another identity';
+      const heldElsewhere = loginHeldElsewhereReason(accountIdCollision, organizationId);
+      if (heldElsewhere) throw new LoginHeldElsewhereError(message, heldElsewhere);
+      throw new Error(message);
     }
   }
 
@@ -590,7 +593,7 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       const row = current.rows[0];
 
       if (!row) {
-        throw new Error('Forbidden: account already exists in another organization');
+        throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
       }
       if (isDeletedAccount(row)) {
         throw deletedLoginRefusal();

@@ -350,7 +350,7 @@ afterAll(async () => {
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
 });
 
 test("the seeded records exist for both athletes, so a refusal below is not \"there was nothing\"", async () => {

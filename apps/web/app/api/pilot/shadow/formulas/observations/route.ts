@@ -171,7 +171,12 @@ function partnerNoteDimensions(
 /** The answer to a POST that failed: the same mapping for every throw. */
 function observationErrorResponse(error: unknown) {
   if (error instanceof FormulaRepositoryError) {
-    if (error.code === 'OBSERVATION_NOT_FOUND') return hiddenNotFound();
+    if (error.code === 'OBSERVATION_NOT_FOUND') {
+      // The answer is the same for an unknown id and another athlete's; the
+      // store's reason stays in the server log (audit F-09).
+      console.warn('[formula-observations] correction refused', { reason: error.message });
+      return hiddenNotFound();
+    }
     if (
       error.code === 'IDEMPOTENCY_CONFLICT'
       || error.code === 'SUPERSEDED_OBSERVATION'
@@ -370,19 +375,20 @@ export async function POST(request: NextRequest) {
       return checkInAnswerRefused();
     }
     if (body.supersedesObservationId != null) {
+      // Read in this athlete's scope only (audit F-09): an id outside it finds
+      // no row here, so none of the answers below can describe it, and it goes
+      // on to the store's one 404 exactly as an unknown id does.
       const replaced = body.kind === 'body_weight'
         ? { observation_kind: 'body_weight', context_id: '' }
-        : await queryOne<{ observation_kind: string; context_id: string; athlete_id?: string }>(
-          `select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations
-           where organization_id = $1 and observation_id = $2`,
-          [principal.organizationId, body.supersedesObservationId.trim()],
+        : await queryOne<{ observation_kind: string; context_id: string }>(
+          `select observation_kind, context_id from pilot.shadow_formula_observations
+           where organization_id = $1 and observation_id = $2 and athlete_id = $3`,
+          [principal.organizationId, body.supersedesObservationId.trim(), body.athleteId],
         );
       // A partner note is never replaced (nor replaces anything, above): a
       // correction re-runs the calculations its old observation fed, and a
-      // partner note must never be swapped into one. Only for this athlete's
-      // own note: another athlete's id goes on to the store's 404, so this
-      // answer says nothing about anyone else's record.
-      if (replaced?.observation_kind === PARTNER_NOTE_KIND && replaced.athlete_id === body.athleteId) {
+      // partner note must never be swapped into one.
+      if (replaced?.observation_kind === PARTNER_NOTE_KIND) {
         return NextResponse.json(
           { ok: false, error: 'A sparring partner note is not corrected.' },
           { status: 409 },
