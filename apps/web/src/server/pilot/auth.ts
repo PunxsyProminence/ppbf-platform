@@ -1776,8 +1776,9 @@ export async function setAccountActiveStatus(
     // role passes the condition unchanged.
     //
     // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken
-    // (for a platform caller the read above took it already), the same first lock activation-code issuance, redemption, PIN reset and
-    // deletion take before they touch the account's codes (activation.ts).
+    // (for a platform caller, the read above already took it), the same first
+    // lock activation-code issuance, redemption, PIN reset and deletion take
+    // before they touch the account's codes (activation.ts).
     const rows = await client.query<{ account_id: string; role: PilotRole }>(
       `update pilot.accounts a
        set active_flag = $3,
