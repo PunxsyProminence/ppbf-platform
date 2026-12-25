@@ -1147,8 +1147,8 @@ export async function createAthleteAccount(
     // same two refusals as provisionAthleteActivation's mode 'create'
     // (activation.ts). This function only inserts, so it never wrote to a
     // deleted login; it answered "already linked" or "already exists" and
-    // nothing said why. The caller is the platform owner, cross-organization
-    // by role, so the account lookup is not scoped.
+    // nothing said why. The account lookup is not scoped to
+    // the organization: its only caller was the platform owner's route.
     const existingAthleteBinding = await client.query<{ account_id: string } & AccountDeletionFlag>(
       `select a.account_id, ${accountDeletedSql('a')} as account_deleted
        from pilot.accounts a
@@ -1188,8 +1188,8 @@ export async function createAthleteAccount(
 
     // The shell is INERT: no PIN, account inactive, membership inactive. It
     // links account_id to a roster row and grants no sign-in capability at
-    // all, which is what this function's one remaining caller
-    // (/api/pilot/platform/athlete-shell) already documents itself as doing.
+    // all. No route calls this function since the platform owner's
+    // athlete-shell route was removed (audit F-05).
     //
     // It no longer writes DEFAULT_FIRST_LOGIN_PIN. That is the point of
     // retiring the shared bootstrap credential: an account created here can
