@@ -108,8 +108,8 @@ export default function CoachBeyondBest({ athleteId, attempts }: { athleteId: st
       <h2 id="beyond-best-heading" className="t-label">After a miss: beyond the best recorded before it</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt below, this athlete&apos;s best at the same metric and place recorded before it, and the
-        first later attempt that went beyond that best. Without an assignment, attempts at the same metric and
-        place are read together, whatever the drill; a session picked for an attempt is its own place. From the{' '}
+        first later attempt that went beyond that best. When no assignment was recorded, attempts at the same
+        metric and place are read together, whatever the drill; a recorded session id is its own place. From the{' '}
         {readCount} {readCount === 1 ? 'attempt' : 'attempts'} read for this athlete: a best recorded
         before them is not counted. Disputed and partly done attempts set no best and do not count as going beyond
         it. What happened, not why.
