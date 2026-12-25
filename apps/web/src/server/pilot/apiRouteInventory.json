@@ -14790,7 +14790,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions. Reads one athlete decisions.",
+    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions, or before listDecisionTimes for details=none (the class screen: id, time and status only). Reads one athlete decisions.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14820,7 +14820,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:48 requireRole; :60 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
+    "notes": "decisions/route.ts:57 requireRole; :69 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

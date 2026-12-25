@@ -1209,7 +1209,10 @@ describe('logging an intervention against this run', () => {
     const valueOf = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
     const decisions = () => jsonResponse({
       ok: true,
-      decisions: [{ decision_id: 'd-1', decision_text: 'Hold the guard work', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }],
+      decisions: [
+        { decision_id: 'd-1', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' },
+        { decision_id: 'd-old', decided_at: '2026-08-01T16:00:00.000Z', status: 'reversed' },
+      ],
     });
     async function openPanel(handlers: Handlers = {}) {
       const { fetchMock } = await renderLive(liveRun(), { decisions, ...handlers });
@@ -1263,8 +1266,15 @@ describe('logging an intervention against this run', () => {
       expect(logPostCalls(fetchMock)[0].started_ms_ago).toBe(2_500);
     });
 
-    it('a decision is offered by its date and time only: its text never reaches the class screen', async () => {
-      await openPanel();
+    it('a standing decision is offered by its date and time only, and no text is shown even from a server that still sends it', async () => {
+      await openPanel({
+        decisions: () => jsonResponse({
+          decisions: [
+            { decision_id: 'd-1', decision_text: 'Hold the guard work', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' },
+            { decision_id: 'd-old', decision_text: 'A reversed one', decided_at: '2026-08-01T16:00:00.000Z', status: 'reversed' },
+          ],
+        }),
+      });
       expect(Array.from((screen.getByLabelText(DECISION) as HTMLSelectElement).options).map((option) => option.textContent))
         .toEqual(['None named', 'Aug 10, 2026, 12:00 PM']);
       expect(document.body.innerHTML).not.toContain('Hold the guard work');
@@ -3453,7 +3463,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       jest.useFakeTimers();
       const { fetchMock } = await renderKept(liveRun(), {
         logPost: () => jsonResponse(LOGGED),
-        decisions: () => jsonResponse({ decisions: [{ decision_id: 'd-1', decision_text: 'x', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }] }),
+        decisions: () => jsonResponse({ decisions: [{ decision_id: 'd-1', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }] }),
       });
       fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
       await wait(0);

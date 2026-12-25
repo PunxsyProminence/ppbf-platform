@@ -49,6 +49,13 @@ beforeEach(() => {
 });
 
 describe('GET /api/pilot/shadow/decisions', () => {
+  test.each(['', '&details=none'])('the tables are checked before either read (%j)', async (details) => {
+    jest.mocked(assertShadowRuntimeReadiness).mockRejectedValue(new Error('not ready'));
+    expect((await read(`?athleteId=ath-1${details}`)).status).toBeGreaterThanOrEqual(400);
+    expect(mockFull).not.toHaveBeenCalled();
+    expect(mockTimes).not.toHaveBeenCalled();
+  });
+
   test('details=none is answered by the short read, and the full one is never made', async () => {
     const response = await read('?athleteId=ath-1&details=none');
     expect(response.status).toBe(200);

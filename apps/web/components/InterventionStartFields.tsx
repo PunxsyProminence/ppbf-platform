@@ -113,7 +113,7 @@ export default function InterventionStartFields({ idPrefix, floor = false, athle
         const { decisions } = (await response.json()) as { decisions?: Array<DecisionOption & { status: string }> };
         if (controller.signal.aborted) return;
         // One replaced or reversed since is no longer what the work rests on. Only what the list shows
-        // is kept: the answer also carries the athlete's medical status, which this page has no use for.
+        // is kept: The Work's answer also carries the athlete's medical status, which it has no use for.
         const standing = (decisions ?? []).filter((decision) => decision.status === 'active')
           .map(({ decision_id, decision_text, decided_at }) => (floor ? { decision_id, decided_at } : { decision_id, decision_text, decided_at }));
         setRead({ athleteId, decisions: standing, failed: false });
