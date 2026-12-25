@@ -540,6 +540,33 @@ describe('what the read before a retry accepts', () => {
     expect(screen.queryByText(RELOAD)).toBeNull();
   });
 
+  test('a 401 whose session check fails still says the signed-out refusal (on the save and on the read)', async () => {
+    reply = '401';
+    await openGoalForm();
+    onCreate = () => { session = 'unreadable'; };
+    await pressCreate();
+    expect(await screen.findByText('That goal did not save. You are signed out -- sign in again.')).toBeTruthy();
+
+    onCreate = () => { session = 'unreadable'; };
+    session = ME;
+    reply = 'stored-reply-lost';
+    listAnswer = 'signed-out-null';
+    await pressCreate();
+    expect(await screen.findByText('You are signed out -- sign in again, then check your goal list.')).toBeTruthy();
+    expect(screen.queryByText(RELOAD)).toBeNull();
+  });
+
+  test('a 403 on the read whose check names another account says the sign-in changed', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'forbidden-wordless';
+    onCreate = () => { session = { ...ME, account_id: 'acct_b' }; };
+    await pressCreate();
+
+    expect(await screen.findByText(SWITCHED)).toBeTruthy();
+    expect(screen.queryByText(/not allowed/)).toBeNull();
+  });
+
   test('a refusal is not said to another sign-in', async () => {
     reply = '403';
     await openGoalForm();
