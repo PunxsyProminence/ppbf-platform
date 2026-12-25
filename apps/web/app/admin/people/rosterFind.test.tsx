@@ -168,6 +168,17 @@ test('does not find an athlete login by its address when it has no athlete recor
   expect(within(table).getByText('Showing 0 of 1')).toBeTruthy();
 });
 
+test('finds an adult by address even when the account still names an athlete record', async () => {
+  installFetch([
+    member({ account_id: 'acct-was', login_email: 'was-athlete@example.test', role: 'coach', athlete_id: 'ath-1' }),
+    member({ account_id: 'acct-other', login_email: 'other@example.test', role: 'volunteer' }),
+  ]);
+  const table = await roster();
+  find('was-athlete@');
+  expect(rows(table)).toHaveLength(1);
+  expect(within(table).getByText('Showing 1 of 2')).toBeTruthy();
+});
+
 // AS10-2a review: a role nobody holds any more must not leave the list empty
 // under a select that reads "All roles".
 test('a chosen role that leaves the roster falls back to All roles, in the select and in the list', async () => {

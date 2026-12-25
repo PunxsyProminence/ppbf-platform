@@ -885,7 +885,7 @@ function PeopleConsoleContent({
     const shown: Array<string | null | undefined> = [member.staff_display_name];
     const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
     if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
-    if (!member.athlete_id && member.role !== 'athlete') shown.push(member.login_email);
+    if (member.role !== 'athlete') shown.push(member.login_email);
     if (member.auth_provider === 'ppbf_local' && member.role === 'athlete') shown.push(member.account_id);
     return shown.some((text) => typeof text === 'string' && text.toLowerCase().includes(needle));
   };
