@@ -27,8 +27,9 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // Each test date has its own key (25D-F8): a press on another date is that
 // date's own save, because the server's save ids do not hold the date and would
 // answer it from the first date's save. An unanswered date keeps its key while
-// other dates are pressed, so going back to it is still the same save, and a
-// save on another date says that the unanswered one may have saved too.
+// other dates are pressed, so going back to it is still the same save. While any
+// other date is showing (a reload starts at today again) the page names the
+// unanswered one, before a press puts the same numbers on a second date.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -188,9 +189,11 @@ function TestDayForm() {
   const [date, setDate] = useState(() => gymDayIso() ?? '');
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; note?: string; also?: string[] } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
   const pending = useRef<PendingByDate>(readPending());
+  const unansweredIn = (saves: PendingByDate) => Object.keys(saves).filter((day) => saves[day].uncertain).sort();
+  const [unanswered, setUnanswered] = useState<string[]>(() => unansweredIn(readPending()));
   const setPending = (day: string, value: Pending | null) => {
     // Over what is stored now: an earlier copy of this page may still be settling its own date.
     const next = { ...readPending(), ...pending.current };
@@ -198,6 +201,7 @@ function TestDayForm() {
     else delete next[day];
     pending.current = next;
     writePending(next);
+    setUnanswered(unansweredIn(next));
   };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until
@@ -277,6 +281,7 @@ function TestDayForm() {
   const shownRoster = roster && chosenClass
     ? roster.filter((athlete) => chosenClass.athletes.has(athlete.athlete_id) || hasTyped(athlete.athlete_id))
     : roster;
+  const otherUnanswered = unanswered.filter((day) => day !== date).map((day) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day);
   const classLabel = (item: TestDayClass) => {
     const start = formatGymTimeOfDay(item.start_at);
     const end = formatGymTimeOfDay(item.end_at);
@@ -351,15 +356,10 @@ function TestDayForm() {
           : [];
         const when = formatGymDateNumeric(`${date}T12:00:00Z`) ?? date;
         const total = written + already;
-        const unanswered = Object.keys(pending.current).filter((day) => pending.current[day].uncertain).sort()
-          .map((day) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day);
         setMessage({
           kind: 'saved',
           text: `Test day for ${when} saved: ${total} result${total === 1 ? '' : 's'}`
             + (already > 0 ? ` (${already} of them from an earlier press).` : '.'),
-          note: unanswered.length > 0
-            ? `An earlier press for ${unanswered.join(', ')} got no answer and may also have saved. Check ${unanswered.length === 1 ? 'that date' : 'those dates'}.`
-            : undefined,
           also: earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`),
         });
         setCells({});
@@ -410,6 +410,15 @@ function TestDayForm() {
           className="input input--kiosk"
         />
       </label>
+      {/* Always on the page, like the class lines below, so what lands in it is read out. */}
+      <div aria-live="polite" data-testid="unanswered-line">
+        {roster && otherUnanswered.length > 0 ? (
+          <p className="t-body">
+            {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
+              + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day.`}
+          </p>
+        ) : null}
+      </div>
 
       {roster && roster.length > 0 && classOptions.length > 0 ? (
         <label className="block space-y-[var(--s1)]">
@@ -507,7 +516,6 @@ function TestDayForm() {
       {message && (
         <div role={message.kind === 'refused' ? 'alert' : 'status'} className="t-body space-y-[var(--s1)]">
           <p>{message.text}</p>
-          {message.note ? <p>{message.note}</p> : null}
           {message.also && message.also.length > 0 && (
             <>
               <p>Still saved from an earlier press, though not on this form:</p>

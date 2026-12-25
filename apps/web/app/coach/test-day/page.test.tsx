@@ -378,6 +378,7 @@ test('an unanswered press is still the same save after the page is opened again 
  */
 describe('the save key belongs to one test date', () => {
   const pickDate = (value: string) => fireEvent.change(screen.getByLabelText('Test date'), { target: { value } });
+  const line = () => screen.getByTestId('unanswered-line').textContent;
   const sent = () => saves().map((body) => ({ date: body.administered_on, key: body.request_key }));
 
   test('a retry after the test date changed is a new save for the new date, and retries of that one keep its key', async () => {
@@ -393,9 +394,9 @@ describe('the save key belongs to one test date', () => {
     expect([first.date, second.date, third.date]).toEqual(['2026-09-01', '2026-09-02', '2026-09-02']);
     expect(second.key).not.toBe(first.key);
     expect(third.key).toBe(second.key);
-    // The first date's press is still unanswered, so the saved line says it may be there too.
-    expect(screen.getByRole('status').textContent)
-      .toMatch(/saved: 1 result\.An earlier press for 0?9\/0?1\/2026 got no answer and may also have saved/);
+    // The first date's press is still unanswered, so the page still says it may be there too.
+    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+    expect(line()).toMatch(/^An earlier press for 0?9\/0?1\/2026 got no answer and may have saved\. To finish it, choose that test date/);
   });
 
   test.each([
@@ -488,15 +489,51 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     pickDate('2026-09-02');
     await pressSave();
-    expect(screen.getByRole('status').textContent).toMatch(/An earlier press for 0?9\/0?1\/2026 got no answer/);
+    expect(line()).toMatch(/An earlier press for 0?9\/0?1\/2026 got no answer/);
     pickDate('2026-09-01');
     type('Ana Boxer: Height (cm)', '151.4');
     await pressSave();
     const [cut, refused, , again] = sent();
     expect(refused).toEqual(cut);
     expect(again).toEqual(cut);
-    // Everything is settled, so the saved line stands alone.
-    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+    // Everything is settled, so no earlier press is named on any date.
+    pickDate('2026-09-03');
+    expect(line()).toBe('');
+  });
+
+  test('opened again on today, the page names the unanswered past date before any press, and choosing it is the same save', async () => {
+    saveAnswers = [new Error('network')];
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    expect(line()).toBe('');
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    // The date on screen is the unanswered one: the message under the button covers it.
+    expect(line()).toBe('');
+    first.unmount();
+    await renderPage();
+    expect((screen.getByLabelText('Test date') as HTMLInputElement).value).toBe(gymDayIso());
+    expect(sent()).toHaveLength(1);
+    expect(line()).toMatch(/^An earlier press for 0?9\/0?1\/2026 got no answer and may have saved/);
+    pickDate('2026-09-01');
+    expect(line()).toBe('');
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    const [a, b] = sent();
+    expect(b).toEqual(a);
+  });
+
+  test('two unanswered dates are both named', async () => {
+    saveAnswers = [new Error('network'), new Error('network')];
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    pickDate('2026-09-01');
+    await pressSave();
+    pickDate('2026-09-02');
+    await pressSave();
+    pickDate('2026-09-03');
+    expect(line()).toMatch(/0?9\/0?1\/2026, 0?9\/0?2\/2026 got no answer .* choose each of those test dates/);
   });
 
   test('an earlier copy of the page settling its own date leaves another date\'s stored key', async () => {
@@ -537,7 +574,7 @@ describe('the save key belongs to one test date', () => {
     await pressSave();
     expect(sent()[0].key).toMatch(/^\S{8,}$/);
     expect(sent()[0].key).not.toBe('old-key');
-    expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
+    expect(line()).toBe('');
   });
 });
 
