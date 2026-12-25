@@ -111,16 +111,21 @@ async function fresh(): Promise<{ athlete_id: string; gap_id: string }> {
   return { athlete_id, gap_id: await addGap(athlete_id) };
 }
 
+/** On every answer in this suite, refusals and faults included. */
+const expectUncached = (response: Response) => expect(response.headers.get('cache-control')).toBe('private, no-store');
+
 async function post(body: Record<string, unknown>) {
   const response = await POST(new NextRequest('http://localhost/api/pilot/progression/gaps/start-day', {
     method: 'POST',
     body: JSON.stringify({ request_id: randomUUID(), expected_start_day_version: 0, made_by_account_id: COACH, day: dayFrom(-5), ...body }),
   }));
+  expectUncached(response);
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 }
 
 async function read(athleteId: string) {
   const response = await GET(new NextRequest(`http://localhost/api/pilot/progression/gaps/start-day?athlete_id=${athleteId}`));
+  expectUncached(response);
   return { status: response.status, body: await response.json() as { items?: Array<Record<string, unknown>> } };
 }
 

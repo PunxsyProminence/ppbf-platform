@@ -22,6 +22,12 @@ export const runtime = 'nodejs';
 const ROUTE = 'progression/gaps/start-day';
 const MAX_VERSION = 2_147_483_646;
 
+/** Never cached, refusals included: a possibly minor athlete's record, and the caller's account id, on a shared tablet. */
+function uncached(response: NextResponse): NextResponse {
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
 function requiredId(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim() === '' || value.includes('\u0000')) {
     throw new ValidationError(`${field} is required.`);
@@ -39,9 +45,9 @@ export async function GET(request: NextRequest) {
       await assertActorCanAccessAthlete(principal, athleteId);
       return readGapStartDays(principal.organizationId, athleteId);
     });
-    return items ? NextResponse.json({ items, read_by_account_id: principal.accountId }) : hiddenNotFound();
+    return uncached(items ? NextResponse.json({ items, read_by_account_id: principal.accountId }) : hiddenNotFound());
   } catch (error) {
-    return jsonError(error);
+    return uncached(jsonError(error));
   }
 }
 
@@ -75,17 +81,17 @@ export async function POST(request: NextRequest) {
         actor: principal, athleteId, gapId, day, requestId: requestId.toLowerCase(), expectedVersion,
       });
     });
-    if (!result) return hiddenNotFound();
+    if (!result) return uncached(hiddenNotFound());
 
     const stored = { gap_id: gapId, start_day: result.startDay, start_day_version: result.version };
-    return result.status === 'version_conflict'
+    return uncached(result.status === 'version_conflict'
       ? NextResponse.json({
         error: 'The start day was changed since this page read it. Check it and save again.',
         code: 'START_DAY_VERSION_CONFLICT',
         ...stored,
       }, { status: 409 })
-      : NextResponse.json({ ...stored, status: result.status });
+      : NextResponse.json({ ...stored, status: result.status }));
   } catch (error) {
-    return error instanceof NotFoundError ? hiddenNotFound() : jsonError(error);
+    return uncached(error instanceof NotFoundError ? hiddenNotFound() : jsonError(error));
   }
 }
