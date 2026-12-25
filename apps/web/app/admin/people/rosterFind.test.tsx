@@ -161,6 +161,13 @@ test.each([
   expect(within(table).getByText('Showing 0 of 3')).toBeTruthy();
 });
 
+test('does not find an athlete login by its address when it has no athlete record', async () => {
+  installFetch([member({ account_id: 'acct-loose', login_email: 'loose-athlete@example.test', auth_provider: 'ppbf_local', role: 'athlete' })]);
+  const table = await roster();
+  find('loose-athlete@');
+  expect(within(table).getByText('Showing 0 of 1')).toBeTruthy();
+});
+
 // AS10-2a review: a role nobody holds any more must not leave the list empty
 // under a select that reads "All roles".
 test('a chosen role that leaves the roster falls back to All roles, in the select and in the list', async () => {

@@ -648,7 +648,9 @@ describe('sign-in status labels follow the credential policy', () => {
   test('a first read with no roster offers no athlete row control', async () => {
     global.fetch = fetchMock({
       members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
-        { account_id: 'ath-new', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: false, membership_active: false }],
+        { account_id: 'ath-new', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: false, membership_active: false },
+        // Switched off, so it would otherwise offer Reactivate.
+        { account_id: 'ath-off', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: true, membership_active: false }],
       rosterOk: false,
     }) as never;
     render(<PeopleConsolePage />);

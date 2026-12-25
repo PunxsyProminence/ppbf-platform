@@ -885,7 +885,7 @@ function PeopleConsoleContent({
     const shown: Array<string | null | undefined> = [member.staff_display_name];
     const athlete = member.athlete_id ? rosterById.get(member.athlete_id) : undefined;
     if (recordedNameFor(member, athlete)) shown.push(personLabel(member.account_id));
-    if (!member.athlete_id) shown.push(member.login_email);
+    if (!member.athlete_id && member.role !== 'athlete') shown.push(member.login_email);
     if (member.auth_provider === 'ppbf_local' && member.role === 'athlete') shown.push(member.account_id);
     return shown.some((text) => typeof text === 'string' && text.toLowerCase().includes(needle));
   };
@@ -1947,8 +1947,8 @@ function PeopleConsoleContent({
                 role="status"
                 className="mat-leather--raised rounded-[var(--r-md)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]"
               >
-                The athlete roster could not be read, so athlete rows offer no new activation code, sign-out or
-                deactivate. Reload the page to try again.
+                The athlete roster could not be read, so athlete rows offer no new activation code, sign-out,
+                deactivate or reactivate. Reload the page to try again.
               </p>
             )}
 
@@ -2089,7 +2089,7 @@ function PeopleConsoleContent({
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
                     // Without the roster an athlete row cannot say who it is,
-                    // so it offers no new code, sign-out or deactivate.
+                    // so it offers no new code, sign-out, deactivate or reactivate.
                     const unidentified = member.role === 'athlete' && !rosterAvailable;
 
                     return (
@@ -2451,7 +2451,7 @@ function PeopleConsoleContent({
                                 an athlete who has activated. Admins, guardians
                                 and an athlete awaiting activation have no
                                 switch here. */}
-                            {isDeactivatable && (isSwitchedOff || !unidentified) && (
+                            {isDeactivatable && !unidentified && (
                               isSwitchedOff ? (
                                 <button
                                   type="button"
