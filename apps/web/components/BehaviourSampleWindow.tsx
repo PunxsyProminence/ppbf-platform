@@ -86,13 +86,15 @@ async function reasonOf(response: Response): Promise<string> {
   return typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`;
 }
 
-export default function BehaviourSampleWindow({ runId, athleteId, athleteName, onRefused }: {
+export default function BehaviourSampleWindow({ runId, athleteId, athleteName, onRefused, onUnsaved }: {
   /** The coach's own live session, where a window can be opened. Absent: join only. */
   runId?: string;
   athleteId: string;
   athleteName: string;
   /** Told when a read or a save is refused as signed out or not allowed. */
   onRefused?: (saving: boolean) => void;
+  /** Told the words when a save is refused or its outcome is unknown: this panel may be gone by then. */
+  onUnsaved?: (words: string) => void;
 }) {
   const [view, setView] = useState<View>({ state: 'closed' });
   const [message, setMessage] = useState('');
@@ -278,12 +280,16 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
         return;
       }
       if (REFUSAL_STATUSES.has(response.status)) {
-        if (live()) setMessage(`Not saved: ${await reasonOf(response)}`);
+        const words = `Not saved: ${await reasonOf(response)}`;
+        if (live()) setMessage(words);
+        onUnsaved?.(words);
       } else {
+        onUnsaved?.(`It is not known whether the ${what} was saved.`);
         if (live()) setLastTap(null);
         if (live()) setMessage(`It is not known whether the ${what} was saved (${response.status}); reading the window again.`);
       }
     } catch {
+      onUnsaved?.(`It is not known whether the ${what} was saved.`);
       if (live()) setLastTap(null);
       if (live()) setMessage(`It is not known whether the ${what} was saved; reading the window again.`);
     }
@@ -494,6 +500,8 @@ export function ColleagueBehaviourWindows() {
   const [noneOpen, setNoneOpen] = useState(false);
   const [reading, setReading] = useState(false);
   const [refusal, setRefusal] = useState('');
+  // The last save that did not land, shown here only if a re-read has since taken its athlete off.
+  const [unsaved, setUnsaved] = useState<{ athleteId: string; words: string } | null>(null);
   // Refusals so far: a list asked for before one must not put the names back.
   const refusals = useRef(0);
   const headingId = useId();
@@ -508,6 +516,7 @@ export function ColleagueBehaviourWindows() {
     setReading(true);
     setFailed(false);
     setRefusal('');
+    setUnsaved(null);
     const seen = refusals.current;
     try {
       const response = await call(GYM_WINDOWS);
@@ -534,11 +543,14 @@ export function ColleagueBehaviourWindows() {
       </button>
       <div role="status">
         {refusal ? <p>{refusal}</p> : null}
+        {unsaved && athletes !== null && !athletes.some((athlete) => athlete.athlete_id === unsaved.athleteId)
+          ? <p>{`${unsaved.words} That athlete is no longer listed.`}</p> : null}
         {failed ? <p>The open windows could not be read just now.</p> : null}
         {!failed && noneOpen && athletes !== null ? <p>No window was open when this was read.</p> : null}
       </div>
       {athletes?.map((athlete) => (
-        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} onRefused={takeNamesOff} />
+        <BehaviourSampleWindow key={athlete.athlete_id} athleteId={athlete.athlete_id} athleteName={athlete.athlete_name} onRefused={takeNamesOff}
+          onUnsaved={(words) => setUnsaved({ athleteId: athlete.athlete_id, words })} />
       ))}
     </section>
   );

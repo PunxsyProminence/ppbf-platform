@@ -810,6 +810,31 @@ describe.each([401, 403])('a panel refused with %i takes every name off the scre
   });
 });
 
+test.each([
+  ['refused', () => respond({ error: 'That window is closed.' }, 400), 'Not saved: That window is closed.'],
+  ['unanswered', () => respond({ error: 'no' }, 500), 'It is not known whether the tap was saved.'],
+])('a tap %s after a re-read took its athlete off still says so, without the name', async (_how, answer, words) => {
+  let release: (response: Response) => void = () => undefined;
+  let gym = [COLLEAGUES];
+  serve((call) => {
+    if (call.method === 'PATCH') return new Promise<Response>((resolve) => { release = resolve; });
+    if (call.url === WINDOW) return windowRead(2);
+    return lists(gym)(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(SHOWN);
+  gym = [];
+  await press('Read the open windows again');
+  await act(async () => {
+    release(answer());
+  });
+  expect(screen.getByText(`${words} That athlete is no longer listed.`)).toBeInTheDocument();
+  expect(screen.queryByText(/Ada Reyes/)).toBeNull();
+});
+
 test('a gym read still out when a panel is refused does not put the names back', async () => {
   let release: (response: Response) => void = () => undefined;
   let hold = false;
