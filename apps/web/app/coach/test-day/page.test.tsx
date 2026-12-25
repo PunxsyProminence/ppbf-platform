@@ -21,6 +21,7 @@ import type { ReactNode } from 'react';
 
 import TestDayPage from './page';
 import { gymDayIso } from '@/src/lib/gymTime';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 
 jest.mock('@/components/RoleStandaloneView', () => ({
   __esModule: true,
@@ -703,7 +704,7 @@ describe('the save key belongs to one test date', () => {
     signedIn = COACH_B;
     await pressSave();
     expect(sent()).toHaveLength(0);
-    expect(screen.getByRole('alert').textContent).toMatch(/^The account or gym signed in on this device has changed, so the form was cleared\. Nothing was sent\.$/);
+    expect(screen.getByRole('alert').textContent).toMatch(/^The account or gym signed in on this device has changed, so the form was cleared\. Nothing was sent\. Check who is signed in\.$/);
     expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
     expect(line()).toBe('');
     expect(JSON.parse(window.sessionStorage.getItem(STORE) ?? 'null')).toEqual({ '2026-09-01': { key: 'key-a', uncertain: true } });
@@ -908,7 +909,7 @@ describe('the save key belongs to one test date', () => {
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
     expect(line()).toBe('');
-    expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared.');
+    expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared. Check who is signed in.');
     expect(sent()).toHaveLength(0);
   });
 
@@ -936,6 +937,8 @@ describe('the save key belongs to one test date', () => {
       }
       expect(sent()).toHaveLength(0);
       expect(screen.getByRole('alert').textContent).toMatch(/has changed, so the form was cleared/);
+      // The new form's own roster check.
+      await checks.answer(2, COACH_B);
       expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
     });
 
@@ -966,6 +969,62 @@ describe('the save key belongs to one test date', () => {
     await checks.answer(2, COACH_A);
     expect(sent()).toHaveLength(1);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // Holds the roster list's first reply, which carries another gym's athlete; later reads are the usual roster.
+  const slowFirstRoster = () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let release: ((value: Response) => void) | null = null;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      !release && String(input).includes('/api/pilot/athletes/list')
+        ? new Promise<Response>((resolve) => { release = resolve; }) : answered(input, init)));
+    return { land: () => act(async () => { release?.(respond(200, { items: [{ athlete_id: 'ath-1', full_name: 'Other Gym Boxer' }] })); }) };
+  };
+
+  test('a roster reply for the old owner that lands after the sign-in changed is not shown', async () => {
+    const roster = slowFirstRoster();
+    await renderPage();
+    // No notice and no focus: only the check after the read can tell.
+    signedIn = COACH_B;
+    await roster.land();
+    expect(screen.queryByText('Other Gym Boxer')).toBeNull();
+    expect(screen.getByText('Ana Boxer')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('The account or gym signed in on this device has changed, so the form was cleared. Check who is signed in.');
+  });
+
+  test('a roster read while someone else was signed in and then the same coach again is read again, not shown', async () => {
+    const roster = slowFirstRoster();
+    await renderPage();
+    await act(async () => { announceSessionChange(); });
+    await roster.land();
+    expect(screen.queryByText('Other Gym Boxer')).toBeNull();
+    expect(screen.getByText('Ana Boxer')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a roster whose owner cannot be confirmed is not shown', async () => {
+    const roster = slowFirstRoster();
+    await renderPage();
+    signedIn = {};
+    await roster.land();
+    expect(screen.queryByText('Other Gym Boxer')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toMatch(/roster could not be loaded/);
+  });
+
+  test('a save refused because the sign-in changed takes the form down at once when someone else is signed in', async () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      if (!String(init?.body ?? '').includes('request_key')) return answered(input, init);
+      signedIn = COACH_B;
+      return respond(409, { error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED' });
+    });
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    expect(sent()).toHaveLength(1);
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('alert').textContent)
+      .toBe('The account or gym signed in on this device has changed, so the form was cleared. Nothing from that press was saved. Check who is signed in.');
   });
 
   test('a sign-in check that never answers gives up: nothing is sent, and the button and numbers come back', async () => {

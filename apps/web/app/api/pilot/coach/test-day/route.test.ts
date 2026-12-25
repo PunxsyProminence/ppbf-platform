@@ -83,6 +83,9 @@ test('the save hands the session identity and the parsed form down', async () =>
 test.each([
   ['a different account', { expected_account_id: 'acct-other' }],
   ['a different gym', { expected_organization_id: 'org-2' }],
+  ['the account in another case', { expected_account_id: 'ACCT-COACH' }],
+  ['the account with a trailing space', { expected_account_id: 'acct-coach ' }],
+  ['the gym with a trailing space', { expected_organization_id: 'org-1 ' }],
   ['a different account and gym', { expected_account_id: 'acct-other', expected_organization_id: 'org-2' }],
 ])('a form filled in under %s is refused before anything is written, and names nobody', async (_label, change) => {
   const response = await POST(post({ ...FORM, ...change }));

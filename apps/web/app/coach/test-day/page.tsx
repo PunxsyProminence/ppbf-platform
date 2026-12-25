@@ -208,6 +208,27 @@ function newKey(): string {
     : `test-day-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** The athletes the route will record for, as the account signed in now reads them. */
+async function readRoster(): Promise<RosterAthlete[]> {
+  const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' });
+  const payload = res.ok ? ((await res.json()) as { items?: unknown } | null) : null;
+  if (!payload || !Array.isArray(payload.items)) throw new Error('roster');
+  const all = payload.items as RosterAthlete[];
+  const ids = new Set<string>();
+  for (let i = 0; i < all.length; i += ROSTER_CHUNK) {
+    const allowedRes = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'accessible_athletes', athlete_ids: all.slice(i, i + ROSTER_CHUNK).map((a) => a.athlete_id) }),
+    });
+    const allowed = allowedRes.ok ? ((await allowedRes.json()) as { athlete_ids?: unknown } | null) : null;
+    if (!allowed || !Array.isArray(allowed.athlete_ids)) throw new Error('roster');
+    for (const id of allowed.athlete_ids as string[]) ids.add(id);
+  }
+  return all.filter((a) => ids.has(a.athlete_id));
+}
+
 /** Names as shown, with a duplicate full name told apart by the end of its id. */
 function displayNames(roster: readonly RosterAthlete[]): Map<string, string> {
   const counts = new Map<string, number>();
@@ -242,7 +263,8 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
   readonly owner: string;
   readonly notice: string | null;
   readonly askSignedIn: () => Promise<SignedIn | null>;
-  readonly onOtherOwner: (signedIn: SignedIn) => void;
+  /** `sent` says what became of the press, if there was one. */
+  readonly onOtherOwner: (signedIn: SignedIn, sent: string) => void;
 }) {
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -288,31 +310,41 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
   // Numbers the class reads: only the newest date's answer lands.
   const classReadSeq = useRef(0);
 
+  // The roster is read under whoever is signed in at that moment, so it is shown only if that was this
+  // form's owner throughout (DF-07): a sign-in change announced meanwhile reads it again, and the
+  // sign-in is asked once it is in.
   useEffect(() => {
+    let changed = false;
+    const unsubscribe = subscribeSessionChange(() => {
+      changed = true;
+    });
     void (async () => {
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' });
-        const payload = res.ok ? ((await res.json()) as { items?: unknown } | null) : null;
-        if (!payload || !Array.isArray(payload.items)) throw new Error('roster');
-        const all = payload.items as RosterAthlete[];
-        const ids = new Set<string>();
-        for (let i = 0; i < all.length; i += ROSTER_CHUNK) {
-          const allowedRes = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ action: 'accessible_athletes', athlete_ids: all.slice(i, i + ROSTER_CHUNK).map((a) => a.athlete_id) }),
-          });
-          const allowed = allowedRes.ok ? ((await allowedRes.json()) as { athlete_ids?: unknown } | null) : null;
-          if (!allowed || !Array.isArray(allowed.athlete_ids)) throw new Error('roster');
-          for (const id of allowed.athlete_ids as string[]) ids.add(id);
+        for (;;) {
+          changed = false;
+          const read = await readRoster();
+          const signedIn = await askSignedIn();
+          if (gone.current) return;
+          if (signedIn && signedIn.owner !== owner) {
+            onOtherOwner(signedIn, '');
+            return;
+          }
+          if (!signedIn) throw new Error('sign-in');
+          if (!changed) {
+            setRoster(read);
+            return;
+          }
         }
-        setRoster(all.filter((a) => ids.has(a.athlete_id)));
       } catch {
         // A roster that could not be read is never shown as "no athletes".
         setFailed(true);
+      } finally {
+        unsubscribe();
       }
     })();
+    return unsubscribe;
+    // Once per form: another owner gets a new form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The classes for "Whose numbers", read beside the roster (not after it): the roster is the page; this narrows it.
@@ -424,7 +456,7 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
     if (signedIn?.owner !== owner) {
       setPending(date, before ?? null);
       setBusy(false);
-      if (signedIn) onOtherOwner(signedIn);
+      if (signedIn) onOtherOwner(signedIn, ' Nothing was sent.');
       else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
       return;
     }
@@ -471,6 +503,10 @@ function TestDayForm({ owner, notice, askSignedIn, onOtherOwner }: {
         // Refused before anything was written: what was held before this press is still held, and the numbers stay.
         record(before ?? null);
         setMessage({ kind: 'refused', text: 'Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.' });
+        // Asked at once, not at the next check, so this form does not stay up for someone else.
+        void askSignedIn().then((now) => {
+          if (now && now.owner !== owner && !gone.current) onOtherOwner(now, ' Nothing from that press was saved.');
+        });
         return;
       }
       if (response.status === 409) {
@@ -680,7 +716,7 @@ function TestDayForSignedIn() {
   });
   const show = ({ owner: signedIn }: SignedIn, sent: string) => {
     if (shown.current && shown.current !== signedIn) {
-      setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent}`);
+      setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent} Check who is signed in.`);
     }
     shown.current = signedIn;
     setOwner(signedIn);
@@ -722,7 +758,7 @@ function TestDayForSignedIn() {
   }
   if (!owner) return <p className="t-body" role="status">Checking your sign-in…</p>;
   return (
-    <TestDayForm key={owner} owner={owner} notice={notice} askSignedIn={askSignedIn} onOtherOwner={(other) => show(other, ' Nothing was sent.')} />
+    <TestDayForm key={owner} owner={owner} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
   );
 }
 
