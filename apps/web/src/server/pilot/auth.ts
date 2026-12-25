@@ -1364,7 +1364,7 @@ async function writeAthleteAccount(
     const existingOrgId = existingAccount.rows[0].organization_id;
     if (existingOrgId !== organizationId) {
       // Account exists in a different organization—reject to prevent cross-tenant takeover.
-      // Typed, so a route recognises it by class and not by these words.
+      // Typed, so a route can recognise it by class and not by these words.
       throw new LoginHeldElsewhereError('Account already exists in another organization', 'other_organization');
     }
 
@@ -1384,8 +1384,8 @@ async function writeAthleteAccount(
     // new login and the deleted one stays deleted (OD-2026-09-30-004 e1).
     //
     // Nor a login marked the platform owner's, which never becomes an athlete
-    // login. Its miss gets the same answer as every other, so the caller is
-    // not told whose login it is.
+    // login. Its miss gets the same answer as every other, which does not
+    // say whose login it is.
     const updated = await client.query<{ account_id: string }>(
       `update pilot.accounts a set
          role = $1,

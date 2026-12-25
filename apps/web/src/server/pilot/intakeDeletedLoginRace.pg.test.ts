@@ -22,7 +22,7 @@
 //      login marked the platform owner's, whenever the mark lands, and changes
 //      nothing; the same write still takes an ordinary athlete login.
 //   6. ANOTHER GYM'S LOGIN (A-017b). The write refuses it with the typed
-//      LoginHeldElsewhereError, which is what makes a route's answer neutral.
+//      LoginHeldElsewhereError, which neutralLoginRefusal answers neutrally.
 //
 // Each fails if its guard is removed: the unconditional check (1), intake's
 // lock or the runner's lock (2), intake's lock or the lock SQL (3), the
@@ -597,7 +597,7 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
 
 // Holds the class and the reason, and not the words: a route has to be able to
 // answer neutrally whatever the message says.
-test("another gym's login is refused with the typed error, which a route turns into the neutral answer (A-017b)", async () => {
+test("another gym's login is refused with the typed error, which neutralLoginRefusal answers neutrally (A-017b)", async () => {
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
   const login = () => client.query("select * from pilot.accounts where account_id = 'idlr-kid-there'");
   await client.query(
