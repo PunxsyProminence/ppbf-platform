@@ -204,6 +204,13 @@ function waitLeft(since: number): number {
   return Math.min(READ_WAIT_MS, Math.max(0, since + READ_WAIT_MS - Date.now()));
 }
 
+/** A "cleared" that was asked for before its end date and has only been answered after it. */
+function answeredPastItsEnd(answer: ClearanceReading, askedAt: number): boolean {
+  if (answer.clearance !== 'cleared' || !answer.ends_at) return false;
+  const end = new Date(answer.ends_at).getTime();
+  return askedAt < end && end <= Date.now();
+}
+
 /** The time of a reading's last answer, with its day: a tablet can be left open overnight. */
 function notCheckedSince(what: string, answeredAt: number): string {
   return `${what} not checked since ${formatGymDateTimeShort(new Date(answeredAt).toISOString())}.`;
@@ -279,10 +286,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // over it, and a newer one always may.
   const clearanceReadSeq = useRef(0);
   const clearanceShownSeq = useRef(0);
-  // The newest end-date read that went unanswered past the wait. A return read sent before it was sent
-  // before the end date, so its late "cleared" is not shown. End-date reads are not held to this: they
-  // repeat every 30 seconds, and on a slower network that would throw every answer away.
-  const endDateOverdueSeq = useRef(0);
+  // The newest return read said as unread. An older read answering late may not put "cleared" back over
+  // it. Any other answer is shown: on a slow network, dropping those too would leave this unread for ever.
+  const returnOverdueSeq = useRef(0);
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
   const [holdAnsweredAt, setHoldAnsweredAt] = useState<number | null>(null);
@@ -290,7 +296,10 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // Since when each reading has been asked for with nothing back (null: not waiting).
   const holdWaitingSince = useRef<number | null>(null);
   const clearanceWaitingSince = useRef<number | null>(null);
-  const showClearance = useCallback((reading: ClearanceReading, askedAt: number) => {
+  const showClearance = useCallback((answer: ClearanceReading, askedAt: number) => {
+    // A "cleared" asked for before its own end date and answered after it says nothing about now: unread,
+    // until a read sent after that date answers.
+    const reading = answeredPastItsEnd(answer, askedAt) ? { ...CLEARANCE_UNREAD, ends_at: answer.ends_at } : answer;
     clearanceWaitingSince.current = null;
     if (reading.clearance !== 'unavailable') setClearanceAnsweredAt(askedAt);
     // An unread re-read keeps the end date it was waiting on, so it goes on being asked.
@@ -310,8 +319,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const clearanceOverdue = setTimeout(() => {
       // Not when an end-date read as new as this one has already answered.
       if (signal.aborted || clearanceShownSeq.current >= seq) return;
-      // Nor may an older one, answering late, put a "cleared" back that this read was sent to check.
-      clearanceShownSeq.current = seq - 1;
+      returnOverdueSeq.current = seq;
       setClearance((shown) => ({ ...CLEARANCE_UNREAD, ends_at: shown?.ends_at ?? null }));
     }, waitLeft(clearanceWaitingSince.current));
     signal.addEventListener('abort', () => {
@@ -330,7 +338,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     const clearanceRead = readClearance(athleteId).then((reading) => {
       if (signal.aborted) return;
       clearTimeout(clearanceOverdue);
-      if (seq <= clearanceShownSeq.current || seq < endDateOverdueSeq.current) return;
+      if (seq <= clearanceShownSeq.current) return;
       clearanceShownSeq.current = seq;
       showClearance(reading, askedAt);
     });
@@ -356,15 +364,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       // comes later, is still shown.
       const overdue = setTimeout(() => {
         overdues.delete(overdue);
-        if (!live || clearanceShownSeq.current >= seq) return;
-        endDateOverdueSeq.current = seq;
-        setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
+        if (live && clearanceShownSeq.current < seq) setClearance({ ...CLEARANCE_UNREAD, ends_at: endsAt });
       }, READ_WAIT_MS);
       overdues.add(overdue);
       void readClearance(athleteId).then((reading) => {
         clearTimeout(overdue);
         overdues.delete(overdue);
         if (!live || seq <= clearanceShownSeq.current) return;
+        if (reading.clearance === 'cleared' && seq < returnOverdueSeq.current) return;
         clearanceShownSeq.current = seq;
         showClearance(reading.clearance === 'unavailable' ? { ...reading, ends_at: endsAt } : reading, askedAt);
       });

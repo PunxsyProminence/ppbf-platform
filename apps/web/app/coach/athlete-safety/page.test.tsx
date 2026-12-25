@@ -1675,6 +1675,61 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(within(section()).getByText('Clearance not checked since Oct 1, 2026, 1:00 PM.')).toBeTruthy();
         });
 
+        test('that late return read still shows an answer that is not "cleared"', async () => {
+          await advance(55_000);
+          clearanceReplies([25_000, { ...CLEARED_NOW, status: { ...CLEARED_NOW.status, status: 'not_cleared' }, effectiveStatus: 'not_cleared' }]);
+          await comeBack();
+          await advance(20_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('✕not cleared');
+        });
+
+        test('a "cleared" whose end date the page had not seen, answered after that date, is unread, and is asked about again', async () => {
+          clearanceReply = CLEARED_NOW;
+          await advance(1_000);
+          await comeBack(); // no end date on screen now
+          await advance(54_000);
+          clearanceReplies([9_000, until(FIRST_END)], [1_000, { ...until(FIRST_END), effectiveStatus: 'cleared_expired' }]);
+          await comeBack();
+          await advance(9_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(30_000);
+          await advance(1_000);
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
+        test('reads that take 45 seconds are shown however often the coach comes back', async () => {
+          const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
+          clearanceReplies(...Array.from({ length: 40 }, (): [number, unknown] => [45_000, lapsed]));
+          await advance(60_000);
+          await advance(10_000);
+          for (let i = 0; i < 3; i += 1) {
+            await comeBack();
+            for (let step = 0; step < 12; step += 1) await advance(5_000);
+          }
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
+        test('an older end-date read answering late over an overdue return read is shown when it is not "cleared"', async () => {
+          clearanceReplies([25_000, { ...until(FIRST_END), effectiveStatus: 'cleared_expired' }]);
+          await advance(60_000);
+          await advance(5_000);
+          await comeBack();
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('▲clearance expired');
+        });
+
+        test('a tablet whose clock runs ahead still shows the "cleared" the server gives when asked after the end date', async () => {
+          clearanceReplies([1_000, until(FIRST_END)]);
+          await advance(60_000);
+          await advance(1_000);
+          expect(badgeText()).toBe('✓cleared');
+          expect(section().textContent).not.toContain('not checked since');
+        });
+
         test('end-date reads that each take 50 seconds, longer than their repeat, are still shown', async () => {
           const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
           clearanceReplies([50_000, lapsed], [50_000, lapsed], [50_000, lapsed]);
