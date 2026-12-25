@@ -415,9 +415,12 @@ export function buildFightCard(input: FightCardInput, now: Date): FightCard {
     photoAvailable: input.photoAvailable,
     portraitPath: query === null ? null : `/api/pilot/profile/card/photo${query}`,
     // coach_name binds the face to the name the card shows: coach-photo serves
-    // the portrait only while that is still the coach of record's name.
+    // the portrait only while that is still the coach of record's name. Two
+    // unnamed coaches share one name (FAMILY_NAME_FLOOR), so a staff viewer,
+    // who already holds coachAccountId, sends that too. A family never does.
     coachPortraitPath: query === null || !coachName
       ? null
-      : `/api/pilot/profile/card/coach-photo${query}${query ? '&' : '?'}coach_name=${encodeURIComponent(coachName)}`,
+      : `/api/pilot/profile/card/coach-photo${query}${query ? '&' : '?'}coach_name=${encodeURIComponent(coachName)}${
+        family || !input.coachAccountId ? '' : `&coach_account_id=${encodeURIComponent(input.coachAccountId)}`}`,
   };
 }

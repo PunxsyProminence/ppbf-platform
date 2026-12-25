@@ -271,7 +271,7 @@ describe('GET /api/pilot/profile/card: no account id on a family card (F-119)', 
       // A minor's face reaches their own coach, not the whole staff (decidePortrait).
       photoAvailable: role === 'coach',
       portraitPath: '/api/pilot/profile/card/photo?athlete_id=ath-1',
-      coachPortraitPath: '/api/pilot/profile/card/coach-photo?athlete_id=ath-1&coach_name=Ray%20Nolan',
+      coachPortraitPath: '/api/pilot/profile/card/coach-photo?athlete_id=ath-1&coach_name=Ray%20Nolan&coach_account_id=acct-coach-7f3a',
     });
   });
 });
