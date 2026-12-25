@@ -898,6 +898,13 @@ export interface FamilyMentorship {
 // with at most one hyphen or apostrophe between letters ("Ana-Rose",
 // "O'Testa", "O’Testa"), or a one-letter initial with a period ("S.").
 const PLAIN_NAME_WORD = /^(?:(?:\p{L}\p{M}*)+(?:['\u2019-](?:\p{L}\p{M}*)+)?|\p{L}\p{M}*\.)$/u;
+// Characters that render as nothing, some of which are letters or marks (the
+// Hangul fillers U+3164, U+FFA0, U+115F, U+1160; U+034F): they would join a
+// first name to the surname on screen (Claude review P1 on 57452a20).
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
+// A one-character Han or Hangul surname is the whole surname, not an initial
+// (Claude review P2 on 57452a20).
+const WHOLE_SURNAME_SCRIPT = /\p{Script=Han}|\p{Script=Hangul}/u;
 
 /**
  * The first word of the recorded name, a space, the first letter of the last
@@ -911,11 +918,15 @@ const PLAIN_NAME_WORD = /^(?:(?:\p{L}\p{M}*)+(?:['\u2019-](?:\p{L}\p{M}*)+)?|\p{
  * (infra/azure/pilot_slice_postgres.sql:87), and the roster import takes any
  * non-empty name (rosterImport.ts:342). So "First L." is sent only when the
  * trimmed name is two or more words split by plain spaces, and every word, as
- * recorded and after NFKC, is a PLAIN_NAME_WORD. Any other character gives
- * '': punctuation (";", ":", "(", "/", any comma), symbols, digits, "@" in any
- * width, format or control characters (zero-width space, soft hyphen, word
- * joiner, tab, line break) and any space other than a plain one. '' is the
- * fallback the screen already shows for an unnamed child, never the raw name.
+ * recorded and after NFKC, is a PLAIN_NAME_WORD with nothing INVISIBLE in
+ * it. Any other character gives '': punctuation (";", ":", "(", "/", any
+ * comma), symbols, digits, "@" in any width, format or control characters
+ * (zero-width space, soft hyphen, word joiner, tab, line break), invisible
+ * fillers, and any space other than a plain one. The initial is the first
+ * letter of the last word after NFKC; it is '' when that folds to more than
+ * one letter (a ligature such as U+FB00 "ff") or is Han or Hangul, where one
+ * character is the whole surname. '' is the fallback the screen already shows
+ * for an unnamed child, never the raw name.
  *
  * LIMIT: one free-text full_name cannot say which word is the surname, so a
  * surname written first without punctuation ("Sampleton Rowan") still shows
@@ -923,10 +934,12 @@ const PLAIN_NAME_WORD = /^(?:(?:\p{L}\p{M}*)+(?:['\u2019-](?:\p{L}\p{M}*)+)?|\p{
  */
 export function familyPartnerName(name: string | null | undefined): string {
   const words = (name ?? '').trim().split(/ +/).filter(Boolean);
-  const plain = (word: string) => PLAIN_NAME_WORD.test(word) && PLAIN_NAME_WORD.test(word.normalize('NFKC'));
+  const plain = (word: string) =>
+    [word, word.normalize('NFKC')].every((form) => PLAIN_NAME_WORD.test(form) && !INVISIBLE.test(form));
   if (words.length < 2 || !words.every(plain)) return '';
-  const initial = words[words.length - 1].match(/^\p{L}\p{M}*/u)?.[0];
-  return initial ? `${words[0]} ${initial}.` : '';
+  const initial = (words[words.length - 1].match(/^\p{L}\p{M}*/u)?.[0] ?? '').normalize('NFKC');
+  if (!/^\p{L}\p{M}*$/u.test(initial) || WHOLE_SURNAME_SCRIPT.test(initial)) return '';
+  return `${words[0]} ${initial}.`;
 }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);

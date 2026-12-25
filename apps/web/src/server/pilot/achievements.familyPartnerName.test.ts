@@ -26,8 +26,11 @@ describe('familyPartnerName: first word, first letter of the last word, a period
     ['an apostrophe stays inside the word', "Kit O'Testa", 'Kit O.'],
     ['a typographic apostrophe stays inside the word', 'Kit O\u2019Testa', 'Kit O.'],
     ['a letter with an accent is one letter', 'Élan Ñampleton', 'Élan Ñ.'],
-    ['an accent written as a combining mark stays with its letter', 'E\u0301lan N\u0303ampleton', 'E\u0301lan N\u0303.'],
-    ['full-width letters are letters', 'Ｒｏｗａｎ Ｓａｍｐｌｅｔｏｎ', 'Ｒｏｗａｎ Ｓ.'],
+    // The initial is taken after NFKC (Claude review P3 on 57452a20): a
+    // combining mark composes with its letter, a full-width letter folds.
+    ['an accent written as a combining mark stays with its letter', 'E\u0301lan N\u0303ampleton', 'E\u0301lan \u00D1.'],
+    ['full-width letters are letters', 'Ｒｏｗａｎ Ｓａｍｐｌｅｔｏｎ', 'Ｒｏｗａｎ S.'],
+    ['a kana surname gives one kana', 'Rowan サンプル', 'Rowan サ.'],
     ['a last word that is already an initial', 'Rowan S.', 'Rowan S.'],
     ['a middle initial with a period', 'Mira J. Fixturely', 'Mira F.'],
     ['one letter only, never more', 'Rowan Testerson', 'Rowan T.'],
@@ -82,6 +85,22 @@ describe('familyPartnerName: a name that cannot be read first-name-first is not 
     ['an apostrophe at the end of a word', "Rowan Sampleton'"],
     ['a Roman numeral', '\u2167 Sampleton'],
     ['a letter whose NFKC form holds spaces', 'Rowan \uFDFA'],
+    ['a letter whose NFKC form holds spaces, as the first word', '\uFDFA Sampleton'],
+    ['a visible format character between the names', 'Rowan\uFFF9Sampleton Lee'],
+    // Claude review P1 on 57452a20: invisible letters and marks.
+    ['a Hangul filler between the names', 'Rowan\u3164Sampleton Lee'],
+    ['a half-width Hangul filler between the names', 'Rowan\uFFA0Sampleton Lee'],
+    ['a Hangul choseong filler between the names', 'Rowan\u115FSampleton Lee'],
+    ['a Hangul jungseong filler between the names', 'Rowan\u1160Sampleton Lee'],
+    ['a combining grapheme joiner between the names', 'Rowan\u034FSampleton Lee'],
+    ['a Hangul filler at the end', 'Rowan Sampleton\u3164'],
+    // Claude review P2 on 57452a20: one Han or Hangul character is the whole surname.
+    ['a one-character Han surname', 'Xiaoming \u738B'],
+    ['a one-character Hangul surname', 'Minji \uAE40'],
+    ['a Han surname of two characters', 'Rowan \u5C71\u7530'],
+    // Claude review P3 on 57452a20: an initial that folds to more than one letter.
+    ['a ligature as the initial', 'Rowan \uFB00ampleton'],
+    ['a word ligature as the initial', 'Rowan \uFDF2'],
   ])('%s', (_case, name) => {
     expect(familyPartnerName(name)).toBe('');
   });

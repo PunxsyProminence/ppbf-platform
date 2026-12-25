@@ -239,6 +239,25 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
     // CHATGPT CHANGES F1 on ad9cebb8: a name that cannot be read
     // first-name-first goes out as '' (the screen's unnamed-child fallback),
     // never raw. Only a normal name of two or more words is shortened.
+    // Claude review P1-P3 on 57452a20: invisible fillers, a whole Han or
+    // Hangul surname, a ligature initial. Each surname is checked by itself.
+    test.each([
+      ['a Hangul filler between the names', 'Mentor\u3164Sampleton Lee', 'Sampleton'],
+      ['a combining grapheme joiner between the names', 'Mentor\u034FSampleton Lee', 'Sampleton'],
+      ['a one-character Han surname', 'Mentor \u738B', '\u738B'],
+      ['a one-character Hangul surname', 'Mentor \uAE40', '\uAE40'],
+      ['a ligature as the initial', 'Mentor \uFB00ampleton', '\uFB00'],
+    ])('%s: the other child is sent no name', async (_case, recorded, surname) => {
+      as(role);
+      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: recorded }]);
+      const text = await (await read()).text();
+      const [item] = JSON.parse(text).items;
+      expect(item.mentor_name).toBe('');
+      expect(item.mentee_name).toBe('Own Example');
+      expect(text).not.toContain(recorded);
+      expect(text).not.toContain(surname);
+    });
+
     test.each([
       ['one word', 'Sampleton', ''],
       ['surname first with a comma', 'Sampleton, Mentor', ''],
