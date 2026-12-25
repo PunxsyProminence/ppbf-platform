@@ -158,7 +158,7 @@ test('from the send until the re-read, the old day is gone and the control is of
   expect(field()).toBeEnabled();
 });
 
-test.each([['a dropped connection', 'dropped' as Reply], ['a 5xx', refused(503)], ['a success it cannot read', { status: 200, body: null } as Reply]])(
+test.each([['a dropped connection', 'dropped' as Reply], ['a 5xx', refused(503)], ['a 408 from in front of the app', refused(408)], ['a success it cannot read', { status: 200, body: null } as Reply]])(
   '%s is no answer: the same request is sent again', async (_name, first) => {
     reads = [items(item()), items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
     writes = [first, { status: 200, body: { gap_id: 'gap-1', status: 'already_applied', start_day: '2026-12-05', start_day_version: 1 } }];
@@ -255,6 +255,7 @@ test('a pending change hides the day and is read again after 3, 6 and 12 seconds
   reads = [pending, pending, pending, items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
   await show();
   expect(line()).toBe('A start-day change is pending confirmation.');
+  expect(field()).toBeDisabled();
   expect(saveButton()).toBeDisabled();
   await pass(2_999);
   expect(readUrls).toHaveLength(1);
@@ -304,6 +305,36 @@ test('while the page is hidden they pause, and start again at 3 seconds on retur
   await pass(3_000);
   expect(readUrls).toHaveLength(3);
   spy.mockRestore();
+});
+
+test('a conflict is still said when the day has moved on again by the read-back', async () => {
+  reads = [items(item()), items(item({ start_day: '2026-12-03', start_day_version: 2 }))];
+  writes = [{ status: 409, body: { error: 'words', code: 'START_DAY_VERSION_CONFLICT', start_day: '2026-12-02', start_day_version: 1 } }];
+  await show();
+  await saveDay();
+  expect(line()).toMatch(/^The start day was changed since .* Start day: December 3/);
+});
+
+test('coming back to an athlete shows nothing until a new read, even with no save made', async () => {
+  reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), 'hangs'];
+  const view = await show();
+  view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+  await pass();
+  view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+  await pass();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+test('coming back into view during a read leaves no second timer behind', async () => {
+  let land!: (reply: { status: number; body: unknown }) => void;
+  reads = [items(item({ change_pending: true })), new Promise((resolve) => { land = resolve; }), items(item({ change_pending: true }))];
+  const view = await show();
+  await pass(3_000);
+  fireEvent(document, new Event('visibilitychange'));
+  await act(async () => { land({ status: 200, body: { items: [item({ change_pending: true })] } }); });
+  view.unmount();
+  await pass(120_000);
+  expect(readUrls).toHaveLength(2);
 });
 
 test('a late answer for the athlete before is never shown for this one', async () => {
@@ -430,9 +461,9 @@ test('leaving the page ends the re-sends', async () => {
 });
 
 test.each([
-  [401, 'Your sign-in has ended. Sign in again, then try again. Nothing changed.'],
-  [403, 'The request was refused. Nothing changed.'],
-  [404, 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed.'],
+  [401, 'Your sign-in has ended. Nothing changed. Sign in again, then reload.'],
+  [403, 'The request was refused. Nothing changed. Reload to check.'],
+  [404, 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.'],
 ])('a %i on the first send is said, and is not read over', async (status, words) => {
   reads = [items(item()), refused(status)];
   writes = [refused(status)];

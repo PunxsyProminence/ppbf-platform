@@ -22,6 +22,9 @@ const READ_BACK_WAITS_MS = [0, 2_000, 4_000];
 /** While any gap has a change pending: read again after 3 seconds, doubling to 30. */
 const PENDING_READ_MS = { first: 3_000, most: 30_000 };
 
+/** What the route answers when it applied nothing, its two 409s apart. Any other status is no answer. */
+const REFUSALS = [400, 401, 403, 404];
+
 const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
 const CANNOT_SAVE = 'This page could not check who is signed in, so it cannot save a start day. Reload to try again.';
@@ -79,9 +82,9 @@ function readItems(answer: Answer): GapStartDay[] | 'refused' | 'unread' {
 
 function refusalWords({ status, body }: { status: number; body: Record<string, unknown> }): string {
   if (typeof body.code === 'string' && body.code.startsWith('START_DAY_') && typeof body.error === 'string') return body.error;
-  if (status === 401) return 'Your sign-in has ended. Sign in again, then try again. Nothing changed.';
-  if (status === 404) return 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed.';
-  return 'The request was refused. Nothing changed.';
+  if (status === 401) return 'Your sign-in has ended. Nothing changed. Sign in again, then reload.';
+  if (status === 404) return 'This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.';
+  return 'The request was refused. Nothing changed. Reload to check.';
 }
 
 /**
@@ -95,37 +98,38 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const selected = useRef('');
   const visit = useRef(0);
   const account = useRef<{ athleteId: string; id: string | null }>({ athleteId: '', id: null });
-  const newest = useRef<{ controller: AbortController; done: Promise<boolean> } | null>(null);
+  const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  /** Reads now, in place of any read still out. Resolves when the newest read lands: whether it could be read. */
-  const readNow = useCallback((wait = PENDING_READ_MS.first): Promise<boolean> => {
+  /** Reads now, in place of any read still out. Resolves when the newest read lands: what it read, or null. */
+  const readNow = useCallback((wait = PENDING_READ_MS.first): Promise<GapStartDay[] | null> => {
     const forAthlete = selected.current;
     clearTimeout(timer.current);
     newest.current?.controller.abort();
     const controller = new AbortController();
-    const run = async (): Promise<boolean> => {
+    const run = async (): Promise<GapStartDay[] | null> => {
       // The account is the one signed in when the athlete was loaded, not asked afresh at save time:
       // after a sign-in in another tab the server refuses the save instead of storing it as that person's.
       // Asked only when there is a day to record.
       const items = readItems(await ask(`${ROUTE}?athlete_id=${encodeURIComponent(forAthlete)}`, undefined, controller.signal));
       let id = account.current.athleteId === forAthlete ? account.current.id : null;
       if (Array.isArray(items) && items.length > 0 && id === null) id = await signedInAccount(controller.signal);
-      if (!mounted.current) return false;
-      if (newest.current?.controller !== controller) return newest.current?.done ?? false;
-      if (controller.signal.aborted) return false;
+      if (!mounted.current) return null;
+      if (newest.current?.controller !== controller) return newest.current?.done ?? null;
+      if (controller.signal.aborted) return null;
       account.current = { athleteId: forAthlete, id };
       setRead({ athleteId: forAthlete, account: id, items: Array.isArray(items) ? items : null, visit: visit.current });
       // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
       if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
       else if (items === 'refused') pending.current = false;
       if (pending.current && document.visibilityState !== 'hidden') {
+        clearTimeout(timer.current);
         timer.current = setTimeout(() => void readNowRef.current(Math.min(wait * 2, PENDING_READ_MS.most)), wait);
       }
-      return Array.isArray(items);
+      return Array.isArray(items) ? items : null;
     };
-    const entry = { controller, done: Promise.resolve(false) };
+    const entry = { controller, done: Promise.resolve<GapStartDay[] | null>(null) };
     newest.current = entry;
     entry.done = run();
     return entry.done;
@@ -160,6 +164,9 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     };
   }, [athleteId, gaps, readNow]);
 
+  // What was read of an athlete is not kept for the coach's return: it may be from before a save's answer.
+  useEffect(() => () => setRead(null), [athleteId]);
+
   /** Sends one change until it has a definite answer, then reads again. True when it was applied. */
   const save = async (item: GapStartDay, day: string | null): Promise<boolean> => {
     const madeBy = read?.account;
@@ -167,19 +174,18 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     const set = (state: SaveState) => {
       if (mounted.current) setSaves((current) => ({ ...current, [item.gap_id]: state }));
     };
-    const settle = async (message: string, version: number) => {
+    const settle = async (message: string, applied?: number) => {
       // Only a read begun after the answer puts the day back.
       const away = () => selected.current !== athleteId;
-      let readBack = false;
+      let readBack: GapStartDay[] | null = null;
       for (const wait of READ_BACK_WAITS_MS) {
         if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
         if (!mounted.current || away()) break;
         readBack = await readNow();
         if (readBack) break;
       }
-      // Another athlete is on screen: what was read of this one is from before the answer, so it is dropped,
-      // and the coach's return reads again.
-      if (away() && mounted.current) setRead((current) => (current?.athleteId === athleteId ? null : current));
+      // Without an applied change, the words are about whatever day the read brought back.
+      const version = applied ?? readBack?.find((entry) => entry.gap_id === item.gap_id)?.start_day_version ?? item.start_day_version;
       set(readBack || away()
         ? { phase: 'done', message, version, visit: away() ? null : visit.current }
         : { phase: 'held', message: UNSETTLED });
@@ -218,7 +224,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         return true;
       }
       if (answer?.body.code === 'START_DAY_VERSION_CONFLICT') {
-        await settle(CONFLICT, Number(answer.body.start_day_version));
+        await settle(CONFLICT);
         return false;
       }
       if (answer?.body.code === 'SAVE_MADE_BY_ANOTHER_ACCOUNT') {
@@ -226,10 +232,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         return false;
       }
       // Any other refusal settles only the first send: after a re-send, an earlier one may still land.
-      if (answer && answer.status >= 400 && answer.status < 500 && sends === 1) {
+      if (answer && REFUSALS.includes(answer.status) && sends === 1) {
         // The same cause would refuse the read too, so these words stand and nothing is read.
         if ([401, 403, 404].includes(answer.status)) set({ phase: 'held', message: refusalWords(answer) });
-        else await settle(refusalWords(answer), item.start_day_version);
+        else await settle(refusalWords(answer));
         return false;
       }
     }
