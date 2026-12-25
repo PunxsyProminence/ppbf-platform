@@ -95,15 +95,15 @@ test('the whole roster shows until something is typed or chosen, under its own c
 
 test.each([
   ['the athlete\'s roster name', 'alex fix', 'Alex Fixture'],
-  ['a staff member\'s own name', 'robin', 'coach@example.test'],
-  ['a sign-in address', 'HELPER@', 'helper@example.test'],
+  ['a staff member\'s own name', 'robin', 'Robin Fixture'],
+  ['a sign-in address the row does not show', 'HELPER@', 'Helper'],
   ['a PIN athlete\'s sign-in ID', 'southpaw', 'Alex Fixture'],
 ])('finds a person by %s, and says the list is narrowed', async (_label, text, shownAs) => {
   installFetch();
   const table = await roster();
   find(text);
   expect(rows(table)).toHaveLength(1);
-  expect(within(rows(table)[0]).getByText(shownAs)).toBeTruthy();
+  expect(within(rows(table)[0]).getAllByText(shownAs)[0]).toBeTruthy();
   expect(within(table).getByText(`Showing 1 of ${MEMBERS.length}`)).toBeTruthy();
 });
 
@@ -114,7 +114,7 @@ test('the role filter lists the roles present, by the Role column\'s words, and 
   expect(options).toEqual(['All roles', 'Gym Admin', 'Coach', 'Volunteer', 'Athlete']);
   role('Coach');
   expect(rows(table)).toHaveLength(1);
-  expect(within(rows(table)[0]).getByText('coach@example.test')).toBeTruthy();
+  expect(within(rows(table)[0]).getAllByText('Robin Fixture')[0]).toBeTruthy();
   // "Gym Admin" covers both admin role names, as the Role column does.
   role('Gym Admin');
   expect(rows(table)).toHaveLength(2);
@@ -161,6 +161,24 @@ test.each([
   expect(within(table).getByText('Showing 0 of 3')).toBeTruthy();
 });
 
+test('does not find an athlete login by its address when it has no athlete record', async () => {
+  installFetch([member({ account_id: 'acct-loose', login_email: 'loose-athlete@example.test', auth_provider: 'ppbf_local', role: 'athlete' })]);
+  const table = await roster();
+  find('loose-athlete@');
+  expect(within(table).getByText('Showing 0 of 1')).toBeTruthy();
+});
+
+test('finds an adult by address even when the account still names an athlete record', async () => {
+  installFetch([
+    member({ account_id: 'acct-was', login_email: 'was-athlete@example.test', role: 'coach', athlete_id: 'ath-1' }),
+    member({ account_id: 'acct-other', login_email: 'other@example.test', role: 'volunteer' }),
+  ]);
+  const table = await roster();
+  find('was-athlete@');
+  expect(rows(table)).toHaveLength(1);
+  expect(within(table).getByText('Showing 1 of 2')).toBeTruthy();
+});
+
 // AS10-2a review: a role nobody holds any more must not leave the list empty
 // under a select that reads "All roles".
 test('a chosen role that leaves the roster falls back to All roles, in the select and in the list', async () => {
@@ -171,7 +189,7 @@ test('a chosen role that leaves the roster falls back to All roles, in the selec
   role('Volunteer');
   expect(rows(table)).toHaveLength(1);
   // Any action that re-reads the roster; here the volunteer is switched off.
-  fireEvent.click(within(rows(table)[0]).getByRole('button', { name: 'Deactivate helper@example.test' }));
+  fireEvent.click(within(rows(table)[0]).getByRole('button', { name: 'Deactivate Helper' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Deactivate' }));
   await waitFor(() => expect(rows(table)).toHaveLength(MEMBERS.length));
   expect((screen.getByLabelText('Role') as HTMLSelectElement).value).toBe('all');
@@ -183,7 +201,7 @@ test('a chosen role that leaves the roster falls back to All roles, in the selec
 // tap from acting. A row with something armed or open on it stays in view
 // whatever the box and the role say, until it is confirmed or cancelled.
 describe('a row with something armed or open on it stays in view', () => {
-  const coachRow = (table: HTMLElement) => within(table).getByText('coach@example.test').closest('tr') as HTMLElement;
+  const coachRow = (table: HTMLElement) => within(table).getAllByText(/^(Robin Fixture|Someone Else)$/)[0].closest('tr') as HTMLElement;
 
   test('an armed code re-issue stays in view while the list is narrowed, and leaves when it is cancelled', async () => {
     installFetch();
@@ -204,8 +222,8 @@ describe('a row with something armed or open on it stays in view', () => {
   test('an armed sign-out and an armed deactivate hold their row under another role', async () => {
     installFetch();
     const table = await roster();
-    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Sign coach@example.test out on every device' }));
-    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate coach@example.test' }));
+    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Sign Robin Fixture out on every device' }));
+    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate Robin Fixture' }));
     role('Athlete');
     expect(rows(table)).toHaveLength(2);
     expect(within(coachRow(table)).getByRole('button', { name: 'Confirm Deactivate' })).toBeTruthy();
@@ -219,7 +237,7 @@ describe('a row with something armed or open on it stays in view', () => {
   test('an armed deactivate alone holds its row', async () => {
     installFetch();
     const table = await roster();
-    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate coach@example.test' }));
+    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate Robin Fixture' }));
     role('Athlete');
     expect(rows(table)).toHaveLength(2);
     expect(within(coachRow(table)).getByRole('button', { name: 'Confirm Deactivate' })).toBeTruthy();
@@ -235,7 +253,7 @@ describe('a row with something armed or open on it stays in view', () => {
     guardianLinks = [{ account_id: 'family@example.test', parent_id: 'par-1', athlete_id: 'ath-1', athlete_full_name: 'Alex Fixture', relationship_to_athlete: 'mother' }];
     installFetch([...MEMBERS, guardian]);
     const table = await roster();
-    const guardianRow = () => within(table).getByText('family@example.test').closest('tr') as HTMLElement;
+    const guardianRow = () => within(table).getAllByText('Family')[0].closest('tr') as HTMLElement;
     fireEvent.click(within(guardianRow()).getByRole('button', { name: open }));
     role('Coach');
     expect(rows(table)).toHaveLength(2);
@@ -246,7 +264,7 @@ describe('a row with something armed or open on it stays in view', () => {
     installFetch();
     const table = await roster();
     fireEvent.click(within(table).getByRole('button', { name: 'Issue New Activation Code' }));
-    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate coach@example.test' }));
+    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Deactivate Robin Fixture' }));
     find('helper');
     expect(within(table).getByText(`Showing 1 of ${MEMBERS.length}, and 2 kept in view until what is open on them is confirmed or cancelled`)).toBeTruthy();
   });
@@ -261,14 +279,14 @@ describe('a row with something armed or open on it stays in view', () => {
     guardianLinks = [{ account_id: 'family@example.test', parent_id: 'par-1', athlete_id: 'ath-1', athlete_full_name: 'Alex Fixture', relationship_to_athlete: 'mother' }];
     installFetch([...MEMBERS, guardian]);
     const table = await roster();
-    fireEvent.click(within(within(table).getByText('family@example.test').closest('tr') as HTMLElement).getByRole('button', { name: open }));
+    fireEvent.click(within(within(table).getAllByText('Family')[0].closest('tr') as HTMLElement).getByRole('button', { name: open }));
     role('Volunteer');
     expect(rows(table)).toHaveLength(2);
     // The next read has no link for this guardian any more.
     guardianLinks = [];
-    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate helper@example.test' }));
+    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate Helper' }));
     fireEvent.click(within(table).getByRole('button', { name: 'Confirm Deactivate' }));
-    await waitFor(() => expect(within(table).queryByText('family@example.test')).toBeNull());
+    await waitFor(() => expect(within(table).queryByText('Family')).toBeNull());
     expect(rows(table)).toHaveLength(1);
   });
 
@@ -280,7 +298,7 @@ describe('a row with something armed or open on it stays in view', () => {
     fireEvent.click(within(table).getByRole('button', { name: /Edit Name/ }));
     role('Volunteer');
     expect(rows(table)).toHaveLength(2);
-    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate helper@example.test' }));
+    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate Helper' }));
     fireEvent.click(within(table).getByRole('button', { name: 'Confirm Deactivate' }));
     await waitFor(() => expect(screen.queryByLabelText(/^Name for /)).toBeNull());
     expect(rows(table)).toHaveLength(1);
@@ -310,18 +328,18 @@ describe('a row with something armed or open on it stays in view', () => {
     const table = await roster();
     find('robin');
     expect(rows(table)).toHaveLength(1);
-    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Sign coach@example.test out on every device' }));
+    fireEvent.click(within(coachRow(table)).getByRole('button', { name: 'Sign Robin Fixture out on every device' }));
     // Any action that re-reads: the volunteer is switched off from a second armed row.
     find('');
-    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate helper@example.test' }));
+    fireEvent.click(within(table).getByRole('button', { name: 'Deactivate Helper' }));
     fireEvent.click(within(table).getByRole('button', { name: 'Confirm Deactivate' }));
-    await waitFor(() => expect(within(table).getByText('Someone Else')).toBeTruthy());
+    await waitFor(() => expect(within(table).getAllByText('Someone Else')[0]).toBeTruthy());
     find('robin');
     // No longer a match, still in view, still armed in plain sight; the page
     // says nobody matches and that this row is only kept in view.
     expect(within(table).getByText('No one on the roster matches. Clear the box to see everyone.')).toBeTruthy();
     expect(within(table).getByText(`Showing 0 of ${MEMBERS.length}, and 1 kept in view until what is open on it is confirmed or cancelled`)).toBeTruthy();
-    expect(within(coachRow(table)).queryByRole('button', { name: 'Sign coach@example.test out on every device' })).toBeNull();
+    expect(within(coachRow(table)).queryByRole('button', { name: 'Sign Robin Fixture out on every device' })).toBeNull();
     expect(within(coachRow(table)).getByRole('button', { name: 'Sign Them Out' })).toBeTruthy();
   });
 });
@@ -334,11 +352,11 @@ test('a role dropped on a re-read stays dropped when that role comes back', asyn
   installFetch(MEMBERS, noVolunteer, volunteerAgain);
   const table = await roster();
   role('Volunteer');
-  fireEvent.click(within(rows(table)[0]).getByRole('button', { name: 'Deactivate helper@example.test' }));
+  fireEvent.click(within(rows(table)[0]).getByRole('button', { name: 'Deactivate Helper' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Deactivate' }));
   await waitFor(() => expect(rows(table)).toHaveLength(MEMBERS.length));
   // A second re-read brings a volunteer back; the admin did not choose Volunteer again.
-  fireEvent.click(within(table).getByRole('button', { name: 'Deactivate coach@example.test' }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Deactivate Robin Fixture' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Deactivate' }));
   await waitFor(() => expect(rows(table)).toHaveLength(volunteerAgain.length));
   expect((screen.getByLabelText('Role') as HTMLSelectElement).value).toBe('all');

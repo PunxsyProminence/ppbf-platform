@@ -57,6 +57,27 @@ jest.mock('next/link', () => ({
 
 const originalFetch = global.fetch;
 
+/** What each row is called on screen: a name, or the role and that none is held. */
+const NAMES: Record<string, string> = {
+  'coach@example.com': 'Coach, name not recorded',
+  'staff@example.com': 'Staff, name not recorded',
+  'admin-1': 'Gym Admin, name not recorded',
+  'peer-admin@example.com': 'Peer Admin',
+  'gone@example.com': 'Gone',
+  'old-parent@example.com': 'Old Parent',
+  'old-staff@example.com': 'Old Staff',
+  'old-board@example.com': 'Old Board',
+  'old-off@example.com': 'Old Off',
+  'old-admin@example.com': 'Old Admin',
+  'old-coach@example.com': 'Old Coach',
+  'owner@example.com': 'Owner',
+  'old-owner@example.com': 'Old Owner',
+  'parent@example.com': 'Parent',
+  'athlete-on': 'Athlete, name not recorded',
+  'old-noemail': 'Staff, name not recorded',
+};
+const shown = (id: string): string => NAMES[id] ?? id;
+
 function member(accountId: string, role: string, overrides: Record<string, unknown> = {}) {
   return {
     account_id: accountId,
@@ -156,7 +177,7 @@ function installFetch(options: Options = {}): jest.Mock {
 async function renderConsole(options: Options = {}): Promise<jest.Mock> {
   const mock = installFetch(options);
   render(<PeopleConsolePage />);
-  await screen.findByText(options.members?.[0]?.account_id ?? 'coach@example.com');
+  await screen.findByText(shown(options.members?.[0]?.account_id ?? 'coach@example.com'));
   return mock;
 }
 
@@ -182,13 +203,13 @@ function staffReads(mock: jest.Mock): number {
 }
 
 function rowOf(label: string): HTMLElement {
-  const row = screen.getAllByText(label).map((node) => node.closest('tr')).find((tr) => tr !== null);
+  const row = screen.getAllByText(shown(label)).map((node) => node.closest('tr')).find((tr) => tr !== null);
   if (!row) throw new Error(`no register row for ${label}`);
   return row as HTMLElement;
 }
 
-const resetName = (who: string) => `Reset Microsoft sign-in for ${who}`;
-const repairName = (who: string) => `Repair sign-in for ${who}`;
+const resetName = (who: string) => `Reset Microsoft sign-in for ${shown(who)}`;
+const repairName = (who: string) => `Repair sign-in for ${shown(who)}`;
 
 afterEach(() => {
   global.fetch = originalFetch;
@@ -251,7 +272,7 @@ describe('Reset Microsoft Sign-In: the reset', () => {
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({ account_id: 'coach@example.com' });
     expect(await screen.findByText(
-      "coach@example.com's Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.",
+      "Coach, name not recorded's Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.",
     )).not.toBeNull();
     // Never a heavier sibling.
     expect(callsTo(mock, '/accounts/deactivate')).toHaveLength(0);
@@ -264,7 +285,7 @@ describe('Reset Microsoft Sign-In: the reset', () => {
     fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
     fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
 
-    expect(await screen.findByText('coach@example.com had no Microsoft account linked, so nothing changed.')).not.toBeNull();
+    expect(await screen.findByText('Coach, name not recorded had no Microsoft account linked, so nothing changed.')).not.toBeNull();
     expect(screen.queryByText(/is reset\. They are signed out/)).toBeNull();
   });
 
@@ -301,7 +322,7 @@ describe('an old-PIN login says it cannot sign in', () => {
       expect(within(row).queryByText('Signs in with Microsoft')).toBeNull();
     }
     // Without an address too: the label is true even where the repair cannot run.
-    expect(within(rowOf('Account with no sign-in address')).getByText('Cannot sign in: old PIN login')).not.toBeNull();
+    expect(within(rowOf('old-noemail')).getByText('Cannot sign in: old PIN login')).not.toBeNull();
   });
 
   it('a switched-off old-PIN login still reads Deactivated', async () => {
@@ -329,7 +350,7 @@ describe('Repair Sign-In: where it is offered', () => {
   it('is not offered with no address, switched off, on a Microsoft login, on an athlete or on the platform owner', async () => {
     await renderConsole();
 
-    expect(within(rowOf('Account with no sign-in address')).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
+    expect(within(rowOf('old-noemail')).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
     for (const who of ['old-off@example.com', 'coach@example.com', 'peer-admin@example.com', 'old-owner@example.com']) {
       expect(within(rowOf(who)).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
     }
@@ -344,7 +365,7 @@ describe('Repair Sign-In: it asks first, then repairs', () => {
     fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
     expect(callsTo(mock, '/accounts/repair-auth-provider')).toHaveLength(0);
     expect(within(rowOf('old-staff@example.com')).getByText(
-      /Moves old-staff@example\.com's login off the old PIN record, which signs in athletes only\. After this they sign in with an emailed link sent to old-staff@example\.com\./,
+      /Moves Old Staff's login off the old PIN record, which signs in athletes only\. After this they sign in with an emailed link sent to old-staff@example\.com\./,
     )).not.toBeNull();
 
     // An admin-type role signs in with Microsoft, and the arming text says so.
@@ -376,7 +397,7 @@ describe('Repair Sign-In: it asks first, then repairs', () => {
     expect(JSON.parse(String(init.body))).toEqual({ account_id: 'old-parent@example.com' });
 
     expect(await screen.findByText(
-      'old-parent@example.com can now sign in, with an emailed link sent to old-parent@example.com.',
+      'Old Parent can now sign in, with an emailed link sent to old-parent@example.com.',
     )).not.toBeNull();
     await waitFor(() => expect(staffReads(mock)).toBeGreaterThan(readsBefore));
     await waitFor(() => {
@@ -422,7 +443,7 @@ describe('an armed control is never out of sight, and never comes back armed', (
     serverChange((rows) => rows.map((m) => (m.account_id === 'coach@example.com' || m.account_id === 'old-staff@example.com'
       ? { ...m, active_flag: false, membership_active: false }
       : m)));
-    fireEvent.click(screen.getByRole('button', { name: 'Reactivate gone@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Gone' }));
 
     await waitFor(() => expect(within(rowOf('coach@example.com')).getByText('Deactivated')).not.toBeNull());
     expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
@@ -430,9 +451,9 @@ describe('an armed control is never out of sight, and never comes back armed', (
 
     // Switched back on: each row offers its control again, unarmed, one press
     // from arming and two from acting.
-    fireEvent.click(screen.getByRole('button', { name: 'Reactivate coach@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Coach, name not recorded' }));
     await waitFor(() => expect(within(rowOf('coach@example.com')).queryByText('Deactivated')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Reactivate old-staff@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Old Staff' }));
     await waitFor(() => expect(within(rowOf('old-staff@example.com')).queryByText('Deactivated')).toBeNull());
 
     expect(within(rowOf('coach@example.com')).getByRole('button', { name: resetName('coach@example.com') })).not.toBeNull();
@@ -450,7 +471,7 @@ describe('after the write', () => {
     fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
     fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
 
-    await screen.findByText(/coach@example\.com's Microsoft sign-in is reset/);
+    await screen.findByText(/Coach, name not recorded's Microsoft sign-in is reset/);
     await waitFor(() => expect(staffReads(mock)).toBeGreaterThan(readsBefore));
     expect(within(rowOf('coach@example.com')).queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
     expect(within(rowOf('coach@example.com')).getByRole('button', { name: resetName('coach@example.com') })).not.toBeNull();
@@ -462,7 +483,7 @@ describe('after the write', () => {
     fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
     fireEvent.click(within(rowOf('old-staff@example.com')).getByRole('button', { name: 'Confirm Repair' }));
 
-    expect(await screen.findByText('old-staff@example.com can now sign in.')).not.toBeNull();
+    expect(await screen.findByText('Old Staff can now sign in.')).not.toBeNull();
   });
 
   it.each([
@@ -522,7 +543,7 @@ describe('a guardian linked to no athlete', () => {
 
     expect(screen.getByText(/needs Repair Sign-In on its row first/)).not.toBeNull();
     expect(screen.queryByText(/signs? in successfully/)).toBeNull();
-    expect(within(rowOf('old-parent@example.com')).getByText(/Use Repair Sign-In first, then invite the same email address again/)).not.toBeNull();
+    expect(within(rowOf('old-parent@example.com')).getByText(/Use Repair Sign-In first\. Then ask them which email address this login uses/)).not.toBeNull();
     expect(within(rowOf('old-parent@example.com')).queryByText(/they sign in to an empty page/)).toBeNull();
   });
 
