@@ -11,14 +11,20 @@
  *   "SIA-nn today"  what the sources hold today, pinned exactly, so any new mention is seen;
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
+ * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
+ * or screen (so far the control that adds a behaviour name, SIA-01, #3024).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
- *     reachable and does what the finding asks. If it is, replace both cases with a test of the new caller, writer or
- *     screen;
+ *     reachable and does what the finding asks. If it is, replace both cases with one case that pins the new caller,
+ *     writer or screen;
  *   - only the "today" case is red: something new names it without being that (a re-export, a read, a display), or a
- *     fix was made in a shape the expected failure does not recognise. Update the pin, or rewrite the pair.
- * A "today" case with no expected failure beside it pins a fact the audit relies on that is by design or by ruling.
+ *     fix was made in a shape the expected failure does not recognise. Update the pin, or rewrite the pair;
+ *   - a case that pins a fix is red: what it pins went, moved to a file or a shape the scan does not follow, or is now
+ *     in a second file as well (each list is compared whole). The screen's own tests say whether it still works; if
+ *     it does, update the pin.
+ * A "today" case with no expected failure beside it pins a fact the audit relies on that is by design or by ruling, or
+ * a break whose fix no source read for the audit defines.
  *
  * WHAT A SCAN CANNOT SHOW. It finds text in a source file's code (comments are taken out first, so a mention in a
  * comment does not count). It does not show that the code runs, that a screen is reachable, or that a call succeeds;
@@ -27,6 +33,8 @@
  * fixing anything: a `where column = $n` read in a module that writes the table, a JSON.stringify of the key kept in
  * storage, a POST to a sub-path through the same constant, and a string naming the call. Fixing it and turning only the
  * "today" case red: a POST through a local helper, a body built in a function, and a call under an import alias.
+ * The two POST shapes were seen on SIA-01's pair. Under the first, the case that replaced the pair stays green with
+ * nothing posting to the route; the second turns it red with the screen's own tests passing.
  */
 
 import fs from 'node:fs';
@@ -148,13 +156,10 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   });
 });
 
-describe('SIA-01: no screen adds a behaviour name, and nothing retires one', () => {
-  const route = '/api/pilot/coach/behaviour-keys';
-  /** Every line of screen code that names the route: the file and the line. */
-  const mentions = () => CLIENT.flatMap((file) => code(file).split('\n').filter((line) => line.includes(route)).map((line) => [file, line.trim()]));
+describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
   /**
-   * Whether a file's code makes a POST request to the route: the path (written out, or held in a constant, as this
-   * screen holds its other route), then `method: 'POST'` inside the same call.
+   * Whether a file's code makes a POST request to the behaviour-names route: the path (written out, or held in a
+   * constant, as the window panel holds its windows route), then `method: 'POST'` inside the same call.
    */
   function posts(file: string): boolean {
     const text = code(file);
@@ -165,13 +170,12 @@ describe('SIA-01: no screen adds a behaviour name, and nothing retires one', () 
     return uses.some((end) => /method:\s*['"`]POST['"`]/.test(restOfCall(text, end)));
   }
 
-  test('SIA-01 today: the one line of screen code that names the route reads the list', () => {
-    expect(mentions()).toEqual([['components/BehaviourSampleWindow.tsx', "call('/api/pilot/coach/behaviour-keys'),"]]);
-    expect(CLIENT.filter(posts)).toEqual([]);
-  });
-
-  test.failing('SIA-01: a screen posts a new name to the behaviour-names route', () => {
-    expect(CLIENT.filter(posts).length).toBeGreaterThan(0);
+  // The add, on main since #3024. This case replaced the pair that looked for a screen posting a name. It is still a
+  // scan: it pins the one screen file that posts and the one file that mounts it (SIA-18's case pins where that panel
+  // is mounted). What the control does when a coach uses it is tested in components/behaviourNameAdd.test.tsx.
+  test('one control posts a new name to the behaviour-names route, and the window panel mounts it (SIA-01\'s add, on main since #3024)', () => {
+    expect(CLIENT.filter(posts)).toEqual(['components/BehaviourNameAdd.tsx']);
+    expect(CLIENT.filter((file) => code(file).includes('<BehaviourNameAdd'))).toEqual(['components/BehaviourSampleWindow.tsx']);
   });
 
   test('SIA-01 today: the only statement that changes a behaviour name is the purge\'s label scrub, so nothing retires one', () => {

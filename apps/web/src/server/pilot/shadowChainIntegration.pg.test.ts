@@ -12,6 +12,7 @@
  * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
  * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
+ * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
@@ -36,10 +37,13 @@
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
  * that screen's: its route, and the body its code sends when nothing optional is filled in. A second coach joins a
  * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
- * behaviour). Seven kinds of request here are sent by no screen, each marked where it is made: adding a behaviour name
- * (SIA-01), saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to see its
- * default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
- * emailed-link session, changed numbers, the held lesson bar), and the gap filed by hand for the SIA-13 fixture. Not real:
+ * behaviour). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
+ * main since #3024, SIA-01; the control's own test pins that body). The names are added here before any class, where
+ * the screen offers the control under a live session. Six kinds of request here are sent by no screen, each marked
+ * where it is made: saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to
+ * see its default), the probes of what another coach's session answers (SIA-18), the bars route's refusals (a coach, an
+ * emailed-link session, changed numbers, the held lesson bar), and the gap filed by hand for the SIA-13 fixture. Not
+ * real:
  *   - the gym, its accounts and memberships and the athlete: fixture rows inserted by SQL in beforeAll;
  *   - who is signed in: the session lookup (auth.ts resolvePrincipal) is replaced by `signIn`;
  *   - the parse of a request's body where a route reads it with request.json(): done in this file's own realm (see
@@ -567,7 +571,7 @@ afterAll(async () => {
 });
 
 describe('track A: classes and taps to a ladder snapshot', () => {
-  test('a coach adds behaviour names through the route (the route works; no screen posts to it, SIA-01)', async () => {
+  test('a coach adds behaviour names through the route, with the body the add-a-name control sends (SIA-01)', async () => {
     for (const name of ['main', 'held', 'freeForm'] as const) {
       const added = await call('coach-a', postBehaviourKey, '/api/pilot/coach/behaviour-keys', { label: `Fixture behaviour ${name} (synthetic)`, skillId: 'SK-JAB-01' });
       expectStatus(added, 201);
