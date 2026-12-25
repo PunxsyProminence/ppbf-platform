@@ -13,6 +13,7 @@
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
  * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
+ * #3072 gave the intervention ledger the behaviour, the trained setting, the start time and the decision (SIA-05, SIA-19).
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
@@ -35,7 +36,8 @@
  *
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
- * that screen's: its route, and the body its code sends when nothing optional is filled in. A second coach joins a
+ * that screen's: its route, and the body its code sends when nothing optional is filled in, but for the intervention's
+ * behaviour, setting, start and decision, which are filled in because the lesson stage reads them. A second coach joins a
  * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
  * behaviour). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
  * main since #3024, SIA-01; the control's own test pins that body). The names are added here before any class, where
@@ -53,9 +55,9 @@
  *     own clock run as they are. So a class "on" an earlier day has that day only in its reports' observed time, which is
  *     all the tier engine reads; its session, presence mark and window rows carry the database's today. A session's
  *     date is in its request body, as the app sends it;
- *   - five values written by SQL, each marked at the statement: the ledger's two keys, which no writer sets, and its
- *     start time, which the route takes and no screen sends (SIA-05); and two drill assignments (SIA-13), written past
- *     the app's assign route because that route needs a library drill this fixture does not have;
+ *   - three rows written by SQL, each marked at the statement: the coach's decision an intervention names, which the
+ *     decision routes would write; and two drill assignments (SIA-13), written past the app's assign route because that
+ *     route needs a library drill this fixture does not have;
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
  *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
  *     cannot be called without one;
@@ -861,6 +863,9 @@ describe('track A: classes and taps to a ladder snapshot', () => {
 
 describe('track A, the lesson stage: held, and not fed', () => {
   let executionId: string;
+  let decisionId: string;
+  let setting: string;
+  const startedAt = middayAtGym(dayFromToday(-8));
   const EXECUTIONS = '/api/pilot/coach/intervention-executions';
   // No lesson policy is approved (SIA-04), and the engine cannot be called without one. These numbers are made up for
   // this file, to reach the engine's own checks; nothing here says what an approved policy should hold.
@@ -870,17 +875,27 @@ describe('track A, the lesson stage: held, and not fed', () => {
   };
 
   test('an intervention is logged, closed and reviewed through the ledger\'s routes, with the bodies the screens send', async () => {
+    // The coach's decision, by SQL: this file does not drive the decision routes. The setting is one the reports used.
+    [{ decision_id: decisionId }] = await rows<{ decision_id: string }>(
+      `insert into pilot.shadow_decisions (organization_id, athlete_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role)
+       values ($1, $2, 'fixture decision', 'fixture', $3, 'coach') returning decision_id`, [ORG, ATHLETE, COACH_A]);
+    [{ setting }] = await rows<{ setting: string }>(
+      `select task_context_key as setting from pilot.behaviour_observations
+        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 order by task_context_key limit 1`, [ORG, ATHLETE, behaviour.main]);
     // The protocol form's body (app/coach/intervention-protocols/page.tsx): every field of the form, the empty ones as
-    // empty text, the athlete, and no exposure filled in.
+    // empty text, the athlete, the behaviour picked, and no exposure filled in.
     const protocol = await call('coach-a', postProtocol, '/api/pilot/coach/intervention-protocols', {
       title: 'Fixture protocol (synthetic)', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture',
       intended_task_context: '', expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',
-      athlete_id: ATHLETE, intended_exposure: {},
+      athlete_id: ATHLETE, behaviour_key: behaviour.main, intended_exposure: {},
     });
     expectStatus(protocol, 200);
-    // The start body of app/coach/intervention-executions/page.tsx: the athlete, the protocol and the tap's own key.
+    // The start body of app/coach/intervention-executions/page.tsx: the athlete, the protocol, the tap's own key, and the
+    // setting, the decision and an "Earlier" start, which its date box sends as the gym's own time.
+    const typedStart = new Date(startedAt).toLocaleString('sv-SE', { timeZone: GYM_TIME_ZONE }).slice(0, 16).replace(' ', 'T');
     const started = await call('coach-a', postExecution, EXECUTIONS, {
       athlete_id: ATHLETE, protocol_id: (protocol.json.item as { protocol_id: string }).protocol_id, request_key: randomUUID(),
+      trained_task_context_key: setting, decision_id: decisionId, actual_start: typedStart,
     });
     expectStatus(started, 200);
     const startedItem = started.json.item as { execution_id: string; row_version: string };
@@ -903,50 +918,25 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(inputs?.review).toMatchObject({ executionId, hypothesisResult: 'supported', performanceResult: 'improved', reviewedByAccountId: COACH_A });
   });
 
-  test('SIA-05 today: that execution has no behaviour, no trained setting and no start time, so the lesson engine gets no intervention', async () => {
-    const inputs = await readLessonLedgerInputs(ORG, executionId);
-    expect(inputs?.gaps).toEqual(['NO_BEHAVIOUR_KEY', 'NO_TRAINED_TASK_CONTEXT', 'NO_ACTUAL_START']);
-    expect(inputs?.intervention).toBeNull();
-    // The row the app wrote: both keys, the start time and the decision are empty. The setting kind the close form sent is kept.
-    expect(await rows(
-      `select p.behaviour_key, e.trained_task_context_key, e.actual_start, e.decision_id, e.trained_context
-         from pilot.intervention_executions e
-         join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
-        where e.organization_id = $1 and e.execution_id = $2`, [ORG, executionId],
-    )).toEqual([{ behaviour_key: null, trained_task_context_key: null, actual_start: null, decision_id: null, trained_context: 'controlled' }]);
-  });
-
-  test('SIA-05 and SIA-19, fed past the app: with those three set in the table the execution reads as an intervention, and the engine blocks it for want of a decision', async () => {
-    // No writer fills the two keys and no screen sends a start time (shadowChainWiring.test.ts pins both and holds the
-    // expected failures), so all three are set here by SQL: the behaviour the coaches reported on, one of the reports' own
-    // setting keys, and a start time.
-    const [{ setting }] = await rows<{ setting: string }>(
-      `select task_context_key as setting from pilot.behaviour_observations
-        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 order by task_context_key limit 1`, [ORG, ATHLETE, behaviour.main]);
-    await db.query(
-      `update pilot.intervention_protocols set behaviour_key = $3
-        where organization_id = $1 and protocol_id = (select protocol_id from pilot.intervention_executions where organization_id = $1 and execution_id = $2)`,
-      [ORG, executionId, behaviour.main]);
-    // The ledger's own check on the setting key admits the reports' key as it is stored.
-    await db.query(
-      `update pilot.intervention_executions set trained_task_context_key = $3, actual_start = $4 where organization_id = $1 and execution_id = $2`,
-      [ORG, executionId, setting, middayAtGym(dayFromToday(-8))]);
-
+  test('that execution reads as an intervention, with its behaviour, trained setting, start time and decision, and no gap (SIA-05, #3072)', async () => {
     const inputs = await readLessonLedgerInputs(ORG, executionId);
     expect(inputs?.gaps).toEqual([]);
     expect(inputs?.intervention).toMatchObject({
       interventionId: executionId, organizationId: ORG, athleteId: ATHLETE, behaviourKey: behaviour.main, trainedTaskContextKey: setting,
-      startedAt: middayAtGym(dayFromToday(-8)), adherence: 'delivered_as_planned',
-      // The start body carries no decision, so none is stored.
-      decisionId: null,
+      startedAt, adherence: 'delivered_as_planned', decisionId,
     });
-    // SIA-19: the engine takes an intervention with no decision behind it as not authorized by a person.
-    const lesson = evaluateValidatedAthleteLesson({
+  });
+
+  test('the engine takes that decision as a person\'s authority; the same intervention without one it blocks (SIA-19, #3072)', async () => {
+    const intervention = (await readLessonLedgerInputs(ORG, executionId))!.intervention!;
+    const lessonFrom = (from: typeof intervention) => evaluateValidatedAthleteLesson({
       organizationId: ORG, athleteId: ATHLETE, behaviourKey: behaviour.main, patternState: 'ESTABLISHED_IN_CONTEXT',
-      intervention: inputs!.intervention, outcome: null, postObservations: [], asOf: new Date().toISOString(), policy: MADE_UP_POLICY,
+      intervention: from, outcome: null, postObservations: [], asOf: new Date().toISOString(), policy: MADE_UP_POLICY,
     });
-    expect(lesson.eligible).toBe(false);
-    expect(lesson.blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    expect(lessonFrom(intervention).blockers).not.toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    expect(lessonFrom({ ...intervention, decisionId: null }).blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    // Still no lesson: nobody has reviewed an outcome in the engine's words here (SIA-06), and the stage is held (SIA-04).
+    expect(lessonFrom(intervention).eligible).toBe(false);
   });
 
   test('SIA-22 today (no database): the lesson engine counts readings from a coach in no calibrated pair; given none of its single-case inputs it blocks', () => {
