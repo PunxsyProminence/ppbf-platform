@@ -345,7 +345,15 @@ describe('staff names come from what the platform actually knows', () => {
     expect(staffDisplayName(null, 'acct-9', null)).toBe('Gym member');
     expect(staffDisplayName('@example.org', 'acct-9', null)).toBe('Gym member');
     expect(staffDisplayName('12345@example.org', 'acct-9', null)).toBe('Gym member');
-    // A login that only repeats the id would print it with a capital letter.
-    expect(staffDisplayName('rnolan7@example.org', 'rnolan7', null)).toBe('Gym member');
+  });
+
+  it('a login that spells out the account id gives the name in it, not the id', () => {
+    expect(staffDisplayName('rnolan7@example.org', 'rnolan7', null)).toBe('Rnolan');
+    expect(staffDisplayName('mike.jones7@example.org', 'mike.jones7', null)).toBe('Mike Jones');
+    expect(staffDisplayName('mike_jones7@example.org', 'Mike-Jones7', null)).toBe('Mike Jones');
+    expect(staffDisplayName('coach7@example.org', 'coach7', null)).toBe('Gym member');
+    // An id that is itself a name takes nobody's name away.
+    expect(staffDisplayName('dana@example.org', 'dana', null)).toBe('Dana');
+    expect(staffDisplayName('coach.dana@example.org', 'dana', null)).toBe('Coach Dana');
   });
 });

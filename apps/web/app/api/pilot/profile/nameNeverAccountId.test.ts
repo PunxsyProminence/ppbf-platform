@@ -33,14 +33,13 @@ async function ownCards(role: string, accountId: string, loginEmail: string | nu
 }
 
 describe.each([
-  ['no login', 'pat-id-7', null],
-  ['a login with no letters', 'pat-id-7', '4411@example.test'],
-  ['a login that only repeats the id', 'pvance7', 'pvance7@example.test'],
-])('%s', (_label, accountId, loginEmail) => {
-  test.each(['parent', 'athlete', 'coach', 'organization_admin'])("a %s's own card says \"Gym member\"", async (role) => {
+  ['no login', 'pat-id-7', null, 'Gym member'],
+  ['a login with no letters', 'pat-id-7', '4411@example.test', 'Gym member'],
+  ['a login that spells out the id', 'pat.vance7', 'pat.vance7@example.test', 'Pat Vance'],
+])('%s', (_label, accountId, loginEmail, expected) => {
+  test.each(['parent', 'athlete', 'coach', 'organization_admin'])(`a %s's own card says "${expected}"`, async (role) => {
     for (const card of await ownCards(role, accountId, loginEmail)) {
-      expect(card.displayName).toBe('Gym member');
-      expect(card.initials).toBe('GM');
+      expect(card.displayName).toBe(expected);
     }
   });
 });

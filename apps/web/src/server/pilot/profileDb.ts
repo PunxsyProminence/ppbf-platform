@@ -25,7 +25,7 @@ import { query, queryOne } from './db';
 import { accountNotDeletedSql } from './deletedAthletes';
 import { ValidationError } from './errors';
 import { storedStaffNameSql } from './staffDisplayNameRead';
-import { bareTypedStaffName, isOwnAccountId } from '@/src/shared/coachDisplayName';
+import { bareTypedStaffName, deriveStaffDisplayName, isOwnAccountId } from '@/src/shared/coachDisplayName';
 import { guardianLinkEnded } from './guardianAccess';
 import {
   FAMILY_NAME_FLOOR,
@@ -264,8 +264,9 @@ export async function getSubjectIdentity(
  * With no name to give it answers FAMILY_NAME_FLOOR, never the account id
  * (A-016; OD-2026-10-06-025). That floor and not "Staff member", because
  * getSubjectIdentity also names parents here, and it is what buildFightCard
- * already shows for no name. A login that only repeats the account id is no
- * name either.
+ * already shows for no name. A name from the login that spells out the
+ * account id ("Mike Jones7" for mike.jones7) loses its digits, as the family
+ * readers' names do.
  */
 export function staffDisplayName(
   loginEmail: string | null,
@@ -284,7 +285,8 @@ export function staffDisplayName(
   const name = words
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(' ');
-  return !name || isOwnAccountId(name, accountId) ? FAMILY_NAME_FLOOR : name;
+  const spellsId = isOwnAccountId(name, accountId.replace(/[._-]+/g, ' '));
+  return (spellsId ? deriveStaffDisplayName(loginEmail) : name) || FAMILY_NAME_FLOOR;
 }
 
 /* --------------------------------------------------------- RELATIONSHIP --- */
