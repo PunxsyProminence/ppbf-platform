@@ -164,7 +164,10 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         leaving = true;
         if (before && ownChange) {
           waiting = true;
-          show(resolution.signedOut || resolution.statusCode === 401 ? 'ended' : 'held', false);
+          const ended = resolution.signedOut === true || resolution.statusCode === 401;
+          // Or the session bar goes on showing somebody signed in.
+          if (ended) clearRoleSession();
+          show(ended ? 'ended' : 'held', false);
           return;
         }
         show('checking', false);

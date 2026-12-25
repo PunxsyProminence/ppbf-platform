@@ -9,6 +9,7 @@ import { createPortal } from 'react-dom';
 
 import { announceSessionChange, changingSession, resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 
+import { readRoleSession } from './roleSession';
 import RoleSessionGate, { IN_VIEW_CHECK_MS, NO_ANSWER_MS, RETURN_CHECK_MS } from './RoleSessionGate';
 
 /* A-018 (finding F12-01): an open page is checked again on a session-change
@@ -272,6 +273,7 @@ describe('a session-change notice', () => {
     expect(asked).toHaveLength(2);
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Signed out' })).toBeVisible();
+    expect(readRoleSession()).toBeNull();
     // Sign out of every device can end here with the others still signed in.
     expect(screen.getByText('If this screen stays up after you pressed Sign out of every device, sign in and press it again.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeVisible();
@@ -350,6 +352,14 @@ describe('coming back to the page', () => {
     await asked[1].answer(200, { authenticated: true, role: 'parent', auth_provider: 'magic_link', account_id });
     expectGone();
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('an answer that arrived whole and names no session is a refusal', async () => {
+    await openPage();
+    await pass(RETURN_CHECK_MS);
+    await comeBack();
+    await asked[1].answer(200, { account_id: 'acct-two' });
+    expectGone();
   });
 
   test('a page already leaving asks nothing on more notices, and asks again if the person comes back to it', async () => {

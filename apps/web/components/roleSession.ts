@@ -372,7 +372,7 @@ export async function loadAuthoritativeRoleSession(
 
   const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
   const resolution = resolveAuthoritativeRoleSession(payload);
-  return !resolution.ok && typeof payload?.authenticated !== 'boolean' ? { ...resolution, unreadable: true } : resolution;
+  return !resolution.ok && payload === null ? { ...resolution, unreadable: true } : resolution;
 }
 
 export function isRoleSessionAllowed(session: RoleSession, allowedRoles: readonly ClubRole[]): boolean {
