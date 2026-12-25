@@ -74,7 +74,7 @@ beforeEach(() => {
 const sent = (suffix: string) => posts.filter((post) => post.url.endsWith(suffix)).map((post) => post.body);
 
 const SAVED = "Goal's on the board. Now go work it.";
-const NOT_SAVED = 'That goal did not save. Press Create Goal to try again.';
+const NOT_SAVED = 'That goal is not on your list. Press Create Goal to try again.';
 const NOT_KNOWN = 'It is not known whether that goal saved. Check your goal list before trying again.';
 
 async function openGoalForm(title = 'Land the jab') {
@@ -184,6 +184,58 @@ describe('a goal save with no usable answer (A-013b)', () => {
       expect(cards()).toHaveLength(1);
     },
   );
+
+  test('an older goal with the same title is not taken for this send', async () => {
+    store({ title: 'Land the jab', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+
+    expect(await screen.findByText(NOT_SAVED)).toBeTruthy();
+    expect(screen.queryByText(SAVED)).toBeNull();
+  });
+
+  test('a retry that also goes unanswered still finds the first send when it lands', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    store(creates()[0]);
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(creates()).toHaveLength(2);
+    expect(stored).toHaveLength(1);
+  });
+
+  test('a stray space typed after an unanswered send is the same goal', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'down';
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Land the jab ' } });
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: ' reps' } });
+    listAnswer = 'ok';
+    await pressCreate();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create Goal' })).toBeNull();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('not known, with the board unreadable: the board says it did not load', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'error';
+    await pressCreate();
+
+    expect(await screen.findByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+  });
 
   test('a changed goal after an unanswered one: the earlier one is shown and the new one is kept, then sent', async () => {
     reply = 'stored-reply-lost';

@@ -2812,9 +2812,10 @@ export default function AthleteWorkspace() {
 
     const unconfirmed = unconfirmedGoalRef.current?.athleteId === backendAthleteId ? unconfirmedGoalRef.current : null;
     const sameGoalAgain = unconfirmed !== null
-      && unconfirmed.title === newGoalTitle
+      // Trimmed, as the server stores them: a stray space is not a new goal.
+      && unconfirmed.title.trim() === newGoalTitle.trim()
       && unconfirmed.targetDate === newGoalTargetDate
-      && unconfirmed.metric === newGoalSuccessMetric
+      && unconfirmed.metric.trim() === newGoalSuccessMetric.trim()
       && unconfirmed.category === newGoalCategory;
     // The same goal sent again keeps its stamp, so whichever send landed is found.
     const sent = sameGoalAgain ? unconfirmed : {
@@ -2863,8 +2864,15 @@ export default function AthleteWorkspace() {
     const readBack = async () => {
       unconfirmedGoalRef.current = sent;
       const goalId = await findSentGoal(sent);
-      if (goalId === 'unknown') setGoalSyncMessage(notKnown);
-      else if (goalId === null) setGoalSyncMessage('That goal did not save. Press Create Goal to try again.');
+      if (goalId === 'unknown') {
+        setGoalSyncMessage(notKnown);
+        // The board on screen is older than this send: read it again, so the
+        // list they are told to check is current or says it did not load.
+        void loadGoals();
+      } else if (goalId === null) {
+        // Only what was read: a send still on its way could yet land.
+        setGoalSyncMessage('That goal is not on your list. Press Create Goal to try again.');
+      }
       else saved(sent, goalId);
     };
 
