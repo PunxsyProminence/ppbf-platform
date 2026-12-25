@@ -778,6 +778,86 @@ describe('the save key belongs to one test date', () => {
     expect(c).toEqual(a);
   });
 
+  // Holds the first save's answer until `answer` is called; later saves are answered as usual.
+  const slowFirstSave = () => {
+    const answered = fetchMock.getMockImplementation() as (input: unknown, init?: RequestInit) => Promise<Response>;
+    let held: { resolve: (value: Response) => void; reject: (reason: Error) => void } | null = null;
+    fetchMock.mockImplementation((input: unknown, init?: RequestInit) => (
+      !held && String(init?.body ?? '').includes('request_key')
+        ? new Promise<Response>((resolve, reject) => { held = { resolve, reject }; }) : answered(input, init)));
+    return { answer: () => act(async () => { held?.resolve(respond(201, { ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] })); }),
+      lose: () => act(async () => { held?.reject(new Error('network')); }) };
+  };
+  const openPage = async () => {
+    const page = render(<TestDayPage />);
+    await act(async () => {});
+    return page;
+  };
+  const saveHeight = async (day: string, name: string) => {
+    pickDate(day);
+    type(`${name}: Height (cm)`, '140');
+    await pressSave();
+  };
+
+  test('an earlier press lost late does not bring back its key over a newer press on the same date', async () => {
+    const slow = slowFirstSave();
+    const first = await openPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    first.unmount();
+    const second = await openPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    saveAnswers = [new Error('network')];
+    await saveHeight('2026-09-01', 'Ben Boxer');
+    await slow.lose();
+    second.unmount();
+    await openPage();
+    await saveHeight('2026-09-01', 'Ben Boxer');
+    const [one, two, three, four] = sent();
+    expect(two).toEqual(one);
+    expect(three.key).not.toBe(one.key);
+    expect(four).toEqual(three);
+  });
+
+  test('an earlier press lost late does not name a date a later press finished', async () => {
+    const slow = slowFirstSave();
+    const first = await openPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    first.unmount();
+    await openPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    await slow.lose();
+    expect(window.sessionStorage.getItem(STORE)).toBeNull();
+  });
+
+  test('an earlier copy of the page does not bring back an old key for another date', async () => {
+    window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-02': { key: 'key-b', uncertain: true } }));
+    const slow = slowFirstSave();
+    const first = await openPage();
+    await saveHeight('2026-09-01', 'Ana Boxer');
+    first.unmount();
+    const second = await openPage();
+    await saveHeight('2026-09-02', 'Ana Boxer');
+    saveAnswers = [new Error('network')];
+    await saveHeight('2026-09-02', 'Ben Boxer');
+    await slow.answer();
+    second.unmount();
+    await openPage();
+    await saveHeight('2026-09-02', 'Ben Boxer');
+    const [, finished, lost, retry] = sent();
+    expect(finished.key).toBe('key-b');
+    expect(lost.key).not.toBe('key-b');
+    expect(retry).toEqual(lost);
+  });
+
+  test('coming back while the sign-in cannot be read keeps the form and its numbers', async () => {
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    signedIn = {};
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('someone else signed in from another tab: coming back to this one takes the form down before any press', async () => {
     window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
     await renderPage();

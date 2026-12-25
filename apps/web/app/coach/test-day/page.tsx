@@ -240,15 +240,6 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
   const [date, setDate] = useState(() => unanswered[0] ?? (afterToday.length > 0 ? '' : today ?? ''));
   // The date is still the unanswered one the page opened on, not one the coach chose.
   const [openedOnUnanswered, setOpenedOnUnanswered] = useState(() => unanswered.length > 0);
-  const setPending = (day: string, value: Pending | null) => {
-    // Over what is stored now: an earlier copy of this page may still be settling its own date.
-    const next = { ...readPending(owner), ...pending.current };
-    if (value) next[day] = value;
-    else delete next[day];
-    pending.current = next;
-    writePending(owner, next);
-    setHeld(unansweredIn(next));
-  };
   // This copy of the form is no longer on the page.
   const gone = useRef(false);
   useEffect(() => {
@@ -257,6 +248,16 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       gone.current = true;
     };
   }, []);
+  const setPending = (day: string, value: Pending | null) => {
+    // Over what is stored now: an earlier copy of this page may still be settling its own date. A copy
+    // that was left changes only that date: what it remembers of the others may be out of date.
+    const next = { ...readPending(owner), ...(gone.current ? {} : pending.current) };
+    if (value) next[day] = value;
+    else delete next[day];
+    pending.current = next;
+    writePending(owner, next);
+    setHeld(unansweredIn(next));
+  };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until
   // this date's lands, it is loading (null).
@@ -406,13 +407,12 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
       return;
     }
-    const settle = () => {
-      const stored = readPending(owner)[date];
-      // A newer press on this date, from a later copy of this page, is still held under the same key.
-      if (!stored?.press || stored.press === press) setPending(date, null);
+    // Once this copy was left, a later copy may have pressed or settled this date: then it is not this press's to change.
+    const record = (value: Pending | null) => {
+      if (!gone.current || readPending(owner)[date]?.press === press) setPending(date, value);
     };
     const unknown = () => {
-      setPending(date, { key, uncertain: true, press });
+      record({ key, uncertain: true, press });
       setMessage({
         kind: 'refused',
         text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
@@ -427,7 +427,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (response.ok && payload?.ok === true && typeof payload.written === 'number') {
-        settle();
+        record(null);
         const written = payload.written;
         const already = typeof payload.already_saved === 'number' ? payload.already_saved : 0;
         const earlier = Array.isArray(payload.earlier_not_on_form)
@@ -447,7 +447,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       if (response.status === 409) {
         // An earlier press landed with other numbers. Those are kept; resending
         // this form under a new key would save the whole group twice.
-        settle();
+        record(null);
         setCells({});
         // The boxes are cleared, so a narrowed list would hide whoever has a missing box: everyone again.
         setClassId('');
@@ -461,7 +461,7 @@ function TestDayForm({ owner, notice, onOtherOwner }: {
       if (response.status >= 400 && response.status < 500) {
         // Nothing from THIS press was written. Keep the key if an earlier press
         // went unanswered, so the next try is still the same save.
-        if (!pending.current[date]?.uncertain) settle();
+        if (!pending.current[date]?.uncertain) record(null);
         setMessage({
           kind: 'refused',
           text: refusalWords({ error: payload?.error, status: response.status }, {}, 'Nothing from this press was saved. Check the boxes and try again.'),
