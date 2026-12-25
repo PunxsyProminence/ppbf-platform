@@ -232,7 +232,7 @@ const LOG_ALREADY = 'This was already logged by an earlier tap, with the answers
 // The server's refusals of a start time, in words for a coach.
 const LOG_REFUSALS: Readonly<Record<string, string>> = {
   'started_ms_ago puts the start before this live session began.':
-    'The intervention was not logged: "Now" fell before this session began. Log it again, or choose Not answered for when it started.',
+    'The intervention was not logged: "Now" fell before this session began. Log it again, or choose "Not answered" for when it started.',
 };
 const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
 /** The most a tap can have waited and still say when it was: the queue counts no further. */
@@ -1682,6 +1682,8 @@ export default function SessionScriptLiveDelivery({
       setAccountConfirmed(saveQueueAccountConfirmed());
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
+      // What the last person said about a log's start, the decision they picked included, goes too.
+      setLogStart(START_UNANSWERED);
       if (!notesInForm.current) return;
       notesInForm.current = false;
       notesNow.current = NO_NOTES;
@@ -1704,6 +1706,8 @@ export default function SessionScriptLiveDelivery({
   useEffect(() => {
     if (formRunId.current === run.run_id) return;
     formRunId.current = run.run_id;
+    // A start said for work in the earlier session is not this one's.
+    setLogStart(START_UNANSWERED);
     const runId = run.run_id;
     const typed = notesNow.current;
     const stated = typeof run.athletes_present === 'number' ? String(run.athletes_present) : '';
@@ -2320,8 +2324,8 @@ export default function SessionScriptLiveDelivery({
               </div>
             )}
             {logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
-              <div className="grid gap-[var(--s3)] md:grid-cols-2">
-                <InterventionStartFields idPrefix="log" athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
+              <div className="grid grid-cols-1 items-end gap-[var(--s3)] md:grid-cols-2 [&>*]:min-w-0">
+                <InterventionStartFields idPrefix="log" floor athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
               </div>
             )}
 
@@ -2367,7 +2371,7 @@ export default function SessionScriptLiveDelivery({
               </button>
               <button
                 type="button"
-                onClick={() => { setLogOpen(false); setLogError(''); }}
+                onClick={() => { setLogOpen(false); setLogError(''); setLogStart(START_UNANSWERED); }}
                 disabled={logBusy}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
               >

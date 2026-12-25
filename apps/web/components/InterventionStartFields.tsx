@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymClock24, formatGymDateShort, gymDayIso } from '@/src/lib/gymTime';
+import { formatGymClock24, formatGymDateShort, formatGymDateTimeShort, gymDayIso } from '@/src/lib/gymTime';
 
 // What a coach says about an intervention as it starts (SHADOW-LEDGER-1, SIA-05 and SIA-19): the
 // setting it is trained in, when it started, and the decision behind it. Each is the coach's answer
@@ -67,15 +67,19 @@ export interface InterventionStart {
 
 interface DecisionOption {
   decision_id: string;
-  decision_text: string;
+  /** Left out on the class screen, which other people in the gym can see. */
+  decision_text?: string;
   decided_at: string;
 }
 
 const DECISION_TEXT_SHOWN = 90;
 const shortened = (text: string) => (text.length > DECISION_TEXT_SHOWN ? `${text.slice(0, DECISION_TEXT_SHOWN)}…` : text);
 
-export default function InterventionStartFields({ idPrefix, athleteId, value, onChange }: {
+export default function InterventionStartFields({ idPrefix, floor = false, athleteId, value, onChange }: {
   readonly idPrefix: string;
+  /** On the class screen: floor type and tap sizes, words for logging work already done, and each
+   * decision by its date and time only. Its text is about an athlete, and the screen is shared. */
+  readonly floor?: boolean;
   readonly athleteId: string;
   readonly value: InterventionStart;
   readonly onChange: (next: InterventionStart) => void;
@@ -98,27 +102,27 @@ export default function InterventionStartFields({ idPrefix, athleteId, value, on
         // One replaced or reversed since is no longer what the work rests on. Only what the list shows
         // is kept: the answer also carries the athlete's medical status, which this page has no use for.
         const standing = (decisions ?? []).filter((decision) => decision.status === 'active')
-          .map(({ decision_id, decision_text, decided_at }) => ({ decision_id, decision_text, decided_at }));
+          .map(({ decision_id, decision_text, decided_at }) => (floor ? { decision_id, decided_at } : { decision_id, decision_text, decided_at }));
         setRead({ athleteId, decisions: standing, failed: false });
       } catch {
         if (!controller.signal.aborted) setRead({ athleteId, decisions: [], failed: true });
       }
     })();
     return () => controller.abort();
-  }, [athleteId]);
+  }, [athleteId, floor]);
 
   const mine = read?.athleteId === athleteId ? read : null;
   const hint = !athleteId ? 'Choose an athlete to see their decisions.'
     : !mine ? 'Loading their decisions…'
-      : mine.failed ? 'Their decisions could not be loaded. You can still start without one.'
+      : mine.failed ? `Their decisions could not be loaded. You can still ${floor ? 'log' : 'start'} without one.`
         : mine.decisions.length === 0 ? 'This athlete has no current decision on record.'
-          : 'It cannot be added or changed after the start.';
+          : `It cannot be added or changed ${floor ? 'once this is logged' : 'after the start'}.`;
 
   return (
     <>
       <SettingField id={`${idPrefix}-setting`} value={value.setting} onChange={(setting) => onChange({ ...value, setting })} />
       <div className="field">
-        <label className="t-label" htmlFor={`${idPrefix}-when`}>When it started</label>
+        <label className="t-label" htmlFor={`${idPrefix}-when`}>{floor ? 'When it started (optional)' : 'When it started'}</label>
         <select id={`${idPrefix}-when`} className="select" value={value.when}
           onChange={(e) => onChange({ ...value, when: e.target.value as InterventionStart['when'] })}>
           <option value="">Not answered</option>
@@ -129,7 +133,7 @@ export default function InterventionStartFields({ idPrefix, athleteId, value, on
       {value.when === 'earlier' && (
         <div className="field">
           <label className="t-label" htmlFor={`${idPrefix}-earlier`}>Started at (gym time)</label>
-          <input id={`${idPrefix}-earlier`} type="datetime-local" className="input" value={value.earlier}
+          <input id={`${idPrefix}-earlier`} type="datetime-local" className={floor ? 'input input--kiosk' : 'input'} value={value.earlier}
             onChange={(e) => onChange({ ...value, earlier: e.target.value })} />
         </div>
       )}
@@ -140,11 +144,13 @@ export default function InterventionStartFields({ idPrefix, athleteId, value, on
           <option value="">None named</option>
           {(mine?.decisions ?? []).map((decision) => (
             <option key={decision.decision_id} value={decision.decision_id}>
-              {formatGymDateShort(decision.decided_at) ?? decision.decided_at} · {shortened(decision.decision_text)}
+              {decision.decision_text === undefined
+                ? formatGymDateTimeShort(decision.decided_at) ?? decision.decided_at
+                : `${formatGymDateShort(decision.decided_at) ?? decision.decided_at} · ${shortened(decision.decision_text)}`}
             </option>
           ))}
         </select>
-        <p id={`${idPrefix}-decision-hint`} className="t-body text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>{hint}</p>
+        <p id={`${idPrefix}-decision-hint`} className="t-body text-[color:var(--bone-300)]" style={floor ? undefined : { fontSize: 'var(--t-sm)' }}>{hint}</p>
       </div>
     </>
   );

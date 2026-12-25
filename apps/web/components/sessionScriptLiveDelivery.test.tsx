@@ -1222,22 +1222,22 @@ describe('logging an intervention against this run', () => {
 
     it('opens with nothing answered, and what the coach answered is sent', async () => {
       const fetchMock = await openPanel();
-      expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', '', '']);
+      expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);
       await pick(SETTING, 'context:technical_sparring');
       await pick(DECISION, 'd-1');
-      await pick('When it started', 'earlier');
+      await pick('When it started (optional)', 'earlier');
       await pick('Started at (gym time)', '2026-08-15T17:30');
       await log();
       expect(logPostCalls(fetchMock)).toEqual([{
         athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String),
         trained_task_context_key: 'context:technical_sparring', decision_id: 'd-1', actual_start: '2026-08-15T17:30',
       }]);
-      expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', '', '']);
+      expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);
     });
 
     it('"Earlier" with no time is stopped on the page', async () => {
       const fetchMock = await openPanel();
-      await pick('When it started', 'earlier');
+      await pick('When it started (optional)', 'earlier');
       await log();
       expect(logPostCalls(fetchMock)).toHaveLength(0);
       expect(screen.getByRole('alert')).toHaveTextContent('Say when it started');
@@ -1247,9 +1247,27 @@ describe('logging an intervention against this run', () => {
       let clock = 1_000;
       jest.spyOn(performance, 'now').mockImplementation(() => clock);
       const fetchMock = await openPanel({ logGet: () => { clock += 2_500; return jsonResponse({ items: [] }); } });
-      await pick('When it started', 'now');
+      await pick('When it started (optional)', 'now');
       await log();
       expect(logPostCalls(fetchMock)[0].started_ms_ago).toBe(2_500);
+    });
+
+    it('a decision is offered by its date and time only: its text never reaches the class screen', async () => {
+      await openPanel();
+      expect(Array.from((screen.getByLabelText(DECISION) as HTMLSelectElement).options).map((option) => option.textContent))
+        .toEqual(['None named', 'Aug 10, 2026, 12:00 PM']);
+      expect(document.body.innerHTML).not.toContain('Hold the guard work');
+    });
+
+    it('closed and opened again, the panel is unanswered', async () => {
+      await openPanel();
+      await pick(SETTING, 'context:open_floor');
+      await pick('When it started (optional)', 'now');
+      await pick(DECISION, 'd-1');
+      fireEvent.click(screen.getByRole('button', { name: 'Done logging' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
+      await screen.findByText(/cannot be added or changed once this is logged/);
+      expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);
     });
 
     it('answers given while a log is on its way stay for the next one', async () => {
@@ -1276,16 +1294,16 @@ describe('logging an intervention against this run', () => {
 
     it('a "Now" before the session began is said in words, and the answers stay to be changed', async () => {
       await openPanel({ logPost: () => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400) });
-      await pick('When it started', 'now');
+      await pick('When it started (optional)', 'now');
       await log();
-      expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began. Log it again, or choose Not answered');
+      expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began. Log it again, or choose "Not answered"');
       expect(screen.getByRole('alert')).not.toHaveTextContent('started_ms_ago');
-      expect(valueOf('When it started')).toBe('now');
+      expect(valueOf('When it started (optional)')).toBe('now');
     });
 
     it.each([['now', true], ['', false]])('a log answered with an earlier tap\'s record says so only when it said "Now" (%s)', async (when, said) => {
       await openPanel({ logPost: () => jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' }, replayed: true }) });
-      if (when) await pick('When it started', when);
+      if (when) await pick('When it started (optional)', when);
       await log();
       expect(screen.getAllByText('logged')).toHaveLength(1);
       expect(screen.queryByText(/already logged by an earlier tap/) !== null).toBe(said);
@@ -3246,7 +3264,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       pick('Athlete', 'ath-1');
       pick('Protocol', 'proto-1');
       pick('Setting trained in (optional)', setting);
-      pick('When it started', when);
+      pick('When it started (optional)', when);
       await tap('Log intervention');
     }
     /** Lost the first `lost` times, then answered by `then`. */
@@ -3264,7 +3282,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       const fetchMock = await open(lostThen(1, () => jsonResponse({ ...LOGGED, replayed: true })));
       await log('now', 'context:open_floor');
       // Kept: the next log is answered afresh.
-      expect((screen.getByLabelText('When it started') as HTMLSelectElement).value).toBe('');
+      expect((screen.getByLabelText('When it started (optional)') as HTMLSelectElement).value).toBe('');
       await wait(RESEND_MS);
       const [first, resent] = logPostCalls(fetchMock);
       expect(first.started_ms_ago).toBeLessThan(1_000);
