@@ -130,6 +130,22 @@ describe('GET /api/pilot/profile/me: has_athlete_record', () => {
 
     expect(body.settings.has_athlete_record).toBe(expected);
   });
+
+  test.each([
+    ['no identity reads', 'coach', null, null],
+    ['an athlete sign-in whose athlete row does not read', 'athlete', 'ath-gone', {
+      accountId: ATHLETE, fullName: ATHLETE, athleteId: null, dob: null, coachAccountId: null, memberSince: null,
+    }],
+  ])('is null, not false, when %s', async (_name, role, athleteId, identity) => {
+    mockPrincipal.mockResolvedValue({ accountId: ATHLETE, role, organizationId: ORG, athleteId } as never);
+    mockIdentity.mockResolvedValue(identity as never);
+
+    const body = (await (await GET(new NextRequest('https://ppbf.example/api/pilot/profile/me'))).json()) as {
+      settings: { has_athlete_record: boolean | null };
+    };
+
+    expect(body.settings.has_athlete_record).toBeNull();
+  });
 });
 
 // HALFSAVE-1, 14C-F9: the member's own settings name the photo a Remove removes.

@@ -46,8 +46,8 @@ export interface ProfileSettingsPayload {
   nickname: string | null;
   nickname_cleared: boolean;
   nickname_locked: boolean;
-  /** The caller's own identity is an athlete's. */
-  has_athlete_record: boolean;
+  /** The caller's own identity is an athlete's. Null or absent: not known. */
+  has_athlete_record?: boolean | null;
   corner: CornerChoice;
   program: ProgramChoice;
   photo_review_state: 'pending_review' | 'released' | 'blocked' | 'removed';

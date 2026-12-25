@@ -18,7 +18,6 @@ import {
   type ProfileSettingsPayload,
   type ProgramChoice,
 } from './profileClient';
-import { NICKNAME_LOCK_HOURS } from '@/src/server/pilot/profileIdentity';
 import { apiBase } from '@/lib/apiBase';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -357,22 +356,27 @@ export default function ProfileSettings() {
         <h2 id="ring-heading" className={HEADING}>Your ring name</h2>
         {/* Says what the server does. Who sees it: resolveRelationship and
             decideRingName (an administrator sees an adult's, not a minor's; a
-            guardian's link ends at 18). Who clears it: POST
+            guardian's link ends at 18). Who else takes it down: POST
             /api/pilot/profile/nickname/clear. Staff and parents have no coach
-            or guardian relationship, so only a gym administrator can clear
-            theirs. */}
+            or guardian relationship, so only a gym administrator can for them.
+            When it is not known which the caller is, neither is said. No lock
+            length is promised: removing your own name lifts it (clearNickname). */}
         <p className={HELP}>
-          {settings.has_athlete_record
-            ? 'What the gym calls you. Coaches at your gym can see it. While you are under 18, '
-              + 'so can a parent or guardian linked to you; once you are 18 they cannot, and gym '
-              + 'administrators can. It never appears on a public page or in front of another '
-              + 'family. Any coach at the gym, a gym administrator or, while you are under 18, a '
-              + 'parent or guardian linked to you can clear it'
-            : 'What the gym calls you. Gym coaches, staff and administrators can see it. If you '
-              + 'coach, so can the athletes you are coach of record for, and the guardians of '
-              + 'those under 18. It never appears on a public page. Only a gym administrator can '
-              + 'clear it'}
-          , and if it is cleared you cannot set a new one for {NICKNAME_LOCK_HOURS} hours.
+          What the gym calls you.{' '}
+          {settings.has_athlete_record === true
+            && 'Coaches at your gym can see it. While you are under 18, so can a parent or '
+              + 'guardian linked to you; once you are 18 they cannot, and gym administrators '
+              + 'can. It never appears on a public page or in front of another family. '}
+          {settings.has_athlete_record === false
+            && 'Gym coaches, staff and administrators can see it. If you coach, so can the '
+              + 'athletes you are coach of record for, and the guardians of those under 18. '
+              + 'It never appears on a public page. '}
+          You can remove your own ring name with Clear it.
+          {settings.has_athlete_record === true
+            && ' Someone else can also take it down: any coach at the gym, a gym administrator '
+              + 'or, while you are under 18, a parent or guardian linked to you.'}
+          {settings.has_athlete_record === false
+            && ' The only other person who can take it down is a gym administrator.'}
         </p>
         <label className="field">
           <span className="sr-only">Ring name</span>

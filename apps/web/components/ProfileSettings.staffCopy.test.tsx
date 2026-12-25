@@ -24,7 +24,7 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-async function open(hasAthleteRecord: boolean, card: unknown): Promise<string> {
+async function open(hasAthleteRecord: boolean | null | undefined, card: unknown): Promise<string> {
   const settings = {
     nickname: null, nickname_locked: false, corner: 'none', program: 'unstated',
     has_athlete_record: hasAthleteRecord, has_photo: false, photo_review_state: 'none',
@@ -46,16 +46,18 @@ test('an athlete is told who sees it under 18 and as an adult, and who can clear
       + 'once you are 18 they cannot, and gym administrators can.',
   );
   expect(line).not.toContain('Your coaches and your guardians');
+  expect(line).toContain('You can remove your own ring name with Clear it.');
   expect(line).toContain(
-    'Any coach at the gym, a gym administrator or, while you are under 18, a parent or guardian linked to you can clear it',
+    'Someone else can also take it down: any coach at the gym, a gym administrator or, while you are '
+      + 'under 18, a parent or guardian linked to you.',
   );
-  expect(line).toContain('you cannot set a new one for 72 hours.');
+  expect(line).not.toContain('72');
   expect(screen.getByRole('heading', { name: 'Your program' })).toBeInTheDocument();
 });
 
-test('a staff member is told only a gym administrator can, and gets no program picker', async () => {
+test('a staff member is told only a gym administrator can take it down, and gets no program picker', async () => {
   const line = await open(false, { staffOwnCard: true });
-  expect(line).toContain('Only a gym administrator can clear it');
+  expect(line).toContain('The only other person who can take it down is a gym administrator.');
   expect(line).toContain('and the guardians of those under 18.');
   expect(line).not.toContain('Your coaches and your guardians');
   expect(screen.queryByRole('heading', { name: 'Your program' })).toBeNull();
@@ -64,6 +66,14 @@ test('a staff member is told only a gym administrator can, and gets no program p
 
 test('a parent, who has no athlete record, keeps the program picker their card shows', async () => {
   const line = await open(false, {});
-  expect(line).toContain('Only a gym administrator can clear it');
+  expect(line).toContain('The only other person who can take it down is a gym administrator.');
   expect(screen.getByRole('group', { name: 'Program' })).toBeInTheDocument();
 });
+
+test.each([['null', null], ['missing', undefined]])(
+  'when the account kind is %s, no line says who sees it or takes it down',
+  async (_name, value) => {
+    const line = await open(value, null);
+    expect(line.trim()).toBe('What the gym calls you. You can remove your own ring name with Clear it.');
+  },
+);
