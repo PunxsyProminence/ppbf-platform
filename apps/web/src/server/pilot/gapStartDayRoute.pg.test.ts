@@ -1,7 +1,7 @@
 /**
  * SHADOW-SD-1, against real PostgreSQL: the coach-recorded start day of a confirmed gap, through the
  * real route, its real connection pool and the full schema (docs/current/SHADOW_U5_DID_IT_WORK_DESIGN.md
- * 7.3 and section 9, items 3, 7, 9, 10, 16, 18 and 22 to 33). Only the sign-in is stubbed. The database
+ * 7.3 and section 9's server items; the retention purge is not raced here). Only the sign-in is stubbed. The database
  * clock and the access check are the real ones, except where a test acts at the moment they are asked.
  *
  * Made-up ids only. Disposable, local-only embedded Postgres. It NEVER connects to production or staging.
@@ -44,6 +44,7 @@ import { gymDayIso } from '../../lib/gymTime';
 import { assertActorCanAccessAthlete } from './access';
 import type { PilotPrincipal } from './auth';
 import { databaseNow } from './databaseClock';
+import { deleteAthleteRecord } from './dataDeletion';
 import { closePool } from './db';
 import { requirePrincipal } from './http';
 
@@ -446,6 +447,30 @@ describe('settlement', () => {
     }
   });
 
+  test('two coaches saving different days from the same version: one applies, the other gets the conflict', async () => {
+    for (let round = 0; round < 15; round += 1) {
+      const gap = await fresh();
+      await post(gap);
+      const answers = await Promise.all([dayFrom(-4), dayFrom(-3)].map((day) => post({ ...gap, day, expected_start_day_version: 1 })));
+      expect(answers.map((answer) => answer.status).sort()).toEqual([200, 409]);
+      const after = await stored(gap.gap_id);
+      expect(after.version).toBe(2);
+      expect(after.audit).toHaveLength(2);
+      expect(after.day).toBe(answers.find((answer) => answer.status === 200)!.body.start_day);
+    }
+  });
+
+  test('an attempt closed before its writer gets there writes nothing; the re-send applies once', async () => {
+    const gap = await fresh();
+    const request_id = randomUUID();
+    await withTrigger(ATTEMPTS, 'after insert', `update ${ATTEMPTS} set status = 'expired' where attempt_id = new.attempt_id;`, async () => {
+      expect((await post({ ...gap, request_id })).status).toBe(503);
+    });
+    expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: ['expired'] });
+    expect((await post({ ...gap, request_id })).status).toBe(200);
+    expect((await stored(gap.gap_id)).audit).toHaveLength(1);
+  });
+
   test('an open attempt hides the day from every reader, and a send of the same request waits for it', async () => {
     const gap = await fresh();
     await post(gap);
@@ -575,6 +600,31 @@ describe('an athlete being deleted', () => {
     });
     expect(await post(gap)).toEqual(NOT_FOUND);
     expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: [] });
+  });
+
+  test('between the access check and the read: no start day is returned', async () => {
+    const gap = await fresh();
+    await post(gap);
+    jest.mocked(assertActorCanAccessAthlete).mockImplementationOnce(async (actor, athleteId) => {
+      await jest.requireActual('./access').assertActorCanAccessAthlete(actor, athleteId);
+      await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [athleteId]);
+    });
+    expect(await read(gap.athlete_id)).toEqual({ status: 200, body: { items: [] } });
+  });
+
+  test('racing the real soft delete: no deadlock, and the day, its audit row and its attempt agree', async () => {
+    for (let round = 0; round < 15; round += 1) {
+      const gap = await fresh();
+      const [answer] = await Promise.all([
+        post(gap),
+        deleteAthleteRecord({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG, athleteId: null }, gap.athlete_id),
+      ]);
+      expect([200, 404]).toContain(answer.status);
+      const after = await stored(gap.gap_id);
+      const applied = answer.status === 200 ? 1 : 0;
+      expect([after.version, after.audit.length]).toEqual([applied, applied]);
+      expect(after.attempts).not.toContain('pending');
+    }
   });
 
   test('between registration and the write: nothing is written, and the attempt is refused', async () => {

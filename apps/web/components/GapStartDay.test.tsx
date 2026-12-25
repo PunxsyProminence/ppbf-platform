@@ -317,6 +317,15 @@ test('a late answer for the athlete before is never shown for this one', async (
   expect(readUrls[1]).toContain('athlete_id=ath-2');
 });
 
+test('the last athlete’s days are gone at once, before this one’s have been read', async () => {
+  reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), 'hangs'];
+  const view = await show();
+  expect(line()).toMatch(/December 2/);
+  view.rerender(<Card athleteId="ath-2" gaps={[{}]} />);
+  await pass();
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
 test('a change still open when the coach looks at another athlete is still held on return', async () => {
   writes = ['dropped'];
   const view = await show();
