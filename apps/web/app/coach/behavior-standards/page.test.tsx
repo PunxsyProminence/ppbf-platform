@@ -454,4 +454,60 @@ describe('a retried recognition', () => {
     expect(new Set(posts.slice(0, 3).map((p) => p.recognition_id)).size).toBe(3);
     expect(posts[3]).toEqual(posts[0]);
   });
+
+  // No randomUUID (it needs a secure context). All ones and all zeros pin the
+  // version and variant bits; the counting octets pin every octet's place.
+  test.each([
+    ['all 255', () => 0xff, 'ffffffff-ffff-4fff-bfff-ffffffffffff'],
+    ['all 0', () => 0x00, '00000000-0000-4000-8000-000000000000'],
+    ['0 to 15', (i: number) => i, '00010203-0405-4607-8809-0a0b0c0d0e0f'],
+  ])('without randomUUID, octets %s make a version 4 id, kept for the retry', async (_label, octet, id) => {
+    const getRandomValues = jest.fn((octets: Uint8Array) => {
+      octets.forEach((_, i) => { octets[i] = octet(i); });
+      return octets;
+    });
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues } });
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press(); // lost
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0].recognition_id).toBe(id);
+    // The server's UUID_PATTERN (app/api/pilot/coach/behavior-standards/route.ts).
+    expect(posts[0].recognition_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(getRandomValues).toHaveBeenCalledTimes(1);
+  });
+
+  test('a send that cannot go out takes down the last success notice', async () => {
+    const posts = await renderPage(0);
+    await fill('came back');
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+    await fill('came back again');
+    await press();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    expect(screen.getByText('Unable to record the recognition.')).toBeTruthy();
+    expect(posts).toHaveLength(1);
+  });
+
+  test.each([
+    ['crypto has neither maker', {}],
+    ['there is no crypto at all', undefined],
+  ])('sends nothing and shows the error line when %s', async (_label, value) => {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value });
+    const posts = await renderPage(0);
+    await fill('came back');
+    await press();
+
+    expect(screen.getByText('Unable to record the recognition.')).toBeTruthy();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    expect(posts).toHaveLength(0);
+    // The form keeps what was typed.
+    expect((screen.getByLabelText('What happened (optional)') as HTMLInputElement).value).toBe('came back');
+  });
 });

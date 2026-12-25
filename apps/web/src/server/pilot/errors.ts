@@ -115,10 +115,10 @@ export type LoginHeldElsewhereReason = 'other_organization' | 'platform_owner';
 /**
  * A guard found that the login is another gym's, or the platform owner's.
  *
- * Deliberately NOT a PilotError: its message names the real reason. The staff
- * and athlete-accounts admin routes pass what they catch through
- * `neutralLoginRefusal`. The platform owner's route does not, and neither does
- * intake promotion, which is gym-scoped and still answers with this message.
+ * Deliberately NOT a PilotError: its message names the real reason. Every
+ * gym-scoped route that can meet one (staff, athlete-accounts, guardian-login,
+ * intake review-action) passes what it catches through `neutralLoginRefusal`.
+ * The platform owner's route does not.
  */
 export class LoginHeldElsewhereError extends Error {
   constructor(message: string, readonly reason: LoginHeldElsewhereReason) {
@@ -146,6 +146,11 @@ export function neutralLoginRefusal(error: unknown, route: string): unknown {
   console.warn('login-held-elsewhere-refused', { route, reason: error.reason });
   return new ForbiddenError(LOGIN_NOT_USABLE_HERE_MESSAGE);
 }
+
+/** What auth.ts's writeAthleteAccount says of an account_id another gym holds.
+    It is thrown as a plain Error, so intake's review-action knows it by these
+    words; intakeLoginRefusals.pg.test.ts holds the two together. */
+export const ATHLETE_LOGIN_ELSEWHERE_WORDS = 'Account already exists in another organization';
 
 /** The one message a caller is given for any missing runtime configuration.
     Named so a test can pin it without restating it, and so no call site is
