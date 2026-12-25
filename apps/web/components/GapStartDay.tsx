@@ -30,6 +30,7 @@ const REFUSALS = [400, 401, 403, 404];
 
 const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
+const PENDING = 'A start-day change is pending confirmation.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload to check the start day.';
 const ACCESS_ENDED = 'Your account cannot open these start days. Reload to check.';
 const EARLIER_NOT_SAVED = 'An earlier change to this start day was not saved, because the day was changed after it. Check it and save again.';
@@ -49,7 +50,7 @@ interface GapStartDay {
 
 /**
  * sending: no definite answer yet. held: no answer came, and the control stays off; `change` is what can be sent
- * again, and `check` offers the stored day instead. done: `message` is about the stored `version`, and is said
+ * again, only ever as `reader`, who made it, and `check` offers the stored day instead. done: `message` is about the stored `version`, and is said
  * during that `visit` to the athlete. Either is left open (undefined, null) when the answer came with no settled
  * read after it, and the next such read fills it in.
  */
@@ -57,6 +58,7 @@ interface SaveState {
   phase: 'sending' | 'held' | 'done';
   message: string;
   change?: StartDayRecord;
+  reader?: Reader;
   check?: boolean;
   version?: number;
   visit?: number | null;
@@ -222,17 +224,22 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     if (!gone()) setSaves((current) => ({ ...current, [gapId]: state }));
   };
 
+  /** Reads the athlete's days, trying again if a read fails. Null when none could be read, or the coach left. */
+  const readStored = async (forAthlete: string): Promise<GapStartDay[] | null> => {
+    for (const wait of READ_BACK_WAITS_MS) {
+      if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
+      if (gone() || selected.current !== forAthlete) return null;
+      const items = await readNow();
+      if (items) return items;
+    }
+    return null;
+  };
+
   /** After a definite answer: reads the day back, and says `message` about it. `applied` is the version it made. */
   const settle = async (forAthlete: string, gapId: string, message: string, applied?: number) => {
     // Only a read begun after the answer puts the day back.
     const away = () => selected.current !== forAthlete;
-    let readBack: GapStartDay[] | null = null;
-    for (const wait of READ_BACK_WAITS_MS) {
-      if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
-      if (gone() || away()) break;
-      readBack = await readNow();
-      if (readBack) break;
-    }
+    const readBack = await readStored(forAthlete);
     // Without an applied change, the words are about whatever day the read brought back.
     const now = readBack?.find((entry) => entry.gap_id === gapId);
     const version = applied ?? (now && !now.change_pending ? now.start_day_version : undefined);
@@ -311,7 +318,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
           return false;
         }
       }
-      setSave(gapId, { phase: 'held', message: UNSETTLED, change, check: true });
+      setSave(gapId, { phase: 'held', message: UNSETTLED, change, reader, check: true });
       return false;
     } finally {
       running.current.delete(gapId);
@@ -330,12 +337,28 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       sent_at: new Date().toISOString(),
     }, false)
   );
-  const sendAgain = async (change: StartDayRecord): Promise<boolean> => reader !== null && send(athleteId, reader, change, true);
-  /** The coach gives up on an unconfirmed change and asks for the day the server holds. */
-  const checkStored = async (gapId: string, change?: StartDayRecord) => {
-    if (reader?.tag && change) dropStartDayRecord(reader.tag, athleteId, change);
-    setSave(gapId, { phase: 'sending', message: '' });
-    await settle(athleteId, gapId, '');
+  /** Both take the held state: after a failed read there is no reader on screen, and the change is its maker's anyway. */
+  const sendAgain = async ({ change, reader: maker }: SaveState): Promise<boolean> => (
+    change !== undefined && maker !== undefined && send(athleteId, maker, change, true)
+  );
+  /**
+   * The coach asks for the day the server holds, letting go of an unconfirmed change. The change is kept, and both
+   * offers stay, until that day has been read: not after failed reads, and not while the server still has a change open.
+   */
+  const checkStored = async (gapId: string, { change, reader: maker }: SaveState) => {
+    const checking: SaveState = { phase: 'sending', message: '' };
+    const startedVisit = visit.current;
+    setSave(gapId, checking);
+    const items = await readStored(athleteId);
+    if (gone()) return;
+    const now = items?.find((entry) => entry.gap_id === gapId);
+    const known = items !== null && !now?.change_pending && visit.current === startedVisit;
+    if (known && maker?.tag && change) dropStartDayRecord(maker.tag, athleteId, change);
+    const next: SaveState = known
+      ? { phase: 'done', message: '', version: now?.start_day_version, visit: visit.current }
+      : { phase: 'held', message: now?.change_pending ? PENDING : UNSETTLED, change, reader: maker, check: true };
+    // Left and come back meanwhile: the kept change may be on its way again, and that send's own state stands.
+    setSaves((current) => (current[gapId] === checking ? { ...current, [gapId]: next } : current));
   };
 
   const readAgain = useEffectEvent(() => void readNow());
@@ -403,10 +426,38 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
     if (document.activeElement === document.body) dayField.current?.focus({ preventScroll: true });
   }, [off]);
 
+  const finish = async (applied: Promise<boolean>) => {
+    refocus.current = true;
+    if (await applied) setDraft(null);
+  };
+  const offers = state?.phase === 'held' ? (
+    <>
+      {state.change ? (
+        <button type="button" className="btn btn--ghost" aria-label={`Send it again: ${gapName}`} onClick={() => void finish(startDays.sendAgain(state))}>
+          Send it again
+        </button>
+      ) : null}
+      {state.check ? (
+        <button
+          type="button"
+          className="btn btn--ghost"
+          aria-label={`Check the stored day: ${gapName}`}
+          onClick={() => { refocus.current = true; void startDays.checkStored(gapId, state); }}
+        >
+          Check the stored day
+        </button>
+      ) : null}
+    </>
+  ) : null;
+
+  // The days could not be read (the section says so), but an unconfirmed change here can still be acted on.
   if (!item) {
-    return state?.phase === 'held'
-      ? <p role="status" className="t-body mt-[var(--s2)] text-[color:var(--bone-200)]">{state.message}</p>
-      : null;
+    return state?.phase === 'held' || (state?.phase === 'sending' && startDays.items === null) ? (
+      <div data-surface="kiosk" className="mt-[var(--s3)]">
+        <div className="flex flex-wrap gap-[var(--s3)]">{offers}</div>
+        <p role="status" className="t-body mt-[var(--s2)] text-[color:var(--bone-200)]">{state.message || 'Reading...'}</p>
+      </div>
+    ) : null;
   }
 
   const shown = unsettled || item.change_pending ? null : item.start_day;
@@ -417,14 +468,8 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
     && state.visit === startDays.visit ? state.message : '';
   const line = state?.phase === 'sending' ? state.message || 'Reading...'
     : state?.phase === 'held' ? state.message
-      : item.change_pending ? 'A start-day change is pending confirmation.'
+      : item.change_pending ? PENDING
         : [said, stored, startDays.cannotSave].filter(Boolean).join(' ');
-  const finish = async (applied: Promise<boolean>) => {
-    refocus.current = true;
-    if (await applied) setDraft(null);
-  };
-  const { change, check } = state?.phase === 'held' ? state : {};
-
   return (
     <div data-surface="kiosk" className="mt-[var(--s3)]" data-testid={`gap-start-day-${gapId}`}>
       <div className="field">
@@ -456,21 +501,7 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
         >
           Save start day
         </button>
-        {change ? (
-          <button type="button" className="btn btn--ghost" aria-label={`Send it again: ${gapName}`} onClick={() => void finish(startDays.sendAgain(change))}>
-            Send it again
-          </button>
-        ) : null}
-        {check ? (
-          <button
-            type="button"
-            className="btn btn--ghost"
-            aria-label={`Check the stored day: ${gapName}`}
-            onClick={() => { refocus.current = true; void startDays.checkStored(gapId, change); }}
-          >
-            Check the stored day
-          </button>
-        ) : null}
+        {offers}
         {shown ? (
           <button
             type="button"

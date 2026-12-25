@@ -888,6 +888,91 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     expect(kept().map(([, value]) => value)).toEqual([newer]);
   });
 
+  describe('Check the stored day keeps the change until that day has been read (SD-08)', () => {
+    const offers = () => [/^Send it again/, /^Check the stored day/].map((name) => screen.queryByRole('button', { name }) !== null);
+    const check = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check the stored day: Load up' }));
+      await pass();
+    };
+    async function held() {
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      writes = ['dropped'];
+      await show();
+      await saveDay();
+      const view = await reload();
+      expect(offers()).toEqual([true, true]);
+      return view;
+    }
+
+    test('every read fails: the record and both offers stay, and a reload still recovers the change', async () => {
+      await held();
+      const before = kept();
+      reads = ['dropped'];
+      await check();
+      expect(kept()).toEqual(before);
+      await pass(6_000);
+      expect(kept()).toEqual(before);
+      const count = sent.length;
+      writes = [applied('2026-12-05', 2)];
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 })), items(item({ start_day: '2026-12-05', start_day_version: 2 }))];
+      await reload();
+      expect(sent).toHaveLength(count + 1);
+      expect(sent[count]).toEqual(sent[0]);
+      expect(line()).toBe('Start day: December 5, 2026.');
+      expect(kept()).toEqual([]);
+    });
+
+    test('after a failed check, without a reload: both offers work on the kept change', async () => {
+      await held();
+      reads = ['dropped'];
+      await check();
+      await pass(6_000);
+      expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
+      expect(offers()).toEqual([true, true]);
+      const count = sent.length;
+      fireEvent.click(screen.getByRole('button', { name: 'Send it again: Load up' }));
+      await pass();
+      expect(sent).toHaveLength(count + 1);
+      expect(sent[count]).toEqual(sent[0]);
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      await check();
+      expect(line()).toBe('Start day: December 2, 2026.');
+      expect(kept()).toEqual([]);
+    });
+
+    test('while the server still has a change open: said so, and nothing is let go until the day is known', async () => {
+      await held();
+      reads = [items(item({ change_pending: true, start_day_version: 1 }))];
+      await check();
+      expect(line()).toBe('A start-day change is pending confirmation.');
+      expect(field()).toBeDisabled();
+      expect(offers()).toEqual([true, true]);
+      expect(kept()).toHaveLength(1);
+      reads = [items(item({ start_day: '2026-12-05', start_day_version: 2, start_day_changed: true }))];
+      await check();
+      expect(line()).toBe('Start day: December 5, 2026 (changed).');
+      expect(kept()).toEqual([]);
+      expect(field()).toBeEnabled();
+    });
+
+    test('left and come back during a check: the kept change is sent again, and the old check settles nothing', async () => {
+      const view = await held();
+      reads = ['dropped'];
+      await check();
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      writes = ['hangs'];
+      const count = sent.length;
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      expect(sent).toHaveLength(count + 1);
+      await pass(6_000);
+      expect(line()).toMatch(/^An earlier change/);
+      expect(kept()).toHaveLength(1);
+    });
+  });
+
   test('it is sent once for the visit, however often the page reads again while it is open', async () => {
     writes = ['dropped'];
     await show();
