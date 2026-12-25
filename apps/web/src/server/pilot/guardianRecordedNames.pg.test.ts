@@ -210,6 +210,9 @@ beforeAll(async () => {
   await member('acct-then-clean', 'parent');
   await record('par-then-a', 'acct-then-clean', 'typed.first@example.test');
   await record('par-then-b', 'acct-then-clean', 'Test Later Record');
+  await member('acct-filler-then', 'parent');
+  await record('par-filler-then-a', 'acct-filler-then', 'Guardian');
+  await record('par-filler-then-b', 'acct-filler-then', 'Test Later Filler');
   await member('acct-blank', 'parent');
   await record('par-blank', 'acct-blank', '   ');
 });
@@ -269,7 +272,7 @@ test("the admin's staff read carries the name on every guardian's row and on no 
   const { members } = JSON.parse(text) as { members: Row[] };
 
   const guardians = members.filter((row) => row.role === 'parent');
-  expect(guardians).toHaveLength(19);
+  expect(guardians).toHaveLength(20);
   for (const row of guardians) {
     expect(row.guardian_recorded_name).toBe(NAMES_AT_A[row.account_id as keyof typeof NAMES_AT_A] ?? null);
   }
@@ -297,7 +300,7 @@ test("the platform staff read, on the same gym, lists the guardians and holds no
   const text = await response.text();
   const { members } = JSON.parse(text) as { members: Row[] };
 
-  expect(members.filter((row) => row.role === 'parent')).toHaveLength(19);
+  expect(members.filter((row) => row.role === 'parent')).toHaveLength(20);
   expect(text).not.toContain('guardian_recorded_name');
   const recorded = await client.query<{ full_name: string }>('select trim(full_name) as full_name from pilot.parents');
   // The id typed as a name is that account's own id in another case; blank is nothing.
