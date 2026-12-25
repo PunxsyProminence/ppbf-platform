@@ -959,9 +959,10 @@ describe('the save key belongs to one test date', () => {
     const checks = deferSignIn();
     await pressSave();
     await comeBack();
-    await comeBack();
+    // The press's own answer is older by now, so it waits for a newer one; the second never comes.
     await checks.answer(0, COACH_A);
     expect(sent()).toHaveLength(0);
+    await comeBack();
     await checks.answer(2, COACH_A);
     expect(sent()).toHaveLength(1);
     expect(screen.queryByRole('alert')).toBeNull();
