@@ -1811,6 +1811,20 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).not.toBe('✓cleared');
         });
 
+        test('an older end-date read failing late does not lift what a newer silent one holds back', async () => {
+          clearanceReplies([6_000, until('2026-10-01 17:01:10+00')], [26_000, { ok: false }], [31_000, until('2026-12-01 17:00:00+00')], [null, null]);
+          await advance(56_000);
+          await comeBack(); // answers at 62 with an end date of 70
+          await advance(4_000); // the end-date read of 60 goes out; fails at 86
+          await advance(2_000);
+          await advance(4_000);
+          await comeBack(); // at 66; answers "cleared" at 97
+          await advance(4_000); // the end-date read of 70 goes out, and is never answered
+          await advance(15_000);
+          await advance(12_000);
+          expect(badgeText()).toBe('▲unavailable');
+        });
+
         test('after "expired" then a newer "cleared", a still newer end-date read left silent is said as unread', async () => {
           const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
           clearanceReplies([31_000, lapsed], [12_000, until('2026-12-01 17:00:00+00')]);
