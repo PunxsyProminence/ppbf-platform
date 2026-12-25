@@ -363,6 +363,21 @@ describe('d1: intake does not turn a deactivated guardian login back on', () => 
   });
 });
 
+// A-017: review-action matches these exact words to answer neutrally.
+test('the athlete login write refuses another gym\'s account_id in the words review-action matches', async () => {
+  await db.query("insert into pilot.organizations (organization_id, organization_name, status) values ('org-a017-other', 'org-a017-other', 'active')");
+  await db.query(
+    "insert into pilot.accounts (account_id, role, organization_id) values ('acct-a017-there', 'athlete', 'org-a017-other')",
+  );
+  try {
+    const refusal = db.withTransaction((tx) => auth.createOrUpdateAthleteAccountWithClient(tx, 'acct-a017-there', 'ath-any', ORG));
+    await expect(refusal).rejects.toMatchObject({ message: 'Account already exists in another organization' });
+  } finally {
+    await db.query("delete from pilot.accounts where account_id = 'acct-a017-there'");
+    await db.query("delete from pilot.organizations where organization_id = 'org-a017-other'");
+  }
+});
+
 describe('e1: a deleted athlete login stays deleted', () => {
   const DELETED_LOGIN = 'acct-deleted-athlete-login';
 

@@ -788,6 +788,23 @@ describe('intake promotion provisions guardians who can actually sign in', () =>
       expectNothingWritten();
     });
 
+    test('an athlete account_id another gym took after the check', async () => {
+      stubAccounts({});
+      mockAthleteAccount.mockRejectedValueOnce(new Error('Account already exists in another organization'));
+      await expectNeutral(athletePromoteRequest({ account_id: 'athlete-1' }), 'other_organization');
+      expect(mockUpdateStatus).not.toHaveBeenCalled();
+    });
+
+    test('any other refusal of the athlete login write is passed on as it was', async () => {
+      stubAccounts({});
+      mockAthleteAccount.mockRejectedValueOnce(new ConflictError('Conflict: not this one', 'EXISTING_ATHLETE_ACCOUNT_CONFLICT'));
+      const response = await POST(athletePromoteRequest({ account_id: 'athlete-1' }));
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 409, body: { error: 'Conflict: not this one', code: 'EXISTING_ATHLETE_ACCOUNT_CONFLICT' },
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     test('a guardian login that moved to another gym after the check', async () => {
       stubAccounts({});
       mockStaffProvision.mockRejectedValueOnce(

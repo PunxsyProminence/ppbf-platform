@@ -566,7 +566,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // caller) and, for intake, a role change: each is a condition of the
     // update, so the row is written only if it is still what the read above
     // saw. Without the organization condition a login moved to another gym
-    // after the read was pulled back into this one.
+    // after the read was pulled back into this one. Without the owner ones, a
+    // login marked the platform owner's after the read lost that mark here.
     const written = await client.query<{ account_id: string }>(
       `insert into pilot.accounts as acct (
          account_id,
@@ -592,6 +593,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
          updated_at = now()
        where not ${accountDeletedSql('acct')}
          and acct.organization_id = excluded.organization_id
+         and not acct.is_platform_owner
+         and acct.role <> 'platform_owner'
          and (not $5::boolean or acct.active_flag)
          and (not $6::boolean or acct.role = excluded.role)
          and (not $7::boolean or acct.role = excluded.role or acct.role = $8::text)
@@ -614,8 +617,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // Which condition refused it, read in the same transaction and only
       // within this organization: a login that is now another gym's gets the
       // answer the read above gives for one, and nothing about it is said.
-      const current = await client.query<{ role: PilotRole; account_deleted: boolean }>(
-        `select role, ${accountDeletedSql('a')} as account_deleted
+      const current = await client.query<{ role: PilotRole; is_platform_owner: boolean; account_deleted: boolean }>(
+        `select role, is_platform_owner, ${accountDeletedSql('a')} as account_deleted
          from pilot.accounts a where account_id = $1 and organization_id = $2`,
         [accountId, organizationId],
       );
@@ -623,6 +626,10 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
 
       if (!row) {
         throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
+      }
+      // The lookup is scoped to this organization, so only the owner marks are left to tell.
+      if (loginHeldElsewhereReason({ ...row, organization_id: organizationId }, organizationId)) {
+        throw new LoginHeldElsewhereError('Forbidden: cannot modify a platform owner account', 'platform_owner');
       }
       if (isDeletedAccount(row)) {
         throw deletedLoginRefusal();

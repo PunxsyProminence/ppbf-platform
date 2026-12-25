@@ -118,6 +118,15 @@ describe('POST /api/pilot/admin/staff', () => {
     expect(await send(inviteStaff, invite)).toEqual(NEUTRAL);
   });
 
+  test('a login marked the platform owner\'s between the read and the write gets the same refusal', async () => {
+    staffRows({ byEmail: login({ organization_id: GYM }) });
+    currentClient.query.mockImplementation(async (sql: string) => (
+      { rows: sql.includes('as account_deleted') ? [{ ...OWNER, role: 'coach' }] : [] }
+    ));
+    expect(await send(inviteStaff, invite)).toEqual(NEUTRAL);
+    expect(warn.mock.calls).toEqual([['login-held-elsewhere-refused', { route: 'admin/staff', reason: 'platform_owner' }]]);
+  });
+
   test('a free address, and a coach of this gym, are invited as before', async () => {
     staffRows({});
     expect(await send(inviteStaff, invite)).toMatchObject({ status: 200, body: { created: true } });
@@ -197,9 +206,11 @@ describe('POST /api/pilot/admin/guardian-login', () => {
     organization_id: GYM, role: 'parent', membership_role: 'parent', membership_active: true, ...over,
   });
   /** byId is the login that already has the new address as its account_id. */
-  function moveRows(rows: { byEmail?: Login; byId?: Login; locked?: Login }) {
+  function moveRows(rows: { byEmail?: Login; byId?: Login; locked?: Login | null }) {
     currentClient.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('for update of a')) return { rows: [here({ account_id: 'acct-old' }), rows.locked ?? here()] };
+      if (sql.includes('for update of a')) {
+        return { rows: [here({ account_id: 'acct-old' }), ...(rows.locked === null ? [] : [rows.locked ?? here()])] };
+      }
       if (sql.includes('from pilot.parents')) return { rows: [{ account_id: 'acct-old' }], rowCount: 1 };
       if (sql.includes('lower(login_email) = $1 and organization_id')) return { rows: [] };
       if (sql.includes('lower(login_email) = $1')) return { rows: rows.byEmail ? [rows.byEmail] : [] };
@@ -233,6 +244,14 @@ describe('POST /api/pilot/admin/guardian-login', () => {
     // The rows are faked, so that the locked read selects the flag is pinned here.
     const locked = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('for update of a'));
     expect(String(locked?.[0])).toContain('a.is_platform_owner');
+  });
+
+  test('a login that left this gym between the read and the lock gets it too, and neither the answer nor the log names it', async () => {
+    moveRows({ byEmail: here({ account_id: 'acct-resolved' }), locked: null });
+    const answer = await send(moveGuardian, move);
+    expect(answer).toEqual(NEUTRAL);
+    expect(JSON.stringify([answer, warn.mock.calls])).not.toMatch(/acct-resolved|someone@/);
+    expect(moved()).toBe(false);
   });
 
   test("this gym's own refusals keep their status and code", async () => {

@@ -265,8 +265,9 @@ async function moveInTransaction(
 
     const to = logins.get(toAccountId);
     if (!to) {
-      // Another organization's login reads the same as no login at all.
-      throw new NotFoundError(`No login "${toAccountId}" in your organization.`, 'GUARDIAN_MOVE_TARGET_NOT_FOUND');
+      // It was this organization's when resolveTargetLogin read it, and is not
+      // now. Neutral, and without the account_id that lookup found.
+      throw new LoginHeldElsewhereError('Forbidden: that login left this organization', 'other_organization');
     }
     // Again on the locked row, for a login marked the platform owner's since
     // resolveTargetLogin read it.

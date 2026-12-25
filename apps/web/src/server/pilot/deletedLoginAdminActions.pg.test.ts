@@ -734,6 +734,56 @@ describe('a staff or guardian re-invite', () => {
     });
   });
 
+  // A-017. The upsert clears is_platform_owner, so without its own condition a
+  // login marked after the read lost the mark, its role and its sessions.
+  test.each([
+    ['an invite, the flag alone', false, 'parent'],
+    ['an invite, the role alone', false, 'platform_owner'],
+    ['intake, on its own transaction, the flag alone', true, 'parent'],
+  ])('a login marked the platform owner\'s between the read and the write is refused and left as it is (%s)', async (_label, asIntake, markedRole) => {
+    await insertAccount('acct-marked', 'parent', { email: EMAIL, microsoft: true });
+    const whole = () => db.queryOne('select * from pilot.accounts where account_id = $1', ['acct-marked']);
+    let marked: unknown = null;
+    // Committed on another connection, right after the read by address.
+    const markAfterRead = async (sql: string) => {
+      if (marked || !sql.includes('lower(login_email) = $1')) return;
+      await db.query('update pilot.accounts set role = $2, is_platform_owner = $3 where account_id = $1',
+        ['acct-marked', markedRole, markedRole === 'parent']);
+      marked = await whole();
+    };
+    const call = {
+      loginEmail: EMAIL, organizationId: ORG, role: 'parent' as const,
+      ...(asIntake ? { refuseRoleChange: true, refuseDeactivatedLogin: true } : {}),
+    };
+
+    let refusal: Promise<unknown>;
+    if (asIntake) {
+      refusal = db.withTransaction((tx) => {
+        const query = tx.query.bind(tx) as (sql: string, values?: unknown[]) => Promise<unknown>;
+        const spied = Object.create(tx, {
+          query: { value: async (sql: string, values?: unknown[]) => {
+            const result = await query(sql, values);
+            await markAfterRead(sql);
+            return result;
+          } },
+        });
+        return staffProvisioning.createOrUpdateMicrosoftStaffAccount(call, spied);
+      });
+    } else {
+      const realQueryOne = db.queryOne;
+      jest.spyOn(db, 'queryOne').mockImplementation((async (sql: string, params?: unknown[]) => {
+        const row = await realQueryOne(sql, params);
+        await markAfterRead(sql);
+        return row;
+      }) as typeof db.queryOne);
+      refusal = staffProvisioning.createOrUpdateMicrosoftStaffAccount(call);
+    }
+
+    await expect(refusal).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason: 'platform_owner' });
+    expect(marked).not.toBeNull();
+    expect(await whole()).toEqual(marked);
+  });
+
   // Audit F-13. The columns these reads select decide which refusal is thrown,
   // and a mocked row cannot show that they exist.
   test("another gym's login and the platform owner's are refused as held elsewhere, by address and by id", async () => {
