@@ -454,4 +454,42 @@ describe('a retried recognition', () => {
     expect(new Set(posts.slice(0, 3).map((p) => p.recognition_id)).size).toBe(3);
     expect(posts[3]).toEqual(posts[0]);
   });
+
+  // No randomUUID (it needs a secure context). The stub fills every octet with
+  // one value, so the version and variant bits are the only ones that differ.
+  test.each([
+    [0xff, 'ffffffff-ffff-4fff-bfff-ffffffffffff'],
+    [0x00, '00000000-0000-4000-8000-000000000000'],
+  ])('without randomUUID, octets of %d still make a version 4 id, kept for the retry', async (fillWith, id) => {
+    const getRandomValues = jest.fn((octets: Uint8Array) => octets.fill(fillWith));
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues } });
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press(); // lost
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0].recognition_id).toBe(id);
+    // The server's UUID_PATTERN (app/api/pilot/coach/behavior-standards/route.ts).
+    expect(posts[0].recognition_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(getRandomValues).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['crypto has neither maker', {}],
+    ['there is no crypto at all', undefined],
+  ])('sends nothing and shows the error line when %s', async (_label, value) => {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value });
+    const posts = await renderPage(0);
+    await fill('came back');
+    await press();
+
+    expect(screen.getByText('Unable to record the recognition.')).toBeTruthy();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    expect(posts).toHaveLength(0);
+    // The form keeps what was typed.
+    expect((screen.getByLabelText('What happened (optional)') as HTMLInputElement).value).toBe('came back');
+  });
 });
