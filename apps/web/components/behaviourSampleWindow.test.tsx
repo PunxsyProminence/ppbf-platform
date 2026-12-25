@@ -681,7 +681,9 @@ async function showColleagues() {
 
 test('the gym list reads nothing until asked, then lists each athlete once, and a colleague\'s window is joined and tapped with no session of the coach\'s own', async () => {
   const rows = [COLLEAGUES, { ...COLLEAGUES, window_id: 'win-3', behaviour_key: 'k_old' }];
-  serve((call) => (call.url === WINDOW ? (call.method === 'GET' ? windowRead(3) : patchEcho(call)) : lists(rows)(call)));
+  // A gym with a skill to add a name under, so the add-a-name form would show if it were offered.
+  serve((call) => (call.url === KEYS ? respond({ ok: true, keys: NAMES, skillCodes: ['SK-JAB-01'] })
+    : call.url === WINDOW ? (call.method === 'GET' ? windowRead(3) : patchEcho(call)) : lists(rows)(call)));
   await showColleagues();
   expect(calls).toHaveLength(0);
   await press('Show open windows');
@@ -690,6 +692,9 @@ test('the gym list reads nothing until asked, then lists each athlete once, and 
   // Join only: nothing to open or name here.
   expect(screen.queryByRole('button', { name: 'Open the window' })).toBeNull();
   expect(screen.queryByLabelText('Behaviour')).toBeNull();
+  expect(screen.queryByRole('button', { name: /add/i })).toBeNull();
+  // The athlete's name stays in view once opened.
+  expect(screen.getByRole('button', { name: 'Hide Ada Reyes' })).toHaveTextContent('Hide Ada Reyes');
   expect(screen.getAllByRole('button', { name: /^Join:/ })).toHaveLength(2);
   await press(/Join: Drops the lead hand/);
   expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
@@ -733,4 +738,35 @@ test('reading the gym list again keeps a window being worked on screen, while th
     release(respond({ ok: true, windows: [COLLEAGUES] }));
   });
   expect(screen.getByText('Chance 2 of 10')).toBeInTheDocument();
+});
+
+test('a later gym read that no longer has the athlete, or fails, keeps the window being worked and its skip', async () => {
+  let gym: () => Response = () => respond({ ok: true, windows: [COLLEAGUES] });
+  serve((call) => {
+    if (call.url === WINDOW) return windowRead(2);
+    if (call.url === `${WINDOWS}?open=gym`) return gym();
+    return lists()(call);
+  });
+  await showColleagues();
+  await press('Show open windows');
+  await press('Join on Ada Reyes');
+  await press(/Join:/);
+  await press(/^Skip this chance/);
+  gym = () => respond({ ok: true, windows: [] });
+  await press('Read the open windows again');
+  expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+  gym = () => respond({ ok: false }, 500);
+  await press('Read the open windows again');
+  expect(screen.getByText('Chance 3 of 10')).toBeInTheDocument();
+});
+
+test.each([401, 403])('a gym read refused with %i takes the names off the screen', async (status) => {
+  let gym: () => Response = () => respond({ ok: true, windows: [COLLEAGUES] });
+  serve((call) => (call.url === `${WINDOWS}?open=gym` ? gym() : undefined));
+  await showColleagues();
+  await press('Show open windows');
+  expect(screen.getByRole('button', { name: 'Join on Ada Reyes' })).toBeInTheDocument();
+  gym = () => respond({ ok: false }, status);
+  await press('Read the open windows again');
+  expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
 });

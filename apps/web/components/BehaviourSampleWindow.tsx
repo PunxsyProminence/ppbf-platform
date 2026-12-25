@@ -23,7 +23,8 @@ import { apiBase } from '@/lib/apiBase';
 // JOINING A COLLEAGUE (SHADOW-JOIN-1; audit SIA-18). The Join list is the gym's open windows on this athlete,
 // whoever opened them, not only this session's. Without a runId (ColleagueBehaviourWindows, on the class
 // screen) a coach joins with no session of their own: nothing is opened or added there, only joined, and the
-// joining coach's taps go through the same route as any other, filed under the window's own session.
+// joining coach's taps go through the same route as any other, filed under the window's own session. The
+// class screen shows that block only while the coach has no live session, so one window never has two panels.
 //
 // WHAT IT SHOWS. Only what this coach tapped: x shown of n. No tier, label or bar (Q6, LL-Q2), and
 // nothing of another coach. Staff only, like the routes it calls. Shown and Not shown differ by word
@@ -325,8 +326,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
           else setView({ state: 'closed' });
         }}
       >
-        {view.state !== 'closed' ? 'Hide' : runId === undefined ? `Join on ${athleteName}` : 'Watch a behaviour'}
-        {view.state !== 'closed' || runId !== undefined ? (
+        {/* Join only has no roster row above it, so the athlete's name is on the button itself. */}
+        {runId === undefined ? `${view.state === 'closed' ? 'Join on' : 'Hide'} ${athleteName}` : view.state === 'closed' ? 'Watch a behaviour' : 'Hide'}
+        {runId !== undefined ? (
           <span className="sr-only">{view.state === 'closed' ? ` for ${athleteName}` : ` the behaviour window for ${athleteName}`}</span>
         ) : null}
       </button>
@@ -470,7 +472,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
 /**
  * The gym's open windows, athlete by athlete, for a coach to join a colleague's with no session of their own
  * (SHADOW-JOIN-1). It reads nothing until asked. A read that failed says so; it is never "none". A later read
- * keeps the athletes already listed on screen while it is out, so a window being worked is not dropped.
+ * only adds athletes: one already listed stays, with its window, place and skips, even once nothing is open on
+ * them (their panel then says so when read). A read refused as signed out or not allowed takes the names away.
  */
 export function ColleagueBehaviourWindows() {
   const [athletes, setAthletes] = useState<Array<{ athlete_id: string; athlete_name: string }> | null>(null);
@@ -483,10 +486,11 @@ export function ColleagueBehaviourWindows() {
     setFailed(false);
     try {
       const response = await call(GYM_WINDOWS);
+      if (response.status === 401 || response.status === 403) setAthletes(null);
       const body = response.ok ? ((await response.json()) as { windows?: unknown }) : null;
       if (!Array.isArray(body?.windows)) throw new Error('unreadable');
       const rows = body.windows as Array<{ athlete_id: string; athlete_name: string }>;
-      setAthletes([...new Map(rows.map((row) => [row.athlete_id, row])).values()]);
+      setAthletes((listed) => [...new Map([...(listed ?? []), ...rows].map((row) => [row.athlete_id, row])).values()]);
     } catch {
       setFailed(true);
     }
@@ -496,7 +500,7 @@ export function ColleagueBehaviourWindows() {
   return (
     <section aria-labelledby={headingId} className="mt-[var(--s6)] text-[length:var(--t-md)]">
       <h2 id={headingId} className="font-semibold">Open behaviour windows</h2>
-      <p>Join a window another coach has open. Your taps are your own.</p>
+      <p>Join a window open in a running session. Your taps are your own.</p>
       <button type="button" className={`${BUTTON} btn--ghost mt-[var(--s2)]`} disabled={reading} aria-busy={reading} onClick={() => void read()}>
         {athletes === null && !failed ? 'Show open windows' : 'Read the open windows again'}
       </button>

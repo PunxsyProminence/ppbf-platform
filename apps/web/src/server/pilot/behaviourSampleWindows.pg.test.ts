@@ -1639,11 +1639,14 @@ describe('a second coach joins a colleague\'s window from the Join list, with no
     }
   });
 
-  test('a closed window leaves the list and takes no tap; so does a window whose session is no longer running', async () => {
+  test('a deleted athlete, an ended session and a closed window leave the list; a closed window takes no tap', async () => {
     signIn(JOIN_A, 'coach');
     const windowId = ((await openFromOwnScreen()).json.window as { window_id: string }).window_id;
     signIn(JOIN_B, 'coach');
     expect(await listedIds()).toContain(windowId);
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    expect(await windows.listOpenGymBehaviourWindows({ organizationId: ORG, readerAccountId: JOIN_B })).toEqual([]);
+    await db.query('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
     // Ended without the settle that closes windows: the list still leaves it out.
     await db.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where run_id = $1`, [JOIN_RUN]);
     expect(await listedIds()).not.toContain(windowId);

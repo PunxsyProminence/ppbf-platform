@@ -132,7 +132,10 @@ function ClassScreen() {
   // The "This session was recorded ..." line names no member and stays while no session is shown;
   // its lines never come back. If another session is then shown, it goes with no lines, as a drop
   // takes an earlier session's line and lines away.
+  // Bumped with them: the open behaviour windows name athletes too, so that block starts again, empty.
+  const [namesForgotten, setNamesForgotten] = useState(0);
   const forgetSettledLines = useCallback(() => {
+    setNamesForgotten((count) => count + 1);
     const last = lastSettled.current;
     if (last) lastSettled.current = { ...last, earlier: null };
     setSettledLevels(null);
@@ -527,9 +530,10 @@ function ClassScreen() {
           </section>
         )}
 
-        {/* With or without a session of the coach's own: a second coach joins a colleague's behaviour window
-            here (SHADOW-JOIN-1). It reads nothing until asked. */}
-        <ColleagueBehaviourWindows />
+        {/* A coach with no session of their own joins a colleague's behaviour window here (SHADOW-JOIN-1). It reads
+            nothing until asked. Not beside a live session: its athletes' panels list the same windows, and two
+            panels on one window would file a tap over an earlier chance. */}
+        {!liveRun && liveRunCheck === 'checked' && <ColleagueBehaviourWindows key={namesForgotten} />}
       </div>
     </main>
   );
