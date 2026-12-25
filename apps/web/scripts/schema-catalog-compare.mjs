@@ -272,15 +272,22 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
   const password = crypto.randomBytes(18).toString('hex');
   const admin = client(adminUrl);
   let connected = false;
-  live.add({ adminUrl, name });
+  const own = { adminUrl, name, busy: undefined };
+  live.add(own);
+  // Checked and sent in one step, so a signal finds each of these not sent (and it never is) or in own.busy.
+  const make = (sql) => {
+    if (stopping) throw new Refusal(`stopped by ${stopping}`);
+    own.busy = admin.query(sql);
+    return own.busy;
+  };
   try {
     await admin.connect();
     connected = true;
     // Each tree runs as its own role: no superuser, no CREATEDB or CREATEROLE, owner of its own database only (made
     // from template0), so a migration cannot run programs, read files, add extensions that are not trusted, make
     // roles, or reach another database; and nothing one tree makes is there for the other.
-    await admin.query(`create role ${name} login nosuperuser nocreatedb nocreaterole noreplication password '${password}'`);
-    await admin.query(`create database ${name} owner ${name} template template0`);
+    await make(`create role ${name} login nosuperuser nocreatedb nocreaterole noreplication password '${password}'`);
+    await make(`create database ${name} owner ${name} template template0`);
     const url = new URL(adminUrl);
     url.pathname = `/${name}`;
     // As query parameters, which pg reads after the user part, so a socket URL (no host part) works too.
@@ -320,8 +327,9 @@ export async function applyTree(adminUrl, ref, repoRoot = REPO_ROOT) {
     return { label: tree.label, catalog, lastFile };
   } finally {
     // A client that never connected is never asked again: pg would leave that promise unsettled.
-    if (connected) await dropOwn(admin, name);
-    live.delete([...live].find((x) => x.name === name));
+    // Once a signal has come, dropping is the handler's: two sessions dropping the same role get in each other's way.
+    if (connected && !stopping) await (own.busy = dropOwn(admin, name));
+    live.delete(own);
     if (connected) await admin.end().catch(() => {});
     tree.cleanup();
   }
@@ -340,11 +348,18 @@ async function dropOwn(admin, name) {
   await admin.query(`drop role if exists ${name}`).catch((e) => console.error(`could not drop role ${name}: ${e.message}`));
 }
 
-// What is made and not yet dropped, so a signal drops it too.
+// What is made and not yet dropped, so a signal drops it too. busy is the last create or drop its own connection was
+// sent: until the server has answered it, a drop from another connection can come too early and find nothing.
 const live = new Set();
+// The signal that is stopping the script: from then on nothing more is made, and only the handler drops.
+let stopping;
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
-    for (const { adminUrl, name } of live) {
+    // A second signal does not cut the clean-up of the first one short.
+    if (stopping) return;
+    stopping = signal;
+    for (const { adminUrl, name, busy } of live) {
+      await busy?.catch(() => {});
       const admin = client(adminUrl);
       try { await admin.connect(); await dropOwn(admin, name); await admin.end().catch(() => {}); } catch { /* the server is gone */ }
     }
