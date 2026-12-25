@@ -265,6 +265,23 @@ describe('REREAD-6 (18C-F9): read again on return', () => {
     expect(deskName()).toBe('Reception');
   });
 
+  test.each([
+    ['set back to just after the last read', 200, 5_000],
+    ['set back to just before it', -200, 5_000],
+    ['right, and the tablet slept', 5_000, 0],
+  ])('a return is read when the clock was %s', async (_what, wall, steady) => {
+    let ran = 1_000;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => ran);
+    const fetchMock = jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(reception);
+    await open(fetchMock);
+    now += wall - 5_000; // comeBack adds 5 seconds
+    ran += steady;
+    await comeBack();
+    clock.mockRestore();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(deskName()).toBe('Reception');
+  });
+
   test('a name put back to its default goes back to the default', async () => {
     await open(jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(answer({})));
     await comeBack();

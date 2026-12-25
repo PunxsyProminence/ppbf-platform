@@ -117,7 +117,7 @@ function sessionKey(session: RoleSession | null): string | null {
 /** Reads are numbered as they are sent; `shownSeq` is the newest one answered, so an older answer never replaces a newer one. */
 let readSeq = 0;
 let shownSeq = 0;
-let readStartedAt = 0;
+let readStartedAt = { wall: NaN, steady: NaN };
 
 /** A sign-out or another sign-in: reads still out are not this sign-in's, even in the same role. */
 function dropReads(): void {
@@ -129,7 +129,7 @@ function read(session: string): void {
   if (typeof fetch !== 'function') return;
   readSeq += 1;
   const seq = readSeq;
-  readStartedAt = Date.now();
+  readStartedAt = { wall: Date.now(), steady: performance.now() };
   const failed = () => {
     if (state.session === session && seq > shownSeq) publish({ ...state, failedAt: Date.now() });
   };
@@ -178,10 +178,14 @@ export function refreshRoomNames(): void {
   if (session !== null && state.session === session && state.started) read(session);
 }
 
-/** visibilitychange and focus usually arrive together: one read for the pair, as in useRereadOnReturn. */
-const RETURN_GAP_MS = 1000;
+/**
+ * visibilitychange and focus usually arrive together: one read for the pair, when both clocks say so, as in
+ * useRereadOnReturn. The wall clock can be set back; the other can stand still while a tablet sleeps.
+ */
+const insideGap = (gap: number) => gap >= 0 && gap < 1000;
 function onReturn(): void {
-  if (document.visibilityState === 'hidden' || Math.abs(Date.now() - readStartedAt) < RETURN_GAP_MS) return;
+  if (document.visibilityState === 'hidden') return;
+  if (insideGap(Date.now() - readStartedAt.wall) && insideGap(performance.now() - readStartedAt.steady)) return;
   refreshRoomNames();
 }
 
@@ -225,7 +229,7 @@ export function useRoomNames(): RoomNameLookup {
 /** Tests only: forget every read, as a fresh page load would. */
 export function resetRoomNamesForTests(): void {
   dropReads();
-  readStartedAt = 0;
+  readStartedAt = { wall: NaN, steady: NaN };
   state = EMPTY;
   listening = false;
 }

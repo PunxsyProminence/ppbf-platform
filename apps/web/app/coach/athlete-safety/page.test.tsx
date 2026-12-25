@@ -1925,14 +1925,30 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(section().textContent).not.toContain('not checked since');
         });
 
-        test('so is a "cleared" with a new end date from an end-date read that takes 50 seconds', async () => {
-          clearanceReplies([50_000, until('2026-12-01 17:00:00+00')]);
+        test('so is a "cleared" with a new end date from the newest end-date read, after its wait', async () => {
+          clearanceReplies([25_000, until('2026-12-01 17:00:00+00')]);
           await advance(60_000);
-          await advance(30_000);
-          await advance(15_000); // the second end-date read is overdue too
+          await advance(15_000);
           expect(badgeText()).toBe('▲unavailable');
-          await advance(5_000);
+          await advance(10_000);
           expect(badgeText()).toBe('✓cleared');
+        });
+
+        test.each([
+          ['a later end date', until('2026-12-01 17:00:00+00')],
+          ['no end date', noEnd],
+        ])('an older end-date read answering "cleared" with %s, after a newer one has gone 15 seconds silent, is not shown', async (_what, older) => {
+          clearanceReplies([50_000, older], [null, null], [1_000, notCleared]);
+          await advance(60_000);
+          await advance(30_000); // the second end-date read goes out, and is never answered
+          await advance(15_000);
+          await advance(5_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(9_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(1_000); // the third goes out: the page went on asking
+          await advance(1_000);
+          expect(badgeText()).toBe('✕not cleared');
         });
 
         test('end-date reads that each take 50 seconds, longer than their repeat, are still shown', async () => {

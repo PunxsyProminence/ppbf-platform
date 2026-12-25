@@ -300,7 +300,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const returnOverdueSeq = useRef(0);
   // The newest end-date read that failed or passed its wait, and its end date. A return read sent before that read
   // may not put "cleared" back if it was sent before the end date, or if its own end date has passed (a tablet clock
-  // running ahead can date it after). Any later return read may, so the rules cannot shut every answer out between them.
+  // running ahead can date it after), and no older end-date read may. The newest end-date read and any later return
+  // read may, so the rules cannot shut every answer out between them.
   const endDateOverdue = useRef({ seq: 0, end: 0 });
   // The newest read sent when an answer that is not "cleared" was put on screen (0: "cleared" is). An end-date read
   // already out by then may not bring "cleared" back, and its silence or failure does not take that answer down.
@@ -409,7 +410,7 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
         clearTimeout(overdue);
         reads.overdues.delete(overdue);
         if (!reads.live || seq <= clearanceShownSeq.current) return;
-        if (reading.clearance === 'cleared' && seq < returnOverdueSeq.current) return;
+        if (reading.clearance === 'cleared' && seq < Math.max(returnOverdueSeq.current, endDateOverdue.current.seq)) return;
         if (reading.clearance === 'unavailable') noAnswer();
         if (seq <= notClearedSeq.current && (reading.clearance === 'cleared' || reading.clearance === 'unavailable')) return;
         clearanceShownSeq.current = seq;
