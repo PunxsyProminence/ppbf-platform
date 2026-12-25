@@ -271,6 +271,35 @@ test('a pending change hides the day and is read again after 3, 6 and 12 seconds
   expect(sessions).toBe(1);
 });
 
+test('those reads never wait more than 30 seconds', async () => {
+  reads = [items(item({ change_pending: true }))];
+  await show();
+  await pass(3_000 + 6_000 + 12_000 + 24_000);
+  expect(readUrls).toHaveLength(5);
+  await pass(30_000);
+  expect(readUrls).toHaveLength(6);
+  await pass(30_000);
+  expect(readUrls).toHaveLength(7);
+});
+
+test('a refusal that lands while the coach is away is said on return, once', async () => {
+  let answer!: (reply: { status: number; body: unknown }) => void;
+  writes = [new Promise((resolve) => { answer = resolve; })];
+  const view = await show();
+  await saveDay('2027-01-01');
+  const visitTo = async (athleteId: string) => {
+    view.rerender(<Card athleteId={athleteId} gaps={athleteId === 'ath-1' ? [{}] : []} />);
+    await pass();
+  };
+  await visitTo('ath-2');
+  await act(async () => { answer({ status: 400, body: { code: 'START_DAY_IN_FUTURE', error: 'Pick a day that is not in the future.' } }); });
+  await visitTo('ath-1');
+  expect(line()).toBe('Pick a day that is not in the future.');
+  await visitTo('ath-2');
+  await visitTo('ath-1');
+  expect(line()).toBe('');
+});
+
 test('those reads go on after one that failed, stop on a refusal, and stop when the page is left', async () => {
   const pending = items(item({ change_pending: true }));
   reads = [pending, 'dropped', pending, refused(404)];

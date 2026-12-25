@@ -1,7 +1,7 @@
 /**
  * SHADOW-SD-1, against real PostgreSQL: the coach-recorded start day of a confirmed gap, through the
  * real route, its real connection pool and the full schema (docs/current/SHADOW_U5_DID_IT_WORK_DESIGN.md
- * 7.3 and section 9's server items; the retention purge is not raced here). Only the sign-in is stubbed. The database
+ * 7.3 and section 9's server items; of the retention purge, only its lock and delete of the athlete are raced). Only the sign-in is stubbed. The database
  * clock and the access check are the real ones, except where a test acts at the moment they are asked.
  *
  * Made-up ids only. Disposable, local-only embedded Postgres. It NEVER connects to production or staging.
@@ -519,6 +519,14 @@ describe('settlement', () => {
     expect((await read(more.athlete_id)).body.items![0].change_pending).toBe(false);
   });
 
+  test('when the expiry pass fails, the read goes on and the change stays pending', async () => {
+    const gap = await fresh();
+    await withOldAttempts(async () => { await openAttempt(gap.athlete_id, gap.gap_id); });
+    await withTrigger(ATTEMPTS, 'before update', `raise exception 'expiry refused';`, async () => {
+      expect(await read(gap.athlete_id)).toMatchObject({ status: 200, body: { items: [{ change_pending: true, start_day: null }] } });
+    });
+  });
+
   test('with no read at all, the writer itself refuses an overdue attempt; the re-send then applies once', async () => {
     const gap = await fresh();
     const request_id = randomUUID();
@@ -624,6 +632,22 @@ describe('an athlete being deleted', () => {
       const applied = answer.status === 200 ? 1 : 0;
       expect([after.version, after.audit.length]).toEqual([applied, applied]);
       expect(after.attempts).not.toContain('pending');
+    }
+  });
+
+  test('racing the purge’s lock and delete of the athlete: no deadlock, and nothing of the start day is left', async () => {
+    for (let round = 0; round < 15; round += 1) {
+      const gap = await fresh();
+      const purge = async () => {
+        await db.query('begin');
+        await db.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 for update', [ORG, gap.athlete_id]);
+        await db.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, gap.athlete_id]);
+        await db.query('commit');
+      };
+      const [answer] = await Promise.all([post(gap), purge()]);
+      expect([200, 404]).toContain(answer.status);
+      expect((await db.query(`select 1 from ${ATTEMPTS} where gap_id = $1`, [gap.gap_id])).rows).toEqual([]);
+      expect((await db.query('select 1 from pilot.progression_gaps where gap_id = $1', [gap.gap_id])).rows).toEqual([]);
     }
   });
 

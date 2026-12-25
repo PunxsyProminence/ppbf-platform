@@ -120,6 +120,13 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (controller.signal.aborted) return null;
       account.current = { athleteId: forAthlete, id };
       setRead({ athleteId: forAthlete, account: id, items: Array.isArray(items) ? items : null, visit: visit.current });
+      // What was said while the coach was away is said on this visit, and not on the next.
+      const visitNow = visit.current;
+      if (Array.isArray(items)) {
+        setSaves((all) => Object.fromEntries(Object.entries(all).map(([gapId, state]) => (
+          [gapId, state.visit === null && items.some((item) => item.gap_id === gapId) ? { ...state, visit: visitNow } : state]
+        ))));
+      }
       // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
       if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
       else if (items === 'refused') pending.current = false;
@@ -264,7 +271,7 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
   useEffect(() => {
     if (off || !refocus.current) return;
     refocus.current = false;
-    if (document.activeElement === document.body) dayField.current?.focus();
+    if (document.activeElement === document.body) dayField.current?.focus({ preventScroll: true });
   }, [off]);
 
   if (!item) {
@@ -277,7 +284,7 @@ export function GapStartDayControl({ gapId, gapName, startDays }: Readonly<{
   const value = draft ?? shown ?? '';
   const stored = shown ? `Start day: ${formatGymDay(shown)}${item.start_day_changed ? ' (changed)' : ''}.` : '';
   const said = state?.phase === 'done' && state.version === item.start_day_version
-    && (state.visit === null || state.visit === startDays.visit) ? state.message : '';
+    && state.visit === startDays.visit ? state.message : '';
   const line = state?.phase === 'sending' ? 'Reading...'
     : state?.phase === 'held' ? state.message
       : item.change_pending ? 'A start-day change is pending confirmation.'
