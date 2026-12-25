@@ -310,8 +310,11 @@ describe('with the bar ratified and a start day recorded', () => {
     };
     // toEqual on the whole item: no account id, name or policy detail rides along.
     expect(await item('ATH-UP')).toEqual(expected);
-    as('organization_admin');
-    expect(await item('ATH-UP')).toEqual(expected);
+    // 'admin' is the legacy row name for organization_admin (roleAlias.ts).
+    for (const role of ['organization_admin', 'admin']) {
+      as(role);
+      expect(await item('ATH-UP')).toEqual(expected);
+    }
   });
 
   it('no_improvement_shown: neither check met its bar', async () => {
