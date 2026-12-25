@@ -941,6 +941,7 @@ describe('lane GA: no new guardian link to an athlete 18 or over', () => {
 // parent login, or hand one its children back, run against the real routes and the real schema.
 describe('F-04: the platform owner cannot make a login a parent', () => {
   type Route = { POST: (request: never) => Promise<Response> };
+  let lastAnswer: unknown;
 
   async function asPlatformOwner(route: Route, body: Record<string, unknown>): Promise<number> {
     const { NextRequest } = await import('next/server');
@@ -955,6 +956,7 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }) as never);
+    lastAnswer = await response.json();
     return response.status;
   }
 
@@ -1059,6 +1061,9 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
     );
 
     expect(await asPlatformOwner(status, { organization_id: ORG_A, account_id: id, active_flag: activeFlag })).toBe(expected);
+    if (expected === 403) {
+      expect(lastAnswer).toEqual({ error: 'Forbidden: athlete and parent accounts are administered by their own gym' });
+    }
 
     const on = expected === 200 ? activeFlag : !activeFlag;
     const flags = await client.query(
@@ -1099,6 +1104,7 @@ describe('F-04: the platform owner cannot make a login a parent', () => {
       await other.query('commit');
 
       expect(await switching).toBe(403);
+      expect(lastAnswer).toEqual({ error: 'Forbidden: athlete and parent accounts are administered by their own gym' });
     } finally {
       await other.end();
     }
