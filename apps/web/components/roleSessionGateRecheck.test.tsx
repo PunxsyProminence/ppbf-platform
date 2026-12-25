@@ -281,6 +281,15 @@ describe('a session-change notice', () => {
     expect(mockRouter.replace).toHaveBeenCalledWith('/login');
   });
 
+  test('a 403 after a change in this tab does not claim the device is signed out', async () => {
+    await openPage();
+    await act(async () => { await changingSession(Promise.resolve()); });
+    await asked[1].answer(403);
+    expectGone();
+    expect(screen.queryByText(/signed out/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
+  });
+
   test('a sign-out in this tab that failed brings the page back', async () => {
     await openPage();
     await act(async () => { announceSessionChange(); });
@@ -351,6 +360,8 @@ describe('coming back to the page', () => {
     await fromOtherTab('changed');
     expect(asked).toHaveLength(2);
     await pass(RETURN_CHECK_MS);
+    // The sign-in page has written this by then.
+    window.localStorage.setItem('ppbf.device.gymTabletSignedOutAt', String(Date.now()));
     await restoreFromCache(true);
     expect(asked).toHaveLength(3);
   });

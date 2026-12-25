@@ -164,7 +164,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
         leaving = true;
         if (before && ownChange) {
           waiting = true;
-          show(resolution.reason === 'unauthenticated' ? 'ended' : 'held', false);
+          show(resolution.signedOut || resolution.statusCode === 401 ? 'ended' : 'held', false);
           return;
         }
         show('checking', false);
@@ -283,7 +283,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
     const onPageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       // A frozen page hears no storage event either.
-      if ((readGymTabletSignedOutAt() ?? 0) > askedAt.wall) onNotice(false);
+      if (!leaving && (readGymTabletSignedOutAt() ?? 0) > askedAt.wall) onNotice(false);
       else onReturn();
     };
     const onFocus = () => {
