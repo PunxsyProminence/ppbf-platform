@@ -204,11 +204,14 @@ function waitLeft(since: number): number {
   return Math.min(READ_WAIT_MS, Math.max(0, since + READ_WAIT_MS - Date.now()));
 }
 
+/** Whether the answer's own end date has passed on this device's clock. */
+function endHasPassed(answer: ClearanceReading): boolean {
+  return answer.ends_at !== null && new Date(answer.ends_at).getTime() <= Date.now();
+}
+
 /** A "cleared" that was asked for before its end date and has only been answered after it. */
 function answeredPastItsEnd(answer: ClearanceReading, askedAt: number): boolean {
-  if (answer.clearance !== 'cleared' || !answer.ends_at) return false;
-  const end = new Date(answer.ends_at).getTime();
-  return askedAt < end && end <= Date.now();
+  return answer.clearance === 'cleared' && endHasPassed(answer) && askedAt < new Date(answer.ends_at ?? '').getTime();
 }
 
 /** The time of a reading's last answer, with its day: a tablet can be left open overnight. */
@@ -289,9 +292,9 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // The newest return read said as unread. An older read answering late may not put "cleared" back over
   // it. Any other answer is shown: on a slow network, dropping those too would leave this unread for ever.
   const returnOverdueSeq = useRef(0);
-  // The newest end-date read said as unread, and its end date. A return read sent before both may not put
-  // "cleared" back either. One sent after may, so the two rules cannot shut every answer out between them
-  // (and a tablet clock put back cannot make every later read look early).
+  // The newest end-date read said as unread, and its end date. A return read sent before that read may not put
+  // "cleared" back if it was sent before the end date, or if its own end date has passed (a tablet clock running
+  // ahead can date it after). Any later return read may, so the rules cannot shut every answer out between them.
   const endDateOverdue = useRef({ seq: 0, end: 0 });
   // When the last answered read of each was sent (null: never), for "not checked since": a tablet that
   // slept with a read out must not date the reading from when it woke.
@@ -344,7 +347,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       clearTimeout(clearanceOverdue);
       if (seq <= clearanceShownSeq.current) return;
       const overdueEnd = endDateOverdue.current;
-      if (reading.clearance === 'cleared' && seq < overdueEnd.seq && askedAt < overdueEnd.end) return;
+      if (reading.clearance === 'cleared' && seq < overdueEnd.seq
+        && (askedAt < overdueEnd.end || endHasPassed(reading))) return;
       clearanceShownSeq.current = seq;
       showClearance(reading, askedAt);
     });

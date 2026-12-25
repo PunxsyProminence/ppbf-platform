@@ -1700,7 +1700,18 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('✓cleared');
         });
 
-        test('a clearance really extended is shown on a slow network, however often the coach comes back', async () => {
+        test('nor on a tablet whose clock runs ahead, where that read looks sent after the end date', async () => {
+          await advance(62_000); // 2 seconds past the end date on this clock; the server's has not got there
+          clearanceReplies([45_000, until(FIRST_END)]);
+          await comeBack();
+          await advance(28_000); // the next end-date read goes out, and is never answered
+          await advance(15_000);
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(2_000);
+          expect(badgeText()).toBe('▲unavailable');
+        });
+
+        test('a clearance really extended is shown after a return on a slow network', async () => {
           clearanceReplies(...Array.from({ length: 40 }, (): [number, unknown] => [45_000, until('2026-12-01 17:00:00+00')]));
           await advance(60_000);
           await advance(10_000);
@@ -1733,7 +1744,7 @@ describe('Athlete Safety (lane AS-5)', () => {
           expect(badgeText()).toBe('▲clearance expired');
         });
 
-        test('reads that take 45 seconds are shown however often the coach comes back', async () => {
+        test('reads that take 45 seconds are shown when the coach comes back every 60 seconds', async () => {
           const lapsed = { ...until(FIRST_END), effectiveStatus: 'cleared_expired' };
           clearanceReplies(...Array.from({ length: 40 }, (): [number, unknown] => [45_000, lapsed]));
           await advance(60_000);
@@ -1762,6 +1773,16 @@ describe('Athlete Safety (lane AS-5)', () => {
           await advance(1_000);
           expect(badgeText()).toBe('✓cleared');
           expect(section().textContent).not.toContain('not checked since');
+        });
+
+        test('so is a "cleared" with a new end date from an end-date read that takes 50 seconds', async () => {
+          clearanceReplies([50_000, until('2026-12-01 17:00:00+00')]);
+          await advance(60_000);
+          await advance(30_000);
+          await advance(15_000); // the second end-date read is overdue too
+          expect(badgeText()).toBe('▲unavailable');
+          await advance(5_000);
+          expect(badgeText()).toBe('✓cleared');
         });
 
         test('end-date reads that each take 50 seconds, longer than their repeat, are still shown', async () => {
