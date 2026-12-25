@@ -272,3 +272,27 @@ test.each([
   if (!screen.queryByRole('button', { name: 'Save the name' })) await press('Add a behaviour name');
   expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
 });
+
+test('an earlier list read that lands after a name was saved does not take the pick back', async () => {
+  let landEarlier: (response: Response) => void = () => {};
+  serve();
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads === 1) return new Promise<Response>((resolve) => { landEarlier = resolve; });
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
+  await act(async () => landEarlier(respond({ ok: true, keys: [OLD], skillCodes: ['SK-JAB-01'] })));
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
+});

@@ -120,7 +120,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName }:
         return;
       }
       const names = keysBody.keys as BehaviourName[];
-      setForm((now) => ({ ...now, behaviourKey: names.find((name) => name.status === 'active')?.behaviour_key ?? '' }));
+      // A read since replaced (hidden and opened again) must not take back the name picked since.
+      if (seen === generation.current) {
+        setForm((now) => ({ ...now, behaviourKey: names.find((name) => name.status === 'active')?.behaviour_key ?? '' }));
+      }
       const skillCodes = Array.isArray(keysBody.skillCodes) ? (keysBody.skillCodes as string[]) : [];
       const open = (windowsBody.windows as WindowRow[]).filter((row) => row.athlete_id === athleteId);
       show(seen, { state: 'choose', names, open, skillCodes });
