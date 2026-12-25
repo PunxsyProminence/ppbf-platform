@@ -18331,23 +18331,31 @@
     "id": "app/api/pilot/wall-of-names/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/wall-of-names",
-    "gate": "requirePrincipal only",
+    "gate": "requirePrincipal + requireRole",
     "rolesAdmitted": [
-      "any-authenticated"
+      "athlete",
+      "parent",
+      "coach",
+      "organization_admin",
+      "admin"
     ],
     "athleteData": true,
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "Any signed-in role (athlete, parent, board, volunteer, staff, platform_owner) gets the full gym roster of athlete names; names are rendered through the wall display gate (mode off/initials/consent, default initials) so minors are reduced to initials unless consent mode and waiver allow.",
-    "confidence": "medium",
-    "notes": "Returns the wall-of-names board built by loadWallOfNames (wallOfNamesDb.ts) from pilot.athletes full_name plus waivers, scoped to principal.organizationId. Name visibility is decided in wallDisplay.ts (resolveDisplayVisibility), not by role. No role check in the route (route.ts L13).",
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Returns the wall-of-names board built by loadWallOfNames (wallOfNamesDb.ts) from pilot.athletes full_name plus waivers, scoped to principal.organizationId. Name visibility is decided in wallDisplay.ts (resolveDisplayVisibility), not by role. Members only (audit F-12): requireRole refuses board, platform_owner, volunteer and staff before anything is read.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
-      "authorizationGates": [],
-      "roleLiterals": []
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "athlete,coach,organization_admin,parent"
+      ]
     }
   },
   {
