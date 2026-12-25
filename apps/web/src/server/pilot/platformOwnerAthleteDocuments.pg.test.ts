@@ -124,7 +124,7 @@ async function documentRow(documentId: string) {
   )).rows[0];
 }
 
-function as(role: 'platform_owner' | 'organization_admin'): void {
+function as(role: 'platform_owner' | 'organization_admin' | 'admin'): void {
   jest.mocked(requirePrincipal).mockResolvedValue({
     accountId: role === 'platform_owner' ? OWNER : ADMIN,
     role,
@@ -272,9 +272,34 @@ describe('the queue (F-02)', () => {
     expect(await queuedIds('?limit=1')).toEqual([GYM_DOC]);
   });
 
-  test('the organization admin is still sent both', async () => {
+  test.each(['approved', 'rejected'])('an athlete-filed document already %s is left out too', async (state) => {
     as('organization_admin');
+    expect((await patch(ATHLETE_DOC, index)).status).toBe(200);
+    expect((await patch(ATHLETE_DOC, { action: 'review', approvalState: state })).status).toBe(200);
+    as('platform_owner');
+    expect(await queuedIds()).toEqual([GYM_DOC]);
+  });
+
+  test('a document with a blank athlete id is not taken for a gym-wide one', async () => {
+    await requireClient().query(
+      `update pilot.shadow_library_documents set subject_id = '' where document_id = $1`,
+      [ATHLETE_DOC],
+    );
+    as('platform_owner');
+    expect(await queuedIds()).toEqual([GYM_DOC]);
+    expect((await patch(ATHLETE_DOC, index)).status).toBe(404);
+  });
+
+  test.each(['organization_admin', 'admin'] as const)('%s is still sent both', async (role) => {
+    as(role);
     expect(await queuedIds()).toEqual([ATHLETE_DOC, GYM_DOC]);
+  });
+
+  test('the platform owner is still sent, and may still approve, the gym\'s sources', async () => {
+    as('platform_owner');
+    const { sources } = await (await getQueue()).json();
+    expect(sources.map((row: { source_id: string }) => row.source_id)).toEqual([`source_${ORG}`]);
+    expect((await patch(`source_${ORG}`, { ...approve, entityType: 'source' })).status).toBe(200);
   });
 
   test('the platform owner\'s platform shelf is unchanged', async () => {

@@ -193,6 +193,12 @@ test.each(['organization_admin', 'admin'] as const)('%s writes with no extra loo
   expect(documentWrites()).toHaveLength(2);
 });
 
+test('organization_admin, indexing a document that is not there, gets the answer it always got', async () => {
+  as('organization_admin');
+  mockQueryOne.mockResolvedValue(null as never);
+  expect((await patch(completeIndexingOfAthleteDocument)).status).toBe(500);
+});
+
 test('a coach is refused by both methods, as before', async () => {
   as('coach');
   expect((await getQueue()).status).toBe(403);
