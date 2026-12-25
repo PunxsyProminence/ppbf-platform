@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Activity, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   clearRoleSession,
@@ -64,14 +64,14 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
    * router's pathname is the route it believes it is showing, which after a
    * soft navigation is a different thing.
    */
-  const leaveFor = useCallback((destination: string) => {
+  const leaveFor = useEffectEvent((destination: string) => {
     const here = typeof window === 'undefined' ? null : window.location.pathname;
     if (requiresDocumentLoad(here, destination)) {
       window.location.replace(destination);
       return;
     }
     router.replace(destination);
-  }, [router]);
+  });
   const allowedRolesKey = [...allowedRoles].sort().join('|');
   // `kept`: the page's content is still mounted, on screen or hidden.
   const [access, setAccess] = useState<{ rolesKey: string; view: View; kept: boolean } | null>(null);
@@ -136,10 +136,10 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
           return;
         }
 
-        // This tab ended the session itself (a sign-out, or starting labelling
-        // mode). The control that did it leaves for its own page; a second
-        // redirect from here would race it. The content stays hidden, with
-        // Retry, and Back to this page asks again and leaves.
+        // This tab ended the session itself (a sign-out, say). The control that
+        // did it leaves for its own page; a second redirect from here would
+        // race it. The content stays hidden, with Retry, and Back to this page
+        // asks again and leaves.
         if (before && ownChange) {
           waiting = true;
           return;
@@ -253,7 +253,7 @@ export default function RoleSessionGate({ allowedRoles, children }: RoleSessionG
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onFocus);
     };
-  }, [allowedRolesKey, leaveFor]);
+  }, [allowedRolesKey]);
 
   const onScreen = view === 'authorized' || view === 'unconfirmed';
   const retry = (
