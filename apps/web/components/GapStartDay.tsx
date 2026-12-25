@@ -369,11 +369,13 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     if (gone()) return;
     const now = items?.find((entry) => entry.gap_id === gapId);
     const known = items !== null && !now?.change_pending && visit.current === startedVisit;
+    // Only on the visit it began in: after a return the change may have been sent again since.
+    const waits = !known && Boolean(now?.change_pending) && visit.current === startedVisit && !running.current.has(gapId);
     if (known) letGo();
-    else if (now?.change_pending && !running.current.has(gapId)) checks.current.set(gapId, letGo);
+    else if (waits) checks.current.set(gapId, letGo);
     const next: SaveState = known
       ? { phase: 'done', message: '', version: now?.start_day_version, visit: visit.current }
-      : { phase: 'held', message: now?.change_pending ? PENDING : UNSETTLED, change, reader: maker, check: true };
+      : { phase: 'held', message: waits ? PENDING : UNSETTLED, change, reader: maker, check: true };
     // Left and come back meanwhile: the kept change may be on its way again, and that send's own state stands.
     setSaves((current) => (current[gapId] === checking ? { ...current, [gapId]: next } : current));
   };

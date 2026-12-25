@@ -1001,6 +1001,25 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(offers()).toEqual([false, false]);
     });
 
+    test('a check from an earlier visit lets go of nothing that was sent again since', async () => {
+      const view = await held();
+      reads = ['dropped'];
+      await check();
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      const open = items(item({ change_pending: true, start_day_version: 1 }));
+      reads = [open];
+      writes = [refused(503)];
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      // The old check wakes and reads a change still open; a later read finds none.
+      await pass(2_000);
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      await pass(30_000);
+      expect(kept()).toHaveLength(1);
+      expect(offers()).toEqual([true, true]);
+    });
+
     test('sending it again takes over from a check that is waiting: that check lets nothing go', async () => {
       await held();
       reads = [items(item({ change_pending: true, start_day_version: 1 }))];
