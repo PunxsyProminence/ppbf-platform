@@ -70,8 +70,13 @@ export async function POST(request: NextRequest) {
     if (body.action !== undefined) throw new ValidationError("action must be 'accessible_athletes', or omitted to save.");
 
     if (typeof body.expected_organization_id !== 'string' || typeof body.expected_account_id !== 'string') {
-      // A page opened before this check existed does not say whose form it is.
-      throw new ValidationError('This page is out of date, so nothing from this press was saved. Reload the page and enter the numbers again.', 'TEST_DAY_SIGN_IN_MISSING');
+      // A page opened before this check existed does not say whose form it is. No save may skip the
+      // check, and that page's own held key does not survive the reload, so the words say to look first.
+      throw new ValidationError(
+        'This page is out of date, so nothing from this press was saved. Reload the page and enter the numbers again. '
+          + "If an earlier press got no answer, check the athletes' results before entering them again.",
+        'TEST_DAY_SIGN_IN_MISSING',
+      );
     }
     if (body.expected_organization_id !== actor.organizationId || body.expected_account_id !== actor.accountId) {
       throw new ConflictError('The signed-in account changed, so nothing from this press was saved.', 'TEST_DAY_SIGN_IN_CHANGED');

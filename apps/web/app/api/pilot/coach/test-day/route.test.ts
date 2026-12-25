@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
+import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { heightAccessibleAthleteIds } from '@/src/server/pilot/athleteHeights';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { recordTestDay } from '@/src/server/pilot/testDay';
@@ -99,7 +100,12 @@ test.each([
 ])('a form that says %s is refused, and nothing is written', async (_label, change) => {
   const response = await POST(post({ ...FORM, ...change }));
   expect(response.status).toBe(400);
-  expect((await response.json()).code).toBe('TEST_DAY_SIGN_IN_MISSING');
+  const { error, code } = await response.json();
+  expect(code).toBe('TEST_DAY_SIGN_IN_MISSING');
+  expect(error).toBe('This page is out of date, so nothing from this press was saved. Reload the page and enter the numbers again. '
+    + "If an earlier press got no answer, check the athletes' results before entering them again.");
+  // The page opened before this check shows a refusal through refusalWords: the coach reads all of it.
+  expect(refusalWords({ error, status: 400 }, {}, 'fallback')).toBe(error);
   expect(mockRecord).not.toHaveBeenCalled();
 });
 
