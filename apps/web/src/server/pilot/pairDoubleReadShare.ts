@@ -73,7 +73,14 @@ export function pairDoubleReadShares(input: {
   const phases = patternWindowPhase(input.bar, asOf);
   const whole = applyOngoingDoubleCoding(mine, admitted, phases, calibration, asOf);
   const counts = new Map([...mine.keys()].map((key) => [key, { shared: 0, sessions: 0 }]));
+  // Sessions that cannot be counted are not asked about: none of the asking coach's pairs' own readings in them, or
+  // nothing recent enough to reach the window (two spare days, so the engine alone draws the edge). The check below
+  // would refuse a figure this changed.
+  const coaches = new Set([...mine.values()].flatMap((pair) => pair.observers));
+  const oldest = Date.parse(asOf) - (input.bar.currentWithinDays + 2) * 86_400_000;
   for (const session of groupBy(admitted, (reading) => reading.sessionId).values()) {
+    if (!session.some((reading) => coaches.has(reading.observerAccountId ?? ''))) continue;
+    if (!session.some((reading) => Date.parse(reading.observedAt) >= oldest)) continue;
     for (const [key, pair] of applyOngoingDoubleCoding(mine, session, phases, calibration, asOf)) {
       const [share] = pair.ongoing!.shares;
       if (share === undefined) continue;

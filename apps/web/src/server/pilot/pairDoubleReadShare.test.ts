@@ -180,6 +180,17 @@ describe('what the screen states is what the engine does', () => {
     expect(shares([...together('t', 30), ...alone('gone', 1, 'coach-a', day85)])).toEqual([expect.objectContaining({ sessions: 30 })]);
   });
 
+  test('"Sessions drop out after 84 days, so this can fall even if nobody marks alone"', () => {
+    // Nothing new is marked alone: the shared sessions of 7 April simply age out two days later.
+    const rows = [...together('early', 30, '2026-04-07T15:00:00.000Z'), ...together('late', 1), ...alone('s', 100)];
+    const later = pairDoubleReadShares({
+      organizationId: ORG, behaviourKey: BEHAVIOUR, gymReadings: rows, bar: BAR, calibration: CALIBRATION,
+      asOf: '2026-07-03T00:00:00.000Z', accountId: 'coach-a',
+    });
+    expect(shares(rows)).toEqual([expect.objectContaining({ sharedSessions: 31, sessions: 131, state: 'room' })]);
+    expect(later).toEqual([expect.objectContaining({ sharedSessions: 1, sessions: 101, state: 'below' })]);
+  });
+
   test('"Neither of you marked it in the last 84 days, so the pair is not calibrated"', () => {
     expect(standing(together('old', 30, BEFORE_WINDOW)).pairCalibrations).toEqual([expect.objectContaining({ calibrated: false })]);
   });

@@ -42,6 +42,8 @@ test('above the bar: the counts and the room left', async () => {
   expect(page()).toContain('All athletes.');
   expect(page()).toContain('at least 20% of the sessions');
   expect(page()).toContain('over the last 84 days');
+  expect(page()).toContain('Counted to the end of December 6, 2026.');
+  expect(screen.getByText('Sessions drop out after 84 days, so this can fall even if nobody marks alone. Reports filed or changed later can change it too.')).toBeInTheDocument();
 });
 
 test('above the bar with room for one says one session', async () => {
@@ -56,7 +58,7 @@ test('at the bar: the next one puts the pair under, and says how to avoid it wit
 
 test('below the bar: said, with what stopped counting', async () => {
   await show([pair({ sharedSessions: 5, moreAllowed: 0, state: 'below' })]);
-  expect(page()).toMatch(/this pair was under the share, so attempts you both marked did not count\./);
+  expect(screen.getByText('At the end of December 6, 2026 this pair was under the share, so attempts you both marked did not count. Your own marks count only if you are calibrated with another colleague. Both mark the same attempts, separately, in more sessions.')).toBeInTheDocument();
   expect(page()).not.toMatch(/share still holds/);
 });
 
