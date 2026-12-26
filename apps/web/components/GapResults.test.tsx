@@ -595,8 +595,7 @@ describe('a start-day change', () => {
     await pass(3_000);
     expect(section()).toHaveTextContent(HIGHER);
     await pass(120_000);
-    expect(asked.slice(0, 4)).toEqual(['days', 'results', 'days', 'results']);
-    expect(count('days')).toBe(2);
+    expect(asked).toEqual(['days', 'results', 'days', 'results']);
   });
 
   test('that re-read failing keeps the control, and is made again', async () => {
