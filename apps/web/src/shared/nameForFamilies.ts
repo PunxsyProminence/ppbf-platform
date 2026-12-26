@@ -50,6 +50,12 @@ export function givesWholeRecordedName(typed: string, fullName: string): boolean
 /** A given name as written: letters, with accents, apostrophes, hyphens and joiners inside. */
 const GIVEN_NAME = /^\p{L}[\p{L}\p{M}'\u2019\u200C\u200D-]*$/u;
 
+/** A part of a given name that is more than one letter: not "K", "K'" or the "K" of "K-L". */
+const isWrittenOut = (part: string) => {
+  const letters = part.normalize('NFKD').toLowerCase().replace(/[^\p{L}]/gu, '');
+  return letters !== '' && !isInitial(letters);
+};
+
 /**
  * One or more given names, a space, then one letter with or without a full
  * stop: "Sam K.", "Mary Ann S.", "Jos\u00E9 L". A given name that is itself one
@@ -60,8 +66,8 @@ export function isFirstNameAndInitial(typed: string): boolean {
   const words = typed.split(' ').filter(Boolean);
   const last = (words.pop() ?? '').normalize('NFKC');
   return words.length > 0
-    && /^\p{L}\p{M}*\.?$/u.test(last) && !/\p{Script=Han}|\p{Script=Hangul}/u.test(last)
-    && words.every((word) => GIVEN_NAME.test(word) && !isInitial(word.normalize('NFC').toLowerCase()));
+    && /^[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]\p{M}*\.?$/u.test(last) && !/\p{Script=Han}|\p{Script=Hangul}/u.test(last)
+    && words.every((word) => GIVEN_NAME.test(word) && word.split('-').every(isWrittenOut));
 }
 
 /** Why a typed name may not be confirmed, or null. The server decides; the screen asks first. */
@@ -82,8 +88,8 @@ export function refusalForNameForFamilies(typed: string, fullName: string): stri
  */
 export function suggestNameForFamilies(fullName: string): string {
   const words = fullName.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
-  const initial = words[words.length - 1]?.match(/\p{L}\p{M}*/u)?.[0];
+  const initial = words[words.length - 1]?.match(/[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]\p{M}*/u)?.[0];
   if (words.length < 2 || /[,@]/.test(fullName) || !initial) return '';
   const suggestion = `${words[0]} ${initial.toUpperCase()}.`;
-  return refusalForNameForFamilies(suggestion, fullName) ? '' : suggestion;
+  return suggestion.length > NAME_FOR_FAMILIES_MAX || refusalForNameForFamilies(suggestion, fullName) ? '' : suggestion;
 }

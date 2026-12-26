@@ -1253,6 +1253,48 @@ describe('the name other families see', () => {
     expect(document.body.textContent).not.toContain('now see');
   });
 
+  test('the same name confirmed again by someone else: their date, and not "now see" for this save', async () => {
+    await open(() => {
+      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: '2026-12-27T15:00:00.000Z' };
+      return jsonResponse({ ok: true, confirmed_at: AT });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(nameOutcome()).toContain('has changed since that name was saved'));
+    expect(nameState()).toContain('Confirmed Dec 27, 2026');
+  });
+
+  // Overlapping saves and a failed refresh together: the correction cleared the
+  // name on the server, and only its own re-read, which fails, could have said so.
+  test.each([
+    ['the older read lands last', [1, 0]],
+    ['the older read lands first', [0, 1]],
+  ] as const)("the correction's re-read fails, %s: nothing says \"now see\", and the page says it is out of date", async (_order, order) => {
+    const held: Array<(response: Response) => void> = [];
+    let hold = false;
+    await open(() => {
+      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: AT };
+      return jsonResponse({ ok: true, confirmed_at: AT });
+    });
+    const base = global.fetch;
+    global.fetch = ((url: string, init?: RequestInit) => (hold && String(url).includes('/athletes/list')
+      ? new Promise<Response>((resolve) => { held.push(resolve); })
+      : base(url, init))) as typeof fetch;
+
+    hold = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Rowan Fixturely' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Correction' }));
+    await waitFor(() => expect(held).toHaveLength(2));
+
+    const answers = [jsonResponse({ items: [row] }), jsonResponse({}, false, 500)];
+    for (const read of order) await act(async () => { held[read](answers[read]); });
+
+    await waitFor(() => expect(nameOutcome()).toContain('was saved, but the record could not be read again'));
+    expect(document.body.textContent).not.toContain('now see');
+    expect(screen.getByText(/The athlete list could not be read again/)).toBeTruthy();
+  });
+
   test('a read that started before the newest one and lands after it is not taken', async () => {
     const held: Array<(response: Response) => void> = [];
     let hold = false;

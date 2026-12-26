@@ -293,6 +293,7 @@ function AthleteRecordsConsoleContent() {
   // when it started after the one last taken, so the newest is what shows.
   const loadSeqRef = useRef(0);
   const loadTakenRef = useRef(0);
+  const loadFailedRef = useRef(0);
   const nameSeqRef = useRef(0);
 
   // CT-15: the structured, authoritative emergency contacts for whichever
@@ -329,6 +330,7 @@ function AthleteRecordsConsoleContent() {
       let readable: RosterAthlete[] | null = null;
       if (!payload || !Array.isArray(payload.items)) {
         if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
+          loadFailedRef.current = Math.max(loadFailedRef.current, loadSeq);
           if (loadSeq > loadTakenRef.current) setRosterStale(true);
         } else {
           setRoster([]);
@@ -348,7 +350,8 @@ function AthleteRecordsConsoleContent() {
           setUnreadableRows(rows.length - readable.length);
           setRosterLoad('loaded');
           rosterLoadRef.current = 'loaded';
-          setRosterStale(false);
+          // Still stale when a read that started later has failed.
+          setRosterStale(loadSeq < loadFailedRef.current);
         }
       }
 
@@ -542,9 +545,15 @@ function AthleteRecordsConsoleContent() {
   const nameSavedShows = !nameSaved || (nameSavedRow?.full_name === nameSaved.recordedName
     && (nameSavedRow.name_for_families ?? '') === nameSaved.name
     && nameSavedRow.name_for_families_confirmed_at === nameSaved.confirmedAt);
-  const shownNameOutcome = nameSaved && !nameSavedShows
-    ? { ok: true, message: `The record for ${nameSaved.recordedName} has changed since that name was saved.` }
-    : nameOutcome;
+  let shownNameOutcome = nameOutcome;
+  if (nameSaved && rosterStale) {
+    shownNameOutcome = {
+      ok: true,
+      message: `The name other families see for ${nameSaved.recordedName} was saved, but the record could not be read again, so this screen may not show it.`,
+    };
+  } else if (nameSaved && !nameSavedShows) {
+    shownNameOutcome = { ok: true, message: `The record for ${nameSaved.recordedName} has changed since that name was saved.` };
+  }
 
   async function takeNameOutcome(outcome: NameForFamiliesOutcome | null) {
     const seq = ++nameSeqRef.current;
@@ -553,12 +562,8 @@ function AthleteRecordsConsoleContent() {
       return;
     }
     if (!outcome.saved) setNameOutcome(outcome);
-    const rows = await load({ keepOnFailure: true });
-    if (!outcome.saved || seq !== nameSeqRef.current) return;
-    setNameOutcome(rows ? outcome : {
-      ok: true,
-      message: `The name other families see for ${outcome.saved.recordedName} was saved, but the record could not be read again, so this screen may not show it.`,
-    });
+    await load({ keepOnFailure: true });
+    if (outcome.saved && seq === nameSeqRef.current) setNameOutcome(outcome);
   }
 
   function requestRecord(athlete: RosterAthlete) {
