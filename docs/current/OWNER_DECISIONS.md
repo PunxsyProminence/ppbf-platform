@@ -851,7 +851,7 @@ The text of the questions he was answering is not in the item.
 
 **Jason (2026-12-26, time not in the item):** *"What caused that drift?..."*
 
-The item ends that quotation with an ellipsis; the rest is not in the item.
+The quotation ends in an ellipsis, as the item gives it; the item does not say whether text was left out, and nothing is added here.
 
 **Jason (2026-12-26, time not in the item):** *"Validate the cause against and outside sourc3 and validated with chat gpt to do the same"*
 
