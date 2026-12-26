@@ -7,6 +7,7 @@ import path from 'node:path';
 
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { SIGNED_OUT_KEY, writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 
 import {
   CLOCKS_AGREE_MS,
@@ -23,6 +24,7 @@ import {
   saveQueueAccountId,
   saveQueueAccountInDoubt,
   saveQueueGeneration,
+  saveQueueHoldsAccount,
   subscribeSaveQueue,
   type KeptSave,
   type SaveAnswer,
@@ -147,45 +149,63 @@ describe('whose a save is, and whether the account is in doubt', () => {
     expect(saveQueueAccountId()).toBe('acct-b');
   });
 
-  test('in doubt after the role session is written again, or a check with no answer; not for a return to the page alone', async () => {
+  test('in doubt after a notice that the sign-in may be changing, until the account is confirmed; not for the same session written again, a return, or a check that fails', async () => {
     await settle();
-    expect(saveQueueAccountInDoubt()).toBe(false);
-    sessionAccount = 'hang';
-    window.dispatchEvent(new Event('focus'));
-    await settle();
-    expect([saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([false, false]);
-    createPersistentRoleSession('coach');
-    expect(saveQueueAccountInDoubt()).toBe(true);
-    sessionAccount = 'acct-a';
-    window.dispatchEvent(new Event('focus'));
-    await settle();
-    expect(saveQueueAccountInDoubt()).toBe(false);
     sessionAccount = 'unreachable';
+    for (const happens of [() => window.dispatchEvent(new Event('focus')), () => { createPersistentRoleSession('coach'); }]) {
+      happens();
+      await settle();
+      await jest.advanceTimersByTimeAsync(RESEND_MS);
+      expect([saveQueueHoldsAccount(), saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([true, false, false]);
+    }
     const heard = jest.fn();
-    window.dispatchEvent(new Event('focus'));
     const stop = subscribeSaveQueue(() => heard(saveQueueAccountInDoubt()));
-    await settle();
-    stop();
+    announceSessionChange();
     expect(heard).toHaveBeenLastCalledWith(true);
+    stop();
+    // Neither a failed check nor the gate's own write takes the doubt away: only the answer does.
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    createPersistentRoleSession('coach');
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
     sessionAccount = 'acct-a';
     await jest.advanceTimersByTimeAsync(RESEND_MS);
-    expect(saveQueueAccountInDoubt()).toBe(false);
+    expect([saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([true, false]);
   });
 
-  test('on a page that has confirmed nobody, only the sign-in mark another tab writes is such a sign, not any other stored thing', async () => {
+  test('a failed check before a resend sends nothing: the save stays kept, and goes once a check passes', async () => {
+    await settle();
+    const { save, contexts } = scriptedSave('Log', ['throw', answer(200)]);
+    await keepSave(save);
+    await settle();
+    expect(save.send).toHaveBeenCalledTimes(1);
+    sessionAccount = 'unreachable';
+    await jest.advanceTimersByTimeAsync(RESEND_MS * 3);
+    expect(save.send).toHaveBeenCalledTimes(1);
+    expect(readSaveQueue().waiting).toEqual(['Log']);
+    sessionAccount = 'acct-a';
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(save.send).toHaveBeenCalledTimes(2);
+    expect(contexts[1].madeByAccountId).toBe('acct-a');
+  });
+
+  test('on a page that has confirmed nobody, the sign-in mark another tab writes is asked about at once, any other stored thing is not', async () => {
     resetSaveQueueForTests();
     sessionAccount = 'unreachable';
-    await prepareSaveQueue();
+    prepareSaveQueue();
+    await settle();
+    const asked = sessionCalls;
     window.dispatchEvent(new StorageEvent('storage', { key: 'something.else' }));
-    expect(saveQueueAccountInDoubt()).toBe(false);
+    expect(sessionCalls).toBe(asked);
     window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_OUT_KEY }));
-    expect(saveQueueAccountInDoubt()).toBe(true);
+    await settle();
+    expect(sessionCalls).toBe(asked + 1);
   });
 
   test('a doubt whose answer cannot be used, on a page that never knew the account, is asked again by itself', async () => {
     resetSaveQueueForTests();
     sessionAccount = 'hang';
-    createPersistentRoleSession('coach');
+    announceSessionChange();
     await settle();
     expect(saveQueueAccountInDoubt()).toBe(true);
     writeGymTabletSignedOutAt(Date.now());

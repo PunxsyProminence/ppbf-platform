@@ -254,13 +254,13 @@ describe('SIA-05: the intervention ledger is given what the lesson engine reads 
     expect(theWork).toContain("start.when === 'earlier' ? { actual_start: start.earlier }");
   });
 
-  test('the live console sends the setting and the start time in both of its start bodies (SIA-05, #3072)', () => {
+  test('the live console sends the setting and the start time in its one start body (SIA-05, #3072)', () => {
     // It builds them in a function (startBody), a shape sendsInBody misses.
     const liveConsole = code('components/SessionScriptLiveDelivery.tsx');
     expect(liveConsole).toContain('trained_task_context_key: answers.setting');
     expect(liveConsole).toContain('started_ms_ago: msAgo');
     expect(liveConsole).toContain('actual_start: answers.earlier');
-    expect(liveConsole.match(/\.\.\.startBody\(/g)).toHaveLength(2);
+    expect(liveConsole.match(/\.\.\.startBody\(/g)).toHaveLength(1);
   });
 });
 

@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { StrictMode, type ReactElement } from 'react';
+import { Activity, StrictMode, type ReactElement } from 'react';
 import '@testing-library/jest-dom';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -10,7 +10,7 @@ import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_L
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { SIGNED_OUT_KEY, writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 import { saveQueueAccountConfirmed, prepareSaveQueue, RESEND_MS, KEEP_WAIT_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
@@ -270,6 +270,23 @@ afterEach(() => {
   jest.useRealTimers();
   jest.restoreAllMocks();
 });
+
+/** The log panel takes a log only for a known account: these suites sign one in, and leave no save behind. */
+const asCoach = () => jsonResponse({ authenticated: true, account_id: 'acct-a' });
+const renderSignedIn = (run: LiveSessionScriptRun, handlers: Handlers = {}) => renderLive(run, { session: asCoach, ...handlers });
+function eachWithAnEmptyQueue() {
+  beforeEach(() => {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    createPersistentRoleSession('coach');
+    resetSaveQueueForTests();
+  });
+  afterEach(() => {
+    cleanup();
+    act(() => { resetSaveQueueForTests(); });
+  });
+}
+const advance = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 
 describe('live surface renders the real script and run', () => {
   it("labels the current block's template facts as the template's, in words (F-078)", async () => {
@@ -1118,8 +1135,10 @@ describe('End session ticks the blocks this session reached (WEEKONE-1 PR b)', (
 });
 
 describe('logging an intervention against this run', () => {
+  eachWithAnEmptyQueue();
+
   it('sends the run\'s own id as session_run_id and shows the logged execution', async () => {
-    const { fetchMock } = await renderLive(liveRun());
+    const { fetchMock } = await renderSignedIn(liveRun());
 
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
     fireEvent.change(await screen.findByLabelText('Athlete'), { target: { value: 'ath-1' } });
@@ -1132,14 +1151,14 @@ describe('logging an intervention against this run', () => {
     });
 
     expect(logPostCalls(fetchMock)).toEqual([
-      { athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String) },
+      { athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String), made_by_account_id: 'acct-a' },
     ]);
     expect(screen.getByText('Round-3 endurance block')).toBeInTheDocument();
     expect(screen.getByText('logged')).toBeInTheDocument();
   });
 
   it('refuses to submit before an athlete and a protocol are both picked, with no request sent', async () => {
-    const { fetchMock } = await renderLive(liveRun());
+    const { fetchMock } = await renderSignedIn(liveRun());
 
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
     await act(async () => {
@@ -1151,7 +1170,7 @@ describe('logging an intervention against this run', () => {
   });
 
   it('a protocol authored for a different athlete never appears once that athlete is picked', async () => {
-    await renderLive(liveRun(), {
+    await renderSignedIn(liveRun(), {
       protocols: () =>
         jsonResponse({
           items: [
@@ -1172,7 +1191,7 @@ describe('logging an intervention against this run', () => {
   });
 
   it('the server\'s refusal is shown and nothing is added to the logged list', async () => {
-    const { fetchMock } = await renderLive(liveRun(), {
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       logPost: () => jsonResponse({ error: 'Not found' }, false, 404),
     });
 
@@ -1191,7 +1210,7 @@ describe('logging an intervention against this run', () => {
   });
 
   it('a failed roster or protocol load disables logging instead of pretending the lists are empty', async () => {
-    await renderLive(liveRun(), { athletes: () => jsonResponse({}, false, 500) });
+    await renderSignedIn(liveRun(), { athletes: () => jsonResponse({}, false, 500) });
 
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
     expect(await screen.findByText(/athlete roster could not be loaded/)).toBeInTheDocument();
@@ -1216,7 +1235,7 @@ describe('logging an intervention against this run', () => {
       ],
     });
     async function openPanel(handlers: Handlers = {}) {
-      const { fetchMock } = await renderLive(liveRun(), { decisions, ...handlers });
+      const { fetchMock } = await renderSignedIn(liveRun(), { decisions, ...handlers });
       fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
       await screen.findByLabelText('Athlete');
       await pick('Athlete', 'ath-1');
@@ -1244,7 +1263,7 @@ describe('logging an intervention against this run', () => {
       await pick('Started at (gym time)', '2026-08-15T17:30');
       await log();
       expect(logPostCalls(fetchMock)).toEqual([{
-        athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String),
+        athlete_id: 'ath-1', protocol_id: 'proto-1', session_run_id: 'ssrun_1', request_key: expect.any(String), made_by_account_id: 'acct-a',
         trained_task_context_key: 'context:technical_sparring', decision_id: 'd-1', actual_start: '2026-08-15T17:30',
       }]);
       expect([valueOf(SETTING), valueOf('When it started (optional)'), valueOf(DECISION)]).toEqual(['', '', '']);
@@ -1258,36 +1277,25 @@ describe('logging an intervention against this run', () => {
       expect(screen.getByRole('alert')).toHaveTextContent('Say when it started');
     });
 
-    it('"Now" is the tap: the wait for the before picture is counted', async () => {
+    it('"Now" is the tap: the wait for the check of who is signed in is counted', async () => {
       let clock = 1_000;
       jest.spyOn(performance, 'now').mockImplementation(() => clock);
-      const fetchMock = await openPanel({ logGet: () => { clock += 2_500; return jsonResponse({ items: [] }); } });
+      const wall = Date.now();
+      jest.spyOn(Date, 'now').mockImplementation(() => wall + clock);
+      let answer: (() => void) | undefined;
+      let hold = false;
+      const fetchMock = await openPanel({
+        session: () => (hold ? new Promise<Response>((resolve) => { answer = () => resolve(asCoach()); }) : asCoach()),
+      });
       await pick('When it started (optional)', 'now');
+      hold = true;
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
       await log();
+      expect(logPostCalls(fetchMock)).toHaveLength(0);
+      clock += 2_500;
+      hold = false;
+      await act(async () => { answer!(); });
       expect(logPostCalls(fetchMock)[0].started_ms_ago).toBe(2_500);
-    });
-
-    it('"Now" sent today\'s way after the clock moved forward: no start is stored, and that is said', async () => {
-      const fetchMock = await openPanel({
-        logGet: () => { jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000); return jsonResponse({ items: [] }); },
-        logPost: () => jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z', actual_start: null } }),
-      });
-      await pick('When it started (optional)', 'now');
-      await log();
-      expect(logPostCalls(fetchMock)[0].started_ms_ago).toBeNull();
-      expect(screen.getByRole('alert')).toHaveTextContent('saved without a start time');
-    });
-
-    it('today\'s way, a key that wrote another account\'s log is not this log: said, and the next tap has a key of its own', async () => {
-      const fetchMock = await openPanel({
-        logPost: () => jsonResponse({ item: { execution_id: 'exec-a', created_at: '2026-08-17T00:00:00.000Z' }, replayed: true, replayed_own: false }),
-      });
-      await log();
-      expect(screen.getByRole('alert')).toHaveTextContent('another account had already logged it');
-      expect(screen.queryByText('logged')).toBeNull();
-      await log();
-      const [first, second] = logPostCalls(fetchMock);
-      expect(second.request_key).not.toBe(first.request_key);
     });
 
     it('a standing decision is offered by its date and time only, and no text is shown even from a server that still sends it', async () => {
@@ -1351,13 +1359,12 @@ describe('logging an intervention against this run', () => {
       expect(logPostCalls(fetchMock)[0]).not.toHaveProperty('decision_id');
     });
 
-    it('a "Now" before the session began is said in words, and the answers stay to be changed', async () => {
+    it('a "Now" before the session began is said in words, not the server\'s', async () => {
       await openPanel({ logPost: () => jsonResponse({ error: 'started_ms_ago puts the start before this live session began.' }, false, 400) });
       await pick('When it started (optional)', 'now');
       await log();
       expect(screen.getByRole('alert')).toHaveTextContent('"Now" fell before this session began. Log it again, or choose "Not answered"');
       expect(screen.getByRole('alert')).not.toHaveTextContent('started_ms_ago');
-      expect(valueOf('When it started (optional)')).toBe('now');
     });
 
     it.each([['now', true], ['', false]])('a log answered with an earlier tap\'s record says so only when it said "Now" (%s)', async (when, said) => {
@@ -1663,7 +1670,9 @@ describe('a write whose answer proves nothing is checked against the server (aud
     });
   });
 
+  // What the queue does after a refused resend (matched by key and by who started it) is under "kept saves".
   describe('logging an intervention', () => {
+    eachWithAnEmptyQueue();
     const execution = (id: string) => ({
       execution_id: id,
       created_at: '2026-08-17T00:00:00.000Z',
@@ -1679,182 +1688,42 @@ describe('a write whose answer proves nothing is checked against the server (aud
       await press('Log intervention');
     }
 
-    it('(a) the request never reached the server: the ledger shows nothing new, so try again', async () => {
-      await renderLive(liveRun(), { logPost: dropped, logGet: () => jsonResponse({ items: [] }) });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'No clear answer came back, and the server does not show the intervention yet. Try again -- it will not be logged twice.',
-      );
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('(b) the server logged it and the answer was lost, on a page that does not know who sent it: never called logged, and no repeat is offered', async () => {
-      let committed = false;
-      const { fetchMock } = await renderLive(liveRun(), {
+    it.each<[string, () => Response | Promise<Response>, boolean]>([
+      ['the request never reached the server', dropped, false],
+      ['the server logged it and the answer was lost', dropped, true],
+      ['a yes with no execution in it', () => jsonResponse({}), true],
+      ['a server failure (5xx), which may have written before failing', () => jsonResponse({ error: 'Internal server error' }, false, 500), true],
+    ])('%s: said to wait, never called logged, sent again under its own key and name, and logged once', async (_what, first, landed) => {
+      jest.useFakeTimers();
+      let posts = 0;
+      const { fetchMock } = await renderSignedIn(liveRun(), {
         logPost: () => {
-          committed = true;
-          return dropped();
-        },
-        logGet: () => jsonResponse({ items: committed ? [execution('exec-new')] : [] }),
-      });
-      await pickAndLog();
-      const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent('Check The Work before logging it again.');
-      expect(alert).not.toHaveTextContent(/try again/i);
-      expect(screen.queryByText('logged')).toBeNull();
-      expect(logPostCalls(fetchMock)).toHaveLength(1);
-    });
-
-    it('an earlier log of the same pair in this run is not mistaken for this one', async () => {
-      // exec-old was logged before a reload, so this screen's own list does not hold it.
-      await renderLive(liveRun(), { logPost: dropped, logGet: () => jsonResponse({ items: [execution('exec-old')] }) });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('the server does not show the intervention yet. Try again -- it will not be logged twice.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('two tabs of one coach: another tab\'s new log of the pair is not taken for this tap, which sent its own key (OVERWATCH 7158257725)', async () => {
-      let committed = false;
-      await renderLive(liveRun(), {
-        logPost: () => {
-          committed = true;
-          return dropped();
-        },
-        // Only the other tab's log, under its own key, is new.
-        logGet: () => jsonResponse({ items: committed ? [{ ...execution('exec-other-tab'), request_key: 'other-tab-key' }] : [] }),
-      });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('the server does not show the intervention yet. Try again -- it will not be logged twice.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('a log found under the key this tap sent is not called logged on a page that does not know who sent it', async () => {
-      let committed = false;
-      let key: unknown;
-      await renderLive(liveRun(), {
-        logPost: (body) => {
-          committed = true;
-          key = body.request_key;
-          return dropped();
-        },
-        logGet: () => jsonResponse({
-          items: committed ? [{ ...execution('exec-other-tab'), request_key: 'other-tab-key' }, { ...execution('exec-mine'), request_key: key }] : [],
-        }),
-      });
-      await pickAndLog();
-      expect(typeof key).toBe('string');
-      expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('a retry of a tap whose first write landed late, into the retry\'s before picture, is found by its key: check The Work, never "not shown yet"', async () => {
-      let reads = 0;
-      let key: unknown;
-      await renderLive(liveRun(), {
-        logPost: (body) => {
-          key = body.request_key;
-          return dropped();
-        },
-        // Read 1: the first try's before picture; 2: its recovery read (its write has not committed
-        // yet); 3 and 4: the retry's before picture and recovery read, both holding the first write.
-        logGet: () => {
-          reads += 1;
-          return jsonResponse({ items: reads <= 2 ? [] : [{ ...execution('exec-late'), request_key: key }] });
+          posts += 1;
+          return posts === 1 ? first() : jsonResponse({ item: execution('exec-new'), ...(landed ? { replayed: true } : {}) });
         },
       });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('the server does not show the intervention yet. Try again -- it will not be logged twice.');
+      fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
+      await advance(0);
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+      fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
       await press('Log intervention');
-      expect(await screen.findByText(/Check The Work before logging it again\./)).toBeInTheDocument();
-      expect(reads).toBe(4);
+      await advance(0);
+      expect(screen.getByText(/One intervention is not saved yet\. This page keeps sending it/)).toBeInTheDocument();
       expect(screen.queryByText('logged')).toBeNull();
+      expect(screen.queryByText(/try again/i)).toBeNull();
+      await advance(RESEND_MS);
+      const sent = logPostCalls(fetchMock);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent[0]).toMatchObject({ request_key: expect.any(String), made_by_account_id: 'acct-a' });
+      expect(screen.getAllByText('logged')).toHaveLength(1);
     });
 
-    it('a log found under this tap\'s own key with no before picture is not called logged either', async () => {
-      let reads = 0;
-      let key: unknown;
-      await renderLive(liveRun(), {
-        logPost: (body) => {
-          key = body.request_key;
-          return dropped();
-        },
-        logGet: () => {
-          reads += 1;
-          // The before picture cannot be read; the recovery read shows this tap's own log.
-          return reads === 1 ? jsonResponse({}, false, 500) : jsonResponse({ items: [{ ...execution('exec-mine'), request_key: key }] });
-        },
-      });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('(c) a yes with no execution in it is checked, not read as a refusal', async () => {
-      let committed = false;
-      await renderLive(liveRun(), {
-        logPost: () => {
-          committed = true;
-          return jsonResponse({});
-        },
-        logGet: () => jsonResponse({ items: committed ? [execution('exec-new')] : [] }),
-      });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('(d) a refusal is shown in words and needs no check after it', async () => {
-      const { fetchMock } = await renderLive(liveRun(), { logPost: () => jsonResponse({ error: 'Not found' }, false, 404) });
+    it('a refusal is shown in words and reads nothing after it', async () => {
+      const { fetchMock } = await renderSignedIn(liveRun(), { logPost: () => jsonResponse({ error: 'Not found' }, false, 404) });
       await pickAndLog();
       expect(screen.getByRole('alert')).toHaveTextContent('Not found');
-      const ledgerReads = fetchMock.mock.calls.filter(
-        (call) => String(call[0]).includes('/intervention-executions?athlete_id=') && (call[1] as RequestInit | undefined)?.method !== 'POST',
-      );
-      // The before picture only.
-      expect(ledgerReads).toHaveLength(1);
-    });
-
-    it('a server failure (5xx) is checked: it may have written before failing', async () => {
-      let committed = false;
-      await renderLive(liveRun(), {
-        logPost: () => {
-          committed = true;
-          return jsonResponse({ error: 'Internal server error' }, false, 500);
-        },
-        logGet: () => jsonResponse({ items: committed ? [execution('exec-new')] : [] }),
-      });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-    });
-
-    it('when the check fails, the screen says it does not know and where to look', async () => {
-      let posted = false;
-      await renderLive(liveRun(), {
-        logPost: () => {
-          posted = true;
-          return dropped();
-        },
-        logGet: () => (posted ? jsonResponse({}, false, 500) : jsonResponse({ items: [] })),
-      });
-      await pickAndLog();
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'No clear answer came back and the server could not be checked. Check The Work before logging it again.',
-      );
-    });
-
-    it('a failed before picture never stops the log, and a record it cannot place is not called saved', async () => {
-      let posted = false;
-      const { fetchMock } = await renderLive(liveRun(), {
-        logPost: () => {
-          posted = true;
-          return dropped();
-        },
-        logGet: () => (posted ? jsonResponse({ items: [execution('exec-unplaced')] }) : jsonResponse({}, false, 500)),
-      });
-      await pickAndLog();
-      expect(logPostCalls(fetchMock)).toHaveLength(1);
-      expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/intervention-executions?athlete_id='))).toHaveLength(0);
     });
   });
 });
@@ -1886,36 +1755,29 @@ describe('the check after a lost answer keeps the once-only locks and covers eve
     expect(patchCalls(fetchMock)).toHaveLength(1);
   });
 
-  it('logging stays locked while the server is being checked: a second tap sends nothing', async () => {
-    let release: ((response: Response) => void) | undefined;
-    let ledgerReads = 0;
-    const { fetchMock } = await renderLive(liveRun(), {
-      logPost: dropped,
-      logGet: () => {
-        ledgerReads += 1;
-        if (ledgerReads === 1) return jsonResponse({ items: [] });
-        return new Promise<Response>((resolve) => { release = resolve; });
-      },
+  it('logging stays locked while who is signed in is being checked: a second tap sends nothing', async () => {
+    window.localStorage.clear();
+    resetSaveQueueForTests();
+    let answer: (() => void) | undefined;
+    let hold = false;
+    const { fetchMock } = await renderSignedIn(liveRun(), {
+      session: () => (hold ? new Promise<Response>((resolve) => { answer = () => resolve(asCoach()); }) : asCoach()),
     });
-
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
     fireEvent.change(await screen.findByLabelText('Athlete'), { target: { value: 'ath-1' } });
     fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Log intervention' }));
-    });
-    expect(release).toBeDefined();
+    hold = true;
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Log intervention' })); });
     expect(screen.getByRole('button', { name: 'Logging...' })).toBeDisabled();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Logging...' }));
-    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Logging...' })); });
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    hold = false;
+    await act(async () => { answer!(); });
     expect(logPostCalls(fetchMock)).toHaveLength(1);
-
-    await act(async () => {
-      release?.(jsonResponse({ items: [] }));
-    });
-    expect(await screen.findByRole('alert')).toHaveTextContent('the server does not show the intervention yet. Try again -- it will not be logged twice.');
-    expect(logPostCalls(fetchMock)).toHaveLength(1);
+    expect(screen.getAllByText('logged')).toHaveLength(1);
+    cleanup();
+    act(() => { resetSaveQueueForTests(); });
   });
 
   it('a run action whose session is no longer live hands control back', async () => {
@@ -1973,8 +1835,9 @@ describe('the check after a lost answer keeps the once-only locks and covers eve
 // executions by key the way the real one does (interventionExecutionReplay.pg.test.ts proves the
 // real one).
 describe('one tap, one intervention: a retry sends the same request key (F-135)', () => {
+  eachWithAnEmptyQueue();
+  beforeEach(() => { jest.useFakeTimers(); });
   const dropped = () => Promise.reject(new TypeError('Failed to fetch'));
-  const NOT_YET = 'No clear answer came back, and the server does not show the intervention yet. Try again -- it will not be logged twice.';
   const PROTOCOLS = [
     ...DEFAULT_LOG_PROTOCOLS,
     { protocol_id: 'proto-2', title: 'Jab under fatigue', version: 1, athlete_id: null, status: 'active' },
@@ -2002,7 +1865,8 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
 
   async function openLog() {
     fireEvent.click(screen.getByRole('button', { name: 'Log an intervention...' }));
-    fireEvent.change(await screen.findByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await advance(0);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
   }
 
   async function logWith(protocolId: string) {
@@ -2010,12 +1874,13 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Log intervention' }));
     });
+    await advance(0);
   }
 
-  it('a write that commits after the check, then the retry: same key, shown as logged, one record', async () => {
+  it('a write that commits late, then the retry: same key, shown as logged, one record', async () => {
     const server = keyedServer();
     let lost: Record<string, unknown> | null = null;
-    const { fetchMock } = await renderLive(liveRun(), {
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       logPost: (body) => {
         if (!lost) {
           // The first send's answer is lost, and its write has not committed yet.
@@ -2028,14 +1893,12 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     });
     await openLog();
     await logWith('proto-1');
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOT_YET);
     expect(screen.queryByText('logged')).toBeNull();
 
-    // The first write commits now, after the check found nothing.
+    // The first write commits now, and the queue sends the log again.
     if (lost) server.write(lost);
-
-    await logWith('proto-1');
-    expect(await screen.findAllByText('logged')).toHaveLength(1);
+    await advance(RESEND_MS);
+    expect(screen.getAllByText('logged')).toHaveLength(1);
     expect(screen.queryByRole('alert')).toBeNull();
     const sent = logPostCalls(fetchMock);
     expect(sent).toHaveLength(2);
@@ -2046,7 +1909,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
 
   it('once a tap is logged, the next tap of the same pair is a new intervention with a new key', async () => {
     const server = keyedServer();
-    const { fetchMock } = await renderLive(liveRun(), { logPost: (body) => server.write(body) });
+    const { fetchMock } = await renderSignedIn(liveRun(), { logPost: (body) => server.write(body) });
     await openLog();
     await logWith('proto-1');
     await logWith('proto-1');
@@ -2057,30 +1920,9 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     expect(screen.getAllByText('logged')).toHaveLength(2);
   });
 
-  it('a tap found by its key on a page that does not know who sent it stays open: the next tap of the pair is the same log, not a second one', async () => {
-    const server = keyedServer();
-    let first = true;
-    const { fetchMock } = await renderLive(liveRun(), {
-      logPost: (body) => {
-        const answer = server.write(body);
-        if (!first) return answer;
-        first = false;
-        return dropped();
-      },
-      logGet: () => jsonResponse({ items: [...server.rows.values()] }),
-    });
-    await openLog();
-    await logWith('proto-1');
-    expect(await screen.findByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-    await logWith('proto-1');
-    const sent = logPostCalls(fetchMock);
-    expect(sent[1].request_key).toBe(sent[0].request_key);
-    expect(server.rows.size).toBe(1);
-  });
-
   it('a refused retry keeps the key: the send before it may still commit', async () => {
     let posts = 0;
-    const { fetchMock } = await renderLive(liveRun(), {
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       logPost: () => {
         posts += 1;
         if (posts === 1) return dropped();
@@ -2091,7 +1933,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     });
     await openLog();
     await logWith('proto-1');
-    await logWith('proto-1');
+    await advance(RESEND_MS);
     expect(screen.getByRole('alert')).toHaveTextContent('Not found');
     await logWith('proto-1');
     const sent = logPostCalls(fetchMock);
@@ -2102,7 +1944,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
 
   it('a server failure keeps the key', async () => {
     let posts = 0;
-    const { fetchMock } = await renderLive(liveRun(), {
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       logPost: () => {
         posts += 1;
         return jsonResponse({ error: 'Internal server error' }, false, 500);
@@ -2112,6 +1954,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
     await openLog();
     await logWith('proto-1');
     await logWith('proto-1');
+    await advance(RESEND_MS);
     const sent = logPostCalls(fetchMock);
     expect(posts).toBe(2);
     expect(sent[1].request_key).toBe(sent[0].request_key);
@@ -2119,7 +1962,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
 
   it('a key refused as belonging to another intervention is dropped: the next tap is a new key', async () => {
     let refused = false;
-    const { fetchMock } = await renderLive(liveRun(), {
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       logPost: () => {
         if (refused) return jsonResponse({ item: { execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z' } });
         refused = true;
@@ -2129,6 +1972,7 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
           409,
         );
       },
+      logGet: () => jsonResponse({ items: [] }),
     });
     await openLog();
     await logWith('proto-1');
@@ -2140,19 +1984,24 @@ describe('one tap, one intervention: a retry sends the same request key (F-135)'
   });
 
   it('another protocol is another tap with its own key; coming back to the unsettled one reuses its key', async () => {
-    const { fetchMock } = await renderLive(liveRun(), {
+    let posts = 0;
+    const { fetchMock } = await renderSignedIn(liveRun(), {
       protocols: () => jsonResponse({ items: PROTOCOLS }),
-      logPost: dropped,
+      logPost: () => {
+        posts += 1;
+        return posts === 1 ? dropped() : jsonResponse({ item: { execution_id: `exec-${posts}`, created_at: '2026-08-17T00:00:00.000Z' } });
+      },
       logGet: () => jsonResponse({ items: [] }),
     });
     await openLog();
     await logWith('proto-1');
     await logWith('proto-2');
     await logWith('proto-1');
+    await advance(RESEND_MS);
     const sent = logPostCalls(fetchMock);
-    expect(sent.map((body) => body.protocol_id)).toEqual(['proto-1', 'proto-2', 'proto-1']);
-    expect(sent[1].request_key).not.toBe(sent[0].request_key);
-    expect(sent[2].request_key).toBe(sent[0].request_key);
+    expect(sent.map((body) => body.protocol_id)).toEqual(['proto-1', 'proto-1', 'proto-2', 'proto-1']);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+    expect([sent[1].request_key, sent[3].request_key]).toEqual([sent[0].request_key, sent[0].request_key]);
   });
 });
 
@@ -4568,15 +4417,57 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.getByText(/^Not saved yet: Pause session\./)).toBeInTheDocument();
   });
 
-  it('a log made before the page has confirmed who is signed in is still said to wait, in the log panel, once kept', async () => {
+  it('until the page knows who is signed in, the log panel reads, offers and sends nothing; whoever is confirmed logs their own', async () => {
     jest.useFakeTimers();
-    const check = lateSession();
-    await renderKept(liveRun(), { session: check.session, logPost: lost });
+    let known = false;
+    const { fetchMock } = await renderKept(liveRun(), {
+      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-b' }) : jsonResponse({}, false, 500)),
+      // Read before the change, these would be the first person's.
+      athletes: () => jsonResponse({ items: known ? [{ athlete_id: 'ath-2', full_name: 'Sam K.' }] : [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] }),
+      decisions: () => jsonResponse({ decisions: [{ decision_id: known ? 'd-b' : 'd-a', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }] }),
+      runLogGet: () => runLog(known ? 'Second Row' : 'First Row'),
+    });
     await openLog();
-    await logPair();
-    await check.answer();
-    expect(within(waitingLine() as HTMLElement).getByText('Intervention log: Round-3 endurance block')).toBeInTheDocument();
-    expect(screen.getByText('One intervention is not saved yet. This page keeps sending it while it stays open.')).toBeInTheDocument();
+    // As the first person would pick: there is nothing to pick, and nothing to press.
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    fireEvent.change(screen.getByLabelText('Decision behind this (optional)'), { target: { value: 'd-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log intervention' }));
+    await wait(RESEND_MS);
+    const asked = () => fetchMock.mock.calls.filter(([url]) => /athletes\/list|intervention-|shadow\/decisions/.test(String(url)));
+    expect(asked()).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Log intervention' })).toBeDisabled();
+    expect(screen.getByText(/This page is checking who is signed in/)).toBeInTheDocument();
+    // No return, no tap: the page asks again by itself.
+    known = true;
+    await wait(RESEND_MS);
+    expect(screen.queryByText(/Jordan P\.|First Row/)).toBeNull();
+    expect(screen.getByText('Second Row')).toBeInTheDocument();
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-2' } });
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    fireEvent.change(screen.getByLabelText('Decision behind this (optional)'), { target: { value: 'd-b' } });
+    await tap('Log intervention');
+    expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-2', decision_id: 'd-b', made_by_account_id: 'acct-b' })]);
+  });
+
+  it('a log this browser cannot keep is not sent some other way: said, with the choices left', async () => {
+    jest.useFakeTimers();
+    const { fetchMock } = await renderKept(liveRun(), {});
+    await openLog();
+    const held = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+    try {
+      await logPair();
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', held);
+    }
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged from here. Log it on The Work instead.');
+    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('proto-1');
   });
 
   it('a finish made before the page has confirmed who is signed in still locks the controls once kept', async () => {
@@ -4688,7 +4579,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     // Only the first person's own tap has gone out.
     expect(logPostCalls(fetchMock).map((post) => post.made_by_account_id)).toEqual(['acct-a']);
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: this page had to check again who is signed in. Log it again.');
     holdChecks = false;
     await logPair();
     const posted = logPostCalls(fetchMock);
@@ -4737,16 +4628,16 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     expect(logPostCalls(fetchMock)).toHaveLength(0);
     expect(screen.queryByText('Only Theirs')).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed.');
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: this page had to check again who is signed in.');
     await choose('ath-1', 'd-b');
     expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-1', decision_id: 'd-b', made_by_account_id: 'acct-b' })]);
   });
 
-  // What says the sign-in may have changed: the role session written again, or a check with no answer.
-  it.each<[string, () => void, boolean]>([
-    ['a session notice', () => { createPersistentRoleSession('coach'); }, false],
-    ['a check that fails', () => { window.dispatchEvent(new Event('focus')); }, true],
-  ])('while the account is checked again after %s, the panel shows no name or row and takes no log; the same account finds it as it was', async (_what, signal, fails) => {
+  // What says the sign-in may have changed, on this device: a notice. A check that then fails leaves it so.
+  it.each<[string, boolean]>([
+    ['a session notice', false],
+    ['a session notice and a check that fails', true],
+  ])('while the account is checked again after %s, the panel shows no name or row and takes no log; the same account finds it as it was', async (_what, fails) => {
     jest.useFakeTimers();
     let held: Array<() => void> | null = null;
     let failing = false;
@@ -4773,7 +4664,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     if (fails) failing = true;
     else held = [];
     await act(async () => {
-      signal();
+      announceSessionChange();
       await jest.advanceTimersByTimeAsync(0);
     });
     for (const named of [...screen.getAllByText(/Jordan P\./), screen.getByText('Row Name'), screen.getByLabelText('Decision behind this (optional)')]) expect(named).not.toBeVisible();
@@ -4798,9 +4689,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     jest.useFakeTimers();
     let hold = false;
     const fetchMock = mockFetch({ session: () => (hold ? new Promise<Response>(() => {}) : jsonResponse({ authenticated: true, account_id: 'acct-a' })) });
-    await act(async () => { await prepareSaveQueue(); });
+    await act(async () => { prepareSaveQueue(); await jest.advanceTimersByTimeAsync(0); });
     hold = true;
-    createPersistentRoleSession('coach');
+    announceSessionChange();
     await act(async () => {
       render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
       await jest.advanceTimersByTimeAsync(0);
@@ -4810,254 +4701,80 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(logPostCalls(fetchMock)).toHaveLength(0);
   });
 
-  it('a check made only because the page was returned to leaves the panel as it is', async () => {
+  // The gate writes the session again after each check of its own, every five minutes in view: the server has
+  // just named the same person, so an open panel stays open. Nor is a lost connection a change of person.
+  it.each<[string, () => void, boolean]>([
+    ['the page is returned to', () => { window.dispatchEvent(new Event('focus')); }, false],
+    ['the gate writes the same session again', () => { createPersistentRoleSession('coach'); }, false],
+    ['the page is returned to with no connection', () => { window.dispatchEvent(new Event('focus')); }, true],
+    ['the gate writes the same session again and the check then fails', () => { createPersistentRoleSession('coach'); }, true],
+  ])('%s: the panel stays usable, and a log made then waits for the check and goes under its own name', async (_what, happens, fails) => {
     jest.useFakeTimers();
-    let hold = false;
-    await renderKept(liveRun(), {
-      session: () => (hold ? new Promise<Response>(() => {}) : jsonResponse({ authenticated: true, account_id: 'acct-a' })),
+    let answers: 'yes' | 'later' | 'fails' = 'yes';
+    const held: Array<() => void> = [];
+    const { fetchMock } = await renderKept(liveRun(), {
+      session: () => {
+        if (answers === 'fails') return jsonResponse({}, false, 500);
+        return answers === 'later' ? new Promise<Response>((resolve) => { held.push(() => resolve(signedIn())); }) : signedIn();
+      },
+      runLogGet: () => runLog('Row Name'),
     });
     await openLog();
-    hold = true;
+    answers = fails ? 'fails' : 'later';
     await act(async () => {
-      window.dispatchEvent(new Event('focus'));
+      happens();
       await jest.advanceTimersByTimeAsync(0);
     });
     expect(saveQueueAccountConfirmed()).toBe(false);
-    expect(screen.getByLabelText('Athlete')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Log intervention' })).toBeEnabled();
+    expect(screen.getByText('Row Name')).toBeVisible();
+    expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
+    await logPair();
+    await wait(KEEP_WAIT_MS);
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    expect(screen.getByText(/One intervention is not saved yet/)).toBeVisible();
+    // Still no answer when it would be sent again: it stays kept.
+    await wait(RESEND_MS);
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    answers = 'yes';
+    await act(async () => {
+      for (const answerNow of held.splice(0)) answerNow();
+      await jest.advanceTimersByTimeAsync(2 * RESEND_MS);
+    });
+    expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-1', made_by_account_id: 'acct-a' })]);
+    expect(screen.getAllByText('logged').length).toBeGreaterThan(1);
   });
 
-  // Today's way: the first ask of who is signed in has no answer in time, so the log is not kept.
-  describe('a log that is not kept', () => {
-    const row = (extra: Record<string, unknown>) => ({
-      execution_id: 'exec-1', created_at: '2026-08-17T00:00:00.000Z', session_run_id: 'ssrun_1', protocol_id: 'proto-1', version: 1,
-      recorded_by_account_id: 'acct-a', started_by_account_id: 'acct-a', ...extra,
-    });
-    /** Taps a pair with the first ask still out, and stops with the read before the write out too. */
-    async function tapWithBeforeRead(handlers: Handlers, answers: () => Promise<void> = async () => {}) {
-      const asks: Array<(response: Response) => void> = [];
-      let before: ((response: Response) => void) | undefined;
-      let ask: () => Response | Promise<Response> = () => new Promise<Response>((resolve) => { asks.push(resolve); });
-      const { fetchMock } = await renderKept(liveRun(), {
-        ...handlers,
-        session: () => ask(),
-        logGet: () => (before ? handlers.logGet?.() ?? jsonResponse({ items: [] }) : new Promise<Response>((resolve) => { before = resolve; })),
-      });
-      await openLog();
-      await answers();
-      await logPair();
-      await wait(KEEP_WAIT_MS);
-      expect(before).toBeDefined();
-      return {
-        fetchMock,
-        answerAs: async (account: string) => {
-          ask = () => jsonResponse({ authenticated: true, account_id: account });
-          await act(async () => {
-            for (const answer of asks.splice(0)) answer(jsonResponse({ authenticated: true, account_id: account }));
-            await jest.advanceTimersByTimeAsync(0);
-          });
-        },
-        holdAsks: () => { ask = () => new Promise<Response>((resolve) => { asks.push(resolve); }); },
-        read: async () => {
-          await act(async () => {
-            before!(jsonResponse({ items: [] }));
-            await jest.advanceTimersByTimeAsync(0);
-          });
-        },
-      };
-    }
-
-    it('once the page knows who sent it, it goes with their name, and their own record after a lost answer is called logged; the next tap has a key of its own', async () => {
-      jest.useFakeTimers();
-      let key: unknown;
-      const page = await tapWithBeforeRead({
-        logPost: (body) => { key ??= body.request_key; return lost(); },
-        logGet: () => jsonResponse({ items: [row({ execution_id: 'exec-other', request_key: 'other-tab-key' }), row({ request_key: key })] }),
-      });
-      await page.answerAs('acct-a');
-      await page.read();
-      expect(logPostCalls(page.fetchMock)[0]).toMatchObject({ made_by_account_id: 'acct-a', request_key: key });
-      expect(screen.getByRole('alert')).toHaveTextContent('the server shows the intervention was logged.');
-      expect(screen.getAllByText('logged')).toHaveLength(1);
-      await logPair();
-      expect(logPostCalls(page.fetchMock)[1].request_key).not.toBe(key);
-    });
-
-    it.each<[string, Record<string, unknown>]>([
-      ['another account started', { started_by_account_id: 'acct-b', recorded_by_account_id: 'acct-a', version: 2 }],
-      ['the server does not say who started', { started_by_account_id: undefined, recorded_by_account_id: 'acct-a', version: 2 }],
-    ])('a record under its key that %s is not proof it was saved', async (_what, extra) => {
-      jest.useFakeTimers();
-      let key: unknown;
-      const page = await tapWithBeforeRead({
-        logPost: (body) => { key = body.request_key; return lost(); },
-        logGet: () => jsonResponse({ items: [row({ request_key: key, ...extra })] }),
-      });
-      await page.answerAs('acct-a');
-      await page.read();
-      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('found by its key without the setting this tap gave, it is not called logged as said', async () => {
-      jest.useFakeTimers();
-      let key: unknown;
-      const page = await tapWithBeforeRead({
-        logPost: (body) => { key = body.request_key; return lost(); },
-        logGet: () => jsonResponse({ items: [row({ request_key: key, trained_task_context_key: null, actual_start: null, decision_id: null })] }),
-      }, async () => { fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_floor' } }); });
-      await page.answerAs('acct-a');
-      await page.read();
-      expect(screen.getByRole('alert')).toHaveTextContent('was already logged for Jordan P. in this session');
-    });
-
-    it('a "Now" sent with no time, found by its key: said to be saved without a start', async () => {
-      jest.useFakeTimers();
-      let key: unknown;
-      const page = await tapWithBeforeRead({
-        logPost: (body) => { key = body.request_key; return lost(); },
-        logGet: () => jsonResponse({ items: [row({ request_key: key, actual_start: null })] }),
-      }, async () => { fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } }); });
-      await page.answerAs('acct-a');
-      jest.setSystemTime(Date.now() + 60_000);
-      await page.read();
-      expect(logPostCalls(page.fetchMock)[0].started_ms_ago).toBeNull();
-      expect(screen.getByRole('alert')).toHaveTextContent('saved without a start time');
-    });
-
-    it('refused as made by another account, it says the sign-in changed', async () => {
-      jest.useFakeTimers();
-      const page = await tapWithBeforeRead({ logPost: () => jsonResponse({ error: 'x', code: 'SAVE_MADE_BY_ANOTHER_ACCOUNT' }, false, 409) });
-      await page.answerAs('acct-a');
-      await page.read();
-      expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
-    });
-
-    it.each<[string, (page: Awaited<ReturnType<typeof tapWithBeforeRead>>) => Promise<void>]>([
-      ['the account changes', async (page) => {
-        await page.answerAs('acct-a');
-        await page.answerAs('acct-b');
-        await act(async () => {
-          window.dispatchEvent(new Event('focus'));
-          await jest.advanceTimersByTimeAsync(0);
-        });
-        expect(screen.getByLabelText('Athlete')).toBeInTheDocument();
-      }],
-      ['the sign-in may have changed and is being checked', async (page) => {
-        await page.answerAs('acct-a');
-        page.holdAsks();
-        await act(async () => {
-          createPersistentRoleSession('coach');
-          await jest.advanceTimersByTimeAsync(0);
-        });
-      }],
-      ['the sign-in may have changed before anyone was confirmed, and it is another account', async (page) => {
-        createPersistentRoleSession('coach');
-        await page.answerAs('acct-b');
-        expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
-      }],
-      ['another tab signs someone in before anyone was confirmed', async () => {
-        await act(async () => {
-          writeGymTabletSignedOutAt(Date.now());
-          window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_OUT_KEY }));
-          await jest.advanceTimersByTimeAsync(0);
-        });
-        expect(screen.getByLabelText('Athlete')).not.toBeVisible();
-      }],
-    ])('%s while the read before the write is out: nothing is sent, and the coach is told to check The Work', async (what, change) => {
-      jest.useFakeTimers();
-      const page = await tapWithBeforeRead({});
-      await change(page);
-      await page.read();
-      expect(logPostCalls(page.fetchMock)).toHaveLength(0);
-      // Closed while its words are hidden, and opened again: they are still to be read.
-      if (what.includes('may have changed and')) {
-        await tap('Done logging');
-        await openLog();
-      }
-      if (what !== 'the account changes') await page.answerAs(what.includes('another') ? 'acct-b' : 'acct-a');
-      expect(logPostCalls(page.fetchMock)).toHaveLength(0);
-      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-
-    it('hidden when the account then changes, those words are still there for whoever is confirmed', async () => {
-      jest.useFakeTimers();
-      const page = await tapWithBeforeRead({});
-      await page.answerAs('acct-a');
-      page.holdAsks();
-      await act(async () => {
-        createPersistentRoleSession('coach');
-        await jest.advanceTimersByTimeAsync(0);
-      });
-      await page.read();
-      await page.answerAs('acct-b');
-      expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
-      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-    });
-
-    it('a tap waiting to be kept when the sign-in changes before anyone was confirmed is not sent as the account that answers', async () => {
-      jest.useFakeTimers();
-      const asks: Array<(response: Response) => void> = [];
-      const { fetchMock } = await renderKept(liveRun(), { session: () => new Promise<Response>((resolve) => { asks.push(resolve); }) });
-      await openLog();
-      await logPair();
-      createPersistentRoleSession('coach');
-      await wait(0);
-      expect(asks).toHaveLength(2);
-      await act(async () => {
-        for (const answer of asks) answer(jsonResponse({ authenticated: true, account_id: 'acct-b' }));
-        await jest.advanceTimersByTimeAsync(0);
-      });
-      await wait(0);
-      expect(logPostCalls(fetchMock)).toHaveLength(0);
-      expect(screen.getByLabelText('Athlete')).toBeVisible();
-      expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
-    });
-
-    it('two people on a page that never learns who is signed in: the first one\'s record, found after the second one\'s lost answer, is not called theirs', async () => {
-      jest.useFakeTimers();
-      let key: unknown;
-      let posts = 0;
-      let recovery: 'fails' | 'answers' = 'fails';
-      const { fetchMock } = await renderKept(liveRun(), {
-        session: () => jsonResponse({}, false, 500),
-        // The first one's log is written, the second one's is answered with it; both answers are lost.
-        logPost: (body) => { key ??= body.request_key; posts += 1; return lost(); },
-        logGet: () => {
-          if (posts === 0) return jsonResponse({ items: [] });
-          return recovery === 'fails' ? jsonResponse({}, false, 500) : jsonResponse({ items: [row({ request_key: key })] });
-        },
-      });
-      await openLog();
-      await logPair();
-      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
-      recovery = 'answers';
-      await logPair();
-      const sent = logPostCalls(fetchMock);
-      expect(sent.map((post) => post.request_key)).toEqual([key, key]);
-      expect(sent[1].made_by_account_id).toBeUndefined();
-      expect(screen.getByRole('alert')).toHaveTextContent('No clear answer came back and the server could not be checked. Check The Work before logging it again.');
-      expect(screen.queryByText('logged')).toBeNull();
-    });
-  });
-
-  it('a pair key first sent on today\'s path that replays the last person\'s log is theirs: the next account\'s log is sent again under its own key, and written', async () => {
+  it('an account that changes while the gate hides the page: none of the last one\'s names or picks come back with it', async () => {
     jest.useFakeTimers();
-    let checks = 0;
+    let account = 'acct-a';
+    mockFetch({
+      session: () => jsonResponse({ authenticated: true, account_id: account }),
+      athletes: () => jsonResponse({ items: [account === 'acct-a' ? { athlete_id: 'ath-9', full_name: 'Only Theirs' } : { athlete_id: 'ath-1', full_name: 'Jordan P.' }] }),
+    });
+    const onSettled = jest.fn();
+    const onRunGone = jest.fn();
+    const page = (mode: 'visible' | 'hidden') => <Activity mode={mode}><SessionScriptLiveDelivery initialRun={liveRun()} onSettled={onSettled} onRunGone={onRunGone} /></Activity>;
+    const show = async (draw: () => void) => { await act(async () => { draw(); await jest.advanceTimersByTimeAsync(0); }); };
+    let rerender: (ui: ReactElement) => void = () => {};
+    await show(() => { ({ rerender } = render(page('visible'))); });
+    await openLog();
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-9' } });
+    await show(() => rerender(page('hidden')));
+    account = 'acct-b';
+    await show(() => { window.dispatchEvent(new Event('focus')); });
+    await show(() => rerender(page('visible')));
+    expect(screen.queryByText('Only Theirs')).toBeNull();
+    expect(screen.getByText('Jordan P.')).toBeInTheDocument();
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+  });
+
+  it('a pair key that replays another account\'s log is theirs: this account\'s log is sent again under its own key, and written', async () => {
+    jest.useFakeTimers();
     let firstKey: unknown;
     const { fetchMock } = await renderKept(liveRun(), {
-      // The page cannot tell who is signed in at first, so the first log goes today's way.
-      session: () => {
-        checks += 1;
-        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
-      },
+      session: () => jsonResponse({ authenticated: true, account_id: 'acct-b' }),
       logPost: (body) => {
-        if (firstKey === undefined) {
-          // Today's path: it reached the server and wrote the last person's log; the answer was lost.
-          firstKey = body.request_key;
-          return lost();
-        }
+        firstKey ??= body.request_key;
         if (body.request_key === firstKey) {
           return jsonResponse({ item: { execution_id: 'exec-a', created_at: '2026-08-17T00:00:00.000Z', recorded_by_account_id: 'acct-a', version: 1 }, replayed: true });
         }
@@ -5066,60 +4783,41 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await logPair();
-    expect(logPostCalls(fetchMock)[0].made_by_account_id).toBeUndefined();
-    // Someone else, now known to the page, logs the same pair.
-    await logPair();
-    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
-    expect(logPostCalls(fetchMock)).toHaveLength(1);
-    await logPair();
     await wait(RESEND_MS);
     const posted = logPostCalls(fetchMock);
-    expect(posted).toHaveLength(3);
-    expect(posted[1]).toEqual(expect.objectContaining({ request_key: firstKey, made_by_account_id: 'acct-b' }));
-    expect(posted[2]).toEqual(expect.objectContaining({ made_by_account_id: 'acct-b' }));
-    expect(posted[2].request_key).not.toBe(firstKey);
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toEqual(expect.objectContaining({ request_key: firstKey, made_by_account_id: 'acct-b' }));
+    expect(posted[1]).toEqual(expect.objectContaining({ made_by_account_id: 'acct-b' }));
+    expect(posted[1].request_key).not.toBe(firstKey);
     expect(screen.getAllByText('logged')).toHaveLength(1);
   });
 
-  it('a pair key that holds another account\'s log with other answers: the next account\'s log is written under its own key, never called already logged', async () => {
+  it('a pair key that holds another account\'s log with other answers: this account\'s log is written under its own key, never called already logged', async () => {
     jest.useFakeTimers();
-    let checks = 0;
     let firstKey: unknown;
     const { fetchMock } = await renderKept(liveRun(), {
-      session: () => {
-        checks += 1;
-        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
-      },
+      session: () => jsonResponse({ authenticated: true, account_id: 'acct-b' }),
       logPost: (body) => {
-        if (firstKey === undefined) {
-          firstKey = body.request_key;
-          return lost();
-        }
+        firstKey ??= body.request_key;
         if (body.request_key === firstKey) return jsonResponse({ error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, false, 409);
         return jsonResponse({ item: { execution_id: 'exec-b', created_at: '2026-08-17T00:00:00.000Z', recorded_by_account_id: 'acct-b' } });
       },
       logGet: () => jsonResponse({
-        items: checks <= 2 ? [] : [{
+        items: firstKey === undefined ? [] : [{
           execution_id: 'exec-a', created_at: '2026-08-17T00:00:00.000Z', session_run_id: 'ssrun_1', protocol_id: 'proto-1',
           recorded_by_account_id: 'acct-a', version: 1, request_key: firstKey,
         }],
       }),
     });
     await openLog();
-    await logPair();
-    await logPair();
-    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
-    expect(logPostCalls(fetchMock)).toHaveLength(1);
     fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_floor' } });
     await logPair();
     await wait(RESEND_MS);
     const posted = logPostCalls(fetchMock);
-    expect(posted).toHaveLength(3);
-    expect(posted[1].request_key).toBe(firstKey);
-    expect(posted[2]).toMatchObject({ made_by_account_id: 'acct-b', trained_task_context_key: 'context:open_floor' });
-    expect(posted[2].request_key).not.toBe(firstKey);
+    expect(posted).toHaveLength(2);
+    expect(posted[0].request_key).toBe(firstKey);
+    expect(posted[1]).toMatchObject({ made_by_account_id: 'acct-b', trained_task_context_key: 'context:open_floor' });
+    expect(posted[1].request_key).not.toBe(firstKey);
     expect(screen.queryByText(/was already logged/)).toBeNull();
     expect(screen.getAllByText('logged')).toHaveLength(1);
   });
@@ -5131,40 +4829,28 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     ['refused for its other answers', () => jsonResponse({ error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, false, 409)],
   ])('a pair key that holds another account\'s log, corrected since, and %s: this account\'s log is still written, under its own key', async (_what, refusal) => {
     jest.useFakeTimers();
-    let checks = 0;
     let firstKey: unknown;
     const corrected = () => ({
       execution_id: 'exec-a2', created_at: '2026-08-17T00:00:00.000Z', session_run_id: 'ssrun_1', protocol_id: 'proto-1',
       version: 2, recorded_by_account_id: 'acct-b', started_by_account_id: 'acct-a', request_key: firstKey,
     });
     const { fetchMock } = await renderKept(liveRun(), {
-      session: () => {
-        checks += 1;
-        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
-      },
+      session: () => jsonResponse({ authenticated: true, account_id: 'acct-b' }),
       logPost: (body) => {
-        if (firstKey === undefined) {
-          firstKey = body.request_key;
-          return lost();
-        }
+        firstKey ??= body.request_key;
         if (body.request_key === firstKey) return refusal() ?? jsonResponse({ item: corrected(), replayed: true });
         return jsonResponse({ item: { execution_id: 'exec-b', created_at: '2026-08-17T00:00:00.000Z', recorded_by_account_id: 'acct-b', started_by_account_id: 'acct-b', version: 1 } });
       },
-      logGet: () => jsonResponse({ items: checks <= 2 ? [] : [corrected()] }),
+      logGet: () => jsonResponse({ items: firstKey === undefined ? [] : [corrected()] }),
     });
     await openLog();
     await logPair();
-    await logPair();
-    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
-    expect(logPostCalls(fetchMock)).toHaveLength(1);
-    await logPair();
     await wait(RESEND_MS);
     const posted = logPostCalls(fetchMock);
-    expect(posted).toHaveLength(3);
-    expect(posted[1].request_key).toBe(firstKey);
-    expect(posted[2].made_by_account_id).toBe('acct-b');
-    expect(posted[2].request_key).not.toBe(firstKey);
+    expect(posted).toHaveLength(2);
+    expect(posted[0].request_key).toBe(firstKey);
+    expect(posted[1].made_by_account_id).toBe('acct-b');
+    expect(posted[1].request_key).not.toBe(firstKey);
     expect(screen.queryByText(/was already logged/)).toBeNull();
     expect(screen.getAllByText('logged')).toHaveLength(1);
   });
@@ -5315,117 +5001,32 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.getByText(/This page is checking who is signed in/)).toBeInTheDocument();
   });
 
-  it('a panel used while the page could not tell who is signed in is emptied for the first account it does confirm', async () => {
-    jest.useFakeTimers();
-    let known = false;
-    const { fetchMock } = await renderKept(liveRun(), {
-      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-b' }) : jsonResponse({}, false, 500)),
-      logPost: () => jsonResponse({ item: { execution_id: 'exec-1', created_at: 'x', actual_start: '2026-08-17T00:00:00.000Z' }, replayed: true }),
-    });
-    await openLog();
-    fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } });
-    await logPair();
-    expect(screen.getByText(/was already logged for Jordan P\./)).toBeInTheDocument();
-    const lists = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('athletes/list')).length;
-    expect(lists()).toBe(1);
-    known = true;
-    await act(async () => {
-      createPersistentRoleSession('coach');
-      await jest.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByText(/was already logged/)).toBeNull();
-    // It may be the same coach, so that there was something to check is still said, naming nobody.
-    expect(screen.getByRole('alert')).toHaveTextContent('may not have been saved. Check The Work before logging it again.');
-    expect(screen.queryByText('logged')).toBeNull();
-    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
-    expect(lists()).toBe(2);
-  });
-
-  it.each([[true], [false]])('emptied that way with a log still unanswered (%s), the line is there only for that log, and the late answer changes nothing', async (sent) => {
-    jest.useFakeTimers();
-    let known = false;
-    let land: ((response: Response) => void) | undefined;
-    await renderKept(liveRun(), {
-      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-b' }) : jsonResponse({}, false, 500)),
-      logPost: () => new Promise<Response>((resolve) => { land = resolve; }),
-    });
-    await openLog();
-    fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } });
-    if (sent) await logPair();
-    known = true;
-    await act(async () => {
-      createPersistentRoleSession('coach');
-      await jest.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByText(/may not have been saved/) !== null).toBe(sent);
-    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
-    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
-    await act(async () => {
-      land?.(jsonResponse({ item: { execution_id: 'exec-1', created_at: 'x', actual_start: '2026-08-17T00:00:00.000Z' }, replayed: true }));
-      await jest.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.queryByText(/was already logged/)).toBeNull();
-    expect(screen.queryByText('logged')).toBeNull();
-    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('proto-1');
-  });
-
-  it('words about a tap that was never sent do not become a log to check', async () => {
-    jest.useFakeTimers();
-    let known = false;
-    const { fetchMock } = await renderKept(liveRun(), {
-      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-a' }) : jsonResponse({}, false, 500)),
-    });
-    await openLog();
-    await tap('Log intervention');
-    expect(screen.getByRole('alert')).toHaveTextContent('Pick an athlete and a protocol first.');
-    known = true;
-    await act(async () => {
-      createPersistentRoleSession('coach');
-      await jest.advanceTimersByTimeAsync(0);
-    });
-    expect(logPostCalls(fetchMock)).toHaveLength(0);
-    expect(screen.queryByText(/may not have been saved/)).toBeNull();
-  });
-
   it('a tap refused because the sign-in went keeps saying it was not logged once the next account is confirmed', async () => {
     jest.useFakeTimers();
-    let answer: () => Response = () => jsonResponse({}, false, 500);
-    const { fetchMock } = await renderKept(liveRun(), { session: () => answer() });
+    let answer: ((response: Response) => void) | undefined;
+    let who: () => Response | Promise<Response> = signedIn;
+    const { fetchMock } = await renderKept(liveRun(), { session: () => who() });
     await openLog();
-    answer = () => jsonResponse({ authenticated: false });
-    await logPair();
-    expect(screen.getByRole('alert')).toHaveTextContent('the sign-in on this page changed. Log it again.');
-    answer = () => jsonResponse({ authenticated: true, account_id: 'acct-b' });
+    who = () => new Promise<Response>((resolve) => { answer = resolve; });
     await act(async () => {
       window.dispatchEvent(new Event('focus'));
       await jest.advanceTimersByTimeAsync(0);
     });
+    await logPair();
+    who = () => jsonResponse({}, false, 500);
+    await act(async () => {
+      answer!(jsonResponse({ authenticated: false }));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('this page had to check again who is signed in. Log it again.');
+    who = () => jsonResponse({ authenticated: true, account_id: 'acct-b' });
+    await wait(RESEND_MS);
     expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent('the sign-in on this page changed. Log it again.');
+    expect(screen.getByRole('alert')).toHaveTextContent('this page had to check again who is signed in. Log it again.');
     expect(logPostCalls(fetchMock)).toHaveLength(0);
   });
 
-  it('a sign that the sign-in changed before the first check has answered: whoever is confirmed finds the panel empty', async () => {
-    jest.useFakeTimers();
-    const asks: Array<(response: Response) => void> = [];
-    await renderKept(liveRun(), { session: () => new Promise<Response>((resolve) => { asks.push(resolve); }) });
-    await openLog();
-    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
-    await act(async () => {
-      createPersistentRoleSession('coach');
-      await jest.advanceTimersByTimeAsync(0);
-    });
-    expect(asks.length).toBeGreaterThan(1);
-    for (const answer of asks) {
-      await act(async () => {
-        answer(jsonResponse({ authenticated: true, account_id: 'acct-a' }));
-        await jest.advanceTimersByTimeAsync(0);
-      });
-    }
-    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
-  });
-
-  it('a known account whose re-check fails once as the console opens is not an unnamed one: its lists are hidden, not emptied, until it is confirmed again', async () => {
+  it('a known account whose re-check fails once as the console opens is still known: its lists are read once and shown', async () => {
     jest.useFakeTimers();
     let fails = false;
     mockFetch({ session: () => (fails ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-a' })) });
@@ -5440,8 +5041,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await jest.advanceTimersByTimeAsync(0);
     });
     await openLog();
-    expect(screen.getByLabelText('Athlete')).not.toBeVisible();
-    expect(screen.getByRole('button', { name: 'Log intervention' })).toBeDisabled();
+    expect(screen.getByLabelText('Athlete')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Log intervention' })).toBeEnabled();
     const lists = () => (global.fetch as jest.Mock).mock.calls.filter((call) => String(call[0]).includes('/api/pilot/athletes/list')).length;
     expect(lists()).toBe(1);
     fails = false;
@@ -5473,23 +5074,23 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await wait(0);
     expect(logPostCalls(fetchMock)).toHaveLength(0);
     expect(screen.queryByText('logged')).toBeNull();
-    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: this page had to check again who is signed in. Log it again.');
   });
 
-  it('a log sent today\'s way whose answer comes after a drop puts no name on the next person\'s screen', async () => {
+  it('a log whose answer comes after a drop puts no name on the next person\'s screen', async () => {
     jest.useFakeTimers();
-    let checks = 0;
+    let account = 'acct-a';
     let land: (response: Response) => void = () => {};
+    let sent = false;
     await renderKept(liveRun(), {
-      session: () => {
-        checks += 1;
-        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
-      },
-      logPost: () => new Promise<Response>((resolve) => { land = resolve; }),
+      session: () => jsonResponse({ authenticated: true, account_id: account }),
+      logPost: () => new Promise<Response>((resolve) => { sent = true; land = resolve; }),
     });
     await openLog();
     fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } });
     await logPair();
+    expect(sent).toBe(true);
+    account = 'acct-b';
     await act(async () => {
       clearRoleSession();
       await jest.advanceTimersByTimeAsync(0);
@@ -5508,20 +5109,13 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
 
   it('a log sent again under its own key after replaying another account\'s log is found by that key, not the pair\'s', async () => {
     jest.useFakeTimers();
-    let checks = 0;
     let firstKey: unknown;
     let ownKey: unknown;
     let ownSends = 0;
     const { fetchMock } = await renderKept(liveRun(), {
-      session: () => {
-        checks += 1;
-        return checks <= 2 ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-b' });
-      },
+      session: () => jsonResponse({ authenticated: true, account_id: 'acct-b' }),
       logPost: (body) => {
-        if (firstKey === undefined) {
-          firstKey = body.request_key;
-          return lost();
-        }
+        firstKey ??= body.request_key;
         if (body.request_key === firstKey) {
           return jsonResponse({ item: { execution_id: 'exec-a', created_at: '2026-08-17T00:00:00.000Z', recorded_by_account_id: 'acct-a', version: 1 }, replayed: true });
         }
@@ -5539,12 +5133,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await logPair();
-    await logPair();
-    expect(logPostCalls(fetchMock)).toHaveLength(1);
-    await logPair();
     await wait(RESEND_MS);
     await wait(RESEND_MS);
-    expect(logPostCalls(fetchMock)).toHaveLength(4);
+    expect(logPostCalls(fetchMock)).toHaveLength(3);
     expect(ownSends).toBe(2);
     expect(screen.getAllByText('logged')).toHaveLength(1);
   });
@@ -5584,7 +5175,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.queryByText('logged')).toBeNull();
   });
 
-  it('a kept log reads no ledger before it is sent: the before picture is only today\'s way', async () => {
+  it('a kept log reads no ledger before it is sent: there is no before picture to take', async () => {
     jest.useFakeTimers();
     const { fetchMock } = await renderKept(liveRun(), {});
     await openLog();

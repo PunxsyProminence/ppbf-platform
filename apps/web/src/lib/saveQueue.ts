@@ -1,6 +1,7 @@
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/src/lib/apiBase';
 import { SIGNED_OUT_KEY, readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 /*
  * THE KEPT-SAVE QUEUE (W4 item 7; OD-2026-11-21-006: OW27-34 A, "In the open page; dropped at
@@ -470,8 +471,6 @@ function learnAccount(again = false): Promise<string | null> {
       }
       if (answer === 'unreachable') {
         if (rechecking) {
-          doubted = true;
-          notify();
           recheckLater();
         }
         return accountId;
@@ -495,7 +494,14 @@ function install(): void {
     }
     // No mark since: a page read its session again, or someone signed in by a path that writes no
     // mark. Only a count shows until the account is confirmed; another account or nobody drops
-    // everything; an ask that cannot answer is asked again every 15 seconds.
+    // everything; an ask that cannot answer is asked again every 15 seconds. No doubt by itself: the page's
+    // gate writes the session again each time the server has named the same person, and a sign-in on this
+    // device clears it, leaves a mark or sends the notice below.
+    recheck();
+  });
+  // Somebody said that who is signed in may be changing (this tab or another): that is a doubt until the
+  // account is confirmed, however many checks fail first.
+  subscribeSessionChange(() => {
     doubted = true;
     recheck();
   });
@@ -512,10 +518,7 @@ function install(): void {
   window.addEventListener('storage', (event) => {
     if (boundaryNewer()) dropAll();
     // Before any account is confirmed there is nothing to drop, but the first answer may be someone else's.
-    else if (!holding && event.key === SIGNED_OUT_KEY) {
-      doubted = true;
-      recheck();
-    }
+    else if (!holding && event.key === SIGNED_OUT_KEY) recheck();
   });
   window.addEventListener('online', () => {
     if (rechecking) void learnAccount(true);
@@ -524,11 +527,10 @@ function install(): void {
   });
 }
 
-/** Called by a screen that keeps saves, when it opens: learns who is signed in. Settles once that ask is
- * over (saveQueueHoldsAccount says whether it said). */
-export async function prepareSaveQueue(): Promise<void> {
+/** Called by a screen that keeps saves, when it opens: learns who is signed in. */
+export function prepareSaveQueue(): void {
   install();
-  await learnAccount();
+  void learnAccount();
 }
 
 function msSinceMade(entry: Entry): number {
@@ -810,8 +812,9 @@ export function saveQueueHoldsAccount(): boolean {
   return accountId !== null;
 }
 
-/** True while the account is being checked again after a sign that it may have changed, or after a check
- * that could not answer: a screen then hides what it holds for the last account and takes no new save. */
+/** True while the account is being checked again after a notice that it may have changed: a screen then
+ * hides what it holds for the last account and takes no new save. A check that could not answer is no such
+ * sign: with no connection nobody else can sign in here, and a save made then is checked before it is sent. */
 export function saveQueueAccountInDoubt(): boolean {
   return rechecking && doubted;
 }

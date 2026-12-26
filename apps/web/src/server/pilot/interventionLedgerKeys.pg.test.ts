@@ -762,7 +762,7 @@ test("a start for one athlete under another's protocol is not found, and reads n
 describe("a key that names another athlete's record", () => {
   const theirProtocol = async () => (await fileProtocol({ athlete_id: TEAMMATE })).body.item?.protocol_id;
 
-  test('the caller may not see: the same not-found as any record out of reach, with only whose it is read', async () => {
+  test('the caller may not see: the same not-found as any record out of reach, with only whose it is read, and nothing written; an unused key starts a record', async () => {
     const request_key = randomUUID();
     expect((await start({ request_key, trained_task_context_key: OPEN_SPARRING })).status).toBe(200);
     const protocol_id = await theirProtocol();
@@ -775,6 +775,13 @@ describe("a key that names another athlete's record", () => {
       expect([answer.status, answer.body]).toEqual([missing.status, missing.body]);
       expect(answer.status).toBe(404);
       expect(keyed).toEqual(['select athlete_id from pilot.intervention_executions where organization_id = $1 and request_key = $2']);
+      // The same request with a key nobody has used starts a record: the two answers cannot be alike while a
+      // key names one record. The occupied key still names only the first one's.
+      const unused = randomUUID();
+      const fresh = await start({ request_key: unused, athlete_id: TEAMMATE, protocol_id });
+      expect([fresh.status, fresh.body.replayed]).toEqual([200, undefined]);
+      const { rows } = await db.query('select request_key, athlete_id from pilot.intervention_executions where organization_id = $1 and request_key = any($2::text[])', [ORG, [request_key, unused]]);
+      expect(rows.map((row) => [row.request_key, row.athlete_id]).sort()).toEqual([[request_key, ATHLETE], [unused, TEAMMATE]].sort());
     } finally {
       await db.query('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
     }
