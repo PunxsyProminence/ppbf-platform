@@ -179,7 +179,7 @@ The behaviour name a coach reads should say the same thing in words, for example
 
 | Table or column | Holds |
 |---|---|
-| `pilot.behaviour_observations_drafts` | Gym, draft id, athlete, behaviour name, video id, clip hash, rule and version, model name and hash, precision and runtime, `crop_from`, ontology version, run file hash, `chances_from`, `synthetic`, the day the clip was filmed, context, task, who made it and when, `closed_at`, `stopped_at`, `withdrawn_at`, `deidentified_at` |
+| `pilot.behaviour_observations_drafts` | Gym, draft id, athlete, behaviour name, video id, clip hash, rule and version, model name and hash, precision and runtime, `crop_from`, `altered`, ontology version, run file hash, `chances_from`, `synthetic`, the day the clip was filmed, context, task, who made it and when, `closed_at`, `stopped_at`, `withdrawn_at`, `deidentified_at` |
 | `pilot.behaviour_observations_draft_chances` | Draft, chance number, the three times, the model's reading |
 | `pilot.behaviour_observations`: `draft_id`, `draft_chance` | Both null on every report made without a draft; both set on one made from a draft |
 
@@ -203,11 +203,11 @@ The behaviour name a coach reads should say the same thing in words, for example
 3. **A registered clip.** M2 prints the SHA-256 of each clip as it generates it, and a small reviewed PR adds those hashes to a list in the app's code. The server works out the stored video's own hash and refuses one that is not on the list. **The test that matters most:** an unregistered clip is refused even when its run file says synthetic.
 4. **The run file** says synthetic, with times from the generator.
 
-No single setting or claim opens it. Opening any of them to real film is slice 10's PR.
+No single setting or claim opens it. Slice 10's PR opens them for daily use. Phase E, if the owner approves it, gets a separate door in its own PR, which runs the model on the approved footage only and can make no draft, report or tier.
 
-**Closing.** A coach can always close an open draft. If fewer than two coaches have read it, Close asks first: a clip closed early can never be read by a pair.
+**Closing.** A coach can always close an open draft. Closing checks consent and the video again, in its own transaction, before any tap is released; if either fails, the draft is stopped instead. If fewer than two coaches have read it, Close asks first: a clip closed early can never be read by a pair.
 
-**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made **stay held back**. Closing a stopped draft does not release them. What becomes of them is Q5, and nothing here decides it.
+**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made **stay held back**. Closing a stopped draft does not release them, and a test pins "stopped, then closed". What becomes of them is Q5, and nothing here decides it.
 
 **A tap** goes through `recordBehaviourObservation`, which gains one input beside `windowChance`: a draft and a chance.
 
@@ -264,7 +264,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 |---|---|---|
 | M1 (queue item 20, ALGO-POSE-CONTRACT-05) | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Confirm or answer N1 to N8 | nothing |
 | M2 | One command that makes the test clips, in a format browsers play (H.264 MP4, or VP8 or VP9 WebM), with a truth file; one that runs the model and writes the run files. It prints each clip's hash for lock 3. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
-| M3 | A person finder: where the athlete is in the picture. The synthetic clips use the true points for the crop; real film needs this. Answer N6 and N10. Not designed here | the GPU test |
+| M3 | A person finder: where the athlete is in the picture. The synthetic clips use the true points for the crop; real film needs this. **Synthetic clips only until Q1, Q2, Q3 and Q5 are answered.** Answer N6 and N10. Not designed here | the GPU test |
 
 **In the app**
 
@@ -272,10 +272,10 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 |---|---|---|---|---|---|
 | 1 | Run file reader and the first rule: pure, no database, no route | `pilot/poseDrafts/runFile.ts`, `rules.ts` (new) | 250 | NONE | nothing |
 | 2 | Storage: two tables, two columns, guards, runner, purge, privacy entries | new `infra/` file and runner; `pilot-cleanup-deleted-data.mjs`; `privacyTiers.ts`; registration files | 400 | `pilot:apply-behaviour-drafts` (proposed name) | #3081 (holds `privacyTiers.ts`) |
-| 3a | The writer takes a draft chance; open drafts are hidden from the reports list and the tiers; the ladder's mark and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
+| 3a | The writer takes a draft chance; taps in open or stopped drafts are hidden from the reports list and the tiers; the ladder's mark (which carries `closed_at` and `stopped_at`) and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
 | 3b | Make, read, tap, close and withdraw a draft, with the refusals, the four locks and the video hash of section 5.4 | `pilot/behaviourDrafts.ts` (new); `videoDestination.ts` | 400 | NONE | 1, 3a |
 | 3c | Register M2's clip hashes | the list of lock 3 | 20 | NONE | 3b, M2 |
-| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open draft | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b |
+| 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw. The Film Study proposals read leaves out a video with an open or stopped draft | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b |
 | 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. While a draft is open, every AI note on that video is hidden. A box for when it was filmed, day and time, beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
 | 6 | Chain proof on real Postgres: the positive control of section 7.2, from run file to `emerging`; and every refusal | new `.pg.test.ts` | 50, plus tests | NONE | 3b, 4 |
 | — | **The GPU test (section 7)**; queue item 18, ALGO-GPU-TEST-READY | none | | | M1, M2, 1 to 6 on staging |
@@ -289,8 +289,8 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 | 7a | On-device running with onnxruntime-web, and its timing. Touches `web/next.config.ts`. **Synthetic clips only, behind the four locks of section 5.4** | 300 | the GPU test; N8 |
 | 7b | Preparing frames and reading the points out, the same way as on the PC. **Synthetic clips only, behind the four locks** | 300 | 7a; N1 to N3, N7 |
 | 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5; **Q1, Q2, Q3 and Q5 answered (section 9)** |
-| 9 | Accuracy view: the model against the coaches' blind readings, as counts. It reads drafts only, so the same locks hold it to synthetic clips. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
-| E | **A real-footage accuracy evaluation.** Its own phase, with its own plan and **its own yes from the owner**. It measures the model on real film and feeds nothing: no draft, no report, no tier. Not designed here | not sized | 7b, 8, M3; **Q1, Q2, Q3 and Q5 answered** |
+| 9 | Accuracy view: the model against the coaches' blind readings, as counts. It reads drafts only, so the same locks hold it to synthetic clips, and it leaves out chances altered on purpose. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
+| E | **A real-footage accuracy evaluation.** Its own phase, with its own plan and **its own yes from the owner**. It measures the model on real film and feeds nothing: no draft, no report, no tier. It does not open the locks; its own PR gives it a separate door. Not designed here | not sized | 7b, 8, M3; **Q1, Q2, Q3 and Q5 answered** |
 | 10 | Open the locks to real film for daily use, and accept punch times marked by a coach | 50 | E passed, and every condition in section 9 |
 
 **Roles proposed.** Reading, tapping and closing: the windows route's own list, coach, organization admin and admin (`api/coach/behaviour-windows/route.ts:22`). Making or withdrawing a draft: organization admin only, as for the training export.
@@ -324,7 +324,7 @@ If one person plays every account, it still tests the chain. It does not test bl
 
 ### 7.1 Before starting (App Overwatch)
 
-1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied, the test gym and athlete named (lock 2) and the clips' hashes registered (lock 3).
+1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied, the test gym and athlete named (lock 2). M2 has made the three clips once, and slice 3c has registered their hashes (lock 3).
 2. The positive control below is green in CI at the version on staging.
 3. On staging, all invented: one adult athlete with their own signed media consent covering video, two coach accounts, and one organization admin with a Microsoft sign-in.
 4. The pattern bar and the calibration bar are in force there: the admin puts them in force on `/admin/learning-policies` (audit, A3). The staging sign-in notes are in `docs/current/STAGING_DEV_SIGN_IN.md`.
@@ -334,7 +334,7 @@ If one person plays every account, it still tests the chain. It does not test bl
 
 **Three synthetic clips of twelve jabs each,** from M2's command, H.264 in MP4 so that a browser plays them. In 30 of the 36 the rear glove is at or above the chin. In jabs 3, 8, 15, 20, 27 and 31 it is not: two in each clip.
 
-**Filmed times are exact instants,** written into the truth file when the clips are made: for example 18:00 UTC on three gym days, the first and last at least 7 days apart, the last no later than yesterday. The session day comes from `gymDayIso`.
+**Filmed times are exact instants,** written into the truth file when the clips are made: for example 18:00 UTC on three gym days, the first and last at least 7 days apart, the last no later than yesterday. They must also be within the last 84 days on the day of the test, or the evidence is too old to count (`pilot/learningPolicyApprovedV1.ts:29`). The session day comes from `gymDayIso`.
 
 **The positive control** is a fixed fixture in slice 6: the same 36 chances, fixed instants, a fixed review day, and both coaches answering as the truth does. It must give `emerging`, every run. It meets the whole approved bar (`pilot/learningPolicyApprovedV1.ts:29-39, :84-89`; `pilot/patterns/tiers.ts:414-431`):
 
@@ -355,23 +355,23 @@ It shows the chain can reach a tier, so a different result in 7.3 is about the t
 
 | # | Who | Do | Pass | Fail |
 |---|---|---|---|---|
-| 1 | You | Run M2's clip command | Three clips that play, a truth file with their filmed times, and three hashes | Anything missing: stop, tell App Overwatch |
+| 1 | You | Run M2's check command on the three clips already made. Do not make them again: new files have new hashes and lock 3 would refuse them | Three clips play, the truth file has their filmed times, and all three hashes are on the registered list | Anything missing or not on the list: stop, tell App Overwatch |
 | 2 | You | Run M2's model command, fp32 | It prints the evidence below: the GPU's name from the driver, every node on the GPU provider, and "no CPU fall-back". Three original run files | Any node on the CPU, or no evidence printed: the GPU was not shown to do the work. Stop |
 | 3 | You | Read the summary that command prints: the model's reading of each jab against the truth, and where the crop came from | It prints, and at least 30 of 36 are not "cannot tell" (30 is a PROPOSAL for this test only) | Fewer: the model side has work to do first. How many are *right* is noted, not passed or failed: no acceptance test exists yet |
 | 4 | You, as admin | On the Film Study capture page, choose each clip for the invented athlete and enter its filmed day and time from the truth file | Three videos listed | The page refuses one |
 | 5 | You | Wait for the upload scan | All three play | One is still held after an hour, or is refused: stop, tell App Overwatch. Whether the scan accepts a synthetic clip is not known |
-| 6 | You, as admin | Make a draft from each run file | Three drafts of twelve chances, and the pattern review still shows nothing for this behaviour | The pattern review shows a reading |
+| 6 | You, as admin | Make three drafts: from the first two original run files, and from the altered copy of the third | Three drafts of twelve chances, and the pattern review still shows nothing for this behaviour | The pattern review shows a reading |
 | 7 | Coach 1 | Read all three drafts. Tap every chance, going by your own eyes | No model reading, and no AI note on the clip, anywhere | One is visible |
 | 8 | Coach 2 | The same, without having seen the run files or coach 1's taps | No model reading, and nothing of coach 1 | Either is visible |
 | 9 | You | Look at the pattern review before closing | Still nothing | Anything: open drafts must not count |
 | 10 | A coach | Close the drafts | The model's readings appear beside your own and match step 3's summary, except the two altered jabs the command listed (below), which show as disagreements. Tapping stops | Any other reading differs from the summary, or a tap is still taken |
-| 11 | A coach | Open the pattern review on `/coach/passbook` for yesterday | The level the whole approved bar gives for the taps made. `emerging` if they meet all of it, as the control does | A level the bar does not support, or none when every part is met. If a part is not met, the page says which (`web/components/BehaviourPatternReview.tsx:66-73`): that is a true result about these taps, not a broken chain |
+| 11 | A coach | Open the pattern review on `/coach/passbook` for yesterday | The level the whole approved bar gives for the taps made. `emerging` if they meet all of it, as the control does | A level the bar does not support, or none when every part is met. If a part is not met, the page says which (`web/components/BehaviourPatternReview.tsx:66-73`). If it says readings are unverified, the two coaches did not agree well enough, or on enough chances, to be calibrated, and the other needs it lists do not apply. Either is a true result about these taps, not a broken chain |
 | 12 | App Overwatch | Look at one stored report | It names its draft and chance, and the coach | Either is missing |
 | 13 | The invented athlete | Sign in and look around | Nothing about the drafts or reports | Anything is shown |
 
 **The evidence for step 2.** A run file saying "GPU" is a claim. ONNX Runtime gives parts of a model to the CPU when the GPU provider does not support them. So the command does three things, from ONNX Runtime's own source (github.com/microsoft/onnxruntime, `main`, read 2026-12-26):
 
-- It turns the fall-back off: with `session.disable_cpu_ep_fallback` set to `1`, the session fails to start if any node cannot run on the GPU provider (`onnxruntime_session_options_config_keys.h:392-405`). If the model cannot start that way, that is reported, and the test does not pass.
+- It turns the fall-back off: with `session.disable_cpu_ep_fallback` set to `1`, the session fails to start if any node cannot run on the GPU provider (`onnxruntime_session_options_config_keys.h:392-405`). The CPU provider must not be added by name, or the session also fails. If the model cannot start that way, the command runs once more with the fall-back on, only to print which nodes went to the CPU. The test has not passed, and App Overwatch decides what to do.
 - It turns profiling on and lists the provider of every node that ran, from the profile's `provider` field (`onnxruntime/core/framework/sequential_executor.cc:427`).
 - It prints the GPU's name as the driver gives it.
 
@@ -379,7 +379,7 @@ It shows the chain can reach a tier, so a different result in 7.3 is about the t
 
 **Optional, for `pattern`:** five clips of eight jabs, in 6 of the 40 the glove below the chin, over at least 14 days, with two different answers to "what they are doing".
 
-**Afterwards:** reports are never deleted by hand (`infra/pilot_slice_postgres_learning_loop_migration.sql:194-201`). The invented athlete stays, or goes through the normal purge.
+**Afterwards:** reports are never deleted by hand (`infra/pilot_slice_postgres_learning_loop_migration.sql:194-201`). The invented athlete stays, or goes through the normal purge. To run A again, use another invented athlete named in lock 2: a clip that has been read cannot be drafted twice for the same one.
 
 ### 7.4 What was tried on the engine
 
@@ -413,7 +413,7 @@ From `research/sim/README.md:47-59, 151-165`:
 | `python3 -m pytest research/sim` | Every test passes: the copies match the app's code | Any failure: stop. No run counts |
 | `python -I research/sim/item8a.py --out <a new folder> benchmark --processes 1,6,12` | It ends without an error, and `benchmark.json` in that folder shows the speed at each count and names the passing test run | It refuses (uncommitted changes, or a failed test), or writes no file |
 
-`--out` goes before the command. Without it the run overwrites the committed results. The longer runs, and what their numbers should be, are in the README and in `research/sim/results/`. ALGO-SIM-REST (queue item 15) and ALGO-SIM-REPLAY (item 16) carry the simulation further, and ALGO-GPU-TEST-READY (item 18) gives the owner the single command.
+The README writes both `python3` and `python`; on the owner's PC use whichever starts Python there. `--out` goes before the command. Without it the run overwrites the committed results. The longer runs, and what their numbers should be, are in the README and in `research/sim/results/`. ALGO-SIM-REST (queue item 15) and ALGO-SIM-REPLAY (item 16) carry the simulation further, and ALGO-GPU-TEST-READY (item 18) gives the owner the single command.
 
 OBSERVED here, 2026-12-26, in this session's container and not on the owner's PC: 444 tests passed, and a small benchmark (`--processes 1,2 --cases 40`) wrote its file in about 2 seconds.
 
