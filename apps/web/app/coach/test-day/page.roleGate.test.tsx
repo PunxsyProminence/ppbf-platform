@@ -344,6 +344,8 @@ test('a save already waiting on its sign-in check sends nothing once the re-read
   expect(saves).toHaveLength(0);
   expect(window.sessionStorage).toHaveLength(0);
   expectNoRoster();
+  // It names no one, so it stays.
+  expect(screen.getByText(/nothing was sent/)).toBeVisible();
 
   await hideAndShow();
   expect(height()).toHaveValue('151.4');
@@ -386,4 +388,86 @@ test.each([
   const keys = saves.map((body) => JSON.parse(body).request_key);
   expect(keys).toHaveLength(3);
   expect(new Set(keys).size).toBe(1);
+});
+
+async function press() {
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+}
+const SAVED_WITH_EARLIER = () => respond({
+  ok: true, written: 1, already_saved: 0, earlier_not_on_form: [{ athlete_id: 'ath-1', measure: 'ppbf-jump-cmj-height' }],
+}, 201);
+
+test('a read sent before a save was refused does not bring the roster back; a read sent after it does', async () => {
+  await renderTyped();
+  const answerOld = heldRead();
+  await hideAndShow();
+  saveReplies.push(CHANGED());
+  await press();
+  expectNoRoster();
+
+  const answerNew = heldRead();
+  await answerOld(roster());
+  expectNoRoster();
+  await answerNew(roster());
+  expect(height()).toHaveValue('151.4');
+  expect(saveButton()).toBeEnabled();
+});
+
+test('an older read refused after a newer one failed still hides the roster', async () => {
+  await renderTyped();
+  const answerOld = heldRead();
+  await hideAndShow();
+  rosterReplies.push(respond({}, 500));
+  await hideAndShow();
+  expect(screen.getByText(KEPT)).toBeVisible();
+
+  await answerOld(CHANGED());
+  expectNoRoster();
+  expect(screen.getByText('Not loaded')).toBeVisible();
+});
+
+test('a saved message that named an athlete does not come back after a refused read', async () => {
+  await renderTyped();
+  saveReplies.push(SAVED_WITH_EARLIER());
+  await press();
+  expect(screen.getByText(/Ana Boxer: CMJ/)).toBeVisible();
+
+  rosterReplies.push(CHANGED());
+  await hideAndShow();
+  expectNoRoster();
+  await hideAndShow();
+  expect(height()).toBeVisible();
+  expect(screen.queryByText(/Ana Boxer: CMJ/)).toBeNull();
+  expect(screen.queryByText(/Still saved/)).toBeNull();
+});
+
+test('a save answered after a refused read says it saved and names no one, then or later', async () => {
+  await renderTyped();
+  const answerRead = heldRead();
+  await hideAndShow();
+  let answerSave: (response: Response) => void = () => {};
+  saveReplies.push(new Promise<Response>((resolve) => { answerSave = resolve; }));
+  await press();
+  await answerRead(CHANGED());
+  await act(async () => { answerSave(SAVED_WITH_EARLIER()); });
+  expectNoRoster();
+  expect(screen.getByRole('status')).toHaveTextContent('saved: 1 result.');
+
+  await hideAndShow();
+  expect(screen.queryByText(/Ana Boxer: CMJ/)).toBeNull();
+});
+
+test('a refused save takes the roster down while the sign-in check after it is still out', async () => {
+  await renderTyped();
+  let answerSave: (response: Response) => void = () => {};
+  saveReplies.push(new Promise<Response>((resolve) => { answerSave = resolve; }));
+  await press();
+  holding = true;
+  held = [];
+  await act(async () => { answerSave(CHANGED()); });
+  expect(held).toHaveLength(1);
+  expect(screen.queryByText('Ana Boxer')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Save|Saving/ })).toBeNull();
 });

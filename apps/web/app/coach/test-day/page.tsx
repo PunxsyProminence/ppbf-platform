@@ -270,17 +270,18 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
   // owner succeeds, no athlete is named and nothing can be saved; what was typed stays in state.
   const [disowned, setDisowned] = useState(false);
   const roster = disowned ? null : lastRead;
-  // Counts those refusals, so a press already waiting on its sign-in check sends nothing after one.
+  // Counts those refusals. A read or a press begun before the latest one neither restores nor sends.
   const refusals = useRef(0);
-  const disown = () => {
-    refusals.current += 1;
-    setDisowned(true);
-  };
   const [failed, setFailed] = useState(false);
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
-  // `namesNoOne`: the message stays up when the roster is taken down.
-  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[]; namesNoOne?: true } | null>(notice ? { kind: 'refused', text: notice } : null);
+  // `namesNoOne`: the message stays when the roster is taken down. Any other may name athletes.
+  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[]; namesNoOne?: boolean } | null>(notice ? { kind: 'refused', text: notice, namesNoOne: true } : null);
+  const disown = () => {
+    refusals.current += 1;
+    setDisowned(true);
+    setMessage((current) => (current?.namesNoOne ? current : null));
+  };
   // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
   const pending = useRef<PendingByDate>(readPending(owner));
   const [held, setHeld] = useState<string[]>(() => unansweredIn(readPending(owner)));
@@ -337,10 +338,11 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       try {
         for (;;) {
           changed = false;
+          const sentAt = refusals.current;
           const answer = await readRoster(who).catch(() => null);
           const read = answer === 'sign-in-changed' ? null : answer;
           // Hidden at once, not after the sign-in is asked, and whatever that answers.
-          if (answer === 'sign-in-changed' && !superseded) disown();
+          if (answer === 'sign-in-changed') disown();
           // Asked once more before a good roster is given up for one lost answer.
           const signedIn = (await askSignedIn()) ?? (await askSignedIn());
           if (gone.current) return;
@@ -350,6 +352,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           }
           if (superseded) return;
           if (changed) continue;
+          // Only a read sent after the latest refusal may put the roster back.
+          if (read && signedIn && refusals.current !== sentAt) continue;
           // A roster that could not be read, or whose owner is not known, is never shown as "no athletes".
           if (read && signedIn) {
             setRoster(read);
@@ -424,12 +428,12 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
     if (busy || !roster) return;
     setMessage(null);
     if (!date) {
-      setMessage({ kind: 'refused', text: 'Choose the test date first. Nothing was sent.' });
+      setMessage({ kind: 'refused', namesNoOne: true, text: 'Choose the test date first. Nothing was sent.' });
       return;
     }
     // Checked here first, like the boxes: a date the server always refuses could never be finished.
     if (!isRecordableDay(date)) {
-      setMessage({ kind: 'refused', text: 'The test date must be from the year 2000 up to today. Nothing was sent.' });
+      setMessage({ kind: 'refused', namesNoOne: true, text: 'The test date must be from the year 2000 up to today. Nothing was sent.' });
       return;
     }
     const rows: Array<Record<string, unknown>> = [];
@@ -458,11 +462,11 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       rows.push(row);
     }
     if (rows.length === 0) {
-      setMessage({ kind: 'refused', text: 'Fill in at least one box first.' });
+      setMessage({ kind: 'refused', namesNoOne: true, text: 'Fill in at least one box first.' });
       return;
     }
     if (rows.length > MAX_ROWS) {
-      setMessage({ kind: 'refused', text: `At most ${MAX_ROWS} athletes per save; save this group in two parts. Nothing was sent.` });
+      setMessage({ kind: 'refused', namesNoOne: true, text: `At most ${MAX_ROWS} athletes per save; save this group in two parts. Nothing was sent.` });
       return;
     }
     // The date input is disabled while a save is on its way, so `date` is the date sent.
@@ -490,20 +494,21 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       setPending(date, before ?? null);
       setBusy(false);
       if (signedIn) onOtherOwner(signedIn, ' Nothing was sent.');
-      else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
+      else setMessage({ kind: 'refused', namesNoOne: true, text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
       return;
     }
     // The roster was refused while the check was out: these numbers are off the screen, so they are not sent.
     if (refusals.current !== refusedBefore) {
       record(before ?? null);
       setBusy(false);
-      setMessage({ kind: 'refused', text: 'The signed-in account changed while saving, so nothing was sent. Check who is signed in, then press Save test day again.' });
+      setMessage({ kind: 'refused', namesNoOne: true, text: 'The signed-in account changed while saving, so nothing was sent. Check who is signed in, then press Save test day again.' });
       return;
     }
     const unknown = () => {
       record({ key, uncertain: true, press });
       setMessage({
         kind: 'refused',
+        namesNoOne: true,
         text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
       });
     };
@@ -526,11 +531,16 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           : [];
         const when = formatGymDateNumeric(`${date}T12:00:00Z`) ?? date;
         const total = written + already;
+        // After a refusal no athlete is named, this answer's earlier cells included.
+        const also = refusals.current === refusedBefore
+          ? earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`)
+          : [];
         setMessage({
           kind: 'saved',
           text: `Test day for ${when} saved: ${total} result${total === 1 ? '' : 's'}`
             + (already > 0 ? ` (${already} of them from an earlier press).` : '.'),
-          also: earlier.map((cell) => `${nameOf(cell.athlete_id)}: ${MEASURE_WORDS[cell.measure] ?? cell.measure}`),
+          also,
+          namesNoOne: also.length === 0,
         });
         setCells({});
         return;
@@ -538,9 +548,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       if (response.status === 409 && payload?.code === 'TEST_DAY_SIGN_IN_CHANGED') {
         // Refused before anything was written: what was held before this press is still held, and the numbers stay.
         record(before ?? null);
-        // Whatever the check below answers. No read is under way, so the page says Not loaded.
+        // Whatever the check below answers.
         disown();
-        setFailed(true);
         setMessage({ kind: 'refused', namesNoOne: true, text: 'Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.' });
         // Asked at once, not at the next check, so this form does not stay up for someone else.
         void askSignedIn().then((now) => {
@@ -557,6 +566,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
         setClassId('');
         setMessage({
           kind: 'refused',
+          namesNoOne: true,
           text: `${refusalWords({ error: payload?.error, status: 409 }, {}, 'An earlier press already saved this test day. The first numbers are kept.')} `
             + 'Anything you added or changed after that press was not saved: enter only the missing boxes for ' + `${dayWords(date)} again.`,
         });
@@ -568,6 +578,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
         if (!pending.current[date]?.uncertain) record(null);
         setMessage({
           kind: 'refused',
+          namesNoOne: true,
           text: refusalWords({ error: payload?.error, status: response.status }, {}, 'Nothing from this press was saved. Check the boxes and try again.'),
         });
         return;
@@ -682,8 +693,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
         ) : null}
       </div>
 
-      {/* An empty list that could not be read again is not "no athletes". */}
-      {failed && !roster?.length ? (
+      {/* An empty list that could not be read again is not "no athletes", nor is a roster taken down "loading". */}
+      {(failed || disowned) && !roster?.length ? (
         <div className="alert alert--warning" role="alert">
           <span className="alert-icon" aria-hidden="true">▲</span>
           <div className="alert-body">
@@ -733,7 +744,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           {busy ? 'Saving…' : 'Save test day'}
         </button>
       )}
-      {/* A message can name athletes, so it goes with the roster. */}
+      {/* A message that can name athletes goes with the roster. */}
       {message && (!disowned || message.namesNoOne) && (
         <div role={message.kind === 'refused' ? 'alert' : 'status'} className="t-body space-y-[var(--s1)]">
           <p>{message.text}</p>
