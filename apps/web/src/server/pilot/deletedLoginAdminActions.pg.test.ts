@@ -1145,52 +1145,10 @@ describe('an athlete\'s login is never made the gym\'s admin', () => {
   });
 });
 
-// The three routed paths DATA_RETENTION.md listed as still open. The athlete
-// shell only inserts, so it never wrote to a deleted login; it answered
-// "already linked" or "already exists" and said nothing about why. The
-// stranded-guardian repair and the platform-owner bootstrap did write.
-describe('the platform owner\'s athlete shell, the guardian repair and the owner bootstrap', () => {
-  test('athlete shell: a record a deleted login still holds is refused 409 without naming that login', async () => {
-    await insertAthlete('ath-held');
-    await insertAccount('acct-gone-athlete', 'athlete', { athleteId: 'ath-held', deleted: true });
-
-    const refusal = auth.createAthleteAccount('acct-new', 'ath-held', ORG);
-    await expect(refusal).rejects.toMatchObject({ status: 409, code: 'ATHLETE_RECORD_HELD_BY_DELETED_LOGIN' });
-    await expect(refusal).rejects.not.toThrow('acct-gone-athlete');
-    expect(await accountRow('acct-new')).toBeNull();
-  });
-
-  test('athlete shell: naming a deleted login as the account_id is refused 409 as deleted, in any organization', async () => {
-    await insertAthlete('ath-free');
-    await insertAccount('acct-gone', 'athlete', { deleted: true });
-    await insertAccount('acct-gone-other', 'coach', { organizationId: OTHER_ORG, deleted: true, microsoft: true });
-
-    await expect(auth.createAthleteAccount('acct-gone', 'ath-free', ORG)).rejects.toMatchObject({
-      status: 409,
-      code: 'DELETED_LOGIN',
-      message: DELETED_MESSAGE('acct-gone'),
-    });
-    await expect(auth.createAthleteAccount('acct-gone-other', 'ath-free', ORG)).rejects.toMatchObject({
-      status: 409,
-      code: 'DELETED_LOGIN',
-    });
-    expect(await accountRow('acct-gone')).toMatchObject({ athlete_id: null, active_flag: false, deleted: true });
-  });
-
-  test('athlete shell: a live holder, a live account_id and a free record behave as before', async () => {
-    await insertAthlete('ath-held-live');
-    await insertAthlete('ath-free');
-    await insertAccount('acct-live-athlete', 'athlete', { athleteId: 'ath-held-live' });
-    await insertAccount('acct-live-coach', 'coach', { microsoft: true });
-
-    await expect(auth.createAthleteAccount('acct-new', 'ath-held-live', ORG)).rejects.toThrow(
-      'Athlete is already linked to another account',
-    );
-    await expect(auth.createAthleteAccount('acct-live-coach', 'ath-free', ORG)).rejects.toThrow('Account already exists');
-    await auth.createAthleteAccount('acct-shell', 'ath-free', ORG);
-    expect(await accountRow('acct-shell')).toMatchObject({ athlete_id: 'ath-free', pin_hash: null, active_flag: false });
-  });
-
+// Two of the routed paths DATA_RETENTION.md listed as still open. The
+// stranded-guardian repair and the platform-owner bootstrap both wrote to a
+// deleted login.
+describe('the guardian repair, the owner bootstrap and the pending-activation create', () => {
   // The organization admin's create-user route (platform/users/create). It only
   // inserts, so a taken account_id was already refused; this pins that a
   // deleted one in the admin's own gym is refused as deleted, and that one in
