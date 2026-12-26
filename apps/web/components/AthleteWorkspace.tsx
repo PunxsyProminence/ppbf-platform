@@ -253,7 +253,13 @@ type PainType = 'Sharp' | 'Dull' | 'Burning' | 'Tight' | 'Pulling' | 'Throbbing'
 
 /* Who /api/pilot/auth/session says is signed in. */
 type SessionIdentity = { authenticated?: boolean; athlete_id?: string; account_id?: string; organization_id?: string };
-const sessionKeyOf = (who: SessionIdentity) => JSON.stringify([who.organization_id, who.account_id, who.athlete_id]);
+// A row or an identity without a usable id cannot be shown, matched or confirmed.
+const isBlank = (value: unknown) => typeof value !== 'string' || !value.trim();
+// Null unless gym, account and athlete are all named: two half answers never match.
+const sessionKeyOf = (who: SessionIdentity) => {
+  const ids = [who.organization_id, who.account_id, who.athlete_id];
+  return ids.some(isBlank) ? null : JSON.stringify(ids);
+};
 const SESSION_CHECK_MS = 10_000;
 
 /* Is it still the sign-in a goal was bound to? Only a positive answer is
@@ -267,16 +273,15 @@ async function checkSignIn(key: string | null): Promise<'same' | 'other' | 'unkn
     if (!response.ok) return 'unknown';
     const now = (await response.json()) as SessionIdentity;
     if (now.authenticated !== true) return 'unknown';
-    return sessionKeyOf(now) === key ? 'same' : 'other';
+    const named = sessionKeyOf(now);
+    if (named === null || key === null) return 'unknown';
+    return named === key ? 'same' : 'other';
   } catch {
     return 'unknown';
   } finally {
     clearTimeout(timer);
   }
 }
-
-// A row without a usable id cannot be shown, matched or reported against.
-const isBlank = (value: unknown) => typeof value !== 'string' || !value.trim();
 
 const GOAL_SIGN_IN_CHANGED = 'The sign-in on this screen changed. Reload the page before you save a goal.';
 
@@ -2127,7 +2132,9 @@ export default function AthleteWorkspace() {
           { method: 'GET', credentials: 'include' }
         );
         if (!pageResponse.ok) throw new Error('Your goals did not load. Try again.');
-        const page = ((await pageResponse.json()) as { items?: GoalRow[] }).items || [];
+        // An answer without the list is a failed read, not an empty board.
+        const page = ((await pageResponse.json()) as { items?: GoalRow[] } | null)?.items;
+        if (!Array.isArray(page)) throw new Error('Your goals did not load. Try again.');
         smartRows.push(...page);
         if (page.length < GOALS_PAGE) break;
       }
@@ -2179,7 +2186,11 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       }));
-      if (boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same') return;
+      if (boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same') {
+        // Nothing was applied: say so, never leave an unread board looking empty.
+        setGoalsError('Your goals did not load. Try again.');
+        return;
+      }
       setSmartGoals(goals);
       setOwnWordsActive(counts.own_words_active);
       setOwnWordsCount(counts.own_words_total);

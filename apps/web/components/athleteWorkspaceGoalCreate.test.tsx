@@ -25,7 +25,7 @@ const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
    the page's own created_at. */
 type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403' | '429';
 let reply: Reply;
-let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
+let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'items-not-a-list' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
 let stored: Array<Record<string, unknown>>;
 let listUrls: string[];
 let session: Record<string, unknown> | 'unreadable' | 'error' | 'null' | 'hangs';
@@ -98,6 +98,7 @@ beforeEach(() => {
       if (listAnswer === 'down') throw new TypeError('Failed to fetch');
       if (listAnswer === 'error') return { ok: false, status: 503, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'no-items') return json({});
+      if (listAnswer === 'items-not-a-list') return json({ items: 'none' });
       if (listAnswer === 'signed-out') return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) } as unknown as Response;
       if (listAnswer === 'forbidden-wordless') return { ok: false, status: 403, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'signed-out-null') return { ok: false, status: 401, json: async () => null } as unknown as Response;
@@ -290,6 +291,19 @@ describe('a goal save with no usable answer (A-013b)', () => {
     expect(await screen.findByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
   });
 
+  test.each<typeof listAnswer>(['no-items', 'items-not-a-list'])(
+    'a list answer with no list (%s): the board says it did not load, not that it is empty',
+    async (how) => {
+      reply = 'stored-reply-lost';
+      await openGoalForm();
+      listAnswer = how;
+      await pressCreate();
+
+      expect(await screen.findByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+      expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+    },
+  );
+
   test('a changed goal after an unanswered one: the earlier one is shown and the new one is kept, then sent', async () => {
     reply = 'stored-reply-lost';
     await openGoalForm();
@@ -470,6 +484,51 @@ describe('a goal answer that lands under another sign-in', () => {
     await waitFor(() => expect(sessionCalls).toBe(3));
     await waitFor(() => expect(screen.queryByText('Loading your goals...')).toBeNull());
     expect(cards()).toHaveLength(shown);
+  });
+});
+
+const INCOMPLETE: Array<[string, Session]> = [
+  ['no gym', { ...ME, organization_id: undefined }],
+  ['a blank account', { ...ME, account_id: '  ' }],
+  ['no account', { ...ME, account_id: undefined }],
+  ['a blank athlete', { ...ME, athlete_id: '' }],
+];
+
+describe('a session answer that does not name gym, account and athlete', () => {
+  test.each(INCOMPLETE)('after the save, with %s: not known', async (_what, partial) => {
+    await openGoalForm();
+    onCreate = () => { session = partial; };
+    await pressCreate();
+
+    expect(await screen.findByText(RELOAD)).toBeTruthy();
+    noClaim();
+  });
+
+  test.each(INCOMPLETE.slice(0, 3))('at load and ever after, with %s: two half answers never match', async (_what, partial) => {
+    session = partial;
+    await openGoalForm();
+    await pressCreate();
+
+    expect(await screen.findByText(NOT_SENT)).toBeTruthy();
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('a board whose first load failed, then a dropped re-read: still "did not load", not empty', async () => {
+    reply = 'never-stored';
+    listFailures = 1;
+    await openGoalForm();
+    expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+    // The recovery read fails; the board re-read answers, and its check does not.
+    listFailures = 1;
+    sessionCalls = 0;
+    onSession = (call) => { if (call === 3) session = 'error'; };
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+    await settle();
+
+    expect(sessionCalls).toBe(3);
+    expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+    expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
   });
 });
 
