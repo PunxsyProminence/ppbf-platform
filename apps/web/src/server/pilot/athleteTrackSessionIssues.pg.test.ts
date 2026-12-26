@@ -62,6 +62,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let migrationSql: string;
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 let applyMigrationWithRetry: (client: Client, sql: string, options?: RetryOptions) => Promise<number>;
+let describeFailure: (error: unknown) => string;
 const open: Client[] = [];
 
 async function connect(database: string): Promise<Client> {
@@ -208,6 +209,7 @@ beforeAll(async () => {
   const runner = await nativeDynamicImport(pathToFileURL(MIGRATION_RUNNER_PATH).href);
   applyMigrationTransaction = runner.applyMigrationTransaction as typeof applyMigrationTransaction;
   applyMigrationWithRetry = runner.applyMigrationWithRetry as typeof applyMigrationWithRetry;
+  describeFailure = runner.describeFailure as typeof describeFailure;
 
   await (await connect('postgres')).query(`create database ${TEMPLATE_DB}`);
   const template = await connect(TEMPLATE_DB);
@@ -452,7 +454,7 @@ describe('locks', () => {
     await writer.query('begin');
     await writer.query('lock table pilot.workout_issues in row exclusive mode');
     await expect(applyMigrationWithRetry(client, migrationSql, { attempts: 2, delayMs: () => 10 })).rejects.toThrow(
-      /ATHLETE_TRACK_SESSION_ISSUES_LOCK_BUSY: a lock was still held after 2 attempts/,
+      'ATHLETE_TRACK_SESSION_ISSUES_LOCK_BUSY: a lock was still held after 2 attempts (SQLSTATE 55P03); nothing was applied, re-run in a quiet window',
     );
     expect(await tableExists(client)).toBe(false);
 
@@ -472,5 +474,113 @@ describe('locks', () => {
     await applyMigrationTransaction(client, migrationSql);
     await writer.query('commit');
     expect(await links(client)).toHaveLength(1);
+  });
+});
+
+describe('what the runner prints', () => {
+  const FAIL = 'PILOT ATHLETE TRACK SESSION ISSUES MIGRATION FAIL';
+  const at = (name: string) => `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${name}`;
+
+  /** The runner as the workflow starts it: its own process, given only the environment. */
+  async function runCli(connectionString: string, expectedDatabase: string): Promise<{ code: number | null; output: string }> {
+    const child = spawn(process.execPath, [MIGRATION_RUNNER_PATH], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        PPBF_POSTGRES_DISABLE_SSL: 'true',
+        AZURE_POSTGRES_CONNECTION_STRING: connectionString,
+        PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+        PPBF_EXPECTED_POSTGRES_DATABASE: expectedDatabase,
+      },
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    const code = await new Promise<number | null>((resolve) => { child.once('close', resolve); });
+    return { code, output };
+  }
+
+  /** Ends the runner's one session once it is in the given state; the number of sessions ended. */
+  async function cutRunner(name: string, holder: Client, state: string): Promise<number> {
+    const holderPid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid;
+    const admin = await connect('postgres');
+    let cut = 0;
+    for (let i = 0; i < 300 && cut === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      cut = (await admin.query(
+        `select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> $2 and ${state}`,
+        [name, holderPid],
+      )).rows.length;
+    }
+    return cut;
+  }
+
+  test('it applies from the command line, and a failed connect prints a fixed message and its SQLSTATE', async () => {
+    const client = await database('ats_cli', { migrated: false });
+    const applied = await runCli(at('ats_cli'), 'ats_cli');
+    expect(applied.output).toContain('PILOT ATHLETE TRACK SESSION ISSUES MIGRATION PASS');
+    expect(applied.code).toBe(0);
+    expect(await tableExists(client)).toBe(true);
+
+    // PostgreSQL's own words here would be: database "ats_absent" does not exist.
+    expect(await runCli(at('ats_absent'), 'ats_absent')).toEqual({
+      code: 1, output: `${FAIL}\nATHLETE_TRACK_SESSION_ISSUES_CONNECT_FAILED (SQLSTATE 3D000)\n`,
+    });
+    expect(await runCli(at('ats_cli'), 'another_database')).toEqual({ code: 1, output: `${FAIL}\nPOSTGRES_TARGET_MISMATCH\n` });
+  });
+
+  test('a connection cut while it waits for a lock prints a fixed message and its SQLSTATE, no driver text or stack', async () => {
+    const holder = await database('ats_cut', { migrated: false });
+    await holder.query('begin');
+    await holder.query('lock table pilot.athlete_development_blocks in row exclusive mode');
+    const run = runCli(at('ats_cut'), 'ats_cut');
+    expect(await cutRunner('ats_cut', holder, `wait_event_type = 'Lock'`)).toBe(1);
+    expect(await run).toEqual({ code: 1, output: `${FAIL}\nATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (SQLSTATE 57P01)\n` });
+  });
+
+  test('a connection cut between two tries, with no query waiting, prints fixed text only', async () => {
+    const holder = await database('ats_cut_idle', { migrated: false });
+    await holder.query('begin');
+    await holder.query('lock table pilot.workout_issues in row exclusive mode');
+    const run = runCli(at('ats_cut_idle'), 'ats_cut_idle');
+    expect(await cutRunner('ats_cut_idle', holder, `state = 'idle' and query = 'ROLLBACK'`)).toBe(1);
+    expect(await run).toEqual({
+      code: 1,
+      output: 'lock busy on attempt 1 of 5, nothing applied, retrying (SQLSTATE 55P03)\n'
+        + `${FAIL}\nATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (no SQLSTATE)\n`,
+    });
+  });
+
+  test('a lock that stays busy is tried 5 times, then prints the busy message', async () => {
+    const holder = await database('ats_cli_busy', { migrated: false });
+    await holder.query('begin');
+    await holder.query('lock table pilot.workout_issues in row exclusive mode');
+    expect(await runCli(at('ats_cli_busy'), 'ats_cli_busy')).toEqual({
+      code: 1,
+      output: [1, 2, 3, 4].map((n) => `lock busy on attempt ${n} of 5, nothing applied, retrying (SQLSTATE 55P03)\n`).join('')
+        + `${FAIL}\nATHLETE_TRACK_SESSION_ISSUES_LOCK_BUSY: a lock was still held after 5 attempts (SQLSTATE 55P03); nothing was applied, re-run in a quiet window\n`,
+    });
+  });
+
+  test.each([
+    ['athlete_development_blocks', 'athlete-development-blocks'],
+    ['workout_issues', 'workout-issues'],
+  ])("the migration file's own refusal, pilot.%s absent, is still printed as it is worded there", async (needed, slug) => {
+    const client = await database(`ats_cli_${needed}`, { migrated: false });
+    await client.query(`drop table pilot.${needed} cascade`);
+    expect(await runCli(at(`ats_cli_${needed}`), `ats_cli_${needed}`)).toEqual({
+      code: 1,
+      output: `${FAIL}\nATHLETE_TRACK_SESSION_ISSUES_NOT_READY: pilot.${needed} does not exist -- apply the ${slug} migration first\n`,
+    });
+  });
+
+  test('a failure this runner did not word is never printed in its own words', () => {
+    const withCode = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
+    expect(describeFailure(withCode('42501'))).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (SQLSTATE 42501)');
+    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', 42501, undefined]) {
+      expect(describeFailure(withCode(code))).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (no SQLSTATE)');
+    }
+    expect(describeFailure('postgres://user:secret@host/db')).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (no SQLSTATE)');
   });
 });
