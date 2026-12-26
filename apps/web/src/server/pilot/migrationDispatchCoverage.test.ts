@@ -570,5 +570,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // and the issued workouts; its SQL refuses to run without either table.
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('athlete-development-blocks'));
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('workout-issues'));
+    // training-attempt-drill adds a column to the attempts and keys it onto the
+    // drill library; its SQL refuses to run without either table.
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('training-attempts'));
+    expect(at('training-attempt-drill')).toBeGreaterThan(at('drill-library-v3'));
   });
 });
