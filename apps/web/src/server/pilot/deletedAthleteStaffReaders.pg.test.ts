@@ -24,6 +24,10 @@
 // the member filter is for athlete logins only (overwatch, 2026-10-03, "#2 =
 // (a) athlete logins only").
 //
+// A deleted GUARDIAN's login leaves the member list too (PEOPLE-DELETED-GUARDIAN-1);
+// one an admin deactivated stays, because the admin reactivates it on purpose
+// (OD-2026-09-30-004 d1). Deleted by the real deleteGuardianAccount, at the end.
+//
 // The deletion is the real deleteAthleteRecord, so the mark read here is the
 // one production writes.
 //
@@ -73,7 +77,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { deleteAthleteRecord } from './dataDeletion';
+import { deleteAthleteRecord, deleteGuardianAccount } from './dataDeletion';
 import { listShadowLibraryReviewQueue } from './shadowLibrary';
 import {
   createOrUpdateMicrosoftStaffAccount,
@@ -119,6 +123,11 @@ const GUARDIAN_PARENT = 'PAR-DSR-1';
 /** Linked to LIVE and LIVE_TWO: the control for the last-link refusal. */
 const GUARDIAN_LIVE = 'acct-dsr-guardian-live';
 const GUARDIAN_LIVE_PARENT = 'PAR-DSR-2';
+
+/** No linked children, so deleting it withdraws no athlete. Seeded and deleted by the last describe. */
+const GUARDIAN_GONE = 'acct-dsr-guardian-gone';
+/** Switched off by an admin, never deleted. */
+const GUARDIAN_OFF = 'acct-dsr-guardian-off';
 
 const SOURCE = 'src-dsr';
 const DOC_GONE = 'doc-dsr-gone';
@@ -462,5 +471,78 @@ describe('after deleteAthleteRecord(GONE)', () => {
       guardian: { athleteId: LIVE, fullName: 'Invited Guardian', relationshipToAthlete: 'father' },
     });
     expect(result.guardianLink?.athleteId).toBe(LIVE);
+  });
+});
+
+describe('a deleted guardian login and a deactivated one', () => {
+  // Both callers' reads: the gym's People console, and the platform staff list.
+  const reads = [
+    ['the People console read', undefined],
+    ['the platform staff read', { includeAthletes: false }],
+  ] as const;
+  const listed = async (options?: { includeAthletes?: boolean }) =>
+    (await listOrganizationMembers(ORG, options)).map((member) => member.account_id);
+
+  let before: string[][];
+
+  beforeAll(async () => {
+    for (const account of [GUARDIAN_GONE, GUARDIAN_OFF]) {
+      await activeClient!.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, login_email)
+         values ($1, 'parent', $2, 'microsoft', true, $1 || '@gym.test')`,
+        [account, ORG],
+      );
+      await activeClient!.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+         values ($1, $2, 'parent', true)`,
+        [account, ORG],
+      );
+    }
+    before = [await listed(), await listed({ includeAthletes: false })];
+
+    await deleteGuardianAccount({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG }, GUARDIAN_GONE, 'Family moved away');
+    await activeClient!.query(`update pilot.accounts set active_flag = false where account_id = $1`, [GUARDIAN_OFF]);
+    await activeClient!.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [GUARDIAN_OFF]);
+    const marks = await activeClient!.query(
+      `select account_id, active_flag, deleted_at is not null as deleted from pilot.accounts
+        where account_id = any($1::text[]) order by account_id`,
+      [[GUARDIAN_GONE, GUARDIAN_OFF]],
+    );
+    // The two differ by the deletion mark and nothing else the filter could read.
+    expect(marks.rows).toEqual([
+      { account_id: GUARDIAN_GONE, active_flag: false, deleted: true },
+      { account_id: GUARDIAN_OFF, active_flag: false, deleted: false },
+    ]);
+  });
+
+  test.each(reads)('%s drops the deleted guardian, and only that row', async (_name, options) => {
+    const was = options ? before[1] : before[0];
+    expect(was).toContain(GUARDIAN_GONE); // the positive control
+    expect(await listed(options)).toEqual(was.filter((account) => account !== GUARDIAN_GONE));
+  });
+
+  test.each(reads)('%s keeps the deactivated guardian, shown as switched off', async (_name, options) => {
+    const row = (await listOrganizationMembers(ORG, options)).find((member) => member.account_id === GUARDIAN_OFF);
+    expect(row).toMatchObject({ role: 'parent', active_flag: false, membership_active: false });
+  });
+
+  test.each(reads)('%s keeps the live guardian', async (_name, options) => {
+    const row = (await listOrganizationMembers(ORG, options)).find((member) => member.account_id === GUARDIAN_LIVE);
+    expect(row).toMatchObject({ role: 'parent', active_flag: true, membership_active: true });
+  });
+
+  test.each(reads)('%s drops a guardian marked deleted whose flags are still on: the mark decides', async (_name, options) => {
+    await activeClient!.query(`update pilot.accounts set deleted_at = now() where account_id = $1`, [GUARDIAN_LIVE]);
+    try {
+      expect(await listed(options)).not.toContain(GUARDIAN_LIVE);
+    } finally {
+      await activeClient!.query(`update pilot.accounts set deleted_at = null where account_id = $1`, [GUARDIAN_LIVE]);
+    }
+  });
+
+  test("a deleted athlete's login is still dropped, and a live athlete's and the ex-athlete coach's still listed", async () => {
+    const shown = await listed();
+    expect(shown).not.toContain(GONE_ACCOUNT);
+    expect(shown).toEqual(expect.arrayContaining([LIVE_ACCOUNT, EX_ATHLETE_COACH]));
   });
 });
