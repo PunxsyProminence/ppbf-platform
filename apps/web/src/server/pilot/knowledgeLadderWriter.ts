@@ -3,6 +3,14 @@
 // records that it replaces the subject's current snapshot (pilot.knowledge_ladder_supersessions). Item 13 (#2967) made the
 // tables; item 16 reads them.
 //
+// AN UNCHANGED STANDING WRITES NOTHING (SIA-24; App Overwatch, issue 3013, comment 8095379965, Q1 A). When the subject has
+// exactly one current snapshot and it stores what this run would store in every field but the cutoff (the tier, both bars by id
+// and version, the engine version, the admitted report ids, the evaluation), the answer is `unchanged`. Lists are compared
+// whatever their order. A new or revised report of the subject's, another bar, another engine version or a lapse is a change,
+// at the same tier too; a teammate's report that leaves the stored fields as they are is not. Two current snapshots (a fork)
+// still write, which closes the fork. So a current snapshot's cutoff is the first review point that found this standing, not
+// the last one that checked it: nothing stores the last check.
+//
 // OFF BY DEFAULT: nothing is written unless PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is exactly 'true'. STAFF ONLY AND THIS GYM'S
 // ONLY: its one caller is POST /api/pilot/coach/knowledge-ladder, which checks the role and the athlete and passes the
 // session's organization; this module trusts that caller for both.
@@ -16,9 +24,10 @@
 //      behaviour-patterns. A report inserted and deleted again between the mark and the read cannot slip in.
 //   3. BEGIN ISOLATION LEVEL READ COMMITTED (named, so a different database default cannot change it); a lock timeout; the
 //      subject lock first (pilot.knowledge_ladder_lock, the guards' own); the evidence mark again; the subject's current
-//      pattern snapshots; the snapshot; one supersession per current snapshot; the evidence mark a third time, last before
-//      COMMIT; COMMIT. Nothing else: no report, athlete, bar, execution or review row is written, and no other subject is
-//      touched. The writer opens its own connections and takes none from a caller, so a report write can never share them.
+//      pattern snapshots; then, unless the standing is unchanged, the snapshot; one supersession per current snapshot; the
+//      evidence mark a third time, last before COMMIT; COMMIT. Nothing else: no report, athlete, bar, execution or review row
+//      is written, and no other subject is touched. The writer opens its own connections and takes none from a caller, so a
+//      report write can never share them.
 //   4. FRESH OR NOTHING (#2987 reviews F1, F1-A to F1-C). If the mark under the lock or the one before COMMIT differs from the
 //      read's (a report, a revision, a teammate's calibration report, a de-identification, an observer gone, a sampled window
 //      opened or closed, a bar ratified or retired), or a current snapshot was saved after step 1's clock (another writer read
@@ -212,9 +221,13 @@ export async function insertLadderSnapshot(client: Pick<PoolClient, 'query'>, ro
 }
 
 // The subject's current pattern snapshots (none names them replaced), read under the subject lock: whether one was taken at a
-// later review point than this write's, and whether one was saved after this write's evidence read began (created_at is the
-// clock time the guard sets under the subject lock, knowledge_ladder migration:228-230).
-const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timestamptz as later, s.created_at >= $5::timestamptz as newer
+// later review point than this write's, whether one was saved after this write's evidence read began (created_at is the
+// clock time the guard sets under the subject lock, knowledge_ladder migration:228-230), and the standing it stores, under
+// LadderSnapshotRow's names (sameStanding).
+const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timestamptz as later, s.created_at >= $5::timestamptz as newer,
+         s.policy_id as "policyId", s.policy_version as "policyVersion", s.calibration_policy_id as "calibrationPolicyId",
+         s.calibration_policy_version as "calibrationPolicyVersion", s.algorithm_version as "algorithmVersion",
+         s.admitted_observation_ids as "admittedObservationIds", s.tier, s.evaluation
     from pilot.knowledge_ladder_snapshots s
    where s.organization_id = $1 and s.athlete_id = $2 and s.behaviour_key = $3 and s.policy_kind = 'pattern_formation'
      and not exists (select 1 from pilot.knowledge_ladder_supersessions x
@@ -223,7 +236,31 @@ const CURRENT_SNAPSHOTS = `select s.snapshot_id, s.evidence_cutoff > $4::timesta
 const SUPERSEDE = `insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id)
   values ($1, $2, $3)`;
 
-export type LadderWriteOutcome = 'written' | 'no_readings' | 'later_review_point_stands' | 'busy';
+/** What a snapshot says of its subject: every stored field but the subject, the cutoff and a lesson's columns (always null here). */
+type StoredStanding = Omit<LadderSnapshotRow, 'organizationId' | 'athleteId' | 'behaviourKey' | 'policyKind' | 'evidenceCutoff' | 'lesson'>;
+interface CurrentSnapshot extends StoredStanding { readonly snapshot_id: string; readonly later: boolean; readonly newer: boolean }
+
+/** One text per value, whatever the order of its keys (jsonb keeps its own) and of its lists (each is a set of ids or codes). */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).sort().join(',')}]`;
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
+  return `{${Object.entries(value).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).sort().join(',')}}`;
+}
+
+/** Whether the current snapshot already stores what this row would. A field added to LadderSnapshotRow must be named here (tsc). */
+function sameStanding(current: StoredStanding, row: StoredStanding): boolean {
+  const text = (from: StoredStanding) => {
+    const standing: Record<keyof StoredStanding, unknown> = {
+      policyId: from.policyId, policyVersion: from.policyVersion,
+      calibrationPolicyId: from.calibrationPolicyId, calibrationPolicyVersion: from.calibrationPolicyVersion,
+      algorithmVersion: from.algorithmVersion, admittedObservationIds: from.admittedObservationIds, tier: from.tier, evaluation: from.evaluation,
+    };
+    return canonical(standing);
+  };
+  return text(current) === text(row);
+}
+
+export type LadderWriteOutcome = 'written' | 'unchanged' | 'no_readings' | 'later_review_point_stands' | 'busy';
 export interface LadderWrite {
   readonly behaviourKey: string;
   readonly outcome: LadderWriteOutcome;
@@ -376,7 +413,7 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
       await client.query(`set local lock_timeout = '${lockTimeoutMs}ms'`);
       await client.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [subject.organizationId, subject.athleteId, subject.behaviourKey]);
       const [fresh] = (await client.query<{ mark: string }>(markSql, markParams)).rows;
-      const current = (await client.query<{ snapshot_id: string; later: boolean; newer: boolean }>(
+      const current = (await client.query<CurrentSnapshot>(
         CURRENT_SNAPSHOTS, [subject.organizationId, subject.athleteId, subject.behaviourKey, cutoff, readAt],
       )).rows;
       let write: LadderWrite;
@@ -388,6 +425,8 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
         throw new LadderRetry('newer_snapshot');
       } else if (admitted.length === 0 && current.length === 0) {
         write = { behaviourKey: subject.behaviourKey, outcome: 'no_readings', superseded: 0 };
+      } else if (current.length === 1 && sameStanding(current[0], row)) {
+        write = { behaviourKey: subject.behaviourKey, outcome: 'unchanged', superseded: 0 };
       } else {
         await options.beforeInsert?.(attempt);
         const snapshotId = await insertLadderSnapshot(client, row);
@@ -432,7 +471,8 @@ function finish(notEvaluated: NotEvaluatedReason | null, writes: LadderWrite[]) 
 
 /**
  * Saves the standing of one athlete on each behaviour named, at asOf, one behaviour after another, each in its own
- * transaction. With no pattern bar in force (or an unreadable bar) nothing is evaluated or written, and the reason is returned.
+ * transaction; a standing the current snapshot already stores is `unchanged` and not saved again. With no pattern bar in force
+ * (or an unreadable bar) nothing is evaluated or written, and the reason is returned.
  */
 export async function writePatternSnapshots(
   input: { organizationId: string; athleteId: string; behaviourKeys: readonly string[]; asOf: string },

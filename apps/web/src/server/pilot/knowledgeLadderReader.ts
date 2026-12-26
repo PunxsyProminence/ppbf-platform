@@ -1,6 +1,6 @@
 // SHADOW build item 16: the knowledge ladder READER. Reads the snapshots and supersessions item 13 stores
-// (infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql) and says, for each snapshot, whether it COUNTS and,
-// when it does not, why. It writes nothing and decides nothing; it does not depend on item 14's writer.
+// (infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql) and says, for each CURRENT snapshot, whether it COUNTS
+// and, when it does not, why. It writes nothing and decides nothing; it does not depend on item 14's writer.
 //
 // RULINGS (OD-2026-12-20-004, OD-2026-12-20-001):
 // - D23: "only `established`, under the bar in force and from a current snapshot" counts. Decided by the database's own
@@ -13,6 +13,10 @@
 // - D1 and D3: states only, in the existing ids (policy_kind, tier, snapshot, intervention and outcome ids). Never
 //   returned: a lesson label word, ruling C's verdict or either test's own (no component "effect"), the evaluation
 //   JSON, the admitted report ids, the bar ids. The page's words are product UI (U3), not this module's.
+//
+// CURRENT ROWS ONLY (SIA-24): a snapshot a supersession names is replaced (migration :14-15) and is not read, so replaced rows
+// never use up the limit. Both sides of a fork are current and both are read, the older with NEWER_SNAPSHOT. Replaced rows stay
+// in the table; a reader that needs one (the snapshot current when an intervention began, the SIA-23 ruling) reads it there.
 //
 // STAFF ONLY, SCOPED ON THE SERVER: coach, organization admin (and its legacy alias admin) of the caller's own gym,
 // from the session (principal.organizationId), never from the request. Athletes, parents, volunteers, staff, the board
@@ -50,7 +54,7 @@ export function isKnowledgeLadderReader(role: PilotRole): boolean {
 /** Why a snapshot does not count. Codes, not copy. */
 export const KNOWLEDGE_LADDER_REASONS = [
   'TIER_NOT_ESTABLISHED', // D23: `pattern`, `emerging` or no tier never counts
-  'SUPERSEDED', // a later snapshot replaced it (pilot.knowledge_ladder_supersessions)
+  'SUPERSEDED', // a later snapshot replaced it. No longer returned: a replaced row is not read (SIA-24). Kept for the page's copy (#2993)
   'NEWER_SNAPSHOT', // a newer unreplaced snapshot of the same athlete and behaviour stands beside it (the fork rule)
   'PATTERN_BAR_NOT_IN_FORCE', // the pattern bar it was judged by is no longer in force
   'CALIBRATION_BAR_NOT_IN_FORCE', // no calibration bar, or the one it was judged by is no longer in force
@@ -78,7 +82,7 @@ export interface KnowledgeLadderState {
 
 export interface KnowledgeLadderRead {
   items: KnowledgeLadderState[];
-  /** More snapshots exist than were read (newest first, KNOWLEDGE_LADDER_READ_LIMIT). */
+  /** More current snapshots exist than were read (newest first, KNOWLEDGE_LADDER_READ_LIMIT). */
   truncated: boolean;
 }
 
@@ -95,7 +99,6 @@ interface LadderRow {
   outcome_id: string | null;
   created_at: Date | string;
   in_context: boolean;
-  superseded: boolean;
   newer: boolean;
   bar_in_force: boolean;
   calibration_in_force: boolean;
@@ -107,8 +110,6 @@ const LADDER_SQL = `
          s.pattern_snapshot_id::text as pattern_snapshot_id, s.intervention_id, s.outcome_id, s.created_at,
          case when s.policy_kind = 'pattern_formation'
               then pilot.knowledge_ladder_established_in_context(s.organization_id, s.snapshot_id) else false end as in_context,
-         exists (select 1 from pilot.knowledge_ladder_supersessions x
-                  where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id) as superseded,
          exists (select 1 from pilot.knowledge_ladder_snapshots o
                   where o.organization_id = s.organization_id and o.athlete_id = s.athlete_id and o.behaviour_key = s.behaviour_key
                     and o.policy_kind = s.policy_kind and o.ladder_sequence > s.ladder_sequence
@@ -122,6 +123,8 @@ const LADDER_SQL = `
     from pilot.knowledge_ladder_snapshots s
     join pilot.athletes a on a.organization_id = s.organization_id and a.athlete_id = s.athlete_id and a.deleted_at is null
    where s.organization_id = $1
+     and not exists (select 1 from pilot.knowledge_ladder_supersessions x
+                      where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id)
    order by s.ladder_sequence desc
    limit $2`;
 
@@ -130,7 +133,6 @@ function stateOf(row: LadderRow): KnowledgeLadderState {
   let counted = false;
   if (row.policy_kind === 'pattern_formation') {
     if (row.tier !== 'established') reasons.push('TIER_NOT_ESTABLISHED');
-    if (row.superseded) reasons.push('SUPERSEDED');
     if (row.newer) reasons.push('NEWER_SNAPSHOT');
     if (!row.bar_in_force) reasons.push('PATTERN_BAR_NOT_IN_FORCE');
     if (!row.calibration_in_force) reasons.push('CALIBRATION_BAR_NOT_IN_FORCE');
@@ -138,7 +140,6 @@ function stateOf(row: LadderRow): KnowledgeLadderState {
     counted = row.in_context && reasons.length === 0;
   } else {
     reasons.push('LESSON_BAR_HELD');
-    if (row.superseded) reasons.push('SUPERSEDED');
   }
   const pattern = row.policy_kind === 'pattern_formation';
   return {
@@ -157,7 +158,7 @@ function stateOf(row: LadderRow): KnowledgeLadderState {
 }
 
 /**
- * The caller's gym's knowledge ladder, newest first: each snapshot's state and, when it does not count, why.
+ * The caller's gym's knowledge ladder, newest first: each current snapshot's state and, when it does not count, why.
  * Refuses anyone but gym staff before reading anything.
  */
 export async function readKnowledgeLadderStates(actor: { organizationId: string; role: PilotRole }): Promise<KnowledgeLadderRead> {
