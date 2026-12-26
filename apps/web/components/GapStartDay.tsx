@@ -30,7 +30,7 @@ const REFUSALS = [400, 401, 403, 404];
 
 const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
-const PENDING = 'A start-day change is pending confirmation.';
+export const PENDING = 'A start-day change is pending confirmation.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload to check the start day.';
 const ACCESS_ENDED = 'Your account cannot open these start days. Reload to check.';
 const EARLIER_NOT_SAVED = 'An earlier change to this start day was not saved, because the day was changed after it. Check it and save again.';
@@ -70,7 +70,7 @@ interface Reader { id: string; tag: string | null }
 type Answer = { status: number; body: Record<string, unknown> } | null;
 
 /** One request. Null is no answer: a timeout, a dropped connection, or a success this page cannot read. */
-async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
+export async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = setTimeout(stop, ANSWER_WAIT_MS);
@@ -127,7 +127,7 @@ function refusalWords({ status, body }: { status: number; body: Record<string, u
  * athlete, a gap just confirmed) reads the start days again; an empty one reads nothing.
  */
 export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
-  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number } | null>(null);
+  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number; polling: boolean } | null>(null);
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   // Set once the session or the access behind the page is known to be gone: nothing is shown, read or sent after it.
   const [ended, setEnded] = useState<string | null>(null);
@@ -196,8 +196,12 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         readerId.current = reader.id;
         if (reader.tag) dropStartDayRecords(reader.tag);
       }
+      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
+      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
+      else if (items === 'refused') pending.current = false;
+      const polling = pending.current;
       setRead((shown) => (check === 'done' && items === 'unread' && shown?.athleteId === forAthlete ? shown
-        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current }));
+        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current, polling }));
       const visitNow = visit.current;
       if (Array.isArray(items)) {
         const finished = items.filter((item) => !item.change_pending && checks.current.has(item.gap_id)).map((item) => item.gap_id);
@@ -225,9 +229,6 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
           }
         }
       }
-      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
-      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
-      else if (items === 'refused') pending.current = false;
       if (pending.current && document.visibilityState !== 'hidden') {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void readNow(Math.min(wait * 2, PENDING_READ_MS.most)), wait);
@@ -429,6 +430,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   return {
     items: current?.items ?? null,
     visit: current?.visit ?? null,
+    /** The read on screen, a new object each time one lands: GapResults.tsx reads after it. `polling`: the next is on its way. */
+    read: current,
+    /** Reads now; a read that fails leaves the days on screen. */
+    readAgain: () => readNow(undefined, 'done'),
     /** One line for the whole section, or null. */
     notice: ended ?? (current?.items === null ? 'The start days could not be read.' : null),
     cannotSave: !canMakeRequestId() ? NO_REQUEST_ID : reader === null ? CANNOT_SAVE : null,
