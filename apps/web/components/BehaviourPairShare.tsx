@@ -102,16 +102,11 @@ export default function BehaviourPairShare() {
     return () => controller.abort();
   }, [attempt]);
 
-  let body: React.ReactNode;
+  // The loading line and the answer share one status region that stays put, so both are announced, a retry's too.
+  let body: React.ReactNode = null;
   if (answer === null) body = <p className="t-body">{WORDS.loading}</p>;
-  else if (answer === 'failed') {
-    body = (
-      <>
-        <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{WORDS.failed}</p>
-        <button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>{WORDS.retry}</button>
-      </>
-    );
-  } else if (answer.kind === 'said') body = <p className="t-body">{answer.words}</p>;
+  else if (answer === 'failed') body = null;
+  else if (answer.kind === 'said') body = <p className="t-body">{answer.words}</p>;
   else {
     body = (
       <>
@@ -136,7 +131,13 @@ export default function BehaviourPairShare() {
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="passbook-pair-share">
       <h2 id="passbook-pair-share" className="t-eyebrow">{WORDS.heading}</h2>
-      {body}
+      <div role="status" className="space-y-[var(--s3)]">{body}</div>
+      {answer === 'failed' ? (
+        <>
+          <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{WORDS.failed}</p>
+          <button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>{WORDS.retry}</button>
+        </>
+      ) : null}
     </section>
   );
 }

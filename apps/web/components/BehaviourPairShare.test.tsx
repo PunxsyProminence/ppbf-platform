@@ -101,7 +101,11 @@ test('try again reads again', async () => {
   answer({ ok: false }, 500);
   render(<BehaviourPairShare />);
   await screen.findByRole('alert');
+  const status = screen.getByRole('status');
   answer({ ...base, pairs: [pair()] });
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText(/9 of 30 sessions/)).toBeInTheDocument();
+  // The same region throughout, so the answer is announced.
+  expect(screen.getByRole('status')).toBe(status);
+  expect(status).toHaveTextContent('9 of 30 sessions');
 });

@@ -7,8 +7,8 @@
  * answers a share, not the two counts behind it. So it is asked once for each
  * session's reports alone: that answer is "no share" (the session is not this
  * pair's), 0 or 1, and those add up to the counts. The sum is checked against
- * the engine's answer over every report; a difference throws, so a figure the
- * engine does not agree with is never shown. Nothing under patterns/ is edited:
+ * the engine's answer over every report: a different share or standing throws.
+ * That check compares the ratio, not the two counts; the tests pin the counts. Nothing under patterns/ is edited:
  * its source is the knowledge ladder's engine fingerprint.
  *
  * "Both" is the engine's: the two coded the same athlete's same attempt, each
@@ -75,7 +75,7 @@ export function pairDoubleReadShares(input: {
   const counts = new Map([...mine.keys()].map((key) => [key, { shared: 0, sessions: 0 }]));
   // Sessions that cannot be counted are not asked about: none of the asking coach's pairs' own readings in them, or
   // nothing recent enough to reach the window (two spare days, so the engine alone draws the edge). The check below
-  // would refuse a figure this changed.
+  // does not catch every changed count; the window-edge test guards this.
   const coaches = new Set([...mine.values()].flatMap((pair) => pair.observers));
   const oldest = Date.parse(asOf) - (input.bar.currentWithinDays + 2) * 86_400_000;
   for (const session of groupBy(admitted, (reading) => reading.sessionId).values()) {

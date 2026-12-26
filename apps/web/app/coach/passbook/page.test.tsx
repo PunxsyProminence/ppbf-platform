@@ -618,6 +618,23 @@ describe('opening one record (lane REC, REC-1)', () => {
   });
 });
 
+describe('your double-marking beside the book (ALGO-PAIR-SHARE-WARN)', () => {
+  const doubleReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/pilot/coach/behaviour-double-read'));
+
+  test('nothing is read until a book is open', async () => {
+    render(<CoachPassbookPage />);
+    await act(async () => {});
+    expect(doubleReads()).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Your double-marking' })).toBeNull();
+  });
+
+  test('an open book shows the block, read once', async () => {
+    await open();
+    expect(screen.getByRole('region', { name: 'Your double-marking' }).textContent).toContain('there is no share to keep up');
+    expect(doubleReads()).toHaveLength(1);
+  });
+});
+
 describe('behaviour reports on the book (lane REC, REC-2)', () => {
   const reportCalls = () => fetchMock.mock.calls
     .filter(([url]) => String(url).includes('/api/pilot/coach/behaviour-observations'))
