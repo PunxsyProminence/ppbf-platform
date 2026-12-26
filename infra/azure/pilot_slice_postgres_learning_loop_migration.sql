@@ -61,6 +61,12 @@ create table if not exists pilot.behaviour_keys (
 -- sets its name pattern for the transaction (pilot.name_scrub_pattern) and the
 -- label must become precisely what that pattern makes of it, so the one
 -- admitted change can only turn names into [name].
+-- Which way is better (improvement_direction, added by the behaviour-key-direction
+-- migration) is not part of what a report says, so staff may set it on a name
+-- that has none and correct it, never clear it, and never with anything else.
+-- That file installs this same function, so running either file again keeps the
+-- rule (behaviourKeyDirection.pg.test.ts holds the two texts equal). Before the
+-- column exists the rule never applies.
 create or replace function pilot.behaviour_keys_guard()
 returns trigger
 language plpgsql
@@ -75,6 +81,10 @@ begin
   end if;
   if tg_op = 'UPDATE' then
     if to_jsonb(new) - 'status' = to_jsonb(old) - 'status' then
+      return new;
+    end if;
+    if to_jsonb(new) ->> 'improvement_direction' is not null
+       and to_jsonb(new) - 'improvement_direction' = to_jsonb(old) - 'improvement_direction' then
       return new;
     end if;
     if coalesce(current_setting('pilot.name_scrub_pattern', true), '') <> ''

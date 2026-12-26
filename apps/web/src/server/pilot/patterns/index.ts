@@ -98,6 +98,14 @@ export {
   type EvaluateAthleteLessonInput,
 } from './lessons';
 
+export {
+  assessLessonCalibration,
+  type AssessLessonCalibrationInput,
+  type HeldLessonAttempt,
+  type LessonCalibration,
+  type LessonReadingVerdict,
+} from './lessonCalibration';
+
 // ── Phase A inference (Stack v1.1 §2.2-§2.5) ────────────────────────────────
 // Closed-form only: no service, no training, no runtime math dependency.
 export {

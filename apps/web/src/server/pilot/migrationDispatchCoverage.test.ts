@@ -570,5 +570,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // and the issued workouts; its SQL refuses to run without either table.
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('athlete-development-blocks'));
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('workout-issues'));
+    // behaviour-key-direction adds a column to pilot.behaviour_keys and replaces its
+    // guard function, both from learning-loop; its SQL refuses to run without the table.
+    expect(at('behaviour-key-direction')).toBeGreaterThan(at('learning-loop'));
   });
 });
