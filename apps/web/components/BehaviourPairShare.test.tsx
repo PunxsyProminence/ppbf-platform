@@ -93,19 +93,34 @@ test.each([
 ])('%s: says it could not be checked', async (_name, serve) => {
   serve();
   render(<BehaviourPairShare />);
-  expect(await screen.findByRole('alert')).toHaveTextContent('Your double-marking could not be checked.');
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Your double-marking could not be checked.'));
   expect(page()).not.toContain('there is no share to keep up');
 });
 
-test('try again reads again', async () => {
+test('loading then the answer, in one status region that is there from the first render', async () => {
+  let release: (value: unknown) => void = () => {};
+  fetchMock.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+  render(<BehaviourPairShare />);
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('Checking your double-marking…');
+  release({ ok: true, status: 200, json: async () => ({ ...base, pairs: [pair()] }) });
+  await waitFor(() => expect(status).toHaveTextContent('9 of 30 sessions'));
+  expect(screen.getByRole('status')).toBe(status);
+});
+
+test('the failure, then Try again, then the answer: all in the same region, and focus is not lost with the button', async () => {
   answer({ ok: false }, 500);
   render(<BehaviourPairShare />);
-  await screen.findByRole('alert');
   const status = screen.getByRole('status');
+  await waitFor(() => expect(status).toHaveTextContent('Your double-marking could not be checked.'));
   answer({ ...base, pairs: [pair()] });
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByText(/9 of 30 sessions/)).toBeInTheDocument();
-  // The same region throughout, so the answer is announced.
+  const retry = screen.getByRole('button', { name: 'Try again' });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(status).toHaveFocus();
+  expect(status).toHaveTextContent('Checking your double-marking…');
+  await waitFor(() => expect(status).toHaveTextContent('9 of 30 sessions'));
   expect(screen.getByRole('status')).toBe(status);
-  expect(status).toHaveTextContent('9 of 30 sessions');
+  expect(status).toHaveFocus();
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });

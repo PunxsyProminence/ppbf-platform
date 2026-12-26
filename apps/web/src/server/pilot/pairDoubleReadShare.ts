@@ -8,8 +8,9 @@
  * session's reports alone: that answer is "no share" (the session is not this
  * pair's), 0 or 1, and those add up to the counts. The sum is checked against
  * the engine's answer over every report: a different share or standing throws.
- * That check compares the ratio, not the two counts; the tests pin the counts. Nothing under patterns/ is edited:
- * its source is the knowledge ladder's engine fingerprint.
+ * That check covers the ratio and the calibration standing, not each session
+ * count; the tests pin the counts. Nothing under patterns/ is edited: its source
+ * is the knowledge ladder's engine fingerprint.
  *
  * "Both" is the engine's: the two coded the same athlete's same attempt, each
  * with one verdict. The phase is the pattern bar's window (tiers.ts
@@ -96,7 +97,7 @@ export function pairDoubleReadShares(input: {
     const engine = whole.get(key)!.ongoing!;
     const meets = sessions > 0 && shared / sessions >= bar;
     if (engine.shares[0] !== (sessions > 0 ? shared / sessions : undefined) || engine.current !== meets) {
-      throw new Error('Pair double-read counts do not match the engine.');
+      throw new Error('Pair double-read share or standing does not match the engine.');
     }
     // The engine's own comparison, one more session at a time: an algebraic floor can be off by one.
     let moreAllowed = 0;

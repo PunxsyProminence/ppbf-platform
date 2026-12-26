@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
@@ -84,6 +84,12 @@ export default function BehaviourPairShare() {
   // Held with the attempt it answers, so a retry shows "checking" and not the old failure.
   const [held, setHeld] = useState<{ attempt: number; answer: Answer | 'failed' } | null>(null);
   const answer = held !== null && held.attempt === attempt ? held.answer : null;
+  const statusRef = useRef<HTMLDivElement>(null);
+  // The button goes away on press, so focus is put on the region that will say what happened.
+  const retry = () => {
+    statusRef.current?.focus();
+    setAttempt((n) => n + 1);
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -102,10 +108,10 @@ export default function BehaviourPairShare() {
     return () => controller.abort();
   }, [attempt]);
 
-  // The loading line and the answer share one status region that stays put, so both are announced, a retry's too.
-  let body: React.ReactNode = null;
+  // Loading, the answer and a failure all go into one status region that stays put, so each is announced.
+  let body: React.ReactNode;
   if (answer === null) body = <p className="t-body">{WORDS.loading}</p>;
-  else if (answer === 'failed') body = null;
+  else if (answer === 'failed') body = <p className="t-body text-[color:var(--restricted-ink)]">{WORDS.failed}</p>;
   else if (answer.kind === 'said') body = <p className="t-body">{answer.words}</p>;
   else {
     body = (
@@ -131,12 +137,9 @@ export default function BehaviourPairShare() {
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="passbook-pair-share">
       <h2 id="passbook-pair-share" className="t-eyebrow">{WORDS.heading}</h2>
-      <div role="status" className="space-y-[var(--s3)]">{body}</div>
+      <div ref={statusRef} role="status" tabIndex={-1} className="space-y-[var(--s3)]">{body}</div>
       {answer === 'failed' ? (
-        <>
-          <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{WORDS.failed}</p>
-          <button type="button" className="btn btn--ghost" onClick={() => setAttempt((n) => n + 1)}>{WORDS.retry}</button>
-        </>
+        <button type="button" className="btn btn--ghost" onClick={retry}>{WORDS.retry}</button>
       ) : null}
     </section>
   );

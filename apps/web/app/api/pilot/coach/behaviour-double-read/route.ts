@@ -33,8 +33,10 @@ export async function GET(request: NextRequest) {
     requireRole(principal, [...DOUBLE_READ_ROLES]);
     const organizationId = principal.organizationId;
 
-    const asOfDay = gymDayIso(addGymDays(new Date(), -1));
-    const todayStart = parseInstantAsGymTime(`${gymDayIso(new Date())}T00:00:00`);
+    // One instant for both, so the day named and the day counted cannot straddle gym midnight.
+    const now = new Date();
+    const asOfDay = gymDayIso(addGymDays(now, -1));
+    const todayStart = parseInstantAsGymTime(`${gymDayIso(now)}T00:00:00`);
     if (!asOfDay || !todayStart) throw new Error('The gym day could not be read.');
     const asOf = new Date(todayStart.getTime() - 1).toISOString();
 

@@ -4,6 +4,7 @@ import { GET } from './route';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { listBehaviourKeys, listBehaviourReadingsForEvaluation } from '@/src/server/pilot/behaviourObservations';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import * as gymTime from '@/src/lib/gymTime';
 import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from '@/src/server/pilot/learningPolicyApprovedV1';
 import { listActiveLearningPolicies } from '@/src/server/pilot/learningPolicies';
 import { activeStaffIds, pairDoubleReadShares } from '@/src/server/pilot/pairDoubleReadShare';
@@ -87,6 +88,22 @@ test('the answer is the whole whitelist: own pairs with a current colleague, as 
     organizationId: 'org-1', accountId: 'acct-me', asOf: '2026-12-07T04:59:59.999Z',
   }));
   expect(mockReadings).toHaveBeenCalledWith('org-1', 'bk_a');
+});
+
+test('the gym clock is read once: a request that crosses gym midnight still names and counts one day', async () => {
+  jest.setSystemTime(new Date('2026-12-07T04:59:59.999Z')); // 23:59:59.999 at the gym on 6 December
+  const real = jest.requireActual<typeof gymTime>('@/src/lib/gymTime').addGymDays;
+  const spy = jest.spyOn(gymTime, 'addGymDays').mockImplementation((...args) => {
+    const result = real(...args);
+    jest.setSystemTime(new Date('2026-12-07T05:00:00.000Z')); // midnight passes while the request runs
+    return result;
+  });
+  try {
+    await expect((await get()).json()).resolves.toMatchObject({ asOfDay: '2026-12-05' });
+    expect(mockShares).toHaveBeenCalledWith(expect.objectContaining({ asOf: '2026-12-06T04:59:59.999Z' }));
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test('no calibrated pair: an empty list', async () => {
