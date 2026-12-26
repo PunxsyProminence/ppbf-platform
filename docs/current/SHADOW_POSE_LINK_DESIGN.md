@@ -275,7 +275,7 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 | 7 | On-device running with onnxruntime-web, on synthetic clips first; likely two PRs. Touches `web/next.config.ts` | 600 | the GPU test; N1 to N3, N7, N8 |
 | 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5 |
 | 9 | Accuracy view: the model against the coaches' blind readings, as counts. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
-| 10 | Lift the two locks of section 5.4 | 50 | 7, 8 and every condition in section 9 |
+| 10 | Lift the two locks of section 5.4, and accept punch times marked by a coach | 50 | 7, 8 and every condition in section 9 |
 
 **Roles proposed.** Reading, tapping and closing: the windows route's own list, coach, organization admin and admin (`api/coach/behaviour-windows/route.ts:22`). Making or withdrawing a draft: organization admin only, as for the training export.
 
@@ -306,7 +306,7 @@ If one person plays every account, it still tests the chain. It does not test bl
 
 ### 7.1 Before starting (App Overwatch)
 
-1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied.
+1. M1 and M2 are done. Slices 1 to 6 are on staging with the migration applied and the draft setting of section 5.4 turned on.
 2. On staging, all invented: one adult athlete with their own signed media consent covering video, two coach accounts, and one organization admin with a Microsoft sign-in.
 3. The pattern bar and the calibration bar are in force there: the admin puts them in force on `/admin/learning-policies` (audit, A3). The staging sign-in notes are in `docs/current/STAGING_DEV_SIGN_IN.md`.
 4. A coach has added the behaviour name from a live class's window panel (`web/components/BehaviourSampleWindow.tsx:440`).
