@@ -4877,6 +4877,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await jest.advanceTimersByTimeAsync(0);
     });
     expect(lists()).toBe(4);
+    // Known to be someone else: the first one's outcome is not theirs to check.
+    expect(screen.queryByText(/may not have been saved/)).toBeNull();
     expect(screen.queryByText(/was already logged/)).toBeNull();
     expect(screen.queryByText('logged')).toBeNull();
     expect(screen.queryByText('Aug 10, 2026, 12:00 PM')).toBeNull();
