@@ -30,19 +30,20 @@ All REPORTED, from the work item and the GO. This session has not seen the model
 
 ### Needed from the model side
 
-The design does not guess these. "Blocks" names the slice (section 6) or test (section 7) that cannot finish without the answer.
+A review of this document (PR #3086, comment 8096699302) read the model's local files and answered part of this list. Those answers are REPORTED, describe the 0.2 model, and are to be confirmed at M1. "Blocks" names the slice (section 6) or test (section 7) that cannot finish without the answer.
 
-| # | Needed | Why | Blocks |
-|---|---|---|---|
-| N1 | Output tensor names, shapes and types | To read points out of a run | GPU test; slice 7 |
-| N2 | Coordinate system: fractions of the whole picture or of a crop, and which corner is zero | The app stores fractions of the video's own picture, 0 at the left and top edges (`infra/pilot_slice_postgres_calibration_body_points_migration.sql:193-195`) | GPU test |
-| N3 | How "not visible" comes out, and whether each point has a confidence value | The app has two states, placed and not visible (`pilot/calibration/ontology.ts:586`) | GPU test |
-| N4 | Whether the model outputs lead side, or points only | Rear and lead are worked out from the stance, never clicked (OD-2026-10-02-011, 3b) | GPU test |
-| N5 | **Whether the model finds the punch**, or reads points from a frame it is given | A keypoint model as described gives points in a picture. It does not say when a punch started, or that it was a jab | GPU test; any real use |
-| N6 | With two people in the picture, which one it reads | A report is about one athlete | Any real use |
-| N7 | How frames are prepared: size, crop, colour order, scaling | The app must prepare them the same way | Slice 7 |
-| N8 | Model file size, and which precision passed on the tablet | #2364 reports that fp16 "shifted some answers" and fp32 matched the PC (its section 3.2; REPORTED) | Slice 7 |
-| N9 | Whether the synthetic clips are video files, and whether each comes with its true moments, points and lead sides | The test compares the model, and the coaches, with the truth | Slice M2; GPU test |
+| # | Needed | Reported so far | Why | Blocks |
+|---|---|---|---|---|
+| N1 | Output tensor names, shapes and types | Input `frame`, float32 (B,3,S,S). Outputs `heatmaps` (B,24,S/4,S/4) and `visible`. The caller works out the positions from the heatmaps | To read points out of a run | GPU test; slice 7b |
+| N2 | How a position in the crop maps back to the whole picture | Open | The app stores fractions of the video's own picture, 0 at the left and top edges (`infra/pilot_slice_postgres_calibration_body_points_migration.sql:193-195`) | GPU test |
+| N3 | How "not visible" comes out, and whether each point has a confidence value | `visible` is a logit; a sigmoid of 0.5 or more means visible | The app has two states, placed and not visible (`pilot/calibration/ontology.ts:586`) | GPU test |
+| N4 | Whether the model outputs lead side, or points only | Points only | Rear and lead are worked out from the stance, never clicked (OD-2026-10-02-011, 3b) | Answered: the generator gives it |
+| N5 | **Whether the model finds the punch**, or reads points from a frame it is given | It reads one frame at a time and does not find punches | Someone or something else must say when each punch was | Answered for the test; any real use |
+| N6 | With two people in the picture, which one it reads | Open | A report is about one athlete | Any real use |
+| N7 | How frames are prepared: size, crop, colour order, scaling | A square crop, RGB 0 to 255, normalised inside the model | The app must prepare them the same way | Slice 7b |
+| N8 | Model file size, and which precision passed on the tablet | fp16 moves the visibility values by up to 0.42; size open | #2364 reports that fp16 "shifted some answers" and fp32 matched the PC (its section 3.2) | Slice 7a |
+| N9 | Whether the synthetic clips are video files a browser can play, and whether each comes with its true moments, points and lead sides | Earlier previews used a codec (mp4v) that may not play | The coaches must be able to watch them | Slice M2; GPU test |
+| N10 | Where the crop around the person comes from | From the true points, plus 30%. The app will need a step that finds the person | A crop taken from the truth flatters the model. Real film has no truth | GPU test, as a label; slice 7c |
 
 **The point lists do not match, and the model side fixes that first.** The model is on 0.2. New studies are stamped 0.5 (`pilot/calibration/ontology.ts:140`), whose 23 points drop both ankles and add the solar plexus (`:492-523, :534-539`; OD-2026-10-04-021). 0.2 was never opened for marking (`:109-113`), and the export sends out only 0.4 and 0.5 (`pilot/teachShadow/trainingExport.ts:38`). The GO rules the fix: retarget the contract to 0.5, with its points in `BODY_POINTS_0_4` order, retrain on synthetic data and export again. App Overwatch does it on the owner's PC. It is slice M1.
 
@@ -51,9 +52,9 @@ The design does not guess these. "Blocks" names the slice (section 6) or test (s
 | Item in 0.5 | Version 1 | Later |
 |---|---|---|
 | The 23 points at a given moment, each placed or not visible | **Model** | Model |
-| When the start, middle and end are | Generator (a coach, once slice 8 is built) | Model, if N5 is answered yes and it passes its test |
+| When the start, middle and end are | Generator (a coach, once slice 8 is built) | A coach. The present model does not find punches (N5); one that did would need its own test |
 | The kind of the middle moment | Worked out from the event, never chosen (`infra/pilot_slice_postgres_calibration_body_points_migration.sql:29-32`) | The same |
-| Lead side at each moment | Generator (a coach, once slice 8 is built) | Model, if N4 is answered yes |
+| Lead side at each moment | Generator (a coach, once slice 8 is built) | The same: the model gives points only (N4) |
 | Event class and punch type | Generator (a coach, once slice 8 is built) | Not proposed here |
 | **The received punch** | **Coach only** | Coach only here. Whether a recognizer learns it is open (#2364, its section 4.3) |
 | Guard type, stance type, target, contact result and zone, defence type, visibility, certainty | Coach only | Coach only here |
@@ -148,13 +149,14 @@ One JSON file per clip, made on the owner's PC. It holds no name, account id or 
 | `model` | Name, SHA-256 of the ONNX file, precision, and the runtime and provider that actually ran |
 | `ontology_version` | `boxing-ontology-0.5` |
 | `synthetic` | `true`. Version 1 refuses anything else. This is the maker's word: the server cannot tell a synthetic clip by itself |
-| `clip` | SHA-256, width, height and length in milliseconds |
+| `clip` | SHA-256 of the exact file uploaded, width, height and length in milliseconds |
+| `crop_from` | `truth` or `detector`: where the crop around the person came from. Shown wherever the model's readings are counted |
 | `chances_from` | `generator` (the synthetic clip's own truth). `coach` (a person marked the times) and `model` are refused in version 1 |
 | `chances[]` | In order: start, middle and end in milliseconds; punch type; lead side at the middle; and, for each moment, each point as placed with x and y, or not visible |
 
 **Every chance is in the list,** including those the model could not read. If only the clear or the "shown" ones were listed, the share the bar asks for would be false. The runs in section 7.4 show a second effect: 30 chances that are all "shown" never calibrate a new pair.
 
-**Who finds the punches.** In version 1, the generator does. On real film a coach does (slice 8), until N5 is answered. That also keeps the link clear of the parked line on "punch detection" (section 9, Q1).
+**Who finds the punches.** In version 1, the generator does. On real film a coach does (slice 8): the present model does not find punches (N5). That also keeps the link clear of the parked line on "punch detection" (section 9, Q1).
 
 ### 5.2 The rule that turns points into a reading
 
@@ -193,7 +195,7 @@ The behaviour name a coach reads should say the same thing in words, for example
 
 **Making one is refused** when the run file is not marked synthetic; the clip's hash is not the video's; the video is not Film Study media, is not this athlete's, or has no `recorded_at`; consent does not cover it; the clip already has a draft for that behaviour; or that athlete already has any report on that behaviour from that gym day that did not come from a draft. The last stops one punch counting twice, live and on film. A report filed later the same day is not caught: a known limit for slice 3b's plan.
 
-**Two locks keep real film out until slice 10, each with a test.** A server setting, off by default and turned on for staging only, allows drafts to be made at all. The run file must also be marked synthetic. The mark alone would not be enough, because a person writes it. Lifting either is slice 10's PR, which must cite the answers in section 9.
+**Two locks keep real film out until slice 10, each with a test.** A server setting, off by default and turned on for staging only, allows drafts to be made at all. The setting is not enough by itself: the server also checks the two facts the staging sign-in uses, which production cannot have (`docs/current/STAGING_DEV_SIGN_IN.md`, "Why staging only"), so copying the setting to production opens nothing. The run file must also be marked synthetic. The mark alone would not be enough, because a person writes it. Lifting either is slice 10's PR, which must cite the answers in section 9.
 
 **Closing.** Closing is always possible, even when a draft has been stopped because consent changed, so no tap stays hidden by accident. What the taps then count for is Q5. If fewer than two coaches have read the draft, Close asks first: a clip closed early can never be read by a pair.
 
@@ -212,7 +214,7 @@ The behaviour name a coach reads should say the same thing in words, for example
 |---|---|
 | AI drafts, coaches decide | Only a tap makes a report. There is no "accept all" |
 | Never counted as a coach's reading unless a coach confirms it | Drafts are in a table no tier reads. A test pins that a draft with no taps changes no tier |
-| Blind until closed | No route sends a model reading, or another coach's tap, while the draft is open. A test pins both |
+| Blind until closed | No route sends a model reading, or another coach's tap, while the draft is open. A test pins both. Film Study's own AI notes on that video are hidden from its readers too (`web/app/coach/video-analysis/page.tsx:382` fetches them today) |
 | The record says where it came from | `draft_id` and `draft_chance` on the report; model hash, run file hash and rule version on the draft |
 | Never diagnostic | One rule about two points in a picture. No injury, health, clearance or quality words |
 | No score of an athlete | No number about the athlete is made or shown from the model's readings |
@@ -250,8 +252,8 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 
 | # | Slice | After |
 |---|---|---|
-| M1 | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Answer N1 to N8 | nothing |
-| M2 | One command that makes the test clips with a truth file; one that runs the model and writes the run files. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
+| M1 (queue item 20, ALGO-POSE-CONTRACT-05) | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Confirm or answer N1 to N8 | nothing |
+| M2 | One command that makes the test clips, in a format browsers play (H.264 MP4, or VP8 or VP9 WebM), with a truth file; one that runs the model and writes the run files. Answer N9 and N10 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
 
 **In the app**
 
@@ -262,9 +264,9 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 | 3a | The writer takes a draft chance; open drafts are hidden from the reports list and the tiers; the ladder's mark and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
 | 3b | Make, read, tap, close and withdraw a draft, with the refusals, the staging-only setting and the video hash of section 5.4 | `pilot/behaviourDrafts.ts` (new); `videoDestination.ts` | 400 | NONE | 1, 3a |
 | 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b |
-| 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. A filmed-day box beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
+| 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. While a draft is open, every AI note on that video is hidden. A filmed-day box beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
 | 6 | Chain proof on real Postgres: run file, two coaches, both bars, `emerging`; and the refusals | new `.pg.test.ts` | 50, plus tests | NONE | 3b, 4 |
-| — | **The GPU test (section 7)** | none | | | M1, M2, 1 to 6 on staging |
+| — | **The GPU test (section 7)**; queue item 18, ALGO-GPU-TEST-READY | none | | | M1, M2, 1 to 6 on staging |
 
 Slices 3a, 3b and 4 must extend the list of files allowed to import the report writer, and hold the new routes to it (`pilot/sessionRunPresenceStaffOnly.convention.test.ts:175-189, :462-467`). Draft #3087 also edits that file.
 
@@ -272,10 +274,12 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 
 | # | Slice | Lines | After |
 |---|---|---|---|
-| 7 | On-device running with onnxruntime-web, on synthetic clips first; likely two PRs. Touches `web/next.config.ts` | 600 | the GPU test; N1 to N3, N7, N8 |
-| 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5 |
+| 7a | On-device running with onnxruntime-web, and its timing. Touches `web/next.config.ts`. **Synthetic clips only, behind both locks of section 5.4** | 300 | the GPU test; N8 |
+| 7b | Preparing frames and reading the points out, the same way as on the PC. **Synthetic clips only, behind both locks** | 300 | 7a; N1 to N3, N7 |
+| 7c | A step that finds the person in the picture, for the crop. **Synthetic clips only, behind both locks.** Not designed here | not sized | 7b; N6, N10 |
+| 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5; **Q1, Q2, Q3 and Q5 answered (section 9)** |
 | 9 | Accuracy view: the model against the coaches' blind readings, as counts. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
-| 10 | Lift the two locks of section 5.4, and accept punch times marked by a coach | 50 | 7, 8 and every condition in section 9 |
+| 10 | Lift the two locks of section 5.4, and accept punch times marked by a coach | 50 | 7a to 7c, 8 and every condition in section 9 |
 
 **Roles proposed.** Reading, tapping and closing: the windows route's own list, coach, organization admin and admin (`api/coach/behaviour-windows/route.ts:22`). Making or withdrawing a draft: organization admin only, as for the training export.
 
@@ -288,14 +292,14 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 | ALGO-LADDER-CALLER (8095257526) | Not needed for a tier on screen; needed before the tier is saved to the ladder. Its first PR and slice 3a both edit `knowledgeLadderWriter.ts`, so they go one after the other. A film report can arrive after the day it describes, so a later save for the same behaviour may differ from an earlier one |
 | ALGO-U3-FINISH (8094866851), ALGO-SIA23-RULE (8095387833) | None |
 
-**On slice 7, from onnxruntime's documentation**
+**On slices 7a and 7b, from onnxruntime's documentation**
 
 Read 2026-12-26 from github.com/microsoft/onnxruntime: `js/web/README.md` on `main`; `docs/tutorials/web/ep-webgpu.md` and `deploy.md` on `gh-pages`. The rendered site, onnxruntime.ai, was not reachable from here.
 
 - WebGPU works in Chrome and Edge on Windows from Chromium 113. It lists Chrome and Edge on Android too, with a footnote that says 121 "on Windows"; that 121 is the Android figure is INFERRED. Float16 needs Chrome 121 or Edge 122, stated for Windows only. The backend is "still an experimental feature", and the README marks Firefox and iOS as not supported ("Compatibility" and "WebGPU backend").
 - The GPU is chosen with `executionProviders: ['webgpu']` and the import `onnxruntime-web/webgpu` (`ep-webgpu.md`).
-- With WebGPU, the library still loads a WebAssembly file, which the site can serve itself (`deploy.md`). `deploy.md` names `ort-wasm-simd-threaded.jsep.wasm`. The published 1.31.1 package's WebGPU bundle names `ort-wasm-simd-threaded.asyncify.wasm` instead (package read 2026-12-26). Slice 7 serves the file its pinned version asks for.
-- **The app's own headers would stop it (INFERRED).** Production allows scripts from `'self' 'unsafe-inline'` only (`web/next.config.ts:20-22`). The W3C's Content Security Policy text says WebAssembly needs `'wasm-unsafe-eval'` or `'unsafe-eval'`. That is a security-header change for slice 7's plan, on that page only.
+- With WebGPU, the library still loads a WebAssembly file, which the site can serve itself (`deploy.md`). `deploy.md` names `ort-wasm-simd-threaded.jsep.wasm`. The published 1.31.1 package's WebGPU bundle names `ort-wasm-simd-threaded.asyncify.wasm` instead (package read 2026-12-26). Slice 7a serves the file its pinned version asks for.
+- **The app's own headers would stop it (INFERRED).** Production allows scripts from `'self' 'unsafe-inline'` only (`web/next.config.ts:20-22`). The W3C's Content Security Policy text says WebAssembly needs `'wasm-unsafe-eval'` or `'unsafe-eval'`. That is a security-header change for slice 7a's plan, on that page only.
 - The library is not in the app today (`package.json` files searched for "onnxruntime"). Version 1.31.1 is under the MIT licence (npm registry, read 2026-12-26).
 
 ## 7. The GPU test, for the owner to run
@@ -323,11 +327,11 @@ These numbers come from the approved bars (`pilot/learningPolicyApprovedV1.ts:31
 |---|---|---|---|---|
 | 1 | You | Run M2's clip command | Three clips that play, and a truth file | Anything missing: stop, tell App Overwatch |
 | 2 | You | Run M2's model command, fp32 | Three run files, each naming the GPU as what ran | A run file names the CPU: the GPU was not tested. Stop |
-| 3 | You | Read the summary that command prints: the model's reading of each jab against the truth | It prints, and at least 30 of 36 are not "cannot tell" (30 is a PROPOSAL for this test only) | Fewer: the model side has work to do first. How many are *right* is noted, not passed or failed: no acceptance test exists yet |
+| 3 | You | Read the summary that command prints: the model's reading of each jab against the truth, and where the crop came from | It prints, and at least 30 of 36 are not "cannot tell" (30 is a PROPOSAL for this test only) | Fewer: the model side has work to do first. How many are *right* is noted, not passed or failed: no acceptance test exists yet |
 | 4 | You, as admin | On the Film Study capture page, choose each clip for the invented athlete and set its filmed day | Three videos listed | The page refuses one |
 | 5 | You | Wait for the upload scan | All three play | One is still held after an hour, or is refused: stop, tell App Overwatch. Whether the scan accepts a synthetic clip is not known |
 | 6 | You, as admin | Make a draft from each run file | Three drafts of twelve chances, and the pattern review still shows nothing for this behaviour | The pattern review shows a reading |
-| 7 | Coach 1 | Read all three drafts. Tap every chance, going by your own eyes | No model reading anywhere | One is visible |
+| 7 | Coach 1 | Read all three drafts. Tap every chance, going by your own eyes | No model reading, and no AI note on the clip, anywhere | One is visible |
 | 8 | Coach 2 | The same, without having seen the run files or coach 1's taps | No model reading, and nothing of coach 1 | Either is visible |
 | 9 | You | Look at the pattern review before closing | Still nothing | Anything: open drafts must not count |
 | 10 | A coach | Close the drafts | The model's readings appear beside your own and match step 3's summary, except the two altered jabs the command listed (below), which show as disagreements. Tapping stops | Any other reading differs from the summary, or a tap is still taken |
@@ -381,10 +385,10 @@ Four conditions. None is met today, and slice 10 waits for all of them.
 
 1. The owner has answered Q1, Q2, Q3 and Q5 below.
 2. The model has passed an acceptance test on real footage. That test is not designed or approved (OD-2026-10-02-011, section 3).
-3. The model runs inside the app on the gym's own devices (slice 7). No Film Study video leaves the app (Q4).
-4. A coach can mark the punch times (slice 8), or the model has passed at finding them.
+3. The model runs inside the app on the gym's own devices (slices 7a and 7b), with a step that finds the person (slice 7c). No Film Study video leaves the app (Q4).
+4. A coach can mark the punch times (slice 8).
 
-**The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. Those four are **PENDING OWNER**: the recommended option is written here, not decided, and nothing that touches real film is built until they are answered. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
+**The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. Those four are **PENDING OWNER**: the recommended option is written here, not decided, and nothing that touches real film is built until they are answered, slice 8 included. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
 
 | # | Question | State | Recommended option, or the answer |
 |---|---|---|---|
