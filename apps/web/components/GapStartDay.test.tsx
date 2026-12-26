@@ -11,7 +11,7 @@ import { TextEncoder } from 'node:util';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import { GapStartDayControl, RESEND_WAITS_MS, useGapStartDays } from './GapStartDay';
+import { GapStartDayControl, READ_BACK_WAITS_MS, RESEND_WAITS_MS, useGapStartDays } from './GapStartDay';
 
 type Body = Record<string, unknown>;
 type Reply = { status: number; body: unknown } | 'dropped' | 'hangs' | Promise<{ status: number; body: unknown }>;
@@ -990,6 +990,76 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(sent).toHaveLength(count);
       expect(line()).toBe('Start day: December 2, 2026.');
       expect(kept()).toEqual([]);
+    });
+
+    /** Both gaps hold an unconfirmed change; the coach has just come back, and the page's own read is still out. */
+    async function bothHeldAndBack(whileAway: () => void) {
+      const both = items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }));
+      reads = [both];
+      writes = ['dropped'];
+      const view = await show();
+      await saveDay();
+      fireEvent.change(screen.getByLabelText('First day the work was done: Second'), { target: { value: '2026-12-06' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save start day: Second' }));
+      await pass(120_000);
+      expect(kept()).toHaveLength(2);
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      whileAway();
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      return both;
+    }
+
+    test('pressed for one gap before the visit’s read has landed: its read sends no other gap’s change', async () => {
+      let land: (reply: { status: number; body: unknown }) => void = () => {};
+      const both = await bothHeldAndBack(() => { reads = ['hangs', new Promise((resolve) => { land = resolve; }), 'hangs']; });
+      const count = sent.length;
+      await check();
+      const before = readUrls.length;
+      land(both as { status: number; body: unknown });
+      await pass();
+      // The check has its answer, and the page has begun its own read again: still nothing sent.
+      expect(sent).toHaveLength(count);
+      expect(field()).toBeEnabled();
+      expect(readUrls).toHaveLength(before + 1);
+      expect(kept()).toHaveLength(1);
+    });
+
+    test('the read a check displaced is made again, and recovers the other gap’s change once', async () => {
+      await bothHeldAndBack(() => { reads = ['hangs', items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }))]; });
+      const count = sent.length;
+      await check();
+      await pass(60_000);
+      expect(sent.slice(count).map((body) => body.gap_id)).toEqual(['gap-2']);
+    });
+
+    test('when its reads all fail, the page’s own read does not send the change the coach asked to check', async () => {
+      const both = items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }));
+      await bothHeldAndBack(() => { reads = ['hangs', ...READ_BACK_WAITS_MS.map((): Reply => 'dropped'), both]; });
+      const count = sent.length;
+      await check();
+      await pass(60_000);
+      expect(sent.slice(count).map((body) => body.gap_id)).toEqual(['gap-2']);
+      expect(screen.getByRole('button', { name: 'Send it again: Load up' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Check the stored day: Load up' })).toBeInTheDocument();
+      expect(kept()).toHaveLength(2);
+    });
+
+    test('its retry does not carry over to a later visit: that visit’s own read is the only one', async () => {
+      const view = await held();
+      reads = ['dropped'];
+      await check();
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      reads = ['hangs', items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      const [count, readCount] = [sent.length, readUrls.length];
+      await pass(6_000);
+      expect(sent).toHaveLength(count);
+      expect(readUrls).toHaveLength(readCount);
+      expect(kept()).toHaveLength(1);
     });
 
     test('with no day readable, a check in progress says it is reading, and offers nothing meanwhile', async () => {

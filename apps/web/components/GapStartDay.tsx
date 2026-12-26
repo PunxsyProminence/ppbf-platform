@@ -21,7 +21,7 @@ const ANSWER_WAIT_MS = 15_000;
 /** Waits before each re-send. Together longer than the 60 seconds after which the server lets go of an open send. */
 export const RESEND_WAITS_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
 /** Waits before each try at the read that follows a definite answer. */
-const READ_BACK_WAITS_MS = [0, 2_000, 4_000];
+export const READ_BACK_WAITS_MS = [0, 2_000, 4_000];
 /** While any gap has a change pending: read again after 3 seconds, doubling to 30. */
 const PENDING_READ_MS = { first: 3_000, most: 30_000 };
 
@@ -140,8 +140,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const running = useRef(new Set<string>());
   // Checks that found the server still holding a change open: the first read that knows the day finishes them.
   const checks = useRef(new Map<string, () => void>());
-  // The visit in which a gap's stored day is being checked: the check only looks, so its read sends nothing.
+  // The visit in which a gap's stored day was last checked: for the rest of it, only the coach sends that change again.
   const looking = useRef(new Map<string, number>());
+  // The visit whose own read has not landed. A check may displace that read, and then has it made again.
+  const owed = useRef(0);
   const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -159,13 +161,17 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   };
   const gone = () => over.current || !mounted.current;
 
-  /** Reads now, in place of any read still out. Resolves when the newest read lands: what it read, or null. */
-  const readNow = (wait = PENDING_READ_MS.first): Promise<GapStartDay[] | null> => {
+  /**
+   * Reads now, in place of any read still out. Resolves when the newest read lands: what it read, or null. The
+   * visit's first successful read sends its kept changes again, unless it is a check's (`onlyLooks`).
+   */
+  const readNow = (wait = PENDING_READ_MS.first, onlyLooks = false): Promise<GapStartDay[] | null> => {
     if (over.current) return Promise.resolve(null);
     const forAthlete = selected.current;
     clearTimeout(timer.current);
     newest.current?.controller.abort();
     const controller = new AbortController();
+    if (!onlyLooks) owed.current = visit.current;
     const run = async (): Promise<GapStartDay[] | null> => {
       const answer = await ask(`${ROUTE}?athlete_id=${encodeURIComponent(forAthlete)}`, undefined, controller.signal);
       const items = readItems(answer);
@@ -175,6 +181,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (gone()) return null;
       if (newest.current?.controller !== controller) return newest.current?.done ?? null;
       if (controller.signal.aborted) return null;
+      if (!onlyLooks) owed.current = 0;
       if (answer?.status === 401 || answer?.status === 403) {
         end(answer.status === 401 ? SIGN_IN_ENDED : ACCESS_ENDED);
         return null;
@@ -205,7 +212,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
             version: state.version ?? item.start_day_version,
           }];
         })));
-        if (reader?.tag && resumedVisit.current !== visitNow) {
+        if (!onlyLooks && reader?.tag && resumedVisit.current !== visitNow) {
           resumedVisit.current = visitNow;
           for (const record of startDayRecordsFor(reader.tag, forAthlete)) {
             if (running.current.has(record.gap_id) || checks.current.has(record.gap_id)
@@ -235,12 +242,16 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     if (!gone()) setSaves((current) => ({ ...current, [gapId]: state }));
   };
 
-  /** Reads the athlete's days, trying again if a read fails. Null when none could be read, or the coach left. */
-  const readStored = async (forAthlete: string): Promise<GapStartDay[] | null> => {
+  /**
+   * Reads the athlete's days, trying again if a read fails. Null when none could be read, or the coach left. A
+   * check names its visit: its reads only look, and stop when that visit ends, also if the coach has come back.
+   */
+  const readStored = async (forAthlete: string, checkVisit?: number): Promise<GapStartDay[] | null> => {
     for (const wait of READ_BACK_WAITS_MS) {
       if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
       if (gone() || selected.current !== forAthlete) return null;
-      const items = await readNow();
+      if (checkVisit !== undefined && visit.current !== checkVisit) return null;
+      const items = await readNow(undefined, checkVisit !== undefined);
       if (items) return items;
     }
     return null;
@@ -364,8 +375,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     checks.current.delete(gapId);
     looking.current.set(gapId, startedVisit);
     setSave(gapId, checking);
-    const items = await readStored(athleteId);
-    if (looking.current.get(gapId) === startedVisit) looking.current.delete(gapId);
+    const items = await readStored(athleteId, startedVisit);
     if (gone()) return;
     const now = items?.find((entry) => entry.gap_id === gapId);
     const known = items !== null && !now?.change_pending && visit.current === startedVisit;
@@ -378,6 +388,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       : { phase: 'held', message: waits ? PENDING : UNSETTLED, change, reader: maker, check: true };
     // Left and come back meanwhile: the kept change may be on its way again, and that send's own state stands.
     setSaves((current) => (current[gapId] === checking ? { ...current, [gapId]: next } : current));
+    if (visit.current === startedVisit && owed.current === startedVisit) void readNow();
   };
 
   const readAgain = useEffectEvent(() => void readNow());
