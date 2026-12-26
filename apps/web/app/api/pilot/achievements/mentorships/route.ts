@@ -12,6 +12,7 @@ import {
 } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { confirmedNamesForFamilies } from '@/src/server/pilot/nameForFamilies';
 import { roleEquals } from '@/src/server/pilot/roleAlias';
 
 export const runtime = 'nodejs';
@@ -49,15 +50,15 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const items = await listMentorshipsForAthlete(principal.organizationId, athleteId);
-    // F-11: the whole row (both children's ids, the coach's note) goes only to
+    // F-11: the whole row (both children's ids and names, the note) goes only to
     // the staff who make pairings. Every other caller admitted above -- athlete
     // and parent -- gets toFamilyMentorship. The role is the session's, never
     // anything in the request.
     const wholeRow = MENTORSHIP_WRITER_ROLES.some((role) => roleEquals(principal.role, role));
-    return NextResponse.json({
-      ok: true,
-      items: wholeRow ? items : items.map((row) => toFamilyMentorship(row, athleteId)),
-    });
+    if (wholeRow) return NextResponse.json({ ok: true, items });
+    const paired = items.flatMap((row) => [row.mentor_athlete_id, row.mentee_athlete_id]);
+    const names = await confirmedNamesForFamilies(principal.organizationId, paired);
+    return NextResponse.json({ ok: true, items: items.map((row) => toFamilyMentorship(row, athleteId, names)) });
   } catch (error) {
     return jsonError(error);
   }
@@ -76,9 +77,9 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing mentor_athlete_id or mentee_athlete_id');
     }
 
-    // BOTH ends are authorized separately. A pairing puts each person's name on
-    // the other's screen, so entitlement to one of them is not entitlement to
-    // publish the other.
+    // BOTH ends are authorized separately. A pairing shows on both children's
+    // screens, so entitlement to one of them is not entitlement to pair the
+    // other.
     await assertActorCanAccessAthlete(principal, mentorAthleteId);
     await assertActorCanAccessAthlete(principal, menteeAthleteId);
 

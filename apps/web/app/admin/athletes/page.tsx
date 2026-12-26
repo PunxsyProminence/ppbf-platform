@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
+import NameForFamiliesField, { type NameForFamiliesOutcome } from '@/components/NameForFamiliesField';
 import TrackAssignmentControl from '@/components/TrackAssignmentControl';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
@@ -30,6 +31,9 @@ interface RosterAthlete {
   coach_id: string;
   created_at: string;
   updated_at: string;
+  /** The name staff confirmed for other families, or null. */
+  name_for_families: string | null;
+  name_for_families_confirmed_at: string | null;
 }
 
 interface CoachOption {
@@ -204,6 +208,8 @@ function normalizeRosterAthlete(row: unknown): RosterAthlete | null {
     coach_id: readString(record.coach_id),
     created_at: createdAt,
     updated_at: readString(record.updated_at),
+    name_for_families: readString(record.name_for_families) || null,
+    name_for_families_confirmed_at: readString(record.name_for_families_confirmed_at) || null,
   };
 }
 
@@ -257,6 +263,7 @@ function AthleteRecordsConsoleContent() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [nameOutcome, setNameOutcome] = useState<NameForFamiliesOutcome | null>(null);
 
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
@@ -565,6 +572,7 @@ function AthleteRecordsConsoleContent() {
     setConfirmingStatusChange(false);
     setError('');
     setNotice('');
+    setNameOutcome(null);
     const values = openedFrom(athlete);
     setOpenedValues(values);
     setDrafts(values);
@@ -666,6 +674,8 @@ function AthleteRecordsConsoleContent() {
     setPendingSwitch(null);
     setError('');
     setNotice('');
+    // A correction of the recorded name clears the confirmed one: "now see" would be false.
+    setNameOutcome(null);
 
     // Words land only from the newest save. When another athlete was opened
     // while it was out, the answer is still said, with this athlete's name,
@@ -1180,6 +1190,29 @@ function AthleteRecordsConsoleContent() {
                 </button>
               )}
             </form>
+
+            <NameForFamiliesField
+              key={JSON.stringify([selected.athlete_id, selected.full_name])}
+              athleteId={selected.athlete_id}
+              recordedName={selected.full_name}
+              confirmedName={selected.name_for_families}
+              confirmedAt={selected.name_for_families_confirmed_at}
+              outcome={nameOutcome}
+              onOutcome={(outcome) => {
+                setNameOutcome(outcome);
+                if (!outcome) return;
+                // Shown as saved even if the read below fails.
+                const { saved } = outcome;
+                if (saved) {
+                  setRoster((rows) => rows.map((row) => (row.athlete_id === saved.athleteId ? {
+                    ...row,
+                    name_for_families: saved.name || null,
+                    name_for_families_confirmed_at: saved.name ? new Date().toISOString() : null,
+                  } : row)));
+                }
+                void load({ keepOnFailure: true });
+              }}
+            />
 
             {/* Lane FU2: what the gym's coaches wrote about this athlete,
                 for the organization admin (OD-2026-10-10-004 ruling 4). Keyed

@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null (audit F-11).",
+    "notes": "requireRole mentorships/route.ts:43, assertActorCanAccessAthlete :50 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null, and their name is only the one staff confirmed for other families, or null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -132,7 +132,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :69 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :82-83; createMentorship + audit event.",
+    "notes": "requireRole :70 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :83-84; createMentorship + audit event.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -162,7 +162,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "requireRole :119; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
+    "notes": "requireRole :120; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -3311,6 +3311,36 @@
       ],
       "roleLiterals": [
         "admin,athlete,coach,organization_admin,parent"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/athletes/name-for-families/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/athletes/name-for-families",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff confirm, change or remove the name other families see for an athlete (FAMILY-NAME-1). assertActorCanAccessAthlete runs on the body's athlete_id; refused 409 when the recorded name has changed since the screen read it, 400 for the whole recorded name. Writes + audit in one transaction; the audit row carries no name.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach,organization_admin"
       ]
     }
   },
