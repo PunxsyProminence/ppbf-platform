@@ -821,6 +821,8 @@ describe('another sign-in positively named: none of the earlier goals stay on sc
 
   test.each<[string, () => void]>([
     ['before the first send', () => { session = OTHER; }],
+    ['a coach of the same gym, who has no athlete', () => { session = { ...ME, account_id: 'acct_coach', athlete_id: null }; }],
+    ['a sign-in of another gym with no athlete', () => { session = { ...ME, organization_id: 'gym_b', athlete_id: undefined }; }],
     ['after the save', () => { onCreate = () => { session = OTHER; }; }],
     ['on a refusal', () => { reply = '403'; onCreate = () => { session = OTHER; }; }],
     ['on a refused read-back', () => { reply = 'stored-reply-lost'; listAnswer = 'forbidden-wordless'; onCreate = () => { session = OTHER; }; }],
@@ -910,6 +912,22 @@ describe('another sign-in positively named: none of the earlier goals stay on sc
     expect(cards()).toHaveLength(1);
     expect(screen.getByText('In your own words')).toBeTruthy();
   });
+});
+
+test('a board read that answers before the progress report is confirmed does not leave the old value', async () => {
+  store({ title: 'Older goal', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+  reply = 'never-stored';
+  await openGoalForm();
+  let confirm = () => {};
+  holdUpdate = new Promise<void>((resolve) => { confirm = resolve; });
+  await act(async () => { fireEvent.change(cards('Older goal')[0], { target: { value: '60' } }); });
+  listFailures = 1;
+  await pressCreate();
+  await settle();
+  await act(async () => { confirm(); });
+  await settle();
+
+  expect((cards('Older goal')[0] as HTMLSelectElement).value).toBe('60');
 });
 
 test('a board read that began while a progress report was out keeps the confirmed progress', async () => {

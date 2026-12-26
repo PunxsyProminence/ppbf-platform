@@ -275,9 +275,16 @@ async function checkSignIn(key: string | null): Promise<'same' | 'other' | 'unkn
     if (!response.ok) return 'unknown';
     const now = (await response.json()) as SessionIdentity;
     if (now.authenticated !== true) return 'unknown';
+    if (key === null) return 'unknown';
     const named = sessionKeyOf(now);
-    if (named === null || key === null) return 'unknown';
-    return named === key ? 'same' : 'other';
+    if (named !== null) return named === key ? 'same' : 'other';
+    // Half named (a coach or parent has no athlete): a different gym or account
+    // is still somebody else. Nothing different is just unconfirmed.
+    const [gym, account] = JSON.parse(key) as string[];
+    const differs = (theirs: unknown, ours: string) => !isBlank(theirs) && theirs !== ours;
+    return now.authenticated === true && (differs(now.organization_id, gym) || differs(now.account_id, account))
+      ? 'other'
+      : 'unknown';
   } catch {
     return 'unknown';
   } finally {
@@ -3232,8 +3239,12 @@ export default function AthleteWorkspace() {
         return;
       }
 
-      // Confirmed: a board read that began before this is older than the card.
+      // Confirmed: a board read that began before this is older than the card,
+      // and one that has already answered is put right.
       changedGoalIdsRef.current.push(goalId);
+      setSmartGoals((current) => current.map(
+        (candidate) => (candidate.id === goalId ? { ...candidate, progressPercent: percent } : candidate),
+      ));
       setGoalSyncMessage(
         percent === null ? 'Progress report cleared.' : `Progress saved: ${percent}%.`,
       );
