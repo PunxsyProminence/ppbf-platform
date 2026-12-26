@@ -188,7 +188,9 @@ export interface GoalWriteResult {
  * The write comes first and the lookup second, with no read before the write.
  * Two sends at once meet at the unique index: the second waits there until the
  * first ends, then writes only if the first did not commit. The lookup is a new
- * statement, so at READ COMMITTED it sees what the first one committed.
+ * statement, so at READ COMMITTED it sees what the first one committed. That
+ * level is set, not assumed: under a stricter database default the waiting send
+ * would fail (40001) instead of finding the goal.
  *
  * The stored goal counts as this send only when every field the athlete enters
  * is the same; a goal changed since is refused too (409, GOAL_REQUEST_KEY_REUSED,
@@ -229,6 +231,7 @@ async function createGoal(
   payload: PilotGoal,
   options: GoalCreateOptions,
 ): Promise<GoalWriteResult> {
+  await client.query('set transaction isolation level read committed');
   const requestKey = options.requestKey ?? null;
   // request_key is named only when the request sent one, so a create without a
   // key is the statement it always was. With one, the conflict target is left

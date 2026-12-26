@@ -19,10 +19,13 @@ jest.mock('@/src/server/pilot/medicalRestrictions', () => ({
   assertCompetitionClearOfMedicalRestriction: async () => undefined,
 }));
 
-// A transaction's statements go through the same query mock.
+// A transaction's statements go through the same query mock, but for the
+// isolation level it opens with (goalRequestKey.pg.test.ts proves that one).
 jest.mock('./db', () => {
   const query = jest.fn();
-  const client = { query: async (sql: string, params: unknown[]) => ({ rows: await query(sql, params) }) };
+  const client = {
+    query: async (sql: string, params: unknown[]) => ({ rows: sql.startsWith('set transaction ') ? [] : await query(sql, params) }),
+  };
   return { query, queryOne: jest.fn(), withTransaction: jest.fn((fn: (c: unknown) => unknown) => fn(client)) };
 });
 

@@ -51,6 +51,35 @@ const READINESS_QUERY = `
     ) as index_ready
 `;
 
+/** A refusal this runner words itself: its message is safe to print. */
+class MigrationRefusal extends Error {}
+
+// The refusals of the connection-target guard (lib/postgres-write-target.mjs): bare tokens.
+const TARGET_REFUSALS = new Set([
+  'INVALID_POSTGRES_CONNECTION_STRING',
+  'INVALID_POSTGRES_PROTOCOL',
+  'INCOMPLETE_POSTGRES_TARGET',
+  'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME',
+  'MISSING_PPBF_EXPECTED_POSTGRES_DATABASE',
+  'POSTGRES_TARGET_MISMATCH',
+]);
+
+/** Five capitals and digits with at least one digit, so a system code such as EPIPE is not taken for one. */
+function sqlState(error) {
+  const code = error?.code;
+  return typeof code === 'string' && /^(?=.*[0-9])[0-9A-Z]{5}$/.test(code) ? `SQLSTATE ${code}` : 'no SQLSTATE';
+}
+
+/**
+ * What the log says about a failure. The log is read in a public repository's
+ * Actions, and a driver's message can carry a connection detail, so any error
+ * not worded here is a fixed message and its SQLSTATE, never its own text.
+ */
+export function describeFailure(error) {
+  if (error instanceof MigrationRefusal || (error instanceof Error && TARGET_REFUSALS.has(error.message))) return error.message;
+  return `GOAL_REQUEST_KEY_APPLY_FAILED (${sqlState(error)})`;
+}
+
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
@@ -66,7 +95,7 @@ export async function applyMigrationTransaction(client, sql) {
     const row = readiness.rows[0];
     const missing = row ? Object.entries(row).filter(([, value]) => value !== true).map(([key]) => key) : ['readiness'];
     if (missing.length > 0) {
-      throw new Error(`GOAL_REQUEST_KEY_NOT_READY: ${missing.join(', ')}`);
+      throw new MigrationRefusal(`GOAL_REQUEST_KEY_NOT_READY: ${missing.join(', ')}`);
     }
     await client.query('COMMIT');
   } catch (error) {
@@ -87,7 +116,7 @@ export async function applyMigrationWithRetry(client, sql, { attempts = LOCK_RET
     } catch (error) {
       if (error?.code !== '55P03') throw error;
       if (attempt >= attempts) {
-        throw new Error(`GOAL_REQUEST_KEY_LOCK_BUSY: a lock was still held after ${attempts} attempts (${error.message}); nothing was applied, re-run in a quiet window`);
+        throw new MigrationRefusal(`GOAL_REQUEST_KEY_LOCK_BUSY: a lock was still held after ${attempts} attempts (${sqlState(error)}); nothing was applied, re-run in a quiet window`);
       }
       await onRetry(attempt, error);
       await new Promise((resolve) => setTimeout(resolve, delayMs()));
@@ -97,7 +126,7 @@ export async function applyMigrationWithRetry(client, sql, { attempts = LOCK_RET
 
 export async function run() {
   const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING?.trim();
-  if (!connectionString) throw new Error('MISSING_AZURE_POSTGRES_CONNECTION_STRING');
+  if (!connectionString) throw new MigrationRefusal('MISSING_AZURE_POSTGRES_CONNECTION_STRING');
   const target = assertDeclaredWriteTargetFromEnv(connectionString);
 
   const migrationPath = path.resolve(
@@ -109,7 +138,7 @@ export async function run() {
   await client.connect();
   try {
     const attempts = await applyMigrationWithRetry(client, sql, {
-      onRetry: (attempt, error) => console.error(`lock busy on attempt ${attempt} of ${LOCK_RETRY.attempts}, nothing applied, retrying: ${error.message}`),
+      onRetry: (attempt, error) => console.error(`lock busy on attempt ${attempt} of ${LOCK_RETRY.attempts}, nothing applied, retrying (${sqlState(error)})`),
     });
     console.log(`attempts: ${attempts}`);
   } finally {
@@ -127,7 +156,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await run();
   } catch (error) {
     console.error('PILOT GOAL REQUEST KEY MIGRATION FAIL');
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(describeFailure(error));
     process.exit(1);
   }
 }

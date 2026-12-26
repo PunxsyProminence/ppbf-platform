@@ -116,6 +116,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
 let applyRunner: Apply;
 let applyWithRetry: ApplyWithRetry;
+let describeFailure: (error: unknown) => string;
 let migrationSql: string;
 let moduleClient: Client;
 
@@ -303,6 +304,7 @@ beforeAll(async () => {
   const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
   applyRunner = runner.applyMigrationTransaction as Apply;
   applyWithRetry = runner.applyMigrationWithRetry as ApplyWithRetry;
+  describeFailure = runner.describeFailure as typeof describeFailure;
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
   await buildTemplate();
@@ -415,6 +417,36 @@ describe('POST /api/pilot/goals with a request key', () => {
     }
   });
 
+  // Both sends go through the route. The first is held after its goal is written,
+  // by a lock on the audit table, until the second is seen waiting on the index.
+  test('two sends that meet under a REPEATABLE READ database default: both 200, one goal, one audit row', async () => {
+    const key = randomUUID();
+    await moduleClient.query(`alter database ${MODULE_DB} set default_transaction_isolation = 'repeatable read'`);
+    const holder = new Client({ connectionString: connectionStringFor(MODULE_DB) });
+    await holder.connect();
+    try {
+      expect((await holder.query('show default_transaction_isolation')).rows[0].default_transaction_isolation).toBe('repeatable read');
+      await holder.query('begin');
+      await holder.query('lock table pilot.audit_events in share mode');
+      const both = Promise.all([create(entry({ request_key: key })), create(entry({ request_key: key }))]);
+      try {
+        await untilASendWaits();
+      } finally {
+        await holder.query('rollback');
+      }
+      const answers = await both;
+
+      const stored = await goals();
+      expect(stored).toHaveLength(1);
+      expect(answers.map((answer) => [answer.status, answer.body.goal_id])).toEqual([[200, stored[0].goal_id], [200, stored[0].goal_id]]);
+      expect(answers.filter((answer) => answer.body.replayed === true)).toHaveLength(1);
+      expect(await auditedGoalIds()).toEqual([stored[0].goal_id]);
+    } finally {
+      await holder.end();
+      await moduleClient.query(`alter database ${MODULE_DB} reset default_transaction_isolation`);
+    }
+  });
+
   test('two different entries under one key at once: one is stored, the other is a 409', async () => {
     const key = randomUUID();
     const answers = await Promise.all([
@@ -514,6 +546,7 @@ describe('POST /api/pilot/goals with a request key', () => {
     const stored = await goals();
     expect(stored).toHaveLength(3);
     expect(stored.map((goal) => goal.request_key)).toEqual([null, null, null]);
+    expect(await auditedGoalIds()).toEqual(stored.map((goal) => goal.goal_id).sort());
   });
 
   test('a different key is a new goal', async () => {
@@ -525,10 +558,11 @@ describe('POST /api/pilot/goals with a request key', () => {
   // The audit write inserts its own row first and the telemetry row last, so the
   // second case fails after the audit row is written.
   test.each([
-    ['audit write', 'pilot.audit_events'],
-    ['write after the audit row', 'pilot.shadow_telemetry_events'],
-  ])('a failed %s leaves no goal and no audit row, and the retry saves both', async (_name, table) => {
-    const key = randomUUID();
+    ['audit write', 'a key', 'pilot.audit_events', randomUUID()],
+    ['write after the audit row', 'a key', 'pilot.shadow_telemetry_events', randomUUID()],
+    ['audit write', 'no key', 'pilot.audit_events', undefined],
+    ['write after the audit row', 'no key', 'pilot.shadow_telemetry_events', undefined],
+  ])('a failed %s, with %s, leaves no goal and no audit row, and the retry saves both', async (_name, _keyed, table, key) => {
     await moduleClient.query(`alter table ${table} add constraint goalkey_refuse check (false) not valid`);
     const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -766,7 +800,9 @@ describe('goal request key migration', () => {
       await holder.query('lock table pilot.goals in access share mode');
       const quick = migrationSql.replace(/^alter table/m, "set local lock_timeout = '200ms';\nalter table");
       expect(quick).not.toBe(migrationSql);
-      await expect(applyWithRetry(client, quick, { attempts: 2, delayMs: () => 1 })).rejects.toThrow('GOAL_REQUEST_KEY_LOCK_BUSY');
+      await expect(applyWithRetry(client, quick, { attempts: 2, delayMs: () => 1 })).rejects.toThrow(
+        'GOAL_REQUEST_KEY_LOCK_BUSY: a lock was still held after 2 attempts (SQLSTATE 55P03); nothing was applied, re-run in a quiet window',
+      );
       const column = await client.query(`select 1 from pg_attribute where attrelid = 'pilot.goals'::regclass and attname = 'request_key'`);
       expect(column.rows).toEqual([]);
 
@@ -778,5 +814,49 @@ describe('goal request key migration', () => {
       await holder.end();
       await client.end();
     }
+  });
+
+  /** The runner as the workflow starts it: its own process, given only the environment. */
+  async function runCli(connectionString: string, expectedDatabase: string): Promise<{ code: number | null; output: string }> {
+    const child = spawn(process.execPath, [RUNNER_PATH], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        NODE_ENV: 'test',
+        PPBF_POSTGRES_DISABLE_SSL: 'true',
+        AZURE_POSTGRES_CONNECTION_STRING: connectionString,
+        PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+        PPBF_EXPECTED_POSTGRES_DATABASE: expectedDatabase,
+      },
+    });
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+    const code = await new Promise<number | null>((resolve) => { child.once('close', resolve); });
+    return { code, output };
+  }
+
+  test('the runner applies it from the command line, and prints a driver error as a fixed message and its SQLSTATE', async () => {
+    const client = await freshDatabase('goalkey_cli');
+    await client.end();
+    const applied = await runCli(connectionStringFor('goalkey_cli'), 'goalkey_cli');
+    expect(applied.output).toContain('PILOT GOAL REQUEST KEY MIGRATION PASS');
+    expect(applied.code).toBe(0);
+
+    // PostgreSQL's own words here would be: database "goalkey_absent" does not exist.
+    const absent = await runCli(connectionStringFor('goalkey_absent'), 'goalkey_absent');
+    expect(absent).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nGOAL_REQUEST_KEY_APPLY_FAILED (SQLSTATE 3D000)\n' });
+
+    const elsewhere = await runCli(connectionStringFor('goalkey_cli'), 'another_database');
+    expect(elsewhere).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nPOSTGRES_TARGET_MISMATCH\n' });
+  });
+
+  test('a failure this runner did not word is never printed in its own words', () => {
+    const withCode = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
+    expect(describeFailure(withCode('42501'))).toBe('GOAL_REQUEST_KEY_APPLY_FAILED (SQLSTATE 42501)');
+    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', 42501, undefined]) {
+      expect(describeFailure(withCode(code))).toBe('GOAL_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
+    }
+    expect(describeFailure('postgres://user:secret@host/db')).toBe('GOAL_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
   });
 });
