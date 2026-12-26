@@ -175,9 +175,8 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two', 'acct-made-up-coach']) {
         expect(text).not.toContain(withheld);
       }
-      // F-11 part B (Jason 2026-12-24, "B: First + last initial"): the other
-      // child's full name is nowhere in the answer, not even its last word.
-      for (const withheld of ['Mentor Sampleton', 'Mentee Fixturely', 'Sampleton', 'Fixturely']) {
+      // No word of the other child's recorded name either (Jason 2026-12-26).
+      for (const withheld of ['Mentor', 'Sampleton', 'Mentee', 'Fixturely']) {
         expect(text).not.toContain(withheld);
       }
       const { items } = JSON.parse(text);
@@ -185,7 +184,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
         {
           mentorship_id: 'm-1',
           mentor_athlete_id: null,
-          mentor_name: 'Mentor S.',
+          mentor_name: null,
           mentee_athlete_id: 'ath-own',
           mentee_name: 'Own Example',
           started_on: '2026-11-01',
@@ -197,7 +196,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
           mentor_athlete_id: 'ath-own',
           mentor_name: 'Own Example',
           mentee_athlete_id: null,
-          mentee_name: 'Mentee F.',
+          mentee_name: null,
           started_on: '2026-10-01',
           ended_on: '2026-11-15',
           note: null,
@@ -218,72 +217,27 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       expect(text).not.toContain('Sampleton');
     });
 
-    test('two other children with the same short form are numbered oldest pairing first, never given more letters', async () => {
+    // ChatGPT F1 (comment 8053922030 on #3010): one text field cannot say which
+    // word is the first name, so no shape of recorded name gives a family one.
+    test.each([
+      ['first name first', 'Rowan Sampleton'],
+      ['surname first, no comma', 'Sampleton Rowan'],
+      ['surname first with a comma', 'Sampleton, Rowan'],
+      ['no space', 'RowanSampleton Lee'],
+      ['one word', 'Sampleton'],
+      ['an email stored as the name', 'rowan.sampleton@example.test'],
+      ['no name', ''],
+    ])('%s: the other child is sent as null, on either side', async (_case, recorded) => {
       as(role);
-      // ROWS[0] started 2026-11-01, ROWS[1] 2026-10-01: the older pairing is (1).
       mockList.mockResolvedValue([
-        { ...ROWS[0], mentor_name: 'Mentor Sampleton' },
-        { ...ROWS[1], mentee_name: 'Mentor Sanderling' },
+        { ...ROWS[0], mentor_name: recorded },
+        { ...ROWS[1], mentee_name: recorded },
       ]);
       const text = await (await read()).text();
       const { items } = JSON.parse(text);
-      expect(items.map((link: { mentor_name: string; mentee_name: string }) => [link.mentor_name, link.mentee_name])).toEqual([
-        ['Mentor S. (2)', 'Own Example'],
-        ['Own Example', 'Mentor S. (1)'],
-      ]);
-      for (const withheld of ['Sampleton', 'Sanderling', 'Mentor Sa']) {
-        expect(text).not.toContain(withheld);
-      }
-    });
-
-    // CHATGPT CHANGES F1 on ad9cebb8: a name that cannot be read
-    // first-name-first goes out as '' (the screen's unnamed-child fallback),
-    // never raw. Only a normal name of two or more words is shortened.
-    // Claude review P1-P3 on 57452a20: invisible fillers, a whole Han or
-    // Hangul surname, a ligature initial. Each surname is checked by itself.
-    test.each([
-      ['a Hangul filler between the names', 'Mentor\u3164Sampleton Lee', 'Sampleton'],
-      ['a combining grapheme joiner between the names', 'Mentor\u034FSampleton Lee', 'Sampleton'],
-      ['a one-character Han surname', 'Mentor \u738B', '\u738B'],
-      ['a one-character Hangul surname', 'Mentor \uAE40', '\uAE40'],
-      ['a ligature as the initial', 'Mentor \uFB00ampleton', '\uFB00'],
-    ])('%s: the other child is sent no name', async (_case, recorded, surname) => {
-      as(role);
-      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: recorded }]);
-      const text = await (await read()).text();
-      const [item] = JSON.parse(text).items;
-      expect(item.mentor_name).toBe('');
-      expect(item.mentee_name).toBe('Own Example');
-      expect(text).not.toContain(recorded);
-      expect(text).not.toContain(surname);
-    });
-
-    test.each([
-      ['one word', 'Sampleton', ''],
-      ['surname first with a comma', 'Sampleton, Mentor', ''],
-      ['no space', 'MentorSampleton', ''],
-      ['an email stored as the name', 'mentor.sampleton@example.test', ''],
-      ['a login stored as the name', 'Mentor mentor_sampleton', ''],
-      ['a full-width at sign', 'Mentor Sampleton＠example', ''],
-      // Claude review N1 on b5651804.
-      ['a semicolon after the surname', 'Sampleton; Mentor', ''],
-      ['a colon after the surname', 'Sampleton: Mentor', ''],
-      ['the surname in brackets', '(Sampleton) Mentor', ''],
-      ['an Arabic comma', 'Sampleton\u060C Mentor', ''],
-      ['an ideographic comma', 'Sampleton\u3001 Mentor', ''],
-      ['a zero-width space between the names', 'Mentor\u200BSampleton Lee', ''],
-      ['a soft hyphen between the names', 'Mentor\u00ADSampleton Lee', ''],
-      ['a normal two-word name', 'Mentor Sampleton', 'Mentor S.'],
-    ])('%s: the other child is sent %p, never the recorded name', async (_case, recorded, sent) => {
-      as(role);
-      mockList.mockResolvedValue([{ ...ROWS[0], mentor_name: recorded }]);
-      const text = await (await read()).text();
-      const [item] = JSON.parse(text).items;
-      expect(item.mentor_name).toBe(sent);
-      expect(item.mentee_name).toBe('Own Example');
-      expect(text).not.toContain(recorded);
-      expect(text).not.toContain('Sampleton');
-      expect(text).not.toContain('sampleton');
+      expect(items.map((link: { mentor_name: string | null; mentee_name: string | null }) => [link.mentor_name, link.mentee_name]))
+        .toEqual([[null, 'Own Example'], ['Own Example', null]]);
+      expect(text).not.toMatch(/rowan|sampleton/i);
     });
   });
 
@@ -293,10 +247,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       const response = await read();
 
       expect(response.status).toBe(200);
-      const text = await response.text();
-      expect(text).toBe(JSON.stringify({ ok: true, items: ROWS }));
-      expect(text).toContain('"mentor_name":"Mentor Sampleton"');
-      expect(text).toContain('"mentee_name":"Mentee Fixturely"');
+      expect(await response.text()).toBe(JSON.stringify({ ok: true, items: ROWS }));
     });
   });
 });

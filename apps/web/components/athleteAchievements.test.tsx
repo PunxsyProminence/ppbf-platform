@@ -277,6 +277,24 @@ describe('mentorship is visible from both ends', () => {
     expect(container.textContent).toContain('Marcus Bell mentors you');
   });
 
+  // Jason 2026-12-26: "Until it is confirmed, families see 'your partner' with no name."
+  it.each([
+    ['athlete', ['You mentor your partner', 'Your partner mentors you']],
+    ['family', ['Mentors your partner', 'Your partner mentors them']],
+  ] as const)('says "your partner" when the server sends no name (%s screen)', async (audience, lines) => {
+    const link = { started_on: '2026-03-01', ended_on: null };
+    mentorships = [
+      { ...link, mentorship_id: 'm1', mentor_athlete_id: 'ath_1', mentor_name: 'Ada Rivera', mentee_athlete_id: null, mentee_name: null },
+      { ...link, mentorship_id: 'm2', mentor_athlete_id: null, mentor_name: null, mentee_athlete_id: 'ath_1', mentee_name: 'Ada Rivera' },
+    ];
+    await renderPanel({ audience });
+    // Exact text of each row, less its "since" date: "Mentors" alone is inside other lines.
+    const said = screen.getAllByRole('listitem')
+      .map((item) => (item.textContent ?? '').split('since')[0].trim())
+      .filter((text) => /partner/i.test(text));
+    expect(said).toEqual(lines);
+  });
+
   it('treats a closed pairing as history, never as a failure', async () => {
     mentorships = [{
       mentorship_id: 'm3',

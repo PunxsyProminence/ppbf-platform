@@ -8,10 +8,9 @@
 // other child's name and the dates only (AthleteAchievements.tsx); it never
 // shows the note and uses the ids only to tell which side its own child is on.
 //
-// The name on both sides is the route's written design, with no owner ruling
-// found for it, so this case does NOT assert that the name goes: it asserts
-// only that the other child's athlete id and the coach's note do not reach a
-// family. Whether the full name stays is with the owner.
+// The audit left the name with the owner. He has since ruled (2026-12-24 and
+// 2026-12-26): a family sees no name for the other child until staff confirm
+// one. So the case now asserts that the recorded name does not reach a family.
 //
 // FIXED on main by PR #3007 (App Overwatch, option A). The case was written
 // as `test.failing` while the hole was open; with the fix merged it passes,
@@ -92,7 +91,7 @@ test('control: a coach keeps the whole pairing row', async () => {
 });
 
 describe.each(['parent', 'athlete'] as const)('as %s', (role) => {
-  test("F-11: a family is not sent the other child's athlete id or the coach's pairing note", async () => {
+  test("F-11: a family is not sent the other child's athlete id, recorded name or the coach's pairing note", async () => {
     as(role);
     const response = await read();
     // Still answered, with the pairing in it: an error answer is not the fix.
@@ -101,5 +100,6 @@ describe.each(['parent', 'athlete'] as const)('as %s', (role) => {
     expect(text).toContain('m-1');
     expect(text).not.toContain('ath-other');
     expect(text).not.toContain('coach-only pairing note');
+    expect(text).not.toContain('Other Child');
   });
 });

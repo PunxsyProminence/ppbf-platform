@@ -872,10 +872,11 @@ export async function listMentorshipsForAthlete(
  * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
  * athlete is denied other athlete records, a parent unrelated ones). So the
  * other child's athlete id is not sent, and neither is the coach's note on the
- * pairing. The other child's name is sent short, first name and last initial
- * (Jason 2026-12-24, F-11: "B: First + last initial"; familyPartnerName
- * below), so the full name never reaches a family's browser. The dates stay.
- * The asked-about child keeps its own id and its own name, unchanged, in
+ * pairing. The other child's name is sent as null, whatever is recorded:
+ * pilot.athletes keeps one full_name, which cannot say which word is the first
+ * name, so no short form is worked out from it. Jason 2026-12-26: until staff
+ * confirm a name for other families, "families see 'your partner' with no
+ * name". The dates stay. The asked-about child's own id and name stay in
  * whichever columns are theirs, which is how the screen tells which side of
  * the pairing it is on.
  *
@@ -886,138 +887,25 @@ export async function listMentorshipsForAthlete(
 export interface FamilyMentorship {
   mentorship_id: string;
   mentor_athlete_id: string | null;
-  mentor_name: string;
+  mentor_name: string | null;
   mentee_athlete_id: string | null;
-  mentee_name: string;
+  mentee_name: string | null;
   started_on: string;
   ended_on: string | null;
   note: null;
 }
 
-// One word of a name that can be shown: letters and their combining marks,
-// with at most one hyphen or apostrophe between letters ("Ana-Rose",
-// "O'Testa", "O’Testa"), or a one-letter initial with a period ("S.").
-const PLAIN_NAME_WORD = /^(?:(?:\p{L}\p{M}*)+(?:['\u2019-](?:\p{L}\p{M}*)+)?|\p{L}\p{M}*\.)$/u;
-// Characters that render as nothing, some of which are letters or marks (the
-// Hangul fillers U+3164, U+FFA0, U+115F, U+1160; U+034F): they would join a
-// first name to the surname on screen (Claude review P1 on 57452a20).
-const INVISIBLE = /\p{Default_Ignorable_Code_Point}/u;
-// A one-character Han or Hangul surname is the whole surname, not an initial
-// (Claude review P2 on 57452a20).
-const WHOLE_SURNAME_SCRIPT = /\p{Script=Han}|\p{Script=Hangul}/u;
-
-/**
- * The first word of the recorded name, a space, the first letter of the last
- * word and a period: "Rowan Sampleton" is "Rowan S.", "Mira Lee Fixturely" is
- * "Mira F.". Only the name comes in, so nothing here can fall back to a login,
- * an email or an id.
- *
- * ONLY WHEN THE RECORD IS SAFE TO SHORTEN (CHATGPT CHANGES F1 on ad9cebb8;
- * allowlist from Claude review N1 on b5651804; App Overwatch 2026-12-24).
- * pilot.athletes keeps one full_name and no name parts
- * (infra/azure/pilot_slice_postgres.sql:87), and the roster import takes any
- * non-empty name (rosterImport.ts:342). So "First L." is sent only when the
- * trimmed name is two or more words split by plain spaces, and every word, as
- * recorded and after NFKC, is a PLAIN_NAME_WORD with nothing INVISIBLE in
- * it. Any other character gives '': punctuation (";", ":", "(", "/", any
- * comma), symbols, digits, "@" in any width, format or control characters
- * (zero-width space, soft hyphen, word joiner, tab, line break), invisible
- * fillers, and any space other than a plain one. The initial is the first
- * letter of the last word after NFKC; it is '' when that folds to more than
- * one letter (a ligature such as U+FB00 "ff") or is Han or Hangul, where one
- * character is the whole surname. '' is the fallback the screen already shows
- * for an unnamed child, never the raw name.
- *
- * LIMIT: one free-text full_name cannot say which word is the surname, so a
- * surname written first without punctuation ("Sampleton Rowan") still shows
- * "Sampleton R.". Only stored name parts could tell them apart.
- */
-export function familyPartnerName(name: string | null | undefined): string {
-  const words = (name ?? '').trim().split(/ +/).filter(Boolean);
-  const plain = (word: string) =>
-    [word, word.normalize('NFKC')].every((form) => PLAIN_NAME_WORD.test(form) && !INVISIBLE.test(form));
-  if (words.length < 2 || !words.every(plain)) return '';
-  const initial = (words[words.length - 1].match(/^\p{L}\p{M}*/u)?.[0] ?? '').normalize('NFKC');
-  if (!/^\p{L}\p{M}*$/u.test(initial) || WHOLE_SURNAME_SCRIPT.test(initial)) return '';
-  return `${words[0]} ${initial}.`;
-}
-
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
-/**
- * The short form of every other child in ONE family response, by athlete id.
- *
- * COLLISION RULE (App Overwatch 2026-12-24, within "B: First + last initial"):
- * letters are never added. Different children (different athlete ids) whose
- * short forms match keep that short form and each get a neutral number, in
- * the order of their pairing start date, oldest first: "Rowan T. (1)", "Rowan
- * T. (2)". A child in more than one pairing goes by its oldest start date. A
- * tie breaks on athlete id order (the id is never sent). The same child keeps
- * one number within a response. The numbering is per response: another
- * response, with other pairings in it, can number the same child differently.
- * A missing name ('') is never numbered, so the screen keeps its fallback. A
- * numbered form cannot equal an unnumbered one (those end in "."), so the
- * forms that come out are distinct.
- */
-export function familyPartnerNames(
-  partners: readonly { id: string; name: string; startedOn: string }[],
-): Map<string, string> {
-  const children = new Map<string, { short: string; since: string }>();
-  for (const { id, name, startedOn } of partners) {
-    const seen = children.get(id);
-    if (!seen) children.set(id, { short: familyPartnerName(name), since: startedOn });
-    else if (startedOn < seen.since) seen.since = startedOn;
-  }
-  const sameShort = new Map<string, string[]>();
-  for (const [id, { short }] of children) sameShort.set(short, [...(sameShort.get(short) ?? []), id]);
-  const names = new Map<string, string>();
-  for (const [short, ids] of sameShort) {
-    if (ids.length < 2 || short === '') {
-      for (const id of ids) names.set(id, short);
-      continue;
-    }
-    const since = (id: string) => children.get(id)?.since ?? '';
-    ids.sort((a, b) => byText(since(a), since(b)) || byText(a, b));
-    ids.forEach((id, at) => names.set(id, `${short} (${at + 1})`));
-  }
-  return names;
-}
-
-function otherChildren(
-  rows: readonly Mentorship[],
-  athleteId: string,
-): { id: string; name: string; startedOn: string }[] {
-  return rows.flatMap((row) =>
-    [
-      { id: row.mentor_athlete_id, name: row.mentor_name, startedOn: row.started_on },
-      { id: row.mentee_athlete_id, name: row.mentee_name, startedOn: row.started_on },
-    ].filter((side) => side.id !== athleteId),
-  );
-}
-
-/** One row. A missing short form is '' (the screen's fallback), never the full name. */
-export function toFamilyMentorship(
-  row: Mentorship,
-  athleteId: string,
-  shortNames: ReadonlyMap<string, string> = familyPartnerNames(otherChildren([row], athleteId)),
-): FamilyMentorship {
-  const own = (id: string) => id === athleteId;
+export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMentorship {
   return {
     mentorship_id: row.mentorship_id,
-    mentor_athlete_id: own(row.mentor_athlete_id) ? row.mentor_athlete_id : null,
-    mentor_name: own(row.mentor_athlete_id) ? row.mentor_name : (shortNames.get(row.mentor_athlete_id) ?? ''),
-    mentee_athlete_id: own(row.mentee_athlete_id) ? row.mentee_athlete_id : null,
-    mentee_name: own(row.mentee_athlete_id) ? row.mentee_name : (shortNames.get(row.mentee_athlete_id) ?? ''),
+    mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
+    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : null,
+    mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
+    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : null,
     started_on: row.started_on,
     ended_on: row.ended_on,
     note: null,
   };
-}
-
-/** A whole family response: the collision numbering runs over every row in it. */
-export function toFamilyMentorships(rows: readonly Mentorship[], athleteId: string): FamilyMentorship[] {
-  const shortNames = familyPartnerNames(otherChildren(rows, athleteId));
-  return rows.map((row) => toFamilyMentorship(row, athleteId, shortNames));
 }
 
 const UNIQUE_VIOLATION = '23505';

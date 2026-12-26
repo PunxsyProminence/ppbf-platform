@@ -84,9 +84,10 @@ export interface MilestoneAwardItem {
 export interface MentorshipItem {
   mentorship_id: string;
   mentor_athlete_id: string | null;
-  mentor_name: string;
+  /** Null for the other child when a family is reading (toFamilyMentorship). */
+  mentor_name: string | null;
   mentee_athlete_id: string | null;
-  mentee_name: string;
+  mentee_name: string | null;
   started_on: string;
   ended_on: string | null;
 }
@@ -636,8 +637,8 @@ export default function AthleteAchievements({
               const other = iAmMentor ? link.mentee_name : link.mentor_name;
               const closed = link.ended_on !== null;
               const line = iAmMentor
-                ? (isFamily ? `Mentors ${other || 'a newer athlete'}` : `You mentor ${other || 'a newer athlete'}`)
-                : (isFamily ? `${other || 'An older athlete'} mentors them` : `${other || 'An older athlete'} mentors you`);
+                ? (isFamily ? `Mentors ${other || 'your partner'}` : `You mentor ${other || 'your partner'}`)
+                : (isFamily ? `${other || 'Your partner'} mentors them` : `${other || 'Your partner'} mentors you`);
               return (
                 <li
                   key={link.mentorship_id}
