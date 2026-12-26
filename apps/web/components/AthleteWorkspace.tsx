@@ -2104,9 +2104,9 @@ export default function AthleteWorkspace() {
   };
 
   // Fetch goals when athlete ID is set
-  // Ids of the cards this page saved, in order: a board read that started before
-  // one was saved must not take it off the board when it answers.
-  const savedGoalIdsRef = useRef<string[]>([]);
+  // Ids of the cards this page saved, reconciled or reported progress on, in
+  // order: a board read that started before is older than those cards.
+  const changedGoalIdsRef = useRef<string[]>([]);
   // The newest board read: an older one that answers late changes nothing.
   const latestBoardReadRef = useRef(0);
 
@@ -2124,7 +2124,7 @@ export default function AthleteWorkspace() {
       return;
     }
 
-    const savedBeforeRead = savedGoalIdsRef.current.length;
+    const changedBeforeRead = changedGoalIdsRef.current.length;
     const read = ++latestBoardReadRef.current;
 
     try {
@@ -2204,9 +2204,17 @@ export default function AthleteWorkspace() {
         setGoalsError('Your goals did not load. Try again.');
         return;
       }
-      const savedSince = new Set(savedGoalIdsRef.current.slice(savedBeforeRead));
-      for (const goal of goals) savedSince.delete(goal.id);
-      setSmartGoals((current) => [...goals, ...current.filter((card) => savedSince.has(card.id))]);
+      const changedSince = new Set(changedGoalIdsRef.current.slice(changedBeforeRead));
+      setSmartGoals((current) => {
+        // Such a card stays as it is, whether or not this older read names it.
+        const newer = new Map(current.filter((card) => changedSince.has(card.id)).map((card) => [card.id, card]));
+        const merged = goals.map((goal) => {
+          const kept = newer.get(goal.id);
+          newer.delete(goal.id);
+          return kept ?? goal;
+        });
+        return [...merged, ...newer.values()];
+      });
       setOwnWordsActive(counts.own_words_active);
       setOwnWordsCount(counts.own_words_total);
     } catch (error) {
@@ -2944,7 +2952,7 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       };
-      savedGoalIdsRef.current.push(goalId);
+      changedGoalIdsRef.current.push(goalId);
       // A re-read of the board may have put it up already: that card is kept, as
       // it may carry progress reported since.
       setSmartGoals((current) => (current.some((item) => item.id === goalId) ? current : [...current, card]));
@@ -3160,6 +3168,7 @@ export default function AthleteWorkspace() {
 
     const previous = goal.progressPercent;
     setSavingGoalProgressId(goalId);
+    changedGoalIdsRef.current.push(goalId);
     // Optimistic, then reverted on failure -- the alternative is a control that
     // appears not to respond until the round trip lands.
     setSmartGoals((current) => current.map(

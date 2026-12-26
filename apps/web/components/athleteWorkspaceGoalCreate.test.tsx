@@ -714,6 +714,33 @@ test('a board read still out when recovery finds another sign-in applies nothing
   expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
 });
 
+test('an older board read that names a card changed since keeps the newer card and its progress', async () => {
+  reply = 'stored-reply-lost';
+  await openGoalForm();
+  onCreate = () => { session = 'error'; };
+  await pressCreate();
+  await screen.findByText(RELOAD);
+  onCreate = () => {};
+  session = ME;
+
+  // A read that already sees the goal, with no progress, and answers late.
+  let release = () => {};
+  holdCounts = new Promise<void>((resolve) => { release = resolve; });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try loading your goals again' })); });
+  await settle();
+  holdCounts = null;
+  await pressCreate();
+  await screen.findByText(SAVED);
+  await act(async () => { fireEvent.change(cards()[0], { target: { value: '60' } }); });
+  await settle();
+
+  await act(async () => { release(); });
+  await settle();
+
+  expect(cards()).toHaveLength(1);
+  expect((cards()[0] as HTMLSelectElement).value).toBe('60');
+});
+
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {
     expect(isSameSender(null, null)).toBe(false);
