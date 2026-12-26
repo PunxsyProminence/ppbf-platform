@@ -13440,6 +13440,36 @@
     }
   },
   {
+    "id": "app/api/pilot/progression/gap-outcomes/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/progression/gap-outcomes",
+    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff-only before/after results for one athlete's rule-filed gaps (SHADOW U5 design 7.1). Reach check before any read; another gym's, a deleted or an unknown athlete gets one 404. Its only write closes that athlete's expired start-day attempts (7.3).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/progression/gaps/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/progression/gaps",
@@ -18732,26 +18762,26 @@
     "id": "app/api/pilot/coach/behaviour-windows/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-windows",
-    "gate": "requirePrincipal + requireRole(WINDOW_ROLES) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(WINDOW_ROLES) + accessibleAthleteIds",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
       "admin"
     ],
     "athleteData": true,
-    "writes": false,
+    "writes": true,
     "coachReachRule": "applied",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "PATTERN-1e-3. The open sampled windows of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id).",
+    "notes": "PATTERN-1e-3. The open sampled windows of the caller's gym (?open=gym, after the idle sweep) or of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id). writes: with ?open=gym, before listing it settles this gym's runs idle past 3 hours and closes their windows (closeIdleSessionRuns, which throws, so a failed close fails the read; no audit row).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete"
+        "accessibleAthleteIds"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"

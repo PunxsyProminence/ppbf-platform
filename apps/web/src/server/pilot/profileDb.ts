@@ -25,9 +25,10 @@ import { query, queryOne } from './db';
 import { accountNotDeletedSql } from './deletedAthletes';
 import { ValidationError } from './errors';
 import { storedStaffNameSql } from './staffDisplayNameRead';
-import { bareTypedStaffName, isOwnAccountId } from '@/src/shared/coachDisplayName';
+import { bareTypedStaffName, deriveStaffDisplayName, isOwnAccountId } from '@/src/shared/coachDisplayName';
 import { guardianLinkEnded } from './guardianAccess';
 import {
+  FAMILY_NAME_FLOOR,
   normalizeCorner,
   normalizeProgram,
   type CornerChoice,
@@ -183,8 +184,8 @@ export interface SubjectIdentity {
  * Names come from pilot.athletes for participants and from the account's login
  * email stem for staff, because the platform has no staff name field. That is
  * an honest gap rather than a papered-over one: the card prints what the
- * platform actually knows, and a coach whose account has no email shows as
- * their account id rather than as a fabricated name.
+ * platform actually knows, and an account whose login gives no name shows as
+ * "Gym member", never as its account id (A-016).
  *
  * Nothing here reads weight_class, gym_status or emergency_contact even though
  * they sit on the same row. A card carries who somebody is, not a record about
@@ -209,7 +210,7 @@ export async function getSubjectIdentity(
        -- portrait review queue reads (listPendingReviewPortraits): the login
        -- is not marked deleted, and neither is the athlete record it holds,
        -- so a deleted athlete whose login was left open does not fall
-       -- through to the staff branch and come back as their account id.
+       -- through to the staff branch and come back under a staff name.
        -- The athlete read below needs no filter of its own: this one already
        -- refused the account whose athlete row is marked.
        and ${accountNotDeletedSql('a')}`,
@@ -259,6 +260,13 @@ export async function getSubjectIdentity(
  * "jane.okafor@..." reads as "Jane Okafor" -- and an address that does not
  * decompose is left alone rather than mangled into something that looks like
  * a name and is not.
+ *
+ * With no name to give it answers FAMILY_NAME_FLOOR, never the account id
+ * (A-016; OD-2026-10-06-025). That floor and not "Staff member", because
+ * getSubjectIdentity also names parents here, and it is what buildFightCard
+ * already shows for no name. A name from the login that spells out the
+ * account id ("Mike Jones7" for mike.jones7) loses its digits, as the family
+ * readers' names do.
  */
 export function staffDisplayName(
   loginEmail: string | null,
@@ -270,15 +278,15 @@ export function staffDisplayName(
   const typed = bareTypedStaffName(storedName, accountId);
   if (typed) return typed;
   const stem = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
-  if (!stem) return accountId;
   const words = stem
     .split(/[._-]+/)
     .map((word) => word.trim())
     .filter((word) => /\p{L}/u.test(word));
-  if (words.length === 0) return accountId;
-  return words
+  const name = words
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(' ');
+  const spellsId = isOwnAccountId(name, accountId.replace(/[._-]+/g, ' '));
+  return (spellsId ? deriveStaffDisplayName(loginEmail) : name) || FAMILY_NAME_FLOOR;
 }
 
 /* --------------------------------------------------------- RELATIONSHIP --- */
