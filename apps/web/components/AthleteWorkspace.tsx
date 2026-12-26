@@ -320,6 +320,34 @@ interface SMARTGoal {
   timeBound: string;
 }
 
+/* A SMART goal as /goals/list sends it to its athlete: the whole row, so at
+   least the fields named in goalProjection.ts FamilySmartGoal. */
+type GoalRow = { goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null };
+
+// Convert PilotGoal to SMARTGoal format.
+//
+// Neither null is coerced. `item.category || 'Boxing'` and
+// `item.progress_percent || 0` are what this did before the columns
+// existed, and both were claims the row did not support -- the second
+// doubly so, since `|| 0` also rewrites a real reported 0 into the same
+// value as "unreported" and then draws a bar from it.
+const goalCard = (item: GoalRow): SMARTGoal => ({
+  id: item.goal_id,
+  title: item.title,
+  category: (item.category ?? null) as SMARTCategory | null,
+  targetDate: item.target_date?.split('T')[0] || '',
+  successMetric: item.metric || '',
+  progressPercent: item.progress_percent ?? null,
+  status: (item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1).toLowerCase() : 'Not Started') as GoalStatus,
+  createdAt: item.created_at || '',
+  statusRaw: item.status || 'active',
+  specific: '',
+  measurable: '',
+  achievable: '',
+  relevant: '',
+  timeBound: ''
+});
+
 /**
  * One piece of work a coach assigned this athlete, as the Floor shows it.
  *
@@ -2158,7 +2186,6 @@ export default function AthleteWorkspace() {
     try {
       setGoalsLoading(true);
       setGoalsError(null);
-      type GoalRow = NonNullable<{ items?: Array<{ goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null }> }['items']>[number];
       const athleteParam = `athlete_id=${encodeURIComponent(backendAthleteId)}`;
       // The SMART goals are read on their own (smart_only) and paged, so an
       // older SMART goal is never pushed out by own-words rows or by the
@@ -2202,29 +2229,7 @@ export default function AthleteWorkspace() {
         return true;
       });
 
-      // Convert PilotGoal to SMARTGoal format.
-      //
-      // Neither null is coerced. `item.category || 'Boxing'` and
-      // `item.progress_percent || 0` are what this did before the columns
-      // existed, and both were claims the row did not support -- the second
-      // doubly so, since `|| 0` also rewrites a real reported 0 into the same
-      // value as "unreported" and then draws a bar from it.
-      const goals: SMARTGoal[] = items.map((item) => ({
-        id: item.goal_id,
-        title: item.title,
-        category: (item.category ?? null) as SMARTCategory | null,
-        targetDate: item.target_date?.split('T')[0] || '',
-        successMetric: item.metric || '',
-        progressPercent: item.progress_percent ?? null,
-        status: (item.status ? item.status.charAt(0).toUpperCase() + item.status.slice(1).toLowerCase() : 'Not Started') as GoalStatus,
-        createdAt: item.created_at || '',
-        statusRaw: item.status || 'active',
-        specific: '',
-        measurable: '',
-        achievable: '',
-        relevant: '',
-        timeBound: ''
-      }));
+      const goals = items.map(goalCard);
       const who = boundKey === undefined ? 'same' : await checkSignIn(boundKey);
       // Somebody else is acted on even by a read that has been overtaken: the
       // newer one may never answer, and the earlier goals must not stay up.
@@ -2872,8 +2877,8 @@ export default function AthleteWorkspace() {
   };
 
   /* A goal save that got no usable answer (A-013b). The server picks the id
-     (A-013) but stores the page's own created_at, so that stamp and the title
-     are how a goal that did land is known again in the list. */
+     (A-013) but stores the page's own created_at, so that stamp and the
+     other fields sent are how a goal that did land is known again in the list. */
   const unconfirmedGoalRef = useRef<{
     athleteId: string;
     sessionKey: string | null;
@@ -2887,15 +2892,18 @@ export default function AthleteWorkspace() {
   // Counts Cancel presses, so a retry still reading the list sends nothing after one.
   const goalCancelsRef = useRef(0);
 
-  /* The stored goal's id; null when the whole list was read and it is not in
-     it; 'unknown' when the list could not be read or holds a row that cannot
-     be checked; `refused` when the server would not show it to this sign-in.
-     Never throws. */
+  /* The stored goal; null when the whole list was read and it is not in it;
+     'unknown' when the list could not be read, holds a row that cannot be
+     checked, or holds the title and stamp on a goal that is not certainly this
+     one (another field differs, or there are two: A-013b-2); `refused` when the
+     server would not show it to this sign-in. Never throws. */
   const findSentGoal = async (
-    sent: { athleteId: string; title: string; createdAt: string }
-  ): Promise<string | null | { refused: string }> => {
+    sent: NonNullable<typeof unconfirmedGoalRef.current>
+  ): Promise<{ goal: SMARTGoal } | { refused: string } | 'unknown' | null> => {
     try {
       const PAGE = 200;
+      // Every row with this title and stamp, by id: one row can be on two pages.
+      const alike = new Map<string, SMARTGoal>();
       for (let offset = 0; ; offset += PAGE) {
         const response = await fetch(
           `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(sent.athleteId)}&smart_only=1&limit=${PAGE}&offset=${offset}`,
@@ -2911,11 +2919,10 @@ export default function AthleteWorkspace() {
         }
         if (!response.ok) return 'unknown';
         const { items } = (await response.json()) as {
-          items?: Array<{ goal_id?: unknown; title?: unknown; created_at?: unknown } | null>;
+          items?: Array<{ [field in keyof GoalRow]?: unknown } | null>;
         };
         // An answer without the list is a failed read, not "not there".
         if (!Array.isArray(items)) return 'unknown';
-        let match: string | null = null;
         for (const item of items) {
           // One row that cannot be checked: neither there nor not there.
           if (
@@ -2924,12 +2931,19 @@ export default function AthleteWorkspace() {
             || typeof item.created_at !== 'string' || Number.isNaN(Date.parse(item.created_at))
           ) return 'unknown';
           if (item.title === sent.title.trim() && Date.parse(item.created_at) === Date.parse(sent.createdAt)) {
-            match = item.goal_id;
+            // As the server stores them: trimmed, and active when created.
+            if (
+              item.category !== sent.category || item.target_date !== sent.targetDate
+              || item.metric !== sent.metric.trim() || item.status !== 'active'
+            ) return 'unknown';
+            alike.set(item.goal_id, goalCard(item as GoalRow));
           }
         }
-        if (match) return match;
-        if (items.length < PAGE) return null;
+        if (items.length < PAGE) break;
       }
+      if (alike.size > 1) return 'unknown';
+      const [goal] = alike.values();
+      return goal ? { goal } : null;
     } catch {
       return 'unknown';
     }
@@ -2969,32 +2983,16 @@ export default function AthleteWorkspace() {
     const cancels = goalCancelsRef.current;
     const cancelled = () => goalCancelsRef.current !== cancels;
 
-    const showOnBoard = (goal: typeof sent, goalId: string) => {
-      const card: SMARTGoal = {
-        id: goalId,
-        title: goal.title,
-        category: goal.category,
-        targetDate: goal.targetDate,
-        successMetric: goal.metric,
-        progressPercent: null,
-        status: 'Active',
-        createdAt: goal.createdAt,
-        statusRaw: 'active',
-        specific: '',
-        measurable: '',
-        achievable: '',
-        relevant: '',
-        timeBound: ''
-      };
-      changedGoalIdsRef.current.push(goalId);
+    const showOnBoard = (card: SMARTGoal) => {
+      changedGoalIdsRef.current.push(card.id);
       // A re-read of the board may have put it up already: that card is kept, as
       // it may carry progress reported since.
-      setSmartGoals((current) => (current.some((item) => item.id === goalId) ? current : [...current, card]));
+      setSmartGoals((current) => (current.some((item) => item.id === card.id) ? current : [...current, card]));
     };
 
-    const saved = (goal: typeof sent, goalId: string) => {
+    const saved = (card: SMARTGoal) => {
       unconfirmedGoalRef.current = null;
-      showOnBoard(goal, goalId);
+      showOnBoard(card);
       setNewGoalTitle('');
       setNewGoalTargetDate('');
       setNewGoalSuccessMetric('');
@@ -3046,14 +3044,14 @@ export default function AthleteWorkspace() {
        inviting a retry, so a retry never makes a second goal (A-013b). */
     const readBack = async () => {
       unconfirmedGoalRef.current = sent;
-      const goalId = await findSentGoal(sent);
-      if (typeof goalId === 'object' && goalId !== null) {
+      const found = await findSentGoal(sent);
+      if (found !== null && typeof found === 'object' && 'refused' in found) {
         boardUnread();
-        await sayRefusal(goalId.refused);
+        await sayRefusal(found.refused);
         return;
       }
       if (await notMine(sent.sessionKey, sent)) return;
-      if (goalId === 'unknown') {
+      if (found === 'unknown') {
         setGoalSyncMessage(cancelled()
           ? 'It is not known whether that goal saved. Check your goal list.'
           : notKnown);
@@ -3061,13 +3059,13 @@ export default function AthleteWorkspace() {
         // list they are told to check is current or says it did not load.
         // Waited for: a slow one must not land on top of a later save's card.
         await loadGoals(sent.sessionKey);
-      } else if (goalId === null) {
+      } else if (found === null) {
         // Only what was read: a send still on its way could yet land.
         setGoalSyncMessage(cancelled()
           ? 'That goal is not on your list.'
           : 'That goal is not on your list. Press Create Goal to try again.');
       } else {
-        saved(sent, goalId);
+        saved(found.goal);
       }
     };
 
@@ -3076,37 +3074,37 @@ export default function AthleteWorkspace() {
     try {
       // An earlier send with no answer may have landed since: look before sending.
       if (unconfirmed) {
-        const earlierId = await findSentGoal(unconfirmed);
+        const earlier = await findSentGoal(unconfirmed);
         // Cancelled while reading: nothing is sent and nothing more is said. But
         // anything short of "not there" may mean a stored goal the board lacks.
         if (cancelled()) {
-          if (earlierId !== null) boardUnread();
+          if (earlier !== null) boardUnread();
           return;
         }
-        if (typeof earlierId === 'object' && earlierId !== null) {
+        if (earlier !== null && typeof earlier === 'object' && 'refused' in earlier) {
           boardUnread();
-          await sayRefusal(earlierId.refused);
+          await sayRefusal(earlier.refused);
           return;
         }
         // This also confirms the sign-in just before a retry is sent.
         if (await notMine(sent.sessionKey, unconfirmed)) return;
         // Cancel may have been pressed while that check was out.
         if (cancelled()) {
-          if (earlierId !== null) boardUnread();
+          if (earlier !== null) boardUnread();
           return;
         }
-        if (earlierId === 'unknown') {
+        if (earlier === 'unknown') {
           boardUnread();
           setGoalSyncMessage(notKnown);
           return;
         }
-        if (earlierId !== null) {
+        if (earlier !== null) {
           if (sameGoalAgain) {
-            saved(unconfirmed, earlierId);
+            saved(earlier.goal);
           } else {
             // The form holds a different goal now: keep it, and send nothing.
             unconfirmedGoalRef.current = null;
-            showOnBoard(unconfirmed, earlierId);
+            showOnBoard(earlier.goal);
             setGoalSyncMessage('Your earlier goal did save. Press Create Goal again to add this one.');
           }
           return;
@@ -3177,7 +3175,15 @@ export default function AthleteWorkspace() {
       }
       // Unconfirmed, the send stays held: a later press reads before sending.
       if (await notMine(sent.sessionKey, sent)) return;
-      saved(sent, created.goal_id);
+      saved(goalCard({
+        goal_id: created.goal_id,
+        title: sent.title,
+        category: sent.category,
+        target_date: sent.targetDate,
+        metric: sent.metric,
+        status: 'active',
+        created_at: sent.createdAt,
+      }));
     } catch {
       // The send or its answer was lost. The browser's own error text is not shown.
       await readBack();
