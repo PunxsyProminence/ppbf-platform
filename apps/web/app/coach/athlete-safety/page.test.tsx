@@ -1491,6 +1491,57 @@ describe('Athlete Safety (lane AS-5)', () => {
       }
       afterEach(() => jest.restoreAllMocks());
 
+      test.each([401, 403])('a refused clearance (%s) for one athlete, then another athlete: no late answer or refusal for the first is shown', async (status) => {
+        accessibleReply = ['ath-1', 'ath-x'];
+        const base = global.fetch;
+        // Each clearance read, in the order sent, with the way to answer it.
+        const asked: Array<{ athlete: string; answer: (code: number, effective?: string) => Promise<void> }> = [];
+        global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+          const u = String(url);
+          const athlete = /medical-status\?athleteId=(.+)$/.exec(u)?.[1];
+          if (athlete) {
+            return new Promise((resolve) => {
+              asked.push({ athlete, answer: (code, effective) => act(async () => resolve({
+                ok: code === 200, status: code, json: async () => evaluated({
+                  ok: true, status: { athlete_id: athlete, status: effective, effective_at: '2026-09-01T14:00:00.000Z', expires_at: null }, effectiveStatus: effective,
+                }),
+              })) });
+            });
+          }
+          if (u.includes('/training-holds?athlete_id=ath-x')) return { ok: true, status: 200, json: async () => ({ ok: true, holds: [] }) };
+          if (u.includes('ath-x') && !u.includes('/athletes/list')) return { ok: false, status: 502, json: async () => ({}) };
+          return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+        }) as unknown as typeof fetch;
+        const badge = () => section().querySelector('[data-clearance] .badge')?.textContent;
+        const refusal = /Your session has ended|Your account cannot read/;
+
+        await openAthlete();
+        await asked[0].answer(200, 'cleared');
+        expect(badge()).toContain('cleared');
+        await comeBack();
+        await comeBack();
+        await comeBack();
+        expect(asked.map((read) => read.athlete)).toEqual(['ath-1', 'ath-1', 'ath-1', 'ath-1']);
+        await asked[2].answer(status);
+        expect(section().textContent).toMatch(refusal);
+
+        await act(async () => {
+          fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-x' } });
+        });
+        expect(asked[4].athlete).toBe('ath-x');
+        expect(section().textContent).not.toMatch(refusal);
+        // Before the second athlete's own answer: the first one's late "cleared" is not shown under this name.
+        await asked[1].answer(200, 'cleared');
+        expect(badge() ?? '').not.toContain('cleared');
+        await asked[4].answer(200, 'pending');
+        const shown = section().textContent;
+        expect(badge()).toContain('pending');
+        // After it: a late refusal for the first athlete changes nothing, and asks nothing.
+        await asked[3].answer(status);
+        expect(section().textContent).toBe(shown);
+        expect(asked).toHaveLength(5);
+      });
+
       test('a hold lifted or expired by someone else leaves the open section', async () => {
         holdsReply = { ok: true, holds: [HOLD] };
         await openAthlete();
