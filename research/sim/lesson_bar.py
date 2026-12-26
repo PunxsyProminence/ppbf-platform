@@ -62,19 +62,18 @@ def run(split: str, name: str, cells: list, args) -> None:
     print(f"{name}: {len(records)} cells, {meta['wall_seconds']} s")
 
 
-def load(split: str, names: list, code=None) -> tuple:
-    """(records of each file, the runs' heads, their code), only if every file is a full run of the same code."""
+def load(split: str, names: list, code: list) -> tuple:
+    """(records of each file, the runs' heads), only if every file is a full run of this code."""
     docs = []
     for name in names:
         if not (OUT / name).exists():
             raise SystemExit(f"{name} is missing: run it first.")
         docs.append(json.loads((OUT / name).read_text(encoding="utf-8")))
-    code = code or docs[0]["pins"]["code"]
     for name, doc in zip(names, docs):
         if ([doc[k] for k in ("split", "master_seed", "null_reps", "power_reps")] != [split, SEEDS[split], *REPS]
                 or doc["pins"]["code"] != code):
             raise SystemExit(f"{name} is not a full {split} run of the same code.")
-    return [d["results"] for d in docs], {n: d["pins"]["head"] for n, d in zip(names, docs)}, code
+    return [d["results"] for d in docs], {n: d["pins"]["head"] for n, d in zip(names, docs)}
 
 
 def lag_files(split: str) -> list:
@@ -116,8 +115,8 @@ def main(argv=None) -> None:
         if any((OUT / name).exists() for name in lag_files("holdout")):
             raise SystemExit("A hold-out file exists: the selection is closed.")
         now = pins()
-        parts, heads, code = load("exploration", lag_files("exploration"))
-        selection = {"head": now["head"], "exploration_heads": heads, "code": code,
+        parts, heads = load("exploration", lag_files("exploration"), now["code"])
+        selection = {"head": now["head"], "exploration_heads": heads, "code": now["code"],
                      **report_lesson.select([r for part in parts for r in part])}
         write("selection.json", selection)
         print(selection["result"], json.dumps(selection["pick"], indent=1))
@@ -127,6 +126,9 @@ def main(argv=None) -> None:
         selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
         if args.command in ("confirm", "judge") and selection["result"] != "selected":
             raise SystemExit("Nothing was selected: there is no hold-out.")
+        now = pins()
+        if now["code"] != selection["code"]:
+            raise SystemExit("The code or the pre-registration changed after the selection: put it back first.")
         if args.command == "confirm":
             run("holdout", f"holdout_lag{args.lag}.json", run_lesson.decision_cells(args.lag), args)
         elif args.command == "sensitivity":
@@ -136,13 +138,13 @@ def main(argv=None) -> None:
                 else:
                     run("sensitivity", f"sensitivity_{name}.json", run_lesson.sensitivity_cells(name), args)
         elif args.command == "judge":
-            parts, heads, _ = load("holdout", lag_files("holdout"), selection["code"])
-            write("confirmation.json", {"head": pins()["head"], "holdout_heads": heads,
+            parts, heads = load("holdout", lag_files("holdout"), now["code"])
+            write("confirmation.json", {"head": now["head"], "holdout_heads": heads,
                                         **report_lesson.confirm(selection, [r for part in parts for r in part])})
         else:
             names = list(run_lesson.SENSITIVITY)
-            parts, heads, _ = load("sensitivity", [f"sensitivity_{n}.json" for n in names], selection["code"])
-            write("sensitivity_readings.json", {"head": pins()["head"], "sensitivity_heads": heads,
+            parts, heads = load("sensitivity", [f"sensitivity_{n}.json" for n in names], now["code"])
+            write("sensitivity_readings.json", {"head": now["head"], "sensitivity_heads": heads,
                                                 **report_lesson.read_sensitivity(selection, dict(zip(names, parts)))})
 
 

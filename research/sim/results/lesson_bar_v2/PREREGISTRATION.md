@@ -61,7 +61,9 @@ build that baseline, and the design document says so as a named condition.
    null cell of its scope has an upper bound at or below 5%: the one-sided Wilson bound at 0.05 divided by
    the number of null cells (Bonferroni: z 3.855 for 864 cells, 3.682 for 432). An abstention counts as no effect.
 2. Among holders: highest mean power over the effect cells at lags 5 and 8, the lags all three rules share;
-   then lowest worst null rate; then `record`, `last_5`, `fresh_5`; then the lower floor; then the higher ceiling.
+   then `record`, `last_5`, `fresh_5`; then lowest worst null rate; then the lower floor; then the higher ceiling.
+   (`last_5` and `fresh_5` read the same lessons at those lags, so for one pair they always tie on power, and
+   the simpler rule wins.)
 3. If none holds, the result is **none supportable**: nothing is proposed and no hold-out is run. The closest
    (lowest shared bound, then highest power) is reported.
 
@@ -83,6 +85,9 @@ The engine's trend measure is tau-a: a tied pair counts as no trend but stays in
 toward 0. For no-effect baselines, by chances a session and split into tied (any two sessions with the same rate)
 and untied, the selection file gives how many each ceiling refuses by tau-a, and how many the same baselines would
 have refused by tau-b, which corrects for ties. Lessons the dual criterion's own trend screen refused are included.
+Untied baselines can occur only with `last_5` or `fresh_5` at 10 chances: 2 chances give three possible rates, and
+9 sessions with all-different rates would miss too often to be `established`. So a row with no untied lessons says
+nothing about untied series; tau-a against tau-b on the same baselines is the comparison that shows what ties do.
 `baseline_unstable` stays in every cell's tally.
 
 ## Sensitivity: reported, never changing the pick
@@ -90,7 +95,8 @@ have refused by tau-b, which corrects for ties. Lessons the dual criterion's own
 32 cells (chances 2 and 10, level 0.90 and 0.95, phi 0 and 0.6, trend 0 and 0.05, lag 0 and 5), then one
 change at a time: 5 chances; SD 0.5; level 0.85; trend 0.1; 1 or 3 sessions a week; falls to 0.7 or 0.2;
 and the two below. Run after `selection.json` is committed. Read at the pick (or at the closest candidate if
-nothing held), over the lags of its baseline rule, as point rates of 40,000 lessons, at 5 to 10 after points.
+nothing held), over the lags of its baseline rule, as point rates of 40,000 lessons
+(5,000 for the two changes with a real effect), at 5 to 10 after points.
 
 - **Repeated looks.** The rate of an effect at any look from 5 to 12 after points, in the 32 unchanged cells.
   If the worst cell's rate is above 5%, the design document says a lesson must be judged at one look, fixed beforehand.
@@ -117,7 +123,8 @@ Each chunk of 500 lessons is seeded with the first 8 bytes, big-endian, of
 ## Checks
 
 The parity suite runs before every run, which refuses on uncommitted code and records HEAD and the hashes of the
-code. Selection and the readings refuse files made by different code; selection closes once a hold-out file exists. The twin
+code. Selection, the hold-out, the sensitivity runs and the readings all refuse if the code or this file changed since
+the exploration; selection closes once a hold-out file exists. The twin
 judges one lesson in 100 again, in full, under four pairs, and stops the run on any difference. The session
 rates, the `established` counts and the engine's own use of both are held to the app by
 `golden/lesson_series.json`.

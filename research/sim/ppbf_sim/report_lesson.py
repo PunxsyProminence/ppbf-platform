@@ -46,7 +46,7 @@ def best(rows) -> dict:
     if not holders:
         return {**min(rows, key=lambda r: (r["worst_upper_adjusted"], -r["power"])), "holders": 0}
     names = list(BASELINES)
-    return {**min(holders, key=lambda r: (-r["power"], r["worst_rate"], names.index(r["baseline"]), r["floor"],
+    return {**min(holders, key=lambda r: (-r["power"], names.index(r["baseline"]), r["worst_rate"], r["floor"],
                                           -r["ceiling"])), "holders": len(holders)}
 
 
@@ -69,7 +69,8 @@ def ties_table(records, baseline: str) -> list:
                     and r["cell"]["chances"] == chances for key, n in r["tally"][f"{tallies}|ties"].items()]
             seen = [(int(a), int(b), n) for (word, a, b), n in keys if word == kind]
             rows.append({"chances": chances, "baselines": kind, "lessons": sum(n for *_, n in seen), "refused": {
-                str(CEILINGS[c]): {"tau_a": sum(n for a, _, n in seen if a <= c), "tau_b": sum(n for _, b, n in seen if b <= c)}
+                str(CEILINGS[c]): {"tau_a": sum(n for a, _, n in seen if a <= c),
+                                   "tau_b": sum(n for _, b, n in seen if b <= c)}
                 for c in range(1, len(CEILINGS))}})
     return rows
 

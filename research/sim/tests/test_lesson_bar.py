@@ -145,6 +145,10 @@ def test_the_grid_is_the_pre_registered_one():
     assert run_lesson.NEAR == {"chances": (2, 10), "level": (0.9, 0.95), "phi": (0, 0.6), "trend": (0, 0.05), "lag": (0, 5)}
     assert (run_lesson.BASE, run_lesson.LAGS, run_lesson.AFTER, run_lesson.LOOKS, run_lesson.POWER_SHARE, lesson_series.HORIZON) == (
         {"sd": 1.0, "per_week": 2, "observer": 1}, (0, 3, 5, 8), (5, 6, 7, 8, 9, 10), (5, 6, 7, 8, 9, 10, 11, 12), 0.5, 36)
+    assert run_lesson.CHECK_EVERY == 100 and run_lesson.SENSITIVITY == {
+        "base": {}, "chances_5": {"chances": 5}, "sd_half": {"sd": 0.5}, "level_85": {"level": 0.85}, "trend_10": {"trend": 0.1},
+        "per_week_1": {"per_week": 1}, "per_week_3": {"per_week": 3}, "observer_80": {"observer": 0.8},
+        "observer_60": {"observer": 0.6}, "falls_to_70": {"effect": 0.7}, "falls_to_20": {"effect": 0.2}}
     assert len(report_lesson.CANDIDATES) == 80 and run_lesson.FLOORS[1:] == run_b.FLOORS
     assert [len(run_lesson.sensitivity_cells(n)) for n in ("base", "chances_5", "falls_to_20")] == [32, 16, 32]
 
@@ -170,16 +174,19 @@ def test_a_chunks_tallies_match_a_full_recount_by_the_twin(monkeypatch):
     while len(cases) < 40:
         case = lesson_series.lesson_case(rng, cell, 12)
         cases += [case] if case else []
-    f, c = 6, 3
-    policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": run_lesson.FLOORS[f], "maximumBaselineTrend": run_lesson.CEILINGS[c]}
-    for rule in run_lesson.RULES:
-        words = {n: [single_case.assess_ruling_c({"baseline": b[rule], "treatment": after[:n], "direction": "decrease"},
-                                                 policy, run_a.CONTROL_RULE)["verdict"] for b, after in cases] for n in range(5, 13)}
-        for n in range(5, 11):
-            for word in run_a.VERDICTS:
-                assert run_lesson.count(out["tally"][f"{rule}|{n}"], f, c, word) == words[n].count(word)
-        any_look = sum("effect_supported" in seen for seen in zip(*words.values()))
-        assert out["tally"][f"{rule}|looks"].get(f"{f},{c}", 0) == any_look
+    for f, c in ((6, 3), (1, 1), (10, 8), (10, 1), (4, 8)):
+        policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": run_lesson.FLOORS[f], "maximumBaselineTrend": run_lesson.CEILINGS[c]}
+        for rule in run_lesson.RULES:
+            words = {n: [single_case.assess_ruling_c({"baseline": b[rule], "treatment": after[:n], "direction": "decrease"},
+                                                     policy, run_a.CONTROL_RULE)["verdict"] for b, after in cases]
+                     for n in range(5, 13)}
+            for n in range(5, 11):
+                for word in run_a.VERDICTS:
+                    assert run_lesson.count(out["tally"][f"{rule}|{n}"], f, c, word) == words[n].count(word)
+            any_look = sum("effect_supported" in seen for seen in zip(*words.values()))
+            assert out["tally"][f"{rule}|looks"].get(f"{f},{c}", 0) == any_look
+    pairs = {tuple(map(int, key.split(","))) for rule in run_lesson.RULES for key in out["tally"][f"{rule}|looks"]}
+    assert max(f for f, _ in pairs) < len(run_lesson.FLOORS) and max(c for _, c in pairs) < len(run_lesson.CEILINGS)
     assert out["tally"]["record|ties"] != out["tally"]["last_5|ties"] and sum(out["tally"]["last_5|ties"].values()) == 40
 
 
@@ -236,6 +243,19 @@ def test_one_bad_cell_is_enough_and_each_rule_reads_its_own_tally():
     for hits, holds in ((1831, True), (1832, False)):
         bad["tally"]["record|8"] = {"11,9": hits, "0,9": 40000 - hits}
         assert report_lesson.judge(records, "record", 1, 1)["holds"] is holds
+
+
+def test_ties_between_holders_and_the_closest_when_none_holds():
+    # last_5 holds everywhere; its worst cells are at lags fresh_5 never reads. The simpler rule still wins.
+    records = _records(lambda c: 500 if c["lag"] < 5 else 400, 8000)
+    for r in records:
+        r["tally"] = {k: {"0,9": 40000} if k.startswith("record|") and not k.endswith("ties") else v for k, v in r["tally"].items()}
+    assert report_lesson.select(records)["pick"]["baseline"] == "last_5"
+    row = {"baseline": "record", "power": 0.2, "worst_rate": 0.02, "floor": 0.9, "ceiling": 0.5, "holds": True}
+    assert report_lesson.best([{**row, "floor": 0.8}, {**row, "worst_rate": 0.01}])["floor"] == 0.9
+    near = {**row, "holds": False, "worst_upper_adjusted": 0.06}
+    assert report_lesson.best([{**near, "worst_upper_adjusted": 0.07, "power": 0.9}, {**near, "floor": 0.8},
+                               {**near, "power": 0.3}]) == {**near, "power": 0.3, "holders": 0}
 
 
 def test_power_is_the_mean_on_the_lags_every_rule_shares():
@@ -336,7 +356,25 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
     code[0] = "a"
     (tmp_path / "exploration_lag8.json").unlink()
     go("explore", "--lag", 8)
+    whole = read("exploration_lag8.json")
+    for wrong in ({"null_reps": 1}, {"power_reps": 1}, {"split": "holdout"}, {"master_seed": 1}):
+        (tmp_path / "exploration_lag8.json").write_text(json.dumps({**whole, **wrong}))
+        with pytest.raises(SystemExit, match="not a full exploration run"):
+            go("select")
+    (tmp_path / "exploration_lag8.json").write_text(json.dumps(whole))
+
+    def refused_after_a_change(*command):
+        files = sorted(tmp_path.iterdir())
+        code[0] = "changed"
+        with pytest.raises(SystemExit, match="same code|changed after the selection"):
+            go(*command)
+        code[0] = "a"
+        assert sorted(tmp_path.iterdir()) == files
+
+    refused_after_a_change("select")
     go("select")
+    for command in (["confirm", "--lag", 0], ["sensitivity"]):
+        refused_after_a_change(*command)
     assert read("selection.json")["result"] == "selected"
     assert read("selection.json")["exploration_heads"] == {f"exploration_lag{n}.json": "h" for n in (0, 3, 5, 8)}
     with pytest.raises(SystemExit, match="made once"):
@@ -347,6 +385,7 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
         go("confirm", "--lag", 0)
     with pytest.raises(SystemExit, match="the selection is closed"):
         go("select")
+    refused_after_a_change("judge")
     go("judge")
     assert read("confirmation.json")["confirmed"] is True
     go("sensitivity")
@@ -354,6 +393,7 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
     before = len(asked)
     go("sensitivity")
     assert len(asked) == before + 1
+    refused_after_a_change("read")
     go("read")
     assert read("sensitivity_readings.json")["coach_change_60"]["reading"] == "dropping defensible"
     assert set(asked) == {("lesson", "exploration", 2026122611, (40000, 5000, 500)),
