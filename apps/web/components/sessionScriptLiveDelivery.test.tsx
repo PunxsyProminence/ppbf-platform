@@ -5003,6 +5003,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await openLog();
       await logPair();
       createPersistentRoleSession('coach');
+      await wait(0);
+      expect(asks).toHaveLength(2);
       await act(async () => {
         for (const answer of asks) answer(jsonResponse({ authenticated: true, account_id: 'acct-b' }));
         await jest.advanceTimersByTimeAsync(0);
