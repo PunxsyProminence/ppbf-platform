@@ -6,7 +6,7 @@
 // THE SCHEMA THE MIGRATION WILL MEET: BEFORE is the base schema plus every
 // migration ahead of this one in the apply workflow's own order, with one
 // attempt already stored. AFTER is a copy with the migration applied through its
-// runner. Each test works on a copy of one of the two.
+// runner. The tests work on copies of the two.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -111,7 +111,7 @@ async function addDrill(client: Client, org: string, drillId: string): Promise<v
   );
 }
 
-/** Today's writer's insert when no drill is given: it does not name the column. */
+/** Like today's writer, the insert does not name drill_id when no drill is given. */
 async function addAttempt(client: Client, attemptId: string, drillId?: string): Promise<void> {
   const named = drillId === undefined ? [] : [drillId];
   await client.query(
@@ -373,18 +373,32 @@ describe('the runner', () => {
 
   test.each([
     ['a default on the column', `alter table pilot.training_attempts alter column drill_id set default 'jab'`, 'column_ready'],
+    ['a column that cannot be empty', `delete from pilot.training_attempts;
+      alter table pilot.training_attempts alter column drill_id set not null`, 'column_ready'],
+    // Here the key and the index are missing, so the migration adds them before readiness refuses: the
+    // unchanged shape shows they were rolled back.
+    ['a column of another type', `alter table pilot.training_attempts drop column drill_id;
+      alter table pilot.training_attempts add column drill_id varchar(50)`, 'column_ready'],
     ['a key that sets the drill to null', `${ADD_KEY} on delete set null (drill_id)`, 'key_ready'],
     ['a key that was never checked', `${ADD_KEY} not valid`, 'key_ready'],
     ['a second key onto the library', `alter table pilot.training_attempts add constraint another_drill_fk
       foreign key (organization_id, drill_id) references pilot.drill_library(organization_id, drill_id) on delete cascade`, 'only_key_ready'],
     ['an index over the drill alone', `${INDEX} (drill_id) where drill_id is not null`, 'index_ready'],
+    ['an index a failed build left invalid', `update pg_index set indisvalid = false
+      where indexrelid = 'pilot.idx_training_attempts_drill'::regclass`, 'index_ready'],
   ])('refuses %s, and leaves it as it was', async (_label, change, missing) => {
     await withDatabase('attdrill_not_ready', AFTER, async (client) => {
       await client.query(change);
       const before = await shape(client);
+      // Read from a second connection too: what this one sees could still be uncommitted.
       const error = await apply(client, migrationSql).catch((caught: unknown) => caught);
       expect(describeFailure(error)).toBe(`TRAINING_ATTEMPT_DRILL_NOT_READY: ${missing}`);
-      expect(await shape(client)).toEqual(before);
+      const other = await connect('attdrill_not_ready');
+      try {
+        expect(await shape(other)).toEqual(before);
+      } finally {
+        await other.end();
+      }
     });
   });
 
@@ -425,9 +439,51 @@ describe('the runner', () => {
     expect(await runCli(connectionStringFor('attdrill_cli'), 'another_database'))
       .toEqual({ code: 1, output: `${FAIL_LINE}\nPOSTGRES_TARGET_MISMATCH\n` });
     expect(await runCli('', 'postgres')).toEqual({ code: 1, output: `${FAIL_LINE}\nMISSING_AZURE_POSTGRES_CONNECTION_STRING\n` });
+    // A failure PostgreSQL words itself: the key cannot join a number to the library's text.
+    await withDatabase('attdrill_cli_driver', BEFORE, async (client) => {
+      await client.query('alter table pilot.training_attempts add column drill_id integer');
+      expect(await runCli(connectionStringFor('attdrill_cli_driver'), 'attdrill_cli_driver'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nTRAINING_ATTEMPT_DRILL_APPLY_FAILED (SQLSTATE 42804)\n` });
+    });
 
     const driver = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
     expect(describeFailure(driver('55P03'))).toBe('TRAINING_ATTEMPT_DRILL_APPLY_FAILED (SQLSTATE 55P03)');
     expect(describeFailure(driver('ECONNREFUSED'))).toBe('TRAINING_ATTEMPT_DRILL_APPLY_FAILED (no SQLSTATE)');
+  });
+
+  /** Resolves with the runner's process id once it is waiting for a lock in `database`. Not inside a transaction: it would read one snapshot. */
+  async function waitingRunner(client: Client, database: string): Promise<number> {
+    for (let i = 0; i < 300; i += 1) {
+      const { rows } = await client.query<{ pid: number }>(
+        `select pid from pg_stat_activity where datname = $1 and wait_event_type = 'Lock'`, [database],
+      );
+      if (rows[0]) return rows[0].pid;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('the runner never waited for a lock');
+  }
+
+  test('while it waits for the library the attempts stay free; a wait over 10 seconds, or a cut connection, applies nothing', async () => {
+    await withDatabase('attdrill_wait', BEFORE, async (client) => {
+      const before = await shape(client);
+      const watcher = await connect('attdrill_wait');
+      // A write to the library that has not finished.
+      await client.query('begin');
+      await client.query('lock table pilot.drill_library in row exclusive mode');
+
+      const cut = runCli(connectionStringFor('attdrill_wait'), 'attdrill_wait');
+      const pid = await waitingRunner(watcher, 'attdrill_wait');
+      expect((await client.query(
+        `select mode from pg_locks where pid = $1 and relation = 'pilot.training_attempts'::regclass`, [pid],
+      )).rows).toEqual([]);
+      await client.query('select pg_terminate_backend($1)', [pid]);
+      expect(await cut).toEqual({ code: 1, output: `${FAIL_LINE}\nTRAINING_ATTEMPT_DRILL_APPLY_FAILED (SQLSTATE 57P01)\n` });
+
+      expect(await runCli(connectionStringFor('attdrill_wait'), 'attdrill_wait'))
+        .toEqual({ code: 1, output: `${FAIL_LINE}\nTRAINING_ATTEMPT_DRILL_APPLY_FAILED (SQLSTATE 55P03)\n` });
+      await client.query('rollback');
+      expect(await shape(client)).toEqual(before);
+      await watcher.end();
+    });
   });
 });
