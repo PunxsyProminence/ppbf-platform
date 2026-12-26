@@ -197,6 +197,9 @@ let learning: Promise<string | null> | null = null;
 let learnSeq = 0;
 /** The role session was written again and no answer has confirmed the account since. */
 let rechecking = false;
+/** That re-check followed a sign that the sign-in may have changed (the role session written again), or
+ * could not be answered; a return to the page alone is no such sign. */
+let doubted = false;
 /** How many re-checks have begun: an answer to an ask made before the latest one began never ends it. */
 let rechecks = 0;
 let recheckTimer: ReturnType<typeof setTimeout> | undefined;
@@ -252,6 +255,7 @@ function later(): void {
 
 function stopRechecking(): void {
   rechecking = false;
+  doubted = false;
   if (recheckTimer !== undefined) clearTimeout(recheckTimer);
   recheckTimer = undefined;
 }
@@ -455,6 +459,7 @@ function learnAccount(again = false): Promise<string | null> {
       // A sign-out or sign-in on the device while asking: the answer may be about the last person.
       if (readGymTabletSignedOutAt() !== markAtAsk) {
         if (holding) dropAll();
+        else if (rechecking) recheckLater();
         return null;
       }
       if (answer === null) {
@@ -464,7 +469,11 @@ function learnAccount(again = false): Promise<string | null> {
         return null;
       }
       if (answer === 'unreachable') {
-        if (rechecking) recheckLater();
+        if (rechecking) {
+          doubted = true;
+          notify();
+          recheckLater();
+        }
         return accountId;
       }
       confirmAccount(answer);
@@ -487,6 +496,7 @@ function install(): void {
     // No mark since: a page read its session again, or someone signed in by a path that writes no
     // mark. Only a count shows until the account is confirmed; another account or nobody drops
     // everything; an ask that cannot answer is asked again every 15 seconds.
+    doubted = true;
     recheck();
   });
   // Back in view (a tab switch), or back in focus (two windows side by side are both visible): with
@@ -729,9 +739,11 @@ function newRequestKey(): string | null {
 /**
  * Hands a save to the queue. 'kept': it is sent now, or after the saves before it, and resent until
  * it goes through. 'not_kept': this page does not know who is signed in, so the save cannot be tied
- * to an account; nothing was sent, and the screen says what it said before this queue.
+ * to an account; nothing was sent, and the screen says what it said before this queue. With
+ * `madeUnder` (saveQueueGeneration at the tap), also 'not_kept' once a drop has come since: what was
+ * picked as one account is never kept as the next one's.
  */
-export async function keepSave(save: KeptSave): Promise<'kept' | 'not_kept'> {
+export async function keepSave(save: KeptSave, madeUnder?: number): Promise<'kept' | 'not_kept'> {
   install();
   const madeAtPerf = performance.now();
   const madeAtWall = Date.now();
@@ -761,7 +773,7 @@ export async function keepSave(save: KeptSave): Promise<'kept' | 'not_kept'> {
     clearTimeout(keepWait);
     if (waits) pendingKeeps = Math.max(0, pendingKeeps - 1);
   }
-  if (!account || account !== accountId) {
+  if (!account || account !== accountId || (madeUnder !== undefined && madeUnder !== generation)) {
     notify();
     return 'not_kept';
   }
@@ -793,6 +805,17 @@ export function saveQueueAccountConfirmed(): boolean {
 /** True once an account was confirmed and not dropped since, even while it is being checked again. */
 export function saveQueueHoldsAccount(): boolean {
   return accountId !== null;
+}
+
+/** True while the account is being checked again after a sign that it may have changed, or after a check
+ * that could not answer: a screen then hides what it holds for the last account and takes no new save. */
+export function saveQueueAccountInDoubt(): boolean {
+  return rechecking && doubted;
+}
+
+/** The account last confirmed, or null: only for made_by_account_id in a body, and to tell whose a record is. */
+export function saveQueueAccountId(): string | null {
+  return accountId;
 }
 
 /** Clears the failed words and the not-sent count once the person has read them. */

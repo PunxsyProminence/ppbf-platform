@@ -189,6 +189,13 @@ const REQUEST_KEY_INDEX = 'pilot_intervention_executions_one_per_request_key';
  * written by this request. */
 export type StartedExecution = InterventionExecutionRow & { replayed?: true };
 
+function requestKeyReused(): ConflictError {
+  return new ConflictError(
+    'This request was already used to log a different intervention.',
+    'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED',
+  );
+}
+
 /** The execution this request key started in this organization, as a replay;
  * null when the key names none. A key is one start's: sent again for another
  * athlete, protocol, decision or session it is refused, never answered with
@@ -209,13 +216,23 @@ async function repeatOfStartedRequest(
     trainedTaskContextKey?: string | null;
     actualStart?: string | null;
     startIsMeasured?: boolean;
+    maySeeAthlete?: (athleteId: string) => Promise<boolean>;
   },
   requestKey: string,
-): Promise<StartedExecution | null> {
+): Promise<StartedExecution | 'hidden' | null> {
+  // Whose record the key names, and nothing else, before anything about it is read or said.
+  const owner = await queryOne<{ athlete_id: string }>(
+    'select athlete_id from pilot.intervention_executions where organization_id = $1 and request_key = $2',
+    [input.organizationId, requestKey],
+  );
+  if (!owner) return null;
+  if (owner.athlete_id !== input.athleteId) {
+    if (!(await input.maySeeAthlete?.(owner.athlete_id))) return 'hidden';
+    throw requestKeyReused();
+  }
   const first = await queryOne<{
     execution_id: string;
     lineage_id: string;
-    athlete_id: string;
     protocol_id: string;
     session_run_id: string | null;
     same_decision: boolean;
@@ -224,7 +241,7 @@ async function repeatOfStartedRequest(
   }>(
     // The decision is compared as a uuid, so a link sent in another spelling
     // of the same id is the same link.
-    `select execution_id, lineage_id, athlete_id, protocol_id, session_run_id,
+    `select execution_id, lineage_id, protocol_id, session_run_id,
             decision_id is not distinct from $3::uuid as same_decision,
             (updated_at <> created_at
               or to_jsonb(e) ->> 'trained_task_context_key' is not distinct from $4::text) as same_setting,
@@ -238,17 +255,13 @@ async function repeatOfStartedRequest(
   );
   if (!first) return null;
   if (
-    first.athlete_id !== input.athleteId
-    || first.protocol_id !== input.protocolId
+    first.protocol_id !== input.protocolId
     || !first.same_decision
     || !first.same_setting
     || !first.same_start
     || first.session_run_id !== (input.sessionRunId ?? null)
   ) {
-    throw new ConflictError(
-      'This request was already used to log a different intervention.',
-      'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED',
-    );
+    throw requestKeyReused();
   }
   const current = await queryOne<{ execution_id: string }>(
     `select execution_id from pilot.intervention_executions
@@ -283,11 +296,14 @@ export async function startExecution(input: {
   recordedByAccountId: string;
   /** The request's key, when it sent one. See ONE TAP, ONE EXECUTION. */
   requestKey?: string | null;
+  /** Whether the caller may see another athlete's records. A key that names one they may not see (or
+   * with this left out, any other athlete's) is a hidden not-found, like every record out of reach. */
+  maySeeAthlete?: (athleteId: string) => Promise<boolean>;
 }): Promise<StartedExecution | null> {
   const requestKey = input.requestKey ?? null;
   if (requestKey !== null) {
     const repeat = await repeatOfStartedRequest(input, requestKey);
-    if (repeat) return repeat;
+    if (repeat) return repeat === 'hidden' ? null : repeat;
   }
 
   const athlete = await queryOne<{ athlete_id: string }>(
@@ -367,7 +383,7 @@ export async function startExecution(input: {
     const { code, constraint } = error as { code?: string; constraint?: string };
     if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
       const repeat = await repeatOfStartedRequest(input, requestKey);
-      if (repeat) return repeat;
+      if (repeat) return repeat === 'hidden' ? null : repeat;
     }
     throw error;
   }

@@ -197,6 +197,7 @@ export async function POST(request: NextRequest) {
       trainedTaskContextKey: readTrainedSetting(body) ?? null,
       recordedByAccountId: principal.accountId,
       requestKey,
+      maySeeAthlete: async (id) => (await accessibleAthleteIds(principal, [id])).has(id),
     });
 
     if (!started) return hiddenNotFound();

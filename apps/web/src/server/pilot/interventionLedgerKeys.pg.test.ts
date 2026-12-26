@@ -759,6 +759,36 @@ test("a start for one athlete under another's protocol is not found, and reads n
   expect(sent.filter((sql) => sql.includes('hypothesis'))).toEqual([]);
 });
 
+describe("a key that names another athlete's record", () => {
+  const theirProtocol = async () => (await fileProtocol({ athlete_id: TEAMMATE })).body.item?.protocol_id;
+
+  test('the caller may not see: the same not-found as any record out of reach, with only whose it is read', async () => {
+    const request_key = randomUUID();
+    expect((await start({ request_key, trained_task_context_key: OPEN_SPARRING })).status).toBe(200);
+    const protocol_id = await theirProtocol();
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    try {
+      const reads = jest.spyOn(Client.prototype, 'query');
+      const answer = await refused('intervention_executions', () => start({ request_key, athlete_id: TEAMMATE, protocol_id }));
+      const keyed = reads.mock.calls.map(([sql]) => String(sql)).filter((sql) => sql.includes('request_key ='));
+      const missing = await refused('intervention_executions', () => start({ athlete_id: TEAMMATE, protocol_id: randomUUID() }));
+      expect([answer.status, answer.body]).toEqual([missing.status, missing.body]);
+      expect(answer.status).toBe(404);
+      expect(keyed).toEqual(['select athlete_id from pilot.intervention_executions where organization_id = $1 and request_key = $2']);
+    } finally {
+      await db.query('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    }
+  });
+
+  test('the caller may see: refused as another start, as before', async () => {
+    const request_key = randomUUID();
+    await start({ request_key });
+    const protocol_id = await theirProtocol();
+    const answer = await refused('intervention_executions', () => start({ request_key, athlete_id: TEAMMATE, protocol_id }));
+    expect([answer.status, answer.body.code]).toEqual([409, 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED']);
+  });
+});
+
 /* ------------------------------------------ before the setting migration -- */
 
 // Last: the column is gone from here on.

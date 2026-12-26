@@ -20,6 +20,10 @@ import {
   readSaveQueue,
   resetSaveQueueForTests,
   saveQueueAccountConfirmed,
+  saveQueueAccountId,
+  saveQueueAccountInDoubt,
+  saveQueueGeneration,
+  subscribeSaveQueue,
   type KeptSave,
   type SaveAnswer,
   type SendContext,
@@ -126,6 +130,63 @@ afterEach(() => {
 });
 
 const DAY = 24 * 60 * 60 * 1000;
+
+describe('whose a save is, and whether the account is in doubt', () => {
+  test('a save picked under an account that changes before it is kept is not kept as the next one; without that word it is', async () => {
+    await settle();
+    const picked = saveQueueGeneration();
+    sessionAccount = 'acct-b';
+    window.dispatchEvent(new Event('focus'));
+    const { save } = scriptedSave('Log', [answer(200)]);
+    const plain = scriptedSave('Pause', [answer(200)]);
+    const asked = [keepSave(save, picked), keepSave(plain.save)];
+    await settle();
+    await expect(Promise.all(asked)).resolves.toEqual(['not_kept', 'kept']);
+    expect(save.send).not.toHaveBeenCalled();
+    expect(plain.contexts[0].madeByAccountId).toBe('acct-b');
+    expect(saveQueueAccountId()).toBe('acct-b');
+  });
+
+  test('in doubt after the role session is written again, or a check with no answer; not for a return to the page alone', async () => {
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(false);
+    sessionAccount = 'hang';
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect([saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([false, false]);
+    createPersistentRoleSession('coach');
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    sessionAccount = 'acct-a';
+    window.dispatchEvent(new Event('focus'));
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(false);
+    sessionAccount = 'unreachable';
+    const heard = jest.fn();
+    window.dispatchEvent(new Event('focus'));
+    const stop = subscribeSaveQueue(() => heard(saveQueueAccountInDoubt()));
+    await settle();
+    stop();
+    expect(heard).toHaveBeenLastCalledWith(true);
+    sessionAccount = 'acct-a';
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(saveQueueAccountInDoubt()).toBe(false);
+  });
+
+  test('a doubt whose answer cannot be used, on a page that never knew the account, is asked again by itself', async () => {
+    resetSaveQueueForTests();
+    sessionAccount = 'hang';
+    createPersistentRoleSession('coach');
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    writeGymTabletSignedOutAt(Date.now());
+    sessionAccount = 'acct-a';
+    releaseSession!('acct-a');
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(saveQueueAccountInDoubt()).toBe(false);
+  });
+});
 
 describe('a save that fails on a flaky connection is kept and resent until it lands', () => {
   test('a dropped connection, then a server error: it waits with its words, is resent every 15 seconds with the same request key, and lands once', async () => {
