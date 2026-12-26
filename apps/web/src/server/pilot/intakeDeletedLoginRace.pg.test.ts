@@ -544,6 +544,11 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
     }
   }
 
+  // If the write ever locks the login as it reads it, a mark made between its
+  // read and its update cannot land: fail then, not at the suite's timeout.
+  beforeAll(() => client.query("set lock_timeout = '10s'"));
+  afterAll(() => client.query('reset lock_timeout'));
+
   // An active athlete login with a PIN, a membership and a live session, so a
   // write that goes through shows on all of them.
   beforeEach(async () => {
