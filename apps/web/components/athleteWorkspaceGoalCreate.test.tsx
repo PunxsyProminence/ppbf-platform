@@ -21,7 +21,7 @@ import AthleteWorkspace, { isSameSender } from './AthleteWorkspace';
 const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
 
 /* The goal create and the goal list, with each way a reply can go missing.
-   The store keeps what the server keeps: a picked id, the trimmed title and
+   The store keeps what the server keeps: a picked id, the trimmed words and
    the page's own created_at. */
 type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403' | '429';
 let reply: Reply;
@@ -44,7 +44,7 @@ let listFailures: number;
 const ME = { authenticated: true, organization_id: 'gym_a', account_id: 'acct_a', athlete_id: 'ath_test' };
 
 const store = (body: Record<string, unknown>) => {
-  const row = { ...body, goal_id: `stored-${stored.length + 1}`, title: String(body.title).trim() };
+  const row = { ...body, goal_id: `stored-${stored.length + 1}`, title: String(body.title).trim(), metric: String(body.metric).trim() };
   stored.push(row);
   return row;
 };
@@ -184,8 +184,9 @@ describe('a goal save with no usable answer (A-013b)', () => {
     'the goal landed (%s): it says saved, offers no retry and sends once',
     async (how) => {
       reply = how;
-      // A trailing space: the server trims the title it stores.
+      // Trailing spaces: the server trims the title and the metric it stores.
       await openGoalForm('Land the jab ');
+      fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps ' } });
       await pressCreate();
 
       expect(await screen.findByText(SAVED)).toBeTruthy();
