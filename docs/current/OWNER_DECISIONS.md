@@ -22,6 +22,11 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-26-005 | 2026-12-26 | The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again" | REPORTED |  |  |
+| OD-2026-12-26-004 | 2026-12-26 | The drift from the algorithm: he asks for the cause and has it validated | REPORTED |  |  |
+| OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
+| OD-2026-12-26-002 | 2026-12-26 | 27C-F6: add a drill pick when the coach logs an attempt (answer "2") | REPORTED |  |  |
+| OD-2026-12-26-001 | 2026-12-26 | F-11 "how": staff confirm the name other families see for an athlete (answer "1") | REPORTED |  |  |
 | OD-2026-12-24-004 | 2026-12-24 | CI queue: "validate with outside source cause and fix", and on raising the GitHub job cap "Fix only" (no paid upgrade, no support ticket) | PRIMARY |  | yes |
 | OD-2026-12-24-003 | 2026-12-24 | Cloud accounts at full capacity: "ok we can run max lanes in the cloud", "keep building and keep the cloude accounts operating at full capacity" | PRIMARY |  | yes |
 | OD-2026-12-24-002 | 2026-12-24 | "ok you guys are supposed to check on each other every 15 mins" | PRIMARY |  | yes |
@@ -817,6 +822,92 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-26-005 -- The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again"
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26, time not in the item):** *"1approve 2 will be A and B done,....... put the layers in place to prevent this from happening again, the keep working"*
+
+The text of the questions he was answering is not in the item.
+
+**App Overwatch's reading of the answers, not his words** (the "1", "2" and "(J) Jason" wording is App Overwatch's):
+
+- "1" approves the four exceptions to the algorithm-only rule: (1) a release in its window would ship something false or harmful and the change cannot be left out; (2) a HIGH hard-floor defect live in production; (3) a fix round on a PR in flight; (J) Jason asked for it himself.
+- "2" puts both in scope before GPU testing: the pose model's output reaching SHADOW, and SHADOW's own math (the simulation).
+- The layers: one priority list, a dispatch gate, a drift check, findings tagged THIS-PR or PRE-EXISTING with PRE-EXISTING parked, and the priority in every 15-minute check.
+
+**Ruling:** his words above, as App Overwatch reads them in the three points.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-004 -- The drift from the algorithm: he asks for the cause and has it validated
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26, time not in the item):** *"What caused that drift?..."*
+
+The item ends that quotation with an ellipsis; the rest is not in the item.
+
+**Jason (2026-12-26, time not in the item):** *"Validate the cause against and outside sourc3 and validated with chat gpt to do the same"*
+
+**App Overwatch's finding, not his words:** "The cause as validated: no priority source for the next item, and a self-feeding review loop (ChatGPT: both SUPPORTED, the first primary)." The validation itself was not read or checked by this lane.
+
+**Ruling:** the cause of the drift is to be validated against an outside source and with ChatGPT.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-003 -- "#1 focus": the SHADOW algorithm, connected end to end, is the build priority
+
+**Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26 14:00 UTC):** *"While we have definitely put a dent in things, we were supposed  to be focusing primarily  getting  the algorith connected end to end, I can not test it with a GPU until that is done, build what is need to get that done, #1 focus, finish what is being worked on now and everything that start now is there to support the algorithm, you seemed to have drifted towards the safety, legal and minors stuff"*
+
+**Ruling:** as his words above. App Overwatch's standing instruction applying it is #3005 comment 8095332514.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-002 -- 27C-F6: add a drill pick when the coach logs an attempt (answer "2")
+
+**Provenance: REPORTED.** His answer to an App Overwatch question, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26, time not in the item; relayed by 13:14:16 UTC):** *"2"*
+
+The question's text is not in the item.
+
+**The option he picked, in App Overwatch's wording (not his words):** add a drill pick. The coach picks the drill when logging an attempt. App Overwatch states that this was against the "keep as is" recommendation and that the cost was stated in the option. Relay comment #3013 8093909812 (2026-12-26 13:14:16 UTC, read by this lane) names the option "Add a drill pick" and quotes it as "The coach picks the drill when logging an attempt. Pro: a separate count per drill."; the cost is not in that quotation.
+
+**Ruling:** the coach picks the drill when logging an attempt.
+
+**Work:** ATTEMPT-DRILL-1; its migration PR #3084 was open and not merged when this was written.
+
+**Status:** recorded 2026-12-26 by PR.
+
+---
+
+## OD-2026-12-26-001 -- F-11 "how": staff confirm the name other families see for an athlete (answer "1")
+
+**Provenance: REPORTED.** His answer to an App Overwatch AskUserQuestion card, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
+
+**Jason (2026-12-26, time not in the item; relayed by 13:14:00 UTC), option-card answer:** *"1"*
+
+The question's text is not in the item.
+
+**The option he picked, in App Overwatch's wording (not his words):** staff confirm it. Each athlete gets a "name other families see" field, prefilled with first name plus last initial, which staff confirm once. Until it is confirmed, families see "your partner" with no name. Relay comment #3005 8093904436 (2026-12-26 13:14:00 UTC, read by this lane) names the option "Staff confirm it" and gives the same terms.
+
+**Ruling:** as the option above. It says how OD-2026-12-24-001's F-11 (first name and last initial) is applied.
+
+**Work:** FAMILY-NAME-1, PRs #3010 and #3081, both open and not merged when this was written.
+
+**Status:** recorded 2026-12-26 by PR.
 
 ---
 
