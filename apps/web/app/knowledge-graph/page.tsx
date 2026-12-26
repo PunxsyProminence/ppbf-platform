@@ -68,7 +68,10 @@ export default function KnowledgeGraphPage() {
      access again. Only the newest request's answer is used. */
   useEffect(() => {
     let latest = 0;
+    // The read now out, if any.
     let controller: AbortController | null = null;
+    // The screen is cleared and nothing has been asked yet.
+    let waiting = false;
     // Set by leaving (blur, hidden, pagehide) and by a read put off. The first return event after it reads; the others
     // of that return do not.
     let away = false;
@@ -84,6 +87,7 @@ export default function KnowledgeGraphPage() {
     };
     const drop = () => {
       stopReading();
+      waiting = true;
       setNodes([]);
       setLadder(null);
       setErrorMessage('');
@@ -91,21 +95,21 @@ export default function KnowledgeGraphPage() {
     };
 
     const load = async (why: 'change' | 'return' | 'refresh') => {
-      // A hidden page asks when it is seen. While a session change is running the server may still answer for the
-      // session before it: its end asks, and so does a return, which does not wait for an end that may never come.
-      const putOff = document.visibilityState === 'hidden' || (why !== 'return' && sessionChangeRunning())
-        || (deaf() && !document.hasFocus());
       if (why === 'refresh') {
-        // Nobody is known to have changed, so what is being read stays until the server answers.
-        if (putOff) return;
-        stopReading();
+        if (waiting) return;
+        // Nobody is known to have changed, so what is being read stays until the server answers, unless the last read
+        // was never answered.
+        if (controller) drop();
       } else {
         drop();
-        if (putOff) {
+        // A hidden page asks when it is seen. While a session change is running the server may still answer for the
+        // session before it: its end asks, and so does a return, which does not wait for an end that may never come.
+        if (document.visibilityState === 'hidden' || (why !== 'return' && sessionChangeRunning()) || (deaf() && !document.hasFocus())) {
           away = true;
           return;
         }
       }
+      waiting = false;
       const mine = latest;
       controller = new AbortController();
       try {
@@ -133,6 +137,7 @@ export default function KnowledgeGraphPage() {
         setLadder(null);
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load SHADOW knowledge projection.');
       }
+      controller = null;
       setProjectionLoading(false);
     };
 

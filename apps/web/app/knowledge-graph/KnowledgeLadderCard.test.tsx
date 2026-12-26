@@ -484,21 +484,30 @@ test('a window that can hear the others keeps the ladder while it is not focused
 });
 
 // Chromium's order for a restore: visible, then pageshow, and no focus event.
-test('restored while a sign-in begun elsewhere never ended: the server is asked, not waited for', async () => {
-  const reads = heldReads();
-  render(<KnowledgeGraphPage />);
-  await answerRead(reads, 0, staffAnswer);
-  act(() => {
-    send(window, 'pagehide', true);
-    setVisibility('hidden');
-  });
-  window.localStorage.setItem('ppbf.sessionChangedAt', 'start:microsoft other-tab:1');
-  act(() => { setVisibility('visible'); });
-  act(() => { send(window, 'pageshow', true); });
-  await answerRead(reads, reads.length - 1, staffAnswer);
-  expect(screen.getByText(COUNTED)).toBeTruthy();
-  stored('ppbf.sessionChangedAt', 'end:microsoft other-tab:2');
-  expectCleared();
+test('restored while a sign-in begun elsewhere never ended: the server is asked, not waited for, and asked again later', async () => {
+  jest.useFakeTimers();
+  try {
+    const reads = heldReads();
+    render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    act(() => {
+      send(window, 'pagehide', true);
+      setVisibility('hidden');
+    });
+    window.localStorage.setItem('ppbf.sessionChangedAt', 'start:microsoft other-tab:1');
+    act(() => { setVisibility('visible'); });
+    act(() => { send(window, 'pageshow', true); });
+    await answerRead(reads, reads.length - 1, staffAnswer);
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+    const before = reads.length;
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    expect(reads).toHaveLength(before + 1);
+    await answerRead(reads, before, staffAnswer);
+    stored('ppbf.sessionChangedAt', 'end:microsoft other-tab:2');
+    expectCleared();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test.each([
@@ -583,4 +592,22 @@ test('a sign-out before this tab had saved any session still clears the page', a
   act(() => clearRoleSession());
   expectCleared();
   expect(reads).toHaveLength(2);
+});
+
+test('a refresh that is never answered: the next one clears the page before it asks', async () => {
+  jest.useFakeTimers();
+  try {
+    const reads = heldReads();
+    render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    expectCleared();
+    expect(reads).toHaveLength(3);
+    await answerRead(reads, 1, staffAnswer);
+    expectCleared();
+  } finally {
+    jest.useRealTimers();
+  }
 });
