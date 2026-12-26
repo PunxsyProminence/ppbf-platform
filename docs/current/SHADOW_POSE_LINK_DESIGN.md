@@ -14,7 +14,7 @@ Design only, 2026-12-26. Work item ALGO-POSE-LINK-PLAN (issue #3005, comment 809
 
 No tier rule changes. What changes around the engine is which reports are held back while a draft is open, so its version number goes up (section 5.5).
 
-**In version 1 the model's reading is a comparison, not a help.** A person, or the clip generator, says when each punch was, and the coach judges every one. The model starts to save work only when it can find the punches itself (N5) and has passed an accuracy test. What version 1 gives is the safe path, and a true record of how often the model and the coaches agree.
+**In version 1 the model's reading is a comparison, not a help.** The clip generator says when each punch was, and the coach judges every one. The model starts to save work only when it can find the punches itself (N5) and has passed an accuracy test. What version 1 gives is the safe path, and a true record of how often the model and the coaches agree.
 
 **Version 1 is for synthetic clips only.** Making a draft is switched off except on staging, and the server refuses a run file not marked synthetic (section 5.4). Film of a real person waits on the conditions in section 9.
 
@@ -51,10 +51,10 @@ The design does not guess these. "Blocks" names the slice (section 6) or test (s
 | Item in 0.5 | Version 1 | Later |
 |---|---|---|
 | The 23 points at a given moment, each placed or not visible | **Model** | Model |
-| When the start, middle and end are | Generator or a person | Model, if N5 is answered yes and it passes its test |
+| When the start, middle and end are | Generator (a coach, once slice 8 is built) | Model, if N5 is answered yes and it passes its test |
 | The kind of the middle moment | Worked out from the event, never chosen (`infra/pilot_slice_postgres_calibration_body_points_migration.sql:29-32`) | The same |
-| Lead side at each moment | Generator or a person | Model, if N4 is answered yes |
-| Event class and punch type | Generator or a person | Not proposed here |
+| Lead side at each moment | Generator (a coach, once slice 8 is built) | Model, if N4 is answered yes |
+| Event class and punch type | Generator (a coach, once slice 8 is built) | Not proposed here |
 | **The received punch** | **Coach only** | Coach only here. Whether a recognizer learns it is open (#2364, its section 4.3) |
 | Guard type, stance type, target, contact result and zone, defence type, visibility, certainty | Coach only | Coach only here |
 
@@ -154,7 +154,7 @@ One JSON file per clip, made on the owner's PC. It holds no name, account id or 
 
 **Every chance is in the list,** including those the model could not read. If only the clear or the "shown" ones were listed, the share the bar asks for would be false. The runs in section 7.4 show a second effect: 30 chances that are all "shown" never calibrate a new pair.
 
-**Who finds the punches.** Until N5 is answered, a person or the generator does. That also keeps the link clear of the parked line on "punch detection" (section 9, Q1).
+**Who finds the punches.** In version 1, the generator does. On real film a coach does (slice 8), until N5 is answered. That also keeps the link clear of the parked line on "punch detection" (section 9, Q1).
 
 ### 5.2 The rule that turns points into a reading
 
