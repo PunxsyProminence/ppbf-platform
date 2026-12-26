@@ -22,6 +22,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-24-001 | 2026-12-24 | A second gym in the app, built for wrestling: boys and girls, all levels, year round | PRIMARY |  | yes |
 | OD-2026-12-23-001 | 2026-12-23 | An AI call, not the owner's words: D2's v2 gap-outcome bar, NAP floor 0.96 and \|Kendall tau\| ceiling 0.9, for Rule 7 energy gap outcomes only | AI |  | yes |
 | OD-2026-12-20-011 | 2026-12-20 | Applied rulings (App Overwatch, not Jason's words): NUTRI-1 11b, a parent reads a youth's recovery log only when a date of birth is on file and shows under 18 | APPLIED |  | yes |
 | OD-2026-12-20-010 | 2026-12-20 | An AI call, not Jason's words: PMD-1 Q1 = A (a family thread's text may go to the SHADOW AI service, names and ids stripped, coaches only, nothing stored) | AI |  | yes |
@@ -813,6 +814,30 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-24-001 -- A second gym in the app, built for wrestling: boys and girls, all levels, year round
+
+**Provenance: PRIMARY.** Jason's typed messages on 2026-12-24 in a claude.ai chat session with Claude, read directly in that session. The UTC times were not captured.
+
+Jason: *"i want to start a 2nd wrestling gym in the App, same principles as the main, but build specifically for wrestling"*
+
+Claude reported what exists and what is missing, recommended one app with a sport setting per gym instead of a copy, in three steps (1. a safe second gym: gym-versus-gym access checks, logins that work in both gyms, the right name on each gym's screens; 2. wrestling setup; 3. wrestling tools), and said it changes the one-gym ruling. Asked: "Do you want me to get push access to `ppbf-platform` and start step 1 on a branch, with a pull request for you to review?"
+
+Jason: *"yes we will gear it to Girls wrestling, all levels year round"*, then, while step 1 was being built: *"make it both boys and girls"*
+
+**Rulings:**
+
+1. A second gym is in scope. It is a wrestling gym, on the same principles as the main gym.
+2. It is for boys and girls, all levels, year round. The second message replaces "Girls wrestling" in the first.
+3. Step 1 starts now, on a branch, with a pull request for Jason's review.
+
+**What this changes:** OD-2026-10-06-018 (route access checks cover one gym) and the "build stays one-gym" reading in OD-2026-10-08-006 item 8 no longer hold for this work. The gym-versus-gym checks come back.
+
+**Not ruled here:** which club or organization the gym belongs to (asked, not answered); its name; when real members' records go in; who may belong to both gyms and how a person switches; whether girls and boys share a roster, practices or partners; which governing bodies' rules apply; anything in steps 2 and 3 beyond their order.
+
+**Status:** recorded 2026-12-24 by PR.
 
 ---
 
