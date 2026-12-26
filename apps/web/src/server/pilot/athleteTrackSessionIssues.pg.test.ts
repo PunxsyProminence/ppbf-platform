@@ -530,6 +530,16 @@ describe('what the runner prints', () => {
     expect(await runCli(at('ats_cli'), 'another_database')).toEqual({ code: 1, output: `${FAIL}\nPOSTGRES_TARGET_MISMATCH\n` });
   });
 
+  test('a refusal the runner words itself is printed as worded', async () => {
+    const client = await database('ats_not_ready_text', { migrated: false });
+    const refused = await applyMigrationTransaction(client, 'select 1').catch((error: unknown) => error);
+    expect(describeFailure(refused)).toMatch(/^ATHLETE_TRACK_SESSION_ISSUES_NOT_READY: columns_ready, /);
+
+    expect(await runCli('', 'postgres')).toEqual({
+      code: 1, output: 'PILOT ATHLETE TRACK SESSION ISSUES MIGRATION FAIL\nMISSING_AZURE_POSTGRES_CONNECTION_STRING\n',
+    });
+  });
+
   test('a connection cut while it waits for a lock prints a fixed message and its SQLSTATE, no driver text or stack', async () => {
     const holder = await database('ats_cut', { migrated: false });
     await holder.query('begin');
@@ -578,7 +588,7 @@ describe('what the runner prints', () => {
   test('a failure this runner did not word is never printed in its own words', () => {
     const withCode = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
     expect(describeFailure(withCode('42501'))).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (SQLSTATE 42501)');
-    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', 42501, undefined]) {
+    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', '425011', 'x42501', 42501, undefined]) {
       expect(describeFailure(withCode(code))).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (no SQLSTATE)');
     }
     expect(describeFailure('postgres://user:secret@host/db')).toBe('ATHLETE_TRACK_SESSION_ISSUES_APPLY_FAILED (no SQLSTATE)');

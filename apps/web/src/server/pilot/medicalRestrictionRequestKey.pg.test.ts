@@ -507,6 +507,20 @@ describe('medical restriction request key migration', () => {
     expect(elsewhere).toEqual({ code: 1, output: 'PILOT MEDICAL RESTRICTION REQUEST KEY MIGRATION FAIL\nPOSTGRES_TARGET_MISMATCH\n' });
   });
 
+  test('a refusal the runner words itself is printed as worded', async () => {
+    const client = await freshDatabase('mrkey_not_ready_text', 'none');
+    try {
+      const refused = await applyRunner(client, 'select 1').catch((error: unknown) => error);
+      expect(describeFailure(refused)).toBe('MEDICAL_RESTRICTION_REQUEST_KEY_NOT_READY: table_ready, column_ready, check_ready, index_ready');
+    } finally {
+      await client.end();
+    }
+
+    expect(await runCli('', 'postgres')).toEqual({
+      code: 1, output: 'PILOT MEDICAL RESTRICTION REQUEST KEY MIGRATION FAIL\nMISSING_AZURE_POSTGRES_CONNECTION_STRING\n',
+    });
+  });
+
   test('a connection cut while the runner waits prints a fixed message and its SQLSTATE, no driver text or stack', async () => {
     const holder = await freshDatabase('mrkey_cut');
     const admin = new Client({ connectionString: connectionStringFor('postgres') });
@@ -534,7 +548,7 @@ describe('medical restriction request key migration', () => {
   test('a failure this runner did not word is never printed in its own words', () => {
     const withCode = (code: unknown) => Object.assign(new Error('postgres://user:secret@host/db refused'), { code });
     expect(describeFailure(withCode('42501'))).toBe('MEDICAL_RESTRICTION_REQUEST_KEY_APPLY_FAILED (SQLSTATE 42501)');
-    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', 42501, undefined]) {
+    for (const code of ['EPIPE', 'ECONNREFUSED', '42501 secret', '425011', 'x42501', 42501, undefined]) {
       expect(describeFailure(withCode(code))).toBe('MEDICAL_RESTRICTION_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
     }
     expect(describeFailure('postgres://user:secret@host/db')).toBe('MEDICAL_RESTRICTION_REQUEST_KEY_APPLY_FAILED (no SQLSTATE)');
