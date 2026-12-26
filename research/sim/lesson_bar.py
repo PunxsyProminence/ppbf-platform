@@ -64,8 +64,8 @@ def run(split: str, name: str, cells: list, args) -> None:
 
 def whole(records: list, cells: list, looks: bool) -> bool:
     """Exactly the expected cells, each once, with every lesson of its size in every tally."""
-    def key(cell):
-        return run_a.cell_key("", cell)
+    def key(cell):  # the cell itself, not run_a.cell_key: there a lag of "3" reads like 3
+        return json.dumps(cell, sort_keys=True)
     if sorted(key(r["cell"]) for r in records) != sorted(key(c) for c in cells):
         return False
     counted = {f"{rule}|{n}" for rule in run_lesson.RULES for n in (*run_lesson.AFTER, "ties")}

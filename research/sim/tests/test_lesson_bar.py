@@ -372,8 +372,13 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
     def changed(index=0, **tally):
         return [{**r, "tally": {**r["tally"], **tally}} if i == index else r for i, r in enumerate(cells)]
 
+    def recelled(**field):
+        return [{**cells[0], "cell": {**cells[0]["cell"], **field}}] + cells[1:]
+
+    assert cells[0]["cell"]["lag"] == 8 and cells[0]["cell"]["effect"] == 0
     effect = next(i for i, r in enumerate(cells) if r["cell"]["effect"])
-    for wrong in (cells[1:], cells + cells[:1], cells[1:] + cells[1:2], cells[1:] + other[:1], cells + other[:1], other,
+    for wrong in (recelled(lag="8"), recelled(effect="0"), recelled(effect="0.0"), recelled(extra=1),
+                  cells[1:], cells + cells[:1], cells[1:] + cells[1:2], cells[1:] + other[:1], cells + other[:1], other,
                   [{**cells[0], "lessons": 39999}] + cells[1:], changed(**{"record|5": {"0,9": 39999}}),
                   changed(**{"last_5|ties": {"tied,9,9": 40001}}), changed(effect, **{"last_5|10": {"0,9": 40000}}),
                   changed(**{"record|11": {"0,9": 40000}}),
