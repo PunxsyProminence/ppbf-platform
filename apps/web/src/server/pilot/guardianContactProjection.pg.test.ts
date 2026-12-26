@@ -1306,8 +1306,7 @@ describe('POST /api/pilot/intake/cases/get', () => {
 });
 
 /* #1558 ITEM THREE, T1: THE NAME OF THE STAFF MEMBER WHO PLACED A HOLD.
-   The staff name falls back to the account id when the login email gives no
-   name, and keeps the login's digits; the account id is the login email unless
+   The staff name keeps the login's digits; the account id is the login email unless
    somebody chose otherwise. An athlete or a guardian reading the hold is given
    the family name reader's name instead (OD-2026-10-06-025 ruling 2): digits
    dropped, "Your coach" when nothing is left. The placers here are real account
