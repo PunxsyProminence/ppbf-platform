@@ -1848,9 +1848,8 @@ export default function SessionScriptLiveDelivery({
       const confirmed = saveQueueAccountConfirmed();
       const dropped = saveQueueGeneration() !== seen;
       if (dropped || (confirmed && usedUnnamed.current)) emptyLogPanel(dropped);
-      // Either way the panel is empty until an account is confirmed: nobody unnamed uses it any more.
-      if (dropped || confirmed) usedUnnamed.current = false;
       if (confirmed) {
+        usedUnnamed.current = false;
         if (logPanelEmptied.current) {
           logPanelEmptied.current = false;
           logLoads.current += 1;
