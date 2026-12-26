@@ -509,6 +509,16 @@ describe('a start-day change', () => {
     expect(section()).toHaveTextContent(HIGHER);
   });
 
+  test('a failed read while a change is pending is made again with the start days’ own re-reads, not beside them', async () => {
+    days = [items(day({ start_day: null, change_pending: true }))];
+    results = [fails(500)];
+    await show();
+    for (const [wait, reads] of [[3_000, 2], [6_000, 3], [12_000, 4]] as const) {
+      await pass(wait);
+      expect([count('days'), count('results')]).toEqual([reads, reads]);
+    }
+  });
+
   test('pending on a gap with no control: the section says so, and reads again after 3 and 6 seconds until it clears', async () => {
     days = [items()];
     results = [items(withheld({ can_record_start_day: false }))];
@@ -585,6 +595,11 @@ describe('a start-day change', () => {
     view.rerender(leaves ? <Page athleteId="ath-2" /> : <Page gaps={[{}]} />);
     await pass();
     expect(section('gap-2')).toHaveTextContent(WAITING);
+    // While that save is out it is the one to read the days: only the results are read again.
+    const before = count('days') + count('days ath-2');
+    await pass(3_000);
+    expect(asked.at(-1)).toMatch(/^results/);
+    expect(count('days') + count('days ath-2')).toBe(before);
     days = [items(day(), day({ gap_id: 'gap-2', ...NEWER }))];
     for (let waited = 0; waited < 300; waited += 1) await pass(1_000);
     expect(section('gap-2')).toHaveTextContent(HIGHER);
