@@ -29,7 +29,7 @@ from ppbf_sim import report_8d, run_a, run_d  # noqa: E402
 OUT = SIM / "results" / "item8d"
 SEEDS = {"benchmark": 2026122710, "exploration": 2026122711, "holdout": 2026122712}
 TINY_SEED = 2026122713
-REPS, TINY_REPS, CHUNK = (10000, 2000), (40, 40), 250  # athletes an unchanged cell, a changed cell, a chunk
+REPS, TINY_REPS, CHUNK = (10000, 2000), (40, 20), 250  # athletes an unchanged cell, a changed cell, a chunk
 
 
 def pins() -> dict:

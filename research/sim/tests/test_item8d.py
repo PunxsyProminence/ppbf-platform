@@ -167,7 +167,8 @@ def _made_up():
             (3, 4), (0.0, 0.1), (0.3, 0.5), (0.0, 0.6), ((1.0, 0.0), (1.0, 1.5), (2.0, 0.0), (2.0, 1.5))):
         n = 10 + (sessions == 4) + 2 * (missing > 0) + 4 * (cv > 0.3) + 8 * (phi > 0) + 16 * (worse > 0) + 8 * (jump > 1)
         r = _record(_cell(jump, worse, phi, missing, sessions, cv), load=[(6, n), (13, 2), (27, 4)],
-                    rule7=[(6, n - 5), (7, 1), (14, 2)], is7=[(6, 5)], rule7_days=[0, 0, 84 * n, 0], rule6=[0, 0, n + 1, 0],
+                    rule7=[(6, n - 5), (7, 1), (14, 2)], is7=[(6, 5)], load_days=[0, 0, 42 * n, 0],
+                    rule7_days=[0, 0, 84 * n, 0], rule6=[0, 0, n + 1, 0],
                     down_days=84 * (n + 2), silent_days=84 * (n + 3), never_read=n + 4, turned=[0, 0, 3, 0])
         if not r["cell"]["effect"]:
             r["tally"]["first_load_2"][80], r["tally"]["first_is7_2"][80] = 6, 3
@@ -183,13 +184,13 @@ def test_the_tables_put_each_number_under_its_own_heading(tmp_path):
     low, high = run_a.wilson(2, 100)
     # Unchanged, 3 sessions, none missing, CV 0.3: n is 10 and 18 over phi, so 14 on average.
     assert """
-| sessions a week | ratings missing | load spread (CV) | any load prompt | Rule 6 | Rule 7 | days with Rule 7 | days wellness is down | days the load reader is silent | never read | Rule 6 first, then Rule 7 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 3 | 0.0 | 0.3 | 26.0 | 15.0 | 12.0 | 14.0 | 16.0 | 17.0 | 18.0 | 16.7 (36) |
-| 3 | 0.0 | 0.5 | 30.0 | 19.0 | 16.0 | 18.0 | 20.0 | 21.0 | 22.0 | 13.6 (44) |
-| 3 | 10.0 | 0.3 | 28.0 | 17.0 | 14.0 | 16.0 | 18.0 | 19.0 | 20.0 | 15.0 (40) |
-| 3 | 10.0 | 0.5 | 32.0 | 21.0 | 18.0 | 20.0 | 22.0 | 23.0 | 24.0 | 12.5 (48) |
-| 4 | 0.0 | 0.3 | 27.0 | 16.0 | 13.0 | 15.0 | 17.0 | 18.0 | 19.0 | 15.8 (38) |
+| sessions a week | ratings missing | load spread (CV) | any load prompt | Rule 6 | Rule 7 | days with Rule 7 | days wellness is down | days the load reader is silent | never read | load prompt, of the days read | Rule 6 first, then Rule 7 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | 0.0 | 0.3 | 26.0 | 15.0 | 12.0 | 14.0 | 16.0 | 17.0 | 18.0 | 8.4 (13944) | 16.7 (36) |
+| 3 | 0.0 | 0.5 | 30.0 | 19.0 | 16.0 | 18.0 | 20.0 | 21.0 | 22.0 | 11.4 (13272) | 13.6 (44) |
+| 3 | 10.0 | 0.3 | 28.0 | 17.0 | 14.0 | 16.0 | 18.0 | 19.0 | 20.0 | 9.9 (13608) | 15.0 (40) |
+| 3 | 10.0 | 0.5 | 32.0 | 21.0 | 18.0 | 20.0 | 22.0 | 23.0 | 24.0 | 13.0 (12936) | 12.5 (48) |
+| 4 | 0.0 | 0.3 | 27.0 | 16.0 | 13.0 | 15.0 | 17.0 | 18.0 | 19.0 | 9.1 (13776) | 15.8 (38) |
 """ in text
     assert """
 | phi | any load prompt | Rule 7 |
@@ -249,7 +250,7 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
         with pytest.raises(SystemExit, match=message):
             item8d.main([*tiny, "confirm"])
     (tmp_path / "holdout.json").unlink()
-    for rows in (doc["results"][1:], [{**r, "tally": {**r["tally"], "athletes": 39}} for r in doc["results"]]):
+    for rows in (doc["results"][1:], [{**r, "tally": {**r["tally"], "athletes": 40}} for r in doc["results"]]):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": rows}))
         for command in ("confirm", "report"):
             with pytest.raises(SystemExit, match="does not hold the cells"):

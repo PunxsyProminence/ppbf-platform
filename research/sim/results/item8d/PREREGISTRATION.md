@@ -64,11 +64,13 @@ Per cell, then averaged with every cell weighing the same:
   load reader silent, and the share whose load is never read;
 - for sensitivity only, load prompts and Rule 7 at ratios 1.5, 1.75 and 2.5 beside 2.0, with no ratings missing.
 
-Two shares pool the athletes of their cells instead, because a cell can have none, and print how many they rest
+Three shares pool the athletes or days of their cells instead, because a cell can have none, and print how many they rest
 on:
 
 - of athletes with a load prompt within 28 days of a change, those whose first one is Rule 7;
-- of unchanged athletes whose first load prompt is Rule 6, those who get Rule 7 later in the 12 weeks.
+- of unchanged athletes whose first load prompt is Rule 6, those who get Rule 7 later in the 12 weeks;
+- of unchanged athletes' days on which load can be read, those with a load prompt. Missing ratings can silence
+  the reader and also cause false jumps, and this shows the second apart from the first.
 
 **Hold-out, once.** The five unchanged cells where most athletes saw Rule 7 in 12 weeks are run again on the
 hold-out seed. The worst of many cells looks worse than it is, so for those five the hold-out figure is the one
@@ -94,7 +96,7 @@ Each needs two AI reviewers to agree. Their answers are in the pull request that
 |---|---|---|
 | load and wellness | drawn apart, so every Rule 7 prompt without a real change is chance | linked, since hard weeks do tire people; nobody has measured by how much |
 | spread of load | one factor for the whole week, 0.15 to 0.5 | a factor per session, which partly cancels within a week |
-| training days | three or four fixed weekdays, so every 7 days hold as many sessions | random days, which would add to the spread and blur it |
+| training days | three or four fixed weekdays, so every 7 days hold as many sessions; one missing rating silences the reader at three and not at four | random days, which would add to the spread and blur it; 2, or 5 or more, a week |
 | missing ratings | each session by the same chance | whole weeks missing; athletes who never rate |
 | shape of a change | starts at once and lasts | one hard week only; a slow climb |
 | which wellness items get worse | both | one item, which item 8c covers |
@@ -117,7 +119,7 @@ Each needs two AI reviewers to agree. Their answers are in the pull request that
   ratings, so nearly all of them would show one.
 - Missing ratings can also cause a false jump, not only silence: at four sessions a week, some of the usual
   weeks' load is missing on 77% of the days that can be read at 10% missing, and on 97% at 25%. At three
-  sessions this cannot happen.
+  sessions this cannot happen. In the same way, a rating missing this week can hide a real jump.
 - No rest marks are simulated, and no athlete trains other than three or four times a week.
 - Bit-identical series on another operating system are not promised (`synth.py`).
 
