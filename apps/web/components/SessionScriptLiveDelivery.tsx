@@ -789,8 +789,9 @@ export default function SessionScriptLiveDelivery({
     [],
   );
   // The page keeps its live-floor saves (W4 item 7): it learns who is signed in when it opens.
-  // True once that ask has ended without an answer: the log panel may then be used by someone this page
-  // cannot name, so the first account it does confirm is taken for another one.
+  // True once that ask has ended without an answer, or the sign-in may have changed before one came: the
+  // log panel may then be used by someone this page cannot name, so the first account it does confirm is
+  // taken for another one.
   const usedUnnamed = useRef(false);
   useEffect(() => {
     void prepareSaveQueue().then(() => { usedUnnamed.current = !saveQueueHoldsAccount(); });
@@ -1191,7 +1192,7 @@ export default function SessionScriptLiveDelivery({
     // A finish in hand (see finishInHand): a log made now would be sent after it and land on an ended
     // session. The button is locked too; this covers a tap in flight.
     if (logBusy || finishKeptNow.current || finishAskedNow.current) return;
-    if (notLiveNow.current === runIdNow.current || saveQueueAccountInDoubt()) return;
+    if (notLiveNow.current === runIdNow.current) return;
     logToldOf.current = false;
     if (!logAthleteId || !logProtocolId) {
       setLogError('Pick an athlete and a protocol first.');
@@ -1241,7 +1242,7 @@ export default function SessionScriptLiveDelivery({
         keptLog(logAthleteId, logProtocolId, athleteName, protocolTitle, requestKey, () => {
           if (keys.get(pair) === requestKey) keys.delete(pair);
         }, resolved, logStart),
-        madeUnder,
+        () => !accountMoved(),
       );
       if (kept === 'kept') {
         // Said once kept (the account check settles first), unless it was answered already.
@@ -1854,7 +1855,8 @@ export default function SessionScriptLiveDelivery({
     const told = logToldOf.current;
     logSending.current = false;
     logToldOf.current = false;
-    setLogError((words) => (!dropped && (waited || (told && words !== '')) ? LOG_BEFORE_KNOWN : ''));
+    // LOG_UNCHECKED names nobody either, and may not have been seen yet: it stays.
+    setLogError((words) => (words === LOG_UNCHECKED ? words : !dropped && (waited || (told && words !== '')) ? LOG_BEFORE_KNOWN : ''));
     setLogAccount(null);
     setLogAthletes([]);
     setLogAthletesState('loading');
@@ -1874,6 +1876,7 @@ export default function SessionScriptLiveDelivery({
     return subscribeSaveQueue(() => {
       setAccountConfirmed(saveQueueAccountConfirmed());
       const confirmed = saveQueueAccountConfirmed();
+      if (saveQueueAccountInDoubt() && !saveQueueHoldsAccount()) usedUnnamed.current = true;
       setLogInDoubt(saveQueueAccountInDoubt());
       const dropped = saveQueueGeneration() !== seen;
       if (dropped || (confirmed && usedUnnamed.current)) emptyLogPanel(dropped);
@@ -2485,7 +2488,9 @@ export default function SessionScriptLiveDelivery({
                 This page is checking who is signed in. The lists load once it knows. If they do not, press Done logging and open this again.
               </p>
             )}
-            {logInDoubt ? null : logAthletesState === 'unavailable' || logProtocolsState === 'unavailable' ? (
+            {/* Hidden, not taken out: the same account finds a half-typed time as it was, and nothing is read twice. */}
+            <div hidden={logInDoubt} className="space-y-[var(--s3)]">
+            {logAthletesState === 'unavailable' || logProtocolsState === 'unavailable' ? (
               <p role="alert" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
                 {logAthletesState === 'unavailable' && logProtocolsState === 'unavailable'
                   ? 'The athlete roster and the protocol list could not be loaded, so nothing can be logged from here.'
@@ -2531,13 +2536,13 @@ export default function SessionScriptLiveDelivery({
                 </label>
               </div>
             )}
-            {!logInDoubt && logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
+            {logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
               <div className="grid grid-cols-1 items-end gap-[var(--s3)] md:grid-cols-2 [&>*]:min-w-0">
                 <InterventionStartFields key={logAccount} idPrefix="log" floor athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
               </div>
             )}
 
-            {logError && !logInDoubt && (
+            {logError && (
               <p role="alert" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
                 {logError}
               </p>
@@ -2548,7 +2553,7 @@ export default function SessionScriptLiveDelivery({
                 : `${logsWaitingCount === 1 ? 'One intervention is' : `${logsWaitingCount} interventions are`} not saved yet. This page keeps sending ${logsWaitingCount === 1 ? 'it' : 'them'} while it stays open.`}
             </p>
 
-            {loggedHere.length > 0 && !logInDoubt && (
+            {loggedHere.length > 0 && (
               <ul className="space-y-[var(--s2)]">
                 {loggedHere.map((item) => (
                   <li key={item.execution_id} className="flex flex-wrap items-center gap-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)]">
@@ -2559,9 +2564,10 @@ export default function SessionScriptLiveDelivery({
                 ))}
               </ul>
             )}
-            {runLogsUnread && !logInDoubt && (
+            {runLogsUnread && (
               <p role="status" data-testid="run-logs-unread" className="t-body text-[length:var(--t-md)]">{RUN_LOGS_UNREAD}</p>
             )}
+            </div>
 
             {/* The log is locked while a finish is in hand, as the run actions are: a log made now would be
                 sent after the finish, onto a session that has ended (Codex P2 on #2178). Once the finish is
@@ -2579,7 +2585,13 @@ export default function SessionScriptLiveDelivery({
               </button>
               <button
                 type="button"
-                onClick={() => { setLogOpen(false); setLogError(''); setLogStart(START_UNANSWERED); }}
+                onClick={() => {
+                  setLogOpen(false);
+                  // While the panel is hidden its words have not been seen: they, and the answers, wait.
+                  if (logInDoubt) return;
+                  setLogError('');
+                  setLogStart(START_UNANSWERED);
+                }}
                 disabled={logBusy}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
               >

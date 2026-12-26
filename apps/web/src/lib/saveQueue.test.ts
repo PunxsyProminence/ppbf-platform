@@ -139,7 +139,7 @@ describe('whose a save is, and whether the account is in doubt', () => {
     window.dispatchEvent(new Event('focus'));
     const { save } = scriptedSave('Log', [answer(200)]);
     const plain = scriptedSave('Pause', [answer(200)]);
-    const asked = [keepSave(save, picked), keepSave(plain.save)];
+    const asked = [keepSave(save, () => saveQueueGeneration() === picked), keepSave(plain.save)];
     await settle();
     await expect(Promise.all(asked)).resolves.toEqual(['not_kept', 'kept']);
     expect(save.send).not.toHaveBeenCalled();

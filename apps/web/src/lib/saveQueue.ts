@@ -1,6 +1,6 @@
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/src/lib/apiBase';
-import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { SIGNED_OUT_KEY, readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 
 /*
  * THE KEPT-SAVE QUEUE (W4 item 7; OD-2026-11-21-006: OW27-34 A, "In the open page; dropped at
@@ -509,8 +509,13 @@ function install(): void {
   };
   document.addEventListener('visibilitychange', backInView);
   window.addEventListener('focus', backInView);
-  window.addEventListener('storage', () => {
+  window.addEventListener('storage', (event) => {
     if (boundaryNewer()) dropAll();
+    // Before any account is confirmed there is nothing to drop, but the first answer may be someone else's.
+    else if (!holding && event.key === SIGNED_OUT_KEY) {
+      doubted = true;
+      recheck();
+    }
   });
   window.addEventListener('online', () => {
     if (rechecking) void learnAccount(true);
@@ -519,13 +524,11 @@ function install(): void {
   });
 }
 
-/** Called by a screen that keeps saves, when it opens: learns who is signed in. Settles once that is
- * known or no ask is left that could say (saveQueueHoldsAccount says which). */
+/** Called by a screen that keeps saves, when it opens: learns who is signed in. Settles once that ask is
+ * over (saveQueueHoldsAccount says whether it said). */
 export async function prepareSaveQueue(): Promise<void> {
   install();
   await learnAccount();
-  // An ask that was overtaken by a newer one answers nothing: the newer one is waited for.
-  while (learning !== null) await learning;
 }
 
 function msSinceMade(entry: Entry): number {
@@ -739,11 +742,11 @@ function newRequestKey(): string | null {
 /**
  * Hands a save to the queue. 'kept': it is sent now, or after the saves before it, and resent until
  * it goes through. 'not_kept': this page does not know who is signed in, so the save cannot be tied
- * to an account; nothing was sent, and the screen says what it said before this queue. With
- * `madeUnder` (saveQueueGeneration at the tap), also 'not_kept' once a drop has come since: what was
- * picked as one account is never kept as the next one's.
+ * to an account; nothing was sent, and the screen says what it said before this queue. Also
+ * 'not_kept' when `stillTheirs` says the screen has passed to someone else while the account was asked:
+ * what one person picked is never kept as the next one's.
  */
-export async function keepSave(save: KeptSave, madeUnder?: number): Promise<'kept' | 'not_kept'> {
+export async function keepSave(save: KeptSave, stillTheirs?: () => boolean): Promise<'kept' | 'not_kept'> {
   install();
   const madeAtPerf = performance.now();
   const madeAtWall = Date.now();
@@ -773,7 +776,7 @@ export async function keepSave(save: KeptSave, madeUnder?: number): Promise<'kep
     clearTimeout(keepWait);
     if (waits) pendingKeeps = Math.max(0, pendingKeeps - 1);
   }
-  if (!account || account !== accountId || (madeUnder !== undefined && madeUnder !== generation)) {
+  if (!account || account !== accountId || stillTheirs?.() === false) {
     notify();
     return 'not_kept';
   }

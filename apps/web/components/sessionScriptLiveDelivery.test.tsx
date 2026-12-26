@@ -10,6 +10,7 @@ import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_L
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
+import { SIGNED_OUT_KEY, writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 import { saveQueueAccountConfirmed, prepareSaveQueue, RESEND_MS, KEEP_WAIT_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
@@ -4765,6 +4766,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await logPair();
     fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
     expect(screen.getByText(/was already logged for Jordan P\./)).toBeInTheDocument();
+    // Half typed: the box says nothing of it yet, so only the box itself can hold it.
+    fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'earlier' } });
+    const box = screen.getByLabelText('Started at (gym time)');
     const reads = lists;
     if (fails) failing = true;
     else held = [];
@@ -4772,9 +4776,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       signal();
       await jest.advanceTimersByTimeAsync(0);
     });
-    expect(document.body.textContent).not.toMatch(/Jordan P\.|Row Name/);
-    expect(screen.queryByLabelText('Athlete')).toBeNull();
-    expect(screen.queryByLabelText('Decision behind this (optional)')).toBeNull();
+    for (const named of [...screen.getAllByText(/Jordan P\./), screen.getByText('Row Name'), screen.getByLabelText('Decision behind this (optional)')]) expect(named).not.toBeVisible();
     expect(screen.getByText(/This page is checking who is signed in/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Log intervention' })).toBeDisabled();
     failing = false;
@@ -4785,10 +4787,27 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-1');
     expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('proto-1');
-    expect(screen.getByText('Row Name')).toBeInTheDocument();
+    expect(screen.getByText('Row Name')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Log intervention' })).toBeEnabled();
     expect(lists).toBe(reads);
+    expect(screen.getByLabelText('Started at (gym time)')).toBe(box);
     expect(logPostCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it('a console that opens while the sign-in is in doubt opens with the panel hidden', async () => {
+    jest.useFakeTimers();
+    let hold = false;
+    const fetchMock = mockFetch({ session: () => (hold ? new Promise<Response>(() => {}) : jsonResponse({ authenticated: true, account_id: 'acct-a' })) });
+    await act(async () => { await prepareSaveQueue(); });
+    hold = true;
+    createPersistentRoleSession('coach');
+    await act(async () => {
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await openLog();
+    expect(screen.getByLabelText('Athlete')).not.toBeVisible();
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
   });
 
   it('a check made only because the page was returned to leaves the panel as it is', async () => {
@@ -4932,16 +4951,66 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
           await jest.advanceTimersByTimeAsync(0);
         });
       }],
+      ['the sign-in may have changed before anyone was confirmed, and it is another account', async (page) => {
+        createPersistentRoleSession('coach');
+        await page.answerAs('acct-b');
+        expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+      }],
+      ['another tab signs someone in before anyone was confirmed', async () => {
+        await act(async () => {
+          writeGymTabletSignedOutAt(Date.now());
+          window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_OUT_KEY }));
+          await jest.advanceTimersByTimeAsync(0);
+        });
+        expect(screen.getByLabelText('Athlete')).not.toBeVisible();
+      }],
     ])('%s while the read before the write is out: nothing is sent, and the coach is told to check The Work', async (what, change) => {
       jest.useFakeTimers();
       const page = await tapWithBeforeRead({});
       await change(page);
       await page.read();
       expect(logPostCalls(page.fetchMock)).toHaveLength(0);
-      if (what !== 'the account changes') await page.answerAs('acct-a');
+      // Closed while its words are hidden, and opened again: they are still to be read.
+      if (what.includes('may have changed and')) {
+        await tap('Done logging');
+        await openLog();
+      }
+      if (what !== 'the account changes') await page.answerAs(what.includes('another') ? 'acct-b' : 'acct-a');
       expect(logPostCalls(page.fetchMock)).toHaveLength(0);
       expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
       expect(screen.queryByText('logged')).toBeNull();
+    });
+
+    it('hidden when the account then changes, those words are still there for whoever is confirmed', async () => {
+      jest.useFakeTimers();
+      const page = await tapWithBeforeRead({});
+      await page.answerAs('acct-a');
+      page.holdAsks();
+      await act(async () => {
+        createPersistentRoleSession('coach');
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await page.read();
+      await page.answerAs('acct-b');
+      expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
+    });
+
+    it('a tap waiting to be kept when the sign-in changes before anyone was confirmed is not sent as the account that answers', async () => {
+      jest.useFakeTimers();
+      const asks: Array<(response: Response) => void> = [];
+      const { fetchMock } = await renderKept(liveRun(), { session: () => new Promise<Response>((resolve) => { asks.push(resolve); }) });
+      await openLog();
+      await logPair();
+      createPersistentRoleSession('coach');
+      await act(async () => {
+        for (const answer of asks) answer(jsonResponse({ authenticated: true, account_id: 'acct-b' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      await wait(0);
+      expect(logPostCalls(fetchMock)).toHaveLength(0);
+      expect(screen.getByLabelText('Athlete')).toBeVisible();
+      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
     });
 
     it('two people on a page that never learns who is signed in: the first one\'s record, found after the second one\'s lost answer, is not called theirs', async () => {
@@ -4998,6 +5067,10 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(logPostCalls(fetchMock)[0].made_by_account_id).toBeUndefined();
     // Someone else, now known to the page, logs the same pair.
     await logPair();
+    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
+    expect(logPostCalls(fetchMock)).toHaveLength(1);
+    await logPair();
     await wait(RESEND_MS);
     const posted = logPostCalls(fetchMock);
     expect(posted).toHaveLength(3);
@@ -5033,6 +5106,10 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await logPair();
+    await logPair();
+    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
+    expect(logPostCalls(fetchMock)).toHaveLength(1);
     fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_floor' } });
     await logPair();
     await wait(RESEND_MS);
@@ -5075,6 +5152,10 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await logPair();
+    await logPair();
+    // The tap that tells the page who this is was picked on a panel it cannot tie to them: not sent.
+    expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
+    expect(logPostCalls(fetchMock)).toHaveLength(1);
     await logPair();
     await wait(RESEND_MS);
     const posted = logPostCalls(fetchMock);
@@ -5322,7 +5403,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(logPostCalls(fetchMock)).toHaveLength(0);
   });
 
-  it('a first check that is overtaken by a newer one is not a failed one: the same coach\'s picks stay', async () => {
+  it('a sign that the sign-in changed before the first check has answered: whoever is confirmed finds the panel empty', async () => {
     jest.useFakeTimers();
     const asks: Array<(response: Response) => void> = [];
     await renderKept(liveRun(), { session: () => new Promise<Response>((resolve) => { asks.push(resolve); }) });
@@ -5339,7 +5420,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
         await jest.advanceTimersByTimeAsync(0);
       });
     }
-    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-1');
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
   });
 
   it('a known account whose re-check fails once as the console opens is not an unnamed one: its lists are hidden, not emptied, until it is confirmed again', async () => {
@@ -5357,13 +5438,14 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await jest.advanceTimersByTimeAsync(0);
     });
     await openLog();
-    expect(screen.queryByLabelText('Athlete')).toBeNull();
+    expect(screen.getByLabelText('Athlete')).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'Log intervention' })).toBeDisabled();
     const lists = () => (global.fetch as jest.Mock).mock.calls.filter((call) => String(call[0]).includes('/api/pilot/athletes/list')).length;
     expect(lists()).toBe(1);
     fails = false;
     await wait(RESEND_MS);
     expect(saveQueueAccountConfirmed()).toBe(true);
-    expect(screen.getByRole('option', { name: 'Jordan P.' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Athlete')).toBeVisible();
     expect(lists()).toBe(1);
   });
 
@@ -5455,6 +5537,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await logPair();
+    await logPair();
+    expect(logPostCalls(fetchMock)).toHaveLength(1);
     await logPair();
     await wait(RESEND_MS);
     await wait(RESEND_MS);
