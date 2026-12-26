@@ -19,7 +19,7 @@ function sslConfig() {
 const SNAPSHOTS = 'pilot.knowledge_ladder_snapshots';
 
 // Readiness asserts the result, not the attempt: the two functions with the types they return, the insert guard without its
-// "current now" clause, and the lesson-start trigger on its table, BEFORE (2) ROW (1) on INSERT (4) alone, firing in ordinary
+// "current now" clause and its trigger, BEFORE (2) ROW (1) on INSERT (4), DELETE (8) and UPDATE (16), and the lesson-start trigger on its table, BEFORE (2) ROW (1) on INSERT (4) alone, firing in ordinary
 // sessions, calling its function, and named to fire after the guard. Each name says which one failed.
 const READINESS_QUERY = `
   select
@@ -32,7 +32,8 @@ const READINESS_QUERY = `
     exists (
       select 1 from pg_trigger t
        where t.tgrelid = to_regclass('${SNAPSHOTS}') and t.tgname = 'trg_knowledge_ladder_snapshots_guard'
-         and not t.tgisinternal and t.tgenabled in ('O', 'A') and t.tgfoid = to_regprocedure('pilot.knowledge_ladder_snapshots_guard()')
+         and not t.tgisinternal and t.tgenabled in ('O', 'A') and t.tgtype = 31 and t.tgqual is null
+         and t.tgfoid = to_regprocedure('pilot.knowledge_ladder_snapshots_guard()')
     ) as guard_trigger_ready,
     exists (
       select 1 from pg_trigger t

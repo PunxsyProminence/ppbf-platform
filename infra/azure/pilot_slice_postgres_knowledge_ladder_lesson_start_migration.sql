@@ -15,6 +15,18 @@
 --     its calibration bar still in force when the label is written: the ruling moves which snapshot counts, not D23's "under the
 --     bar in force" (OD-2026-12-20-004, call 6).
 --
+-- WHAT IT DOES NOT CATCH.
+--   * It compares two clocks: created_at is the database's, actual_start the web server's or a time the coach typed. A start within
+--     that difference of a save can fall on the other side of it, and a database clock set back could date a later save before a
+--     start that has passed.
+--   * It is checked when the lesson row is written. A start edited afterwards leaves the stored row as it was; whoever confirms a
+--     lesson asks the two functions again.
+--   * A lesson row may name no pattern snapshot. That does not say whether one was current. Such a row cannot carry a label
+--     (pilot_knowledge_ladder_snapshots_ruling_c_check).
+--
+-- THE CONFIRMATION STEP (item 15) uses pilot.knowledge_ladder_established_when_begun, not the D23 function as knowledge-ladder's
+-- comments say: asked "does it count now", a lesson that worked would lose its pattern again.
+--
 -- WHERE. Two functions, for the lesson evaluator to call too, and a trigger of its own that holds every writer to them. They read
 -- the table, replaced snapshots included. The insert guard is replaced by the same guard without its "current now" clause; nothing
 -- else in it changes (knowledgeLadderLessonStart.pg.test.ts compares the two). pilot.knowledge_ladder_established_in_context stays
@@ -50,7 +62,7 @@ as $knowledge_ladder_snapshot_when_begun$
     join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
     join pilot.knowledge_ladder_snapshots s on s.organization_id = e.organization_id and s.athlete_id = e.athlete_id
      and s.behaviour_key = p.behaviour_key and s.policy_kind = 'pattern_formation' and s.created_at <= e.actual_start
-   where e.organization_id = $1 and e.execution_id = $2 and e.actual_start <= clock_timestamp()
+   where e.organization_id = $1 and e.execution_id = $2 and e.actual_start <= statement_timestamp()
    order by s.ladder_sequence desc
    limit 1;
 $knowledge_ladder_snapshot_when_begun$;
@@ -108,7 +120,7 @@ begin
   perform pilot.knowledge_ladder_lock(new.organization_id, new.athlete_id, new.behaviour_key);
   -- The order of writing, drawn once the subject lock is held (the identity default was drawn before it, when an insert that
   -- waited here could have taken an earlier number than the one it waited for): a snapshot written after another of its subject
-  -- always has the larger ladder_sequence. created_at is the clock time at that point, for display only.
+  -- always has the larger ladder_sequence. created_at is the clock time at that point: which snapshot was current at a start is read from it.
   new.ladder_sequence := nextval(pg_get_serial_sequence('pilot.knowledge_ladder_snapshots', 'ladder_sequence'));
   new.created_at := clock_timestamp();
   if new.evidence_cutoff > now() then

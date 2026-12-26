@@ -581,6 +581,8 @@ describe('the migration and its runner', () => {
       [again(`after insert on ${T} for each row`), 'lesson_start_trigger_ready'],
       [again(`before insert on ${T} for each row when (new.lesson_label is not null)`), 'lesson_start_trigger_ready'],
       [`drop trigger trg_knowledge_ladder_snapshots_guard on ${T}`, 'guard_trigger_ready'],
+      [`drop trigger trg_knowledge_ladder_snapshots_guard on ${T}; create trigger trg_knowledge_ladder_snapshots_guard
+        before update or delete on ${T} for each row execute function pilot.knowledge_ladder_snapshots_guard()`, 'guard_trigger_ready'],
       ['drop function pilot.knowledge_ladder_snapshot_when_begun(text, text)', 'snapshot_when_begun_ready'],
       ['drop function pilot.knowledge_ladder_established_when_begun(text, text)', 'established_when_begun_ready'],
     ]) {
