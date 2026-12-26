@@ -7,7 +7,8 @@
 --
 -- THE RULE. The snapshot current when an intervention began is the newest pattern snapshot of its athlete and behaviour saved at or
 -- before its actual_start.
---   * Saved is created_at: the guard sets it from the database clock under the subject lock, so no writer chooses it. Newest is
+--   * Saved is created_at (no longer for display only, as knowledge-ladder's comments call it): the guard sets it from the database
+--     clock under the subject lock, so no writer chooses it. Newest is
 --     ladder_sequence, as in D23. What replaces a snapshot is always written later, so the newest one then was not yet replaced.
 --   * actual_start only, never planned_start (patterns/fromLedger.ts). With no start, or one still to come, there is no answer yet:
 --     a snapshot saved before a future start would still change it.

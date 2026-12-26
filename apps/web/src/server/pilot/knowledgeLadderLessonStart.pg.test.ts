@@ -401,6 +401,14 @@ describe('SIA-23: a lesson stands on the pattern snapshot current when its inter
       expect(await whenBegun(client)).toBe(fork);
       for (const older of [first, second]) expect(await refusal(addSnapshot(client, lessonRow(older)))).toEqual(WRONG_ONE);
       await addSnapshot(client, lessonRow(fork));
+      // Newest is the order of writing, not the time: with the database clock set back, the later one written is still the newest.
+      await client.query('alter table pilot.knowledge_ladder_snapshots disable trigger trg_knowledge_ladder_snapshots_guard');
+      const clockBack = await addSnapshot(client, patternRow({ key: OTHER_KEY, ids: [OBS.otherKey], createdAt: '2026-12-02T00:00:00Z' }));
+      const written = await addSnapshot(client, patternRow({ key: OTHER_KEY, ids: [OBS.otherKey], createdAt: '2026-12-01T00:00:00Z' }));
+      await client.query('alter table pilot.knowledge_ladder_snapshots enable trigger trg_knowledge_ladder_snapshots_guard');
+      await setStart(client, '2026-12-03T00:00:00Z', OTHER_KEY_EXEC);
+      expect(written).not.toBe(clockBack);
+      expect(await whenBegun(client, OTHER_KEY_EXEC)).toBe(written);
       // A snapshot saved at the start itself counts; one microsecond after it does not.
       await setStart(client, await savedAt(client, second));
       expect(await whenBegun(client)).toBe(second);
@@ -475,7 +483,8 @@ describe('SIA-23: a lesson stands on the pattern snapshot current when its inter
       const other = await connect('kls_race');
       try {
         await client.query('begin');
-        await addSnapshot(client, lessonRow(pattern));
+        // No calibration bar of the lesson's own: the guard would lock that one, and this is about the pattern's.
+        await addSnapshot(client, lessonRow(pattern, { calId: null, calVersion: null }));
         await other.query("set lock_timeout = '300ms'");
         const waits = [() => retire(other, BARS.pattern), () => retire(other, BARS.calibration), () => setStart(other, null), () => addSnapshot(other, patternRow())];
         for (const [index, wait] of waits.entries()) {

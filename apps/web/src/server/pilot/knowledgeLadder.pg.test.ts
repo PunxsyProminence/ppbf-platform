@@ -17,8 +17,8 @@
 // not produce. Spins up the disposable local embedded Postgres the other migration suites use. It never connects to production or
 // staging.
 //
-// The label rules (D23 at insert, the execution in force, the active review, a label's needs) are the ones item 15 will rely on once
-// it removes the lesson hold with the v2 bar; the cases that need a labelled row prove them in a disposable copy with the hold
+// The label rules (the pattern current when the intervention began, the execution in force, the active review, a label's needs) are
+// the ones item 15 will rely on once it removes the lesson hold with the v2 bar; the cases that need a labelled row prove them in a disposable copy with the hold
 // removed (liftHold), and one case proves the hold itself on the schema as shipped.
 
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process';
@@ -734,7 +734,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       expect(await order(written)).toEqual([{ later: true }]);
       expect(await refusal(supersede(client, written[1], written[0]))).toEqual(ck('supersessions_current_later'));
       await supersede(client, written[0], written[1]);
-      // created_at is for display: with the guard switched off (as an owner can), two snapshots whose clock times run backwards are
+      // created_at does not order snapshots: with the guard switched off (as an owner can), two snapshots whose clock times run backwards are
       // still ordered as written.
       await client.query('alter table pilot.knowledge_ladder_snapshots disable trigger trg_knowledge_ladder_snapshots_guard');
       const backwards = [await addSnapshot(client, patternRow({ id: randomUUID(), createdAt: new Date(Date.now() - 60_000).toISOString() })),
