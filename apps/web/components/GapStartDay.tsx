@@ -127,7 +127,7 @@ function refusalWords({ status, body }: { status: number; body: Record<string, u
  * athlete, a gap just confirmed) reads the start days again; an empty one reads nothing.
  */
 export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
-  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number } | null>(null);
+  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number; polling: boolean } | null>(null);
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   // Set once the session or the access behind the page is known to be gone: nothing is shown, read or sent after it.
   const [ended, setEnded] = useState<string | null>(null);
@@ -196,8 +196,12 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         readerId.current = reader.id;
         if (reader.tag) dropStartDayRecords(reader.tag);
       }
+      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
+      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
+      else if (items === 'refused') pending.current = false;
+      const polling = pending.current;
       setRead((shown) => (check === 'done' && items === 'unread' && shown?.athleteId === forAthlete ? shown
-        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current }));
+        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current, polling }));
       const visitNow = visit.current;
       if (Array.isArray(items)) {
         const finished = items.filter((item) => !item.change_pending && checks.current.has(item.gap_id)).map((item) => item.gap_id);
@@ -225,9 +229,6 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
           }
         }
       }
-      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
-      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
-      else if (items === 'refused') pending.current = false;
       if (pending.current && document.visibilityState !== 'hidden') {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void readNow(Math.min(wait * 2, PENDING_READ_MS.most)), wait);
@@ -429,7 +430,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   return {
     items: current?.items ?? null,
     visit: current?.visit ?? null,
-    /** The read on screen, a new object each time one lands: what follows it (GapResults.tsx) reads after it. */
+    /** The read on screen, a new object each time one lands: GapResults.tsx reads after it. `polling`: the next is on its way. */
     read: current,
     /** Reads now; a read that fails leaves the days on screen. */
     readAgain: () => readNow(undefined, 'done'),

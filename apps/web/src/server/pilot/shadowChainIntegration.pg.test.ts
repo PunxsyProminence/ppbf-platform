@@ -450,9 +450,9 @@ const EARLIER_ENERGY = [
 ];
 const THIS_WEEK_ENERGY = [{ day: -6, energy: 1 }, { day: -5, energy: 1 }, { day: -3, energy: 2 }, { day: -1, energy: 1 }];
 const TODAY_ENERGY = 2;
-// What the readings would be after the work began, filed on the five days after today. No reader of these exists on main
-// (SIA-11), and the U5 design's read leaves out days after the gym's today (7.1): on the day this file runs that read
-// would still answer "too few after points". The gap-outcome cases hand the adapter every stored row.
+// What the readings would be after the work began, filed on the five days after today. The U5 design's read (SIA-11)
+// leaves out days after the gym's today (7.1): on the day this file runs that read would still answer "too few after
+// points". The gap-outcome cases hand the adapter every stored row.
 const LATER_ENERGY = [{ day: 1, energy: 5 }, { day: 2, energy: 5 }, { day: 3, energy: 4 }, { day: 4, energy: 5 }, { day: 5, energy: 5 }];
 
 /** The athlete's own check-in through the route, on the gym day the clock stands at. */

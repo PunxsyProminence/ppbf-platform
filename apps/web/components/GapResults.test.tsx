@@ -100,7 +100,7 @@ afterEach(() => {
 const GAPS = [{}];
 function Page({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?: unknown[] }) {
   const startDays = useGapStartDays(athleteId, gaps);
-  const gapResults = useGapResults(athleteId, startDays);
+  const gapResults = useGapResults(athleteId, gaps, startDays);
   return (
     <>
       <p role="status" data-testid="notice">{gapResults.notice}</p>
@@ -159,10 +159,10 @@ describe('a judged result (design 4.1, 4.2 and 5)', () => {
     expect(await opened(result())).toEqual([
       HIGHER,
       'This compares 5 check-ins before the start day with 5 after. It does not show why the readings changed, or that the change will last.',
-      ...READINGS,
       ...ONE_MET,
       'Check 2: against the earlier pattern', 'Met its bar', CHECK_2,
       '5 of 5 after readings are above both the earlier average and the earlier trend, each with a small margin. Needs 5, and a step up straight away.',
+      ...READINGS,
     ]);
   });
 
@@ -170,10 +170,10 @@ describe('a judged result (design 4.1, 4.2 and 5)', () => {
     expect(await opened(result({ outcome: 'no_improvement_shown', checks: NEITHER }))).toEqual([
       'No improvement shown by these readings.',
       'In simulations with this few readings, even meaningful improvements were often missed. This result does not establish that the athlete got worse. It is not a finding against the drill.',
-      ...READINGS,
       'Check 1: reading against reading', 'Did not meet its bar', CHECK_1,
       '12.5 of 25 before/after pairs favor the after reading (ties count half). Needs at least 24.',
       ...TWO_NOT_MET,
+      ...READINGS,
     ]);
   });
 
@@ -182,14 +182,15 @@ describe('a judged result (design 4.1, 4.2 and 5)', () => {
     expect(await opened(result({ outcome: 'no_improvement_shown', reasons: ['SCD_TESTS_DISAGREE'], checks }))).toEqual([
       'No improvement claimed. The two checks disagree.',
       'One check met its bar and the other did not, so the app claims nothing. In simulations with this few readings, even meaningful improvements were often missed. This result does not establish that the athlete got worse.',
-      ...READINGS,
       ...ONE_MET,
       ...TWO_NOT_MET,
+      ...READINGS,
     ]);
   });
 
   test('a check no count of points could meet says no "Needs"', () => {
-    const words = gapResultWords(result({ checks: { ...CHECKS, dualCriterion: { ...CHECKS.dualCriterion, pointsNeeded: null } } }));
+    const words = gapResultWords(result({ checks: { ...CHECKS, dualCriterion: { ...CHECKS.dualCriterion, pointsNeeded: null, immediacy: null } } }));
+    expect(words?.checks[1].lines).toHaveLength(2);
     expect(words?.checks[1].lines[1]).toBe('5 of 5 after readings are above both the earlier average and the earlier trend, each with a small margin.');
   });
 
@@ -289,13 +290,20 @@ describe('not assessed (design 4.3)', () => {
 
 describe('the read', () => {
   test('it follows the start-day read, says it is reading, and shows nothing for a gap filed by hand', async () => {
+    const readDays = later();
     const first = later();
+    days = [readDays.reply];
     results = [first.reply];
-    const view = render(<Page />);
+    const view = render(<Page athleteId="" />);
     // Both lines a screen reader listens to are on the page before anything is written into them (design 8.5).
     const line = screen.getByTestId('notice');
     expect(line).toHaveAttribute('role', 'status');
     expect(line).toBeEmptyDOMElement();
+    view.rerender(<Page />);
+    await pass();
+    expect(asked).toEqual(['days']);
+    expect(notice()).toBe('Reading...');
+    readDays.answer(items(day()));
     await pass();
     expect(asked).toEqual(['days', 'results']);
     expect(notice()).toBe('Reading...');
@@ -345,6 +353,25 @@ describe('the read', () => {
     expect(count('results')).toBe(6);
     await pass(30_000);
     expect(count('results')).toBe(7);
+  });
+
+  test('the wait starts again at 3 seconds after a read that worked, and for another athlete', async () => {
+    results = [fails(500), fails(500), items(result()), fails(500)];
+    const view = await show();
+    await pass(3_000);
+    await pass(6_000);
+    expect(section()).toHaveTextContent(HIGHER);
+    view.rerender(<Page gaps={[{}]} />);
+    await pass();
+    expect([notice(), count('results')]).toEqual([FAILED, 4]);
+    await pass(3_000);
+    await pass(6_000);
+    expect(count('results')).toBe(6);
+    view.rerender(<Page athleteId="ath-2" />);
+    await pass();
+    expect(count('results ath-2')).toBe(1);
+    await pass(3_000);
+    expect(count('results ath-2')).toBe(2);
   });
 
   test('a read that hangs is given up on, and said', async () => {
@@ -619,6 +646,39 @@ describe('a start-day change', () => {
     view.rerender(<Page />);
     await pass();
     expect(section()).toHaveTextContent(HIGHER);
+  });
+
+  test('a gap with no control keeps its result, its open detail and the focus while another gap’s change is pending', async () => {
+    days = [items(day({ start_day: null, change_pending: true }))];
+    results = [items(withheld(), result({ gap_id: 'gap-2' })), 'hangs'];
+    await show();
+    const button = screen.getByRole('button', { name: 'Show the readings check: Name gap-2' });
+    fireEvent.click(button);
+    button.focus();
+    await pass(3_000);
+    expect(asked).toEqual(['days', 'results', 'days', 'results']);
+    expect(section('gap-2')).toHaveTextContent('Check 1: reading against reading');
+    expect(button).toHaveFocus();
+  });
+
+  test('its own pending line is not said again on each read', async () => {
+    days = [items(day({ start_day: null, change_pending: true }))];
+    results = [items(withheld(), withheld({ gap_id: 'gap-2' })), 'hangs'];
+    await show();
+    await pass(3_000);
+    expect(count('results')).toBe(2);
+    expect(section('gap-2')).toHaveTextContent('A start-day change is pending confirmation.');
+  });
+
+  test('start days failing while a change is pending: one set of reads, never closer than 30 seconds in the end', async () => {
+    days = [items(day({ start_day: null, change_pending: true })), fails(500)];
+    results = [items(withheld())];
+    await show();
+    for (let waited = 0; waited < 600; waited += 1) await pass(1_000);
+    const before = count('days');
+    for (let waited = 0; waited < 300; waited += 1) await pass(1_000);
+    expect(count('days') - before).toBe(10);
+    expect(count('results')).toBe(count('days'));
   });
 
   test('a change just confirmed is not said to be pending while its result is read', async () => {

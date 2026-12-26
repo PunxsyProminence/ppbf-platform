@@ -30,15 +30,19 @@ function shownOf(item: GapOutcomeItem, read: Read, startDays: StartDays): Shown 
   const stored = startDays.items?.find((entry) => entry.gap_id === item.gap_id);
   const save = startDays.saves[item.gap_id];
   if (save?.phase === 'sending' || save?.phase === 'held' || stored?.change_pending) return { item: null, line: '' };
-  const newest = read.after === startDays.read;
+  // A gap the start days were read without has no day on a control: only days that could not be read make its result wait.
+  const newest = read.after === startDays.read || (!stored && startDays.items !== null);
   if (item.change_pending) return { item: null, line: newest ? PENDING : READING };
   // A result from before the last start-day read stands only while it is about the very day on the control.
   const current = stored ? item.start_day_version === stored.start_day_version : newest && item.start_day_version >= (save?.version ?? 0);
   return current ? { item, line: '' } : { item: null, line: READING };
 }
 
-/** Results are read after each start-day read, never alone: that is the read that knows who is signed in. */
-export function useGapResults(athleteId: string, startDays: StartDays) {
+/**
+ * Results are read after each start-day read: that is the read that knows who is signed in. Only while a save is out
+ * are they read again alone; the save itself checks who is signed in before it is sent again.
+ */
+export function useGapResults(athleteId: string, gaps: readonly unknown[], startDays: StartDays) {
   const [read, setRead] = useState<Read | null>(null);
   const [due, setDue] = useState(0);
   const wait = useRef(READ_AGAIN_MS.first);
@@ -79,7 +83,7 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
     if (!Object.values(startDays.saves).some((save) => save.phase === 'sending')) await startDays.readAgain();
     setDue((count) => count + 1);
   });
-  const daysPending = startDays.items?.some((entry) => entry.change_pending) ?? false;
+  const daysPending = startDays.read?.polling ?? false;
   useEffect(() => {
     // Not while a newer read is on its way, or the start days are being read again for a pending change: each brings one here.
     if (read?.after !== after || daysPending) return undefined;
@@ -106,9 +110,11 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
     };
   }, [read, after, daysPending]);
 
+  // The start days are read first, and only for an athlete with gaps. Once that has ended, its own notice says why.
+  const reading = visit === null ? athleteId !== '' && gaps.length > 0 && startDays.notice === null : !current;
   return {
     /** One line for the whole section, or ''. */
-    notice: visit === null ? '' : !current ? READING : current.items === null ? 'The before and after readings could not be read.' : '',
+    notice: reading ? READING : current && current.items === null ? 'The before and after readings could not be read.' : '',
     /** Null: this gap has no section (a coach filed it by hand, or nothing is read). */
     shown(gapId: string): Shown | null {
       const item = current?.items?.find((entry) => entry.gap_id === gapId);
@@ -170,7 +176,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
 };
 
 interface CheckWords { name: string; answer: string; lines: string[] }
-interface Words { summary: string; detail: string[]; checks: CheckWords[] }
+interface Words { summary: string; detail: string[]; checks: CheckWords[]; readings: string[] }
 
 function checkWords({ singleCase, dualCriterion: dual }: GapOutcomeChecks): CheckWords[] {
   return [
@@ -220,15 +226,15 @@ export function gapResultWords({ outcome, reasons, checks, baseline, after }: Ga
         ...note,
         // On an abstention one check may have an answer, and one check alone is never offered as a result.
         ...(reasons.includes('RULING_C_ABSTAINED') ? [] : ['Neither check was run.']),
-        ...(row <= LAST_ROW_WITH_READINGS ? readings : []),
       ],
       checks: [],
+      readings: row <= LAST_ROW_WITH_READINGS ? readings : [],
     };
   }
 
   const answered = checks ? checkWords(checks) : [];
   if (answered.length === 0 || answered.some((check) => !check.answer)) return null;
-  const told = (summary: string, ...detail: string[]): Words => ({ summary, detail: [...detail, ...note, ...readings], checks: answered });
+  const told = (summary: string, ...detail: string[]): Words => ({ summary, detail: [...detail, ...note], checks: answered, readings });
   if (outcome === 'improvement_supported') {
     return told(
       'Energy check-ins were higher after. Both checks met their bar.',
@@ -279,6 +285,7 @@ export function GapResults({ gapId, gapName, results }: Readonly<{
                   {check.lines.map((line) => <p key={line} className="t-body text-[color:var(--bone-200)]">{line}</p>)}
                 </div>
               ))}
+              {words.readings.map((line) => <p key={line} className="t-body text-[color:var(--bone-200)]">{line}</p>)}
             </div>
           ) : null}
         </>

@@ -1192,7 +1192,7 @@ export default function CoachProgressionIntelligencePage() {
   // then they are a loading line, never the previous athlete's rows and never "none yet".
   const dataCurrent = loadedFor === selectedAthlete;
   const startDays = useGapStartDays(dataCurrent ? selectedAthlete : '', gaps);
-  const gapResults = useGapResults(dataCurrent ? selectedAthlete : '', startDays);
+  const gapResults = useGapResults(dataCurrent ? selectedAthlete : '', gaps, startDays);
   const openGaps = (dataCurrent ? gaps : []).filter(
     (g) => g.status === 'identified' || g.status === 'assigned' || g.status === 'in_progress',
   );
