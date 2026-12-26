@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import type { PoolClient } from 'pg';
+
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
 import { getProtocol, getProtocolAthlete } from './interventionProtocols';
@@ -65,6 +67,40 @@ export function trainedSettingError(value: unknown): string | null {
     return `trained_task_context_key must be one of: ${TRAINED_SETTING_KEYS.join(', ')}.`;
   }
   return null;
+}
+
+// THE SESSION IS HELD FIRST (SWEEP-RACE-1). A write to an execution logged in a live session is that
+// session's activity, so it takes the session's row, for share and until it commits, before anything
+// else. The idle sweep (sessionScriptRuns.ts closeIdleSessionRuns) then either sees the write or
+// closes the session first. LOCK ORDER: the session, then the execution. Nothing before the commit
+// may call a reader that sweeps: a sweep waits for this row on its own connection.
+const SESSION_ENDED = 'That session run has ended.';
+
+/** Holds the session a new execution is started in, and refuses one that has ended (Overwatch
+ * 8093955153, Q2 A). A session that is not there is left to the insert's own foreign key. */
+async function holdLiveSession(client: PoolClient, organizationId: string, runId: string): Promise<void> {
+  // READ COMMITTED, set and not assumed: a start that waited reads the session as it now stands.
+  await client.query('set transaction isolation level read committed');
+  const run = await client.query<{ run_state: string | null }>(
+    'select run_state from pilot.session_script_runs where organization_id = $1 and run_id = $2 for share',
+    [organizationId, runId],
+  );
+  if (run.rows[0] && run.rows[0].run_state !== 'in_progress') throw new ValidationError(SESSION_ENDED);
+}
+
+/** Holds the session a record already belongs to, if any (a record never changes session). Ended or
+ * not, it is never refused: finishing and correcting what was recorded stay open after class. */
+async function holdSessionOf(client: PoolClient, organizationId: string, executionId: string): Promise<void> {
+  // READ COMMITTED, set and not assumed: a write that waited for a close still saves.
+  await client.query('set transaction isolation level read committed');
+  await client.query(
+    `select run_id from pilot.session_script_runs
+     where organization_id = $1
+       and run_id = (select session_run_id from pilot.intervention_executions
+                     where organization_id = $1 and execution_id = $2)
+     for share`,
+    [organizationId, executionId],
+  );
 }
 
 /** Runs a write, answering the table's own "the end is not before the start" check with its reason. */
@@ -354,34 +390,38 @@ export async function startExecution(input: {
   if (requestKey !== null) optional.push(['request_key', requestKey]);
   if (input.trainedTaskContextKey) optional.push(['trained_task_context_key', input.trainedTaskContextKey]);
   try {
-    await queryOne(
-      `insert into pilot.intervention_executions
+    await withTransaction(async (client) => {
+      if (input.sessionRunId) await holdLiveSession(client, input.organizationId, input.sessionRunId);
+      await client.query(
+        `insert into pilot.intervention_executions
          (organization_id, execution_id, lineage_id, version, athlete_id, decision_id,
           protocol_id, protocol_version, session_run_id, recorded_by_account_id,
           planned_start, actual_start, planned_exposure, planned_task_context${optional.map(([column]) => `, ${column}`).join('')})
-       values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12${optional.map((_, index) => `, $${13 + index}`).join('')})
-       returning execution_id`,
-      [
-        input.organizationId,
-        executionId,
-        input.athleteId,
-        input.decisionId ?? null,
-        input.protocolId,
-        protocol.version,
-        input.sessionRunId ?? null,
-        input.recordedByAccountId,
-        input.plannedStart ?? null,
-        input.actualStart ?? null,
-        JSON.stringify(protocol.intended_exposure ?? {}),
-        protocol.intended_task_context ?? '',
-        ...optional.map(([, value]) => value),
-      ],
-    );
+       values ($1, $2, $2, 1, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12${optional.map((_, index) => `, $${13 + index}`).join('')})`,
+        [
+          input.organizationId,
+          executionId,
+          input.athleteId,
+          input.decisionId ?? null,
+          input.protocolId,
+          protocol.version,
+          input.sessionRunId ?? null,
+          input.recordedByAccountId,
+          input.plannedStart ?? null,
+          input.actualStart ?? null,
+          JSON.stringify(protocol.intended_exposure ?? {}),
+          protocol.intended_task_context ?? '',
+          ...optional.map(([, value]) => value),
+        ],
+      );
+    });
   } catch (error) {
     // The same tap's other send committed first (it was still in flight when
-    // this one looked): this one wrote nothing and is answered as its repeat.
+    // this one looked): this one wrote nothing and is answered as its repeat,
+    // also when the session ended in between.
     const { code, constraint } = error as { code?: string; constraint?: string };
-    if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
+    const sessionEnded = error instanceof ValidationError && error.message === SESSION_ENDED;
+    if (requestKey !== null && (sessionEnded || (code === '23505' && constraint === REQUEST_KEY_INDEX))) {
       const repeat = await repeatOfStartedRequest(input, requestKey);
       if (repeat) return repeat === 'hidden' ? null : repeat;
     }
@@ -508,13 +548,27 @@ async function notInProgress(organizationId: string, executionId: string): Promi
   throw recordChanged();
 }
 
+/** One UPDATE of one execution, with its session held first (THE SESSION IS HELD FIRST). */
+async function updateInSession(
+  record: { organizationId: string; executionId: string },
+  sql: string,
+  params: unknown[],
+): Promise<{ execution_id: string } | null> {
+  return withTransaction(async (client) => {
+    await holdSessionOf(client, record.organizationId, record.executionId);
+    const { rows } = await client.query<{ execution_id: string }>(sql, params);
+    return rows[0] ?? null;
+  });
+}
+
 /** Updates ACTUAL facts on an in-progress execution. */
 export async function recordExecutionFacts(input: ExecutionFactsInput & ExpectedVersion & {
   organizationId: string;
   executionId: string;
 }): Promise<InterventionExecutionRow | null> {
   const setting = await settingSet(input, 13);
-  const row = await queryOne<{ execution_id: string }>(
+  const row = await updateInSession(
+    input,
     `update pilot.intervention_executions set
        ${setting.sql}
        ${FACTS_SET}
@@ -545,7 +599,8 @@ export async function closeExecution(input: ExecutionFactsInput & ExpectedVersio
   const setting = await settingSet(input, 16);
   // An end nobody gave is the database's now. A start is on the web server's clock (the route), so a
   // work item closed at once could read as ending before it began: never earlier than its start.
-  const row = await explainingInterval(() => queryOne<{ execution_id: string }>(
+  const row = await explainingInterval(() => updateInSession(
+    input,
     `update pilot.intervention_executions set
        ${setting.sql}
        ${FACTS_SET},
@@ -635,7 +690,7 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
   // as it stood before the close and raised to the stale status, and the
   // closed original was stamped superseded, out of every current view.
   //
-  // So the first statement takes the row lock, and the transaction goes on
+  // So the first statement on this record takes its row lock, and the transaction goes on
   // only if the row is still the version this request read. From there every
   // other writer of this record waits: a close-out or a recorded fact
   // re-reads its `status = 'in_progress'` when the lock is released and
@@ -644,11 +699,12 @@ export async function correctExecution(input: ExecutionFactsInput & ExpectedVers
   // is told the record changed. If the row moved first, this correction is
   // the one told, and nothing of it is written.
   //
-  // Lock order, for whoever adds a writer: this row first, then the athlete
+  // Lock order, for whoever adds a writer: the session's row, then this row, then the athlete
   // row (the successor's foreign key). The retention purge
   // (scripts/pilot-cleanup-deleted-data.mjs) takes the athlete first and
   // cascades here; it only runs on athletes the routes no longer admit.
   const corrected = await explainingInterval(() => withTransaction(async (client) => {
+    await holdSessionOf(client, input.organizationId, input.executionId);
     const held = await client.query<ExecutionRowVersion>(
       `${ROW_VERSION_SQL} for update`,
       [input.organizationId, input.executionId],
