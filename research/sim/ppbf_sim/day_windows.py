@@ -17,7 +17,8 @@ Records:
   register day  {"athlete_id", "date", "status"}
   rest mark     {"athlete_id", "first_day", "last_day", "cleared"}
 Every day is ``YYYY-MM-DD``; any other form is refused where it is read. Minutes and answers are
-whole numbers (``90.0`` is read as 90); a part of one is refused, as the columns are integers. Asking for one athlete twice is refused
+whole numbers (``90.0`` is read as 90); a part of one is refused where it
+is added up, as the columns are integers. Asking for one athlete twice is refused
 too: the SQL would count that athlete's coverage twice.
 
 Numbers equal the SQL's to the last bit. Postgres adds up ``numeric`` load exactly and rounds an
