@@ -1,10 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
+import { readRoleSession, subscribeRoleSession } from '@/components/roleSession';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
+import { SIGNED_OUT_KEY } from '@/src/lib/gymTabletMark';
+import { sessionChangeRunning, sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
+import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
+import KnowledgeLadderCard, { ladderSubjects } from './KnowledgeLadderCard';
 
 interface ShadowKnowledgeNode {
   type: 'Observation' | 'Pattern' | 'Finding' | 'Validated Lesson';
@@ -41,39 +47,155 @@ const REVIEW_STATE_BADGES: Record<ShadowKnowledgeNode['review_state'], { classNa
  */
 const PROJECTION_READ_LIMIT = 120;
 
+// A session ended elsewhere (it ran out, or was revoked from another device) sends no notice here, so a page left in
+// view asks again this often, as SignedInName.tsx does.
+const REFRESH_MS = 5 * 60 * 1000;
+
 export default function KnowledgeGraphPage() {
   const [nodes, setNodes] = useState<ShadowKnowledgeNode[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
+  // Present only when the server sends it: staff, with the knowledge ladder reader switched on.
+  const [ladder, setLadder] = useState<KnowledgeLadderRead | null>(null);
   // Before the projection resolved, this page asserted "No SHADOW knowledge
   // projection data exists for this organization yet" -- a claim about the
   // organization made while the request was still open. Same fix /research
   // already carries.
   const [projectionLoading, setProjectionLoading] = useState(true);
 
+  /* What is on screen belongs to the session that asked for it. It is dropped as the page is hidden or put away (so a
+     restored or returning page has nothing old to paint), and whenever this window or another one says the session is
+     changing (sessionChanged.ts). It is asked for again on return, or once the change has ended, so the server checks
+     access again. Only the newest request's answer is used. */
   useEffect(() => {
-    void (async () => {
+    let latest = 0;
+    // The read now out, if any.
+    let controller: AbortController | null = null;
+    // The screen is cleared and nothing has been asked yet.
+    let waiting = false;
+    // Set by leaving (blur, hidden, pagehide) and by a read put off. The first return event after it reads; the others
+    // of that return do not.
+    let away = false;
+    // The header saves the session it finds right after mount: the one the first read was made with, not a change.
+    let sessionKnown = readRoleSession() !== null;
+
+    // This browser lets the window hear no other one, so it shows staff data only while it has focus.
+    const deaf = () => sessionChanging() && !sessionChangeRunning();
+
+    const stopReading = () => {
+      latest += 1;
+      controller?.abort();
+    };
+    const drop = () => {
+      stopReading();
+      waiting = true;
+      setNodes([]);
+      setLadder(null);
+      setErrorMessage('');
+      setProjectionLoading(true);
+    };
+
+    const load = async (why: 'change' | 'return' | 'refresh') => {
+      if (why === 'refresh') {
+        if (waiting) return;
+        // Nobody is known to have changed, so what is being read stays until the server answers, unless the last read
+        // was never answered.
+        if (controller) drop();
+      } else {
+        drop();
+        // A hidden page asks when it is seen. While a session change is running the server may still answer for the
+        // session before it: its end asks, and so does a return, which does not wait for an end that may never come.
+        if (document.visibilityState === 'hidden' || (why !== 'return' && sessionChangeRunning()) || (deaf() && !document.hasFocus())) {
+          away = true;
+          return;
+        }
+      }
+      waiting = false;
+      const mine = latest;
+      controller = new AbortController();
       try {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/knowledge-projection`, {
-        credentials: 'include',
+          credentials: 'include',
+          cache: 'no-store',
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ limit: PROJECTION_READ_LIMIT }),
+          signal: controller.signal,
         });
 
         if (!response.ok) {
           throw new Error('Unable to load SHADOW knowledge projection.');
         }
 
-        const payload = (await response.json()) as { items?: ShadowKnowledgeNode[] };
+        const payload = (await response.json()) as { items?: ShadowKnowledgeNode[]; ladder?: KnowledgeLadderRead };
+        if (mine !== latest) return;
         setNodes(payload.items ?? []);
+        setLadder(payload.ladder ?? null);
         setErrorMessage('');
       } catch (error) {
+        if (mine !== latest) return;
         setNodes([]);
+        setLadder(null);
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load SHADOW knowledge projection.');
-      } finally {
-        setProjectionLoading(false);
       }
-    })();
+      controller = null;
+      setProjectionLoading(false);
+    };
+
+    const onPageHide = () => {
+      away = true;
+      // Flushed: the page may be frozen the moment the handler returns, before an ordinary render.
+      flushSync(drop);
+    };
+    const onLeave = () => {
+      if (deaf()) onPageHide();
+      else away = true;
+    };
+    const onReturn = () => {
+      if (!away || document.visibilityState !== 'visible') return;
+      away = false;
+      void load('return');
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') onPageHide();
+      else onReturn();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) onReturn();
+    };
+    const onSession = () => {
+      const session = readRoleSession();
+      const firstSeen = !sessionKnown && session !== null;
+      sessionKnown ||= session !== null;
+      if (!firstSeen) void load('change');
+    };
+    // Another window was told that nobody is signed in, or signed somebody in.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SIGNED_OUT_KEY && event.newValue) void load('change');
+    };
+    // Before the listeners below: its own focus and visibility listeners stop waiting for a change's end first.
+    const unsubscribeChange = subscribeSessionChange(() => void load('change'));
+    const unsubscribe = subscribeRoleSession(onSession);
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('blur', onLeave);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => void load('refresh'), REFRESH_MS);
+    void load('change');
+
+    return () => {
+      stopReading();
+      window.clearInterval(timer);
+      unsubscribeChange();
+      unsubscribe();
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('blur', onLeave);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const grouped = useMemo(() => {
@@ -84,6 +206,9 @@ export default function KnowledgeGraphPage() {
       validated: nodes.filter((item) => item.type === 'Validated Lesson'),
     };
   }, [nodes]);
+
+  const patterns = useMemo(() => ladderSubjects(ladder?.items ?? []), [ladder]);
+  const shownCount = nodes.length + patterns.length;
 
   /* NOT 'Node Count'. This plaque row renders above the loading and error
      sections below, so String(nodes.length) put a measured-looking NODE COUNT:
@@ -98,7 +223,7 @@ export default function KnowledgeGraphPage() {
     { label: 'Source', value: 'SHADOW Projection' },
     {
       label: 'Nodes Shown',
-      value: !projectionLoading && !errorMessage ? String(nodes.length) : '--',
+      value: !projectionLoading && !errorMessage ? String(shownCount) : '--',
     },
     { label: 'Mode', value: 'Read Model' },
   ];
@@ -163,7 +288,7 @@ export default function KnowledgeGraphPage() {
           </section>
         ) : null}
 
-        {!errorMessage && !projectionLoading && nodes.length === 0 ? (
+        {!errorMessage && !projectionLoading && shownCount === 0 ? (
           <section className="mat-paper note-torn rounded-[var(--r-sm)] p-[var(--s5)]">
             <p className="font-mono text-[length:var(--t-xs)] font-bold uppercase tracking-[0.13em] text-[color:var(--hide-600)]">Empty State</p>
             <p className="t-typed mt-[var(--s2)] text-[length:var(--t-sm)]">
@@ -191,8 +316,18 @@ export default function KnowledgeGraphPage() {
                   read that answered. Under a failed read every column was
                   empty by construction and said so four times beneath the
                   alert (the #991 class). */}
+              {group.title === 'Pattern' && patterns.length > 0 ? (
+                <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                  {patterns.map((subject) => (
+                    <KnowledgeLadderCard key={subject.key} subject={subject} />
+                  ))}
+                  {ladder?.truncated ? (
+                    <p className="t-muted">Only the most recent saved records are shown. Older ones may be missing.</p>
+                  ) : null}
+                </div>
+              ) : null}
               {group.items.length === 0 ? (
-                errorMessage ? (
+                group.title === 'Pattern' && patterns.length > 0 ? null : errorMessage ? (
                   <p className="t-muted mt-[var(--s3)]">Not available.</p>
                 ) : projectionLoading ? null : (
                   <p className="t-muted mt-[var(--s3)]">No items.</p>
