@@ -1,11 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import Link from 'next/link';
 import DevelopmentPipelineBanner from '@/components/DevelopmentPipelineBanner';
 import { readRoleSession, subscribeRoleSession } from '@/components/roleSession';
 import ShadowChatButton from '@/components/ShadowChatButton';
 import { apiBase } from '@/lib/apiBase';
+import { SIGNED_OUT_KEY } from '@/src/lib/gymTabletMark';
+import { sessionChangeRunning, sessionChanging, subscribeSessionChange } from '@/src/lib/sessionChanged';
 import type { KnowledgeLadderRead } from '@/src/server/pilot/knowledgeLadderReader';
 import KnowledgeLadderCard, { ladderSubjects } from './KnowledgeLadderCard';
 
@@ -56,15 +59,20 @@ export default function KnowledgeGraphPage() {
   const [projectionLoading, setProjectionLoading] = useState(true);
 
   /* What is on screen belongs to the session that asked for it. It is dropped as the page is hidden or put away (so a
-     restored or returning page has nothing old to paint), and asked for again on return or when the role session in this
-     tab changes, so the server checks access again. Only the newest request's answer is used. */
+     restored or returning page has nothing old to paint), and whenever this window or another one says the session is
+     changing (sessionChanged.ts). It is asked for again on return, or once the change has ended, so the server checks
+     access again. Only the newest request's answer is used. */
   useEffect(() => {
     let latest = 0;
     let controller: AbortController | null = null;
-    // Set by leaving (blur, hidden, pagehide). The first return event after it reads; the others of that return do not.
+    // Set by leaving (blur, hidden, pagehide) and by a read put off. The first return event after it reads; the others
+    // of that return do not.
     let away = false;
     // The header saves the session it finds right after mount: the one the first read was made with, not a change.
     let sessionKnown = readRoleSession() !== null;
+
+    // This browser lets the window hear no other one, so it shows staff data only while it has focus.
+    const deaf = () => sessionChanging() && !sessionChangeRunning();
 
     const drop = () => {
       latest += 1;
@@ -77,8 +85,9 @@ export default function KnowledgeGraphPage() {
 
     const load = async () => {
       drop();
-      // A hidden page asks nothing; it asks when it is seen.
-      if (document.visibilityState === 'hidden') {
+      // A hidden page asks when it is seen. While a session change is running the server may still answer for the
+      // session before it: its end asks, and so does a return, which stops waiting for that end.
+      if (document.visibilityState === 'hidden' || sessionChangeRunning() || (deaf() && !document.hasFocus())) {
         away = true;
         return;
       }
@@ -109,12 +118,14 @@ export default function KnowledgeGraphPage() {
       setProjectionLoading(false);
     };
 
-    const onLeave = () => {
-      away = true;
-    };
     const onPageHide = () => {
       away = true;
-      drop();
+      // Flushed: the page may be frozen the moment the handler returns, before an ordinary render.
+      flushSync(drop);
+    };
+    const onLeave = () => {
+      if (deaf()) onPageHide();
+      else away = true;
     };
     const onReturn = () => {
       if (!away || document.visibilityState !== 'visible') return;
@@ -134,7 +145,14 @@ export default function KnowledgeGraphPage() {
       sessionKnown ||= session !== null;
       if (!firstSeen) void load();
     };
+    // Another window was told that nobody is signed in, or signed somebody in.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SIGNED_OUT_KEY && event.newValue) void load();
+    };
+    // Before the listeners below: its own focus and visibility listeners stop waiting for a change's end first.
+    const unsubscribeChange = subscribeSessionChange(() => void load());
     const unsubscribe = subscribeRoleSession(onSession);
+    window.addEventListener('storage', onStorage);
     window.addEventListener('blur', onLeave);
     window.addEventListener('focus', onReturn);
     window.addEventListener('pagehide', onPageHide);
@@ -145,7 +163,9 @@ export default function KnowledgeGraphPage() {
     return () => {
       latest += 1;
       controller?.abort();
+      unsubscribeChange();
       unsubscribe();
+      window.removeEventListener('storage', onStorage);
       window.removeEventListener('blur', onLeave);
       window.removeEventListener('focus', onReturn);
       window.removeEventListener('pagehide', onPageHide);

@@ -10,6 +10,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 
 import KnowledgeGraphPage from './page';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
+import { resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 import KnowledgeLadderCard, { LADDER_REASON_SENTENCES, ladderSubjects } from './KnowledgeLadderCard';
 import { KNOWLEDGE_LADDER_REASONS, type KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
 
@@ -207,6 +208,9 @@ const blurAndFocus = () => {
 afterEach(() => {
   delete (document as unknown as { visibilityState?: string }).visibilityState;
   act(() => clearRoleSession());
+  resetSessionChangedForTests();
+  jest.restoreAllMocks();
+  window.localStorage.clear();
 });
 
 const boundaries: ReadonlyArray<readonly [string, () => void]> = [
@@ -343,4 +347,134 @@ test('a page shown for the first time (not restored) does not ask twice', async 
   });
   expect(reads).toHaveLength(1);
   await answerRead(reads, 0, staffAnswer);
+});
+
+/* The clear has to be on the page when the handler returns: a page put away may be frozen before a later render. So
+   these events are sent outside act(), which would run that later render for the page. */
+test.each([
+  ['put away', () => send(window, 'pagehide', true)],
+  ['hidden', () => setVisibility('hidden')],
+])('a page %s is already cleared when the event handler returns', async (_name, leave) => {
+  const reads = heldReads();
+  const { container } = render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  leave();
+  expect(container.textContent).not.toContain(COUNTED);
+  expect(container.textContent).not.toContain('drops lead hand');
+});
+
+/** Runs with window.BroadcastChannel replaced; jsdom has none. */
+async function withChannel(replacement: unknown, run: () => Promise<void>) {
+  const owner = window as unknown as { BroadcastChannel?: unknown };
+  const real = owner.BroadcastChannel;
+  owner.BroadcastChannel = replacement;
+  try {
+    await run();
+  } finally {
+    resetSessionChangedForTests();
+    owner.BroadcastChannel = real;
+  }
+}
+
+// Two windows: this one shows the ladder and stays visible, with no focus, blur or visibility event; the other is a
+// second copy of the notice module, reached only through BroadcastChannel.
+test('another window signing out or in clears the ladder at once, and the server is asked only when that has ended', async () => {
+  let channels: FakeChannel[] = [];
+  class FakeChannel {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor() { channels.push(this); }
+    postMessage(data: unknown) { channels.filter((other) => other !== this).forEach((other) => other.onmessage?.({ data })); }
+    close() { channels = channels.filter((other) => other !== this); }
+  }
+  await withChannel(FakeChannel, async () => {
+    const reads = heldReads();
+    render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    let other!: typeof import('@/src/lib/sessionChanged');
+    jest.isolateModules(() => { other = jest.requireActual('@/src/lib/sessionChanged'); });
+
+    let finish!: () => void;
+    let change!: Promise<void>;
+    act(() => { change = other.changingSession(new Promise<void>((resolve) => { finish = resolve; })); });
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    expect(screen.queryByText('drops lead hand')).toBeNull();
+    expect(reads).toHaveLength(1);
+
+    await act(async () => {
+      finish();
+      await change;
+    });
+    expect(reads).toHaveLength(2);
+    await answerRead(reads, 1, refusedAnswer);
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    other.resetSessionChangedForTests();
+  });
+});
+
+const stored = (key: string, newValue: string | null) => act(() => {
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue }));
+});
+
+test('notices heard through storage: a read already out is dropped, and coming back asks though no end was heard', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  stored('ppbf.sessionChangedAt', 'start:one other-tab:1');
+  await answerRead(reads, 0, staffAnswer);
+  expect(screen.queryByText(COUNTED)).toBeNull();
+  expect(reads).toHaveLength(1);
+
+  act(() => { send(window, 'focus'); });
+  expect(reads).toHaveLength(2);
+  await answerRead(reads, 1, staffAnswer);
+  expect(screen.getByText(COUNTED)).toBeTruthy();
+});
+
+test('another window recording a sign-out on this device clears the ladder and asks again; other storage does not', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  stored('something.else', '1');
+  stored('ppbf.device.gymTabletSignedOutAt', null);
+  expect(screen.getByText(COUNTED)).toBeTruthy();
+  stored('ppbf.device.gymTabletSignedOutAt', '1000');
+  expect(screen.queryByText(COUNTED)).toBeNull();
+  expect(reads).toHaveLength(2);
+});
+
+test('after the page is gone a notice asks nothing', async () => {
+  const reads = heldReads();
+  const { unmount } = render(<KnowledgeGraphPage />);
+  unmount();
+  stored('ppbf.sessionChangedAt', 'changed other-tab:1');
+  stored('ppbf.device.gymTabletSignedOutAt', '1000');
+  expect(reads).toHaveLength(1);
+});
+
+test('a window that can hear no other window shows the ladder only while it has focus', async () => {
+  await withChannel(class { constructor() { throw new Error('blocked'); } }, async () => {
+    jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+    const focused = jest.spyOn(document, 'hasFocus').mockReturnValue(false);
+    const reads = heldReads();
+    render(<KnowledgeGraphPage />);
+    expect(reads).toHaveLength(0);
+
+    focused.mockReturnValue(true);
+    act(() => { send(window, 'focus'); });
+    await answerRead(reads, 0, staffAnswer);
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+
+    focused.mockReturnValue(false);
+    act(() => { send(window, 'blur'); });
+    expect(screen.queryByText(COUNTED)).toBeNull();
+    expect(reads).toHaveLength(1);
+  });
+});
+
+test('a window that can hear the others keeps the ladder while it is not focused', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(() => { send(window, 'blur'); });
+  expect(screen.getByText(COUNTED)).toBeTruthy();
 });
