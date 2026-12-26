@@ -8,7 +8,7 @@
 // with the create; and a listed protocol shows its hypothesis and its
 // "would contradict" line -- intent is displayed as intent.
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 import InterventionProtocolsPage from './page';
 
@@ -471,4 +471,100 @@ test('a never-revised version 1 protocol shows every field, blank ones as not wr
   expect(text).toContain('Alternative explanations: not written');
   expect(text).toContain('Evaluation plan: not written');
   expect(screen.queryByRole('button', { name: 'Compare versions' })).toBeNull();
+});
+
+describe('the behaviour a protocol targets (SHADOW-LEDGER-1)', () => {
+  const NAMES = [
+    { behaviour_key: 'hands_drop', label: 'Hands drop after the jab', status: 'active' },
+    { behaviour_key: 'late_reset', label: 'Late to reset', status: 'active' },
+    { behaviour_key: 'old_name', label: 'An old name', status: 'retired' },
+  ];
+  async function open(protocol: Record<string, unknown>, names: 'refused' | typeof NAMES = NAMES) {
+    const sent: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method) {
+        sent.push(JSON.parse(String(init.body)));
+        return { ok: true, json: async () => ({ item: {} }) } as Response;
+      }
+      if (url.includes('/behaviour-keys')) {
+        return { ok: names !== 'refused', json: async () => ({ ok: true, keys: names, skillCodes: [] }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: url.includes('/intervention-protocols') ? [protocol] : [] }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<InterventionProtocolsPage />);
+    });
+    return sent;
+  }
+  const picker = () => screen.getByLabelText('Behaviour it targets (optional)') as HTMLSelectElement;
+  const offered = () => Array.from(picker().options).map((option) => option.textContent);
+  const press = (name: string) => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+  });
+  const pick = (value: string) => act(async () => {
+    fireEvent.change(picker(), { target: { value } });
+  });
+
+  test('a new protocol opens on "Not named", offers the gym\'s active names, and sends the one picked', async () => {
+    const sent = await open(PROTOCOL);
+    expect(offered()).toEqual(['Not named', 'Hands drop after the jab', 'Late to reset']);
+    expect(picker().value).toBe('');
+    await press('File protocol');
+    expect(sent[0]).not.toHaveProperty('behaviour_key');
+    await pick('hands_drop');
+    await press('File protocol');
+    expect(sent[1].behaviour_key).toBe('hands_drop');
+    // Filed: the next protocol starts with none.
+    expect(picker().value).toBe('');
+  });
+
+  test('a listed protocol shows its behaviour in the gym\'s words, and one saved before says "not named"', async () => {
+    await open({ ...PROTOCOL, behaviour_key: 'old_name' });
+    expect(screen.getByText('Behaviour:').parentElement?.textContent).toBe('Behaviour: An old name');
+    cleanup();
+    await open(PROTOCOL);
+    expect(screen.getByText('Behaviour:').parentElement?.textContent).toBe('Behaviour: not named');
+  });
+
+  test('a revision sends the behaviour only when it was changed, and null when it was taken away', async () => {
+    const sent = await open({ ...PROTOCOL, behaviour_key: 'hands_drop' });
+    await press('Revise');
+    expect(picker().value).toBe('hands_drop');
+    await press('File revision');
+    expect(sent[0]).not.toHaveProperty('behaviour_key');
+    await press('Revise');
+    await pick('late_reset');
+    await press('File revision');
+    expect(sent[1].behaviour_key).toBe('late_reset');
+    await press('Revise');
+    await pick('');
+    await press('File revision');
+    expect(sent[2].behaviour_key).toBeNull();
+  });
+
+  test('a name retired since is still shown on its own protocol, and is left alone', async () => {
+    const sent = await open({ ...PROTOCOL, behaviour_key: 'old_name' });
+    await press('Revise');
+    expect(offered()).toContain('An old name (current)');
+    expect(picker().value).toBe('old_name');
+    await press('File revision');
+    expect(sent[0]).not.toHaveProperty('behaviour_key');
+    // It is not offered to a new protocol.
+    expect(offered()).not.toContain('An old name (current)');
+  });
+
+  test('when the names cannot be read the page says so, still files, and a revision keeps its behaviour', async () => {
+    const sent = await open({ ...PROTOCOL, behaviour_key: 'hands_drop' }, 'refused');
+    expect(screen.getByText(/could not be loaded. You can still file without one/)).toBeTruthy();
+    await press('Revise');
+    expect(picker().value).toBe('hands_drop');
+    await press('File revision');
+    expect(sent[0]).not.toHaveProperty('behaviour_key');
+  });
+
+  test('a gym with no names is told so', async () => {
+    await open(PROTOCOL, []);
+    expect(screen.getByText('This gym has no behaviour names yet.')).toBeTruthy();
+  });
 });

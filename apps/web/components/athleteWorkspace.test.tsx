@@ -436,7 +436,7 @@ beforeEach(() => {
       return jsonResponse({ card: profileCard });
     }
     if (url.includes('/api/pilot/auth/session')) {
-      return jsonResponse(authenticated ? { authenticated: true, athlete_id: 'ath_test' } : { authenticated: false });
+      return jsonResponse(authenticated ? { authenticated: true, organization_id: 'gym_test', account_id: 'acct_test', athlete_id: 'ath_test' } : { authenticated: false });
     }
     if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
       throw new TypeError('Failed to fetch');
@@ -519,6 +519,17 @@ beforeEach(() => {
       const offset = Number(params.get('offset') ?? 0);
       return jsonResponse({ items: rows.slice(offset, offset + limit) });
     }
+    if (url.includes('/api/pilot/goals/active-count')) {
+      // Counted over every row, as the route's SQL does: no page (CORNERQ-1b).
+      const rows = storedGoals as Array<Record<string, unknown>>;
+      const own = rows.filter((row) => row.goal_kind === 'own_words');
+      const active = (row: Record<string, unknown>) => String(row.status).toLowerCase() === 'active';
+      return jsonResponse({
+        smart_active: rows.filter((row) => row.goal_kind !== 'own_words' && active(row)).length,
+        own_words_active: own.filter(active).length,
+        own_words_total: own.length,
+      });
+    }
     // Must be matched before the bare /api/pilot/goals branch below, which is
     // held open on purpose for the double-click test.
     if (url.includes('/api/pilot/goals/update')) {
@@ -580,7 +591,7 @@ beforeEach(() => {
     if (url.includes('/api/pilot/goals')) {
       // Held open so a second click lands while the first request is in flight.
       return new Promise((resolve) => {
-        resolveGoalPost = () => resolve(jsonResponse({ ok: true }));
+        resolveGoalPost = () => resolve(jsonResponse({ ok: true, goal_id: 'goal-from-server' }));
       });
     }
     return jsonResponse({});
@@ -7597,6 +7608,22 @@ describe('ATHWORK-1 goals and assigned work', () => {
     const listCalls = fetchCalls.filter((c) => c.url.includes('/api/pilot/goals/list'));
     expect(listCalls.some((c) => c.url.includes('smart_only=1') && c.url.includes('offset=200'))).toBe(true);
     expect(screen.getAllByLabelText(/^Report progress for Smart goal/)).toHaveLength(250);
+  });
+
+  test('28C-F6: active own-words goals older than the newest 200 goals are in the Active Goals number', async () => {
+    const newer = Array.from({ length: 200 }, (_, i) => storedGoal({
+      goal_id: `smart_${i}`, title: `Smart goal ${i}`, goal_kind: 'smart', status: 'completed',
+    }));
+    // Newest first, as the route returns them: the own-words goals fall past the page.
+    storedGoals = [
+      ...newer,
+      storedGoal({ goal_id: 'own_old_1', title: 'Old own 1', goal_kind: 'own_words' }),
+      storedGoal({ goal_id: 'own_old_2', title: 'Old own 2', goal_kind: 'own_words' }),
+      storedGoal({ goal_id: 'own_old_done', title: 'Old own done', goal_kind: 'own_words', status: 'completed' }),
+    ];
+    await openGoals();
+
+    await waitFor(() => expect(screen.getByText('Active Goals').parentElement?.textContent).toBe('Active Goals2'));
   });
 
   test('3B-F3: work a coach assigns while the athlete is away appears when they return', async () => {

@@ -4,6 +4,7 @@ import { isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access'
 import { provisionAthleteActivation } from '@/src/server/pilot/activation';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
+import { neutralLoginRefusal } from '@/src/server/pilot/errors';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -61,6 +62,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ok: true, account_id: accountId, athlete_id: athleteId, account_state: 'pending_activation', activation_code: activation.code, expires_at: activation.expiresAt });
   } catch (error) {
-    return jsonError(error);
+    return jsonError(neutralLoginRefusal(error, 'admin/athlete-accounts'));
   }
 }

@@ -60,11 +60,12 @@ const DEMOTE_ROLES = [
 
 // The roles the memberships route accepts (MANAGEABLE_ROLES in
 // app/api/pilot/platform/organizations/memberships/route.ts) less its legacy
-// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395).
-const MEMBERSHIP_ROLES = [...INVITABLE_ROLES, { value: 'parent', label: 'Parent' }];
+// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395). No Parent: the route
+// refuses it (OVERWATCH, #3012), which leaves the invite list's own roles.
+const MEMBERSHIP_ROLES = INVITABLE_ROLES;
 
 type ArmedAction =
-  | 'invite' | 'athlete' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'
+  | 'invite' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'
   | 'memberOn' | 'memberOff' | 'unbind';
 
 const ORG_STATUSES = ['active', 'inactive', 'suspended', 'pending'] as const;
@@ -232,9 +233,6 @@ export default function PlatformConsole() {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState(INVITABLE_ROLES[0].value);
 
-  const [athleteAccountId, setAthleteAccountId] = useState('');
-  const [athleteRosterId, setAthleteRosterId] = useState('');
-
   // Promote an existing account, already a member of the selected gym, to
   // organization_admin -- POST /api/pilot/platform/organizations/assign-admin.
   const [promoteAccountId, setPromoteAccountId] = useState('');
@@ -246,9 +244,10 @@ export default function PlatformConsole() {
   const [transferToAccountId, setTransferToAccountId] = useState('');
   const [transferDemoteRole, setTransferDemoteRole] = useState(DEMOTE_ROLES[0].value);
 
-  // Suspend or restore any non-athlete account in the selected gym --
-  // POST /api/pilot/platform/users/status. The API itself refuses an athlete
-  // target (that credential belongs to the gym's own admin), so this form
+  // Suspend or restore any staff account in the selected gym --
+  // POST /api/pilot/platform/users/status -- or switch a parent account off.
+  // The API itself refuses an athlete target and switching a parent back on
+  // (those belong to the gym's own admin), so this form
   // does not need to pre-filter by role -- the refusal reason comes back
   // from the server and is shown as-is.
   const [statusAccountId, setStatusAccountId] = useState('');
@@ -364,26 +363,6 @@ export default function PlatformConsole() {
       setInviteEmail('');
     } catch (error) {
       showFeedback('error', error instanceof Error ? error.message : 'Failed to invite');
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
-  async function createAthleteShell() {
-    const accountId = athleteAccountId.trim();
-    const rosterId = athleteRosterId.trim();
-    setIsBusy(true);
-    try {
-      const result = await postJson('/api/pilot/platform/athlete-shell', {
-        organization_id: selectedOrgId,
-        account_id: accountId,
-        athlete_id: rosterId,
-      });
-      showFeedback('success', String(result.next_step || 'Account shell created.'));
-      setAthleteAccountId('');
-      setAthleteRosterId('');
-    } catch (error) {
-      showFeedback('error', error instanceof Error ? error.message : 'Failed to create account');
     } finally {
       setIsBusy(false);
     }
@@ -589,10 +568,6 @@ export default function PlatformConsole() {
     switch (action) {
       case 'invite':
         return inviteEmail.trim() ? null : 'Enter an email address';
-      case 'athlete':
-        return athleteAccountId.trim() && athleteRosterId.trim()
-          ? null
-          : 'Enter both an account ID and the athlete’s roster ID';
       case 'promote':
         return promoteAccountId.trim() ? null : 'Enter the account ID to promote';
       case 'transfer':
@@ -614,8 +589,6 @@ export default function PlatformConsole() {
     switch (action) {
       case 'invite':
         return `Press again: add ${inviteEmail.trim()} as ${inviteRole.replace('_', ' ')} to ${gym}`;
-      case 'athlete':
-        return `Press again: prepare ${athleteAccountId.trim()} in ${gym}`;
       case 'promote':
         return `Press again: make ${promoteAccountId.trim()} admin of ${gym}`;
       case 'transfer':
@@ -650,8 +623,6 @@ export default function PlatformConsole() {
     switch (action) {
       case 'invite':
         return JSON.stringify([selectedOrgId, inviteEmail.trim(), inviteRole]);
-      case 'athlete':
-        return JSON.stringify([selectedOrgId, athleteAccountId.trim(), athleteRosterId.trim()]);
       case 'promote':
         return JSON.stringify([selectedOrgId, promoteAccountId.trim()]);
       case 'transfer':
@@ -888,50 +859,6 @@ export default function PlatformConsole() {
               className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
             >
               {buttonLabel('invite', 'Add To Gym')}
-            </button>
-          </div>
-        </section>
-
-        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Prepare An Athlete Account</h2>
-          <p className="t-body mt-[var(--s3)]">
-            This makes the account only. It has no PIN and cannot sign in yet: the gym&apos;s own admin
-            finishes it from Admin &gt; People before the athlete can log in.
-          </p>
-          <div className="mt-[var(--s4)] space-y-[var(--s4)]">
-            <label className="field">
-              <span className="t-label">Account ID (how they&apos;ll sign in)</span>
-              {/* F-102 (Jason: "B: Change the guidance (Recommended)"). Wording PROPOSED. */}
-              <span className="t-muted block mb-[var(--s2)]">Their ring name or a number, not their real name.</span>
-              <input
-                type="text"
-                value={athleteAccountId}
-                onChange={(event) => setAthleteAccountId(event.target.value)}
-                placeholder="southpaw12"
-                className="input"
-              />
-            </label>
-            <label className="field">
-              <span className="t-label">Existing athlete roster ID</span>
-              <input
-                type="text"
-                value={athleteRosterId}
-                onChange={(event) => setAthleteRosterId(event.target.value)}
-                placeholder="Existing athlete roster ID"
-                className="input"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={isBusy || !selectedOrgId}
-              onClick={(event) => pressToWrite(event, 'athlete', createAthleteShell)}
-              className="btn w-full disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {/* The h2 above already says it in the clerk's words -- "Prepare
-                  An Athlete Account" -- and then the button that does it said
-                  "Create Account Shell", which is what the code calls the row,
-                  not what the desk calls the job. */}
-              {buttonLabel('athlete', 'Prepare The Account')}
             </button>
           </div>
         </section>
@@ -1188,8 +1115,9 @@ export default function PlatformConsole() {
         <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Account Status</h2>
           <p className="t-body mt-[var(--s3)]">
-            Disable or restore any coach, staff, volunteer, board, parent, or admin account in the selected gym.
-            Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
+            Disable or restore any coach, staff, volunteer, board, or admin account in the selected gym.
+            A parent account can be disabled here but not restored: the gym&apos;s own admin invites that parent
+            again. Athlete accounts are refused here by design — that credential belongs to the gym&apos;s own
             admin.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">

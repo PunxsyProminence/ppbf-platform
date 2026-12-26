@@ -306,6 +306,7 @@ test('the screen names the saves this page keeps: a pause sent on a lost connect
   });
   const waiting = (await screen.findByText(WAITING_WORDS)).closest('[role="status"]') as HTMLElement;
   expect(within(waiting).getByText('Pause session')).toBeInTheDocument();
+  cleanup(); // Mounted, the console asks who is signed in after a drop, and that answer would outlive the reset.
   act(() => {
     resetSaveQueueForTests();
   });
@@ -503,6 +504,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   const settledRun = (body: Record<string, unknown>) => plainRun({ run_state: body.run_state, ended_at: '2026-11-19T23:00:00.000Z' });
   // A test that fails half way never leaves its fake timers or kept saves to the next (reviewer B).
   afterEach(() => {
+    cleanup(); // Mounted, the console asks who is signed in after a drop, and that answer would outlive the reset.
     act(() => { resetSaveQueueForTests(); });
     jest.useRealTimers();
   });
@@ -1883,4 +1885,28 @@ describe('the finish answer after a reload', () => {
     expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
     expect(screen.queryByText(/recorded as/)).toBeNull();
   });
+});
+
+// SHADOW-JOIN-1 (audit SIA-18): a second coach joins a colleague's window from this screen.
+test('with no live session the open behaviour windows are offered, nothing is read until asked, and a cleared session takes the names off', async () => {
+  createPersistentRoleSession('coach');
+  const { fetchMock } = serve();
+  const served = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (input, init) => (String(input).includes('behaviour-windows?open=gym')
+    ? jsonResponse({ ok: true, windows: [{ athlete_id: 'ath-1', athlete_name: 'Ada Reyes' }] })
+    : served(input, init)));
+  render(<CoachClassPage />);
+  const show = await screen.findByRole('button', { name: 'Show open windows' });
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('behaviour-windows'))).toEqual([]);
+  await act(async () => { fireEvent.click(show); });
+  expect(screen.getByRole('button', { name: 'Join on Ada Reyes' })).toBeInTheDocument();
+  act(() => { clearRoleSession(); });
+  expect(screen.queryByRole('button', { name: /Ada Reyes/ })).toBeNull();
+});
+
+test('beside a live session there is no open-windows block: the athletes\' own panels list them', async () => {
+  serve({ live: () => jsonResponse({ run: plainRun() }) });
+  render(<CoachClassPage />);
+  await screen.findByRole('region', { name: 'Gym TVs (marker)' });
+  expect(screen.queryByRole('button', { name: 'Show open windows' })).toBeNull();
 });

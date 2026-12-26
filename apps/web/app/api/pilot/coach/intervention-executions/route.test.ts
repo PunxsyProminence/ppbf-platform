@@ -7,7 +7,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import {
   closeExecution,
   correctExecution,
-  getExecution,
+  getExecutionAthlete,
   listExecutions,
   recordExecutionFacts,
   startExecution,
@@ -36,7 +36,7 @@ jest.mock('@/src/server/pilot/interventionExecutions', () => {
     ...actual,
     startExecution: jest.fn(),
     listExecutions: jest.fn().mockResolvedValue([]),
-    getExecution: jest.fn(),
+    getExecutionAthlete: jest.fn(),
     recordExecutionFacts: jest.fn(),
     closeExecution: jest.fn(),
     correctExecution: jest.fn(),
@@ -51,7 +51,7 @@ const mockStart = startExecution as jest.Mock;
 const mockRecord = recordExecutionFacts as jest.Mock;
 const mockClose = closeExecution as jest.Mock;
 const mockCorrect = correctExecution as jest.Mock;
-const mockGetExecution = getExecution as jest.Mock;
+const mockGetExecution = getExecutionAthlete as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 // The athlete gate is permissive by default so each test states its own
@@ -334,7 +334,7 @@ describe('POST request_key (F-135)', () => {
   test('a replay is answered with the first execution and replayed: true, and records no second audit event', async () => {
     mockRequirePrincipal.mockResolvedValue(principal({}));
     mockStart.mockResolvedValue({
-      execution_id: 'ex-first', protocol_id: 'p-1', protocol_version: 1, athlete_id: 'ath-1', decision_id: null, replayed: true,
+      execution_id: 'ex-first', protocol_id: 'p-1', protocol_version: 1, athlete_id: 'ath-1', decision_id: null, replayed: true, started_by_account_id: 'acct-1',
     });
 
     const response = await POST(bodyRequest('POST', { athlete_id: 'ath-1', protocol_id: 'p-1', request_key: 'tap-1' }));
@@ -344,6 +344,14 @@ describe('POST request_key (F-135)', () => {
     expect(payload.item.execution_id).toBe('ex-first');
     expect(payload.item).not.toHaveProperty('replayed');
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test.each([['acct-1', true], ['acct-2', false]])('a replay of a record %s started says whether it is the caller\'s own: %s', async (started_by_account_id, own) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    // Corrected by the caller since, which makes it no more theirs.
+    mockStart.mockResolvedValue({ execution_id: 'ex-first', athlete_id: 'ath-1', replayed: true, recorded_by_account_id: 'acct-1', started_by_account_id });
+    const response = await POST(bodyRequest('POST', { athlete_id: 'ath-1', protocol_id: 'p-1', request_key: 'tap-1' }));
+    expect(await response.json()).toMatchObject({ replayed: true, replayed_own: own });
   });
 
   test('a first start says nothing about replay', async () => {
@@ -468,5 +476,109 @@ describe('GET ?session_run_id= (LIVECLASS-1)', () => {
     const response = await GET(runRequest(`session_run_id=${encodeURIComponent("x' or 1=1 --")}`));
     expect(response.status).toBe(400);
     expect(mockList).not.toHaveBeenCalled();
+  });
+});
+
+describe('when it started, and the setting it was trained in (SIA-05)', () => {
+  const NOW = new Date('2026-03-10T20:00:00.000Z').getTime();
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const start = (body: Record<string, unknown>) => POST(bodyRequest('POST', { athlete_id: 'ath-1', protocol_id: 'p-1', ...body }));
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const write of [mockStart, mockRecord, mockClose, mockCorrect]) write.mockResolvedValue({ execution_id: 'ex-1', lineage_id: 'ex-1', version: 1 });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test.each([
+    ['nothing', {}, null, false],
+    ['a "now" with no time to vouch for', { started_ms_ago: null }, null, true],
+    ['a typed time beside it', { started_ms_ago: null, actual_start: '2026-03-10T15:15' }, '2026-03-10T19:15:00.000Z', false],
+    ['this moment', { started_ms_ago: 0 }, '2026-03-10T20:00:00.000Z', true],
+    ['a tap 90 seconds old', { started_ms_ago: 90_000 }, '2026-03-10T19:58:30.000Z', true],
+    ['a tap a whole day old', { started_ms_ago: DAY_MS }, '2026-03-09T20:00:00.000Z', true],
+    // Daylight time began on March 8: 3:15 PM in the gym is four hours behind UTC.
+    ["a typed time, which is the gym's", { actual_start: '2026-03-10T15:15' }, '2026-03-10T19:15:00.000Z', false],
+    ['a typed time with its zone', { actual_start: '2026-03-10T19:15:00Z' }, '2026-03-10T19:15:00.000Z', false],
+    ['a typed time with an offset', { actual_start: '2026-03-10T21:15+02:00' }, '2026-03-10T19:15:00.000Z', false],
+  ])('a start that sends %s', async (_label, body, actualStart, startIsMeasured) => {
+    expect((await start(body)).status).toBe(200);
+    expect(mockStart).toHaveBeenCalledWith(expect.objectContaining({ actualStart, startIsMeasured }));
+  });
+
+  test.each([
+    ['a negative age', { started_ms_ago: -1 }],
+    ['an age over a day', { started_ms_ago: DAY_MS + 1 }],
+    ['a part of a millisecond', { started_ms_ago: 1.5 }],
+    ['an age as text', { started_ms_ago: '1000' }],
+    ['both ways of saying when', { started_ms_ago: 0, actual_start: '2026-03-10T15:15' }],
+  ])('a start that sends %s is a 400 and starts nothing', async (_label, body) => {
+    expect((await start(body)).status).toBe(400);
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  const writes: Array<[string, (body: Record<string, unknown>) => Promise<Response>, jest.Mock]> = [
+    ['start', start, mockStart],
+    ['record', (body) => PATCH(bodyRequest('PATCH', { action: 'record', execution_id: 'ex-1', ...body })), mockRecord],
+    ['close', (body) => PATCH(bodyRequest('PATCH', { action: 'close', execution_id: 'ex-1', outcome: 'completed', ...body })), mockClose],
+    ['correct', (body) => PATCH(bodyRequest('PATCH', { action: 'correct', execution_id: 'ex-1', correction_reason: 'x', ...body })), mockCorrect],
+  ];
+
+  test.each(writes)('%s refuses a typed start it cannot read, one in the future, and a setting that is not one of the nine words', async (_label, write, mock) => {
+    for (const [body, reason] of [
+      [{ actual_start: 'this morning' }, /must be a date and time/],
+      [{ actual_start: '2026-03-10' }, /must be a date and time/],
+      [{ actual_start: '2026-01-15 05:30 PM' }, /must be a date and time/],
+      [{ actual_start: '2026-02-30T10:00Z' }, /must be a date and time/],
+      [{ actual_start: '0000-01-01T00:00Z' }, /must be a date and time/],
+      [{ actual_start: 1_773_172_800_000 }, /must be a date and time/],
+      [{ actual_start: '2026-03-10T16:01' }, /in the future/],
+      [{ trained_task_context_key: 'open_floor' }, /must be one of/],
+      [{ trained_task_context_key: 'drill:D-1' }, /must be one of/],
+      [{ trained_task_context_key: 'block:b-1' }, /must be one of/],
+      [{ trained_task_context_key: 'context:brutal' }, /must be one of/],
+      [{ trained_task_context_key: '' }, /must be one of/],
+      [{ trained_task_context_key: 3 }, /must be one of/],
+    ] as const) {
+      const response = await write(body);
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(reason);
+    }
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  test.each(writes)('%s hands the module each of the nine setting words', async (_label, write, mock) => {
+    for (const word of [
+      'session', 'drill_assignment', 'assessment', 'film_study', 'open_floor',
+      'technical_sparring', 'sparring_games', 'sparring_drills', 'open_sparring',
+    ]) {
+      expect((await write({ trained_task_context_key: `context:${word}` })).status).toBe(200);
+      expect(mock).toHaveBeenLastCalledWith(expect.objectContaining({ trainedTaskContextKey: `context:${word}` }));
+    }
+  });
+
+  test.each(writes.slice(1))('%s refuses started_ms_ago, which only a start can use', async (_label, write, mock) => {
+    expect((await write({ started_ms_ago: 0 })).status).toBe(400);
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  test.each(writes.slice(2))("%s reads a typed end as the gym's time, like the start, and refuses one it cannot read", async (_label, write, mock) => {
+    expect((await write({ actual_end: 'garbage' })).status).toBe(400);
+    expect(mock).not.toHaveBeenCalled();
+    expect((await write({ actual_end: '2026-03-10T15:45' })).status).toBe(200);
+    expect(mock.mock.lastCall[0].actualEnd).toBe('2026-03-10T19:45:00.000Z');
+    await write({});
+    expect(mock.mock.lastCall[0].actualEnd).toBeNull();
+  });
+
+  test.each(writes.slice(1))('%s tells "not answered" from "not mentioned", and an empty start box is not mentioned', async (_label, write, mock) => {
+    await write({ trained_task_context_key: null, actual_start: '' });
+    expect(mock.mock.lastCall[0]).toMatchObject({ trainedTaskContextKey: null });
+    expect(mock.mock.lastCall[0].actualStart).toBeUndefined();
+    await write({});
+    expect(mock.mock.lastCall[0].trainedTaskContextKey).toBeUndefined();
   });
 });
