@@ -12,12 +12,15 @@
  * RULINGS COLLIDE"). The tier engine's block is not shared, because the ladder
  * writer fingerprints that file (knowledgeLadderWriter.ts
  * PATTERN_ENGINE_FINGERPRINTS); lessonCalibration.test.ts holds this function
- * equal to what the tier engine answers.
+ * equal to what the tier engine answers. (Readings of another behaviour are left
+ * out before admission here, so one that reuses an id cannot displace a real one.)
  *
  * What differs is the phases of the ongoing double-coding share: baseline and
  * treatment, split at the intervention's start (lessonCalibrationPhases), with
  * each session placed by the PRE-admission readings, as reliability.ts asks of
- * the lesson path. Until a pair has coded in both, nothing counts.
+ * the lesson path. Until a pair has coded in both, or when the start is after
+ * asOf, nothing counts. A reading from before the baseline has no verdict: the
+ * share was not judged there, as the tier engine drops readings before its window.
  *
  * A VERDICT PER READING, NOT A SHORTER LIST. Do not drop the readings that do
  * not count before calling evaluateValidatedAthleteLesson. It reads every
@@ -52,9 +55,11 @@ export interface HeldLessonAttempt {
 
 export interface LessonCalibration {
   /**
-   * One verdict for each ADMITTED reading of this athlete, by observation id. A
-   * reading that is not here (another scope, superseded, a failed capture, after
-   * asOf) does not count.
+   * One verdict for each ADMITTED reading of this athlete since the baseline
+   * began, by observation id. A reading that is not here (another scope,
+   * superseded, a failed capture, before the baseline, after asOf) does not
+   * count. A verdict is the admitted copy's: the engine still refuses a second
+   * record with the same id, and an id on both sides of the start.
    */
   readonly verdicts: ReadonlyMap<string, LessonReadingVerdict>;
   /** Attempts where the rulings collide. A reading of one still has its own verdict. */
@@ -96,7 +101,8 @@ function calibratedPairs(input: AssessLessonCalibrationInput): ReadonlyMap<strin
   return applyOngoingDoubleCoding(
     assessPairCalibration(admitted, calibration),
     admitted,
-    lessonCalibrationPhases(input.baselineFrom, input.interventionStart),
+    // Not begun by asOf: a phase that has not started is skipped, so the baseline alone would do. Null abstains.
+    Date.parse(input.interventionStart) > Date.parse(asOf) ? null : lessonCalibrationPhases(input.baselineFrom, input.interventionStart),
     calibration,
     asOf,
     inGym,
@@ -117,11 +123,14 @@ export function assessLessonCalibration(input: AssessLessonCalibrationInput): Le
     coaches.slice(index + 1).every((second) => pairs.get(pairKey(first, second))?.calibrated === true)
   ));
 
-  const { admitted } = admitObservations(
-    { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey },
-    input.observations,
-    input.asOf,
-  );
+  // Each side of the start is admitted on its own, as lessons.ts does: a reading on one side never replaces one on the other.
+  const scope = { organizationId: input.organizationId, athleteId: input.athleteId, behaviourKey: input.behaviourKey };
+  const startMs = Date.parse(input.interventionStart);
+  const baselineMs = Date.parse(input.baselineFrom);
+  const afterStart = (reading: BehaviourObservation) => Date.parse(reading.observedAt) >= startMs;
+  const admitted = [input.observations.filter((reading) => !afterStart(reading)), input.observations.filter(afterStart)]
+    .flatMap((side) => admitObservations(scope, side, input.asOf).admitted)
+    .filter((reading) => Date.parse(reading.observedAt) >= baselineMs);
   const attempts = new Map<string, BehaviourObservation[]>();
   for (const reading of admitted) {
     const key = episodeKeyOf(reading);

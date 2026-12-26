@@ -370,6 +370,9 @@ describe('running it again', () => {
 describe('the runner', () => {
   const CHECK = 'alter table pilot.behaviour_keys drop constraint pilot_behaviour_keys_improvement_direction_check';
   const ADD_CHECK = `${CHECK}, add constraint pilot_behaviour_keys_improvement_direction_check check`;
+  const trigger = (events: string, condition = '') => `drop trigger trg_behaviour_keys_guard on pilot.behaviour_keys;
+    create trigger trg_behaviour_keys_guard before ${events} on pilot.behaviour_keys for each row ${condition}
+      execute function pilot.behaviour_keys_guard()`;
 
   test.each([
     ['a default on the column', `alter table pilot.behaviour_keys alter column improvement_direction set default 'decrease'`, 'column_ready'],
@@ -377,8 +380,10 @@ describe('the runner', () => {
     ['a check that admits another word', `${ADD_CHECK} (improvement_direction in ('decrease', 'increase', 'either'))`, 'check_ready'],
     ['a check that was never checked', `${ADD_CHECK} (improvement_direction in ('decrease', 'increase')) not valid`, 'check_ready'],
     ['a guard trigger switched off', 'alter table pilot.behaviour_keys disable trigger trg_behaviour_keys_guard', 'trigger_ready'],
-    ['a guard trigger that skips changes', `drop trigger trg_behaviour_keys_guard on pilot.behaviour_keys;
-      create trigger trg_behaviour_keys_guard before insert or delete on pilot.behaviour_keys for each row execute function pilot.behaviour_keys_guard()`, 'trigger_ready'],
+    ['a guard trigger that skips changes', trigger('insert or delete'), 'trigger_ready'],
+    ['a guard trigger for one column\'s updates', trigger('insert or delete or update of status'), 'trigger_ready'],
+    ['a guard trigger with a condition', trigger('insert or update or delete', 'when (pg_trigger_depth() < 1)'), 'trigger_ready'],
+    ['a guard trigger that fires only on a replica', 'alter table pilot.behaviour_keys enable replica trigger trg_behaviour_keys_guard', 'trigger_ready'],
   ])('refuses %s, and leaves it as it was', async (_label, sql, missing) => {
     await withDatabase('keydir_not_ready', AFTER, async (client) => {
       await client.query(sql);
@@ -392,6 +397,17 @@ describe('the runner', () => {
       } finally {
         await other.end();
       }
+    });
+  });
+
+  test('refuses when the guard left in place is not the file\'s own, and applies nothing', async () => {
+    await withDatabase('keydir_other_guard', BEFORE, async (client) => {
+      const before = await shape(client);
+      const looser = `${migrationSql}
+        create or replace function pilot.behaviour_keys_guard() returns trigger language plpgsql as $other$ begin return new; end; $other$;`;
+      const error = await apply(client, looser).catch((caught: unknown) => caught);
+      expect(describeFailure(error)).toBe('BEHAVIOUR_KEY_DIRECTION_NOT_READY: guard_ready');
+      expect(await shape(client)).toEqual(before);
     });
   });
 

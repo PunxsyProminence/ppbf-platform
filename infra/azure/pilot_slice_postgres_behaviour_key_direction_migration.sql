@@ -17,11 +17,13 @@
 -- status, a deleted creator and the purge's name scrub. It now also admits a
 -- change to the direction alone, to a value: set it, or correct it, never clear
 -- it. The learning-loop migration carries the same function text, so running
--- either file again keeps this rule. The app's writer records who changed it.
+-- either file again keeps this rule. The database does not record who changed it:
+-- the writer (a later PR; nothing writes the column yet) must, in the same transaction.
 --
 -- LOCKS. The first apply takes ACCESS EXCLUSIVE on pilot.behaviour_keys; the
 -- table is not rewritten. A re-run finds the column and the check in the catalog
--- and takes no lock on the table. The runner bounds the wait.
+-- and takes no lock that blocks a write; the runner's own check of the result can
+-- still wait behind someone else's exclusive lock. The runner bounds each wait.
 --
 -- No begin;/commit; here: the runner
 -- (apps/web/scripts/pilot-apply-behaviour-key-direction-migration.mjs) opens the

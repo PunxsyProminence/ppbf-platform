@@ -129,7 +129,7 @@ test('one answer with the tier engine, over mixed records', () => {
       const attempt = pick([1, 2, 3, 4, 5, 6]);
       return reading(attempt - 3, {
         opportunityKey: `r${round}-${attempt}`, sessionId: `r${round}-s${attempt}`,
-        observerAccountId: film ? null : pick(['coach-a', 'coach-b', 'coach-c', 'coach-d', null]),
+        observerAccountId: film ? pick([null, 'coach-a', 'coach-c']) : pick(['coach-a', 'coach-b', 'coach-c', 'coach-d', '', null]),
         interpretation: film ? 'ai_proposed' : 'human_observed',
         source: { type: film ? 'computer_vision' : 'coach_tag', quality: pick(['high', 'moderate', 'moderate', 'failed']), referenceId: 'r' },
         polarity: pick(['occurrence', 'occurrence', 'counterexample']),
@@ -166,9 +166,30 @@ describe('the lesson\'s two phases', () => {
     expect(result.pairCalibrations[0]).toMatchObject({ calibrated: false, ongoing: { reason: 'abstained' } });
   });
 
-  test('a start nobody can place counts nothing', () => {
+  test('a start nobody can place, or one after asOf, counts nothing', () => {
     const rows = [reading(2)];
     expect(verdictsOf(rows, assess(rows, { interventionStart: 'unknown' }))).toEqual(['unverified']);
+    const before = [reading(-3)];
+    const asOf = (days: number) => verdictsOf(before, assess(before, { asOf: new Date(Date.parse(START) + days * DAY).toISOString() }));
+    expect([asOf(-1), asOf(0), asOf(60)]).toEqual([['unverified'], ['unverified'], ['counting']]);
+  });
+
+  test('nothing before the baseline has a verdict or holds an attempt, and a pair\'s coding there is not its share', () => {
+    const shared = { opportunityKey: 'old', sessionId: 'old' };
+    const rows = [reading(-300), reading(-301, shared), reading(-301, { ...shared, observerAccountId: 'coach-c' }), reading(-3)];
+    const result = assess(rows);
+    expect(verdictsOf(rows, result)).toEqual([undefined, undefined, undefined, 'counting']);
+    expect(result.held).toEqual([]);
+    // The same readings with a baseline that reaches back to them: the shared attempt holds.
+    expect(assess(rows, { baselineFrom: '2025-01-01T00:00:00.000Z' }).held).toHaveLength(1);
+    // The pair's own 30 are all before a baseline that begins a week before the start.
+    expect(verdictsOf([rows[3]], assess(rows, { baselineFrom: new Date(Date.parse(START) - 7 * DAY).toISOString() }))).toEqual(['unverified']);
+  });
+
+  test('a revision dated on the other side of the start does not take a reading out', () => {
+    const fault = reading(3);
+    const rows = [fault, reading(-1, { supersedesObservationId: fault.observationId, polarity: 'counterexample' })];
+    expect(verdictsOf(rows, assess(rows))[0]).toBe('counting');
   });
 
   test('a session is placed by every reading of it as read: a replaced one before the start takes it out of both phases', () => {

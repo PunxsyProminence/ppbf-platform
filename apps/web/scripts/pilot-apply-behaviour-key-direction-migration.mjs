@@ -21,8 +21,8 @@ function sslConfig() {
 // Readiness asserts the result, not the attempt: the column as nullable text with
 // no default (a default would answer for the coach); its check whole, as the
 // catalog prints it, and validated; the guard's stored body, which must be the
-// file's own; and its trigger on the table, before each row, for insert, update
-// and delete, in force.
+// file's own; and its trigger on the table, before each row, for insert, delete
+// and an update of any column, with no condition, in force.
 const EXPECTED_CHECK = "CHECK ((improvement_direction = ANY (ARRAY['decrease'::text, 'increase'::text])))";
 
 const READINESS_QUERY = `
@@ -45,7 +45,7 @@ const READINESS_QUERY = `
     exists (
       select 1 from pg_trigger t
        where t.tgrelid = to_regclass('pilot.behaviour_keys') and t.tgname = 'trg_behaviour_keys_guard'
-         and not t.tgisinternal and t.tgenabled in ('O', 'A') and t.tgtype = 31 and t.tgqual is null
+         and not t.tgisinternal and t.tgenabled in ('O', 'A') and t.tgtype = 31 and t.tgqual is null and t.tgattr = ''::int2vector
          and t.tgfoid = to_regprocedure('pilot.behaviour_keys_guard()')
     ) as trigger_ready
 `;
