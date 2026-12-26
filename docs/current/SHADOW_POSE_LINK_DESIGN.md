@@ -16,7 +16,7 @@ No tier rule changes. What changes around the engine is which reports are held b
 
 **In version 1 the model's reading is a comparison, not a help.** The clip generator says when each punch was, and the coach judges every one. The model starts to save work only when it can find the punches itself (N5) and has passed an accuracy test. What version 1 gives is the safe path, and a true record of how often the model and the coaches agree.
 
-**Version 1 is for synthetic clips only.** Making a draft is switched off except on staging, and the server refuses a run file not marked synthetic (section 5.4). Film of a real person waits on the conditions in section 9.
+**Version 1 is for synthetic clips only.** Making a draft is switched off except on staging, and the server refuses a run file not marked synthetic (section 5.4). Film of a real person waits on the conditions in section 9, four owner answers among them.
 
 ## 2. What the model is
 
@@ -226,7 +226,7 @@ A pair keeps its calibration only while at least one in five of its sessions on 
 
 ### 5.7 Design calls
 
-Both reviewers of this document agree with every recommended option below, DC-9 subject to App Overwatch.
+Both reviewers of this document agree with every recommended option below. App Overwatch agrees with DC-9 (comment 8095823742).
 
 Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-2026-12-20-003). App Overwatch has the last look.
 
@@ -240,7 +240,7 @@ Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-
 | DC-6 The session a film report is under | The gym day filmed | The class run, which #3083 will refuse |
 | DC-7 Who may not tap | The person who made the draft | Anyone may, and the pair may not be blind |
 | DC-8 The first behaviour | `rear-glove-chin-1`, for the synthetic test. Decide again before real film | Another that compares two points and needs no invented number |
-| DC-9 A second way to log | A draft is read like a sampled window, on a clip | Windows only. LL-Q1 (OD-2026-11-21-004) chose the sampled window for logging; reading a draft adds a second place to tap, with the same two answers. App Overwatch should confirm it fits that ruling |
+| DC-9 A second way to log | A draft is read like a sampled window, on a clip | Windows only. LL-Q1 (OD-2026-11-21-004) chose the sampled window for logging; reading a draft adds a second place to tap, with the same two answers. App Overwatch: it is the sampled-window method on film |
 
 ## 6. Build slices
 
@@ -379,21 +379,21 @@ OBSERVED, 2026-12-26: `evaluateStoredPatternStanding` (`pilot/patterns/fromStore
 
 Four conditions. None is met today, and slice 10 waits for all of them.
 
-1. The questions below are answered.
+1. The owner has answered Q1, Q2, Q3 and Q5 below.
 2. The model has passed an acceptance test on real footage. That test is not designed or approved (OD-2026-10-02-011, section 3).
-3. The model runs inside the app on the gym's own devices (slice 7), or Q4 is answered another way.
+3. The model runs inside the app on the gym's own devices (slice 7). No Film Study video leaves the app (Q4).
 4. A coach can mark the punch times (slice 8), or the model has passed at finding them.
 
-**Questions for App Overwatch,** which routes them to the owner. Posted in full, with options, on issue #3005 (comment 8095808178). None is decided here, and none holds slices M1, M2 and 1 to 6 or the test on synthetic clips.
+**The questions** were posted in full, with options, on issue #3005 (comment 8095808178). App Overwatch answered two from existing rulings (comment 8095823742) and sent four to the owner. Those four are **PENDING OWNER**: the recommended option is written here, not decided, and nothing that touches real film is built until they are answered. Slices M1, M2 and 1 to 6 and the test on synthetic clips go ahead.
 
-| # | Question | Recommended |
-|---|---|---|
-| Q1 | "Per-skill AI video scoring (punch detection, footwork, etc.)" is parked, because the risk refused is "shipping machine scores about minors' athletic ability without proven accuracy" (`docs/current/ACTIVE_WORK.md:339`). Does the owner's instruction that the model reach SHADOW cover this link on real Film Study video? | Yes for this link only, once the model passes its test: no score, and a coach reads first |
-| Q2 | May the model be run on film of athletes under 18? | Adults only at first. An unknown date of birth counts as under 18 (OD-2026-10-04-010) |
-| Q3 | Does a signed consent that covers video also cover PPBF's own pose model reading that video? | Yes: it is one more use inside Film Study, on the gym's own devices |
-| Q4 | May Film Study video be copied out of the app to the owner's PC to run the model? | No: wait for on-device running. The export ruling covers coach-marked points of adults only (OD-2026-12-03-016) |
-| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | The draft stops at once and takes no more taps. Reports already made stay, as the coach's own |
-| Q6 | Do athletes or parents see a draft, or the model's reading? | No: staff only, like the reports |
+| # | Question | State | Recommended option, or the answer |
+|---|---|---|---|
+| Q1 | "Per-skill AI video scoring (punch detection, footwork, etc.)" is parked, because the risk refused is "shipping machine scores about minors' athletic ability without proven accuracy" (`docs/current/ACTIVE_WORK.md:339`). Does the owner's instruction that the model reach SHADOW cover this link on real Film Study video? | PENDING OWNER | Yes for this link only, once the model passes its test: no score, and a coach reads first |
+| Q2 | May the model be run on film of athletes under 18? | PENDING OWNER | Adults only at first. An unknown date of birth counts as under 18 (OD-2026-10-04-010) |
+| Q3 | Does a signed consent that covers video also cover PPBF's own pose model reading that video? | PENDING OWNER | Yes: it is one more use inside Film Study, on the gym's own devices |
+| Q4 | May Film Study video be copied out of the app to the owner's PC to run the model? | Answered | No, by existing rulings: the model runs inside the app on the gym's own devices (OD-2026-10-02-011), and the only approved export is coach-marked points of adults (OD-2026-12-03-016) |
+| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | PENDING OWNER | The draft stops at once and takes no more taps. Reports already made stay, as the coach's own |
+| Q6 | Do athletes or parents see a draft, or the model's reading? | Answered | No, staff only, under the same principle as OD-2026-10-17-022 |
 
 ## 10. Not checked
 
