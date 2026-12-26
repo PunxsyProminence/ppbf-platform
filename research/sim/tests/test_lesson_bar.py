@@ -98,8 +98,8 @@ def test_the_shortcut_is_the_twin_for_every_candidate():
         n, m, k = rng.choice([(5, 5), (7, 5), (9, 6), (16, 10)]) + (rng.choice([2, 10]),)
         before = [sum(rng.random() < 0.9 for _ in range(k)) / k for _ in range(n)]
         after = [sum(rng.random() < 0.3 for _ in range(k)) / k for _ in range(m)]
-        run_lesson.check_with_twin(before, after)
         judged = run_lesson.judge(tuple(before), tuple(after))
+        run_lesson.check_with_twin(before, after, judged)
         for f, floor in enumerate(run_lesson.FLOORS):
             for c, ceiling in enumerate(run_lesson.CEILINGS):
                 policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": floor, "maximumBaselineTrend": ceiling}
@@ -110,10 +110,9 @@ def test_the_shortcut_is_the_twin_for_every_candidate():
     assert words == {"effect_supported", "no_effect_detected", "baseline_unstable"}
 
 
-def test_a_shortcut_that_differs_from_the_twin_stops_the_run(monkeypatch):
-    monkeypatch.setattr(run_lesson, "judge", lambda baseline, after: (0, len(run_lesson.CEILINGS)))
+def test_a_shortcut_that_differs_from_the_twin_stops_the_run():
     with pytest.raises(AssertionError, match="differs from the twin"):
-        run_lesson.check_with_twin([1.0, 0.9, 1.0, 0.9, 1.0], [0.1] * 5)
+        run_lesson.check_with_twin([1.0, 0.9, 1.0, 0.9, 1.0], [0.1] * 5, (0, len(run_lesson.CEILINGS)))
 
 
 def test_tallies_are_the_same_for_any_process_count_and_count_every_lesson():
@@ -141,10 +140,55 @@ def test_the_grid_is_the_pre_registered_one():
     records = [{"cell": c, "tally": {f"{r}|{n}": {"0,9": 100} for r in run_lesson.RULES for n in run_lesson.AFTER},
                 "lessons": 100} for c in cells]
     sizes = {b: len(report_lesson.scope(records, b, 0.0)) for b in report_lesson.BASELINES}
-    assert sizes == {"record": 432, "last_5": 432, "fresh_5": 216}
+    assert sizes == {"record": 864, "last_5": 864, "fresh_5": 432}
+    assert run_lesson.GRID == {"chances": (2, 10), "level": (0.9, 0.95), "phi": (0, 0.3, 0.6), "trend": (0, 0.02, 0.05)}
+    assert run_lesson.NEAR == {"chances": (2, 10), "level": (0.9, 0.95), "phi": (0, 0.6), "trend": (0, 0.05), "lag": (0, 5)}
+    assert (run_lesson.BASE, run_lesson.LAGS, run_lesson.AFTER, run_lesson.LOOKS, run_lesson.POWER_SHARE, lesson_series.HORIZON) == (
+        {"sd": 1.0, "per_week": 2, "observer": 1}, (0, 3, 5, 8), (5, 6, 7, 8, 9, 10), (5, 6, 7, 8, 9, 10, 11, 12), 0.5, 36)
     assert len(report_lesson.CANDIDATES) == 80 and run_lesson.FLOORS[1:] == run_b.FLOORS
-    assert len(set(lesson_bar.SEEDS.values())) == 4
     assert [len(run_lesson.sensitivity_cells(n)) for n in ("base", "chances_5", "falls_to_20")] == [32, 16, 32]
+
+
+def test_every_factor_of_a_cell_reaches_the_series():
+    def rates(**change):
+        rng, found = random.Random(3), []
+        while len(found) < 5:
+            case = lesson_series.lesson_case(rng, {**CELL, "chances": 10, **change}, 10)
+            found += [case] if case else []
+        return found
+    base = rates()
+    for change in ({"phi": 0.6}, {"sd": 0.5}, {"per_week": 1}, {"level": 0.95}, {"lag": 5}, {"trend": 0.05}):
+        assert rates(**change) != base, change
+
+
+def test_a_chunks_tallies_match_a_full_recount_by_the_twin(monkeypatch):
+    monkeypatch.setattr(run_lesson, "check_with_twin", lambda *_: None)
+    cell = {**CELL, "chances": 10, "lag": 0, "effect": 0.5}
+    out = run_lesson.run_chunk(("sensitivity", cell, 9, "test", 0, 40))[2]
+    rng = random.Random(run_lesson.synth.derive_seed(9, "test", run_a.cell_key("sensitivity", cell), 0))
+    cases = []
+    while len(cases) < 40:
+        case = lesson_series.lesson_case(rng, cell, 12)
+        cases += [case] if case else []
+    f, c = 6, 3
+    policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": run_lesson.FLOORS[f], "maximumBaselineTrend": run_lesson.CEILINGS[c]}
+    for rule in run_lesson.RULES:
+        words = {n: [single_case.assess_ruling_c({"baseline": b[rule], "treatment": after[:n], "direction": "decrease"},
+                                                 policy, run_a.CONTROL_RULE)["verdict"] for b, after in cases] for n in range(5, 13)}
+        for n in range(5, 11):
+            for word in run_a.VERDICTS:
+                assert run_lesson.count(out["tally"][f"{rule}|{n}"], f, c, word) == words[n].count(word)
+        any_look = sum("effect_supported" in seen for seen in zip(*words.values()))
+        assert out["tally"][f"{rule}|looks"].get(f"{f},{c}", 0) == any_look
+    assert out["tally"]["record|ties"] != out["tally"]["last_5|ties"] and sum(out["tally"]["last_5|ties"].values()) == 40
+
+
+def test_ties():
+    count = len(run_lesson.CEILINGS)
+    assert run_lesson.ties((1.0,) * 5) == f"tied,{count},{count}"
+    assert run_lesson.ties((1.0, 0.9, 0.8, 0.7, 0.6)) == "untied,0,0"  # tau 1: even OPEN refuses it
+    # 5 falling pairs of 6 with one tie: tau-a 0.833 passes 0.9, tau-b 0.913 does not.
+    assert run_lesson.ties((1.0, 0.9, 0.9, 0.8)) == "tied,2,1"
 
 
 def _records(null_effects, power_effects, lessons=40000):
@@ -155,6 +199,7 @@ def _records(null_effects, power_effects, lessons=40000):
         for cell in run_lesson.decision_cells(lag):
             hits = power_effects if cell["effect"] else null_effects(cell)
             tally = {f"{r}|{n}": {f"{f},9": hits, "0,9": lessons - hits} for r in run_lesson.RULES for n in run_lesson.AFTER}
+            tally.update({f"{r}|ties": {"tied,2,1": lessons - 100, "untied,9,9": 100} for r in run_lesson.RULES})
             out.append({"cell": cell, "lessons": lessons, "tally": tally})
     return out
 
@@ -175,23 +220,157 @@ def test_selection_rule_and_confirmation():
     assert report_lesson.confirm(picked, _records(lambda c: 1960, 8000))["confirmed"] is False
 
 
+def test_one_bad_cell_is_enough_and_each_rule_reads_its_own_tally():
+    records = _records(lambda c: 400, 8000)
+    bad = next(r for r in records if r["cell"]["effect"] == 0 and r["cell"]["lag"] == 8)
+    bad["tally"]["record|8"] = {"11,9": 1900, "0,9": 38100}
+    rows = {b: report_lesson.judge(records, b, 1, 1) for b in report_lesson.BASELINES}
+    assert {b: r["holds"] for b, r in rows.items()} == {"record": False, "last_5": True, "fresh_5": True}
+    assert rows["record"]["worst_rate"] == 1900 / 40000 and rows["record"]["worst_cell"] == {**bad["cell"], "after": 8}
+    assert report_lesson.select(records)["pick"]["baseline"] == "last_5"
+    for hits, confirmed in ((1914, True), (1915, False)):  # the hold-out: each cell's own two-sided 95% bound
+        bad["tally"]["record|8"] = {"11,9": hits, "0,9": 40000 - hits}
+        selected = {"result": "selected", "pick": rows["record"]}
+        assert report_lesson.confirm(selected, records)["confirmed"] is confirmed
+    # The bound is one-sided, 0.05 shared over the cells: 1,831 of 40,000 is the most that holds with 864.
+    for hits, holds in ((1831, True), (1832, False)):
+        bad["tally"]["record|8"] = {"11,9": hits, "0,9": 40000 - hits}
+        assert report_lesson.judge(records, "record", 1, 1)["holds"] is holds
+
+
+def test_power_is_the_mean_on_the_lags_every_rule_shares():
+    records = _records(lambda c: 400, 8000)
+    for r in records:
+        if r["cell"]["effect"]:
+            hits = {0: 8000, 3: 8000, 5: 12000, 8: 9600}[r["cell"]["lag"]]
+            r["tally"] = {k: v if k.endswith("ties") else {"11,9": hits, "0,9": 40000 - hits} for k, v in r["tally"].items()}
+    picked = report_lesson.select(records)
+    pick = picked["pick"]
+    assert (pick["baseline"], pick["power_min"], pick["power_max"]) == ("record", 0.2, 0.3)
+    assert pick["power"] == pytest.approx(0.27) and pick["power_all_lags"] == pytest.approx(0.235)
+    assert picked["open"]["record"]["floor"] == run_a.OPEN_NAP_FLOOR
+    tied, untied = picked["ties"]["fresh_5"][:2]
+    assert (tied["chances"], tied["baselines"], tied["lessons"], untied["lessons"]) == (2, "tied", 36 * 39900, 3600)
+    assert tied["refused"]["0.9"] == {"tau_a": 0, "tau_b": 36 * 39900}
+    assert tied["refused"]["0.8"]["tau_a"] == 36 * 39900 and untied["refused"]["0.2"] == {"tau_a": 0, "tau_b": 0}
+
+
+def _part(name, hits, looks=0):
+    return [{"cell": c, "lessons": 1000, "tally": {**{f"{r}|{n}": {"11,9": hits(c), "0,9": 1000 - hits(c)}
+             for r in run_lesson.RULES for n in run_lesson.AFTER}, **{f"{r}|looks": {"1,1": looks} for r in run_lesson.RULES}}}
+            for c in run_lesson.sensitivity_cells(name)]
+
+
+@pytest.mark.parametrize("same,changed,reading", [
+    (lambda c: 40, lambda c: 60 if c["phi"] else 45, "keep"),
+    (lambda c: 40, lambda c: 50, "dropping defensible"),
+    (lambda c: 60 if c["phi"] else 40, lambda c: 90 if c["phi"] else 45, "no evidence either way"),
+    (lambda c: 40, lambda c: 45 if c["lag"] else 900, "dropping defensible"),  # lag 0 is outside fresh_5's scope
+])
+def test_the_change_of_coach_reading(same, changed, reading):
+    selection = {"pick": {"baseline": "fresh_5", "floor": 0.8, "ceiling": 0.9, "holds": True}}
+    parts = {"base": _part("base", same, 51), "observer_60": _part("observer_60", changed), "observer_80": _part("observer_80", same)}
+    read = report_lesson.read_sensitivity(selection, parts)
+    assert read["coach_change_60"]["reading"] == reading and read["coach_change_60"]["cells"] == 16 * 6
+    assert read["any_look"] == {"worst": 0.051, "reading": "judge at one look, fixed beforehand"}
+    parts["base"] = _part("base", same, 50)
+    assert report_lesson.read_sensitivity(selection, parts)["any_look"]["reading"] == "holds"
+
+
 def test_nothing_is_proposed_when_no_candidate_holds():
     records = _records(lambda c: 4000, 8000)
     for r in records:  # a false effect at every floor
-        r["tally"] = {name: {"11,9": 4000, "0,9": 36000} for name in r["tally"]}
+        r["tally"] = {k: v if k.endswith("ties") else {"11,9": 4000, "0,9": 36000} for k, v in r["tally"].items()}
     selection = report_lesson.select(records)
     assert selection["result"] == "none supportable" and selection["pick"]["holders"] == 0
     assert report_lesson.confirm(selection, records)["confirmed"] is None
 
 
 def test_runs_refuse_without_their_commits(monkeypatch, tmp_path):
+    monkeypatch.setattr(lesson_bar, "OUT", tmp_path)
     monkeypatch.setattr(lesson_bar, "committed", lambda path: False)
-    with pytest.raises(SystemExit, match="selection.json must be committed"):
-        lesson_bar.main(["confirm", "--lag", "0"])
+    for command in (["confirm", "--lag", "0"], ["sensitivity"], ["judge"], ["read"]):
+        with pytest.raises(SystemExit, match="selection.json must be committed"):
+            lesson_bar.main(command)
     with pytest.raises(SystemExit, match="before a run"):
         lesson_bar.main(["explore", "--lag", "0"])
-    monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
+    states = {"ls-files": "x", "status": ""}
+    monkeypatch.undo()
+    monkeypatch.setattr(lesson_bar.item8a, "_git", lambda *args: states[args[0]])
+    assert lesson_bar.committed("x")
+    states["status"] = " M x"
+    assert not lesson_bar.committed("x")
+
+
+def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
+    """Every command on a stubbed simulation: seeds, sizes, order of steps, and what each refuses."""
+    asked, code, hits = [], ["a"], {"exploration": 400, "holdout": 400, "sensitivity": 400}
+
+    def tasks(kind, cells, seed, split, *reps):
+        asked.append((kind, split, seed, reps))
+        return split, cells
+
+    def simulate(task, processes):
+        split, cells = task
+        tally = {f"{r}|{n}": {"11,9": hits[split], "0,9": 40000 - hits[split]} for r in run_lesson.RULES for n in run_lesson.AFTER}
+        tally.update({f"{r}|{k}": {} for r in run_lesson.RULES for k in ("ties", "looks")})
+        return [{"cell": c, "lessons": 40000, "tally": tally} for c in cells]
+
     monkeypatch.setattr(lesson_bar, "OUT", tmp_path)
-    (tmp_path / "holdout_lag0.json").write_text("{}")
+    monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
+    monkeypatch.setattr(lesson_bar.item8a, "pins", lambda: {"head": "h"})
+    monkeypatch.setattr(lesson_bar.item8a, "_git", lambda *args: code[0])
+    monkeypatch.setattr(run_a, "build_tasks", tasks)
+    monkeypatch.setattr(run_lesson, "run_tasks", simulate)
+    go = lambda *args: lesson_bar.main([str(a) for a in args])  # noqa: E731
+    read = lambda name: json.loads((tmp_path / name).read_text())  # noqa: E731
+
+    for lag in (0, 3, 5):
+        go("explore", "--lag", lag)
+    with pytest.raises(SystemExit, match="exploration_lag8.json is missing"):
+        go("select")
+    code[0] = "b"
+    go("explore", "--lag", 8)
+    with pytest.raises(SystemExit, match="not a full exploration run of the same code"):
+        go("select")
+    code[0] = "a"
+    (tmp_path / "exploration_lag8.json").unlink()
+    go("explore", "--lag", 8)
+    go("select")
+    assert read("selection.json")["result"] == "selected"
+    assert read("selection.json")["exploration_heads"] == {f"exploration_lag{n}.json": "h" for n in (0, 3, 5, 8)}
     with pytest.raises(SystemExit, match="made once"):
-        lesson_bar.main(["confirm", "--lag", "0"])
+        go("explore", "--lag", 0)
+    for lag in (0, 3, 5, 8):
+        go("confirm", "--lag", lag)
+    with pytest.raises(SystemExit, match="made once"):
+        go("confirm", "--lag", 0)
+    with pytest.raises(SystemExit, match="the selection is closed"):
+        go("select")
+    go("judge")
+    assert read("confirmation.json")["confirmed"] is True
+    go("sensitivity")
+    (tmp_path / "sensitivity_observer_60.json").unlink()  # as if the run had stopped there
+    before = len(asked)
+    go("sensitivity")
+    assert len(asked) == before + 1
+    go("read")
+    assert read("sensitivity_readings.json")["coach_change_60"]["reading"] == "dropping defensible"
+    assert set(asked) == {("lesson", "exploration", 2026122611, (40000, 5000, 500)),
+                          ("lesson", "holdout", 2026122612, (40000, 5000, 500)),
+                          ("sensitivity", "sensitivity", 2026122613, (40000, 5000, 500))}
+    selection = {**read("selection.json"), "result": "none supportable"}
+    (tmp_path / "selection.json").write_text(json.dumps(selection))
+    with pytest.raises(SystemExit, match="there is no hold-out"):
+        go("confirm", "--lag", 0)
+
+
+def test_the_pins_need_this_file_and_the_pre_registration(monkeypatch):
+    for missing in ("research/sim/lesson_bar.py", "research/sim/results/lesson_bar_v2/PREREGISTRATION.md"):
+        monkeypatch.setattr(lesson_bar, "committed", lambda path, missing=missing: path != missing)
+        with pytest.raises(SystemExit, match=missing):
+            lesson_bar.pins()
+    monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
+    monkeypatch.setattr(lesson_bar.item8a, "pins", lambda: (_ for _ in ()).throw(SystemExit("item 8a's checks")))
+    with pytest.raises(SystemExit, match="item 8a's checks"):
+        lesson_bar.pins()

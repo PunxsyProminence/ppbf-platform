@@ -32,7 +32,10 @@ because the behaviour is `established`. Item 8b's plain series had neither the r
 | autocorrelation phi | 0, 0.3, 0.6 |
 | trend toward better, latent SD a session | 0, 0.02, 0.05 |
 | lag, sessions between the tier and the lesson | 0, 3, 5, 8 |
-| after points judged | 5, 6, 10 (the same lessons, read at three lengths) |
+| after points judged | 5, 6, 7, 8, 9, 10 (the same lessons, read at each length) |
+
+Every length is judged because the dual criterion's binomial step is uneven: it asks for 6 of 6 and 7 of 7,
+then only 7 of 8. Nothing is claimed for more than 10 after points.
 
 Two coded sessions a week. No effect: 40,000 lessons a cell. A real effect (a session at the start level
 falls to a share of 0.5): 5,000 a cell.
@@ -44,39 +47,60 @@ pairs), each with three baseline rules:
 
 | rule | baseline | must hold over | null cells |
 |---|---|---|---|
-| `record` | every session in the 84-day window (7 or more) | every lag | 432 |
-| `last_5` | the last 5 sessions before the lesson | every lag | 432 |
-| `fresh_5` | the last 5, when at least 5 came after the tier was reached | lag 5 and 8 | 216 |
+| `record` | every session in the 84-day window (9 to 25 here) | every lag | 864 |
+| `last_5` | the last 5 sessions before the lesson | every lag | 864 |
+| `fresh_5` | the last 5, when at least 5 came after the tier was reached | lag 5 and 8 | 432 |
 
-OPEN (no real floor or ceiling) is reported and never selected.
+OPEN (no real floor or ceiling) is reported and never selected. `patterns/lessons.ts` judges whatever
+readings it is handed, with no window. So whichever rule wins, `record` included, the evaluator has to
+build that baseline, and the design document says so as a named condition.
 
 ## The rule
 
 1. The false-effect rate of a null cell is `effect_supported` / lessons. A candidate **HOLDS** when every
    null cell of its scope has an upper bound at or below 5%: the one-sided Wilson bound at 0.05 divided by
-   the number of null cells (Bonferroni). An abstention counts as no effect.
-2. Among holders: highest mean power over the scope's effect cells; then lowest worst null rate; then
-   `record`, `last_5`, `fresh_5`; then the lower floor; then the higher ceiling.
-3. If none holds, the result is **none supportable**. The closest is reported and nothing is proposed.
+   the number of null cells (Bonferroni: z 3.855 for 864 cells, 3.682 for 432). An abstention counts as no effect.
+2. Among holders: highest mean power over the effect cells at lags 5 and 8, the lags all three rules share;
+   then lowest worst null rate; then `record`, `last_5`, `fresh_5`; then the lower floor; then the higher ceiling.
+3. If none holds, the result is **none supportable**: nothing is proposed and no hold-out is run. The closest
+   (lowest shared bound, then highest power) is reported.
+
+**Not item 8b's rule.** Item 8b held a candidate to the plain two-sided 95% Wilson upper bound in each cell,
+not shared over the cells. This rule is stricter: at 40,000 lessons it allows 1,831 false effects in a cell
+(4.58%) with 864 cells, where item 8b's would allow 1,914 (4.79%).
+
+**Why 40,000.** A cell whose true rate is 4.25% holds with chance 0.9994, and 20 such cells all hold with chance
+0.987. At 20,000 the limit is 881, and one such cell holds with chance 0.865, under the 0.9 App Overwatch asked for.
 
 **Hold-out, once.** `selection.json` is committed first. The same cells then run on the hold-out seed. The
 pick is **CONFIRMED** only if every null cell's two-sided 95% Wilson upper bound is at or below 5%. That is
-stricter than item 8b, whose confirmation used point estimates. A failed pick is reported as failed, no
+the bound item 8b selected by; its confirmation used point estimates. A failed pick is reported as failed, no
 value is proposed, and there is no second hold-out.
+
+## Ties: reported, deciding nothing
+
+The engine's trend measure is tau-a: a tied pair counts as no trend but stays in the denominator, so ties pull it
+toward 0. For no-effect baselines, by chances a session and split into tied (any two sessions with the same rate)
+and untied, the selection file gives how many each ceiling refuses by tau-a, and how many the same baselines would
+have refused by tau-b, which corrects for ties. Lessons the dual criterion's own trend screen refused are included.
+`baseline_unstable` stays in every cell's tally.
 
 ## Sensitivity: reported, never changing the pick
 
 32 cells (chances 2 and 10, level 0.90 and 0.95, phi 0 and 0.6, trend 0 and 0.05, lag 0 and 5), then one
 change at a time: 5 chances; SD 0.5; level 0.85; trend 0.1; 1 or 3 sessions a week; falls to 0.7 or 0.2;
-and the two below. Run after `selection.json` is committed.
+and the two below. Run after `selection.json` is committed. Read at the pick (or at the closest candidate if
+nothing held), over the lags of its baseline rule, as point rates of 40,000 lessons, at 5 to 10 after points.
 
-- **Repeated looks.** The rate of an effect at any look from 5 to 12 after points. If the worst null cell's
-  rate is above 5%, the design document says a lesson must be judged at one look, fixed beforehand.
+- **Repeated looks.** The rate of an effect at any look from 5 to 12 after points, in the 32 unchanged cells.
+  If the worst cell's rate is above 5%, the design document says a lesson must be judged at one look, fixed beforehand.
 - **A change of coach** (evidence for keeping `requireSameObserversAndTiming`). The coach after the lesson
   records only 60% of the faults shown, against the first coach's 100%. With half the chances showing the
-  fault, that pair has agreement 0.8 and kappa 0.6, exactly the approved calibration bar's floors. 80% is
-  run too. If any null cell at 60% is above 5%, the evidence is for keeping the field. If none is, dropping
-  it becomes defensible. If no pair is selected, both are read at the closest candidate.
+  fault, that pair has agreement 0.8 and kappa 0.6, exactly the approved calibration bar's floors. (Where
+  90% of chances show it, the same pair would fail that bar: agreement 0.64, kappa 0.23. So 60% is a worst case.)
+  80% is run too and decides nothing. Only cells the same coach keeps at or below 5% count. If the 60% coach
+  pushes any of them above 5%, the evidence is for keeping the field. If none, and the same coach kept every
+  cell at or below 5%, dropping it becomes defensible. Otherwise there is no evidence either way.
 
 ## Seeds
 
@@ -92,7 +116,8 @@ Each chunk of 500 lessons is seeded with the first 8 bytes, big-endian, of
 
 ## Checks
 
-The parity suite runs before every run, which refuses on uncommitted code and records HEAD. The twin
+The parity suite runs before every run, which refuses on uncommitted code and records HEAD and the hashes of the
+code. Selection and the readings refuse files made by different code; selection closes once a hold-out file exists. The twin
 judges one lesson in 100 again, in full, under four pairs, and stops the run on any difference. The session
 rates, the `established` counts and the engine's own use of both are held to the app by
 `golden/lesson_series.json`.
@@ -103,6 +128,16 @@ rates, the `established` counts and the engine's own use of both are held to the
   gym's data. Recheck once real reports exist.
 - The trend is linear and only toward better, the direction that can fake an effect.
 - Chances inside a session are independent given that session's odds. Every session has the same number.
-- The same coach records everything, except in the change-of-coach runs.
+- One recording standard throughout, except in the change-of-coach runs: `established` needs two coaches, taken
+  here to record alike.
+- At two sessions a week the 28-day span needs 9 sessions, so a 7 or 8-point `record` baseline appears only in the
+  one-a-week sensitivity run.
 - One lesson for one athlete. The labels' demonstrations and staggered starts are not simulated.
 - Bit-identical series on another operating system are not promised (`synth.py`).
+
+## Changed since the approved plan (comment 8095264354 on issue 3013)
+
+All before any run: lags 5 and 8 added, and all four required of `record` and `last_5`; `fresh_5` judged only at 5
+and 8; every after length from 5 to 10, not three; so 864 null cells (432 for `fresh_5`), not 216; 40,000 and
+5,000 lessons a cell, not 10,000 and 2,000; power compared on the shared lags; the ties report (App Overwatch,
+comment 8095628359); the tier must still hold when the lesson starts.

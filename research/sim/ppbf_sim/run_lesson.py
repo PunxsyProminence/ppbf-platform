@@ -18,7 +18,7 @@ from . import lesson_series, run_a, run_b, single_case, synth
 FLOORS = (run_a.OPEN_NAP_FLOOR, *run_b.FLOORS)  # index 0 is OPEN: reported, never selected
 CEILINGS = (run_a.OPEN_TREND_CEILING, *run_b.CEILINGS)
 RULES = ("record", "last_5")
-AFTER = (5, 6, 10)
+AFTER = tuple(range(5, 11))  # every length: the binomial step is loosest at 8, not at 5 or 10
 LOOKS = tuple(range(5, 13))
 CHECK_EVERY = 100
 BASE = {"sd": 1.0, "per_week": 2, "observer": 1}
@@ -71,12 +71,22 @@ def verdict(judged, floor: int, ceiling: int) -> str:
     return "effect_supported" if judged[0] > floor else "no_effect_detected"
 
 
-def check_with_twin(baseline, after) -> None:
+def ties(baseline: tuple) -> str:
+    """"tied|untied,ceilings met by the engine's tau-a,ceilings met by tau-b" (tau-b corrects for ties)."""
+    pairs = len(baseline) * (len(baseline) - 1) // 2
+    tied = sum(baseline.count(v) * (baseline.count(v) - 1) // 2 for v in set(baseline))
+    tau_a = abs(single_case.kendall_tau(baseline))
+    tau_b = tau_a / (1 - tied / pairs) ** 0.5 if tied < pairs else 0.0  # a flat baseline has no trend
+    met = [len([c for c in CEILINGS if tau <= c]) for tau in (tau_a, tau_b)]
+    return f"{'tied' if tied else 'untied'},{met[0]},{met[1]}"
+
+
+def check_with_twin(baseline, after, judged) -> None:
     for floor, ceiling in ((0, 0), (1, 1), (8, 4), (9, 8)):
         policy = {**run_a.CONTROL_POLICY, "minimumNonoverlap": FLOORS[floor], "maximumBaselineTrend": CEILINGS[ceiling]}
         twin = single_case.assess_ruling_c({"baseline": baseline, "treatment": after, "direction": "decrease"},
                                            policy, run_a.CONTROL_RULE)["verdict"]
-        if twin != verdict(judge(tuple(baseline), tuple(after)), floor, ceiling):
+        if twin != verdict(judged, floor, ceiling):
             raise AssertionError(f"the shortcut differs from the twin: {baseline} {after} {policy}")
 
 
@@ -85,12 +95,14 @@ def _add(counts: dict, key: str) -> None:
 
 
 def run_chunk(task):
-    """Tallies ``rule|after`` -> {"floors,ceilings": cases}; ``rule|looks`` -> an effect at any look, per candidate."""
+    """Tallies ``rule|after`` -> {"floors,ceilings": cases}; ``rule|looks`` -> an effect at any look, per candidate;
+    ``rule|ties`` -> :func:`ties` of the baseline, lessons the dual criterion's screen refused included."""
     kind, cell, master_seed, split, chunk, reps = task
     rng = random.Random(synth.derive_seed(master_seed, split, run_a.cell_key(kind, cell), chunk))
     looks = kind == "sensitivity"
     points = LOOKS if looks else AFTER
     tally = {f"{rule}|{n}": {} for rule in RULES for n in AFTER}
+    tally.update({f"{rule}|ties": {} for rule in RULES})
     if looks:
         tally.update({f"{rule}|looks": {} for rule in RULES})
     drawn = done = checks = 0
@@ -102,6 +114,7 @@ def run_chunk(task):
         baselines, after = case
         for rule in RULES:
             baseline, reached = tuple(baselines[rule]), []
+            _add(tally[f"{rule}|ties"], ties(baseline))
             for n in points:
                 judged = judge(baseline, tuple(after[:n]))
                 if n in AFTER:
@@ -109,7 +122,7 @@ def run_chunk(task):
                 if judged and judged[0]:
                     reached.append(judged)
                 if done % CHECK_EVERY == 0:
-                    check_with_twin(baselines[rule], after[:n])
+                    check_with_twin(baselines[rule], after[:n], judged)
                     checks += 1
             if looks:
                 for f, c in {(f, c) for a, b in reached for f in range(a) for c in range(b)}:

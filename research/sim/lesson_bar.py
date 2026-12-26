@@ -4,8 +4,9 @@
     python -I research/sim/lesson_bar.py explore --lag 0 --processes 4         (then 3, 5, 8)
     python -I research/sim/lesson_bar.py select
     python -I research/sim/lesson_bar.py confirm --lag 0 --processes 4         (then 3, 5, 8; each once)
-    python -I research/sim/lesson_bar.py sensitivity --processes 4
     python -I research/sim/lesson_bar.py judge                                 (the pick on the hold-out)
+    python -I research/sim/lesson_bar.py sensitivity --processes 4             (again after a stop: skips finished parts)
+    python -I research/sim/lesson_bar.py read                                  (the readings on the sensitivity runs)
 
 The seeds, the cells and the decision rule are in results/lesson_bar_v2/PREREGISTRATION.md, committed before
 any run. Runs refuse on uncommitted code or a failing parity suite and record HEAD. Never run by CI.
@@ -28,20 +29,27 @@ from ppbf_sim import report_lesson, run_a, run_lesson  # noqa: E402
 OUT = SIM / "results" / "lesson_bar_v2"
 WHERE = "research/sim/results/lesson_bar_v2"
 SEEDS = {"exploration": 2026122611, "holdout": 2026122612, "sensitivity": 2026122613, "benchmark": 2026122610}
+REPS = (40000, 5000)  # lessons a no-effect cell, lessons an effect cell
 
 
 def committed(path: str) -> bool:
     return item8a._git("ls-files", path) == path and not item8a._git("status", "--porcelain", "--", path)
 
 
-def run(split: str, name: str, cells: list, args) -> None:
+def pins() -> dict:
+    """item8a's checks, this file and the pre-registration committed, and the hashes of the code that ran."""
     for path in ("research/sim/lesson_bar.py", f"{WHERE}/PREREGISTRATION.md"):
         if not committed(path):
             raise SystemExit(f"{path} must be committed, unchanged, before a run.")
+    return {**item8a.pins(), "code": [item8a._git("rev-parse", f"HEAD:{path}") for path in (
+        "research/sim/ppbf_sim", "research/sim/lesson_bar.py", f"{WHERE}/PREREGISTRATION.md")]}
+
+
+def run(split: str, name: str, cells: list, args) -> None:
     if (OUT / name).exists():
         raise SystemExit(f"{name} exists: each run is made once.")
     kind = "sensitivity" if split == "sensitivity" else "lesson"
-    meta = {"item": "lesson-bar-v2", "pins": item8a.pins(), "split": split, "master_seed": SEEDS[split],
+    meta = {"item": "lesson-bar-v2", "pins": pins(), "split": split, "master_seed": SEEDS[split],
             "seed_rule": "sha256('master|split|cell key|chunk')[:8], big-endian; random.Random(seed).random() only",
             "control_rule": run_a.CONTROL_RULE, "control_policy": run_a.CONTROL_POLICY, "floors": run_lesson.FLOORS,
             "ceilings": run_lesson.CEILINGS, "null_reps": args.null_reps, "power_reps": args.power_reps,
@@ -54,15 +62,27 @@ def run(split: str, name: str, cells: list, args) -> None:
     print(f"{name}: {len(records)} cells, {meta['wall_seconds']} s")
 
 
-def load(name: str) -> list:
-    path = OUT / name
-    if not path.exists():
-        raise SystemExit(f"{name} is missing: run it first.")
-    return json.loads(path.read_text(encoding="utf-8"))["results"]
+def load(split: str, names: list, code=None) -> tuple:
+    """(records of each file, the runs' heads, their code), only if every file is a full run of the same code."""
+    docs = []
+    for name in names:
+        if not (OUT / name).exists():
+            raise SystemExit(f"{name} is missing: run it first.")
+        docs.append(json.loads((OUT / name).read_text(encoding="utf-8")))
+    code = code or docs[0]["pins"]["code"]
+    for name, doc in zip(names, docs):
+        if ([doc[k] for k in ("split", "master_seed", "null_reps", "power_reps")] != [split, SEEDS[split], *REPS]
+                or doc["pins"]["code"] != code):
+            raise SystemExit(f"{name} is not a full {split} run of the same code.")
+    return [d["results"] for d in docs], {n: d["pins"]["head"] for n, d in zip(names, docs)}, code
 
 
-def whole(split: str) -> list:
-    return [r for lag in run_lesson.LAGS for r in load(f"{split}_lag{lag}.json")]
+def lag_files(split: str) -> list:
+    return [f"{split}_lag{lag}.json" for lag in run_lesson.LAGS]
+
+
+def write(name: str, content: dict) -> None:
+    (OUT / name).write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8", newline="\n")
 
 
 def benchmark() -> None:
@@ -83,8 +103,8 @@ def main(argv=None) -> None:
         if name != "sensitivity":
             p.add_argument("--lag", type=int, choices=run_lesson.LAGS, required=True)
         p.add_argument("--processes", type=int, default=1)
-        p.set_defaults(null_reps=40000, power_reps=5000, chunk_reps=500)
-    for name in ("benchmark", "select", "judge"):
+        p.set_defaults(null_reps=REPS[0], power_reps=REPS[1], chunk_reps=500)
+    for name in ("benchmark", "select", "judge", "read"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
 
@@ -93,20 +113,37 @@ def main(argv=None) -> None:
     elif args.command == "explore":
         run("exploration", f"exploration_lag{args.lag}.json", run_lesson.decision_cells(args.lag), args)
     elif args.command == "select":
-        selection = report_lesson.select(whole("exploration"))
-        (OUT / "selection.json").write_text(json.dumps(selection, indent=1) + "\n", encoding="utf-8", newline="\n")
+        if any((OUT / name).exists() for name in lag_files("holdout")):
+            raise SystemExit("A hold-out file exists: the selection is closed.")
+        now = pins()
+        parts, heads, code = load("exploration", lag_files("exploration"))
+        selection = {"head": now["head"], "exploration_heads": heads, "code": code,
+                     **report_lesson.select([r for part in parts for r in part])}
+        write("selection.json", selection)
         print(selection["result"], json.dumps(selection["pick"], indent=1))
-    elif args.command in ("confirm", "sensitivity"):
+    else:
         if not committed(f"{WHERE}/selection.json"):
             raise SystemExit("selection.json must be committed, unchanged, first.")
+        selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
+        if args.command in ("confirm", "judge") and selection["result"] != "selected":
+            raise SystemExit("Nothing was selected: there is no hold-out.")
         if args.command == "confirm":
             run("holdout", f"holdout_lag{args.lag}.json", run_lesson.decision_cells(args.lag), args)
-        else:
+        elif args.command == "sensitivity":
             for name in run_lesson.SENSITIVITY:
-                run("sensitivity", f"sensitivity_{name}.json", run_lesson.sensitivity_cells(name), args)
-    else:
-        selection = json.loads((OUT / "selection.json").read_text(encoding="utf-8"))
-        print(json.dumps(report_lesson.confirm(selection, whole("holdout")), indent=1))
+                if (OUT / f"sensitivity_{name}.json").exists():
+                    print(f"sensitivity_{name}.json exists: kept.")
+                else:
+                    run("sensitivity", f"sensitivity_{name}.json", run_lesson.sensitivity_cells(name), args)
+        elif args.command == "judge":
+            parts, heads, _ = load("holdout", lag_files("holdout"), selection["code"])
+            write("confirmation.json", {"head": pins()["head"], "holdout_heads": heads,
+                                        **report_lesson.confirm(selection, [r for part in parts for r in part])})
+        else:
+            names = list(run_lesson.SENSITIVITY)
+            parts, heads, _ = load("sensitivity", [f"sensitivity_{n}.json" for n in names], selection["code"])
+            write("sensitivity_readings.json", {"head": pins()["head"], "sensitivity_heads": heads,
+                                                **report_lesson.read_sensitivity(selection, dict(zip(names, parts)))})
 
 
 if __name__ == "__main__":
