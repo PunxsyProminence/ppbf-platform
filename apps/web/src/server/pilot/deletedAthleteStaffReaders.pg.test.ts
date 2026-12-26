@@ -543,6 +543,36 @@ describe('a deleted guardian login and a deactivated one', () => {
     }
   });
 
+  // The membership's role in THIS gym decides, and the login's mark: not the
+  // role on the account row, and not which gym the login belongs to.
+  test('what the guardian rule reaches, and what it leaves alone', async () => {
+    const q = (sql: string, params: unknown[]) => activeClient!.query(sql, params);
+    for (const [account, accountRole, memberships] of [
+      ['acct-dsr-two-gyms', 'parent', [[ORG, 'parent'], [OTHER_ORG, 'parent']]],
+      ['acct-dsr-coach-row-parent-member', 'coach', [[ORG, 'parent']]],
+      ['acct-dsr-parent-row-coach-member', 'parent', [[ORG, 'coach']]],
+      ['acct-dsr-deleted-coach', 'coach', [[ORG, 'coach']]],
+    ] as const) {
+      await q(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, login_email, deleted_at)
+         values ($1, $2, $3, 'microsoft', false, $1 || '@gym.test', now())`,
+        [account, accountRole, ORG],
+      );
+      for (const [org, role] of memberships) {
+        await q(
+          `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`,
+          [account, org, role],
+        );
+      }
+    }
+    const shown = await listed();
+    expect(shown).not.toContain('acct-dsr-two-gyms');
+    expect((await listOrganizationMembers(OTHER_ORG)).map((member) => member.account_id)).not.toContain('acct-dsr-two-gyms');
+    expect(shown).not.toContain('acct-dsr-coach-row-parent-member');
+    // Staff rows are outside this rule: a deleted staff login is a separate item.
+    expect(shown).toEqual(expect.arrayContaining(['acct-dsr-parent-row-coach-member', 'acct-dsr-deleted-coach']));
+  });
+
   test("a deleted athlete's login is still dropped, and a live athlete's and the ex-athlete coach's still listed", async () => {
     const shown = await listed();
     expect(shown).not.toContain(GONE_ACCOUNT);
@@ -633,6 +663,33 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
   ])('refused %s while the deleted guardian\'s choice stands photo-only', async (_name, guardian) => {
     await expect(removeGuardianLink({ organizationId: ORG, athleteId: PHOTO_ONLY, ...guardian })).rejects.toThrow(/photos only/);
     expect(await linked(PHOTO_ONLY)).toContain('PAR-DSR-GONE');
+  });
+
+  test('two records of one deleted login: a photo-only choice on either refuses, whichever is named', async () => {
+    const consent = (parentId: string, coversVideo: boolean) => activeClient!.query(
+      `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name,
+         signed_by_role, signed_at, consent_version, status, covers_video)
+       values ($1, gen_random_uuid(), $2, $3, 'photo_media', 'Made Up', 'guardian', now(), 'v1', 'signed', $4)`,
+      [ORG, SIGNED, parentId, coversVideo],
+    );
+    await consent('PAR-DSR-GONE-2A', false);
+    await consent('PAR-DSR-GONE-2B', true);
+    await expect(remove('PAR-DSR-GONE-2B', SIGNED)).rejects.toThrow(/photos only/);
+    expect(await linked(SIGNED)).toEqual(expect.arrayContaining(['PAR-DSR-GONE-2A', 'PAR-DSR-GONE-2B']));
+    // Cleared, so the later case meets the last-child rule instead.
+    await consent('PAR-DSR-GONE-2A', true);
+  });
+
+  test('a live guardian whose choice is photo-only is unlinked by login as before: that refusal is for a deleted login', async () => {
+    await activeClient!.query(
+      `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name,
+         signed_by_role, signed_at, consent_version, status, covers_video)
+       values ($1, gen_random_uuid(), $2, 'PAR-DSR-ON', 'photo_media', 'Made Up', 'guardian', now(), 'v1', 'signed', false)`,
+      [ORG, SIGNED],
+    );
+    await expect(
+      removeGuardianLink({ organizationId: ORG, accountId: 'acct-dsr-on', athleteId: SIGNED }),
+    ).resolves.toEqual({ parentId: 'PAR-DSR-ON', athleteId: SIGNED });
   });
 
   test('refused for the last live child, as by login', async () => {
