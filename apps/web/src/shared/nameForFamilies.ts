@@ -8,32 +8,38 @@ export const NAME_FOR_FAMILIES_MAX = 80;
 
 /**
  * The words of a name as compared: lower case, no accents, apostrophes, hyphens
- * or joiners ("O\u2019Brien" is "obrien"), and no "Jr" or "III".
+ * or joiners ("O\u2019Brien" is "obrien"), and nothing in brackets, no "Jr",
+ * "III" or word with a digit.
  */
 const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
 const comparedWords = (name: string) => name.normalize('NFKD').toLowerCase()
+  .replace(/\([^)]*\)/g, ' ')
   .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
-  .split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SUFFIXES.has(word));
+  .split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SUFFIXES.has(word) && !/\p{N}/u.test(word));
 
 /** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
 
 /**
  * True when the typed name gives away the recorded one: the recorded first and
- * last words are both in it, in any order, case, accent or spacing. A one-word
- * record is a whole name. A record that ends in one letter ("Rowan S.") already
- * is a first name and an initial, and may be used as it is.
+ * last words are both in it, in any order, case, accent or spacing. With a comma
+ * or an "@" in the record ("Sampleton, Rowan J.") it is the first two words. A
+ * one-word record is a whole name. Without a comma, a record that ends in one
+ * letter ("Rowan S.") is read as a first name and an initial, and may be used.
  *
- * It cannot know a surname typed alone, half of a double surname, or a surname
- * that is one letter long.
+ * A guard against a slip, not a proof. It does not catch a surname typed alone,
+ * half of a double surname, a last word that is one letter ("Malcolm X",
+ * "Rowan Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const recorded = comparedWords(fullName);
   if (recorded.length === 0) return false;
   const said = comparedWords(typed).join('');
-  const [first, last] = [recorded[0], recorded[recorded.length - 1]];
+  const reversed = /[,@]/.test(fullName);
+  const [first, last] = [recorded[0], recorded[reversed ? 1 : recorded.length - 1]];
   if (recorded.length === 1) return said.includes(first);
-  if (isInitial(last)) return false;
+  if (!reversed && isInitial(last)) return false;
+  if (said === recorded.join('')) return true;
   // The longer first, and taken out once, so "Mohamed M." is not read as "Mohamed Mohamed".
   const [longer, shorter] = [first, last].sort((a, b) => b.length - a.length);
   return said.includes(longer) && said.replace(longer, ' ').includes(shorter);
@@ -47,7 +53,7 @@ export function givesWholeRecordedName(typed: string, fullName: string): boolean
  * says this is not first name first, or when the initial is the whole surname.
  */
 export function suggestNameForFamilies(fullName: string): string {
-  const words = fullName.trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
+  const words = fullName.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
   const initial = words[words.length - 1]?.match(/\p{L}\p{M}*/u)?.[0];
   if (words.length < 2 || /[,@]/.test(fullName) || !initial) return '';
   const suggestion = `${words[0]} ${initial.toUpperCase()}.`;

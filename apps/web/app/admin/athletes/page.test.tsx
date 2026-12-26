@@ -1173,6 +1173,22 @@ describe('the name other families see', () => {
     expect(sends()).toHaveLength(1);
   });
 
+  test('correcting the recorded name afterwards takes the old "now see" line away', async () => {
+    await open(() => {
+      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: '2026-12-26T15:00:00.000Z' };
+      return jsonResponse({ ok: true });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(nameOutcome()).toContain('now see'));
+
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Rowan Fixturely' } });
+    row = { ...row, full_name: 'Rowan Fixturely', name_for_families: null, name_for_families_confirmed_at: null };
+    fireEvent.click(screen.getByRole('button', { name: 'Save Correction' }));
+    await waitFor(() => expect(nameState()).toContain('Not confirmed'));
+    expect(nameOutcome()).toBe('');
+    expect(nameBox().value).toBe('Rowan F.');
+  });
+
   test('a refusal is said in its own words, and the athlete stays unconfirmed', async () => {
     await open(() => jsonResponse({ error: 'That is the whole recorded name.' }, false, 400));
     fireEvent.change(nameBox(), { target: { value: 'Rowan Sampleton' } });

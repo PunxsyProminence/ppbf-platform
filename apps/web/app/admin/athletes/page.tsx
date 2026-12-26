@@ -674,6 +674,8 @@ function AthleteRecordsConsoleContent() {
     setPendingSwitch(null);
     setError('');
     setNotice('');
+    // A correction of the recorded name clears the confirmed one: "now see" would be false.
+    setNameOutcome(null);
 
     // Words land only from the newest save. When another athlete was opened
     // while it was out, the answer is still said, with this athlete's name,
