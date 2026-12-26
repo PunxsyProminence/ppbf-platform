@@ -320,6 +320,48 @@ def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
             item8c.main([*tiny, "select"])
 
 
+def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypatch, tmp_path):
+    monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    item8c.main([*tiny, "explore"])
+    doc = json.loads((tmp_path / "exploration.json").read_text())
+    one, two = doc["results"]
+
+    def tally(record, **change):
+        return {**record, "tally": {**record["tally"], **change}}
+    other = {**two, "cell": {**two["cell"], "phi": 0.9}}
+    bad = {"a missing cell": [one], "a cell twice": [one, two, two], "a cell twice for another": [one, one],
+           "another cell": [one, other], "an extra cell": [one, two, other], "another kind": [one, {**two, "kind": "rule7"}],
+           "too few athletes": [tally(one, athletes=one["tally"]["athletes"] - 1), two], "too few days": [tally(one, days=7), two],
+           "another watch": [one, tally(two, watched=15)], "nothing": []}
+    selection = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test"}
+    (tmp_path / "selection.json").write_text(json.dumps(selection))
+    for results in bad.values():
+        (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": results}))
+        for command in ("select", "confirm", "report"):
+            with pytest.raises(SystemExit, match="exploration.json does not hold the pre-registered cells"):
+                item8c.main([*tiny, command])
+    # The hold-out file is held to the same.
+    (tmp_path / "exploration.json").write_text(json.dumps(doc))
+    monkeypatch.setattr(report_8c, "select", lambda records: selection)
+    (tmp_path / "holdout.json").write_text(json.dumps({**doc, "split": "tiny-holdout", "results": [one]}))
+    with pytest.raises(SystemExit, match="holdout.json does not hold the pre-registered cells"):
+        item8c.main([*tiny, "confirm"])
+    assert not (tmp_path / "confirmation.json").exists()
+
+
+def test_the_full_plan_passes_its_own_cell_check():
+    p, records = item8c.plan("exploration", False), []
+    for cell in sorted(run_c.cells(p["grid"]), key=lambda c: run_a.cell_key("wellness", c)):
+        n, days = (2000, 14) if cell["effect"] else (20000, 84)
+        records.append({"kind": "wellness", "cell": cell, "tally": {"athletes": n, "watched": days, "days": n * days}})
+    check = ("x.json", "wellness", records, run_c.cells(p["grid"]), (p["null_reps"], p["power_reps"]), (84, 14))
+    item8c.require_cells(*check)
+    records[-1]["tally"]["athletes"] -= 1
+    with pytest.raises(SystemExit, match="x.json"):
+        item8c.require_cells(*check)
+
+
 def test_a_full_confirm_needs_the_committed_selection(monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(item8c, "OUT", tmp_path)

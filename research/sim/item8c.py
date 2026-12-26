@@ -31,7 +31,7 @@ WHERE = "research/sim/results/item8c"
 SEEDS = {"benchmark": 2026122700, "exploration": 2026122701, "holdout": 2026122702}
 TINY_SEED = 2026122703
 CHUNK = 500
-REPS, TINY_REPS = (20000, 2000), (40, 40)  # athletes an unchanged cell, athletes a changed cell
+REPS, TINY_REPS = (20000, 2000), (40, 20)  # athletes an unchanged cell, athletes a changed cell
 
 
 def require_committed(path: str) -> None:
@@ -80,11 +80,25 @@ def load(args, name: str) -> dict:
     return json.loads((args.out / name).read_text(encoding="utf-8"))
 
 
+def require_cells(name: str, kind: str, results: list, cells: list, reps: tuple, watched: tuple) -> None:
+    """Every expected cell once and no other, each with its athletes and days. ``reps`` and ``watched``: for an
+    unchanged and for a changed cell."""
+    want = []
+    for cell in sorted(cells, key=lambda c: run_a.cell_key(kind, c)):
+        n, days = reps[cell["effect"] != 0], watched[cell["effect"] != 0]
+        want.append((kind, cell, n, days, n * days))
+    have = [(r["kind"], r["cell"], r["tally"]["athletes"], r["tally"]["watched"], r["tally"]["days"]) for r in results]
+    if have != want:
+        raise SystemExit(f"{name} does not hold the pre-registered cells, each once with all its athletes.")
+
+
 def load_run(args, split: str) -> dict:
     doc = load(args, f"{split}.json")
     wrong = [key for key, value in plan(split, args.tiny).items() if doc.get(key) != value]
     if wrong:
         raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
+    require_cells(f"{split}.json", "wellness", doc["results"], run_c.cells(doc["grid"]), (doc["null_reps"], doc["power_reps"]),
+                  (run_c.WATCH_DAYS, run_c.LATE_DAYS))
     return doc
 
 
