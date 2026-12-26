@@ -570,5 +570,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // and the issued workouts; its SQL refuses to run without either table.
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('athlete-development-blocks'));
     expect(at('athlete-track-session-issues')).toBeGreaterThan(at('workout-issues'));
+    // goal-request-key adds a column and a unique index to pilot.goals; it runs
+    // after the two migrations that add the columns a keyed create compares or reads.
+    expect(at('goal-request-key')).toBeGreaterThan(at('goal-category-progress'));
+    expect(at('goal-request-key')).toBeGreaterThan(at('achievements'));
   });
 });

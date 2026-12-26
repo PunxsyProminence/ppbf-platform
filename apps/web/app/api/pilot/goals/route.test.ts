@@ -9,7 +9,7 @@ import { ConflictError } from '@/src/server/pilot/errors';
 
 jest.mock('@/src/server/pilot/entities', () => ({
   getGoalById: jest.fn(),
-  upsertGoal: jest.fn().mockResolvedValue(undefined),
+  upsertGoal: jest.fn(),
 }));
 
 jest.mock('@/src/server/pilot/access', () => ({
@@ -63,7 +63,15 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockRequirePrincipal.mockResolvedValue(principal());
   mockAssertAccess.mockResolvedValue(undefined);
+  // What the store does with a new goal: writes it, then runs the caller's audit write.
+  mockUpsertGoal.mockImplementation(async (_org, goal, _guard, create) => {
+    await create.afterWrite(TX);
+    return { goalId: goal.goal_id, replayed: false };
+  });
 });
+
+/** Stands for the store's transaction client. */
+const TX = { tx: true };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -80,8 +88,8 @@ describe('POST /api/pilot/goals', () => {
     const id = writtenId(0);
     expect(id).toMatch(UUID);
     expect(await response.json()).toEqual({ ok: true, goal_id: id });
-    expect(writePilotAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ entity_id: id }));
-    expect(mockUpsertGoal).toHaveBeenCalledWith('org-a', expect.anything(), { mode: 'create' });
+    expect(writePilotAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ entity_id: id }), TX);
+    expect(mockUpsertGoal).toHaveBeenCalledWith('org-a', expect.anything(), { mode: 'create' }, { requestKey: null, afterWrite: expect.any(Function) });
     expect(mockGetGoalById).not.toHaveBeenCalled();
   });
 
@@ -128,5 +136,39 @@ describe('POST /api/pilot/goals', () => {
 
     expect(response.status).toBe(409);
     expect(writePilotAuditEvent).not.toHaveBeenCalled();
+  });
+
+  // A-013c: goalRequestKey.pg.test.ts proves what a key does on a real database.
+  test('a request key goes to the store as sent, outside the goal itself', async () => {
+    await POST(request(payload({ request_key: ' key-1 ' })));
+
+    expect(mockUpsertGoal.mock.calls[0][3].requestKey).toBe(' key-1 ');
+    expect(mockUpsertGoal.mock.calls[0][1]).not.toHaveProperty('request_key');
+  });
+
+  test('a replay answers with the stored goal and writes no audit row', async () => {
+    mockUpsertGoal.mockResolvedValueOnce({ goalId: 'goal-stored', replayed: true });
+
+    const response = await POST(request(payload({ request_key: 'key-1' })));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, goal_id: 'goal-stored', replayed: true });
+    expect(writePilotAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['empty', ''], ['blank', '   '], ['a tab', '\t'], ['201 characters', 'k'.repeat(201)], ['with a NUL', 'a\u0000b'], ['half a surrogate pair', 'a\ud800'],
+    ['a number', 7], ['an object', { a: 1 }],
+  ])('a request key that is %s is a 400 and nothing is written', async (_name, key) => {
+    const response = await POST(request(payload({ request_key: key })));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: 'request_key must be text of 1 to 200 characters' });
+    expect(mockUpsertGoal).not.toHaveBeenCalled();
+  });
+
+  test('a key of 200 characters is accepted, and so is a whole surrogate pair', async () => {
+    expect((await POST(request(payload({ request_key: 'k'.repeat(200) })))).status).toBe(200);
+    expect((await POST(request(payload({ request_key: '\ud83e\udd4a' })))).status).toBe(200);
   });
 });
