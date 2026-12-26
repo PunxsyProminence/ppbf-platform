@@ -237,7 +237,7 @@ describe('the gap-outcome verdict bar', () => {
     expect(within(region).getByText(/Check 2: the conservative dual criterion \(a 0\.25 SD margin, alpha 0\.05.*first 3 after readings\).*\(above 0\.85\)/))
       .toBeInTheDocument();
     expect(within(region).getByText('Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).')).toBeInTheDocument();
-    expect(within(region).getByText('Nothing in the app reads this bar yet.')).toBeInTheDocument();
+    expect(within(region).queryByText(/Nothing in the app reads this bar/)).toBeNull();
     expect(within(region).getByText('mannWhitneyNap.minimumNonoverlap: 0.96')).toBeInTheDocument();
     expect(within(region).getByText('scope.rule: load_up_wellness_down')).toBeInTheDocument();
     for (const citation of APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS) {

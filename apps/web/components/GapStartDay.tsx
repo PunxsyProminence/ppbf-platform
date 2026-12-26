@@ -30,7 +30,7 @@ const REFUSALS = [400, 401, 403, 404];
 
 const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
-const PENDING = 'A start-day change is pending confirmation.';
+export const PENDING = 'A start-day change is pending confirmation.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload to check the start day.';
 const ACCESS_ENDED = 'Your account cannot open these start days. Reload to check.';
 const EARLIER_NOT_SAVED = 'An earlier change to this start day was not saved, because the day was changed after it. Check it and save again.';
@@ -70,7 +70,7 @@ interface Reader { id: string; tag: string | null }
 type Answer = { status: number; body: Record<string, unknown> } | null;
 
 /** One request. Null is no answer: a timeout, a dropped connection, or a success this page cannot read. */
-async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
+export async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = setTimeout(stop, ANSWER_WAIT_MS);
@@ -429,6 +429,10 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   return {
     items: current?.items ?? null,
     visit: current?.visit ?? null,
+    /** The read on screen, a new object each time one lands: what follows it (GapResults.tsx) reads after it. */
+    read: current,
+    ended: ended !== null,
+    readAgain: () => void readNow(),
     /** One line for the whole section, or null. */
     notice: ended ?? (current?.items === null ? 'The start days could not be read.' : null),
     cannotSave: !canMakeRequestId() ? NO_REQUEST_ID : reader === null ? CANNOT_SAVE : null,

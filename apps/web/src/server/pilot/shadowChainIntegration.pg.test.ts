@@ -1113,7 +1113,7 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, a coach records the start day, and a staff-only read calls the outcome; no screen shows it (SIA-11)', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, a coach records the start day, a staff-only read calls the outcome, and the coach\'s gap card shows it (SIA-11)', () => {
   test('the stored gap is one the outcome adapter recognizes (rule 7, raised on energy); as main stores it, the adapter stops at the start day', async () => {
     const gap = await storedGap();
     const fed = (evaluationDay: string | null) => assessGapOutcome({
@@ -1147,7 +1147,7 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 
   // From here the test supplies two things itself: the start day (a coach records it since #3063, SIA-09) and the call
-  // that passes the gap, check-ins and bar in force on (the results read does that since #3062; no screen, SIA-11).
+  // that passes the gap, check-ins and bar in force on (the results read does that since #3062, for the coach's gap card; SIA-11).
   // The evaluation day is the one the server stamped at confirm (since #2992, which closed SIA-08). The bar itself is
   // the app's: ratified through the route and read back by its own reader (both since #3003, which closed SIA-10 and
   // SIA-12). The suggestion was confirmed today; the work "starts" today.
