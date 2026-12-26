@@ -33,6 +33,7 @@ import {
   normalizeProgram,
   type CornerChoice,
   type ProgramChoice,
+  NICKNAME_LOCK_HOURS,
 } from './profileIdentity';
 import {
   normalizePhotoReviewState,
@@ -511,25 +512,35 @@ export async function setStaffDisplayName(
 }
 
 /**
- * Set a ring name. Clears the takedown lock in the same statement, because a
- * successful set is only reachable once the lock has expired -- leaving the
- * timestamp behind would keep the field looking locked forever.
+ * isNicknameLocked, asked of the row being written, inside the write. A read
+ * before the write cannot hold the lock: a takedown can land between the two.
+ */
+const NICKNAME_LOCK_ACTIVE_SQL =
+  `nickname_cleared_at > now() - make_interval(hours => ${NICKNAME_LOCK_HOURS})`;
+
+/**
+ * Set a ring name, unless a takedown lock is active on it; false when one is,
+ * and nothing is written. An expired lock's timestamp is cleared in the same
+ * statement -- decideRingName shows no name while one is stored.
  */
 export async function setNickname(
   organizationId: string,
   accountId: string,
   nickname: string,
-): Promise<void> {
+): Promise<boolean> {
   await ensureProfileRow(organizationId, accountId);
-  await query(
+  const row = await queryOne<{ account_id: string }>(
     `update pilot.account_profiles
      set display_nickname = $3,
          nickname_cleared_at = null,
          nickname_cleared_by_account_id = null,
          updated_at = now()
-     where organization_id = $1 and account_id = $2`,
+     where organization_id = $1 and account_id = $2
+       and (${NICKNAME_LOCK_ACTIVE_SQL}) is not true
+     returning account_id`,
     [organizationId, accountId, nickname],
   );
+  return row !== null;
 }
 
 /**
@@ -537,8 +548,9 @@ export async function setNickname(
  *
  * `clearedBy` is null when the member clears their own -- that is a member
  * changing their mind, not a moderation event, and it must not leave a record
- * that reads as staff having intervened. It also does not set the lock: nothing
- * is being enforced.
+ * that reads as staff having intervened. It sets no lock, and it does not end
+ * one: a takedown still in force keeps its time and who made it (#3005,
+ * WORK ITEM A-015).
  */
 export async function clearNickname(
   organizationId: string,
@@ -549,8 +561,14 @@ export async function clearNickname(
   await query(
     `update pilot.account_profiles
      set display_nickname = null,
-         nickname_cleared_at = case when $3::text is null then null else now() end,
-         nickname_cleared_by_account_id = $3,
+         nickname_cleared_at = case
+           when $3::text is not null then now()
+           when ${NICKNAME_LOCK_ACTIVE_SQL} then nickname_cleared_at
+         end,
+         nickname_cleared_by_account_id = case
+           when $3::text is not null then $3::text
+           when ${NICKNAME_LOCK_ACTIVE_SQL} then nickname_cleared_by_account_id
+         end,
          updated_at = now()
      where organization_id = $1 and account_id = $2`,
     [organizationId, accountId, clearedByAccountId],
