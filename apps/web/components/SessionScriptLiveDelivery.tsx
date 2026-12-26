@@ -254,6 +254,7 @@ const LOG_REFUSALS: Readonly<Record<string, string>> = {
 const LOG_ACCOUNT_CHANGED = 'The intervention was not logged: this page had to check again who is signed in. Log it again.';
 /** Said when an account check empties the panel; it names nobody, as the next person may read it. */
 const LOG_CHOICES_CLEARED = 'What was chosen here was cleared: this page had to check again who is signed in.';
+const LOG_PANEL_WORDS = [LOG_ACCOUNT_CHANGED, LOG_CHOICES_CLEARED];
 /** This browser cannot make the random key a kept save needs. */
 const LOG_NOT_KEPT = 'The intervention was not logged from here. Log it on The Work instead.';
 const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
@@ -872,7 +873,7 @@ export default function SessionScriptLiveDelivery({
   // Opens unanswered: the panel is for work delivered in this session, which may be over by now.
   const [logStart, setLogStart] = useState(START_UNANSWERED);
   const logChosen = useRef(false);
-  useEffect(() => { logChosen.current = logAthleteId !== '' || logProtocolId !== '' || logStart !== START_UNANSWERED; }, [logAthleteId, logProtocolId, logStart]);
+  useEffect(() => { logChosen.current = logAthleteId !== '' || logProtocolId !== '' || Object.values(logStart).some((said) => said !== ''); }, [logAthleteId, logProtocolId, logStart]);
   const [logBusy, setLogBusy] = useState(false);
   const [logError, setLogError] = useState('');
   // Kept logs not yet saved: said in the log panel too, where the coach tapped (W4 item 7).
@@ -1718,9 +1719,10 @@ export default function SessionScriptLiveDelivery({
     if (logPanelEmptied.current) return;
     logPanelEmptied.current = true;
     logPanelEpoch.current += 1;
-    // What still tells someone to act stays: it names nobody.
+    // These name nobody, and may not have been seen yet: they stay. The two about this panel go once
+    // somebody chooses something in it again.
     setLogError((words) => {
-      if (words === LOG_UNCHECKED || words === LOG_ACCOUNT_CHANGED) return words;
+      if (words === LOG_UNCHECKED || LOG_PANEL_WORDS.includes(words)) return words;
       return logChosen.current ? LOG_CHOICES_CLEARED : '';
     });
     setLogAccount(null);
@@ -2353,7 +2355,7 @@ export default function SessionScriptLiveDelivery({
               </p>
             )}
             {/* Hidden, not taken out: the same account finds a half-typed time as it was, and nothing is read twice. */}
-            <div hidden={logInDoubt} className="space-y-[var(--s3)]">
+            <div hidden={logInDoubt} onChange={() => setLogError((words) => (LOG_PANEL_WORDS.includes(words) ? '' : words))} className="space-y-[var(--s3)]">
             {logAthletesState === 'unavailable' || logProtocolsState === 'unavailable' ? (
               <p role="alert" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
                 {logAthletesState === 'unavailable' && logProtocolsState === 'unavailable'

@@ -4772,7 +4772,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
 
   it.each([
     ['choices made', async () => { fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } }); }, 'What was chosen here was cleared: this page had to check again who is signed in.'],
-    ['nothing chosen or said', async () => {}, null],
+    ['a choice made and taken back', async () => {
+      for (const value of ['ath-1', '']) fireEvent.change(screen.getByLabelText('Athlete'), { target: { value } });
+    }, null],
     ['a log to check on The Work', async () => { await logPair(); }, 'Check The Work before logging it again.'],
   ])('the same coach confirmed again after a drop, with %s: nothing is taken away without a word', async (_what, before, words) => {
     jest.useFakeTimers();
@@ -4782,15 +4784,22 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     await openLog();
     await before();
-    await act(async () => {
-      clearRoleSession();
-      createPersistentRoleSession('coach');
-      await jest.advanceTimersByTimeAsync(0);
-    });
+    // Twice: the second one finds nothing chosen, and the words may not have been seen yet.
+    for (let drops = 0; drops < 2; drops += 1) {
+      await act(async () => {
+        clearRoleSession();
+        createPersistentRoleSession('coach');
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
     expect(saveQueueAccountConfirmed()).toBe(true);
     expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('');
     if (words === null) expect(screen.queryByRole('alert')).toBeNull();
     else expect(screen.getByRole('alert')).toHaveTextContent(words);
+    // Whoever chooses next is not told of it above their own choices; a log to check stays said.
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    expect(screen.queryByText(/What was chosen here was cleared/)).toBeNull();
+    expect(screen.queryByText(/Check The Work before/) !== null).toBe(words?.startsWith('Check') === true);
   });
 
   it('a pair key that replays another account\'s log is theirs: this account\'s log is sent again under its own key, and written', async () => {
@@ -5047,7 +5056,15 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     who = () => jsonResponse({ authenticated: true, account_id: 'acct-b' });
     await wait(RESEND_MS);
     expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
+    // Another account check since, with nothing chosen in between: still said.
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
     expect(screen.getByRole('alert')).toHaveTextContent('this page had to check again who is signed in. Log it again.');
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(logPostCalls(fetchMock)).toHaveLength(0);
   });
 
