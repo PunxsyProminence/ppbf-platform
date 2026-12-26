@@ -8,14 +8,15 @@ export const NAME_FOR_FAMILIES_MAX = 80;
 
 /**
  * The words of a name as compared: lower case, no accents, apostrophes, hyphens
- * or joiners ("O\u2019Brien" is "obrien"), and nothing in brackets, no "Jr",
- * "III" or word with a digit.
+ * or joiners ("O\u2019Brien" is "obrien").
  */
 const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
-const comparedWords = (name: string) => name.normalize('NFKD').toLowerCase()
-  .replace(/\([^)]*\)/g, ' ')
+const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
   .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
-  .split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SUFFIXES.has(word) && !/\p{N}/u.test(word));
+  .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** A recorded name's own words: nothing in brackets, no "Jr", "III" or word with a digit. */
+const comparedWords = (name: string) => allWords(name.replace(/\([^)]*\)/g, ' '))
+  .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word));
 
 /** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
@@ -28,13 +29,14 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * letter ("Rowan S.") is read as a first name and an initial, and may be used.
  *
  * A guard against a slip, not a proof. It does not catch a surname typed alone,
- * half of a double surname, a last word that is one letter ("Malcolm X",
- * "Rowan Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
+ * half of a double surname, an email with no dot between the names, a last word
+ * that is one letter ("Malcolm X", "Rowan Sampleton V"), or a letter with no
+ * plain form typed as one ("\u00F8" as "o").
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const recorded = comparedWords(fullName);
   if (recorded.length === 0) return false;
-  const said = comparedWords(typed).join('');
+  const said = allWords(typed).join('');
   const reversed = /[,@]/.test(fullName);
   const [first, last] = [recorded[0], recorded[reversed ? 1 : recorded.length - 1]];
   if (recorded.length === 1) return said.includes(first);
