@@ -1122,7 +1122,7 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, and has no writer of the start day and no caller', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, a coach records the start day, and a staff-only read calls the outcome; no screen shows it (SIA-11)', () => {
   test('the stored gap is one the outcome adapter recognizes (rule 7, raised on energy); as main stores it, the adapter stops at the start day', async () => {
     const gap = await storedGap();
     const fed = (evaluationDay: string | null) => assessGapOutcome({
