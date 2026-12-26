@@ -1186,9 +1186,10 @@ export async function removeGuardianLink(params: {
      * `where organization_id = $1 and athlete_id = $2 for update` -- every
      * guardian of one athlete. Locking every athlete of one guardian here
      * would give two transactions overlapping sets acquired in opposite
-     * orders, which is a deadlock waiting for load. A transaction that takes
-     * exactly one row lock and waits on nothing else cannot be half of a
-     * deadlock cycle, so this locks precisely the row it is about to delete.
+     * orders, which is a deadlock waiting for load. So this locks precisely
+     * the row it is about to delete. By account it already holds the login row
+     * (above), so the order here is login, then links: a path that takes links
+     * and then a live login's row would cross it.
      *
      * WHAT THE LOCK CLOSES. Under READ COMMITTED each statement takes a fresh
      * snapshot, so the consent read below -- issued AFTER this lock is held --
