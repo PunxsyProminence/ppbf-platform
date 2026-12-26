@@ -35,6 +35,8 @@ jest.mock('@/src/server/pilot/http', () => ({
   ...jest.requireActual('@/src/server/pilot/http'),
   requirePrincipal: jest.fn(),
 }));
+// No name is confirmed here; nameForFamilies.pg.test.ts covers a confirmed one.
+jest.mock('@/src/server/pilot/nameForFamilies', () => ({ confirmedNamesForFamilies: jest.fn(async () => new Map()) }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;

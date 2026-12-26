@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { DELETE, GET } from './route';
+import { confirmedNamesForFamilies } from '@/src/server/pilot/nameForFamilies';
 import { endMentorship, getMentorshipAthleteIds, listMentorshipsForAthlete } from '@/src/server/pilot/achievements';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -23,6 +24,7 @@ jest.mock('@/src/server/pilot/http', () => ({
   requirePrincipal: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/nameForFamilies', () => ({ confirmedNamesForFamilies: jest.fn(async () => new Map()) }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn().mockResolvedValue(undefined) }));
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
@@ -207,6 +209,19 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
         false,
         true,
       ]);
+    });
+
+    test('is sent the name staff confirmed for the other child, on either side, exactly as confirmed', async () => {
+      as(role);
+      (confirmedNamesForFamilies as jest.Mock).mockResolvedValueOnce(new Map([
+        ['ath-other-1', 'Mo S.'], ['ath-other-2', 'Mel F.'], ['ath-own', 'Own E.'],
+      ]));
+      const text = await (await read()).text();
+      const { items } = JSON.parse(text);
+      expect(items.map((link: { mentor_name: string | null; mentee_name: string | null }) => [link.mentor_name, link.mentee_name]))
+        .toEqual([['Mo S.', 'Own Example'], ['Own Example', 'Mel F.']]);
+      expect(text).not.toMatch(/Mentor|Sampleton|Mentee|Fixturely|ath-other/);
+      expect((confirmedNamesForFamilies as jest.Mock).mock.calls[0][0]).toBe('org-a');
     });
 
     test('a role named in the request changes nothing: the role is the session\'s', async () => {

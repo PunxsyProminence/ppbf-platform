@@ -872,11 +872,10 @@ export async function listMentorshipsForAthlete(
  * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
  * athlete is denied other athlete records, a parent unrelated ones). So the
  * other child's athlete id is not sent, and neither is the coach's note on the
- * pairing. The other child's name is sent as null, whatever is recorded:
- * pilot.athletes keeps one full_name, which cannot say which word is the first
- * name, so no short form is worked out from it. Jason 2026-12-26: until staff
- * confirm a name for other families, "families see 'your partner' with no
- * name". The dates stay. The asked-about child's own id and name stay in
+ * pairing. The other child's recorded name is never sent. What is sent is the
+ * name staff confirmed for other families (confirmedNamesForFamilies), or null
+ * when none is confirmed: Jason 2026-12-26, "Until it is confirmed, families
+ * see 'your partner' with no name". The dates stay. The asked-about child's own id and name stay in
  * whichever columns are theirs, which is how the screen tells which side of
  * the pairing it is on.
  *
@@ -895,13 +894,17 @@ export interface FamilyMentorship {
   note: null;
 }
 
-export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMentorship {
+export function toFamilyMentorship(
+  row: Mentorship,
+  athleteId: string,
+  confirmedNames: ReadonlyMap<string, string>,
+): FamilyMentorship {
   return {
     mentorship_id: row.mentorship_id,
     mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
-    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : null,
+    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : (confirmedNames.get(row.mentor_athlete_id) ?? null),
     mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
-    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : null,
+    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : (confirmedNames.get(row.mentee_athlete_id) ?? null),
     started_on: row.started_on,
     ended_on: row.ended_on,
     note: null,

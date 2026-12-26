@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
+import NameForFamiliesField from '@/components/NameForFamiliesField';
 import TrackAssignmentControl from '@/components/TrackAssignmentControl';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
@@ -30,6 +31,9 @@ interface RosterAthlete {
   coach_id: string;
   created_at: string;
   updated_at: string;
+  /** The name staff confirmed for other families, or null. */
+  name_for_families: string | null;
+  name_for_families_confirmed_at: string | null;
 }
 
 interface CoachOption {
@@ -204,6 +208,8 @@ function normalizeRosterAthlete(row: unknown): RosterAthlete | null {
     coach_id: readString(record.coach_id),
     created_at: createdAt,
     updated_at: readString(record.updated_at),
+    name_for_families: readString(record.name_for_families) || null,
+    name_for_families_confirmed_at: readString(record.name_for_families_confirmed_at) || null,
   };
 }
 
@@ -1180,6 +1186,19 @@ function AthleteRecordsConsoleContent() {
                 </button>
               )}
             </form>
+
+            <NameForFamiliesField
+              key={JSON.stringify([selected.athlete_id, selected.full_name, selected.name_for_families, selected.name_for_families_confirmed_at])}
+              athleteId={selected.athlete_id}
+              recordedName={selected.full_name}
+              confirmedName={selected.name_for_families}
+              confirmedAt={selected.name_for_families_confirmed_at}
+              onDone={({ ok, message }) => {
+                setNotice(ok ? message : '');
+                setError(ok ? '' : message);
+                void load({ keepOnFailure: true });
+              }}
+            />
 
             {/* Lane FU2: what the gym's coaches wrote about this athlete,
                 for the organization admin (OD-2026-10-10-004 ruling 4). Keyed

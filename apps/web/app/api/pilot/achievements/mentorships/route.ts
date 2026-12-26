@@ -12,6 +12,7 @@ import {
 } from '@/src/server/pilot/achievements';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { confirmedNamesForFamilies } from '@/src/server/pilot/nameForFamilies';
 import { roleEquals } from '@/src/server/pilot/roleAlias';
 
 export const runtime = 'nodejs';
@@ -54,10 +55,10 @@ export async function GET(request: NextRequest) {
     // and parent -- gets toFamilyMentorship. The role is the session's, never
     // anything in the request.
     const wholeRow = MENTORSHIP_WRITER_ROLES.some((role) => roleEquals(principal.role, role));
-    return NextResponse.json({
-      ok: true,
-      items: wholeRow ? items : items.map((row) => toFamilyMentorship(row, athleteId)),
-    });
+    if (wholeRow) return NextResponse.json({ ok: true, items });
+    const paired = items.flatMap((row) => [row.mentor_athlete_id, row.mentee_athlete_id]);
+    const names = await confirmedNamesForFamilies(principal.organizationId, paired);
+    return NextResponse.json({ ok: true, items: items.map((row) => toFamilyMentorship(row, athleteId, names)) });
   } catch (error) {
     return jsonError(error);
   }
