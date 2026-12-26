@@ -35,6 +35,8 @@ let onSession: (call: number) => void;
 let onCreate: () => void;
 let onList: () => void;
 let hold: Promise<void> | null;
+let holdReply: Promise<void> | null;
+let holdSession: Promise<void> | null;
 let holdCounts: Promise<void> | null;
 let listFailures: number;
 
@@ -59,6 +61,8 @@ beforeEach(() => {
   onList = () => {};
   hold = null;
   holdCounts = null;
+  holdReply = null;
+  holdSession = null;
   listFailures = 0;
   Element.prototype.scrollIntoView = jest.fn();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -67,6 +71,7 @@ beforeEach(() => {
     if (init?.method === 'POST' && typeof init.body === 'string') posts.push({ url, body: JSON.parse(init.body) });
     if (url.includes('/api/pilot/auth/session')) {
       onSession(++sessionCalls);
+      if (holdSession) await holdSession;
       if (session === 'unreadable') throw new TypeError('Failed to fetch');
       if (session === 'error') return { ok: false, status: 503, json: async () => ME } as unknown as Response;
       if (session === 'null') return json(null);
@@ -88,6 +93,7 @@ beforeEach(() => {
       if (reply === '429') return status(429, null);
       if (reply === 'never-stored') throw new TypeError('Failed to fetch');
       const row = store(body);
+      if (holdReply) await holdReply;
       if (reply === 'stored-reply-lost') throw new TypeError('Failed to fetch');
       if (reply === 'stored-500') return status(500, { error: 'Internal server error' });
       if (reply === 'stored-unreadable') return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } } as unknown as Response;
@@ -740,6 +746,29 @@ test('an older board read that names a card changed since keeps the newer card a
   expect(cards()).toHaveLength(1);
   expect((cards()[0] as HTMLSelectElement).value).toBe('60');
 });
+
+test.each<[string, Reply]>([['the save', 'ok'], ['its reconciliation', 'stored-reply-lost']])(
+  'while %s is unresolved the board does not say it is empty',
+  async (what, how) => {
+    reply = how;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await openGoalForm();
+    expect(screen.getByText(/Nothing on the board yet/)).toBeTruthy();
+    if (what === 'the save') holdReply = held;
+    else onList = () => { onList = () => {}; holdSession = held; };
+    await pressCreate();
+    await settle();
+
+    expect(stored).toHaveLength(1);
+    expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+
+    holdSession = null;
+    await act(async () => { release(); });
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(cards()).toHaveLength(1);
+  },
+);
 
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {

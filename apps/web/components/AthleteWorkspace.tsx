@@ -5320,7 +5320,8 @@ export default function AthleteWorkspace() {
                 </div>
               )}
 
-              {!goalsLoading && smartGoals.length === 0 && ownWordsCount === 0 && !goalsError && (
+              {/* Nor while a save is out: the goal may be stored already. */}
+              {!goalsLoading && !isCreatingGoal && smartGoals.length === 0 && ownWordsCount === 0 && !goalsError && (
                 <div className={`${PANEL} text-center`}>
                   <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Nothing on the board yet. Put up one goal and we&apos;ll track it.</p>
                 </div>
