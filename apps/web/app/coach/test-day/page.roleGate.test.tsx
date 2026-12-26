@@ -324,3 +324,29 @@ test('a failed re-read of an empty roster says Not loaded, not "no athletes"', a
   expect(screen.queryByText(/No athletes/)).toBeNull();
   expect(screen.queryByText(KEPT)).toBeNull();
 });
+
+test('a save already waiting on its sign-in check sends nothing once the re-read is refused', async () => {
+  await renderTyped();
+  const answerRead = heldRead();
+  await hideAndShow();
+  holding = true;
+  held = [];
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  await answerRead(CHANGED());
+  expect(held).toHaveLength(2); // the press's check, then the read's
+
+  holding = false;
+  await act(async () => {
+    held.splice(0).forEach((release) => release()); // both name this coach
+  });
+  expect(saves).toHaveLength(0);
+  expect(window.sessionStorage).toHaveLength(0);
+  expectNoRoster();
+
+  await hideAndShow();
+  expect(height()).toHaveValue('151.4');
+  expect(screen.getByRole('alert')).toHaveTextContent('nothing was sent');
+  expect(saveButton()).toBeEnabled();
+});

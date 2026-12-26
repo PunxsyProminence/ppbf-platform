@@ -270,6 +270,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
   // owner succeeds, no athlete is named and nothing can be saved; what was typed stays in state.
   const [disowned, setDisowned] = useState(false);
   const roster = disowned ? null : lastRead;
+  // Counts those refusals, so a press already waiting on its sign-in check sends nothing after one.
+  const refusals = useRef(0);
   const [failed, setFailed] = useState(false);
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
@@ -333,7 +335,10 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           const answer = await readRoster(who).catch(() => null);
           const read = answer === 'sign-in-changed' ? null : answer;
           // Hidden at once, not after the sign-in is asked, and whatever that answers.
-          if (answer === 'sign-in-changed' && !superseded) setDisowned(true);
+          if (answer === 'sign-in-changed' && !superseded) {
+            refusals.current += 1;
+            setDisowned(true);
+          }
           // Asked once more before a good roster is given up for one lost answer.
           const signedIn = (await askSignedIn()) ?? (await askSignedIn());
           if (gone.current) return;
@@ -469,6 +474,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
     const record = (value: Pending | null) => {
       if (!gone.current || readPending(owner)[date]?.press === press) setPending(date, value);
     };
+    const refusedBefore = refusals.current;
     // Another tab may have signed someone else in: this form and its keys are not theirs to send.
     const signedIn = await askSignedIn();
     // Left while that was asked: someone else may be signed in by now, or the save made again.
@@ -483,6 +489,13 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       setBusy(false);
       if (signedIn) onOtherOwner(signedIn, ' Nothing was sent.');
       else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
+      return;
+    }
+    // The roster was refused while the check was out: these numbers are off the screen, so they are not sent.
+    if (refusals.current !== refusedBefore) {
+      record(before ?? null);
+      setBusy(false);
+      setMessage({ kind: 'refused', text: 'The signed-in account changed while saving, so nothing was sent. Check who is signed in, then press Save test day again.' });
       return;
     }
     const unknown = () => {
