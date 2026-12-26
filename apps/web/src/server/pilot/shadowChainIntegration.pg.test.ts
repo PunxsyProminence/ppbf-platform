@@ -11,7 +11,7 @@
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
  * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
- * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
+ * #2994 gave the start day its column and #3063 its write route and control (SIA-09). Their cases are ordinary assertions.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
@@ -1129,7 +1129,7 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
       gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data, evaluationDay, deliveredDay: null, readings: [],
     });
     // Past NOT_A_RULE_GAP and TARGET_MEASURE_NOT_IN_TRIGGER: the rule name and the evidence key agree between the two stages.
-    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day (nothing writes one, SIA-09).
+    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day yet (a coach records it later, since #3063).
     expect(fed(gap.detection_data?.evaluated_on as string)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['NOT_DELIVERED'] });
     // A gap with no stamp stops one step earlier. That is a gap confirmed before #2992: nothing is back-filled (U5 design 7.2).
     expect(fed(null)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
@@ -1147,16 +1147,16 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 
   test('the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
-    // SIA-09: the storage is on main since #2994. The finding stays open for the rest. The route that would write the
-    // column is not in the tree (pinned in shadowChainWiring.test.ts); a search by hand found no other code that writes
-    // it and no screen with the control (the report's SIA-09).
+    // SIA-09, closed: the storage is on main since #2994, and #3063 added the route that writes the column and the
+    // screen's control (pinned in shadowChainWiring.test.ts; the route's own database suite is
+    // gapStartDayRoute.pg.test.ts). This case checks the column only.
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
   });
 
-  // From here the test supplies what main still cannot: the start day (its column is on main since #2994 and nothing
-  // writes it, SIA-09) and a caller that reads the gap, the check-ins and the bar in force and passes them on (SIA-11).
+  // From here the test supplies two things itself: the start day (a coach records it since #3063, SIA-09) and the call
+  // that passes the gap, check-ins and bar in force on (the results read does that since #3062; no screen, SIA-11).
   // The evaluation day is the one the server stamped at confirm (since #2992, which closed SIA-08). The bar itself is
   // the app's: ratified through the route and read back by its own reader (both since #3003, which closed SIA-10 and
   // SIA-12). The suggestion was confirmed today; the work "starts" today.
