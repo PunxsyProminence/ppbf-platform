@@ -433,16 +433,25 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       return;
     }
     // The date input is disabled while a save is on its way, so `date` is the date sent.
-    // The key is stored at the press, before the sign-in is checked: a press left behind is still named.
+    // The key is stored at the press, before the sign-in is checked: a reload during the check still names it.
     const before = pending.current[date];
     const key = before?.key ?? newKey();
     const press = newKey();
     setPending(date, { key, uncertain: before?.uncertain ?? false, press });
     setBusy(true);
+    // Once this copy was left, a later copy may have pressed or settled this date: then it is not this press's to change.
+    const record = (value: Pending | null) => {
+      if (!gone.current || readPending(owner)[date]?.press === press) setPending(date, value);
+    };
     // Another tab may have signed someone else in: this form and its keys are not theirs to send.
     const signedIn = await askSignedIn();
     // Left while that was asked: someone else may be signed in by now, or the save made again.
-    if (gone.current) return;
+    // Nothing is sent. A page only hidden comes back with its state (React Activity), so it is released.
+    if (gone.current) {
+      record(before ?? null);
+      setBusy(false);
+      return;
+    }
     if (signedIn?.owner !== owner) {
       setPending(date, before ?? null);
       setBusy(false);
@@ -450,10 +459,6 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
       return;
     }
-    // Once this copy was left, a later copy may have pressed or settled this date: then it is not this press's to change.
-    const record = (value: Pending | null) => {
-      if (!gone.current || readPending(owner)[date]?.press === press) setPending(date, value);
-    };
     const unknown = () => {
       record({ key, uncertain: true, press });
       setMessage({

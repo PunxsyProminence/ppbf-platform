@@ -48,7 +48,7 @@ describe('createOrUpdateAthleteAccount', () => {
     expect(currentClient.query).toHaveBeenCalledTimes(3);
 
     const [selectSql, selectParams] = currentClient.query.mock.calls[0];
-    expect(selectSql).toContain('select organization_id from pilot.accounts');
+    expect(selectSql).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
     expect(selectParams).toEqual(['acct_1']);
 
     const [insertSql, insertParams] = currentClient.query.mock.calls[1];
@@ -116,7 +116,7 @@ describe('createOrUpdateAthleteAccount', () => {
     );
     // No membership write and no session revocation: the coach, or the other
     // child, keeps their sessions.
-    expect(currentClient.query).toHaveBeenCalledTimes(2);
+    expect(currentClient.query).toHaveBeenCalledTimes(3); // the read, the update, the read again
   });
 
   // OD-2026-09-29-002 item 4: the one-login-per-athlete constraint, under
@@ -168,6 +168,6 @@ describe('createOrUpdateAthleteAccount', () => {
 
     // The existence read only: nothing written.
     expect(currentClient.query).toHaveBeenCalledTimes(1);
-    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id from pilot.accounts');
+    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
   });
 });
