@@ -1520,36 +1520,39 @@ describe('Athlete Safety (lane AS-5)', () => {
 
         await openAthlete();
         await comeBack();
-        await asked[1].answer(200, 'cleared');
+        await comeBack();
+        await asked[2].answer(200, 'cleared');
         expect(badge()).toContain('cleared');
         // Three more, inside the 15 seconds after which an unanswered read changes the words by itself.
         for (let i = 0; i < 3; i += 1) await comeBack();
-        expect(asked.map((read) => read.athlete)).toEqual(Array(5).fill('ath-1'));
-        await asked[2].answer(status);
+        expect(asked.map((read) => read.athlete)).toEqual(Array(6).fill('ath-1'));
+        await asked[3].answer(status);
         expect(section().textContent).toMatch(refusal);
 
         await pick('ath-x');
-        expect(asked[5].athlete).toBe('ath-x');
+        expect(asked[6].athlete).toBe('ath-x');
         expect(section().textContent).not.toMatch(refusal);
         // Before the second athlete's own answer: the first one's late "cleared" is not shown under this name.
         await asked[0].answer(200, 'cleared');
         expect(badge() ?? '').not.toContain('cleared');
-        await asked[5].answer(200, 'pending');
+        await asked[6].answer(200, 'pending');
         const shown = section().textContent;
         expect(badge()).toContain('pending');
-        // After it: a late refusal for the first athlete changes nothing, and asks nothing.
-        await asked[3].answer(status);
+        // After it: a late "cleared" and a late refusal for the first athlete change nothing, and ask nothing.
+        await asked[1].answer(200, 'cleared');
         expect(section().textContent).toBe(shown);
-        expect(asked).toHaveLength(6);
+        await asked[4].answer(status);
+        expect(section().textContent).toBe(shown);
+        expect(asked).toHaveLength(7);
 
         // Back on the first athlete: only the read sent now counts, not one still out from before.
         await pick('ath-1');
-        expect(asked[6].athlete).toBe('ath-1');
-        await asked[4].answer(200, 'cleared');
+        expect(asked[7].athlete).toBe('ath-1');
+        await asked[5].answer(200, 'cleared');
         expect(badge() ?? '').not.toContain('cleared');
-        await asked[6].answer(200, 'not_cleared');
+        await asked[7].answer(200, 'not_cleared');
         expect(badge()).toContain('not cleared');
-        expect(asked).toHaveLength(7);
+        expect(asked).toHaveLength(8);
       });
 
       test('a hold lifted or expired by someone else leaves the open section', async () => {
