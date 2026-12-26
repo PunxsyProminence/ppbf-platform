@@ -1406,9 +1406,11 @@ describe('a listed goal that is not certainly the one sent', () => {
   });
 
   test('with the board unreadable too, no card is made from the form', async () => {
-    // Read once for the send; the board re-read after it fails.
-    onList = () => { listFailures = 1; };
-    await lostSend((body) => [{ ...body, metric: 'from another tab' }]);
+    await lostSend((body) => {
+      // Read once for the send; the board re-read after it fails.
+      onList = () => { listFailures = 1; };
+      return [{ ...body, metric: 'from another tab' }];
+    });
 
     nothingConfirmed();
     expect(cards()).toHaveLength(0);
