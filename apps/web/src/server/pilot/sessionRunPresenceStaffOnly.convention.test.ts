@@ -174,6 +174,7 @@ const TABLE_FILES = [
 // athlete, so a module importing it alone is held to this list too (#2987 review F9).
 const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
+  'app/api/pilot/coach/behaviour-double-read/route.ts',
   'app/api/pilot/coach/behaviour-keys/route.ts',
   'app/api/pilot/coach/behaviour-observations/route.ts',
   'app/api/pilot/coach/behaviour-patterns/route.ts',
