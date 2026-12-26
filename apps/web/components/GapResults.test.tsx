@@ -267,7 +267,8 @@ describe('not assessed (design 4.3)', () => {
     ['an outcome it does not know', result({ outcome: 'something_new' as GapOutcomeItem['outcome'] })],
     ['no reason', unassessed([])],
     ['a judged result with no checks', result({ checks: null })],
-    ['an inherited name as a check answer', result({ checks: { ...CHECKS, singleCase: { ...CHECKS.singleCase, verdict: 'constructor' as 'effect_supported' } } })],
+    ['an inherited name as Check 1’s answer', result({ checks: { ...CHECKS, singleCase: { ...CHECKS.singleCase, verdict: 'constructor' as 'effect_supported' } } })],
+    ['an inherited name as Check 2’s answer', result({ checks: { ...CHECKS, dualCriterion: { ...CHECKS.dualCriterion, verdict: 'constructor' as 'effect' } } })],
     ['a check answer it does not know', result({ checks: { ...CHECKS, singleCase: { ...CHECKS.singleCase, verdict: 'baseline_unstable' } } })],
   ])('%s: "Not assessed." and nothing else', async (_name, item) => {
     results = [items(item)];
@@ -541,7 +542,8 @@ describe('a start-day change', () => {
     writes = [{ status: 400, body: { error: 'words' } }];
     await show();
     days = [items(day({ start_day: null, change_pending: true })), items(day())];
-    results = ['hangs', after.reply];
+    // The first results read may have begun before that change ended, whatever it answers.
+    results = [items(result()), after.reply];
     await save();
     expect(section()).toHaveTextContent(/^Readings before and after$/);
     await pass(3_000);
@@ -754,6 +756,18 @@ describe('a start-day change', () => {
     days = [items(day({ start_day: null, change_pending: true })), items(day())];
     results = [items(withheld()), after.reply];
     await show();
+    await pass(3_000);
+    expect(said()).toEqual(['Reading...', 'Start day: December 5, 2026.']);
+    after.answer(items(result()));
+    await pass();
+    expect(section()).toHaveTextContent(HIGHER);
+  });
+
+  test('a change only the results read saw pending is not said to be pending once the start days are read again', async () => {
+    const after = later();
+    results = [items(withheld()), after.reply];
+    await show();
+    expect(said()).toEqual(['A start-day change is pending confirmation.', 'Start day: December 5, 2026.']);
     await pass(3_000);
     expect(said()).toEqual(['Reading...', 'Start day: December 5, 2026.']);
     after.answer(items(result()));

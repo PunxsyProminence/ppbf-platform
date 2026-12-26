@@ -131,7 +131,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   // Per gap, the first start-day read known to follow the definite answer to its last change (design section 3, item 2).
   const [settledBy, setSettledBy] = useState<Record<string, number>>({});
-  /** The number of the last start-day read put on screen. */
+  /** The number of the last start-day read that landed. */
   const landed = useRef(0);
   // Set once the session or the access behind the page is known to be gone: nothing is shown, read or sent after it.
   const [ended, setEnded] = useState<string | null>(null);
@@ -204,7 +204,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
       else if (items === 'refused') pending.current = false;
       const polling = pending.current;
-      if (check !== 'done' || items !== 'unread') landed.current += 1;
+      landed.current += 1;
       const number = landed.current;
       // Whatever closes a change that is pending in this read, only a later one can follow it.
       const open = Array.isArray(items) ? items.filter((item) => item.change_pending).map((item) => [item.gap_id, number + 1]) : [];
@@ -253,7 +253,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const setSave = (gapId: string, state: SaveState) => {
     if (!gone()) setSaves((current) => ({ ...current, [gapId]: state }));
   };
-  /** The change to this gap has its definite answer, and the last read put on screen began after it. */
+  /** The change to this gap has its definite answer, and the last read that landed began after it. */
   const setSettled = (gapId: string) => {
     const number = landed.current;
     // Never lower: that read may itself have found another change pending.
@@ -283,7 +283,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     // Without an applied change, the words are about whatever day the read brought back.
     const now = readBack?.find((entry) => entry.gap_id === gapId);
     const version = applied ?? (now && !now.change_pending ? now.start_day_version : undefined);
-    if (!gone()) setSettled(gapId);
+    setSettled(gapId);
     setSave(gapId, readBack || away()
       ? { phase: 'done', message, version, visit: away() ? null : visit.current }
       : { phase: 'held', message: UNSETTLED, check: true });
