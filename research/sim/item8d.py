@@ -70,6 +70,8 @@ def load_run(args, split: str, cells: list) -> dict:
         raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
     item8c.require_cells(f"{split}.json", "rule7", doc["results"], cells, (doc["null_reps"], doc["change_reps"]),
                          (run_d.WATCH_DAYS, run_d.CHANGE_DAYS))
+    if not all(report_8d.adds_up(r["tally"]) for r in doc["results"]):
+        raise SystemExit(f"{split}.json has a cell whose counts do not add up.")
     return doc
 
 

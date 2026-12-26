@@ -22,6 +22,27 @@ def within(tally: dict, what: str, days: int, k: int = TODAY) -> float:
     return sum(tally[f"first_{what}_{k}"][:days]) / tally["athletes"]
 
 
+def adds_up(t: dict) -> bool:
+    """The counts are ones a run can write: a list too short, a count too high or a wrong order is not."""
+    n, days, read = t["athletes"], t["days"], t["days"] - t["silent_days"]
+    if any(len(t[f]) != len(RATIOS) for f in ("load_days", "rule7_days", "rule6", "turned")):
+        return False
+    if not (0 <= t["never_read"] <= n and 0 <= t["down_days"] <= days and 0 <= read <= days):
+        return False
+    for k in range(len(RATIOS)):
+        first = [t[f"first_{what}_{k}"] for what in ("load", "rule7", "is7")]
+        if any(len(f) != t["watched"] or min(f) < 0 for f in first):
+            return False
+        load, rule7, is7 = map(sum, first)
+        if not (is7 <= rule7 <= load <= n - t["never_read"] and rule7 <= t["rule7_days"][k] <= t["load_days"][k] <= read
+                and t["turned"][k] == rule7 - is7 and load - rule7 <= t["rule6"][k] <= load
+                and load <= t["load_days"][k] and all(a <= b for a, b in zip(first[2], first[0]))):
+            return False
+        if k and not (t["load_days"][k] <= t["load_days"][k - 1] and t["rule7_days"][k] <= t["rule7_days"][k - 1]):
+            return False  # a higher ratio is reached on no more days
+    return True
+
+
 def mean(records: list, value) -> float:
     """Every cell weighs the same."""
     return sum(value(r["tally"]) for r in records) / len(records)

@@ -265,6 +265,34 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
             item8d.main([*tiny, "report"])
 
 
+def test_counts_that_no_run_can_write_are_refused(monkeypatch, tmp_path):
+    cell = {"sessions": 4, "load_cv": 0.5, "missing": 0.1, "phi": 0.3, "jump": 2.5, "worse": 1.0, "effect": 1.0}
+    good = run_d.run_chunk(("rule7", cell, 1, "test", 0, 60))[2]
+    assert report_8d.adds_up(good) and good["turned"][2] and sum(good["first_is7_2"])
+
+    def put(field, value, at=2):
+        return {**good, field: [value if i == at else x for i, x in enumerate(good[field])]}
+    n, days = good["athletes"], good["days"]
+    read = days - good["silent_days"]
+    loads, sevens = sum(good["first_load_2"]), sum(good["first_rule7_2"])
+    bad = [{**good, "never_read": n + 1}, {**good, "never_read": -1}, {**good, "down_days": days + 1}, {**good, "down_days": -1},
+           {**good, "silent_days": days + 1}, {**good, "silent_days": -1}, {**good, "turned": good["turned"][:3]},
+           {**good, "first_load_1": good["first_load_1"][:-1]}, put("first_load_2", n + 1, 9), put("first_rule7_2", -1, 0),
+           put("first_is7_2", n, 20), put("load_days", read + 1, 0), put("load_days", loads - 1, 3), put("rule7_days", sevens - 1),
+           put("rule7_days", good["load_days"][2] + 1), put("turned", good["turned"][2] + 1), put("rule6", loads + 1),
+           put("rule6", loads - sevens - 1), put("load_days", good["load_days"][1] + 1), put("rule7_days", good["rule7_days"][1] + 1)]
+    assert [i for i, tally in enumerate(bad) if report_8d.adds_up(tally)] == []
+    monkeypatch.setattr(item8d, "pins", lambda: {"head": "test", "code": ["same"]})
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    item8d.main([*tiny, "explore"])
+    doc = json.loads((tmp_path / "exploration.json").read_text())
+    doc["results"][0]["tally"]["down_days"] = -1
+    (tmp_path / "exploration.json").write_text(json.dumps(doc))
+    for command in ("confirm", "report"):
+        with pytest.raises(SystemExit, match="do not add up"):
+            item8d.main([*tiny, command])
+
+
 def test_a_run_and_a_benchmark_pin_the_code_and_use_the_processes_asked_for(monkeypatch, tmp_path):
     asked = []
     monkeypatch.setattr(item8d, "pins", lambda: asked.append("pins") or {"head": "pinned", "code": []})
