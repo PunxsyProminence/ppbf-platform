@@ -16,6 +16,17 @@ def name(variant) -> str:
     return f"{items}, {minimum}+ check-ins, {cut} points" + (" (today)" if tuple(variant) == TODAY else "")
 
 
+def adds_up(tally: dict) -> bool:
+    """The counts are ones a run can write: a list too short, a count too high or a wrong difference is not."""
+    fields = [tally[f] for f in ("soon", "late", "ever", "flag_days", "late_gained", "late_lost")]
+    if any(len(f) != len(VARIANTS) for f in fields) or len(tally["unread_days"]) != len(SETTINGS):
+        return False
+    today = tally["late"][VARIANTS.index(TODAY)]
+    return all(0 <= soon <= late <= ever <= tally["athletes"] and ever <= flag_days <= tally["days"] and min(gained, lost) >= 0
+               and gained - lost == late - today for soon, late, ever, flag_days, gained, lost in zip(*fields)
+               ) and all(0 <= unread <= tally["days"] for unread in tally["unread_days"])
+
+
 def rates(records: list) -> list:
     """Each variant's rates, in ``VARIANTS`` order, with every cell of a kind weighing the same."""
     null = [r for r in records if not r["cell"]["effect"]]

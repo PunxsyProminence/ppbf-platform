@@ -350,6 +350,42 @@ def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypat
     assert not (tmp_path / "confirmation.json").exists()
 
 
+def test_counts_that_no_run_can_write_are_refused(monkeypatch, tmp_path):
+    monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    item8c.main([*tiny, "explore"])
+    doc = json.loads((tmp_path / "exploration.json").read_text())
+    good = doc["results"][0]["tally"]
+    assert all(report_8c.adds_up(r["tally"]) for r in doc["results"])
+    n, days = good["athletes"], good["days"]
+
+    def put(field, value):
+        return {**good, field: [value, *good[field][1:]]}
+    bad = [put("ever", n + 1), put("soon", -1), put("soon", good["late"][0] + 1), put("late", good["ever"][0] + 1),
+           put("flag_days", days + 1), put("flag_days", good["ever"][0] - 1), put("late_gained", good["late_gained"][0] + 1),
+           {**put("late_gained", good["late_gained"][0] - good["late_lost"][0] - 1), "late_lost": [-1, *good["late_lost"][1:]]},
+           put("unread_days", days + 1), put("unread_days", -1), {**good, "late": good["late"][:-1]},
+           {**good, "unread_days": good["unread_days"] + [0]}]
+    assert not any(report_8c.adds_up(t) for t in bad)
+    (tmp_path / "exploration.json").write_text(json.dumps(
+        {**doc, "results": [{**doc["results"][0], "tally": bad[0]}, *doc["results"][1:]]}))
+    for command in ("select", "report"):
+        with pytest.raises(SystemExit, match="do not add up"):
+            item8c.main([*tiny, command])
+
+
+def test_confirm_needs_the_whole_selection_the_rule_makes(monkeypatch, tmp_path):
+    monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    item8c.main([*tiny, "explore"])
+    rule = {"result": "nothing proposed", "pick": None, "note": None, "beats_today": []}
+    monkeypatch.setattr(report_8c, "select", lambda records: rule)
+    (tmp_path / "selection.json").write_text(json.dumps({**rule, "result": "proposed", "code": ["same"], "head": "test"}))
+    with pytest.raises(SystemExit, match="not what the rule picks"):
+        item8c.main([*tiny, "confirm"])
+    assert not (tmp_path / "holdout.json").exists()
+
+
 def test_the_full_plan_passes_its_own_cell_check():
     p, records = item8c.plan("exploration", False), []
     for cell in sorted(run_c.cells(p["grid"]), key=lambda c: run_a.cell_key("wellness", c)):
