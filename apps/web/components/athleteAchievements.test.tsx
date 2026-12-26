@@ -286,13 +286,15 @@ describe('mentorship is visible from both ends', () => {
     mentorships = [
       { ...link, mentorship_id: 'm1', mentor_athlete_id: 'ath_1', mentor_name: 'Ada Rivera', mentee_athlete_id: null, mentee_name: null },
       { ...link, mentorship_id: 'm2', mentor_athlete_id: null, mentor_name: null, mentee_athlete_id: 'ath_1', mentee_name: 'Ada Rivera' },
+      // A closed pairing says the same words, with its two dates.
+      { ...link, ended_on: '2026-04-01', mentorship_id: 'm3', mentor_athlete_id: 'ath_1', mentor_name: 'Ada Rivera', mentee_athlete_id: null, mentee_name: null },
     ];
     await renderPanel({ audience });
     // Exact text of each row, less its "since" date: "Mentors" alone is inside other lines.
     const said = screen.getAllByRole('listitem')
-      .map((item) => (item.textContent ?? '').split('since')[0].trim())
+      .map((item) => (item.textContent ?? '').split(/since|(?=[A-Z][a-z]{2} \d)/)[0].trim())
       .filter((text) => /partner/i.test(text));
-    expect(said).toEqual(lines);
+    expect(said).toEqual([...lines, lines[0]]);
   });
 
   it('treats a closed pairing as history, never as a failure', async () => {

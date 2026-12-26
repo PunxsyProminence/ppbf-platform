@@ -4,9 +4,9 @@
 // athlete and parent, checks that the caller may read the athlete asked
 // about, and before the fix answered with the whole pairing row. That row
 // carries, for the OTHER child of the pairing: the athlete id, the full name,
-// and the coach's free-text note (MENTORSHIP_SELECT, achievements.ts). The family screen shows the
-// other child's name and the dates only (AthleteAchievements.tsx); it never
-// shows the note and uses the ids only to tell which side its own child is on.
+// and the coach's free-text note (MENTORSHIP_SELECT, achievements.ts). The family screen shows
+// the pairing and its dates (AthleteAchievements.tsx); it never shows the note
+// and uses the ids only to tell which side its own child is on.
 //
 // The audit left the name with the owner. He has since ruled (2026-12-24 and
 // 2026-12-26): a family sees no name for the other child until staff confirm

@@ -296,6 +296,13 @@ describe('confirming', () => {
     expect(await stored()).toEqual(NONE);
   });
 
+  test('a deleted athlete is refused, for the gym\'s own staff too', async () => {
+    await client.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, PARTNER]);
+    as('organization_admin');
+    expect((await confirm('Rowan S.')).status).toBeGreaterThanOrEqual(400);
+    expect(await stored()).toEqual(NONE);
+  });
+
   test('a blank takes the name away, and families see none again', async () => {
     as('coach');
     await confirm('Rowan S.');

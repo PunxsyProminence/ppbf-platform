@@ -875,9 +875,9 @@ export async function listMentorshipsForAthlete(
  * pairing. The other child's recorded name is never sent. What is sent is the
  * name staff confirmed for other families (confirmedNamesForFamilies), or null
  * when none is confirmed: Jason 2026-12-26, "Until it is confirmed, families
- * see 'your partner' with no name". The dates stay. The asked-about child's own id and name stay in
- * whichever columns are theirs, which is how the screen tells which side of
- * the pairing it is on.
+ * see 'your partner' with no name". The dates stay. The asked-about child's own
+ * name stays, and their own id in whichever column is theirs, which is how the
+ * screen tells which side of the pairing it is on.
  *
  * Named fields, never a spread (the contract familyRecordView.ts states): a
  * column a later change adds to the row reaches a family only if it is
