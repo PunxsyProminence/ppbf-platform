@@ -458,13 +458,15 @@ describe('a report filed under a session run is about an athlete marked present 
 });
 
 describe('a report after class (SWEEP-RACE-1; Overwatch 8093955153 Q1 A)', () => {
-  test.each(['completed', 'abandoned'])('under a run that is %s it is refused and nothing is written; filed against the day it saves', async (state) => {
+  // null: a run recorded after the fact, before live runs were tracked (always of a script).
+  test.each(['completed', 'abandoned', null])('under a run that is %s it is refused and nothing is written; filed against the day it saves', async (state) => {
     const runId = `run-bw-ended-${state}`;
     await db.query(
       `insert into pilot.session_script_runs
          (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
           run_state, started_at, ended_at)
-       values ($1, $2, null, null, $3, current_date, $4, now() - interval '1 hour', now())`,
+       values ($1, $2, case when $4::text is null then 'scr-bw-1' end, case when $4::text is null then 1 end, $3, current_date, $4::text,
+               case when $4::text is not null then now() - interval '1 hour' end, case when $4::text is not null then now() end)`,
       [ORG, runId, COACH, state],
     );
     await db.query(

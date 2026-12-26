@@ -154,7 +154,7 @@ afterEach(async () => { for (const release of [...held]) await release(); });
 
 /** True once `n` connections are waiting on a lock. */
 async function waiting(n: number): Promise<boolean> {
-  for (let asked = 0; asked < 200; asked += 1) {
+  for (let asked = 0; asked < 400; asked += 1) {
     const { rows } = await db.query<{ n: number }>(
       `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`,
     );
@@ -306,6 +306,34 @@ describe('the close is first: the save is told so, and nothing is written', () =
     await expect(save()).rejects.toMatchObject({ message: 'That session run has ended.', status: 400 });
     expect(await onRecord(run.runId)).toBe(0);
   });
+
+  // The same write arriving while the close is uncommitted: it waits, and saves. Also where the
+  // server's default isolation is stricter: each side sets READ COMMITTED itself.
+  test.each(['read committed', 'repeatable read'].flatMap((level) => ON_A_RECORD.map((kind) => [kind, level])))(
+    '%s that arrives while the close is still uncommitted still saves (server default %s)',
+    async (kind, level) => {
+      const run = await idleRun();
+      const save = await saveOf(kind, run);
+      await openWindow(run);
+      await db.query(`alter database ${DB} set default_transaction_isolation = '${level}'`);
+      await closePool();
+      try {
+        const hold = await holding('select 1 from pilot.behaviour_observations_windows where run_id = $1 for update', [run.runId]);
+        const sweep = runs.closeIdleSessionRuns(ORG);
+        expect(await waiting(1)).toBe(true);
+        const saving = outcome(save());
+        const saveWaited = await Promise.race([saving.then(() => false), waiting(2)]);
+        await hold.release();
+        expect(await sweep).toContain(run.runId);
+        expect(await saving).toBe('saved');
+        expect(await stateOf(run.runId)).toBe('abandoned');
+        expect(saveWaited).toBe(true);
+      } finally {
+        await db.query(`alter database ${DB} reset default_transaction_isolation`);
+        await closePool();
+      }
+    },
+  );
 
   // Finishing and correcting what was already recorded stay open after class (Q2 A).
   test.each(ON_A_RECORD)('%s on a record made before the close still saves', async (kind) => {

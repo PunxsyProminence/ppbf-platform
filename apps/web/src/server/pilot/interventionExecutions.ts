@@ -81,7 +81,7 @@ const SESSION_ENDED = 'That session run has ended.';
 async function holdLiveSession(client: PoolClient, organizationId: string, runId: string): Promise<void> {
   // READ COMMITTED, set and not assumed: a start that waited reads the session as it now stands.
   await client.query('set transaction isolation level read committed');
-  const run = await client.query<{ run_state: string }>(
+  const run = await client.query<{ run_state: string | null }>(
     'select run_state from pilot.session_script_runs where organization_id = $1 and run_id = $2 for share',
     [organizationId, runId],
   );
@@ -91,6 +91,8 @@ async function holdLiveSession(client: PoolClient, organizationId: string, runId
 /** Holds the session a record already belongs to, if any (a record never changes session). Ended or
  * not, it is never refused: finishing and correcting what was recorded stay open after class. */
 async function holdSessionOf(client: PoolClient, organizationId: string, executionId: string): Promise<void> {
+  // READ COMMITTED, set and not assumed: a write that waited for a close still saves.
+  await client.query('set transaction isolation level read committed');
   await client.query(
     `select run_id from pilot.session_script_runs
      where organization_id = $1

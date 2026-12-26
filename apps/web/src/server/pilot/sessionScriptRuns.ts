@@ -287,8 +287,9 @@ export async function closeIdleSessionRuns(
     // READ COMMITTED, set and not assumed: the settling statement must see what committed while the
     // lock below waited.
     await client.query('set transaction isolation level read committed');
-    // The run rows before anything else, in run order, so two sweeps cannot deadlock. FOR UPDATE and
-    // not the weaker lock an update takes: a new intervention's foreign key to the run waits for it.
+    // The run rows before anything else, in run order, so two sweeps cannot deadlock. FOR UPDATE, as
+    // every other lock on a run that is about to settle (lockRunRow): a new row whose foreign key
+    // names the run waits for it too, even from a writer that does not hold the run first.
     const held = await client.query<{ run_id: string }>(
       `select run_id
          from pilot.session_script_runs
