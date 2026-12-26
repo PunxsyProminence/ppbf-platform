@@ -27,6 +27,8 @@
 // A deleted GUARDIAN's login leaves the member list too (PEOPLE-DELETED-GUARDIAN-1);
 // one an admin deactivated stays, because the admin reactivates it on purpose
 // (OD-2026-09-30-004 d1). Deleted by the real deleteGuardianAccount, at the end.
+// With that row gone, the Consent page's Remove (removeGuardianLink by record)
+// is the way to unlink a deleted guardian from a child who stays.
 //
 // The deletion is the real deleteAthleteRecord, so the mark read here is the
 // one production writes.
@@ -78,6 +80,7 @@ jest.mock('./db', () => ({
 }));
 
 import { deleteAthleteRecord, deleteGuardianAccount } from './dataDeletion';
+import { checkGuardianMediaConsent } from './guardianConsent';
 import { listShadowLibraryReviewQueue } from './shadowLibrary';
 import {
   createOrUpdateMicrosoftStaffAccount,
@@ -544,5 +547,121 @@ describe('a deleted guardian login and a deactivated one', () => {
     const shown = await listed();
     expect(shown).not.toContain(GONE_ACCOUNT);
     expect(shown).toEqual(expect.arrayContaining([LIVE_ACCOUNT, EX_ATHLETE_COACH]));
+  });
+});
+
+describe('unlinking a deleted guardian by record, from a child who stays', () => {
+  const CO = 'PAR-DSR-CO';
+  const KIDS = ['ATH-DSR-K1', 'ATH-DSR-K2', 'ATH-DSR-K3', 'ATH-DSR-K4'];
+  const [NO_ANSWER, WITHDRAWN, PHOTO_ONLY, SIGNED] = KIDS;
+  const PEOPLE_PAGE = /has a login\. Remove the link from their account on the People page/;
+  const remove = (parentId: string, athleteId: string, organizationId = ORG) =>
+    removeGuardianLink({ organizationId, parentId, athleteId });
+  const linked = async (athleteId: string) => (await activeClient!.query<{ parent_id: string }>(
+    'select parent_id from pilot.guardian_links where organization_id = $1 and athlete_id = $2 order by parent_id',
+    [ORG, athleteId],
+  )).rows.map((row) => row.parent_id);
+
+  beforeAll(async () => {
+    const q = (sql: string, params: unknown[]) => activeClient!.query(sql, params);
+    for (const kid of KIDS) {
+      await q(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+           emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, $2, '2014-05-06', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [ORG, kid, COACH],
+      );
+    }
+    // [login, records, children on every record]
+    for (const [account, parents, kids] of [
+      ['acct-dsr-co', [CO], KIDS],
+      ['acct-dsr-gone', ['PAR-DSR-GONE'], KIDS],
+      ['acct-dsr-gone-one', ['PAR-DSR-GONE-ONE'], [NO_ANSWER]],
+      ['acct-dsr-gone-two', ['PAR-DSR-GONE-2A', 'PAR-DSR-GONE-2B'], [NO_ANSWER, SIGNED]],
+      ['acct-dsr-on', ['PAR-DSR-ON'], [NO_ANSWER, SIGNED]],
+      ['acct-dsr-off', ['PAR-DSR-OFF'], [NO_ANSWER, SIGNED]],
+    ] as const) {
+      await q(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, login_email)
+         values ($1, 'parent', $2, 'microsoft', $3, $1 || '@gym.test')`,
+        [account, ORG, account !== 'acct-dsr-off'],
+      );
+      for (const parent of parents) {
+        await q(`insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, $2, $3, $2)`, [ORG, parent, account]);
+        for (const kid of kids) {
+          await q(
+            `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+             values ($1, $2, $3, 'parent')`,
+            [ORG, parent, kid],
+          );
+        }
+      }
+    }
+    for (const [kid, status, coversVideo] of [
+      [WITHDRAWN, 'withdrawn', true],
+      [PHOTO_ONLY, 'signed', false],
+      [SIGNED, 'signed', true],
+    ] as const) {
+      await q(
+        `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name,
+           signed_by_role, signed_at, consent_version, status, covers_video)
+         values ($1, gen_random_uuid(), $2, 'PAR-DSR-GONE', 'photo_media', 'Made Up', 'guardian', now(), 'v1', $3, $4)`,
+        [ORG, kid, status, coversVideo],
+      );
+    }
+    for (const account of ['acct-dsr-gone', 'acct-dsr-gone-one', 'acct-dsr-gone-two']) {
+      await deleteGuardianAccount({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG }, account, 'Family moved away');
+    }
+    // Every child stays: the co-guardian is live.
+    const kids = await q('select 1 from pilot.athletes where athlete_id = any($1::text[]) and deleted_at is null', [KIDS]);
+    expect(kids.rowCount).toBe(KIDS.length);
+  });
+
+  test.each([['live', 'PAR-DSR-ON'], ['deactivated', 'PAR-DSR-OFF']])('a %s guardian is still sent to the People page', async (_name, parent) => {
+    await expect(remove(parent, NO_ANSWER)).rejects.toThrow(PEOPLE_PAGE);
+    expect(await linked(NO_ANSWER)).toContain(parent);
+  });
+
+  test('refused while the deleted guardian\'s consent stands withdrawn', async () => {
+    await expect(remove('PAR-DSR-GONE', WITHDRAWN)).rejects.toThrow(/has withdrawn media consent/);
+    expect(await linked(WITHDRAWN)).toContain('PAR-DSR-GONE');
+  });
+
+  test.each([
+    ['by record', { parentId: 'PAR-DSR-GONE' }],
+    ['by login', { accountId: 'acct-dsr-gone' }],
+  ])('refused %s while the deleted guardian\'s choice stands photo-only', async (_name, guardian) => {
+    await expect(removeGuardianLink({ organizationId: ORG, athleteId: PHOTO_ONLY, ...guardian })).rejects.toThrow(/photos only/);
+    expect(await linked(PHOTO_ONLY)).toContain('PAR-DSR-GONE');
+  });
+
+  test('refused for the last live child, as by login', async () => {
+    await expect(remove('PAR-DSR-GONE-ONE', NO_ANSWER)).rejects.toThrow(/only athlete this guardian is linked to/);
+    await expect(
+      removeGuardianLink({ organizationId: ORG, accountId: 'acct-dsr-gone-one', athleteId: NO_ANSWER }),
+    ).rejects.toThrow(/only athlete this guardian is linked to/);
+  });
+
+  test('another gym cannot reach the record', async () => {
+    await expect(remove('PAR-DSR-GONE', NO_ANSWER, OTHER_ORG)).rejects.toThrow(/no guardian record with that id/);
+  });
+
+  test('a deleted login holding two records loses both links to the child, as by login', async () => {
+    await expect(remove('PAR-DSR-GONE-2B', NO_ANSWER)).resolves.toEqual({
+      parentId: 'PAR-DSR-GONE-2A', parentIds: ['PAR-DSR-GONE-2A', 'PAR-DSR-GONE-2B'], athleteId: NO_ANSWER,
+    });
+    // Two records, one child left: still the last one.
+    await expect(remove('PAR-DSR-GONE-2B', SIGNED)).rejects.toThrow(/only athlete this guardian is linked to/);
+  });
+
+  test('removed when nothing stands in the way, and the consent check then asks only who remains', async () => {
+    expect((await checkGuardianMediaConsent(ORG, SIGNED)).guardianIds).toContain('PAR-DSR-GONE');
+    await expect(remove('PAR-DSR-GONE', SIGNED)).resolves.toEqual({ parentId: 'PAR-DSR-GONE', athleteId: SIGNED });
+    expect((await checkGuardianMediaConsent(ORG, SIGNED)).guardianIds).not.toContain('PAR-DSR-GONE');
+
+    await expect(remove('PAR-DSR-GONE', NO_ANSWER)).resolves.toEqual({ parentId: 'PAR-DSR-GONE', athleteId: NO_ANSWER });
+    expect((await checkGuardianMediaConsent(ORG, NO_ANSWER)).guardianIds.sort()).toEqual(
+      [CO, 'PAR-DSR-GONE-ONE', 'PAR-DSR-OFF', 'PAR-DSR-ON'].sort(),
+    );
   });
 });

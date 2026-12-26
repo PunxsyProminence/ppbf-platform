@@ -1033,6 +1033,17 @@ export async function assertGuardianLoginProvisionable(params: {
   }
 }
 
+interface GuardianRecordRow {
+  parent_id: string;
+  account_id: string | null;
+  login_deleted: boolean;
+}
+
+const GUARDIAN_RECORD_SQL = `select p.parent_id, p.account_id, coalesce(${accountDeletedSql('a')}, false) as login_deleted
+   from pilot.parents p
+   left join pilot.accounts a on a.account_id = p.account_id
+  where p.organization_id = $1`;
+
 /**
  * Removes one guardian-to-athlete link.
  *
@@ -1060,6 +1071,10 @@ export async function removeGuardianLink(params: {
    * below still protects them. A paper-only guardian signs in to nothing, so
    * removing their only link strands nobody, and that rule does not apply;
    * the withdrawn-consent refusal does, unchanged.
+   *
+   * Also taken for a record whose login is DELETED: the People page no longer
+   * lists that login. It is then handled exactly as if named by account, every
+   * record of the login and the last-link rule included.
    */
   parentId?: string;
 }): Promise<{ parentId: string; parentIds?: string[]; athleteId: string }> {
@@ -1077,14 +1092,8 @@ export async function removeGuardianLink(params: {
 
   return withTransaction(async (client) => {
     const parentRows = paperParentId
-      ? await client.query<{ parent_id: string; account_id: string | null }>(
-        'select parent_id, account_id from pilot.parents where organization_id = $1 and parent_id = $2',
-        [organizationId, paperParentId],
-      )
-      : await client.query<{ parent_id: string; account_id: string | null }>(
-        'select parent_id, account_id from pilot.parents where organization_id = $1 and account_id = $2',
-        [organizationId, accountId],
-      );
+      ? await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.parent_id = $2`, [organizationId, paperParentId])
+      : await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.account_id = $2`, [organizationId, accountId]);
 
     if (parentRows.rowCount === 0) {
       throw new Error(
@@ -1093,13 +1102,19 @@ export async function removeGuardianLink(params: {
           : 'Not found: this account holds no guardian record in your organization',
       );
     }
-    if (paperParentId && parentRows.rows[0].account_id !== null) {
+    const recordAccountId = parentRows.rows[0].account_id;
+    // Only an explicit yes: anything else keeps the refusal below.
+    const loginDeleted = parentRows.rows[0].login_deleted === true;
+    if (paperParentId && recordAccountId !== null && !loginDeleted) {
       throw new Error(
         'Forbidden: this guardian has a login. Remove the link from their account on the People page, where the rule against leaving an account that sees nothing applies.',
       );
     }
 
-    const parentIds = parentRows.rows.map((row) => row.parent_id);
+    const guardianRecords = paperParentId && recordAccountId !== null
+      ? await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.account_id = $2`, [organizationId, recordAccountId])
+      : parentRows;
+    const parentIds = guardianRecords.rows.map((row) => row.parent_id);
 
     /*
      * A link to a deleted athlete is neither offered nor counted. It is not
@@ -1218,9 +1233,10 @@ export async function removeGuardianLink(params: {
     // Every target is checked before anything is deleted: a withdrawal on
     // either record refuses the whole removal.
     let withdrawn = false;
+    let photoOnly = false;
     for (const each of targets) {
-      const currentConsent = await client.query<{ status: string }>(
-        `select status
+      const currentConsent = await client.query<{ status: string; covers_video: boolean }>(
+        `select status, covers_video
            from pilot.waivers
           where organization_id = $1 and athlete_id = $2 and parent_id = $3 and waiver_type = $4
           order by created_at desc
@@ -1231,6 +1247,7 @@ export async function removeGuardianLink(params: {
         withdrawn = true;
         break;
       }
+      photoOnly ||= currentConsent.rows[0]?.covers_video === false;
     }
 
     if (withdrawn) {
@@ -1242,6 +1259,15 @@ export async function removeGuardianLink(params: {
       );
     }
 
+    // A deleted guardian's photo-only choice keeps restricting the child, as a
+    // withdrawal does (OD-2026-10-05-023), so unlinking must not drop it.
+    if (loginDeleted && photoOnly) {
+      throw new Error(
+        'Forbidden: this deleted guardian allowed photos only for this athlete. Their choice still protects the '
+        + 'athlete after the deletion, and removing the link would drop it.',
+      );
+    }
+
     // A guardian with no login signs in to nothing, so the last link is not
     // protecting anyone; a paper-only record may be unlinked entirely. The
     // pilot.parents row itself stays: pilot.waivers.parent_id references it
@@ -1249,7 +1275,7 @@ export async function removeGuardianLink(params: {
     // Counted in ATHLETES, not link rows: a login reaching its only child
     // through two records holds two rows and still only one child (GUARDREC-1).
     const linkedAthletes = new Set(links.rows.map((row) => row.athlete_id));
-    if (linkedAthletes.size === 1 && !paperParentId) {
+    if (linkedAthletes.size === 1 && recordAccountId !== null) {
       throw new Error(
         'Forbidden: this is the only athlete this guardian is linked to, and removing it would leave an account that signs in and sees nothing. Link them to the correct athlete first, then remove this one.',
       );
@@ -1338,6 +1364,11 @@ export async function listOrganizationMembers(
               where deleted_athlete.organization_id = om.organization_id
                 and deleted_athlete.athlete_id = a.athlete_id
                 and deleted_athlete.deleted_at is not null)))
+       -- A deleted guardian's login leaves the list too: it waits for the
+       -- retention purge. One an admin deactivated stays, because the admin
+       -- reactivates it on purpose (OD-2026-09-30-004 d1). A deleted staff
+       -- login is not decided here.
+       and not (om.role = 'parent' and ${accountDeletedSql('a')})
        ${athleteRowsSql}
      order by
        case om.role

@@ -272,7 +272,9 @@ test("the admin's staff read carries the name on every guardian's row and on no 
   const { members } = JSON.parse(text) as { members: Row[] };
 
   const guardians = members.filter((row) => row.role === 'parent');
-  expect(guardians).toHaveLength(20);
+  expect(guardians).toHaveLength(19);
+  // A deleted guardian's login is not listed at all (PEOPLE-DELETED-GUARDIAN-1).
+  expect(text).not.toContain('acct-deleted');
   for (const row of guardians) {
     expect(row.guardian_recorded_name).toBe(NAMES_AT_A[row.account_id as keyof typeof NAMES_AT_A] ?? null);
   }
@@ -300,7 +302,8 @@ test("the platform staff read, on the same gym, lists the guardians and holds no
   const text = await response.text();
   const { members } = JSON.parse(text) as { members: Row[] };
 
-  expect(members.filter((row) => row.role === 'parent')).toHaveLength(20);
+  expect(members.filter((row) => row.role === 'parent')).toHaveLength(19);
+  expect(text).not.toContain('acct-deleted');
   expect(text).not.toContain('guardian_recorded_name');
   const recorded = await client.query<{ full_name: string }>('select trim(full_name) as full_name from pilot.parents');
   // The id typed as a name is that account's own id in another case; blank is nothing.
