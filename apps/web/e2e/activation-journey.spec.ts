@@ -7,7 +7,7 @@ import { installPilotApi } from './support/signIn';
 
    `grep -rln "activat" apps/web/e2e/` returned nothing before this file. That
    is a gap with a particular shape: activation is the ONLY way a new athlete
-   gets into the product. createAthleteAccount inserts pin_hash null and
+   gets into the product. provisionAthleteActivation inserts pin_hash null and
    active_flag false, so until a one-time code is redeemed at /activate the
    account cannot sign in at all. The first thing every athlete does was the
    one journey no browser test walked.
