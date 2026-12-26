@@ -354,10 +354,29 @@ export default function ProfileSettings() {
       {/* ----------------------------------------------------- RING NAME -- */}
       <section className={PANEL} aria-labelledby="ring-heading">
         <h2 id="ring-heading" className={HEADING}>Your ring name</h2>
+        {/* Says what the server does. Who sees it: resolveRelationship and
+            decideRingName (an administrator sees an adult's, not a minor's; a
+            guardian's link ends at 18). Who else takes it down: POST
+            /api/pilot/profile/nickname/clear. Staff and parents have no coach
+            or guardian relationship, so only a gym administrator can for them.
+            When it is not known which the caller is, neither is said. No lock
+            length is promised: removing your own name lifts it (clearNickname). */}
         <p className={HELP}>
-          What the gym calls you. Your coaches and your guardians can see it. It never appears
-          on a public page or in front of another family. Your coach or an administrator can
-          clear it, and if they do you will need to talk to them before setting a new one.
+          What the gym calls you.{' '}
+          {settings.has_athlete_record === true
+            && 'Coaches at your gym can see it. While you are under 18, so can a parent or '
+              + 'guardian linked to you; once you are 18 they cannot, and gym administrators '
+              + 'can. It never appears on a public page or in front of another family. '}
+          {settings.has_athlete_record === false
+            && 'Gym coaches, staff and administrators can see it. If you coach, so can the '
+              + 'athletes you are coach of record for, and the guardians of those under 18. '
+              + 'It never appears on a public page. '}
+          You can remove your own ring name with Clear it.
+          {settings.has_athlete_record === true
+            && ' Someone else can also take it down: any coach at the gym, a gym administrator '
+              + 'or, while you are under 18, a parent or guardian linked to you.'}
+          {settings.has_athlete_record === false
+            && ' The only other person who can take it down is a gym administrator.'}
         </p>
         <label className="field">
           <span className="sr-only">Ring name</span>
@@ -434,6 +453,9 @@ export default function ProfileSettings() {
       </section>
 
       {/* ----------------------------------------------------- PROGRAMME -- */}
+      {/* A staff member's own card carries no program line (FightCard,
+          PrintableFightCard), so a choice made here would show nowhere. */}
+      {!card?.staffOwnCard && (
       <section className={PANEL} aria-labelledby="programme-heading">
         <h2 id="programme-heading" className={HEADING}>Your program</h2>
         <p className={HELP}>
@@ -455,6 +477,7 @@ export default function ProfileSettings() {
           ))}
         </div>
       </section>
+      )}
 
       {/* -------------------------------------------------- EMAIL ALERTS -- */}
       {/* Staff, parents and adult athletes; it renders nothing for anyone else (EM-2, EM-2b-3). */}

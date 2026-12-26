@@ -30,13 +30,18 @@ export default function SleepTrend({ items, heading }: { items: readonly SleepTr
       ) : (
         <ul className="space-y-[var(--s1)]">
           {items.map((item) => (
+            /* The words on one line, wrapping whole when the panel is narrow, and
+               the bar on its own full-width line. Fixed side columns could not
+               hold the kiosk's .t-data size: the date broke and "not answered"
+               ran to the panel edge (UI walk 2026-12-23, U-12). Every bar keeps
+               the same track, so the lengths still compare. */
             <li
               key={item.checked_in_on}
-              className="grid grid-cols-[7rem_1fr_6.5rem] items-center gap-[var(--s2)]"
+              className="flex flex-wrap items-baseline justify-between gap-x-[var(--s3)] gap-y-[var(--s1)]"
               style={{ fontSize: 'var(--t-sm)' }}
             >
-              <span className="t-data">{formatCalendarDay(item.checked_in_on)}</span>
-              <span aria-hidden="true" className="block h-[0.5rem] rounded-[var(--r-sm)] bg-[rgba(0,0,0,.28)]">
+              <span className="t-data whitespace-nowrap">{formatCalendarDay(item.checked_in_on)}</span>
+              <span aria-hidden="true" className="order-last block h-[0.5rem] basis-full rounded-[var(--r-sm)] bg-[rgba(0,0,0,.28)]">
                 {item.sleep_hours !== null && (
                   <span
                     className="block h-full rounded-[var(--r-sm)] bg-[color:var(--bone-400)]"
@@ -44,7 +49,7 @@ export default function SleepTrend({ items, heading }: { items: readonly SleepTr
                   />
                 )}
               </span>
-              <span className={item.sleep_hours === null ? 't-data text-[color:var(--bone-400)]' : 't-data'}>
+              <span className={`t-data whitespace-nowrap${item.sleep_hours === null ? ' text-[color:var(--bone-400)]' : ''}`}>
                 {item.sleep_hours === null ? 'not answered' : `${item.sleep_hours} hours`}
               </span>
             </li>

@@ -2114,24 +2114,6 @@
     var(--brass-200) 0%, var(--brass-300) 58%, var(--brass-400) 100%);
 }
 
-/* The role plate keeps its PATINA metal on purpose. Patina is the workaday
-   hardware of this system and role is identity, not a safety claim (Laws 1 and
-   2); the reference's nameplate look is added as rivets through the ends
-   rather than by promoting the plate to polished brass, which would put an
-   identity chip on the same metal as the primary action. */
-.ge-scheduler .mat-brass--patina {
-  border-radius: 3px;
-  background-image:
-    radial-gradient(circle at 9px 50%,
-      var(--patina-100) 0 1.4px, var(--patina-700) 1.4px 2.7px, transparent 3px),
-    radial-gradient(circle at calc(100% - 9px) 50%,
-      var(--patina-100) 0 1.4px, var(--patina-700) 1.4px 2.7px, transparent 3px),
-    linear-gradient(158deg,
-      var(--patina-900) 0%,  var(--patina-500) 16%, var(--patina-100) 32%,
-      var(--patina-300) 48%, var(--patina-700) 66%, var(--patina-500) 82%,
-      var(--patina-900) 100%);
-}
-
 /* ---- The field panels ---------------------------------------------------
    The reference's field is deliberately quiet: one uniform dark plane. The
    panels therefore sit a hair above the board rather than becoming a second
@@ -3270,9 +3252,9 @@
    `--plate` / `.room::after` is a locked room inventory with its own guard.
 
    WHAT THIS DELIBERATELY DOES NOT FIX is recorded on the PR with its own
-   numbers: the brass `.stamp--flat`, the `.mat-brass--patina` role plaque on
-   /schedule and the active tab plaque are dark-on-brass or brass-on-brass by
-   design, and no rung of any ramp in this system clears 4.5:1 on them. Those
+   numbers: the brass `.stamp--flat` and the active tab plaque are
+   dark-on-brass or brass-on-brass by design, and no rung of any ramp in this
+   system clears 4.5:1 on them. Those
    are a look-versus-threshold conflict for the visual owner to decide, not a
    number to win by quietly repainting an approved plaque.
 

@@ -2010,9 +2010,11 @@ export default function SchedulerPage() {
               Members register for classes and ask for individual coaching; coaches schedule and cover classes and take the register; parents review.
             </p>
             <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
-              {/* Role is identity, not a safety claim, so it wears patina brass
-                  rather than any rung of the status ladder (Laws 1 and 2). */}
-              <span className="mat-brass--patina inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] px-[var(--s4)] font-mono text-[length:var(--t-xs)] uppercase tracking-[0.14em] text-[color:var(--hide-950)]">
+              {/* Role is identity, not a safety claim, so it wears a patina brass
+                  rim rather than any rung of the status ladder (Laws 1 and 2).
+                  The words stand on solid dark leather: no ink reads at 4.5:1
+                  across the patina gradient (UI walk 2026-12-23, U-20). */}
+              <span className="inline-flex min-h-[var(--s6)] items-center rounded-[var(--r-sm)] border-2 border-[color:var(--patina-300)] bg-[var(--hide-950)] px-[var(--s4)] font-mono text-[length:var(--t-md)] uppercase tracking-[0.14em] text-[color:var(--bone-100)]">
                 Role: {role ? roleWords(role) : 'loading'}
               </span>
               {roleCanOverrideAttendance(role) ? (
