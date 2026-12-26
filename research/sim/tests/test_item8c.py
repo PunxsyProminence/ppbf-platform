@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import item8c  # noqa: E402
-from ppbf_sim import day_series, report_8c, run_a, run_c, wellness_trend  # noqa: E402
+from ppbf_sim import day_series, report_8c, run_a, run_c, synth, wellness_trend  # noqa: E402
 
 TODAY = run_c.VARIANTS.index(run_c.TODAY)
 
@@ -31,6 +31,19 @@ def test_check_ins_come_at_the_asked_rate_with_whole_answers():
     assert {r["energy"] for r in record} == {r["soreness"] for r in record} == {1, 2, 3, 4, 5}
 
 
+def test_the_two_items_are_independent_and_spread_as_asked():
+    def spread(points, item="energy"):
+        values = [r[item] for r in day_series.check_ins(random.Random(4), 40000, 7, 0.0, points)]
+        mean = sum(values) / len(values)
+        return mean, sum((v - mean) ** 2 for v in values) / len(values), values
+    (e_mean, e_var, energy), (s_mean, s_var, soreness) = spread(0.7), spread(0.7, "soreness")
+    assert abs(e_mean - 3) < 0.03 and abs(s_mean - 3) < 0.03  # centred on 3
+    # Whole answers of a 0.7 SD normal: its variance plus a twelfth, less a little for the ends at 1 and 5.
+    assert abs(e_var - 0.57) < 0.03 and abs(s_var - 0.57) < 0.03 and spread(1.3)[1] > 1.3
+    both = sum((a - e_mean) * (b - s_mean) for a, b in zip(energy, soreness)) / len(energy)
+    assert abs(both) < 0.02
+
+
 def test_phi_is_the_correlation_at_the_8a_reading_gap():
     values = [r["energy"] for r in day_series.check_ins(random.Random(2), 60000, 7, 0.6, 1.0)]
     mean = sum(values) / len(values)
@@ -40,6 +53,7 @@ def test_phi_is_the_correlation_at_the_8a_reading_gap():
         return sum((a - mean) * (b - mean) for a, b in pairs) / len(pairs)
     # The phi at 7/3 days is between the correlations at 2 and 3 days (rounding to whole answers lowers both a little).
     assert corr(3) / corr(0) < 0.6 < corr(2) / corr(0) + 0.03
+    assert day_series.READING_GAP_DAYS == 7 / 3
 
 
 def test_a_change_moves_each_item_its_own_bad_way_from_its_day_only():
@@ -87,6 +101,17 @@ def test_tally_counts_first_flag_days_and_unread_days():
     assert (tally["soon"][TODAY], tally["late"][TODAY], tally["ever"][TODAY], tally["flag_days"][TODAY]) == (0, 1, 1, 2)
     assert tally["ever"][TODAY + 1] == 0 and tally["ever"][TODAY - 1] == 1  # 1.25 and 0.75 points
     assert tally["unread_days"] == [6] * 9 and tally["days"] == 84
+    edge = run_c.new_tally(84)
+    run_c.add_athlete(edge, [quiet] * 14 + [high] + [quiet] * 69)
+    assert (edge["late"][TODAY], edge["ever"][TODAY]) == (0, 1)  # day 15 is not within 14
+
+
+def test_tally_counts_where_a_variant_and_todays_rule_differ():
+    tally = run_c.new_tally(14)
+    for points in (0.8, 1.0, None):  # 0.75 alone; 0.75 and today's; nobody
+        run_c.add_athlete(tally, [[points] * 9] * 14)
+    assert tally["late"][:3] == [2, 1, 0]
+    assert tally["late_gained"][:3] == [1, 0, 0] and tally["late_lost"][:3] == [0, 0, 1]
 
 
 def _tasks():
@@ -102,21 +127,50 @@ def test_results_do_not_depend_on_order_or_processes():
     assert changed["late"][TODAY] > unchanged["late"][TODAY]
 
 
+def test_every_chunk_draws_its_own_athletes():
+    cell = run_c.null_cells(run_c.TINY_GRID)[0]
+    one, two = (run_c.run_chunk(("wellness", cell, 1, "test", chunk, 40))[2] for chunk in (0, 1))
+    assert one != two
+
+
 def test_a_change_starts_on_the_first_watched_day(monkeypatch):
     asked = []
     real = day_series.check_ins
     monkeypatch.setattr(day_series, "check_ins", lambda *args: asked.append(args[1:]) or real(*args))
+    days = []
+    read = run_c.read_day
+    monkeypatch.setattr(run_c, "read_day", lambda record, today: days.append(today) or read(record, today))
     for cell in ({"effect": 0.0}, {"effect": 1.5, "changed": "energy"}, {"effect": 1.5, "changed": "both"}):
         run_c.run_chunk(("wellness", {"per_week": 3, "phi": 0.3, "spread": 1.0, **cell}, 1, "test", 0, 1))
     assert asked == [(119, 3, 0.3, 1.0, None, 35), (49, 3, 0.3, 1.0, {"energy": 1.5}, 35),
                      (49, 3, 0.3, 1.0, {"energy": 1.5, "soreness": 1.5}, 35)]
+    assert days == [*range(35, 119), *range(35, 49), *range(35, 49)]
 
 
-def test_the_full_grid_is_the_pre_registered_one():
+def test_the_full_run_is_the_pre_registered_one():
+    assert run_c.GRID == {"per_week": [2, 3, 5], "phis": [0.0, 0.3, 0.6], "spreads": [0.7, 1.0, 1.3],
+                          "changed": ["energy", "soreness", "both"], "effects": [0.5, 1.0, 1.5]}
+    assert (run_c.CUTS, run_c.MINIMUMS, list(run_c.ITEM_SETS)) == (
+        (0.75, 1.0, 1.25, 1.5, 2.0), (2, 3, 4), ["either", "energy", "soreness"])
     assert (len(run_c.null_cells()), len(run_c.cells()), len(run_c.VARIANTS)) == (27, 270, 45)
+    assert run_c.TODAY == ("either", 2, 1.0) and item8c.CHUNK == 500
+    assert item8c.SEEDS == {"benchmark": 2026122700, "exploration": 2026122701, "holdout": 2026122702}
     text = (item8c.OUT / "PREREGISTRATION.md").read_text(encoding="utf-8")
-    assert all(f"| {seed} |" in text for seed in item8c.SEEDS.values())
-    assert run_c.TODAY == ("either", 2, 1.0)
+    assert "| `exploration` | 2026122701 |" in text and "| `holdout` | 2026122702 |" in text
+    for split, seed in (("exploration", 2026122701), ("holdout", 2026122702)):
+        tasks = item8c.build_tasks(split, False)
+        assert {t[2:4] for t in tasks} == {(seed, split)} and {t[5] for t in tasks} == {500}
+        athletes = {}
+        for _, cell, _, _, _, reps in tasks:
+            athletes[run_a.cell_key("wellness", cell)] = athletes.get(run_a.cell_key("wellness", cell), 0) + reps
+        assert sorted(athletes.values()) == [2000] * 243 + [20000] * 27
+
+
+def test_a_trial_never_draws_an_athlete_of_the_real_run():
+    def seeds(tiny):
+        return {synth.derive_seed(seed, split, run_a.cell_key(kind, cell), chunk) for which in ("exploration", "holdout")
+                for kind, cell, seed, split, chunk, _ in item8c.build_tasks(which, tiny)}
+    assert len(seeds(False)) == 2 * 2052 and len(seeds(True)) == 4 and not seeds(False) & seeds(True)
 
 
 def _records(change=None):
@@ -138,16 +192,67 @@ def test_a_variant_must_be_no_worse_in_every_cell_and_find_more():
     assert report_8c.select(_records())["result"] == "nothing proposed"  # equal is not better
     assert report_8c.select(_records([(2, "late", 7, 51)]))["pick"] == list(run_c.VARIANTS[7])
     assert report_8c.select(_records([(2, "late", 7, 90), (1, "ever", 7, 51), (0, "ever", 7, 0)]))["pick"] is None
+    for field in ("late", "flag_days"):  # no more flags by chance, and no more flagged days, in any unchanged cell
+        assert report_8c.select(_records([(2, "late", 7, 90), (1, field, 7, 51), (0, field, 7, 0)]))["pick"] is None
     both = report_8c.select(_records([(2, "late", 7, 60), (2, "late", 9, 70)]))
     assert both["pick"] == list(run_c.VARIANTS[9]) and len(both["beats_today"]) == 2
-    tied = _records([(2, "late", 7, 60), (2, "late", 9, 60), (0, "ever", 9, 40), (1, "ever", 9, 40)])
-    assert report_8c.select(tied)["pick"] == list(run_c.VARIANTS[9])  # the lower worst false rate
+    # Tied on found: variant 9 has the lower worst false rate, 7 the lower mean.
+    tied = _records([(2, "late", 7, 60), (2, "late", 9, 60), (0, "ever", 9, 40), (1, "ever", 9, 40), (0, "ever", 7, 0)])
+    assert report_8c.select(tied)["pick"] == list(run_c.VARIANTS[9])  
+    assert report_8c.select(_records([(2, "late", 7, 60)]))["note"] is None
+    alone = run_c.VARIANTS.index(("energy", 2, 0.75))
+    assert "which one is not determined" in report_8c.select(_records([(2, "late", alone, 60)]))["note"]
 
 
 def test_the_hold_out_applies_the_same_rule_to_the_pick_only():
-    pick = {"pick": list(run_c.VARIANTS[7])}
+    pick = {"pick": list(run_c.VARIANTS[7]), "note": None}
     assert report_8c.confirm(pick, _records([(2, "late", 7, 51)]))["result"] == "CONFIRMED"
     assert report_8c.confirm(pick, _records([(2, "late", 9, 99)]))["result"] == "FAILED"
+
+
+def test_the_tables_print_each_number_in_its_own_column(tmp_path):
+    n, v = len(run_c.VARIANTS), run_c.VARIANTS.index(("either", 3, 1.25))
+    records = []
+    for phi, base in ((0.0, 10), (0.6, 30)):
+        tally = run_c.new_tally(84)
+        tally.update(athletes=100, days=8400, unread_days=[84 * k for k in range(9)])
+        for field, count in (("ever", base), ("soon", 1), ("late", base // 5), ("flag_days", 84 * base // 2)):
+            tally[field] = [count] * n
+        tally["ever"][v] += 1
+        records.append({"cell": {"per_week": 3, "phi": phi, "spread": 1.0, "effect": 0.0}, "tally": tally})
+    for which, effect, late in (("both", 0.5, 40), ("both", 1.5, 60), ("energy", 0.5, 50), ("energy", 1.5, 70)):
+        tally = {**run_c.new_tally(14), "athletes": 100, "days": 1400, "soon": [late // 2] * n, "late": [late] * n,
+                 "late_gained": [8] * n, "late_lost": [3] * n}
+        records.append({"cell": {"per_week": 3, "phi": 0.0, "spread": 1.0, "changed": which, "effect": effect}, "tally": tally})
+    report_8c.write_tables(tmp_path, {"pins": {"head": "test"}, "results": records})
+    lines = (tmp_path / "tables.md").read_text().splitlines()
+    low, high = run_a.wilson(31, 100)
+    half = 1.96 * ((0.11 - 0.05 ** 2) / 100 / 4) ** 0.5
+    assert (f"| either, 3+ check-ins, 1.25 points | 21.0 | 31.0 ({100 * low:.1f}-{100 * high:.1f}) | 10.0 | 27.5 | 55.0 | "
+            f"{5 - 100 * half:.1f} to {5 + 100 * half:.1f} | 4.0 |") in lines
+    assert "| variant | both 0.5 | both 1.5 | energy 0.5 | energy 1.5 |" in lines
+    assert "| either, 3+ check-ins, 1.25 points | 40.0 | 60.0 | 50.0 | 70.0 |" in lines
+    assert "| 3 | 0.6 | 1.0 | 30.0 | 30.0 | 30.0 | 30.0 | 30.0 |" in lines  # today's setting, by cell
+    assert "| 3 | 0.0 | 1.0 | 10.0 | 10.0 | 10.0 | 10.0 | 10.0 |" in lines
+    assert "| 3 | " + " | ".join(f"{k}.0" for k in range(9)) + " |" in lines  # unread days, by setting
+
+
+def test_the_pins_need_committed_files_and_hash_the_code(monkeypatch):
+    state = {"dirty": "", "listed": True}
+
+    def git(command, *rest):
+        if command == "ls-files":
+            return rest[0] if state["listed"] else ""
+        return state["dirty"] if command == "status" else "hash of " + rest[0]
+    monkeypatch.setattr(item8c.item8a, "_git", git)
+    monkeypatch.setattr(item8c.item8a, "pins", lambda: {"head": "h"})
+    pinned = item8c.pins()
+    assert pinned["head"] == "h" and [c.split("/")[-1] for c in pinned["code"]] == [
+        "ppbf_sim", "item8a.py", "item8c.py", "PREREGISTRATION.md"]
+    for bad in ({"dirty": " M x", "listed": True}, {"dirty": "", "listed": False}):
+        state.update(bad)
+        with pytest.raises(SystemExit, match="must be committed"):
+            item8c.pins()
 
 
 def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
@@ -156,24 +261,58 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     for command in (["benchmark", "--processes", "1"], ["explore"], ["select"], ["report"]):
         item8c.main([*tiny, *command])
     assert json.loads((tmp_path / "benchmark.json").read_text())["results"][0]["projected_minutes"] > 0
+    assert json.loads((tmp_path / "exploration.json").read_text())["split"] == "tiny-exploration"
     assert (tmp_path / "tables.md").read_text().count("(today)") == 2
     with pytest.raises(SystemExit, match="made once"):
         item8c.main([*tiny, "explore"])
-    chosen = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "code": ["same"]}
+    chosen = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test"}
     (tmp_path / "selection.json").write_text(json.dumps({**chosen, "result": "nothing proposed"}))
     with pytest.raises(SystemExit, match="no hold-out"):
         item8c.main([*tiny, "confirm"])
     (tmp_path / "selection.json").write_text(json.dumps({**chosen, "code": ["other"]}))
-    with pytest.raises(SystemExit, match="changed after the selection"):
+    with pytest.raises(SystemExit, match="not that of the earlier step"):
         item8c.main([*tiny, "confirm"])
     (tmp_path / "selection.json").write_text(json.dumps(chosen))
     item8c.main([*tiny, "confirm"])
-    assert json.loads((tmp_path / "confirmation.json").read_text())["result"] in ("CONFIRMED", "FAILED")
+    verdict = json.loads((tmp_path / "confirmation.json").read_text())
+    assert verdict["result"] in ("CONFIRMED", "FAILED") and verdict["head"] == "test"
+    with pytest.raises(SystemExit, match="used once"):
+        item8c.main([*tiny, "confirm"])
     with pytest.raises(SystemExit, match="closed"):
         item8c.main([*tiny, "select"])
+    # A confirm that stopped after its run finishes from the file, without a second run.
+    (tmp_path / "confirmation.json").unlink()
+    monkeypatch.setattr(run_c, "run_tasks", None)
+    item8c.main([*tiny, "confirm"])
+    assert json.loads((tmp_path / "confirmation.json").read_text()) == verdict
+
+
+def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    with pytest.raises(SystemExit, match="make it first"):
+        item8c.main([*tiny, "report"])
+    item8c.main([*tiny, "explore"])
+    doc = json.loads((tmp_path / "exploration.json").read_text())
+    for change, message in (({"master_seed": 1}, "master_seed"), ({"split": "holdout"}, "split"),
+                            ({"pins": {"head": "abc", "code": ["other"]}}, "use the code of abc")):
+        (tmp_path / "exploration.json").write_text(json.dumps({**doc, **change}))
+        with pytest.raises(SystemExit, match=message):
+            item8c.main([*tiny, "select"])
+
+
+def test_a_full_confirm_needs_the_committed_selection(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(item8c, "OUT", tmp_path)
+    monkeypatch.setattr(item8c, "require_committed", asked.append)
+    (tmp_path / "selection.json").write_text(json.dumps({"result": "nothing proposed"}))
+    with pytest.raises(SystemExit, match="no hold-out"):
+        item8c.main(["confirm"])
+    assert asked == ["research/sim/results/item8c/selection.json"]
 
 
 def test_tiny_and_full_runs_never_share_a_folder(tmp_path):
-    for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"]):
+    for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"],
+                 ["--tiny", "--out", str(item8c.SIM / "results" / "item8a"), "benchmark"]):
         with pytest.raises(SystemExit, match="--tiny"):
             item8c.main(argv)

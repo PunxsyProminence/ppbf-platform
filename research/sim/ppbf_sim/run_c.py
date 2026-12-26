@@ -78,11 +78,15 @@ def new_tally(watched: int) -> dict:
     """Counts per variant (``VARIANTS`` order) and per setting (``SETTINGS`` order)."""
     zeros = [0] * len(VARIANTS)
     return {"athletes": 0, "days": 0, "watched": watched, "soon": [*zeros], "late": [*zeros], "ever": [*zeros],
-            "flag_days": [*zeros], "unread_days": [0] * len(SETTINGS)}
+            "flag_days": [*zeros], "late_gained": [*zeros], "late_lost": [*zeros], "unread_days": [0] * len(SETTINGS)}
 
 
 def add_athlete(tally: dict, readings: list) -> None:
-    """``readings``: ``read_day`` for each watched day in order, the first being the day of any change."""
+    """``readings``: ``read_day`` for each watched day in order, the first being the day of any change.
+
+    ``late_gained`` and ``late_lost`` count athletes on whom a variant and today's rule differ within 14 days.
+    """
+    late = [False] * len(VARIANTS)
     tally["athletes"] += 1
     tally["days"] += len(readings)
     for s in range(len(SETTINGS)):
@@ -96,7 +100,12 @@ def add_athlete(tally: dict, readings: list) -> None:
             tally["ever"][v] += 1
             tally["flag_days"][v] += len(days)
             tally["soon"][v] += days[0] < SOON_DAYS
-            tally["late"][v] += days[0] < LATE_DAYS
+            late[v] = days[0] < LATE_DAYS
+    today = late[VARIANTS.index(TODAY)]
+    for v, found in enumerate(late):
+        tally["late"][v] += found
+        tally["late_gained"][v] += found and not today
+        tally["late_lost"][v] += today and not found
 
 
 def run_chunk(task):

@@ -7,8 +7,9 @@
     python -I research/sim/item8c.py report
 
 Seeds, cells and the rule are in results/item8c/PREREGISTRATION.md, committed before any run. Every command
-but ``report`` refuses on uncommitted code or a failing parity suite, and records HEAD. Never run by CI.
-``--tiny --out <folder>`` before a command tries it on two cells, away from the real results.
+but ``report`` refuses on uncommitted code or a failing parity suite. Run explore, select and confirm on the
+same commit's code: select and confirm refuse otherwise. Never run by CI. ``--tiny --out <folder>`` before a
+command tries it on a few made-up athletes from seeds of their own, never the real run's.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from ppbf_sim import report_8c, run_a, run_c  # noqa: E402
 OUT = SIM / "results" / "item8c"
 WHERE = "research/sim/results/item8c"
 SEEDS = {"benchmark": 2026122700, "exploration": 2026122701, "holdout": 2026122702}
+TINY_SEED = 2026122703
+CHUNK = 500
 REPS, TINY_REPS = (20000, 2000), (40, 40)  # athletes an unchanged cell, athletes a changed cell
 
 
@@ -38,21 +41,32 @@ def require_committed(path: str) -> None:
 
 def pins() -> dict:
     """item8a's checks, plus this file and the pre-registration, and the hashes of the code that ran."""
-    paths = ("research/sim/item8c.py", f"{WHERE}/PREREGISTRATION.md")
+    paths = ("research/sim/item8a.py", "research/sim/item8c.py", f"{WHERE}/PREREGISTRATION.md")
     for path in paths:
         require_committed(path)
     return {**item8a.pins(), "code": [item8a._git("rev-parse", f"HEAD:{p}") for p in ("research/sim/ppbf_sim", *paths)]}
+
+
+def plan(split: str, tiny: bool) -> dict:
+    """What makes the run what it is; ``load_run`` checks a result file against it."""
+    grid, reps = (run_c.TINY_GRID, TINY_REPS) if tiny else (run_c.GRID, REPS)
+    return {"item": "8c", "split": f"tiny-{split}" if tiny else split, "master_seed": TINY_SEED if tiny else SEEDS[split],
+            "grid": grid, "variants": [list(v) for v in run_c.VARIANTS], "settings": [list(s) for s in run_c.SETTINGS],
+            "null_reps": reps[0], "power_reps": reps[1], "chunk_reps": CHUNK}
+
+
+def build_tasks(split: str, tiny: bool) -> list:
+    p = plan(split, tiny)
+    return run_a.build_tasks("wellness", run_c.cells(p["grid"]), p["master_seed"], p["split"], p["null_reps"],
+                             p["power_reps"], p["chunk_reps"])
 
 
 def run(split: str, args) -> None:
     path = args.out / f"{split}.json"
     if path.exists():
         raise SystemExit(f"{path.name} exists: each run is made once.")
-    grid, reps = (run_c.TINY_GRID, TINY_REPS) if args.tiny else (run_c.GRID, REPS)
-    meta = {"item": "8c", "pins": pins(), "split": split, "master_seed": SEEDS[split], "tiny": args.tiny, "grid": grid,
-            "variants": run_c.VARIANTS, "settings": run_c.SETTINGS, "null_reps": reps[0], "power_reps": reps[1],
-            "processes": args.processes}
-    tasks = run_a.build_tasks("wellness", run_c.cells(grid), SEEDS[split], split, *reps, 500)
+    meta = {**plan(split, args.tiny), "pins": pins(), "processes": args.processes}
+    tasks = build_tasks(split, args.tiny)
     started = time.perf_counter()
     records = run_c.run_tasks(tasks, args.processes)
     meta["wall_seconds"] = round(time.perf_counter() - started, 1)
@@ -66,6 +80,19 @@ def load(args, name: str) -> dict:
     return json.loads((args.out / name).read_text(encoding="utf-8"))
 
 
+def load_run(args, split: str) -> dict:
+    doc = load(args, f"{split}.json")
+    wrong = [key for key, value in plan(split, args.tiny).items() if doc.get(key) != value]
+    if wrong:
+        raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
+    return doc
+
+
+def require_code(code: list, now: dict, head: str) -> None:
+    if code != now["code"]:
+        raise SystemExit(f"The code or the pre-registration is not that of the earlier step: use the code of {head}.")
+
+
 def write(args, name: str, content: dict) -> None:
     (args.out / name).write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8", newline="\n")
 
@@ -73,7 +100,7 @@ def write(args, name: str, content: dict) -> None:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
-    parser.add_argument("--tiny", action="store_true", help="two cells of 40 athletes, to try a command")
+    parser.add_argument("--tiny", action="store_true", help="a few athletes from their own seeds, to try a command")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("benchmark").add_argument("--processes", default="1")
     for name in ("explore", "confirm"):
@@ -83,6 +110,8 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
     if args.tiny == (args.out.resolve() == OUT.resolve()):
         raise SystemExit("--tiny needs its own --out folder, and a full run writes to results/item8c.")
+    if args.tiny and SIM in args.out.resolve().parents:
+        raise SystemExit("--tiny must write outside research/sim, where the real results are.")
 
     if args.command == "benchmark":
         meta = {"item": "8c", "pins": pins(), "master_seed": SEEDS["benchmark"]}
@@ -96,9 +125,8 @@ def main(argv=None) -> None:
     elif args.command == "select":
         if (args.out / "holdout.json").exists():
             raise SystemExit("holdout.json exists: the selection is closed.")
-        now, doc = pins(), load(args, "exploration.json")
-        if doc["pins"]["code"] != now["code"]:
-            raise SystemExit("The code or the pre-registration changed after the exploration: put it back first.")
+        now, doc = pins(), load_run(args, "exploration")
+        require_code(doc["pins"]["code"], now, doc["pins"]["head"])
         selection = {"head": now["head"], "code": now["code"], **report_8c.select(doc["results"])}
         write(args, "selection.json", selection)
         print(selection["result"], selection["pick"] or "")
@@ -108,14 +136,19 @@ def main(argv=None) -> None:
             require_committed(f"{WHERE}/selection.json")
         if selection["result"] != "proposed":
             raise SystemExit("Nothing was proposed: there is no hold-out run.")
-        if pins()["code"] != selection["code"]:
-            raise SystemExit("The code or the pre-registration changed after the selection: put it back first.")
-        run("holdout", args)
-        result = report_8c.confirm(selection, load(args, "holdout.json")["results"])
+        if (args.out / "confirmation.json").exists():
+            raise SystemExit("confirmation.json exists: the hold-out is used once.")
+        now = pins()
+        require_code(selection["code"], now, selection["head"])
+        if not (args.out / "holdout.json").exists():  # there already if an earlier confirm stopped after the run
+            run("holdout", args)
+        doc = load_run(args, "holdout")
+        require_code(doc["pins"]["code"], now, doc["pins"]["head"])
+        result = {"head": doc["pins"]["head"], **report_8c.confirm(selection, doc["results"])}
         write(args, "confirmation.json", result)
         print(result["result"], result["pick"])
     else:
-        report_8c.write_tables(args.out)
+        report_8c.write_tables(args.out, load_run(args, "exploration"))
 
 
 if __name__ == "__main__":
