@@ -648,24 +648,28 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
   // promotion, each would be waiting for the other. An adult's promotion ends
   // in the ordinary refusal of a guardian link, not in a deadlock (40P01).
   test('an adult athlete withdrawing media consent while a promotion is open: both finish', async () => {
-    await writePromotedAthleteRecord({ organizationId: ORG, athlete: { ...athlete('ATH-D'), dob: '1990-01-01' } });
+    const record = { organizationId: ORG, accountId: LOGIN, athlete: { ...athlete('ATH-D'), dob: '1990-01-01' } };
+    await writePromotedAthleteRecord(record);
     await client.query("update pilot.accounts set athlete_id = 'ATH-D' where account_id = $1", [LOGIN]);
 
-    let inserted = false;
+    let consentPast = false;
     let promotionWaited = false;
     let consent: Promise<unknown> = Promise.resolve();
     const promotion = withTransaction(async (tx) => {
+      await writePromotedAthleteRecord(record, tx);
       await createOrUpdateAthleteAccountWithClient(tx, LOGIN, 'ATH-D', ORG);
 
       consent = withTransaction(async (consentTx) => {
         await withdrawOwnMediaConsent({ organizationId: ORG, athleteId: 'ATH-D', recordedByAccountId: LOGIN }, consentTx);
-        inserted = true;
+        consentPast = true;
         // Still open: it holds the consent-set lock until the promotion wants it.
         promotionWaited = await waitForLockWaiter('advisory', 30_000);
-      }).then(() => 'recorded', (error: { code?: string }) => error.code ?? 'error');
+      }).then(() => 'recorded', (error: { code?: string }) => error.code ?? 'error')
+        .finally(() => { consentPast = true; });
 
-      // The consent has written its waiver, or is blocked on this transaction.
-      while (!inserted && !(await waitForLockWaiter('transactionid', 100)));
+      // The consent has written its waiver or failed, or is blocked on this
+      // transaction.
+      while (!consentPast && !(await waitForLockWaiter('transactionid', 100)));
       await linkGuardianAthlete(
         { organizationId: ORG, parentId: 'idlr-parent', athleteId: 'ATH-D', relationshipToAthlete: 'guardian' }, tx,
       );
