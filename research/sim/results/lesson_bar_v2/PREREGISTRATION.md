@@ -85,7 +85,7 @@ The engine's trend measure is tau-a: a tied pair counts as no trend but stays in
 toward 0. For no-effect baselines, by chances a session and split into tied (any two sessions with the same rate)
 and untied, the selection file gives how many each ceiling refuses by tau-a, and how many the same baselines would
 have refused by tau-b, which corrects for ties. Lessons the dual criterion's own trend screen refused are included.
-A baseline with every value tied counts as tau-b 0 (tau-b is undefined there); such baselines are among the tied
+A baseline with every value the same counts as tau-b 0 (tau-b is undefined there); such baselines are among the tied
 ones and are also reported as their own count, `flat`.
 Untied baselines can occur only with `last_5` or `fresh_5` at 10 chances: 2 chances give three possible rates, and
 9 sessions with all-different rates would miss too often to be `established`. So a row with no untied lessons says
