@@ -17,7 +17,8 @@ const FALLBACK_KEY = 'ppbf.sessionChangedAt';
 const REDIRECT_ID = 'microsoft';
 export const SIGNED_IN_COOKIE = 'ppbf_session_changed';
 
-type Listener = () => void;
+// `own` is true when this tab itself made the change, not another one.
+type Listener = (own: boolean) => void;
 const listeners = new Set<Listener>();
 // Changes started and not yet ended.
 const running = new Set<string>();
@@ -29,16 +30,19 @@ let sender = '';
 let sent = 0;
 let channel: BroadcastChannel | null = null;
 let storageHeard = false;
+// The last notice this page has heard or found in storage.
+let lastSeen: string | null = null;
 // No way to hear other tabs: the name then stays down.
 let deaf = false;
 
-const tell = () => listeners.forEach((listener) => listener());
+const tell = (own: boolean) => listeners.forEach((listener) => listener(own));
 
 /*
  * A message is "<notice> <sender>:<number>": the notice is "changed",
  * "start:<id>" or "end:<id>"; the sender is a random id, the number its count.
  */
-function receive(message: unknown): void {
+function receive(message: unknown, own = false): void {
+  lastSeen = String(message);
   const [notice, stamp = ''] = String(message).split(' ');
   const [from, number] = stamp.split(':');
   if (number) {
@@ -48,7 +52,7 @@ function receive(message: unknown): void {
   const [phase, id] = notice.split(':');
   if (id && phase === 'start') running.add(id);
   if (id && phase === 'end') running.delete(id);
-  tell();
+  tell(own);
 }
 
 function onStorage(event: StorageEvent): void {
@@ -58,6 +62,17 @@ function onStorage(event: StorageEvent): void {
 // The person is back at this window: whatever is running, ask the server.
 function release(): void {
   running.clear();
+}
+// Back from the back/forward cache: a frozen page hears nothing, so the last
+// notice left in storage is read instead.
+function onPageShow(event: PageTransitionEvent): void {
+  if (!event.persisted) return;
+  try {
+    const stored = window.localStorage.getItem(FALLBACK_KEY);
+    if (stored && stored !== lastSeen) receive(stored);
+  } catch {
+    // Storage is blocked: whoever listens still asks on its own return.
+  }
 }
 function onVisibility(): void {
   if (document.visibilityState === 'visible') release();
@@ -69,6 +84,7 @@ function listen(): void {
     // Added before any subscriber's own, so these run first.
     window.addEventListener('focus', release);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
   } catch {
     // Then only an end releases a hold.
   }
@@ -83,7 +99,7 @@ function listen(): void {
   }
   try {
     // Throws where storage is blocked, and no event would ever come.
-    window.localStorage.getItem(FALLBACK_KEY);
+    lastSeen = window.localStorage.getItem(FALLBACK_KEY);
     window.addEventListener('storage', onStorage);
     storageHeard = true;
   } catch {
@@ -99,7 +115,7 @@ function send(notice: string): void {
   sent += 1;
   const message = `${notice} ${sender}:${sent}`;
   listen();
-  receive(message);
+  receive(message, true);
   // Both ways, whatever this tab listens on: another tab may have only one.
   try {
     channel?.postMessage(message);
@@ -153,6 +169,11 @@ export function sessionChanging(): boolean {
   return deaf || running.size > 0;
 }
 
+/** True only while a change heard here is running: a deaf window may still ask. */
+export function sessionChangeRunning(): boolean {
+  return running.size > 0;
+}
+
 export function subscribeSessionChange(listener: Listener): () => void {
   listen();
   listeners.add(listener);
@@ -168,9 +189,11 @@ export function resetSessionChangedForTests(): void {
   if (typeof window !== 'undefined') {
     window.removeEventListener?.('storage', onStorage);
     window.removeEventListener?.('focus', release);
+    window.removeEventListener?.('pageshow', onPageShow);
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
   }
   storageHeard = false;
+  lastSeen = null;
   deaf = false;
   running.clear();
   heard.clear();

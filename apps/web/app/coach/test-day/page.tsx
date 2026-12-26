@@ -6,6 +6,7 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric, formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
+import { subscribeSessionChange } from '@/src/lib/sessionChanged';
 
 // THE QUARTERLY TEST DAY (OD-2026-10-17-026: "A: 20-m shuttle (Rec.)", and
 // (b) the coach-entered standing height; the jumps as OD-2026-10-04-020 rules
@@ -23,7 +24,25 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // server writes what is new, never a second copy, and names any earlier box
 // this form no longer carries. A 409 means an earlier press landed with other
 // numbers: the first numbers are kept, the boxes clear and nothing is resent.
+// One 409 is different: it says the sign-in changed, and keeps the numbers and
+// what was held (DF-05).
 // A refusal (4xx) drops the key only if no earlier press on it went unanswered.
+// Each test date has its own key (25D-F8): a press on another date is that
+// date's own save, because the server's save ids do not hold the date and would
+// answer it from the first date's save. An unanswered date keeps its key while
+// other dates are pressed, so going back to it is still the same save. The page
+// opens on an unanswered date, not today, and says so before any press, so that
+// retyping after a reload cannot put the same numbers on a second date. It goes
+// on saying so after that save is settled, until the coach changes the date.
+// If an unanswered date is after this device's today, the clock is in doubt: the
+// page says so and opens on no date, so the coach picks one (DF-02).
+//
+// HELD SAVES BELONG TO ONE COACH AT ONE GYM (DF-03). Coaches share a tablet and a
+// tab, so they are stored under a hash of the signed-in account and gym (an account
+// id is often a sign-in email, so it is never written there), and who is signed
+// in is asked again before each send. The save says whose form it is, and the
+// route refuses it if the sign-in has changed since (DF-05). The next coach never sees, sends or settles
+// them; they are still there when the first coach signs back in on this tab.
 //
 // Staff only: the route refuses everyone but a coach or admin seat of the gym,
 // the roster is read only inside the role gate, and this page offers only the
@@ -101,7 +120,6 @@ const MEASURE_WORDS: Record<string, string> = {
 
 // The server's limits (athleteHeights.ts, testDay.ts), checked here first so a
 // refusal can name the athlete. Typing-slip bounds, not norms.
-const ROSTER_CHUNK = 1000;
 const MAX_ROWS = 100;
 function boundsProblem(key: FieldKey, value: number): string | null {
   switch (key) {
@@ -123,29 +141,83 @@ function boundsProblem(key: FieldKey, value: number): string | null {
 // that went unanswered is still the same save afterwards. Per-tab, best effort:
 // storage can be missing or refuse, and then the key lives in memory only.
 const PENDING_STORE = 'ppbf.testDay.pendingSave';
-type Pending = { key: string; uncertain: boolean } | null;
-function readPending(): Pending {
+/** `press` marks the newest press on the date, so an older press answered late does not settle it. */
+type Pending = { key: string; uncertain: boolean; press?: string };
+/** One entry per test date (YYYY-MM-DD) whose save is not settled. */
+type PendingByDate = Record<string, Pending>;
+// An owner that could not be hashed: nothing of theirs is stored, and their keys live in memory only.
+const MEMORY_ONLY = 'memory-only:';
+const storeFor = (owner: string) => `${PENDING_STORE}:${owner}`;
+function readPending(owner: string): PendingByDate {
+  if (owner.startsWith(MEMORY_ONLY)) return {};
   try {
-    if (typeof window === 'undefined') return null;
-    const parsed = JSON.parse(window.sessionStorage.getItem(PENDING_STORE) ?? 'null') as Pending;
-    return parsed && typeof parsed.key === 'string' && typeof parsed.uncertain === 'boolean' ? parsed : null;
+    const parsed = JSON.parse(window.sessionStorage.getItem(storeFor(owner)) ?? 'null') as Record<string, Partial<Pending> | null> | null;
+    // A record from before dates were kept has no date to match, so it is not reused. Every answer
+    // that settles a save removes its entry, so one still stored here was never answered. A date after
+    // today is kept: this device's clock can have moved back, and a dropped key could save twice.
+    return Object.fromEntries(Object.entries(parsed ?? {})
+      .filter(([day, entry]) => isCompleteDay(day) && day >= FIRST_DAY && typeof entry?.key === 'string' && entry.key !== '')
+      .map(([day, entry]) => [day, { key: String(entry?.key), uncertain: true, press: entry?.press }]));
   } catch {
-    return null;
+    return {};
   }
 }
-function writePending(value: Pending): void {
+function writePending(owner: string, value: PendingByDate): void {
+  if (owner.startsWith(MEMORY_ONLY)) return;
   try {
-    if (value) window.sessionStorage.setItem(PENDING_STORE, JSON.stringify(value));
-    else window.sessionStorage.removeItem(PENDING_STORE);
+    if (Object.keys(value).length > 0) window.sessionStorage.setItem(storeFor(owner), JSON.stringify(value));
+    else window.sessionStorage.removeItem(storeFor(owner));
   } catch {
     // Memory only; nothing else depends on it.
   }
+}
+
+/** Who is signed in. `owner` names their held saves: a hash of the gym and account. */
+type SignedIn = { owner: string; gym: string; account: string };
+// A check with no answer by then counts as one that could not be read, so a save never waits on it for good.
+const CHECK_WAIT_MS = 15_000;
+/** Who is signed in now, or null when that cannot be read. */
+async function readSignedIn(): Promise<SignedIn | null> {
+  const wait = new AbortController();
+  const timer = setTimeout(() => wait.abort(), CHECK_WAIT_MS);
+  try {
+    const response = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include', cache: 'no-store', signal: wait.signal });
+    const session = response.ok ? ((await response.json()) as Record<string, unknown> | null) : null;
+    const [gym, account] = [session?.organization_id, session?.account_id];
+    if (session?.authenticated !== true || typeof gym !== 'string' || gym === '' || typeof account !== 'string' || account === '') return null;
+    const both = JSON.stringify([gym, account]);
+    // Browsers hash only on a secure page (https, or localhost).
+    if (!globalThis.crypto?.subtle) return { owner: `${MEMORY_ONLY}${both}`, gym, account };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(both));
+    return { owner: Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(''), gym, account };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function unansweredIn(saves: PendingByDate): string[] {
+  return Object.keys(saves).filter((day) => saves[day].uncertain).sort();
 }
 
 function newKey(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
     : `test-day-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** The athletes the route will record for. The server refuses unless `who` is still the one signed in (DF-07). */
+async function readRoster(who: SignedIn): Promise<RosterAthlete[]> {
+  const res = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'accessible_athletes', expected_organization_id: who.gym, expected_account_id: who.account }),
+  });
+  const payload = res.ok ? ((await res.json()) as { athletes?: unknown } | null) : null;
+  if (!payload || !Array.isArray(payload.athletes)) throw new Error('roster');
+  return payload.athletes as RosterAthlete[];
 }
 
 /** Names as shown, with a duplicate full name told apart by the end of its id. */
@@ -171,18 +243,55 @@ function isCompleteDay(value: string): boolean {
   return at.getUTCFullYear() === year && at.getUTCMonth() === month - 1 && at.getUTCDate() === day;
 }
 
-function TestDayForm() {
+const FIRST_DAY = '2000-01-01';
+/** The dates the server records for (testDay.ts parseTestDate): 2000-01-01 to today at the gym. */
+function isRecordableDay(value: string): boolean {
+  const today = gymDayIso();
+  return isCompleteDay(value) && value >= FIRST_DAY && (!today || value <= today);
+}
+
+function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
+  readonly who: SignedIn;
+  readonly notice: string | null;
+  readonly askSignedIn: () => Promise<SignedIn | null>;
+  /** `sent` says what became of the press, if there was one. */
+  readonly onOtherOwner: (signedIn: SignedIn, sent: string) => void;
+}) {
+  const { owner } = who;
   const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
   const [failed, setFailed] = useState(false);
-  const [date, setDate] = useState(() => gymDayIso() ?? '');
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(null);
-  // The save in progress: its key, and whether any press on it went unanswered.
-  const pending = useRef<Pending>(readPending());
-  const setPending = (value: Pending) => {
-    pending.current = value;
-    writePending(value);
+  const [message, setMessage] = useState<{ kind: 'saved' | 'refused'; text: string; also?: string[] } | null>(notice ? { kind: 'refused', text: notice } : null);
+  // The saves in progress, by test date: each one's key, and whether any press on it went unanswered.
+  const pending = useRef<PendingByDate>(readPending(owner));
+  const [held, setHeld] = useState<string[]>(() => unansweredIn(readPending(owner)));
+  // One after today by this device's clock stays held, but cannot be saved on: it puts the clock in doubt.
+  const unanswered = held.filter(isRecordableDay);
+  const today = gymDayIso();
+  const afterToday = held.filter((day) => today !== null && day > today);
+  // The earliest unanswered date first; finishing or changing it is the coach's choice. With the
+  // clock in doubt its today is not offered: the box is empty until the coach picks a date.
+  const [date, setDate] = useState(() => unanswered[0] ?? (afterToday.length > 0 ? '' : today ?? ''));
+  // The date is still the unanswered one the page opened on, not one the coach chose.
+  const [openedOnUnanswered, setOpenedOnUnanswered] = useState(() => unanswered.length > 0);
+  // This copy of the form is no longer on the page.
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  const setPending = (day: string, value: Pending | null) => {
+    // Over what is stored now: an earlier copy of this page may still be settling its own date. A copy
+    // that was left changes only that date: what it remembers of the others may be out of date.
+    const next = { ...readPending(owner), ...(gone.current ? {} : pending.current) };
+    if (value) next[day] = value;
+    else delete next[day];
+    pending.current = next;
+    writePending(owner, next);
+    setHeld(unansweredIn(next));
   };
   // Whose numbers: the classes read for one test date ('failed' when it could not be read), and
   // the class chosen ('' is everyone). An answer read for another date is not this date's: until
@@ -193,31 +302,39 @@ function TestDayForm() {
   // Numbers the class reads: only the newest date's answer lands.
   const classReadSeq = useRef(0);
 
+  // The server gives the roster only to this form's owner (DF-07). It is shown only once the sign-in,
+  // asked after the read, is still theirs. A sign-in change announced meanwhile reads it again. The
+  // sign-in is asked after a failed read too: the reason may be that someone else is signed in.
   useEffect(() => {
+    let changed = false;
+    const unsubscribe = subscribeSessionChange(() => {
+      changed = true;
+    });
     void (async () => {
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { method: 'GET', credentials: 'include' });
-        const payload = res.ok ? ((await res.json()) as { items?: unknown } | null) : null;
-        if (!payload || !Array.isArray(payload.items)) throw new Error('roster');
-        const all = payload.items as RosterAthlete[];
-        const ids = new Set<string>();
-        for (let i = 0; i < all.length; i += ROSTER_CHUNK) {
-          const allowedRes = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ action: 'accessible_athletes', athlete_ids: all.slice(i, i + ROSTER_CHUNK).map((a) => a.athlete_id) }),
-          });
-          const allowed = allowedRes.ok ? ((await allowedRes.json()) as { athlete_ids?: unknown } | null) : null;
-          if (!allowed || !Array.isArray(allowed.athlete_ids)) throw new Error('roster');
-          for (const id of allowed.athlete_ids as string[]) ids.add(id);
+        for (;;) {
+          changed = false;
+          const read = await readRoster(who).catch(() => null);
+          // Asked once more before a good roster is given up for one lost answer.
+          const signedIn = (await askSignedIn()) ?? (await askSignedIn());
+          if (gone.current) return;
+          if (signedIn && signedIn.owner !== owner) {
+            onOtherOwner(signedIn, '');
+            return;
+          }
+          if (changed) continue;
+          // A roster that could not be read, or whose owner is not known, is never shown as "no athletes".
+          if (read && signedIn) setRoster(read);
+          else setFailed(true);
+          return;
         }
-        setRoster(all.filter((a) => ids.has(a.athlete_id)));
-      } catch {
-        // A roster that could not be read is never shown as "no athletes".
-        setFailed(true);
+      } finally {
+        unsubscribe();
       }
     })();
+    return unsubscribe;
+    // Once per form: another owner gets a new form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // The classes for "Whose numbers", read beside the roster (not after it): the roster is the page; this narrows it.
@@ -262,6 +379,8 @@ function TestDayForm() {
   const shownRoster = roster && chosenClass
     ? roster.filter((athlete) => chosenClass.athletes.has(athlete.athlete_id) || hasTyped(athlete.athlete_id))
     : roster;
+  const dayWords = (day: string) => formatGymDateNumeric(`${day}T12:00:00Z`) ?? day;
+  const otherUnanswered = unanswered.filter((day) => day !== date).map(dayWords);
   const classLabel = (item: TestDayClass) => {
     const start = formatGymTimeOfDay(item.start_at);
     const end = formatGymTimeOfDay(item.end_at);
@@ -273,6 +392,11 @@ function TestDayForm() {
     setMessage(null);
     if (!date) {
       setMessage({ kind: 'refused', text: 'Choose the test date first. Nothing was sent.' });
+      return;
+    }
+    // Checked here first, like the boxes: a date the server always refuses could never be finished.
+    if (!isRecordableDay(date)) {
+      setMessage({ kind: 'refused', text: 'The test date must be from the year 2000 up to today. Nothing was sent.' });
       return;
     }
     const rows: Array<Record<string, unknown>> = [];
@@ -308,14 +432,33 @@ function TestDayForm() {
       setMessage({ kind: 'refused', text: `At most ${MAX_ROWS} athletes per save; save this group in two parts. Nothing was sent.` });
       return;
     }
-    const key = pending.current?.key ?? newKey();
-    setPending({ key, uncertain: pending.current?.uncertain ?? false });
+    // The date input is disabled while a save is on its way, so `date` is the date sent.
+    // The key is stored at the press, before the sign-in is checked: a press left behind is still named.
+    const before = pending.current[date];
+    const key = before?.key ?? newKey();
+    const press = newKey();
+    setPending(date, { key, uncertain: before?.uncertain ?? false, press });
     setBusy(true);
+    // Another tab may have signed someone else in: this form and its keys are not theirs to send.
+    const signedIn = await askSignedIn();
+    // Left while that was asked: someone else may be signed in by now, or the save made again.
+    if (gone.current) return;
+    if (signedIn?.owner !== owner) {
+      setPending(date, before ?? null);
+      setBusy(false);
+      if (signedIn) onOtherOwner(signedIn, ' Nothing was sent.');
+      else setMessage({ kind: 'refused', text: 'Your sign-in could not be checked, so nothing was sent. Press Save test day again. If this keeps happening, sign in again.' });
+      return;
+    }
+    // Once this copy was left, a later copy may have pressed or settled this date: then it is not this press's to change.
+    const record = (value: Pending | null) => {
+      if (!gone.current || readPending(owner)[date]?.press === press) setPending(date, value);
+    };
     const unknown = () => {
-      setPending({ key, uncertain: true });
+      record({ key, uncertain: true, press });
       setMessage({
         kind: 'refused',
-        text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry is the same save and never saves anything twice.',
+        text: 'That did not go through, and it may or may not have saved. Press Save test day again: a retry with the same test date is the same save and never saves anything twice.',
       });
     };
     try {
@@ -323,11 +466,13 @@ function TestDayForm() {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ administered_on: date, request_key: key, rows }),
+        body: JSON.stringify({
+          administered_on: date, request_key: key, expected_organization_id: signedIn.gym, expected_account_id: signedIn.account, rows,
+        }),
       });
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (response.ok && payload?.ok === true && typeof payload.written === 'number') {
-        setPending(null);
+        record(null);
         const written = payload.written;
         const already = typeof payload.already_saved === 'number' ? payload.already_saved : 0;
         const earlier = Array.isArray(payload.earlier_not_on_form)
@@ -344,24 +489,34 @@ function TestDayForm() {
         setCells({});
         return;
       }
+      if (response.status === 409 && payload?.code === 'TEST_DAY_SIGN_IN_CHANGED') {
+        // Refused before anything was written: what was held before this press is still held, and the numbers stay.
+        record(before ?? null);
+        setMessage({ kind: 'refused', text: 'Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.' });
+        // Asked at once, not at the next check, so this form does not stay up for someone else.
+        void askSignedIn().then((now) => {
+          if (now && now.owner !== owner && !gone.current) onOtherOwner(now, ' Nothing from that press was saved.');
+        });
+        return;
+      }
       if (response.status === 409) {
         // An earlier press landed with other numbers. Those are kept; resending
         // this form under a new key would save the whole group twice.
-        setPending(null);
+        record(null);
         setCells({});
         // The boxes are cleared, so a narrowed list would hide whoever has a missing box: everyone again.
         setClassId('');
         setMessage({
           kind: 'refused',
           text: `${refusalWords({ error: payload?.error, status: 409 }, {}, 'An earlier press already saved this test day. The first numbers are kept.')} `
-            + 'Anything you added or changed after that press was not saved: enter only the missing boxes again.',
+            + 'Anything you added or changed after that press was not saved: enter only the missing boxes for ' + `${dayWords(date)} again.`,
         });
         return;
       }
       if (response.status >= 400 && response.status < 500) {
         // Nothing from THIS press was written. Keep the key if an earlier press
         // went unanswered, so the next try is still the same save.
-        if (!pending.current?.uncertain) setPending(null);
+        if (!pending.current[date]?.uncertain) record(null);
         setMessage({
           kind: 'refused',
           text: refusalWords({ error: payload?.error, status: response.status }, {}, 'Nothing from this press was saved. Check the boxes and try again.'),
@@ -385,10 +540,43 @@ function TestDayForm() {
           value={date}
           max={gymDayIso() ?? undefined}
           disabled={busy}
-          onChange={(event) => setDate(event.target.value)}
+          onChange={(event) => {
+            setDate(event.target.value);
+            setOpenedOnUnanswered(false);
+          }}
           className="input input--kiosk"
         />
       </label>
+      {/* Always on the page, like the class lines below, so what lands in it is read out. */}
+      <div aria-live="polite" data-testid="unanswered-line">
+        {roster && afterToday.length > 0 ? (
+          <div className="alert alert--warning">
+            <span className="alert-icon" aria-hidden="true">▲</span>
+            <div className="alert-body">
+              <p className="alert-title">Check the date on this device</p>
+              <p className="alert-msg">
+                {`This device says today is ${dayWords(today ?? '')}, but an earlier press for ${afterToday.map(dayWords).join(', ')} got no answer and may have saved. `
+                  + 'If the device is wrong, correct its date and reload this page before saving. If it is right, choose the test date yourself.'}
+              </p>
+            </div>
+          </div>
+        ) : null}
+        {roster && unanswered.includes(date) ? (
+          <p className="t-body">
+            {`The test date is set to ${dayWords(date)}. An earlier press for it got no answer and may have saved. To finish it, `
+              + 'enter its numbers again and press Save test day. For another day, or if this date was a mistake, change the test date first.'}
+          </p>
+        ) : null}
+        {roster && openedOnUnanswered && !unanswered.includes(date) ? (
+          <p className="t-body">{`The test date is still set to ${dayWords(date)}. For another day, change the test date first.`}</p>
+        ) : null}
+        {roster && otherUnanswered.length > 0 ? (
+          <p className="t-body">
+            {`An earlier press for ${otherUnanswered.join(', ')} got no answer and may have saved. To finish it, choose `
+              + `${otherUnanswered.length === 1 ? 'that test date' : 'each of those test dates'}, enter its numbers again and press Save test day. If you chose that date by mistake, do not save on it again.`}
+          </p>
+        ) : null}
+      </div>
 
       {roster && roster.length > 0 && classOptions.length > 0 ? (
         <label className="block space-y-[var(--s1)]">
@@ -500,6 +688,70 @@ function TestDayForm() {
   );
 }
 
+/** The form of whoever is signed in: another coach or gym gets a new form, with their own held saves. */
+function TestDayForSignedIn() {
+  const [who, setWho] = useState<SignedIn | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const shown = useRef<string | null>(null);
+  // One order for every sign-in check, the form's before a save included (DF-04): only the newest
+  // counts. An older answer is dropped, and whoever asked for it gets the newest one's instead.
+  const checks = useRef<{ count: number; waiting: Array<(answer: SignedIn | null) => void> }>({ count: 0, waiting: [] });
+  const askSignedIn = () => new Promise<SignedIn | null>((resolve) => {
+    const count = ++checks.current.count;
+    checks.current.waiting.push(resolve);
+    void readSignedIn().then((answer) => {
+      if (count === checks.current.count) checks.current.waiting.splice(0).forEach((give) => give(answer));
+    });
+  });
+  const show = (signedIn: SignedIn, sent: string) => {
+    if (shown.current && shown.current !== signedIn.owner) {
+      setNotice(`The account or gym signed in on this device has changed, so the form was cleared.${sent} Check who is signed in.`);
+    }
+    shown.current = signedIn.owner;
+    setWho(signedIn);
+    setFailed(false);
+  };
+  // Asked again when the sign-in may have changed (another tab) and when this tab is come back to,
+  // so one coach's form does not stay up for the next.
+  useEffect(() => {
+    let left = false;
+    const ask = async () => {
+      const signedIn = await askSignedIn();
+      if (left) return;
+      if (signedIn) show(signedIn, '');
+      else if (!shown.current) setFailed(true);
+    };
+    const again = () => void ask();
+    again();
+    const unsubscribe = subscribeSessionChange(again);
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      left = true;
+      unsubscribe();
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, []);
+
+  if (failed) {
+    return (
+      <div className="alert alert--warning" role="alert">
+        <span className="alert-icon" aria-hidden="true">▲</span>
+        <div className="alert-body">
+          <p className="alert-title">Not loaded</p>
+          <p className="alert-msg">Your sign-in could not be checked. Reload to try again.</p>
+        </div>
+      </div>
+    );
+  }
+  if (!who) return <p className="t-body" role="status">Checking your sign-in…</p>;
+  return (
+    <TestDayForm key={who.owner} who={who} notice={notice} askSignedIn={askSignedIn} onOtherOwner={show} />
+  );
+}
+
 export default function TestDayPage() {
   return (
     <RoleStandaloneView
@@ -523,7 +775,7 @@ export default function TestDayPage() {
           </p>
         </header>
         {/* Inside the gate: nothing is read until the role check lets the page render. */}
-        <TestDayForm />
+        <TestDayForSignedIn />
       </div>
     </RoleStandaloneView>
   );
