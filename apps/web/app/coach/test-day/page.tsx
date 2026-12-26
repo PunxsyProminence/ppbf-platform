@@ -209,7 +209,9 @@ function newKey(): string {
 
 /**
  * The athletes the route will record for. The server refuses unless `who` is still the one signed in
- * (DF-07); that refusal is answered as 'sign-in-changed', apart from a read that simply failed.
+ * (DF-07); that refusal is answered as 'sign-in-changed', apart from a read that simply failed. So is a
+ * 401 or 403: the server checks sign-in and role before the account, so another person's sign-in can get
+ * either one instead.
  */
 async function readRoster(who: SignedIn): Promise<RosterAthlete[] | 'sign-in-changed'> {
   const res = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
@@ -218,6 +220,7 @@ async function readRoster(who: SignedIn): Promise<RosterAthlete[] | 'sign-in-cha
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'accessible_athletes', expected_organization_id: who.gym, expected_account_id: who.account }),
   });
+  if (res.status === 401 || res.status === 403) return 'sign-in-changed';
   if (res.status === 409) {
     const refusal = (await res.json().catch(() => null)) as { code?: unknown } | null;
     if (refusal?.code === 'TEST_DAY_SIGN_IN_CHANGED') return 'sign-in-changed';

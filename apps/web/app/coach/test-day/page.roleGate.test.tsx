@@ -471,3 +471,38 @@ test('a refused save takes the roster down while the sign-in check after it is s
   expect(screen.queryByText('Ana Boxer')).toBeNull();
   expect(screen.queryByRole('button', { name: /Save|Saving/ })).toBeNull();
 });
+
+test.each([[403, 401], [401, 403]])(
+  'a re-read answered %i with the sign-in unanswered hides the roster; no earlier read restores it (then %i)',
+  async (first, second) => {
+    const refused = (status: number) => respond({ error: 'Refused.' }, status);
+    await renderTyped();
+    fireEvent.change(cmj(), { target: { value: 'x' } });
+    await press();
+    expect(screen.getByText(/Ana Boxer: CMJ/)).toBeVisible();
+
+    const answerOld = heldRead();
+    await hideAndShow();
+    const answerNewer = heldRead();
+    await hideAndShow();
+    account = null;
+    await answerOld(refused(first));
+    expectNoRoster();
+    expect(screen.getByText('Not loaded')).toBeVisible();
+
+    // The newer read was sent before that refusal, so the page reads once more.
+    account = COACH.account_id;
+    const answerThird = heldRead();
+    await answerNewer(roster());
+    expectNoRoster();
+
+    account = null;
+    await answerThird(refused(second));
+    expectNoRoster();
+
+    account = COACH.account_id;
+    await hideAndShow();
+    expect(height()).toHaveValue('151.4');
+    expect(screen.queryByText(/Ana Boxer: CMJ/)).toBeNull();
+  },
+);
