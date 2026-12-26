@@ -672,6 +672,21 @@ test.each(['answers empty', 'fails'])(
   },
 );
 
+test('reconciling a send leaves a card the board already shows as it is, progress and all', async () => {
+  reply = 'stored-reply-lost';
+  await openGoalForm();
+  listFailures = 1;
+  await pressCreate();
+  await settle();
+  await act(async () => { fireEvent.change(cards()[0], { target: { value: '60' } }); });
+  await settle();
+  expect((cards()[0] as HTMLSelectElement).value).toBe('60');
+
+  await pressCreate();
+  expect(await screen.findByText(SAVED)).toBeTruthy();
+  expect((cards()[0] as HTMLSelectElement).value).toBe('60');
+});
+
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {
     expect(isSameSender(null, null)).toBe(false);

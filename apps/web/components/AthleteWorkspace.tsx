@@ -2945,8 +2945,9 @@ export default function AthleteWorkspace() {
         timeBound: ''
       };
       savedGoalIdsRef.current.push(goalId);
-      // A re-read of the board may have put it up already: one card per id.
-      setSmartGoals((current) => [...current.filter((item) => item.id !== goalId), card]);
+      // A re-read of the board may have put it up already: that card is kept, as
+      // it may carry progress reported since.
+      setSmartGoals((current) => (current.some((item) => item.id === goalId) ? current : [...current, card]));
     };
 
     const saved = (goal: typeof sent, goalId: string) => {
