@@ -8,7 +8,8 @@
  * keeps its state (React Activity). Only fetch and the router are stood in for.
  *
  * Also TESTDAY-ROSTER-REREAD-1: the roster is read again when the page is shown again, and a read
- * that fails then keeps the roster and the typed numbers on screen.
+ * that fails then keeps the roster and the typed numbers on screen -- unless the server refused it
+ * because the signed-in account changed, when no roster is shown.
  */
 
 import '@testing-library/jest-dom';
@@ -44,6 +45,7 @@ let saves: string[] = [];
 let account: string | null = COACH.account_id;
 // What the next roster reads answer, in order; with none left, the roster.
 let rosterReplies: Array<Response | Promise<Response>> = [];
+let saveReplies: Response[] = [];
 const roster = () => respond({ ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Ana Boxer' }], max_rows: 100 });
 
 beforeEach(() => {
@@ -52,6 +54,7 @@ beforeEach(() => {
   saves = [];
   account = COACH.account_id;
   rosterReplies = [];
+  saveReplies = [];
   global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/pilot/auth/session')) {
@@ -63,7 +66,7 @@ beforeEach(() => {
       const body = String(init?.body);
       if (body.includes('accessible_athletes')) return rosterReplies.shift() ?? roster();
       saves.push(body);
-      return respond({ ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] }, 201);
+      return saveReplies.shift() ?? respond({ ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] }, 201);
     }
     return respond({}, 404);
   }) as unknown as typeof fetch;
@@ -236,4 +239,88 @@ test('another account found by the read after the page is shown again gets a cle
   expect(screen.getByRole('alert')).toHaveTextContent('has changed, so the form was cleared.');
   expect(height()).toHaveValue('');
   expect(saves).toHaveLength(0);
+});
+
+const CHANGED = () => respond({ error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED' }, 409);
+const cmj = () => screen.getByLabelText('Ana Boxer: CMJ (cm)');
+function expectNoRoster() {
+  expect(screen.queryByText(/Ana Boxer/)).toBeNull();
+  expect(screen.queryByLabelText(/Height/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save test day' })).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
+}
+
+test.each([
+  ['cannot be checked', null],
+  ['still names this coach', COACH.account_id],
+])('the re-read is refused as signed-in-changed and the sign-in %s: no roster, no names, no Save', async (_why, accountThen) => {
+  await renderTyped();
+  // A refusal that names the athlete is on screen too.
+  fireEvent.change(cmj(), { target: { value: 'x' } });
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  expect(screen.getByText(/Ana Boxer: CMJ/)).toBeVisible();
+
+  const answerRead = heldRead();
+  await hideAndShow();
+  account = accountThen;
+  await answerRead(CHANGED());
+  expectNoRoster();
+  expect(screen.getByText('Not loaded')).toBeVisible();
+  expect(saves).toHaveLength(0);
+
+  // A later read that fails some other way confirms nothing: still not shown.
+  account = COACH.account_id;
+  rosterReplies.push(respond({}, 500));
+  await hideAndShow();
+  expectNoRoster();
+
+  // A good read for this coach brings back what was typed.
+  await hideAndShow();
+  expect(height()).toHaveValue('151.4');
+  expect(cmj()).toHaveValue('x');
+  expect(saveButton()).toBeEnabled();
+});
+
+test('the roster is hidden as soon as the refusal lands, before the sign-in is answered', async () => {
+  await renderTyped();
+  const answerRead = heldRead();
+  await hideAndShow();
+  holding = true;
+  held = [];
+  await answerRead(CHANGED());
+  expect(held).toHaveLength(1);
+  expectNoRoster();
+});
+
+test.each([
+  ['a save', () => respond({ ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] }, 201)],
+  ['the other-numbers conflict', () => respond({ error: 'Other numbers.' }, 409)],
+])('%s that clears the boxes takes "your numbers are kept" away', async (_why, answerSave) => {
+  await renderTyped();
+  rosterReplies.push(respond({}, 500));
+  await hideAndShow();
+  expect(screen.getByText(KEPT)).toBeVisible();
+
+  saveReplies.push(answerSave());
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  expect(height()).toHaveValue('');
+  expect(screen.queryByText(KEPT)).toBeNull();
+});
+
+test('a failed re-read of an empty roster says Not loaded, not "no athletes"', async () => {
+  rosterReplies.push(respond({ ok: true, athletes: [], max_rows: 100 }));
+  await act(async () => {
+    render(<TestDayPage />);
+  });
+  expect(screen.getByText(/No athletes/)).toBeVisible();
+
+  rosterReplies.push(respond({}, 500));
+  await hideAndShow();
+  expect(screen.getByText('Not loaded')).toBeVisible();
+  expect(screen.queryByText(/No athletes/)).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
 });

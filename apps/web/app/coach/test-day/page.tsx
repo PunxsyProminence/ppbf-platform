@@ -207,14 +207,21 @@ function newKey(): string {
     : `test-day-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** The athletes the route will record for. The server refuses unless `who` is still the one signed in (DF-07). */
-async function readRoster(who: SignedIn): Promise<RosterAthlete[]> {
+/**
+ * The athletes the route will record for. The server refuses unless `who` is still the one signed in
+ * (DF-07); that refusal is answered as 'sign-in-changed', apart from a read that simply failed.
+ */
+async function readRoster(who: SignedIn): Promise<RosterAthlete[] | 'sign-in-changed'> {
   const res = await fetch(`${apiBase()}/api/pilot/coach/test-day`, {
     method: 'POST',
     credentials: 'include',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ action: 'accessible_athletes', expected_organization_id: who.gym, expected_account_id: who.account }),
   });
+  if (res.status === 409) {
+    const refusal = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    if (refusal?.code === 'TEST_DAY_SIGN_IN_CHANGED') return 'sign-in-changed';
+  }
   const payload = res.ok ? ((await res.json()) as { athletes?: unknown } | null) : null;
   if (!payload || !Array.isArray(payload.athletes)) throw new Error('roster');
   return payload.athletes as RosterAthlete[];
@@ -258,7 +265,11 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
   readonly onOtherOwner: (signedIn: SignedIn, sent: string) => void;
 }) {
   const { owner } = who;
-  const [roster, setRoster] = useState<RosterAthlete[] | null>(null);
+  const [lastRead, setRoster] = useState<RosterAthlete[] | null>(null);
+  // The server refused a read because the signed-in account or gym changed. Until a read for this
+  // owner succeeds, no athlete is named and nothing can be saved; what was typed stays in state.
+  const [disowned, setDisowned] = useState(false);
+  const roster = disowned ? null : lastRead;
   const [failed, setFailed] = useState(false);
   const [cells, setCells] = useState<Record<string, Cells>>({});
   const [busy, setBusy] = useState(false);
@@ -306,7 +317,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
   // asked after the read, is still theirs. A sign-in change announced meanwhile reads it again. The
   // sign-in is asked after a failed read too: the reason may be that someone else is signed in.
   // A page hidden and shown again reads again (React Activity). If that read fails, the roster already
-  // shown and the numbers typed stay on screen, and a later good read clears the failure.
+  // shown and the numbers typed stay on screen, and a later good read clears the failure. A read
+  // refused because the sign-in changed is not such a failure: the roster is taken off the screen.
   useEffect(() => {
     let changed = false;
     // A newer run of this read has taken over: this one's answer is not set.
@@ -318,7 +330,10 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
       try {
         for (;;) {
           changed = false;
-          const read = await readRoster(who).catch(() => null);
+          const answer = await readRoster(who).catch(() => null);
+          const read = answer === 'sign-in-changed' ? null : answer;
+          // Hidden at once, not after the sign-in is asked, and whatever that answers.
+          if (answer === 'sign-in-changed' && !superseded) setDisowned(true);
           // Asked once more before a good roster is given up for one lost answer.
           const signedIn = (await askSignedIn()) ?? (await askSignedIn());
           if (gone.current) return;
@@ -329,7 +344,10 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           if (superseded) return;
           if (changed) continue;
           // A roster that could not be read, or whose owner is not known, is never shown as "no athletes".
-          if (read && signedIn) setRoster(read);
+          if (read && signedIn) {
+            setRoster(read);
+            setDisowned(false);
+          }
           setFailed(!(read && signedIn));
           return;
         }
@@ -636,7 +654,7 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
 
       {/* Always on the page, so the line is read out when it lands. */}
       <div aria-live="polite">
-        {failed && roster ? (
+        {failed && roster?.some((athlete) => hasTyped(athlete.athlete_id)) ? (
           <div className="alert alert--warning">
             <span className="alert-icon" aria-hidden="true">▲</span>
             <div className="alert-body">
@@ -646,7 +664,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
         ) : null}
       </div>
 
-      {failed && roster === null ? (
+      {/* An empty list that could not be read again is not "no athletes". */}
+      {failed && !roster?.length ? (
         <div className="alert alert--warning" role="alert">
           <span className="alert-icon" aria-hidden="true">▲</span>
           <div className="alert-body">
@@ -696,7 +715,8 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
           {busy ? 'Saving…' : 'Save test day'}
         </button>
       )}
-      {message && (
+      {/* A message can name athletes, so it goes with the roster. */}
+      {message && !disowned && (
         <div role={message.kind === 'refused' ? 'alert' : 'status'} className="t-body space-y-[var(--s1)]">
           <p>{message.text}</p>
           {message.also && message.also.length > 0 && (
