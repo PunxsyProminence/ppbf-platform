@@ -817,17 +817,20 @@ export default function SessionScriptLiveDelivery({
   const logToldOf = useRef(false);
   useEffect(() => {
     if (logAccount === null) return undefined;
-    let gone = false;
+    // Also gone the moment the panel is emptied: an answer can come before this effect is cleaned up.
+    const epoch = logPanelEpoch.current;
+    let cleaned = false;
+    const gone = () => cleaned || logPanelEpoch.current !== epoch;
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include' });
         if (!response.ok) throw new Error('athletes');
         const payload = (await response.json()) as { items?: InterventionAthleteOption[] };
-        if (gone) return;
+        if (gone()) return;
         setLogAthletes(payload.items ?? []);
         setLogAthletesState('loaded');
       } catch {
-        if (gone) return;
+        if (gone()) return;
         setLogAthletes([]);
         setLogAthletesState('unavailable');
       }
@@ -837,16 +840,16 @@ export default function SessionScriptLiveDelivery({
         const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, { credentials: 'include' });
         if (!response.ok) throw new Error('protocols');
         const payload = (await response.json()) as { items?: InterventionProtocolOption[] };
-        if (gone) return;
+        if (gone()) return;
         setLogProtocols((payload.items ?? []).filter((p) => p.status === 'active'));
         setLogProtocolsState('loaded');
       } catch {
-        if (gone) return;
+        if (gone()) return;
         setLogProtocols([]);
         setLogProtocolsState('unavailable');
       }
     })();
-    return () => { gone = true; };
+    return () => { cleaned = true; };
   }, [logAccount]);
 
   const [logOpen, setLogOpen] = useState(false);
@@ -890,6 +893,7 @@ export default function SessionScriptLiveDelivery({
   }>({ runId: initialRun.run_id, failed: false, items: [] });
   const readRunLogs = useCallback(async (signal: AbortSignal) => {
     if (logAccount === null) return;
+    const epoch = logPanelEpoch.current;
     const runId = run.run_id;
     const deadline = new AbortController();
     const stop = () => deadline.abort();
@@ -926,7 +930,8 @@ export default function SessionScriptLiveDelivery({
       clearTimeout(timer);
       signal.removeEventListener('abort', stop);
     }
-    if (signal.aborted) return;
+    // Emptied since: the rows are the last account's, even before this read is aborted.
+    if (signal.aborted || logPanelEpoch.current !== epoch) return;
     const read = items;
     setRunLogs((current) => read
       ? { runId, failed: false, items: read }

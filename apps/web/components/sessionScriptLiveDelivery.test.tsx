@@ -4943,6 +4943,42 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.getByText('Second Row')).toBeInTheDocument();
   });
 
+  // In one act: the answers come after the drop, and before React has cleaned up the reads that asked.
+  it.each([['answers', true], ['fails', false]])('a read sent under the last account that %s right after the drop, before the screen has caught up, shows none of their names or rows', async (_what, ok) => {
+    jest.useFakeTimers();
+    let account: string | null = 'acct-a';
+    const landers: Array<() => void> = [];
+    const held = (response: () => Response) => new Promise<Response>((resolve) => { landers.push(() => resolve(ok ? response() : jsonResponse({}, false, 500))); });
+    let logReads = 0;
+    await renderKept(liveRun(), {
+      session: () => (account === null ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: account })),
+      athletes: () => held(() => jsonResponse({ items: [{ athlete_id: 'ath-a', full_name: 'First Only' }] })),
+      protocols: () => held(() => jsonResponse({ items: [{ protocol_id: 'p-a', title: 'First Plan', version: 1, athlete_id: null, status: 'active' }] })),
+      runLogGet: () => {
+        logReads += 1;
+        return logReads === 1 ? runLog('First Row') : held(() => runLog('Late Row'));
+      },
+    });
+    await openLog();
+    expect(screen.getByText('First Row')).toBeInTheDocument();
+    // Returned to later: the logged rows are read again, and that read is still out.
+    await wait(60_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(landers).toHaveLength(3);
+    account = null;
+    await act(async () => {
+      clearRoleSession();
+      for (const land of landers) land();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    for (const words of [/First Only/, /First Plan/, /First Row/, /Late Row/, /could not be loaded/]) expect(screen.queryByText(words)).toBeNull();
+    expect(screen.queryByTestId('run-logs-unread')).toBeNull();
+    expect(screen.getByText(/This page is checking who is signed in/)).toBeInTheDocument();
+  });
+
   it('a panel used while the page could not tell who is signed in is emptied for the first account it does confirm', async () => {
     jest.useFakeTimers();
     let known = false;
