@@ -17,23 +17,27 @@ export interface NameForFamiliesInput {
   name: string;
   /** The recorded name on the screen when they confirmed. */
   recordedName: string;
+  /** The confirmed name on the screen then, or null. */
+  shownName: string | null;
 }
 
 export function parseNameForFamiliesInput(body: unknown): NameForFamiliesInput {
   const record = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const { athlete_id: athleteId, name, recorded_name: recordedName } = record;
-  if (typeof athleteId !== 'string' || !athleteId.trim() || typeof name !== 'string' || typeof recordedName !== 'string') {
-    throw new ValidationError('Send athlete_id, name and recorded_name.');
+  const { athlete_id: athleteId, name, recorded_name: recordedName, shown_name: shownName } = record;
+  if (typeof athleteId !== 'string' || !athleteId.trim() || typeof name !== 'string' || typeof recordedName !== 'string'
+    || (shownName !== null && typeof shownName !== 'string')) {
+    throw new ValidationError('Send athlete_id, name, recorded_name and shown_name.');
   }
   const trimmed = name.trim();
   if (trimmed.length > NAME_FOR_FAMILIES_MAX) {
     throw new ValidationError(`Keep the name other families see to ${NAME_FOR_FAMILIES_MAX} characters.`);
   }
-  // Control and invisible characters: staff could not see what they confirm.
-  if (/[\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(trimmed)) {
+  // Control and invisible characters: staff could not see what they confirm. A
+  // joiner between two letters is part of the spelling in some scripts.
+  if (/[\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(trimmed.replace(/(?<=[\p{L}\p{M}])[\u200C\u200D](?=\p{L})/gu, ''))) {
     throw new ValidationError('That name holds a character that does not show. Type it again.');
   }
-  return { athleteId: athleteId.trim(), name: trimmed, recordedName };
+  return { athleteId: athleteId.trim(), name: trimmed, recordedName, shownName };
 }
 
 /**
@@ -52,6 +56,14 @@ export async function setNameForFamilies(
   if (athlete.full_name !== input.recordedName) {
     throw new ConflictError(
       'Someone changed the recorded name since you opened it. Nothing was saved.',
+      'ATHLETE_RECORD_CHANGED',
+    );
+  }
+  // Another member of staff confirmed or removed one since this screen read it.
+  const stored = (athlete as { name_for_families?: string | null }).name_for_families ?? null;
+  if (stored !== input.shownName) {
+    throw new ConflictError(
+      'Someone changed the name other families see since you opened it. Nothing was saved.',
       'ATHLETE_RECORD_CHANGED',
     );
   }

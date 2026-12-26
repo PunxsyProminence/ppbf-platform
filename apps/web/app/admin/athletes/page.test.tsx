@@ -1134,11 +1134,13 @@ describe('the name other families see', () => {
   const nameState = () => screen.getByTestId('name-for-families-state').textContent;
   let row: Record<string, unknown>;
 
-  async function open(answer: () => Response) {
+  const nameOutcome = () => screen.getByTestId('name-for-families-outcome').textContent;
+
+  async function open(answer: () => Response, listDown = () => false) {
     row = { ...rosterBody.items[0], full_name: 'Rowan Sampleton' };
     const fetchMock = consoleFetch((url) => {
       if (url.includes('/athletes/name-for-families')) return answer();
-      return url.includes('/api/pilot/athletes/list') ? jsonResponse({ items: [row] }) : undefined;
+      return url.includes('/api/pilot/athletes/list') ? jsonResponse({ items: [row] }, !listDown(), listDown() ? 500 : 200) : undefined;
     });
     global.fetch = fetchMock as unknown as typeof fetch;
     render(<AthleteRecordsPage />);
@@ -1156,14 +1158,17 @@ describe('the name other families see', () => {
     expect(sends()).toHaveLength(0);
 
     fireEvent.change(nameBox(), { target: { value: ' Ro S. ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    const button = screen.getByRole('button', { name: 'Confirm this name' });
+    button.focus();
+    fireEvent.click(button);
 
     await waitFor(() => expect(nameState()).toContain('Other families see "Ro S."'));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Confirmed' }));
     expect(sends()).toHaveLength(1);
     expect(bodyOf(sends()[0] as [string, RequestInit])).toEqual({
-      athlete_id: 'ath-001', name: 'Ro S.', recorded_name: 'Rowan Sampleton',
+      athlete_id: 'ath-001', name: 'Ro S.', recorded_name: 'Rowan Sampleton', shown_name: null,
     });
-    expect(screen.getByText('Other families now see Rowan Sampleton as "Ro S.".')).toBeTruthy();
+    expect(screen.getByText('Other families now see Rowan Sampleton as "Ro S."')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Confirmed' }));
     expect(sends()).toHaveLength(1);
   });
@@ -1172,7 +1177,8 @@ describe('the name other families see', () => {
     await open(() => jsonResponse({ error: 'That is the whole recorded name.' }, false, 400));
     fireEvent.change(nameBox(), { target: { value: 'Rowan Sampleton' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('That is the whole recorded name.');
+    await waitFor(() => expect(nameOutcome())
+      .toBe('▲ The name other families see for Rowan Sampleton was not saved. That is the whole recorded name.'));
     expect(nameState()).toContain('Not confirmed');
     expect(nameBox().value).toBe('Rowan Sampleton');
   });
@@ -1180,6 +1186,14 @@ describe('the name other families see', () => {
   test('a lost answer is said to be not known', async () => {
     await open(() => jsonResponse({}, false, 500));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
-    expect((await screen.findByRole('alert')).textContent).toContain('not known');
+    await waitFor(() => expect(nameOutcome()).toContain('not known'));
+  });
+
+  test('saved, but the record cannot be read again: the field still says what was saved', async () => {
+    let listDown = false;
+    await open(() => { listDown = true; return jsonResponse({ ok: true }); }, () => listDown);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await screen.findByText(/could not be read again/);
+    expect(nameState()).toContain('Other families see "Rowan S."');
   });
 });

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import AdminAthleteCoachNotes from '@/components/AdminAthleteCoachNotes';
-import NameForFamiliesField from '@/components/NameForFamiliesField';
+import NameForFamiliesField, { type NameForFamiliesOutcome } from '@/components/NameForFamiliesField';
 import TrackAssignmentControl from '@/components/TrackAssignmentControl';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/usePilotSession';
@@ -263,6 +263,7 @@ function AthleteRecordsConsoleContent() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [nameOutcome, setNameOutcome] = useState<NameForFamiliesOutcome | null>(null);
 
   const [filter, setFilter] = useState('');
   const [selectedId, setSelectedId] = useState('');
@@ -571,6 +572,7 @@ function AthleteRecordsConsoleContent() {
     setConfirmingStatusChange(false);
     setError('');
     setNotice('');
+    setNameOutcome(null);
     const values = openedFrom(athlete);
     setOpenedValues(values);
     setDrafts(values);
@@ -1188,14 +1190,24 @@ function AthleteRecordsConsoleContent() {
             </form>
 
             <NameForFamiliesField
-              key={JSON.stringify([selected.athlete_id, selected.full_name, selected.name_for_families, selected.name_for_families_confirmed_at])}
+              key={JSON.stringify([selected.athlete_id, selected.full_name])}
               athleteId={selected.athlete_id}
               recordedName={selected.full_name}
               confirmedName={selected.name_for_families}
               confirmedAt={selected.name_for_families_confirmed_at}
-              onDone={({ ok, message }) => {
-                setNotice(ok ? message : '');
-                setError(ok ? '' : message);
+              outcome={nameOutcome}
+              onOutcome={(outcome) => {
+                setNameOutcome(outcome);
+                if (!outcome) return;
+                // Shown as saved even if the read below fails.
+                const { saved } = outcome;
+                if (saved) {
+                  setRoster((rows) => rows.map((row) => (row.athlete_id === saved.athleteId ? {
+                    ...row,
+                    name_for_families: saved.name || null,
+                    name_for_families_confirmed_at: saved.name ? new Date().toISOString() : null,
+                  } : row)));
+                }
                 void load({ keepOnFailure: true });
               }}
             />

@@ -178,8 +178,8 @@ const post = (body: unknown) => new NextRequest('http://localhost/x', {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
 });
 
-const confirm = (name: string, recorded = RECORDED) =>
-  confirmPOST(post({ athlete_id: PARTNER, name, recorded_name: recorded }));
+const confirm = (name: string, shown: string | null = null) =>
+  confirmPOST(post({ athlete_id: PARTNER, name, recorded_name: RECORDED, shown_name: shown }));
 
 const FORM = {
   full_name: RECORDED, dob: '2012-04-07', weight_class: '106', gym_status: 'training',
@@ -254,6 +254,15 @@ describe('what a family is sent', () => {
   });
 });
 
+test('a deleted athlete has no name for other families, confirmed or not', async () => {
+  as('coach');
+  await confirm('Rowan S.');
+  const { confirmedNamesForFamilies } = await import('./nameForFamilies');
+  expect(await confirmedNamesForFamilies(ORG, [PARTNER, OWN])).toEqual(new Map([[PARTNER, 'Rowan S.']]));
+  await client.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [PARTNER]);
+  expect(await confirmedNamesForFamilies(ORG, [PARTNER, OWN])).toEqual(new Map());
+});
+
 describe('confirming', () => {
   test.each(['organization_admin', 'coach'])('%s of the gym: the text, who and when are stored, and the audit row holds no name', async (role) => {
     as(role);
@@ -286,11 +295,11 @@ describe('confirming', () => {
   test.each(['athlete', 'parent', 'board', 'platform_owner'])('%s is refused, also for their own child', async (role) => {
     as(role);
     expect((await confirm('Rowan S.')).status).toBe(403);
-    expect((await confirmPOST(post({ athlete_id: OWN, name: 'Own C.', recorded_name: 'Own Childexample' }))).status).toBe(403);
+    expect((await confirmPOST(post({ athlete_id: OWN, name: 'Own C.', recorded_name: 'Own Childexample', shown_name: null }))).status).toBe(403);
     expect(await stored()).toEqual(NONE);
   });
 
-  test.each([RECORDED, 'sampleton ROWAN', 'Rowan  Sampleton Jr', 'RowanSampleton'])('the whole recorded name is refused (%s)', async (typed) => {
+  test.each([RECORDED, 'sampleton ROWAN', 'Rowan  Sampleton Jr', 'RowanSampleton', 'SampletonRowan', 'R\u00F3wan Sampl\u00E9ton'])('the whole recorded name is refused (%s)', async (typed) => {
     as('coach');
     expect((await confirm(typed)).status).toBe(400);
     expect(await stored()).toEqual(NONE);
@@ -303,10 +312,28 @@ describe('confirming', () => {
     expect(await stored()).toEqual(NONE);
   });
 
+  test('a confirm from a screen that does not show the name another member of staff confirmed is refused 409', async () => {
+    as('coach');
+    await confirm('Ro S.');
+    as('organization_admin');
+    expect((await confirm('Rowan S.')).status).toBe(409);
+    expect((await confirm('')).status).toBe(409);
+    expect(await stored()).toMatchObject({ name: 'Ro S.', by: `${ORG}-coach` });
+    expect((await confirm('Rowan S.', 'Ro S.')).status).toBe(200);
+    expect(await stored()).toMatchObject({ name: 'Rowan S.', by: `${ORG}-organization_admin` });
+  });
+
+  test('a character that does not show is refused; a joiner between letters is not', async () => {
+    as('coach');
+    expect((await confirm('Ro\u200Bwan S.')).status).toBe(400);
+    expect((await confirm('Rowan\u200D S.')).status).toBe(400);
+    expect((await confirm('\u0639\u0644\u06CC\u200C\u0631\u0636\u0627 \u0645.')).status).toBe(200);
+  });
+
   test('a blank takes the name away, and families see none again', async () => {
     as('coach');
     await confirm('Rowan S.');
-    expect((await confirm('   ')).status).toBe(200);
+    expect((await confirm('   ', 'Rowan S.')).status).toBe(200);
     expect(await stored()).toEqual(NONE);
     expect((await familySees('parent')).names).toEqual([null, null]);
   });
@@ -327,6 +354,21 @@ describe('the recorded name changes', () => {
   test('correcting anything else keeps it', async () => {
     expect((await correct({ weight_class: '112' })).status).toBe(200);
     expect(await stored()).toMatchObject({ name: 'Rowan S.' });
+  });
+
+  // The write review-action makes when it promotes an intake over a record that exists.
+  test('intake writing a different name clears it; intake writing the same name keeps it', async () => {
+    const { writePromotedAthleteRecord } = await import('./intake');
+    const at = '2026-12-26T12:00:00.000Z';
+    const promote = (fullName: string) => writePromotedAthleteRecord({
+      organizationId: ORG,
+      athlete: { athlete_id: PARTNER, ...FORM, full_name: fullName, created_at: at, updated_at: at },
+    });
+    await promote(RECORDED);
+    expect(await stored()).toMatchObject({ name: 'Rowan S.' });
+    await promote('Rowan Fixturely');
+    expect(await stored()).toEqual(NONE);
+    expect((await familySees('parent')).names).toEqual([null, null]);
   });
 
   test('any other writer clears it too, even one that sets both at once', async () => {

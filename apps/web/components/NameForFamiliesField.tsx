@@ -8,14 +8,24 @@ import { NAME_FOR_FAMILIES_MAX, suggestNameForFamilies } from '@/src/shared/name
 
 const SAVE_DEADLINE_MS = 15_000;
 
+/** What the last save did. It names the athlete: another may be open when it lands. */
+export interface NameForFamiliesOutcome {
+  ok: boolean;
+  message: string;
+  /** Set when saved: what the record now holds ('' when taken away). */
+  saved?: { athleteId: string; name: string };
+}
+
 export interface NameForFamiliesFieldProps {
   athleteId: string;
   /** The recorded name as stored, not as the form above currently reads. */
   recordedName: string;
   confirmedName: string | null;
   confirmedAt: string | null;
-  /** Called with what happened; the page says it and reads the record again. */
-  onDone: (outcome: { ok: boolean; message: string }) => void;
+  /** Shown under the button. The page keeps it, so it outlasts a switch of athlete. */
+  outcome: NameForFamiliesOutcome | null;
+  /** null when a save starts, then what happened; the page then reads the record again. */
+  onOutcome: (outcome: NameForFamiliesOutcome | null) => void;
 }
 
 /**
@@ -23,10 +33,11 @@ export interface NameForFamiliesFieldProps {
  * Jason 2026-12-26: "prefilled First + last initial, which staff confirm once").
  * The suggestion is only the box's starting text: nothing is saved, and
  * families see no name, until the button is pressed. The page keys this by
- * athlete, recorded name and confirmation, so it never carries text over.
+ * athlete and recorded name, so it never carries text over to another. A save
+ * does not remount it: the button keeps the keyboard's focus.
  */
 export default function NameForFamiliesField({
-  athleteId, recordedName, confirmedName, confirmedAt, onDone,
+  athleteId, recordedName, confirmedName, confirmedAt, outcome, onOutcome,
 }: NameForFamiliesFieldProps) {
   const id = useId();
   const [draft, setDraft] = useState(confirmedName ?? suggestNameForFamilies(recordedName));
@@ -41,30 +52,32 @@ export default function NameForFamiliesField({
     if (busyRef.current || idle) return;
     busyRef.current = true;
     setBusy(true);
+    onOutcome(null);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SAVE_DEADLINE_MS);
-    let outcome = {
+    let result: NameForFamiliesOutcome = {
       ok: false,
-      message: `It is not known whether the name other families see for ${recordedName} was saved. Check it below before trying again.`,
+      message: `It is not known whether the name other families see for ${recordedName} was saved. Check it above before trying again.`,
     };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athletes/name-for-families`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ athlete_id: athleteId, name, recorded_name: recordedName }),
+        body: JSON.stringify({ athlete_id: athleteId, name, recorded_name: recordedName, shown_name: confirmedName }),
         signal: controller.signal,
       });
       if (response.ok) {
-        outcome = {
+        result = {
           ok: true,
+          saved: { athleteId, name },
           message: name
-            ? `Other families now see ${recordedName} as "${name}".`
+            ? `Other families now see ${recordedName} as "${name}"`
             : `Other families no longer see a name for ${recordedName}.`,
         };
       } else if (response.status < 500) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
-        outcome = { ok: false, message: body.error || 'That name was refused. Nothing was saved.' };
+        result = { ok: false, message: `The name other families see for ${recordedName} was not saved. ${body.error || 'It was refused.'}` };
       }
     } catch {
       // The connection dropped or the deadline passed: not known, as worded above.
@@ -73,7 +86,7 @@ export default function NameForFamiliesField({
       busyRef.current = false;
       setBusy(false);
     }
-    onDone(outcome);
+    onOutcome(result);
   }
 
   return (
@@ -85,7 +98,7 @@ export default function NameForFamiliesField({
       </p>
       <p className="t-body" data-testid="name-for-families-state">
         {confirmedName
-          ? `Confirmed${confirmedAt ? ` ${formatGymDateShort(confirmedAt)}` : ''}. Other families see "${confirmedName}".`
+          ? `Confirmed${confirmedAt ? ` ${formatGymDateShort(confirmedAt)}` : ''}. Other families see "${confirmedName}"`
           : 'Not confirmed. Other families see "your partner", with no name.'}
       </p>
       <div className="field">
@@ -105,6 +118,9 @@ export default function NameForFamiliesField({
           : idle ? (confirmedName ? 'Confirmed' : 'Type a name to confirm')
             : name ? 'Confirm this name' : 'Take the name away'}
       </button>
+      <p role="status" className={outcome && !outcome.ok ? 't-body font-semibold text-[color:var(--restricted-ink)]' : 't-body'} data-testid="name-for-families-outcome">
+        {outcome ? `${outcome.ok ? '' : '▲ '}${outcome.message}` : ''}
+      </p>
     </form>
   );
 }

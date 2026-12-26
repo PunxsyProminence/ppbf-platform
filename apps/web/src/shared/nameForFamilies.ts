@@ -6,35 +6,50 @@
 
 export const NAME_FOR_FAMILIES_MAX = 80;
 
-const wordsOf = (name: string) => name.trim().split(/\s+/).filter(Boolean);
+/**
+ * The words of a name as compared: lower case, no accents, apostrophes, hyphens
+ * or joiners ("O\u2019Brien" is "obrien"), and no "Jr" or "III".
+ */
+const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
+const comparedWords = (name: string) => name.normalize('NFKD').toLowerCase()
+  .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
+  .split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SUFFIXES.has(word));
+
+/** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
+const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
+
+/**
+ * True when the typed name gives away the recorded one: the recorded first and
+ * last words are both in it, in any order, case, accent or spacing. A one-word
+ * record is a whole name. A record that ends in one letter ("Rowan S.") already
+ * is a first name and an initial, and may be used as it is.
+ *
+ * It cannot know a surname typed alone, half of a double surname, or a surname
+ * that is one letter long.
+ */
+export function givesWholeRecordedName(typed: string, fullName: string): boolean {
+  const recorded = comparedWords(fullName);
+  if (recorded.length === 0) return false;
+  const said = comparedWords(typed).join('');
+  const [first, last] = [recorded[0], recorded[recorded.length - 1]];
+  if (recorded.length === 1) return said.includes(first);
+  if (isInitial(last)) return false;
+  // The longer first, and taken out once, so "Mohamed M." is not read as "Mohamed Mohamed".
+  const [longer, shorter] = [first, last].sort((a, b) => b.length - a.length);
+  return said.includes(longer) && said.replace(longer, ' ').includes(shorter);
+}
 
 /**
  * "Rowan Sampleton" -> "Rowan S.": a starting point for staff to read and
  * correct, never sent to a family. One recorded text field cannot say which
  * word is the first name, so a surname written first is suggested wrongly and
- * a person has to look. '' when the name is not two or more words, or holds a
- * comma or an "@", where first and last are plainly not where this looks.
+ * a person has to look. '' when there are not two words, when a comma or an "@"
+ * says this is not first name first, or when the initial is the whole surname.
  */
 export function suggestNameForFamilies(fullName: string): string {
-  const words = wordsOf(fullName);
+  const words = fullName.trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
   const initial = words[words.length - 1]?.match(/\p{L}\p{M}*/u)?.[0];
   if (words.length < 2 || /[,@]/.test(fullName) || !initial) return '';
-  return `${words[0]} ${initial.toUpperCase()}.`;
-}
-
-const longWords = (name: string) => name.normalize('NFKC').toLowerCase()
-  .split(/[^\p{L}\p{M}\p{N}'\u2019]+/u).filter((word) => Array.from(word).length > 1);
-
-/**
- * True when the typed name gives away the whole recorded name: every recorded
- * word longer than one letter is in it, in any order, case or spacing. A record
- * that is itself a first name and an initial ("Rowan S.") may be used as it is.
- */
-export function givesWholeRecordedName(typed: string, fullName: string): boolean {
-  const recorded = longWords(fullName);
-  const squash = (name: string) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
-  if (recorded.length === 1 && wordsOf(fullName).length > 1) return false;
-  if (squash(typed) === squash(fullName)) return true;
-  const said = new Set(longWords(typed));
-  return recorded.length > 0 && recorded.every((word) => said.has(word));
+  const suggestion = `${words[0]} ${initial.toUpperCase()}.`;
+  return givesWholeRecordedName(suggestion, fullName) ? '' : suggestion;
 }
