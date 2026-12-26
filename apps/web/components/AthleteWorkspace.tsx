@@ -2110,10 +2110,31 @@ export default function AthleteWorkspace() {
   // The newest board read: an older one that answers late changes nothing.
   const latestBoardReadRef = useRef(0);
 
+  /* Another sign-in was positively named: nothing of the earlier athlete's goals
+     stays on screen, and nothing puts it back before a reload. */
+  const [goalSignInChanged, setGoalSignInChanged] = useState(false);
+  const goalSignInChangedRef = useRef(false);
+  const dropEarlierGoals = useCallback(() => {
+    goalSignInChangedRef.current = true;
+    latestBoardReadRef.current += 1;
+    setGoalSignInChanged(true);
+    setSmartGoals([]);
+    setOwnWordsActive(0);
+    setOwnWordsCount(0);
+    setShowGoalForm(false);
+    setNewGoalTitle('');
+    setNewGoalTargetDate('');
+    setNewGoalSuccessMetric('');
+    setGoalsLoading(false);
+    setGoalsError('The sign-in on this screen changed. Reload the page.');
+    setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+  }, [setGoalSyncMessage]);
+
   // `boundKey`: apply the answers only if that sign-in is still the one.
   const loadGoals = useCallback(async (boundKey?: string | null) => {
     // Identity is still resolving: "Loading..." is telling the truth.
     if (athleteIdentityState === 'loading') return;
+    if (goalSignInChangedRef.current) return;
 
     if (!backendAthleteId) {
       // Identity did not resolve, so the goals read is never going to be made.
@@ -2197,9 +2218,13 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       }));
-      const unconfirmed = boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same';
+      const who = boundKey === undefined ? 'same' : await checkSignIn(boundKey);
       if (read !== latestBoardReadRef.current) return;
-      if (unconfirmed) {
+      if (who === 'other') {
+        dropEarlierGoals();
+        return;
+      }
+      if (who !== 'same') {
         // Nothing was applied: say so, never leave an unread board looking empty.
         setGoalsError('Your goals did not load. Try again.');
         return;
@@ -2223,7 +2248,7 @@ export default function AthleteWorkspace() {
     } finally {
       if (read === latestBoardReadRef.current) setGoalsLoading(false);
     }
-  }, [backendAthleteId, athleteIdentityState]);
+  }, [backendAthleteId, athleteIdentityState, dropEarlierGoals]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -2971,6 +2996,7 @@ export default function AthleteWorkspace() {
     // A goal may be stored that the board does not show: it must not read as empty.
     // Board reads still out are overtaken too: they were asked before this.
     const boardUnread = () => {
+      if (goalSignInChangedRef.current) return;
       latestBoardReadRef.current += 1;
       setGoalsLoading(false);
       setGoalsError('Your goals did not load. Try again.');
@@ -2982,11 +3008,11 @@ export default function AthleteWorkspace() {
     const notMine = async (key: string | null, pending: typeof sent | null) => {
       const who = await checkSignIn(key);
       if (who === 'same') return false;
-      boardUnread();
       if (who === 'other') {
         unconfirmedGoalRef.current = null;
-        setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+        dropEarlierGoals();
       } else {
+        boardUnread();
         unconfirmedGoalRef.current = pending;
         setGoalSyncMessage(cancelled()
           ? 'It is not known whether that goal saved. Reload the page and check your goal list.'
@@ -3001,7 +3027,7 @@ export default function AthleteWorkspace() {
     const sayRefusal = async (words: string) => {
       if ((await checkSignIn(sent.sessionKey)) === 'other') {
         unconfirmedGoalRef.current = null;
-        setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
+        dropEarlierGoals();
         return;
       }
       setGoalSyncMessage(words);
@@ -3079,11 +3105,14 @@ export default function AthleteWorkspace() {
       } else {
         // Nothing is sent unless this is still the sign-in the form was loaded for.
         const who = await checkSignIn(sent.sessionKey);
+        if (who === 'other') {
+          dropEarlierGoals();
+          return;
+        }
         if (cancelled()) return;
         if (who !== 'same') {
-          setGoalSyncMessage(who === 'other'
-            ? GOAL_SIGN_IN_CHANGED
-            : 'The screen could not check who is signed in, so that goal was not sent. Reload the page before you save a goal.');
+          setGoalSyncMessage(
+            'The screen could not check who is signed in, so that goal was not sent. Reload the page before you save a goal.');
           return;
         }
       }
@@ -3203,6 +3232,8 @@ export default function AthleteWorkspace() {
         return;
       }
 
+      // Confirmed: a board read that began before this is older than the card.
+      changedGoalIdsRef.current.push(goalId);
       setGoalSyncMessage(
         percent === null ? 'Progress report cleared.' : `Progress saved: ${percent}%.`,
       );
@@ -5190,7 +5221,9 @@ export default function AthleteWorkspace() {
                   board asks for a sentence, and it extends the same pilot.goals
                   table rather than replacing it, so the measurable conditioning
                   target a coach wants still has its form. */}
-              <PersonalGoalBoard athleteId={backendAthleteId} onChanged={() => void loadGoals()} />
+              {!goalSignInChanged && (
+                <PersonalGoalBoard athleteId={backendAthleteId} onChanged={() => void loadGoals()} />
+              )}
 
               <button
                 onClick={() => setShowGoalForm(!showGoalForm)}
@@ -5295,27 +5328,29 @@ export default function AthleteWorkspace() {
                   <div className="alert-body">
                     <p className="alert-title">Could not load your goals</p>
                     <p className="alert-msg">{goalsError}</p>
-                    <div className="alert-action">
-                      <button
-                        onClick={() => {
-                          setGoalsError(null);
-                          if (athleteIdentityState === 'unavailable') {
-                            // The sign-in read failed, so a goals read has no
-                            // athlete to ask about: read who this is again.
-                            // loadGoals runs once that answers.
-                            setGoalsLoading(true);
-                            setAthleteIdentityState('loading');
-                            void loadIdentity();
-                            return;
-                          }
-                          void loadGoals();
-                        }}
-                        className="btn btn--ghost min-h-[var(--tap)]"
-                        aria-label="Try loading your goals again"
-                      >
-                        Try again
-                      </button>
-                    </div>
+                    {!goalSignInChanged && (
+                      <div className="alert-action">
+                        <button
+                          onClick={() => {
+                            setGoalsError(null);
+                            if (athleteIdentityState === 'unavailable') {
+                              // The sign-in read failed, so a goals read has no
+                              // athlete to ask about: read who this is again.
+                              // loadGoals runs once that answers.
+                              setGoalsLoading(true);
+                              setAthleteIdentityState('loading');
+                              void loadIdentity();
+                              return;
+                            }
+                            void loadGoals();
+                          }}
+                          className="btn btn--ghost min-h-[var(--tap)]"
+                          aria-label="Try loading your goals again"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

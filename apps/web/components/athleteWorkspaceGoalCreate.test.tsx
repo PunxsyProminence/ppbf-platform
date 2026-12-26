@@ -37,6 +37,7 @@ let onList: () => void;
 let hold: Promise<void> | null;
 let holdReply: Promise<void> | null;
 let holdSession: Promise<void> | null;
+let holdUpdate: Promise<void> | null;
 let holdCounts: Promise<void> | null;
 let listFailures: number;
 
@@ -63,6 +64,7 @@ beforeEach(() => {
   holdCounts = null;
   holdReply = null;
   holdSession = null;
+  holdUpdate = null;
   listFailures = 0;
   Element.prototype.scrollIntoView = jest.fn();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,6 +101,13 @@ beforeEach(() => {
       if (reply === 'stored-unreadable') return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } } as unknown as Response;
       if (reply === 'stored-no-id') return json({ ok: true });
       return json({ ok: true, goal_id: row.goal_id });
+    }
+    if (url.endsWith('/api/pilot/goals/update')) {
+      if (holdUpdate) await holdUpdate;
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      // Stored as the server would, and replaced, so an earlier read keeps the old row.
+      stored = stored.map((row) => (row.goal_id === body.goal_id ? { ...row, progress_percent: body.progress_percent } : row));
+      return json({ ok: true });
     }
     if (url.includes('/api/pilot/goals/list')) {
       if (listAnswer === 'down') throw new TypeError('Failed to fetch');
@@ -487,7 +496,8 @@ describe('a goal answer that lands under another sign-in', () => {
     sessionCalls = 0;
     await pressCreate();
 
-    expect(await screen.findByText(NOT_KNOWN)).toBeTruthy();
+    // Another sign-in replaces the line: the earlier athlete's board is taken down.
+    expect(await screen.findByText(_who === 'another sign-in' ? SWITCHED : NOT_KNOWN)).toBeTruthy();
     await waitFor(() => expect(sessionCalls).toBe(3));
     await waitFor(() => expect(screen.queryByText('Loading your goals...')).toBeNull());
     expect(cards()).toHaveLength(shown);
@@ -540,9 +550,15 @@ describe('a session answer that does not name gym, account and athlete', () => {
 });
 
 describe('a goal that may be stored but is not confirmed: the board never reads as empty', () => {
-  const unread = () => {
+  const unread = (then?: Session) => {
     expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+    // Another sign-in: reload is the only way on. Otherwise the read can be retried.
+    if (typeof then === 'object' && then && 'account_id' in then && then.account_id === 'acct_b') {
+      expect(screen.getByText('The sign-in on this screen changed. Reload the page.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Try loading your goals again' })).toBeNull();
+    } else {
+      expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+    }
   };
   const emptyBoard = async () => {
     await openGoalForm();
@@ -561,7 +577,7 @@ describe('a goal that may be stored but is not confirmed: the board never reads 
     await pressCreate();
     await settle();
 
-    unread();
+    unread(then);
   });
 
   test('the read after a lost reply is refused', async () => {
@@ -717,7 +733,7 @@ test('a board read still out when recovery finds another sign-in applies nothing
 
   expect(cards()).toHaveLength(0);
   expect(screen.queryByText('Loading your goals...')).toBeNull();
-  expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+  expect(screen.getByText('The sign-in on this screen changed. Reload the page.')).toBeTruthy();
 });
 
 test('an older board read that names a card changed since keeps the newer card and its progress', async () => {
@@ -787,6 +803,136 @@ test('progress reported while an older board read is out stays when it answers',
   await act(async () => { release(); });
   await settle();
 
+  expect((cards('Older goal')[0] as HTMLSelectElement).value).toBe('60');
+});
+
+describe('another sign-in positively named: none of the earlier goals stay on screen', () => {
+  const OTHER = { ...ME, account_id: 'acct_b' };
+  const older = () => store({ title: 'Older goal', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+  const gone = () => {
+    expect(screen.getByText(SWITCHED)).toBeTruthy();
+    expect(cards('Older goal')).toHaveLength(0);
+    expect(cards()).toHaveLength(0);
+    expect(screen.queryByText('In your own words')).toBeNull();
+    expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try loading your goals again' })).toBeNull();
+    expect(screen.queryByText('Loading your goals...')).toBeNull();
+  };
+
+  test.each<[string, () => void]>([
+    ['before the first send', () => { session = OTHER; }],
+    ['after the save', () => { onCreate = () => { session = OTHER; }; }],
+    ['on a refusal', () => { reply = '403'; onCreate = () => { session = OTHER; }; }],
+    ['on a refused read-back', () => { reply = 'stored-reply-lost'; listAnswer = 'forbidden-wordless'; onCreate = () => { session = OTHER; }; }],
+    ['on the board re-read', () => {
+      reply = 'never-stored';
+      listFailures = 1;
+      // 1: before the send. 2: before "not known". 3: the board re-read.
+      sessionCalls = 0;
+      onSession = (call) => { if (call === 3) session = OTHER; };
+    }],
+  ])('%s: the cards already shown are hidden', async (_when, arrange) => {
+    older();
+    await openGoalForm();
+    expect(cards('Older goal')).toHaveLength(1);
+    expect(screen.getByText('In your own words')).toBeTruthy();
+
+    arrange();
+    await pressCreate();
+    await settle();
+
+    gone();
+  });
+
+  test('a board read started while the refusal is being checked is not applied', async () => {
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'forbidden-wordless';
+    let answer = () => {};
+    const check = new Promise<void>((resolve) => { answer = resolve; });
+    sessionCalls = 0;
+    onSession = (call) => { if (call === 2) holdSession = check; };
+    await pressCreate();
+    await settle();
+
+    // The board is marked unread already; the athlete presses Try again.
+    listAnswer = 'ok';
+    let release = () => {};
+    holdCounts = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try loading your goals again' })); });
+    await settle();
+    holdSession = null;
+    session = OTHER;
+    await act(async () => { answer(); });
+    await settle();
+    await act(async () => { release(); });
+    await settle();
+
+    gone();
+  });
+
+  test('once another sign-in was named, a later board read brings nothing back before a reload', async () => {
+    older();
+    await openGoalForm();
+    session = OTHER;
+    await pressCreate();
+    await settle();
+    gone();
+
+    // The first sign-in is back, and a lost send asks for the board again.
+    session = ME;
+    reply = 'never-stored';
+    listFailures = 1;
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Land the jab' } });
+    fireEvent.change(screen.getByLabelText('Goal target date'), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
+    await pressCreate();
+    await settle();
+
+    expect(cards('Older goal')).toHaveLength(0);
+    expect(screen.queryByText('In your own words')).toBeNull();
+  });
+
+  test('the same sign-in confirmed: a later read applies as usual', async () => {
+    older();
+    reply = 'stored-reply-lost';
+    await openGoalForm();
+    listAnswer = 'forbidden-wordless';
+    await pressCreate();
+    await settle();
+
+    listAnswer = 'ok';
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try loading your goals again' })); });
+    await settle();
+
+    expect(cards('Older goal')).toHaveLength(1);
+    expect(cards()).toHaveLength(1);
+    expect(screen.getByText('In your own words')).toBeTruthy();
+  });
+});
+
+test('a board read that began while a progress report was out keeps the confirmed progress', async () => {
+  store({ title: 'Older goal', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+  reply = 'never-stored';
+  await openGoalForm();
+  let confirm = () => {};
+  holdUpdate = new Promise<void>((resolve) => { confirm = resolve; });
+  await act(async () => { fireEvent.change(cards('Older goal')[0], { target: { value: '60' } }); });
+
+  // The board is read again, after the report started and before it is stored.
+  listFailures = 1;
+  let release = () => {};
+  holdCounts = new Promise<void>((resolve) => { release = resolve; });
+  await pressCreate();
+  await settle();
+  await act(async () => { confirm(); });
+  await settle();
+  holdCounts = null;
+  await act(async () => { release(); });
+  await settle();
+
+  expect(stored[0].progress_percent).toBe(60);
   expect((cards('Older goal')[0] as HTMLSelectElement).value).toBe('60');
 });
 
