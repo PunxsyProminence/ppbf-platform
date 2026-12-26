@@ -110,7 +110,7 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
     if args.tiny == (args.out.resolve() == OUT.resolve()):
         raise SystemExit("--tiny needs its own --out folder, and a full run writes to results/item8c.")
-    if args.tiny and SIM in args.out.resolve().parents:
+    if args.tiny and SIM in (args.out.resolve(), *args.out.resolve().parents):
         raise SystemExit("--tiny must write outside research/sim, where the real results are.")
 
     if args.command == "benchmark":
@@ -140,6 +140,8 @@ def main(argv=None) -> None:
             raise SystemExit("confirmation.json exists: the hold-out is used once.")
         now = pins()
         require_code(selection["code"], now, selection["head"])
+        if report_8c.select(load_run(args, "exploration")["results"])["pick"] != selection["pick"]:
+            raise SystemExit("selection.json is not what the rule picks from exploration.json.")
         if not (args.out / "holdout.json").exists():  # there already if an earlier confirm stopped after the run
             run("holdout", args)
         doc = load_run(args, "holdout")

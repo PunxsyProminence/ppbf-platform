@@ -66,7 +66,8 @@ everything today's rule flags, so it could pass only on an exact tie. That leave
 0.75. So "nothing proposed" does not mean that 1.0 is the best cut, and a stricter cut can only appear in the
 table of trade-offs.
 
-**Hold-out, once,** and only if something is proposed. `selection.json` is committed first. The same cells
+**Hold-out, once,** and only if something is proposed. `selection.json` is committed first, and must be what the rule
+picks from `exploration.json`. The same cells
 run on the hold-out seed. The pick is CONFIRMED if it beats today's rule there by point 1, and otherwise
 FAILED, with nothing proposed and no second hold-out.
 
@@ -94,11 +95,11 @@ Each needs two AI reviewers to agree. Their answers are in the pull request that
 | how a variant is judged | it must beat today's rule outright (App Overwatch, Q4 A) | a set highest false rate, which no ruling gives |
 | what "falsely flagged" means | flagged at least once in 84 days, with days flagged and by-chance flags as further bars, because the first may be near its ceiling in many cells (item 8b, above) | the 84-day rate alone; days flagged alone |
 | what "found" means | flagged within 14 days, two of the flag's own 7-day windows | within 7 days; ever |
-| link between energy and soreness | independent | correlated, which would lower the false rate of "either item", so today's rule would be harder to beat with one item |
+| link between energy and soreness | independent | correlated, which would lower the false rate of "either item", so one item would find today's false-flag bars harder to meet |
 | what changes | energy, soreness and both, weighing the same | both only, which would hide what is lost by dropping an item |
 | mean over cells | every cell weighs the same | weights by how common each case is, which nobody has measured |
 | check-in days | the same chance every day | fixed training days, which make the counts steadier |
-| values of phi, spread, check-ins, effects and variants | the tables above; phi and 1 point per SD as in items 8a and 8b, the rest around them | wider or finer grids |
+| values of phi, spread, check-ins, effects and variants | the tables above; phi over the same range as in items 8a and 8b (0 to 0.6) and their 1 point per SD, the rest around them | wider or finer grids |
 
 ## Assumptions to read the numbers by
 

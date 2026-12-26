@@ -204,6 +204,13 @@ def test_a_variant_must_be_no_worse_in_every_cell_and_find_more():
     assert "which one is not determined" in report_8c.select(_records([(2, "late", alone, 60)]))["note"]
 
 
+def test_cells_of_unequal_size_are_refused():
+    records = _records()
+    records[0]["tally"]["athletes"] = 99
+    with pytest.raises(ValueError, match="same number of athletes"):
+        report_8c.rates(records)
+
+
 def test_the_hold_out_applies_the_same_rule_to_the_pick_only():
     pick = {"pick": list(run_c.VARIANTS[7]), "note": None}
     assert report_8c.confirm(pick, _records([(2, "late", 7, 51)]))["result"] == "CONFIRMED"
@@ -274,6 +281,11 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="not that of the earlier step"):
         item8c.main([*tiny, "confirm"])
     (tmp_path / "selection.json").write_text(json.dumps(chosen))
+    monkeypatch.setattr(report_8c, "select", lambda records: {"pick": list(run_c.VARIANTS[8])})
+    with pytest.raises(SystemExit, match="not what the rule picks"):
+        item8c.main([*tiny, "confirm"])
+    assert not (tmp_path / "holdout.json").exists()
+    monkeypatch.setattr(report_8c, "select", lambda records: chosen)
     item8c.main([*tiny, "confirm"])
     verdict = json.loads((tmp_path / "confirmation.json").read_text())
     assert verdict["result"] in ("CONFIRMED", "FAILED") and verdict["head"] == "test"
@@ -284,6 +296,12 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     # A confirm that stopped after its run finishes from the file, without a second run.
     (tmp_path / "confirmation.json").unlink()
     monkeypatch.setattr(run_c, "run_tasks", None)
+    held = (tmp_path / "holdout.json").read_text()
+    for change, message in (({"master_seed": 1}, "master_seed"), ({"pins": {"head": "abc", "code": ["other"]}}, "of abc")):
+        (tmp_path / "holdout.json").write_text(json.dumps({**json.loads(held), **change}))
+        with pytest.raises(SystemExit, match=message):
+            item8c.main([*tiny, "confirm"])
+    (tmp_path / "holdout.json").write_text(held)
     item8c.main([*tiny, "confirm"])
     assert json.loads((tmp_path / "confirmation.json").read_text()) == verdict
 
@@ -314,6 +332,7 @@ def test_a_full_confirm_needs_the_committed_selection(monkeypatch, tmp_path):
 
 def test_tiny_and_full_runs_never_share_a_folder(tmp_path):
     for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"],
-                 ["--tiny", "--out", str(item8c.SIM / "results" / "item8a"), "benchmark"]):
+                 ["--tiny", "--out", str(item8c.SIM / "results" / "item8a"), "benchmark"],
+                 ["--tiny", "--out", str(item8c.SIM), "benchmark"]):
         with pytest.raises(SystemExit, match="--tiny"):
             item8c.main(argv)
