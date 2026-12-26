@@ -255,11 +255,13 @@ type PainType = 'Sharp' | 'Dull' | 'Burning' | 'Tight' | 'Pulling' | 'Throbbing'
 type SessionIdentity = { authenticated?: boolean; athlete_id?: string; account_id?: string; organization_id?: string };
 // A row or an identity without a usable id cannot be shown, matched or confirmed.
 const isBlank = (value: unknown) => typeof value !== 'string' || !value.trim();
-// Null unless gym, account and athlete are all named: two half answers never match.
+// Null unless signed in with gym, account and athlete all named: two half answers never match.
 const sessionKeyOf = (who: SessionIdentity) => {
   const ids = [who.organization_id, who.account_id, who.athlete_id];
-  return ids.some(isBlank) ? null : JSON.stringify(ids);
+  return who.authenticated !== true || ids.some(isBlank) ? null : JSON.stringify(ids);
 };
+// Whether a held send belongs to this sign-in. An unconfirmed sign-in owns nothing.
+export const isSameSender = (held: string | null, now: string | null) => held !== null && held === now;
 const SESSION_CHECK_MS = 10_000;
 
 /* Is it still the sign-in a goal was bound to? Only a positive answer is
@@ -2102,6 +2104,10 @@ export default function AthleteWorkspace() {
   };
 
   // Fetch goals when athlete ID is set
+  // Ids of the cards this page saved, in order: a board read that started before
+  // one was saved must not take it off the board when it answers.
+  const savedGoalIdsRef = useRef<string[]>([]);
+
   // `boundKey`: apply the answers only if that sign-in is still the one.
   const loadGoals = useCallback(async (boundKey?: string | null) => {
     // Identity is still resolving: "Loading..." is telling the truth.
@@ -2115,6 +2121,8 @@ export default function AthleteWorkspace() {
       setGoalsError('Your goals did not load. Try again.');
       return;
     }
+
+    const savedBeforeRead = savedGoalIdsRef.current.length;
 
     try {
       setGoalsLoading(true);
@@ -2191,7 +2199,9 @@ export default function AthleteWorkspace() {
         setGoalsError('Your goals did not load. Try again.');
         return;
       }
-      setSmartGoals(goals);
+      const savedSince = new Set(savedGoalIdsRef.current.slice(savedBeforeRead));
+      for (const goal of goals) savedSince.delete(goal.id);
+      setSmartGoals((current) => [...goals, ...current.filter((card) => savedSince.has(card.id))]);
       setOwnWordsActive(counts.own_words_active);
       setOwnWordsCount(counts.own_words_total);
     } catch (error) {
@@ -2889,7 +2899,7 @@ export default function AthleteWorkspace() {
 
     const sessionKey = sessionKeyRef.current;
     const held = unconfirmedGoalRef.current;
-    const unconfirmed = held?.athleteId === backendAthleteId && held.sessionKey === sessionKey ? held : null;
+    const unconfirmed = held?.athleteId === backendAthleteId && isSameSender(held.sessionKey, sessionKey) ? held : null;
     const sameGoalAgain = unconfirmed !== null
       // Trimmed, as the server stores them: a stray space is not a new goal.
       && unconfirmed.title.trim() === newGoalTitle.trim()
@@ -2928,6 +2938,7 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       };
+      savedGoalIdsRef.current.push(goalId);
       // A re-read of the board may have put it up already: one card per id.
       setSmartGoals((current) => [...current.filter((item) => item.id !== goalId), card]);
     };
@@ -2942,12 +2953,16 @@ export default function AthleteWorkspace() {
       setGoalSyncMessage("Goal's on the board. Now go work it.");
     };
 
+    // A goal may be stored that the board does not show: it must not read as empty.
+    const boardUnread = () => setGoalsError('Your goals did not load. Try again.');
+
     /* True when an answer may not be applied, having said why. `pending` is
        the send still unanswered, if any: it is kept unless somebody else is
        now signed in. */
     const notMine = async (key: string | null, pending: typeof sent | null) => {
       const who = await checkSignIn(key);
       if (who === 'same') return false;
+      boardUnread();
       if (who === 'other') {
         unconfirmedGoalRef.current = null;
         setGoalSyncMessage(GOAL_SIGN_IN_CHANGED);
@@ -2978,6 +2993,7 @@ export default function AthleteWorkspace() {
       unconfirmedGoalRef.current = sent;
       const goalId = await findSentGoal(sent);
       if (typeof goalId === 'object' && goalId !== null) {
+        boardUnread();
         await sayRefusal(goalId.refused);
         return;
       }
@@ -3009,6 +3025,7 @@ export default function AthleteWorkspace() {
         // Cancelled while reading: nothing is sent and nothing more is said.
         if (cancelled()) return;
         if (typeof earlierId === 'object' && earlierId !== null) {
+          boardUnread();
           await sayRefusal(earlierId.refused);
           return;
         }
@@ -3017,6 +3034,7 @@ export default function AthleteWorkspace() {
         // Cancel may have been pressed while that check was out.
         if (cancelled()) return;
         if (earlierId === 'unknown') {
+          boardUnread();
           setGoalSyncMessage(notKnown);
           return;
         }

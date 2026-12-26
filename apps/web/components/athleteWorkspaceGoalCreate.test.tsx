@@ -16,7 +16,7 @@ jest.mock('next/link', () => ({
   },
 }));
 
-import AthleteWorkspace from './AthleteWorkspace';
+import AthleteWorkspace, { isSameSender } from './AthleteWorkspace';
 
 const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
 
@@ -25,7 +25,7 @@ const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
    the page's own created_at. */
 type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403' | '429';
 let reply: Reply;
-let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'items-not-a-list' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
+let listAnswer: 'ok' | 'down' | 'error' | 'no-items' | 'items-not-a-list' | 'items-false' | 'signed-out' | 'forbidden-wordless' | 'signed-out-null';
 let stored: Array<Record<string, unknown>>;
 let listUrls: string[];
 let session: Record<string, unknown> | 'unreadable' | 'error' | 'null' | 'hangs';
@@ -99,6 +99,7 @@ beforeEach(() => {
       if (listAnswer === 'error') return { ok: false, status: 503, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'no-items') return json({});
       if (listAnswer === 'items-not-a-list') return json({ items: 'none' });
+      if (listAnswer === 'items-false') return json({ items: false });
       if (listAnswer === 'signed-out') return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) } as unknown as Response;
       if (listAnswer === 'forbidden-wordless') return { ok: false, status: 403, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'signed-out-null') return { ok: false, status: 401, json: async () => null } as unknown as Response;
@@ -291,7 +292,7 @@ describe('a goal save with no usable answer (A-013b)', () => {
     expect(await screen.findByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
   });
 
-  test.each<typeof listAnswer>(['no-items', 'items-not-a-list'])(
+  test.each<typeof listAnswer>(['no-items', 'items-not-a-list', 'items-false'])(
     'a list answer with no list (%s): the board says it did not load, not that it is empty',
     async (how) => {
       reply = 'stored-reply-lost';
@@ -529,6 +530,112 @@ describe('a session answer that does not name gym, account and athlete', () => {
     expect(sessionCalls).toBe(3);
     expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
     expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+  });
+});
+
+describe('a goal that may be stored but is not confirmed: the board never reads as empty', () => {
+  const unread = () => {
+    expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+  };
+  const emptyBoard = async () => {
+    await openGoalForm();
+    expect(screen.getByText(/Nothing on the board yet/)).toBeTruthy();
+  };
+
+  test.each<[string, Reply, Session]>([
+    ['a lost reply, sign-in unknown', 'stored-reply-lost', 'error'],
+    ['a lost reply, another sign-in', 'stored-reply-lost', { ...ME, account_id: 'acct_b' }],
+    ['an OK with an id, sign-in unknown', 'ok', 'error'],
+    ['an OK with an id, another sign-in', 'ok', { ...ME, account_id: 'acct_b' }],
+  ])('%s', async (_what, how, then) => {
+    reply = how;
+    await emptyBoard();
+    onCreate = () => { session = then; };
+    await pressCreate();
+    await settle();
+
+    unread();
+  });
+
+  test('the read after a lost reply is refused', async () => {
+    reply = 'stored-reply-lost';
+    await emptyBoard();
+    listAnswer = 'signed-out';
+    await pressCreate();
+    await screen.findByText('Unauthorized');
+
+    unread();
+  });
+
+  test.each<[string, () => void]>([
+    ['is refused', () => { listAnswer = 'signed-out'; }],
+    ['cannot be read', () => { listAnswer = 'down'; }],
+    ['has its sign-in unconfirmed', () => { session = 'error'; }],
+  ])('the read before a retry %s', async (_what, arrange) => {
+    reply = 'never-stored';
+    await emptyBoard();
+    await pressCreate();
+    await screen.findByText(NOT_SAVED);
+
+    arrange();
+    await pressCreate();
+    await settle();
+
+    unread();
+  });
+});
+
+describe('a board read that was out while a goal was saved', () => {
+  test.each(['first', 'manual'])('the %s read answers empty afterwards: the saved card stays', async (which) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    if (which === 'first') holdCounts = held;
+    else listFailures = 1;
+    render(<AthleteWorkspace />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
+    if (which === 'manual') {
+      const again = await screen.findByRole('button', { name: 'Try loading your goals again' });
+      holdCounts = held;
+      await act(async () => { fireEvent.click(again); });
+    }
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Land the jab' } });
+    fireEvent.change(screen.getByLabelText('Goal target date'), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
+    await pressCreate();
+    await screen.findByText(SAVED);
+    expect(cards()).toHaveLength(1);
+
+    holdCounts = null;
+    await act(async () => { release(); });
+    await settle();
+
+    expect(screen.queryByText('Loading your goals...')).toBeNull();
+    expect(cards()).toHaveLength(1);
+  });
+});
+
+describe('which sign-in a send belongs to', () => {
+  test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {
+    expect(isSameSender(null, null)).toBe(false);
+    expect(isSameSender('a', null)).toBe(false);
+    expect(isSameSender('a', 'b')).toBe(false);
+    expect(isSameSender('a', 'a')).toBe(true);
+  });
+
+  test('a load answer whose authenticated is not true names nobody: nothing is sent', async () => {
+    session = { ...ME, authenticated: 'yes' };
+    await openGoalForm();
+    session = ME;
+    await pressCreate();
+    await settle();
+
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect(creates()).toHaveLength(0);
   });
 });
 
