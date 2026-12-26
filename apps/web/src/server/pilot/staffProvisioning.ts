@@ -1073,11 +1073,18 @@ export async function removeGuardianLink(params: {
    * the withdrawn-consent refusal does, unchanged.
    *
    * Also taken for a record whose login is DELETED: the People page no longer
-   * lists that login. It is then handled exactly as if named by account, every
-   * record of the login and the last-link rule included.
+   * lists that login. Every record of the login is then unlinked, as if named by
+   * account; the last-link rule does not apply, because a deleted login cannot
+   * sign in.
    */
   parentId?: string;
-}): Promise<{ parentId: string; parentIds?: string[]; athleteId: string }> {
+}): Promise<{
+  parentId: string;
+  parentIds?: string[];
+  athleteId: string;
+  /** Present only when the guardian's login is deleted, for the audit row. */
+  deletedLoginAccountId?: string;
+}> {
   const organizationId = params.organizationId.trim();
   const accountId = params.accountId?.trim() ?? '';
   const paperParentId = params.parentId?.trim() ?? '';
@@ -1268,14 +1275,14 @@ export async function removeGuardianLink(params: {
       );
     }
 
-    // A guardian with no login signs in to nothing, so the last link is not
-    // protecting anyone; a paper-only record may be unlinked entirely. The
+    // A guardian with no login, or a deleted one, signs in to nothing, so the
+    // last link is not protecting anyone and may be removed too. The
     // pilot.parents row itself stays: pilot.waivers.parent_id references it
     // and an earlier signed consent may still cite it.
     // Counted in ATHLETES, not link rows: a login reaching its only child
     // through two records holds two rows and still only one child (GUARDREC-1).
     const linkedAthletes = new Set(links.rows.map((row) => row.athlete_id));
-    if (linkedAthletes.size === 1 && recordAccountId !== null) {
+    if (linkedAthletes.size === 1 && recordAccountId !== null && !loginDeleted) {
       throw new Error(
         'Forbidden: this is the only athlete this guardian is linked to, and removing it would leave an account that signs in and sees nothing. Link them to the correct athlete first, then remove this one.',
       );
@@ -1291,9 +1298,12 @@ export async function removeGuardianLink(params: {
     // parentId is the first, as before. parentIds is present only when more
     // than one record's link was removed, so the one-link answer every caller
     // and test already reads keeps its exact shape.
-    return targets.length > 1
-      ? { parentId: target.parent_id, parentIds: targets.map((row) => row.parent_id), athleteId }
-      : { parentId: target.parent_id, athleteId };
+    return {
+      parentId: target.parent_id,
+      ...(targets.length > 1 ? { parentIds: targets.map((row) => row.parent_id) } : {}),
+      athleteId,
+      ...(loginDeleted && recordAccountId !== null ? { deletedLoginAccountId: recordAccountId } : {}),
+    };
   });
 }
 

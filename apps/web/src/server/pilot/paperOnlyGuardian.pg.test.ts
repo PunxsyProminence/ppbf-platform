@@ -525,3 +525,35 @@ test('after a new signed consent, the organization admin removes the paper-only 
   expect(row.guardian_count).toBe(1);
   expect(row.per_guardian[0]).toMatchObject({ has_login: true, consented: false });
 });
+
+test('a guardian whose login was deleted is removed by record, and the audit row names that login, not "paper only"', async () => {
+  const invited = await db.query<{ parent_id: string; account_id: string }>(
+    `select parent_id, account_id from pilot.parents where organization_id = $1 and account_id is not null and full_name = 'Lee Paper'`,
+    [ORG],
+  );
+  const { parent_id: parentId, account_id: accountId } = invited.rows[0];
+  // Someone else still looks after the child, so the deletion does not withdraw the child too.
+  await db.query(
+    `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, $2, $3, 'mother')`,
+    [ORG, PAPER_PARENT, ATHLETE],
+  );
+  await db.query('update pilot.accounts set deleted_at = now(), active_flag = false where account_id = $1', [accountId]);
+
+  const response = await removeByRecord(parentId, principal(ADMIN, 'organization_admin'));
+  expect(response.status).toBe(200);
+  await expect(response.json()).resolves.toEqual({ ok: true, account_id: null, parent_id: parentId, athlete_id: ATHLETE });
+  expect(await linkRow(parentId)).toBeNull();
+
+  const audit = await db.query(
+    `select entity_type, entity_id, details from pilot.audit_events
+      where organization_id = $1 and details->>'action' = 'organization_admin_remove_guardian_link'
+        and details->>'guardian_parent_id' = $2`,
+    [ORG, parentId],
+  );
+  expect(audit.rows).toEqual([{
+    entity_type: 'account',
+    entity_id: accountId,
+    details: expect.objectContaining({ guardian_athlete_id: ATHLETE, login_deleted: true }),
+  }]);
+  expect(audit.rows[0].details).not.toHaveProperty('paper_only');
+});

@@ -220,7 +220,7 @@ export async function POST(request: NextRequest) {
  * Removes one guardian-to-athlete link, which is how a guardian linked to the
  * wrong child is corrected.
  *
- * Provisioning refuses to remove the last link an account holds, so this can
+ * Provisioning refuses to remove the last link a live account holds, so this can
  * never be the step that strands a family: link the right athlete first, then
  * remove the wrong one.
  */
@@ -233,8 +233,9 @@ export async function DELETE(request: NextRequest) {
 
     const body = (await request.json()) as {
       account_id?: string;
-      // A guardian with no login (OD-2026-10-07-009) is named by record
-      // instead; removeGuardianLink refuses this form for one that has a login.
+      // A guardian with no login (OD-2026-10-07-009), or whose login was
+      // deleted, is named by record instead; removeGuardianLink refuses this
+      // form for one whose login is not deleted.
       parent_id?: string;
       athlete_id?: string;
     };
@@ -253,14 +254,17 @@ export async function DELETE(request: NextRequest) {
       athleteId,
     });
 
+    // The login the link was on, whichever way the guardian was named.
+    const loginAccountId = accountId || removed.deletedLoginAccountId;
+
     await writePilotAuditEvent({
       event_type: 'update',
       actor_account_id: principal.accountId,
       actor_role: principal.role,
       organization_id: principal.organizationId,
       // A paper-only guardian has no account; the record id is the entity then.
-      entity_type: accountId ? 'account' : 'guardian',
-      entity_id: accountId || removed.parentId,
+      entity_type: loginAccountId ? 'account' : 'guardian',
+      entity_id: loginAccountId || removed.parentId,
       details: {
         action: 'organization_admin_remove_guardian_link',
         guardian_parent_id: removed.parentId,
@@ -269,7 +273,8 @@ export async function DELETE(request: NextRequest) {
         // child, and both go (GUARDREC-1, 8A-F3). A one-link row is unchanged.
         ...(removed.parentIds ? { guardian_parent_ids: removed.parentIds } : {}),
         guardian_athlete_id: removed.athleteId,
-        ...(accountId ? {} : { paper_only: true }),
+        ...(removed.deletedLoginAccountId ? { login_deleted: true } : {}),
+        ...(loginAccountId ? {} : { paper_only: true }),
       },
     });
 
