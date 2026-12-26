@@ -341,6 +341,7 @@
     "test:migrations:session-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionDisplayName.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayName.pg.test.ts --testTimeout=180000",
     "test:migrations:attendance-reconciled-cancelled": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/attendanceReconciledCancelled.pg.test.ts --testTimeout=180000",
+    "test:migrations:ring-name-lock": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/ringNameLock.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name-write": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayNameWrite.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name-readers": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayNameReaders.pg.test.ts --testTimeout=180000",
     "test:migrations:intervention-execution-replay": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/interventionExecutionReplay.pg.test.ts --testTimeout=180000",
