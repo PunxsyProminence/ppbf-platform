@@ -185,10 +185,15 @@ test('a rule gap carries its before and after readings above the start day; a ga
   const control = screen.getByTestId(`gap-start-day-${GAP.gap_id}`);
   expect(summary.compareDocumentPosition(control) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
+  // On the page, and empty, before the line is written into it.
+  const notice = screen.getByTestId('gap-results-notice');
+  expect(notice.textContent).toBe('');
+  expect(notice.getAttribute('role')).toBe('status');
+  expect(notice.closest('[data-surface="kiosk"]')).not.toBe(notice);
   status = 500;
   await act(async () => { fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-002' } }); });
   await waitFor(() => expect(screen.getByTestId('gap-results-notice').textContent).toBe('The before and after readings could not be read.'));
-  expect(screen.getByTestId('gap-results-notice').getAttribute('role')).toBe('status');
+  expect(screen.getByTestId('gap-results-notice')).toBe(notice);
   expect(screen.queryByText('Not assessed. No coach-recorded start day yet.')).toBeNull();
 });
 

@@ -1704,9 +1704,9 @@ export default function CoachProgressionIntelligencePage() {
               )}
 
               {/* Always mounted, so a screen reader is already listening when a line is written into it. */}
-              <p role="status" data-surface="kiosk" data-testid="gap-results-notice" className="t-body text-[color:var(--bone-300)]">
-                {gapResults.notice}
-              </p>
+              <div data-surface="kiosk">
+                <p role="status" data-testid="gap-results-notice" className="t-body text-[color:var(--bone-300)]">{gapResults.notice}</p>
+              </div>
               <div className="space-y-[var(--s3)]">
                 {!dataCurrent ? (
                   <p className="t-body text-[color:var(--bone-300)]" data-testid="gaps-loading">Loading…</p>

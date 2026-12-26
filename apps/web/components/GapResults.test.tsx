@@ -115,7 +115,11 @@ function Page({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?:
 }
 
 const pass = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
-const section = (id = 'gap-1') => screen.queryByTestId(`gap-results-${id}`);
+/** The card's section, or null when it says nothing at all (its status line is there from the start, empty). */
+const section = (id = 'gap-1') => {
+  const found = screen.getByTestId(`gap-results-${id}`);
+  return found.textContent === '' ? null : found;
+};
 const notice = () => screen.getByTestId('notice').textContent;
 const HIGHER = 'Energy check-ins were higher after. Both checks met their bar.';
 const FAILED = 'The before and after readings could not be read.';
@@ -412,6 +416,17 @@ describe('the read', () => {
     expect(screen.getByRole('button', { name: /^Show the readings check/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  test('left and come back before the other athlete was read: nothing shows until a new read of this one', async () => {
+    const view = await show();
+    days = [items(day())];
+    results = [later().reply];
+    view.rerender(<Page athleteId="ath-2" />);
+    view.rerender(<Page />);
+    await pass();
+    expect(notice()).toBe('Reading...');
+    expect(section()).toBeNull();
+  });
+
   test('two reads that answer in the wrong order: only the newest is shown', async () => {
     const older = later();
     const newer = later();
@@ -460,15 +475,15 @@ describe('a start-day change', () => {
     days = [items(day({ start_day: '2026-12-08', start_day_version: 2 }), day({ gap_id: 'gap-2' }))];
     write.answer({ status: 200, body: { status: 'applied', start_day: '2026-12-08', start_day_version: 2 } });
     await pass();
-    // The day is back; the result on hand is about the old one.
+    // The day is back; the result on hand is about the old one. Both lines were on the page before the save (design 8.5).
     expect(said()).toEqual(['Reading...', 'Start day: December 8, 2026.']);
+    expect([...screen.getByTestId('card-gap-1').querySelectorAll('[role="status"]')]).toEqual(statusLines);
+    expect(statusLines).toHaveLength(2);
     expect(section()).not.toHaveTextContent(HIGHER);
     expect(section('gap-2')).toHaveTextContent(HIGHER);
     after.answer(items(unassessed(['TOO_FEW_AFTER_POINTS'], { after: [4], start_day_version: 2 }), result({ gap_id: 'gap-2' })));
     await pass();
     expect(section()).toHaveTextContent('Not assessed. Not enough check-ins after the start day yet.');
-    // "Reading..." and the save result were written into lines that were already on the page (design 8.5).
-    expect([...screen.getByTestId('card-gap-1').querySelectorAll('[role="status"]')]).toEqual(statusLines);
   });
 
   test('a save with no answer keeps the result hidden', async () => {
@@ -527,18 +542,100 @@ describe('a start-day change', () => {
     expect(count('results')).toBe(3);
   });
 
+  const NEWER = { start_day: '2026-12-09', start_day_version: 2 };
+  const WAITING = /^Readings before and afterReading\.\.\.$/;
+
   test('a day changed by someone else since the control read it: both are read again before the result shows', async () => {
-    const reread = later();
-    days = [items(day()), reread.reply];
-    results = [items(result({ start_day: '2026-12-09', start_day_version: 2 }))];
+    days = [items(day()), items(day(NEWER))];
+    results = [items(result(NEWER))];
+    render(<Page />);
+    const line = screen.getByTestId('gap-results-gap-1').querySelector('[role="status"]');
+    expect(line).toBeEmptyDOMElement();
+    await pass();
+    expect(section()).toHaveTextContent(WAITING);
+    // Even on the first read, "Reading..." is written into a line that was already there (design 8.5).
+    expect(line).toHaveTextContent('Reading...');
+    await pass(3_000);
+    expect(section()).toHaveTextContent(HIGHER);
+    await pass(120_000);
+    expect(asked.slice(0, 4)).toEqual(['days', 'results', 'days', 'results']);
+    expect(count('days')).toBe(2);
+  });
+
+  test('that re-read failing keeps the control, and is made again', async () => {
+    days = [items(day()), fails(500), items(day(NEWER))];
+    results = [items(result(NEWER))];
     await show();
-    expect(asked).toEqual(['days', 'results', 'days']);
-    expect(section()).toHaveTextContent(/^Readings before and afterReading\.\.\.$/);
-    reread.answer(items(day({ start_day: '2026-12-09', start_day_version: 2 })));
+    await pass(3_000);
+    expect(said()).toEqual(['Reading...', 'Start day: December 5, 2026.']);
+    await pass(6_000);
+    expect(section()).toHaveTextContent(HIGHER);
+    expect(said()).toEqual(['Start day: December 9, 2026.']);
+  });
+
+  test.each([
+    ['another gap’s save on this page', false],
+    ['a save left open on the athlete before', true],
+  ])('%s does not leave a card waiting for ever', async (_name, leaves) => {
+    writes = ['hangs'];
+    days = [items(day(), day({ gap_id: 'gap-2' }))];
+    const view = await show();
+    await save();
+    results = [items(result(), result({ gap_id: 'gap-2', ...NEWER }))];
+    view.rerender(leaves ? <Page athleteId="ath-2" /> : <Page gaps={[{}]} />);
+    await pass();
+    expect(section('gap-2')).toHaveTextContent(WAITING);
+    days = [items(day(), day({ gap_id: 'gap-2', ...NEWER }))];
+    for (let waited = 0; waited < 300; waited += 1) await pass(1_000);
+    expect(section('gap-2')).toHaveTextContent(HIGHER);
+  });
+
+  test('start days unread on a return: a day newer than the one saved here is shown, not waited for', async () => {
+    writes = [{ status: 200, body: { status: 'applied', start_day: '2026-12-08', start_day_version: 2 } }];
+    days = [items(day()), items(day({ start_day: '2026-12-08', start_day_version: 2 }))];
+    results = [items(result()), items(result({ start_day_version: 2 }))];
+    const view = await show();
+    await save();
+    expect(section()).toHaveTextContent(HIGHER);
+    view.rerender(<Page athleteId="ath-2" />);
+    await pass();
+    days = [fails(500)];
+    results = [items(result({ start_day_version: 3 }))];
+    view.rerender(<Page />);
     await pass();
     expect(section()).toHaveTextContent(HIGHER);
-    await pass(60_000);
-    expect(asked).toEqual(['days', 'results', 'days', 'results']);
+  });
+
+  test('a change just confirmed is not said to be pending while its result is read', async () => {
+    const after = later();
+    days = [items(day({ start_day: null, change_pending: true })), items(day())];
+    results = [items(withheld()), after.reply];
+    await show();
+    await pass(3_000);
+    expect(said()).toEqual(['Reading...', 'Start day: December 5, 2026.']);
+    after.answer(items(result()));
+    await pass();
+    expect(section()).toHaveTextContent(HIGHER);
+  });
+
+  test('a result goes at once when the start days can no longer be read', async () => {
+    const view = await show();
+    days = [fails(404)];
+    results = ['hangs'];
+    view.rerender(<Page gaps={[{}]} />);
+    await pass();
+    expect(section()).toHaveTextContent(WAITING);
+  });
+
+  test('a retry asks for the start days first, so another account signed in since ends the page', async () => {
+    results = [fails(500)];
+    await show();
+    days = [{ status: 200, body: { items: [day()], read_by_account_id: 'acct-made-up-2' } }];
+    results = [items(result())];
+    await pass(30_000);
+    expect(asked).toEqual(['days', 'results', 'days']);
+    expect(section()).toBeNull();
+    expect(notice()).toBe('');
   });
 });
 

@@ -20,15 +20,30 @@ const READING = 'Reading...';
 const NOT_ASSESSED = 'Not assessed.';
 
 type StartDays = ReturnType<typeof useGapStartDays>;
-/** What a card shows: a result, a line in its place, or nothing where the start-day control already says why. */
+/** What a card shows: a result, or a line in its place ('' where the start-day control already says why). */
 type Shown = { item: GapOutcomeItem | null; line: string };
+/** `after` is the start-day read this one followed. */
+type Read = { visit: number; after: StartDays['read']; items: GapOutcomeItem[] | null; refused: boolean };
 
-/** Results are read after each start-day read, which is the one that knows who is signed in. */
+/** What the page may show of one item, given the start day and the save its control shows. */
+function shownOf(item: GapOutcomeItem, read: Read, startDays: StartDays): Shown {
+  const stored = startDays.items?.find((entry) => entry.gap_id === item.gap_id);
+  const save = startDays.saves[item.gap_id];
+  if (save?.phase === 'sending' || save?.phase === 'held' || stored?.change_pending) return { item: null, line: '' };
+  const newest = read.after === startDays.read;
+  if (item.change_pending) return { item: null, line: newest ? PENDING : READING };
+  // A result from before the last start-day read stands only while it is about the very day on the control.
+  const current = stored ? item.start_day_version === stored.start_day_version : newest && item.start_day_version >= (save?.version ?? 0);
+  return current ? { item, line: '' } : { item: null, line: READING };
+}
+
+/** Results are read after each start-day read, never alone: that is the read that knows who is signed in. */
 export function useGapResults(athleteId: string, startDays: StartDays) {
-  const [read, setRead] = useState<{ athleteId: string; visit: number; items: GapOutcomeItem[] | null; refused: boolean } | null>(null);
+  const [read, setRead] = useState<Read | null>(null);
   const [due, setDue] = useState(0);
   const wait = useRef(READ_AGAIN_MS.first);
-  const visit = startDays.ended ? null : startDays.visit;
+  // Null until the start days have been read, and again once the session or the access behind them has ended.
+  const { visit, read: after } = startDays;
 
   useEffect(() => {
     wait.current = READ_AGAIN_MS.first;
@@ -42,28 +57,33 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
       const answer = await ask(`${ROUTE}?athlete_id=${encodeURIComponent(athleteId)}`, undefined, controller.signal);
       if (controller.signal.aborted) return;
       setRead({
-        athleteId,
         visit,
+        after,
         items: answer?.status === 200 && Array.isArray(answer.body.items) ? (answer.body.items as GapOutcomeItem[]) : null,
         refused: answer !== null && [401, 403, 404].includes(answer.status),
       });
     })();
     return () => controller.abort();
-  }, [athleteId, visit, startDays.read, due]);
+  }, [athleteId, visit, after, due]);
 
-  /** What a read that landed calls for. True: read again, on the schedule. */
-  const landed = useEffectEvent((): boolean => {
-    if (read === null || read.visit !== visit) return false;
-    if (read.items === null) return !read.refused;
-    const stored = (gapId: string) => startDays.items?.find((entry) => entry.gap_id === gapId);
-    // Changed by someone else since the control's own read. Not during a save, which reads the days itself.
-    if (!Object.values(startDays.saves).some((save) => save.phase === 'sending')
-      && read.items.some((item) => item.start_day_version > (stored(item.gap_id)?.start_day_version ?? Infinity))) startDays.readAgain();
-    // The start days are already being read again for a change they show as pending, and each of those reads brings one here.
-    return read.items.some((item) => item.change_pending && !stored(item.gap_id)?.change_pending);
+  const current = visit !== null && read?.visit === visit ? read : null;
+
+  /** Whether this read has to be made again: it failed, or a card is waiting for a change or a newer day. */
+  const unfinished = useEffectEvent((): boolean => {
+    if (!current) return false;
+    if (current.items === null) return !current.refused;
+    return current.items.some((item) => shownOf(item, current, startDays).line !== '');
   });
+  const readAgain = useEffectEvent(async () => {
+    // A save reads the days itself: until it has its answer, only the results are read.
+    if (!Object.values(startDays.saves).some((save) => save.phase === 'sending')) await startDays.readAgain();
+    setDue((count) => count + 1);
+  });
+  const daysPending = startDays.items?.some((entry) => entry.change_pending) ?? false;
   useEffect(() => {
-    if (!landed()) {
+    // Not while a newer read is on its way, or the start days are being read again for a pending change: each brings one here.
+    if (read?.after !== after || daysPending) return undefined;
+    if (!unfinished()) {
       wait.current = READ_AGAIN_MS.first;
       return undefined;
     }
@@ -71,7 +91,7 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
     const schedule = () => {
       clearTimeout(timer);
       if (document.visibilityState === 'hidden') return;
-      timer = setTimeout(() => setDue((count) => count + 1), wait.current);
+      timer = setTimeout(() => void readAgain(), wait.current);
       wait.current = Math.min(wait.current * 2, READ_AGAIN_MS.most);
     };
     const onVisibility = () => {
@@ -84,9 +104,7 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [read, visit]);
-
-  const current = visit !== null && read?.athleteId === athleteId && read.visit === visit ? read : null;
+  }, [read, after, daysPending]);
 
   return {
     /** One line for the whole section, or ''. */
@@ -94,13 +112,7 @@ export function useGapResults(athleteId: string, startDays: StartDays) {
     /** Null: this gap has no section (a coach filed it by hand, or nothing is read). */
     shown(gapId: string): Shown | null {
       const item = current?.items?.find((entry) => entry.gap_id === gapId);
-      if (!item) return null;
-      const stored = startDays.items?.find((entry) => entry.gap_id === gapId);
-      const save = startDays.saves[gapId];
-      if (save?.phase === 'sending' || save?.phase === 'held' || stored?.change_pending) return { item: null, line: '' };
-      if (item.change_pending) return { item: null, line: PENDING };
-      const version = stored?.start_day_version ?? save?.version ?? item.start_day_version;
-      return item.start_day_version === version ? { item, line: '' } : { item: null, line: READING };
+      return current && item ? shownOf(item, current, startDays) : null;
     },
   };
 }
@@ -237,15 +249,14 @@ export function GapResults({ gapId, gapName, results }: Readonly<{
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const shown = results.shown(gapId);
-  if (!shown) return null;
-  const words = shown.item ? gapResultWords(shown.item) : null;
+  const words = shown?.item ? gapResultWords(shown.item) : null;
   const action = `${open ? 'Hide' : 'Show'} the readings check`;
   return (
-    <div data-surface="kiosk" className="mt-[var(--s3)]" data-testid={`gap-results-${gapId}`}>
-      <h3 className="t-body font-semibold text-[color:var(--bone-100)]">Readings before and after</h3>
-      {/* Always here, so a screen reader is already listening when a line is written into it. */}
-      <p role="status" className="t-body text-[color:var(--bone-200)]">{shown.line}</p>
-      {shown.item ? <p className="t-body text-[color:var(--bone-200)]">{words?.summary ?? NOT_ASSESSED}</p> : null}
+    <div data-surface="kiosk" data-testid={`gap-results-${gapId}`}>
+      {shown ? <h3 className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]">Readings before and after</h3> : null}
+      {/* On every card from the start, so a screen reader is already listening when a line is written into it. */}
+      <p role="status" className="t-body text-[color:var(--bone-200)]">{shown?.line}</p>
+      {shown?.item ? <p className="t-body text-[color:var(--bone-200)]">{words?.summary ?? NOT_ASSESSED}</p> : null}
       {words ? (
         <>
           <button

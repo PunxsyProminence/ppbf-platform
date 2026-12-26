@@ -431,8 +431,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     visit: current?.visit ?? null,
     /** The read on screen, a new object each time one lands: what follows it (GapResults.tsx) reads after it. */
     read: current,
-    ended: ended !== null,
-    readAgain: () => void readNow(),
+    /** Reads now; a read that fails leaves the days on screen. */
+    readAgain: () => readNow(undefined, 'done'),
     /** One line for the whole section, or null. */
     notice: ended ?? (current?.items === null ? 'The start days could not be read.' : null),
     cannotSave: !canMakeRequestId() ? NO_REQUEST_ID : reader === null ? CANNOT_SAVE : null,
