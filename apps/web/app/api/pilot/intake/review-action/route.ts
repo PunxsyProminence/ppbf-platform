@@ -5,11 +5,7 @@ import { createOrUpdateAthleteAccountWithClient } from '@/src/server/pilot/auth'
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { isCompetitionGatedWaiverType, lockCompetitionSafety } from '@/src/server/pilot/competitionSafetyLock';
 import { withTransaction } from '@/src/server/pilot/db';
-import {
-  ATHLETE_LOGIN_ELSEWHERE_WORDS,
-  LoginHeldElsewhereError,
-  neutralLoginRefusal,
-} from '@/src/server/pilot/errors';
+import { neutralLoginRefusal } from '@/src/server/pilot/errors';
 import { MEDIA_CONSENT_WAIVER_TYPE } from '@/src/server/pilot/guardianConsent';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -78,14 +74,6 @@ function requireFiniteNumber(value: unknown, field: string): number {
     throw new Error(`Unsupported ${field}: must be a finite number, and cannot be missing`);
   }
   return value;
-}
-
-// writeAthleteAccount's refusal (auth.ts) for an account_id another gym took
-// after the check in writePromotedAthleteRecord passed.
-function typedAthleteLoginRefusal(error: unknown): unknown {
-  return error instanceof Error && error.message === ATHLETE_LOGIN_ELSEWHERE_WORDS
-    ? new LoginHeldElsewhereError(error.message, 'other_organization')
-    : error;
 }
 
 // Runs one write that follows a committed decision (reject, approve or
@@ -650,16 +638,12 @@ export async function POST(request: NextRequest) { // NOSONAR
       // No credential is set here: athlete.pin was refused before the first
       // write, above.
       if (promotion.athlete.account_id) {
-        try {
-          await createOrUpdateAthleteAccountWithClient(
-            client,
-            promotion.athlete.account_id,
-            promotion.athlete.athlete_id,
-            principal.organizationId,
-          );
-        } catch (error) {
-          throw typedAthleteLoginRefusal(error);
-        }
+        await createOrUpdateAthleteAccountWithClient(
+          client,
+          promotion.athlete.account_id,
+          promotion.athlete.athlete_id,
+          principal.organizationId,
+        );
       }
 
       if (guardian) {

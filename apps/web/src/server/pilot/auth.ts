@@ -26,7 +26,7 @@ import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne, withTransaction } from './db';
 import { ownNameColumns, type OwnNameColumns } from './sessionDisplayName';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, ValidationError, loginHeldElsewhereReason } from './errors';
 import { DEFAULT_FIRST_LOGIN_PIN, assertChosenPinAllowed, validatePinPolicy } from './pinPolicy';
 
 /**
@@ -1252,25 +1252,39 @@ export async function createOrUpdateAthleteAccountWithClient(
   }
 }
 
+/**
+ * Whether the login exists; refuses one that is another gym's, or the platform
+ * owner's. Typed, so a route recognises the refusal by class and not by its
+ * words.
+ *
+ * Takes no row lock. FOR UPDATE here made a waiver or session insert that
+ * references the login wait on the promotion, which could deadlock with the
+ * athlete's own media consent; anything weaker would be raised by the update
+ * on a first link, since athlete_id is in a unique key (#3065).
+ */
+async function loginExistsHere(client: PoolClient, accountId: string, organizationId: string): Promise<boolean> {
+  const { rows } = await client.query<{ organization_id: string; role: string; is_platform_owner: boolean }>(
+    'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
+    [accountId],
+  );
+  if (rows.length === 0) return false;
+  const heldElsewhere = loginHeldElsewhereReason(rows[0], organizationId);
+  if (heldElsewhere) {
+    throw new LoginHeldElsewhereError(
+      heldElsewhere === 'other_organization' ? 'Account already exists in another organization' : 'Account already exists',
+      heldElsewhere,
+    );
+  }
+  return true;
+}
+
 async function writeAthleteAccount(
   client: PoolClient,
   accountId: string,
   athleteId: string,
   organizationId: string,
 ): Promise<void> {
-  // Check if account exists and verify ownership
-  const existingAccount = await client.query<{ organization_id: string }>(
-    'select organization_id from pilot.accounts where account_id = $1',
-    [accountId]
-  );
-
-  if (existingAccount.rows.length > 0) {
-    const existingOrgId = existingAccount.rows[0].organization_id;
-    if (existingOrgId !== organizationId) {
-      // Account exists in a different organization—reject to prevent cross-tenant takeover
-      throw new Error('Account already exists in another organization');
-    }
-
+  if (await loginExistsHere(client, accountId, organizationId)) {
     // Same organization—update is allowed. The PIN is changing, so revoke
     // every existing session for this account in the same transaction.
     //
@@ -1285,6 +1299,10 @@ async function writeAthleteAccount(
     // Nor a login marked deleted: this update left deleted_at set, so the
     // re-provisioned login could never sign in. A re-enrolled athlete gets a
     // new login and the deleted one stays deleted (OD-2026-09-30-004 e1).
+    //
+    // Nor a login marked the platform owner's, which never becomes an athlete
+    // login. The read above refuses one; this holds the rule in the write, which
+    // waits for a mark still being made and then checks again.
     const updated = await client.query<{ account_id: string }>(
       `update pilot.accounts a set
          role = $1,
@@ -1296,13 +1314,17 @@ async function writeAthleteAccount(
          and role = 'athlete'
          and (athlete_id is null or athlete_id = $2)
          and not ${accountDeletedSql('a')}
+         and not a.is_platform_owner
        returning account_id`,
       ['athlete', athleteId, null, false, accountId, organizationId],
     );
 
     if (updated.rows.length === 0) {
+      // Read again: a login that became another gym's or the platform owner's
+      // after the read above gets the same refusal that read gives.
+      await loginExistsHere(client, accountId, organizationId);
       // Thrown inside the transaction, so nothing below runs and nothing is
-      // committed. Worded to be true for every way the where clause can
+      // committed. Worded to be true for every other way the where clause can
       // miss, since this statement cannot tell which one it was.
       throw new ConflictError(
         `Conflict: account_id "${accountId}" cannot be made the login for athlete record "${athleteId}". `
