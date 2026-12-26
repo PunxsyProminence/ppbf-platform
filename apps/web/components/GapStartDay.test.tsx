@@ -1052,12 +1052,40 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(notice()).toBe('The start days could not be read.');
     });
 
-    test('after the visit’s own read failed, a check still lets the other gap’s change be recovered', async () => {
+    test('after the visit’s own read failed, a check reads once and sends no other gap’s change', async () => {
       await bothHeldAndBack(() => { reads = ['dropped', items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }))]; });
-      const count = sent.length;
+      const [count, before] = [sent.length, readUrls.length];
       await check();
       await pass(60_000);
-      expect(sent.slice(count).map((body) => body.gap_id)).toEqual(['gap-2']);
+      expect(readUrls).toHaveLength(before + 1);
+      expect(sent).toHaveLength(count);
+      expect(kept()).toHaveLength(1);
+    });
+
+    test('a check that takes the place of a later read of the page, its changes already sent again, reads once', async () => {
+      const view = await held();
+      reads = ['hangs', items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      view.rerender(<Card athleteId="ath-1" gaps={[{}, {}]} />);
+      await pass();
+      const before = readUrls.length;
+      await check();
+      await pass(60_000);
+      expect(readUrls).toHaveLength(before + 1);
+      expect(screen.getAllByRole('status')[0]).toHaveTextContent('Start day: December 2, 2026.');
+    });
+
+    test('left during a check that displaced the visit’s read: nothing more is read for the athlete left', async () => {
+      const view = await held();
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass();
+      reads = ['hangs'];
+      view.rerender(<Card athleteId="ath-1" gaps={[{}]} />);
+      await pass();
+      await check();
+      const before = readUrls.length;
+      view.rerender(<Card athleteId="ath-2" gaps={[]} />);
+      await pass(60_000);
+      expect(readUrls).toHaveLength(before);
     });
 
     test('once the visit’s changes have been sent again, a check brings no further read', async () => {

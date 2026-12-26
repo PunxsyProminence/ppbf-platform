@@ -142,6 +142,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   const checks = useRef(new Map<string, () => void>());
   // The visit in which a gap's stored day was last checked: for the rest of it, only the coach sends that change again.
   const looking = useRef(new Map<string, number>());
+  // The visit in which a read of the page's own is still out, or was when a check took its place.
+  const owed = useRef(0);
   const newest = useRef<{ controller: AbortController; done: Promise<GapStartDay[] | null> } | null>(null);
   const pending = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -170,6 +172,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     clearTimeout(timer.current);
     newest.current?.controller.abort();
     const controller = new AbortController();
+    if (check !== 'reading') owed.current = visit.current;
     const run = async (): Promise<GapStartDay[] | null> => {
       const answer = await ask(`${ROUTE}?athlete_id=${encodeURIComponent(forAthlete)}`, undefined, controller.signal);
       const items = readItems(answer);
@@ -179,6 +182,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       if (gone()) return null;
       if (newest.current?.controller !== controller) return newest.current?.done ?? null;
       if (controller.signal.aborted) return null;
+      if (check !== 'reading') owed.current = 0;
       if (answer?.status === 401 || answer?.status === 403) {
         end(answer.status === 401 ? SIGN_IN_ENDED : ACCESS_ENDED);
         return null;
@@ -386,8 +390,8 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
       : { phase: 'held', message: waits ? PENDING : UNSETTLED, change, reader: maker, check: true };
     // Left and come back meanwhile: the kept change may be on its way again, and that send's own state stands.
     setSaves((current) => (current[gapId] === checking ? { ...current, [gapId]: next } : current));
-    // A check may have taken the place of the visit's own read, whose kept changes are still to be sent again.
-    if (visit.current === startedVisit && resumedVisit.current !== startedVisit) void readNow(undefined, 'done');
+    // The visit's own read, if this check took its place before it landed, is made again: it sends the kept changes.
+    if (visit.current === startedVisit && owed.current === startedVisit && resumedVisit.current !== startedVisit) void readNow(undefined, 'done');
   };
 
   const readAgain = useEffectEvent(() => void readNow());
