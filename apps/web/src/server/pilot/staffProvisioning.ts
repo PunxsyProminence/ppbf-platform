@@ -1047,7 +1047,8 @@ const GUARDIAN_RECORD_SQL = `select p.parent_id, p.account_id, coalesce(${accoun
 /**
  * Removes one guardian-to-athlete link.
  *
- * Refuses to remove the last one an account holds. A parent account with no
+ * Refuses to remove the last one an account holds, unless that login is
+ * deleted (it cannot sign in at all). A parent account with no
  * link is precisely the state this module exists to make impossible: it signs
  * in, reads as healthy, and shows an empty list of children. Correcting a
  * mislinked guardian is therefore link-the-right-athlete-then-remove, in that

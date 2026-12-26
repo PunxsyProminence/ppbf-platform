@@ -220,8 +220,8 @@ export async function POST(request: NextRequest) {
  * Removes one guardian-to-athlete link, which is how a guardian linked to the
  * wrong child is corrected.
  *
- * Provisioning refuses to remove the last link a live account holds, so this can
- * never be the step that strands a family: link the right athlete first, then
+ * Provisioning refuses to remove the last link an account holds, unless its
+ * login is deleted, so this can never be the step that strands a family: link the right athlete first, then
  * remove the wrong one.
  */
 export async function DELETE(request: NextRequest) {

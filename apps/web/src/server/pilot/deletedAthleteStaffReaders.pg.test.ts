@@ -607,6 +607,7 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
       ['acct-dsr-co', [CO], KIDS],
       ['acct-dsr-gone', ['PAR-DSR-GONE'], KIDS],
       ['acct-dsr-gone-one', ['PAR-DSR-GONE-ONE'], [NO_ANSWER]],
+      ['acct-dsr-gone-one-b', ['PAR-DSR-GONE-ONE-B'], [SIGNED]],
       ['acct-dsr-gone-two', ['PAR-DSR-GONE-2A', 'PAR-DSR-GONE-2B'], [NO_ANSWER, SIGNED]],
       ['acct-dsr-on', ['PAR-DSR-ON'], [NO_ANSWER, SIGNED]],
       ['acct-dsr-off', ['PAR-DSR-OFF'], [NO_ANSWER, SIGNED]],
@@ -639,7 +640,7 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
         [ORG, kid, status, coversVideo],
       );
     }
-    for (const account of ['acct-dsr-gone', 'acct-dsr-gone-one', 'acct-dsr-gone-two']) {
+    for (const account of ['acct-dsr-gone', 'acct-dsr-gone-one', 'acct-dsr-gone-one-b', 'acct-dsr-gone-two']) {
       await deleteGuardianAccount({ accountId: ADMIN, role: 'organization_admin', organizationId: ORG }, account, 'Family moved away');
     }
     // Every child stays: the co-guardian is live.
@@ -652,8 +653,11 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
     expect(await linked(NO_ANSWER)).toContain(parent);
   });
 
-  test('refused while the deleted guardian\'s consent stands withdrawn', async () => {
-    await expect(remove('PAR-DSR-GONE', WITHDRAWN)).rejects.toThrow(/has withdrawn media consent/);
+  test.each([
+    ['by record', { parentId: 'PAR-DSR-GONE' }],
+    ['by login', { accountId: 'acct-dsr-gone' }],
+  ])('refused %s while the deleted guardian\'s consent stands withdrawn', async (_name, guardian) => {
+    await expect(removeGuardianLink({ organizationId: ORG, athleteId: WITHDRAWN, ...guardian })).rejects.toThrow(/has withdrawn media consent/);
     expect(await linked(WITHDRAWN)).toContain('PAR-DSR-GONE');
   });
 
@@ -676,8 +680,11 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
     await consent('PAR-DSR-GONE-2B', true);
     await expect(remove('PAR-DSR-GONE-2B', SIGNED)).rejects.toThrow(/photos only/);
     expect(await linked(SIGNED)).toEqual(expect.arrayContaining(['PAR-DSR-GONE-2A', 'PAR-DSR-GONE-2B']));
-    // Cleared, so the later case is not refused for it.
     await consent('PAR-DSR-GONE-2A', true);
+    await consent('PAR-DSR-GONE-2B', false);
+    await expect(remove('PAR-DSR-GONE-2A', SIGNED)).rejects.toThrow(/photos only/);
+    // Cleared, so the later case is not refused for it.
+    await consent('PAR-DSR-GONE-2B', true);
   });
 
   test('a live guardian whose choice is photo-only is unlinked by login as before: that refusal is for a deleted login', async () => {
@@ -699,6 +706,9 @@ describe('unlinking a deleted guardian by record, from a child who stays', () =>
       parentId: 'PAR-DSR-GONE-ONE', athleteId: NO_ANSWER, deletedLoginAccountId: 'acct-dsr-gone-one',
     });
     expect(await linked(NO_ANSWER)).not.toContain('PAR-DSR-GONE-ONE');
+    await expect(
+      removeGuardianLink({ organizationId: ORG, accountId: 'acct-dsr-gone-one-b', athleteId: SIGNED }),
+    ).resolves.toEqual({ parentId: 'PAR-DSR-GONE-ONE-B', athleteId: SIGNED, deletedLoginAccountId: 'acct-dsr-gone-one-b' });
   });
 
   test('a deactivated guardian is still refused for the only child, by login', async () => {
