@@ -2961,7 +2961,12 @@ export default function AthleteWorkspace() {
     };
 
     // A goal may be stored that the board does not show: it must not read as empty.
-    const boardUnread = () => setGoalsError('Your goals did not load. Try again.');
+    // Board reads still out are overtaken too: they were asked before this.
+    const boardUnread = () => {
+      latestBoardReadRef.current += 1;
+      setGoalsLoading(false);
+      setGoalsError('Your goals did not load. Try again.');
+    };
 
     /* True when an answer may not be applied, having said why. `pending` is
        the send still unanswered, if any: it is kept unless somebody else is

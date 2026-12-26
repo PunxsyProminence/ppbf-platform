@@ -687,6 +687,33 @@ test('reconciling a send leaves a card the board already shows as it is, progres
   expect((cards()[0] as HTMLSelectElement).value).toBe('60');
 });
 
+test('a board read still out when recovery finds another sign-in applies nothing', async () => {
+  store({ title: 'Land the jab', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+  let release = () => {};
+  holdCounts = new Promise<void>((resolve) => { release = resolve; });
+  render(<AthleteWorkspace />);
+  await act(async () => { await Promise.resolve(); });
+  fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+  fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Double end bag' } });
+  fireEvent.change(screen.getByLabelText('Goal target date'), { target: { value: '2027-03-01' } });
+  fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
+  holdCounts = null;
+  reply = 'stored-reply-lost';
+  onCreate = () => { session = { ...ME, account_id: 'acct_b' }; };
+  await pressCreate();
+  await screen.findByText(SWITCHED);
+
+  await act(async () => { release(); });
+  await settle();
+
+  expect(cards()).toHaveLength(0);
+  expect(screen.queryByText('Loading your goals...')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+});
+
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {
     expect(isSameSender(null, null)).toBe(false);
