@@ -2836,7 +2836,7 @@ export default function AthleteWorkspace() {
           const refusal = (await response.json().catch(() => null)) as { error?: string } | null;
           return {
             refused: refusal?.error || (response.status === 401
-              ? 'You are signed out -- sign in again, then check your goal list.'
+              ? 'You are signed out. Sign in again, then check your goal list.'
               : 'This sign-in is not allowed to see those goals. Check who is signed in, then check your goal list.'),
           };
         }
@@ -2977,7 +2977,8 @@ export default function AthleteWorkspace() {
           : notKnown);
         // The board on screen is older than this send: read it again, so the
         // list they are told to check is current or says it did not load.
-        void loadGoals(sent.sessionKey);
+        // Waited for: a slow one must not land on top of a later save's card.
+        await loadGoals(sent.sessionKey);
       } else if (goalId === null) {
         // Only what was read: a send still on its way could yet land.
         setGoalSyncMessage(cancelled()
@@ -3063,7 +3064,7 @@ export default function AthleteWorkspace() {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
         if (response.status === 401 || response.status === 403) {
           await sayRefusal(payload?.error || (response.status === 401
-            ? 'That goal did not save. You are signed out -- sign in again.'
+            ? 'That goal did not save. You are signed out. Sign in again.'
             : 'That goal did not save. This sign-in is not allowed to add it.'));
           return;
         }

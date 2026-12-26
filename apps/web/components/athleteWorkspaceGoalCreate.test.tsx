@@ -35,6 +35,8 @@ let onSession: (call: number) => void;
 let onCreate: () => void;
 let onList: () => void;
 let hold: Promise<void> | null;
+let holdCounts: Promise<void> | null;
+let listFailures: number;
 
 const ME = { authenticated: true, organization_id: 'gym_a', account_id: 'acct_a', athlete_id: 'ath_test' };
 
@@ -56,6 +58,8 @@ beforeEach(() => {
   onCreate = () => {};
   onList = () => {};
   hold = null;
+  holdCounts = null;
+  listFailures = 0;
   Element.prototype.scrollIntoView = jest.fn();
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -97,6 +101,10 @@ beforeEach(() => {
       if (listAnswer === 'signed-out') return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) } as unknown as Response;
       if (listAnswer === 'forbidden-wordless') return { ok: false, status: 403, json: async () => ({}) } as unknown as Response;
       if (listAnswer === 'signed-out-null') return { ok: false, status: 401, json: async () => null } as unknown as Response;
+      if (listFailures > 0) {
+        listFailures -= 1;
+        throw new TypeError('Failed to fetch');
+      }
       listUrls.push(url);
       const query = new URL(url, 'http://test').searchParams;
       const offset = Number(query.get('offset'));
@@ -105,6 +113,7 @@ beforeEach(() => {
       onList();
       return json({ items: page });
     }
+    if (url.includes('/api/pilot/goals/active-count') && holdCounts) await holdCounts;
     if (url.includes('/api/pilot/goals/active-count')) return json({ own_words_active: 0, own_words_total: 0 });
     if (url.includes('/api/pilot/announcements/get')) return json({ ok: true, announcements: [] });
     if (url.includes('/api/pilot/drill-library')) return json({ drills: [] });
@@ -513,7 +522,7 @@ describe('what the read before a retry accepts', () => {
 
   test.each<[typeof listAnswer, string]>([
     ['signed-out', 'Unauthorized'],
-    ['signed-out-null', 'You are signed out -- sign in again, then check your goal list.'],
+    ['signed-out-null', 'You are signed out. Sign in again, then check your goal list.'],
     ['forbidden-wordless', 'This sign-in is not allowed to see those goals. Check who is signed in, then check your goal list.'],
   ])('a refused read (%s) says the refusal, not "not known"', async (how, words) => {
     reply = 'stored-reply-lost';
@@ -531,7 +540,7 @@ describe('what the read before a retry accepts', () => {
   });
 
   test.each<[Reply, string]>([
-    ['401', 'That goal did not save. You are signed out -- sign in again.'],
+    ['401', 'That goal did not save. You are signed out. Sign in again.'],
     ['403', 'That goal did not save. This sign-in is not allowed to add it.'],
   ])('a wordless %s on the save says its own refusal', async (how, words) => {
     reply = how;
@@ -548,14 +557,14 @@ describe('what the read before a retry accepts', () => {
     await openGoalForm();
     onCreate = () => { session = 'unreadable'; };
     await pressCreate();
-    expect(await screen.findByText('That goal did not save. You are signed out -- sign in again.')).toBeTruthy();
+    expect(await screen.findByText('That goal did not save. You are signed out. Sign in again.')).toBeTruthy();
 
     onCreate = () => { session = 'unreadable'; };
     session = ME;
     reply = 'stored-reply-lost';
     listAnswer = 'signed-out-null';
     await pressCreate();
-    expect(await screen.findByText('You are signed out -- sign in again, then check your goal list.')).toBeTruthy();
+    expect(await screen.findByText('You are signed out. Sign in again, then check your goal list.')).toBeTruthy();
     expect(screen.queryByText(RELOAD)).toBeNull();
   });
 
@@ -751,6 +760,33 @@ describe('sends that are a new goal, and sends that are not', () => {
 
     expect(await screen.findByText('Your earlier goal did save. Press Create Goal again to add this one.')).toBeTruthy();
     expect(creates()).toHaveLength(1);
+  });
+
+  test('a slow board re-read cannot drop the card of a later save', async () => {
+    reply = 'never-stored';
+    await openGoalForm();
+    // The read for the lost send fails; the board re-read after it gets an
+    // empty list and then waits on the counts.
+    listFailures = 1;
+    let release = () => {};
+    holdCounts = new Promise<void>((resolve) => { release = resolve; });
+    await pressCreate();
+    await screen.findByText(NOT_KNOWN);
+    await settle();
+
+    // Pressed again while that re-read is still out.
+    reply = 'ok';
+    if (screen.queryByRole('button', { name: 'Create Goal' })) await pressCreate();
+    await settle();
+    holdCounts = null;
+    await act(async () => { release(); });
+    await settle();
+    if (screen.queryByRole('button', { name: 'Create Goal' })) await pressCreate();
+    await settle();
+
+    expect(await screen.findByText(SAVED)).toBeTruthy();
+    expect(stored).toHaveLength(1);
+    expect(cards()).toHaveLength(1);
   });
 
   test('a second press while the send is in flight sends nothing', async () => {
