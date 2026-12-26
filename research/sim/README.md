@@ -170,9 +170,9 @@ case to a line, and allows no tolerance. Regenerate, then run the Python tests:
 cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/patterns/patternTiersGolden
 ```
 
-Not copied: the check that a stored bar has its kind's shape, and `placementReadings`, which only the
-held lesson path passes. Fake ids must share one lower-case form, because the app orders readings with
-`localeCompare` and the twin by code point.
+The module's docstring lists what is not copied and what a caller must give it. Two rules matter most:
+fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
+tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
 ## Known gaps
 

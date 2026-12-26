@@ -8,10 +8,19 @@ Source of truth, under apps/web/src/server/pilot/patterns/: ``fromStore.ts``
 ``lastClosedReviewPoint`` of knowledgeLadderWriter.ts. Copied step by step; see single_case.py for
 the twin rules. Readings and results keep the TypeScript's own key names.
 
-Not copied: the check that a stored bar has its kind's shape (a bar here is taken as readable), and
-``placementReadings``, which only the held lesson path would pass. Readings are ordered by time,
-then id, by code point; the app uses ``localeCompare``. The two agree when ids share one lower-case
-form, as uuids do.
+Not copied:
+- the refusal of an unreadable bar (``barFor``: its shape, tiers that rise, a window as long as the
+  longest span). A caller that tries bars of its own must give only bars the app would accept;
+- ``placementReadings``, which only the held lesson path would pass;
+- the fields the tiers never read (task constraint, fatigue context, the source's reference id);
+- the database read before all this (behaviourObservations.ts), which leaves out revised and
+  de-identified reports and taps of a sampled window still open. The caller leaves them out.
+
+Ids: readings at one instant are ordered by id, here by code point and in the app by
+``localeCompare``. Use uuids, or zero-padded lower-case letters, digits and hyphens. Other ids
+(``a1_5`` beside ``a10_2``) can order differently and change a tier.
+Times: whole ISO instants to the millisecond, from 2007 on. A time that starts like a date but is
+written another way (six decimals, no ``T``) is refused, though the app may read it.
 """
 
 from __future__ import annotations
@@ -37,6 +46,7 @@ def _gym_day_number(instant: str) -> int:
     return date.fromisoformat(gym_day(instant)).toordinal()
 
 
+@lru_cache(maxsize=None)
 def _key(*parts) -> str:
     """``JSON.stringify`` of an array of strings: ties between attempts are broken on this text."""
     return json.dumps(parts, separators=(",", ":"), ensure_ascii=False)
@@ -237,7 +247,11 @@ def assess_pair_calibration(readings, bar) -> dict:
 def _phase_edge(phase, value, open_end):
     if value is None:
         return open_end
-    return date.fromisoformat(value).toordinal() if phase.get("gymDays") else _ms(value)
+    if phase.get("gymDays"):
+        return date.fromisoformat(value).toordinal()
+    if math.isnan(_ms(value)):
+        raise ValueError(f"a phase edge must be a full ISO instant: {value!r}")
+    return _ms(value)
 
 
 def apply_ongoing_double_coding(pairs, readings, phases, bar, as_of) -> dict:
@@ -322,7 +336,7 @@ def pattern_window_phase(bar, as_of) -> list:
 
 def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_of, phases="window") -> dict:
     """The coach pairs as ``evaluatePatternTiers`` judges them. They are the same for every athlete of
-    a gym on one day, so a caller may compute them once and pass them on."""
+    a gym at one instant, under one bar and calibration, so a caller may compute them once and pass them on."""
     if calibration is None:
         return {}
     by_athlete: dict = {}
@@ -343,7 +357,7 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
         raise TypeError("evaluatePatternTiers requires a valid asOf timestamp.")
     scope = {"organizationId": organization_id, "athleteId": athlete_id, "behaviourKey": behaviour_key}
     admitted = admit_observations(scope, observations, as_of)["admitted"]
-    if pairs is None:
+    if pairs is None or calibration is None:
         pairs = judged_pairs(organization_id, behaviour_key, calibration_readings, bar, calibration, as_of, phases)
     first_day = _gym_day_number(as_of) - bar["currentWithinDays"]
     current = [r for r in admitted if _gym_day_number(r["observedAt"]) >= first_day]
@@ -460,6 +474,8 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
 # ── fromStore.ts ──
 def observation_from_stored(row) -> dict:
     ms = _ms(row["observed_at"])
+    if math.isnan(ms) and row["observed_at"][:4].isdecimal():
+        raise ValueError(f"observed_at must be a full ISO instant to the millisecond: {row['observed_at']!r}")
     return {
         "observationId": row["observation_id"], "organizationId": row["organization_id"],
         "athleteId": row["athlete_id"], "behaviourKey": row["behaviour_key"], "sessionId": row["session_key"],

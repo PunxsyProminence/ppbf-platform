@@ -73,6 +73,25 @@ def test_pairs_judged_once_give_the_same_answer():
     assert twin.evaluate_pattern_tiers(*args, pairs=pairs) == twin.evaluate_pattern_tiers(*args)
 
 
+@pytest.mark.parametrize("written", ["2026-05-22T22:00:00.123456Z", "2026-05-22 22:00:00+00", "2026-05-22"])
+def test_a_time_the_app_could_read_and_the_twin_cannot_is_refused(written):
+    """Read as unreadable, it would drop out of the counts without a word."""
+    row = _stored(CASES[1]["input"]["readings"][0])
+    with pytest.raises(ValueError, match="full ISO instant"):
+        twin.observation_from_stored({**row, "observed_at": written})
+    with pytest.raises(ValueError, match="full ISO instant"):
+        twin.apply_ongoing_double_coding({}, [], [{"from": written, "to": None}], {}, "2026-06-01T00:00:00.000Z")
+
+
+def test_pairs_count_for_nothing_without_a_calibration_bar():
+    a = next(c for c in CASES if c["id"] == "established")["input"]
+    readings = [twin.observation_from_stored(_stored(values)) for values in a["readings"]]
+    pairs = twin.judged_pairs(GYM, BEHAVIOUR, readings, a["bar"], a["calibration"], a["asOf"])
+    own = [r for r in readings if r["athleteId"] == a["athleteId"]]
+    answer = twin.evaluate_pattern_tiers(GYM, a["athleteId"], BEHAVIOUR, own, readings, a["bar"], None, a["asOf"], pairs=pairs)
+    assert answer["tier"] is None and answer["counts"]["codedChances"] == 0
+
+
 def test_an_unreadable_as_of_is_refused():
     with pytest.raises(TypeError):
         twin.evaluate_pattern_tiers(GYM, "fake-a1", BEHAVIOUR, [], [], {}, None, "not a time")
