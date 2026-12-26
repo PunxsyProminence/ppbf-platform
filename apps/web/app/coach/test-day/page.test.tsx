@@ -743,6 +743,25 @@ describe('the save key belongs to one test date', () => {
     expect(sent()).toEqual([{ date: '2026-09-01', key: pressed }]);
   });
 
+  test('a press left behind, giving up late, leaves a later unanswered press on that date held', async () => {
+    const first = render(<TestDayPage />);
+    await act(async () => {});
+    pickDate('2026-09-01');
+    type('Ana Boxer: Height (cm)', '151.4');
+    const check = holdSignIn();
+    await pressSave();
+    first.unmount();
+    check.stop();
+    saveAnswers = [new Error('network')];
+    await renderPage();
+    type('Ana Boxer: Height (cm)', '151.4');
+    await pressSave();
+    const stored = window.sessionStorage.getItem(STORE);
+    await check.release();
+    expect(sent()).toHaveLength(1);
+    expect(window.sessionStorage.getItem(STORE)).toBe(stored);
+  });
+
   test('a press left behind is not sent under the next coach, and stays its own coach\'s', async () => {
     window.sessionStorage.setItem(STORE, JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true } }));
     const first = render(<TestDayPage />);
