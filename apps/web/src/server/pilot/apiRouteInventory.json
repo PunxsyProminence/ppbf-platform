@@ -8000,7 +8000,7 @@
     "id": "app/api/pilot/coach/intervention-executions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/intervention-executions",
-    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete; accessibleAthleteIds for a request key that names another athlete's record",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -8012,14 +8012,15 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; audited.",
+    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; a request key that names another athlete's record is not found unless accessibleAthleteIds admits that athlete; audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete"
+        "assertActorCanAccessAthlete",
+        "accessibleAthleteIds"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
