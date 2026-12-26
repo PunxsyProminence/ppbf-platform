@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { SIGNED_OUT_KEY, writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 
 import {
   CLOCKS_AGREE_MS,
@@ -170,6 +170,16 @@ describe('whose a save is, and whether the account is in doubt', () => {
     sessionAccount = 'acct-a';
     await jest.advanceTimersByTimeAsync(RESEND_MS);
     expect(saveQueueAccountInDoubt()).toBe(false);
+  });
+
+  test('on a page that has confirmed nobody, only the sign-in mark another tab writes is such a sign, not any other stored thing', async () => {
+    resetSaveQueueForTests();
+    sessionAccount = 'unreachable';
+    await prepareSaveQueue();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'something.else' }));
+    expect(saveQueueAccountInDoubt()).toBe(false);
+    window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_OUT_KEY }));
+    expect(saveQueueAccountInDoubt()).toBe(true);
   });
 
   test('a doubt whose answer cannot be used, on a page that never knew the account, is asked again by itself', async () => {
