@@ -831,6 +831,8 @@ and should not try to.
 
 **Jason (2026-12-26 14:24:36 UTC):** *"1approve 2 will be A and B done,....... put the layers in place to prevent this from happening again, the keep working"*
 
+The time is from App Overwatch's fix order, #3044 comment 8096286684.
+
 **The first question, App Overwatch's words, asked 14:10:07 UTC** (from App Overwatch's fix order, #3044 comment 8096286684): "Do you approve these three exceptions, the only cases where a new job may still be something other than algorithm work?" It listed exactly three:
 
 1. "A release already underway would ship something false or harmful, and the change can't just be left out of that release."
@@ -848,7 +850,7 @@ and should not try to.
 
 - "2" puts both in scope before GPU testing: the pose model's output reaching SHADOW, and SHADOW's own math (the simulation).
 
-**What App Overwatch then set up for "put the layers in place", not an answer to either question and not his words:**
+**What App Overwatch then set up for "put the layers in place", not an answer to either question and not his words** (the list is from the work item; that it answers neither question is from the Claude review, #3044 comment 8096267890):
 
 - The layers: one priority list, a dispatch gate, a drift check, findings tagged THIS-PR or PRE-EXISTING with PRE-EXISTING parked, and the priority in every 15-minute check.
 
