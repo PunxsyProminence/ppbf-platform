@@ -1513,33 +1513,43 @@ describe('Athlete Safety (lane AS-5)', () => {
           return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
         }) as unknown as typeof fetch;
         const badge = () => section().querySelector('[data-clearance] .badge')?.textContent;
+        const pick = (athlete: string) => act(async () => {
+          fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: athlete } });
+        });
         const refusal = /Your session has ended|Your account cannot read/;
 
         await openAthlete();
-        await asked[0].answer(200, 'cleared');
+        await comeBack();
+        await asked[1].answer(200, 'cleared');
         expect(badge()).toContain('cleared');
-        await comeBack();
-        await comeBack();
-        await comeBack();
-        expect(asked.map((read) => read.athlete)).toEqual(['ath-1', 'ath-1', 'ath-1', 'ath-1']);
+        // Three more, inside the 15 seconds after which an unanswered read changes the words by itself.
+        for (let i = 0; i < 3; i += 1) await comeBack();
+        expect(asked.map((read) => read.athlete)).toEqual(Array(5).fill('ath-1'));
         await asked[2].answer(status);
         expect(section().textContent).toMatch(refusal);
 
-        await act(async () => {
-          fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-x' } });
-        });
-        expect(asked[4].athlete).toBe('ath-x');
+        await pick('ath-x');
+        expect(asked[5].athlete).toBe('ath-x');
         expect(section().textContent).not.toMatch(refusal);
         // Before the second athlete's own answer: the first one's late "cleared" is not shown under this name.
-        await asked[1].answer(200, 'cleared');
+        await asked[0].answer(200, 'cleared');
         expect(badge() ?? '').not.toContain('cleared');
-        await asked[4].answer(200, 'pending');
+        await asked[5].answer(200, 'pending');
         const shown = section().textContent;
         expect(badge()).toContain('pending');
         // After it: a late refusal for the first athlete changes nothing, and asks nothing.
         await asked[3].answer(status);
         expect(section().textContent).toBe(shown);
-        expect(asked).toHaveLength(5);
+        expect(asked).toHaveLength(6);
+
+        // Back on the first athlete: only the read sent now counts, not one still out from before.
+        await pick('ath-1');
+        expect(asked[6].athlete).toBe('ath-1');
+        await asked[4].answer(200, 'cleared');
+        expect(badge() ?? '').not.toContain('cleared');
+        await asked[6].answer(200, 'not_cleared');
+        expect(badge()).toContain('not cleared');
+        expect(asked).toHaveLength(7);
       });
 
       test('a hold lifted or expired by someone else leaves the open section', async () => {
