@@ -532,10 +532,10 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
   }
 
   // The one neutral answer another gym's login gets too.
-  async function expectNeutralRefusal(refusal: Promise<unknown>): Promise<void> {
+  async function expectNeutralRefusal(refusal: Promise<unknown>, reason = 'platform_owner'): Promise<void> {
     const error = await refusal.then(() => null, (thrown: unknown) => thrown);
     expect(error).toBeInstanceOf(LoginHeldElsewhereError);
-    expect(error).toMatchObject({ reason: 'platform_owner' });
+    expect(error).toMatchObject({ reason });
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       expect(neutralLoginRefusal(error, 'test')).toMatchObject({ status: 403, message: LOGIN_NOT_USABLE_HERE_MESSAGE });
@@ -610,6 +610,22 @@ describe("the athlete-login write and the platform owner's login (A-017b)", () =
 
     expect(marked).not.toBeNull();
     expect(await wholeLogin()).toEqual(marked);
+  });
+
+  test('a login that moves to another gym between the read and the update gets the same refusal', async () => {
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ('org-idlr-moved', 'org-idlr-moved', 'inactive')`,
+    );
+    try {
+      await expectNeutralRefusal(write({ afterRead: () => client.query(
+        "update pilot.accounts set organization_id = 'org-idlr-moved' where account_id = $1", [LOGIN],
+      ) }), 'other_organization');
+    } finally {
+      await client.query('delete from pilot.session_tokens');
+      await client.query('delete from pilot.organization_memberships');
+      await client.query('delete from pilot.accounts where account_id = $1', [LOGIN]);
+      await client.query("delete from pilot.organizations where organization_id = 'org-idlr-moved'");
+    }
   });
 
   test("a login that becomes a coach's between the read and the update is an ordinary 409", async () => {
