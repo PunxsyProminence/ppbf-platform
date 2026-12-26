@@ -267,6 +267,7 @@ describe('not assessed (design 4.3)', () => {
     ['an outcome it does not know', result({ outcome: 'something_new' as GapOutcomeItem['outcome'] })],
     ['no reason', unassessed([])],
     ['a judged result with no checks', result({ checks: null })],
+    ['an inherited name as a check answer', result({ checks: { ...CHECKS, singleCase: { ...CHECKS.singleCase, verdict: 'constructor' as 'effect_supported' } } })],
     ['a check answer it does not know', result({ checks: { ...CHECKS, singleCase: { ...CHECKS.singleCase, verdict: 'baseline_unstable' } } })],
   ])('%s: "Not assessed." and nothing else', async (_name, item) => {
     results = [items(item)];
@@ -511,6 +512,74 @@ describe('a start-day change', () => {
     after.answer(items(unassessed(['TOO_FEW_AFTER_POINTS'], { after: [4], start_day_version: 2 }), result({ gap_id: 'gap-2' })));
     await pass();
     expect(section()).toHaveTextContent('Not assessed. Not enough check-ins after the start day yet.');
+  });
+
+  test.each([
+    ['refused', { status: 400, body: { error: 'words' } }],
+    ['a version conflict', { status: 409, body: { code: 'START_DAY_VERSION_CONFLICT', error: 'words' } }],
+    ['already applied', { status: 200, body: { status: 'already_applied', start_day: '2026-12-05', start_day_version: 1 } }],
+  ])('%s, and the day is the same as before: "Reading..." until a results read begun after that answer', async (_name, answer) => {
+    const after = later();
+    writes = [answer];
+    results = [items(result(), result({ gap_id: 'gap-2' })), after.reply];
+    days = [items(day(), day({ gap_id: 'gap-2' }))];
+    await show();
+    expect(section()).toHaveTextContent(HIGHER);
+    await save();
+    expect(asked.filter((entry) => ['days', 'results', 'save'].includes(entry))).toEqual(['days', 'results', 'save', 'days', 'results']);
+    expect(section()).toHaveTextContent(WAITING);
+    await pass(10_000);
+    expect(section()).toHaveTextContent(WAITING);
+    expect(section('gap-2')).toHaveTextContent(HIGHER);
+    after.answer(items(unassessed(['TOO_FEW_AFTER_POINTS'], { after: [4] }), result({ gap_id: 'gap-2' })));
+    await pass();
+    expect(section()).toHaveTextContent('Not assessed. Not enough check-ins after the start day yet.');
+  });
+
+  test('refused, and another change is found pending: the result stays away until a read after that one ends too', async () => {
+    const after = later();
+    writes = [{ status: 400, body: { error: 'words' } }];
+    await show();
+    days = [items(day({ start_day: null, change_pending: true })), items(day())];
+    results = ['hangs', after.reply];
+    await save();
+    expect(section()).toHaveTextContent(/^Readings before and after$/);
+    await pass(3_000);
+    expect(section()).toHaveTextContent(WAITING);
+    after.answer(items(result()));
+    await pass();
+    expect(section()).toHaveTextContent(HIGHER);
+  });
+
+  test('"Check the stored day" finds the day unchanged: the result from before the change does not come back', async () => {
+    const after = later();
+    writes = ['dropped'];
+    await show();
+    await save();
+    await pass(120_000);
+    results = [after.reply];
+    fireEvent.click(screen.getByRole('button', { name: 'Check the stored day: Name gap-1' }));
+    await pass();
+    expect(section()).toHaveTextContent(WAITING);
+    after.answer(items(result()));
+    await pass();
+    expect(section()).toHaveTextContent(HIGHER);
+  });
+
+  test('a pending change that ends with the day unchanged: the result from before it does not come back', async () => {
+    const after = later();
+    const view = await show();
+    results = ['hangs', after.reply];
+    days = [items(day({ start_day: null, change_pending: true })), items(day())];
+    view.rerender(<Page gaps={[{}]} />);
+    await pass();
+    expect(said()).toEqual(['A start-day change is pending confirmation.']);
+    await pass(3_000);
+    expect(count('results')).toBe(3);
+    expect(section()).toHaveTextContent(WAITING);
+    after.answer(items(result()));
+    await pass();
+    expect(section()).toHaveTextContent(HIGHER);
   });
 
   test('a save with no answer keeps the result hidden', async () => {

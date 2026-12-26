@@ -30,6 +30,8 @@ function shownOf(item: GapOutcomeItem, read: Read, startDays: StartDays): Shown 
   const stored = startDays.items?.find((entry) => entry.gap_id === item.gap_id);
   const save = startDays.saves[item.gap_id];
   if (save?.phase === 'sending' || save?.phase === 'held' || stored?.change_pending) return { item: null, line: '' };
+  // After a definite answer, only a result read after it: the day, and so its version, may be the same as before.
+  if ((read.after?.number ?? 0) < (startDays.settledBy[item.gap_id] ?? 0)) return { item: null, line: READING };
   // A gap the start days were read without has no day on a control: only days that could not be read make its result wait.
   const newest = read.after === startDays.read || (!stored && startDays.items !== null);
   if (item.change_pending) return { item: null, line: newest ? PENDING : READING };
@@ -174,6 +176,8 @@ const ANSWERS: Readonly<Record<string, string>> = {
   no_effect_detected: 'Did not meet its bar',
   no_effect: 'Did not meet its bar',
 };
+/** '' for an answer this screen does not know. */
+const answerOf = (verdict: string) => (Object.hasOwn(ANSWERS, verdict) ? ANSWERS[verdict] : '');
 
 interface CheckWords { name: string; answer: string; lines: string[] }
 interface Words { summary: string; detail: string[]; checks: CheckWords[]; readings: string[] }
@@ -182,7 +186,7 @@ function checkWords({ singleCase, dualCriterion: dual }: GapOutcomeChecks): Chec
   return [
     {
       name: 'Check 1: reading against reading',
-      answer: ANSWERS[singleCase.verdict],
+      answer: answerOf(singleCase.verdict),
       lines: [
         'Compares every before reading with every after reading. To be met, enough of those pairs must favor the after reading, and an exact chance test must say a split that uneven is unlikely to be luck. It is not judged if the earlier readings were already moving steadily.',
         `${singleCase.improvedPairs} of ${singleCase.totalPairs} before/after pairs favor the after reading (ties count half). Needs at least ${singleCase.needed}.`,
@@ -190,7 +194,7 @@ function checkWords({ singleCase, dualCriterion: dual }: GapOutcomeChecks): Chec
     },
     {
       name: 'Check 2: against the earlier pattern',
-      answer: ANSWERS[dual.verdict],
+      answer: answerOf(dual.verdict),
       lines: [
         'Carries the earlier average and the earlier trend forward, each raised by a small margin based on how much the earlier readings varied. To be met, enough after readings must be above both lines for that to be unlikely by chance, and the first three after readings must average higher than the last three before. It is not judged if the earlier readings were already improving.',
         `${dual.pointsBeyondBothLines} of ${dual.afterPoints} after readings are above both the earlier average and the earlier trend, each with a small margin.`
