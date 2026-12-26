@@ -1750,6 +1750,8 @@ export default function SessionScriptLiveDelivery({
         logPanelEmptied.current = false;
         logLoads.current += 1;
         setLogAccount(logLoads.current);
+        // Again: an answer given as the panel was being emptied would otherwise be this person's.
+        setLogStart(START_UNANSWERED);
       }
       if (!dropped) return;
       queueSeen.current = saveQueueGeneration();
@@ -2402,7 +2404,8 @@ export default function SessionScriptLiveDelivery({
                 </label>
               </div>
             )}
-            {logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
+            {/* Not offered before the account is known: an answer given then would be left for whoever is confirmed. */}
+            {logAccount !== null && logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
               <div className="grid grid-cols-1 items-end gap-[var(--s3)] md:grid-cols-2 [&>*]:min-w-0">
                 <InterventionStartFields key={logAccount} idPrefix="log" floor athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
               </div>

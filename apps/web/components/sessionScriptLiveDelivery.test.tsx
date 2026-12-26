@@ -4430,7 +4430,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await openLog();
     // As the first person would pick: there is nothing to pick, and nothing to press.
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
-    fireEvent.change(screen.getByLabelText('Decision behind this (optional)'), { target: { value: 'd-a' } });
+    expect(screen.queryByLabelText('Decision behind this (optional)')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Log intervention' }));
     await wait(RESEND_MS);
     const asked = () => fetchMock.mock.calls.filter(([url]) => /athletes\/list|intervention-|shadow\/decisions/.test(String(url)));
@@ -4452,6 +4452,49 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     fireEvent.change(screen.getByLabelText('Decision behind this (optional)'), { target: { value: 'd-b' } });
     await tap('Log intervention');
     expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-2', decision_id: 'd-b', made_by_account_id: 'acct-b' })]);
+  });
+
+  it.each([['on a page just opened', false], ['after a drop', true]])('answers about the start given %s, before anybody is confirmed, are not in the log of whoever is', async (_what, dropped) => {
+    jest.useFakeTimers();
+    let account: string | null = dropped ? 'acct-a' : null;
+    const { fetchMock } = await renderKept(liveRun(), {
+      session: () => (account ? jsonResponse({ authenticated: true, account_id: account }) : jsonResponse({}, false, 500)),
+      decisions: () => jsonResponse({ decisions: [{ decision_id: 'd-a', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' }] }),
+    });
+    await openLog();
+    const labels = ['Setting trained in (optional)', 'When it started (optional)', 'Started at (gym time)', 'Decision behind this (optional)'];
+    const answer = () => ['context:open_sparring', 'earlier', '2026-08-16T18:00', 'd-a'].forEach((value, at) => {
+      const field = screen.queryByLabelText(labels[at]);
+      if (field) fireEvent.change(field, { target: { value } });
+    });
+    if (dropped) {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      answer();
+      expect((screen.getByLabelText('Started at (gym time)') as HTMLInputElement).value).toBe('2026-08-16T18:00');
+      account = null;
+      await act(async () => {
+        clearRoleSession();
+        // One more answer, in the instant before the emptied panel is redrawn.
+        fireEvent.change(screen.getByLabelText('Setting trained in (optional)'), { target: { value: 'context:open_floor' } });
+        createPersistentRoleSession('coach');
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+    answer();
+    for (const label of labels) expect(screen.queryByLabelText(label)).toBeNull();
+    account = 'acct-b';
+    await wait(RESEND_MS);
+    for (const label of ['Athlete', 'Protocol', labels[0], labels[1], labels[3]]) {
+      expect((screen.getByLabelText(label) as HTMLSelectElement).value).toBe('');
+    }
+    expect(screen.queryByLabelText(labels[2])).toBeNull();
+    await logPair();
+    const posted = logPostCalls(fetchMock);
+    expect(posted).toEqual([expect.objectContaining({ athlete_id: 'ath-1', made_by_account_id: 'acct-b' })]);
+    for (const said of ['trained_task_context_key', 'started_ms_ago', 'actual_start', 'decision_id']) expect(posted[0]).not.toHaveProperty(said);
   });
 
   it('a log this browser cannot keep is not sent some other way: said, with the choices left', async () => {
@@ -4720,6 +4763,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       runLogGet: () => runLog('Row Name'),
     });
     await openLog();
+    const setting = () => screen.getByLabelText('Setting trained in (optional)') as HTMLSelectElement;
+    fireEvent.change(setting(), { target: { value: 'context:open_sparring' } });
     answers = fails ? 'fails' : 'later';
     await act(async () => {
       happens();
@@ -4727,6 +4772,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     expect(saveQueueAccountConfirmed()).toBe(false);
     expect(screen.getByText('Row Name')).toBeVisible();
+    expect(setting()).toBeVisible();
+    expect(setting()).toBeEnabled();
+    expect(setting().value).toBe('context:open_sparring');
     expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
     await logPair();
     await wait(KEEP_WAIT_MS);
@@ -4740,7 +4788,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       for (const answerNow of held.splice(0)) answerNow();
       await jest.advanceTimersByTimeAsync(2 * RESEND_MS);
     });
-    expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-1', made_by_account_id: 'acct-a' })]);
+    expect(logPostCalls(fetchMock)).toEqual([expect.objectContaining({ athlete_id: 'ath-1', trained_task_context_key: 'context:open_sparring', made_by_account_id: 'acct-a' })]);
     expect(screen.getAllByText('logged').length).toBeGreaterThan(1);
   });
 
