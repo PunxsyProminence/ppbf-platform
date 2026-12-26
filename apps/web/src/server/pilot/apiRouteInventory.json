@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null (audit F-11).",
+    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and name and the coach's note are null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
