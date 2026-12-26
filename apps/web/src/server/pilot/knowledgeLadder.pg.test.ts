@@ -253,9 +253,17 @@ const liftHold = (client: Client) => client.query(
   'alter table pilot.knowledge_ladder_snapshots drop constraint pilot_knowledge_ladder_snapshots_lesson_hold_check',
 );
 
+/** The intervention began as this snapshot was saved, so it is the one its lesson stands on (the knowledge-ladder-lesson-start
+ * migration, SIA-23; its own suite is knowledgeLadderLessonStart.pg.test.ts). */
+const startWith = (client: Client, pattern: string, exec = EXEC) => client.query(
+  `update pilot.intervention_executions set actual_start = (select created_at from pilot.knowledge_ladder_snapshots where snapshot_id = $3)
+    where organization_id = $1 and execution_id = $2`, [ORG, exec, pattern],
+);
+
 /** A current established pattern snapshot and a labelled lesson standing on it (needs liftHold). */
 async function ladder(client: Client): Promise<{ pattern: string; lesson: string }> {
   const pattern = await addSnapshot(client, patternRow());
+  await startWith(client, pattern);
   return { pattern, lesson: await addSnapshot(client, lessonRow(pattern)) };
 }
 
@@ -264,7 +272,8 @@ async function correctExecution(client: Client, from: string, to: string): Promi
   await client.query("update pilot.intervention_executions set status = 'superseded' where organization_id = $1 and execution_id = $2", [ORG, from]);
   await client.query(
     `insert into pilot.intervention_executions (organization_id, execution_id, lineage_id, version, supersedes_execution_id, athlete_id, protocol_id,
-       protocol_version, recorded_by_account_id, correction_reason) values ($1, $2, $3, 2, $4, $5, 'proto-ladder', 1, $6, 'typo')`,
+       protocol_version, recorded_by_account_id, correction_reason, actual_start)
+     select $1, $2, $3, 2, $4, $5, 'proto-ladder', 1, $6, 'typo', actual_start from pilot.intervention_executions where organization_id = $1 and execution_id = $4`,
     [ORG, to, `lineage-${from}`, from, ATHLETE, COACH],
   );
   await client.query('update pilot.intervention_outcome_reviews set execution_id = $3 where organization_id = $1 and execution_id = $2', [ORG, from, to]);
@@ -338,6 +347,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     const client = await freshDatabase('kl_rerun');
     try {
       const pattern = await addSnapshot(client, patternRow());
+      await startWith(client, pattern);
       await addSnapshot(client, unlabelled({ pattern }));
       await supersede(client, pattern, await addSnapshot(client, patternRow()));
       const stored = async () => {
@@ -383,6 +393,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     try {
       const established = await addSnapshot(client, patternRow());
       expect(await inContext(client, established)).toBe(true);
+      await startWith(client, established);
       // A labelled lesson that every other rule accepts (the active review, the execution in force, D23 holds) is still refused.
       for (const label of ['improved_after', 'likely_worked', 'worked_replicated']) {
         expect({ label, ...(await refusal(addSnapshot(client, lessonRow(established, { label })))) }).toEqual({ label, ...HOLD });
@@ -414,6 +425,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       await liftHold(client);
       for (const tier of ['emerging', 'pattern', 'established', null]) await addSnapshot(client, patternRow({ tier }));
       const established = await addSnapshot(client, patternRow());
+      await startWith(client, established);
       for (const label of ['improved_after', 'likely_worked', 'worked_replicated']) await addSnapshot(client, lessonRow(established, { label }));
       // Every combination singleCase.ts produces: either abstaining first, then an unusable baseline, then both or none.
       const combinations: Verdicts[] = [
@@ -451,6 +463,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     try {
       await liftHold(client);
       const established = await addSnapshot(client, patternRow());
+      await startWith(client, established);
       for (const over of [{ intervention: EXEC }, { outcome: REVIEW }, { pattern: established }, { verdicts: EFFECT }] as Snap[]) {
         expect(await refusal(addSnapshot(client, patternRow(over)))).toEqual(ck('snapshots_shape_check'));
       }
@@ -549,15 +562,17 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     }
   });
 
-  test('D23 in one function: established, current, both bars in force, no newer fork, this athlete and behaviour', async () => {
+  test('D23 in one function: established, current, both bars in force, no newer fork, this athlete and behaviour; a lesson keeps the one it began on', async () => {
     const client = await freshDatabase('kl_d23');
     try {
       await liftHold(client);
       const d23 = ck('snapshots_established_in_context');
+      const whenBegun = ck('snapshots_established_when_begun');
       for (const tier of ['emerging', 'pattern']) {
         const weaker = await addSnapshot(client, patternRow({ tier }));
         expect(await inContext(client, weaker)).toBe(false);
-        expect(await refusal(addSnapshot(client, lessonRow(weaker)))).toEqual(d23);
+        await startWith(client, weaker);
+        expect(await refusal(addSnapshot(client, lessonRow(weaker)))).toEqual(whenBegun);
         // With no label, a lesson row may still name the standing it was evaluated against.
         await addSnapshot(client, lessonRow(weaker, { label: null }));
       }
@@ -571,19 +586,21 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       const older = await addSnapshot(client, patternRow());
       const newer = await addSnapshot(client, patternRow());
       expect([await inContext(client, older), await inContext(client, newer)]).toEqual([false, true]);
-      expect(await refusal(addSnapshot(client, lessonRow(older)))).toEqual(d23);
+      await startWith(client, newer);
+      expect(await refusal(addSnapshot(client, lessonRow(older)))).toEqual(ck('snapshots_current_when_begun'));
       await addSnapshot(client, lessonRow(newer));
-      // Replaced (the review probe's P2 shape: by an emerging one).
+      // Replaced (the review probe's P2 shape: by an emerging one): out of context now, and still what the lesson stands on (SIA-23).
       const emerging = await addSnapshot(client, patternRow({ tier: 'emerging' }));
       await supersede(client, newer, emerging);
       expect(await inContext(client, newer)).toBe(false);
-      expect(await refusal(addSnapshot(client, lessonRow(newer)))).toEqual(d23);
+      await addSnapshot(client, lessonRow(newer));
       // Its calibration bar retired, then its pattern bar (the probe's P3).
       const current = await addSnapshot(client, patternRow());
       expect(await inContext(client, current)).toBe(true);
+      await startWith(client, current);
       await client.query("update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_id = $2", [ORG, BARS.calibration]);
       expect(await inContext(client, current)).toBe(false);
-      expect(await refusal(addSnapshot(client, lessonRow(current, { calId: null, calVersion: null })))).toEqual(d23);
+      expect(await refusal(addSnapshot(client, lessonRow(current, { calId: null, calVersion: null })))).toEqual(whenBegun);
       expect(await inContext(client, randomUUID())).toBe(false);
     } finally {
       await client.end();
@@ -592,9 +609,10 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     try {
       await liftHold(client2);
       const standing = await addSnapshot(client2, patternRow());
+      await startWith(client2, standing);
       await client2.query("update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_id = $2", [ORG, BARS.pattern]);
       expect(await inContext(client2, standing)).toBe(false);
-      expect(await refusal(addSnapshot(client2, lessonRow(standing)))).toEqual(ck('snapshots_established_in_context'));
+      expect(await refusal(addSnapshot(client2, lessonRow(standing)))).toEqual(ck('snapshots_established_when_begun'));
     } finally {
       await client2.end();
     }
@@ -604,6 +622,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     const client = await freshDatabase('kl_append');
     try {
       const pattern = await addSnapshot(client, patternRow());
+      await startWith(client, pattern);
       const lesson = await addSnapshot(client, unlabelled({ pattern }));
       await supersede(client, pattern, await addSnapshot(client, patternRow()));
       const edits: Array<[string, string, string]> = [
@@ -881,6 +900,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       await a.query('begin');
       const [p1, p2] = [await addSnapshot(a, patternRow()), await addSnapshot(a, patternRow())];
       await supersede(a, p1, p2);
+      await startWith(a, p2);
       const lesson = await addSnapshot(a, unlabelled({ pattern: p2 }));
       await a.query('commit');
       expect((await a.query('select count(*)::int as n from pilot.knowledge_ladder_snapshots where snapshot_id = any($1)', [[p1, p2, lesson]])).rows)
@@ -1109,11 +1129,13 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       const [p1, p2, p3] = [await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow()), await addSnapshot(client, patternRow())];
       await supersede(client, p1, p2);
       await supersede(client, p2, p3);
+      await startWith(client, p3);
       const [l1, l2] = [await addSnapshot(client, unlabelled({ pattern: p3 })), await addSnapshot(client, unlabelled({ pattern: p3 }))];
       await supersede(client, l1, l2);
       const other = { athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete] };
       const [o1, o2] = [await addSnapshot(client, patternRow(other)), await addSnapshot(client, patternRow(other))];
       await supersede(client, o1, o2);
+      await startWith(client, o2, OTHER_EXEC);
       const ol = await addSnapshot(client, unlabelled({ ...other, intervention: OTHER_EXEC, outcome: OTHER_REVIEW, pattern: o2 }));
       await client.query(
         `update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`,
@@ -1169,6 +1191,7 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
       // A labelled lesson takes the most locks (the pattern's bars too): the rule item 15 relies on once the hold comes off.
       await liftHold(writer);
       const pattern = await addSnapshot(writer, patternRow());
+      await startWith(writer, pattern);
       await writer.query('begin');
       await addSnapshot(writer, lessonRow(pattern));
       await other.query("set lock_timeout = '300ms'");
@@ -1268,6 +1291,10 @@ describe('SHADOW knowledge ladder migration (build item 13)', () => {
     try {
       // Tables (with their indexes and the identity sequence), functions and triggers as shipped; then this copy as it stood before
       // the migration, with none of them.
+      // The later migration's own objects first (knowledge-ladder-lesson-start), so what is compared is this migration's alone.
+      await client.query(`drop trigger trg_knowledge_ladder_snapshots_lesson_start on pilot.knowledge_ladder_snapshots;
+        drop function pilot.knowledge_ladder_lesson_start_guard(), pilot.knowledge_ladder_established_when_begun(text, text),
+          pilot.knowledge_ladder_snapshot_when_begun(text, text)`);
       const shipped = await ladderObjects();
       expect(shipped.relations).toBeGreaterThan(2);
       await client.query(`drop table pilot.knowledge_ladder_supersessions, pilot.knowledge_ladder_snapshots;
