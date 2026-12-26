@@ -219,6 +219,7 @@ def test_the_tables_print_each_number_in_its_own_column(tmp_path):
         for field, count in (("ever", base), ("soon", 1), ("late", base // 5), ("flag_days", 84 * base // 2)):
             tally[field] = [count] * n
         tally["ever"][v] += 1
+        tally["ever"][TODAY] += 2
         records.append({"cell": {"per_week": 3, "phi": phi, "spread": 1.0, "effect": 0.0}, "tally": tally})
     for which, effect, late in (("both", 0.5, 40), ("both", 1.5, 60), ("energy", 0.5, 50), ("energy", 1.5, 70)):
         tally = {**run_c.new_tally(14), "athletes": 100, "days": 1400, "soon": [late // 2] * n, "late": [late] * n,
@@ -232,8 +233,8 @@ def test_the_tables_print_each_number_in_its_own_column(tmp_path):
             f"{5 - 100 * half:.1f} to {5 + 100 * half:.1f} | 4.0 |") in lines
     assert "| variant | both 0.5 | both 1.5 | energy 0.5 | energy 1.5 |" in lines
     assert "| either, 3+ check-ins, 1.25 points | 40.0 | 60.0 | 50.0 | 70.0 |" in lines
-    assert "| 3 | 0.6 | 1.0 | 30.0 | 30.0 | 30.0 | 30.0 | 30.0 |" in lines  # today's setting, by cell
-    assert "| 3 | 0.0 | 1.0 | 10.0 | 10.0 | 10.0 | 10.0 | 10.0 |" in lines
+    assert "| 3 | 0.6 | 1.0 | 30.0 | 32.0 | 30.0 | 30.0 | 30.0 |" in lines  # today's setting, by cell
+    assert "| 3 | 0.0 | 1.0 | 10.0 | 12.0 | 10.0 | 10.0 | 10.0 |" in lines
     assert "| 3 | " + " | ".join(f"{k}.0" for k in range(9)) + " |" in lines  # unread days, by setting
 
 

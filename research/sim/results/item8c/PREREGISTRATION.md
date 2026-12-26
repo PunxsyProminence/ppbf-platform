@@ -8,13 +8,14 @@ the flag's 1.0-point cut-off. That reading is INFERRED (App Overwatch, comment 8
 
 **Seen before writing this:** item 8b's published files, in which Rule 7's energy half fired within 12
 weeks on 88% to 96% of athletes with no change and a load jump always present (`exploration_rtm.json`:
-3 readings a week, whole answers 1-5, no trend, no lag); and how long this code takes. No false-flag or detection rate from this generator has been looked at.
+3 readings a week, whole answers 1-5, no trend, no lag); and how long this code takes. No false-flag or
+detection rate from this generator has been looked at.
 
 ## What is simulated
 
 - **Athlete:** energy and soreness are two independent AR(1) processes over calendar days, unit variance,
-  centred on 3 of 5, rounded to whole answers 1-5. Phi is the correlation, before rounding, between two readings 7/3
-  days apart, the spacing of items 8a and 8b.
+  centred on 3 of 5, rounded to whole answers 1-5. Phi is the correlation, before rounding,
+  between two readings 7/3 days apart, the spacing of items 8a and 8b.
 - **Check-ins:** each day has the same chance of one check-in; both items are answered.
 - **Reading:** 35 days of history, then the flag is read once a day. The day's row comes from
   `day_windows.py` and the flag's own twin, `wellness_trend.py`, checks today's settings on every row.
