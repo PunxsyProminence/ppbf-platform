@@ -115,7 +115,103 @@ describe('readRunFile: a good file', () => {
   });
 });
 
+/** A file in which no two numbers that could be mixed up are equal. */
+function distinctFile(): any {
+  const file = runFile();
+  file.crop_from = 'detector';
+  file.altered = [2];
+  file.clip = { sha256: 'b'.repeat(64), width: 641, height: 479, length_ms: 10001 };
+  let n = 0;
+  file.chances.forEach((c: any, i: number) => {
+    c.punch_type = ['lead_hook', 'lead_straight'][i];
+    c.lead_side = ['neutral', 'southpaw'][i];
+    for (const slot of ['start', 'middle', 'end']) {
+      n += 1;
+      const m = c.moments[slot];
+      Object.assign(m, { crop_cx: 300 + n, crop_cy: 200 + n, crop_side: 100 + n, frame_pts_ms: 1000 + n });
+      m.points.forEach((p: any, j: number) => {
+        Object.assign(p, { x: (n * 100 + j) / 1000, y: (n * 100 + j + 50) / 1000, p_visible: (j + 1) / 100 });
+      });
+    }
+  });
+  // One not-visible point in a start moment and one in an end moment.
+  hide(file.chances[0].moments.start.points[0]);
+  hide(file.chances[1].moments.end.points[0]);
+  file.outside_count = 2;
+  return file;
+}
+
+describe('readRunFile: everything it returns', () => {
+  test('is the file, field for field', () => {
+    const file = distinctFile();
+    const momentOf = (m: any): any => ({
+      cropCx: m.crop_cx,
+      cropCy: m.crop_cy,
+      cropSide: m.crop_side,
+      framePtsMs: m.frame_pts_ms,
+      points: m.points.map(({ p_visible, ...p }: any) => ({ ...p, pVisible: p_visible })),
+    });
+    const result = readRunFile(JSON.stringify(file));
+    expect(result).toEqual({
+      ok: true,
+      run: {
+        model: {
+          name: 'made-up-model',
+          sha256: 'a'.repeat(64),
+          precision: 'fp32',
+          runtime: 'made-up-runtime 1.0',
+        },
+        ontologyVersion: 'boxing-ontology-0.5',
+        altered: [2],
+        claimedClip: { sha256: 'b'.repeat(64), width: 641, height: 479, lengthMs: 10001 },
+        cropFrom: 'detector',
+        outsideCount: 2,
+        chances: file.chances.map((c: any) => ({
+          startMs: c.start_ms,
+          middleMs: c.middle_ms,
+          endMs: c.end_ms,
+          punchType: c.punch_type,
+          leadSide: c.lead_side,
+          moments: {
+            start: momentOf(c.moments.start),
+            middle: momentOf(c.moments.middle),
+            end: momentOf(c.moments.end),
+          },
+        })),
+      },
+    });
+  });
+
+  test('the rule reads the height, not the sideways position', () => {
+    const result = read((f) => {
+      const points = f.chances[0].moments.middle.points;
+      Object.assign(points[BODY_POINTS_0_4.indexOf('chin')], { x: 0.9, y: 0.2 });
+      Object.assign(points[BODY_POINTS_0_4.indexOf('right_glove')], { x: 0.1, y: 0.8 });
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.refusal));
+    expect(readRearGloveChin(result.run.ontologyVersion, result.run.chances[0])).toBe('not_shown');
+  });
+});
+
 describe('readRunFile: refusals', () => {
+  test('a duplicate after the first pair', () => {
+    refused((f) => f.chances.push(chance(2000)), 'duplicate_chance', 'chances[2].middle_ms');
+  });
+
+  test.each<[string, (f: any) => void, RunFileRefusalCode, string]>([
+    ['a 65-character hash', (f: any) => (f.model.sha256 = 'a'.repeat(65)), 'wrong_value', 'model.sha256'],
+    ['a height of 0', (f: any) => (f.clip.height = 0), 'out_of_range', 'clip.height'],
+    ['a length of 0', (f: any) => (f.clip.length_ms = 0), 'out_of_range', 'clip.length_ms'],
+    ['an empty runtime', (f: any) => (f.model.runtime = ''), 'wrong_value', 'model.runtime'],
+    ['altered null', (f: any) => (f.altered = null), 'wrong_type', 'altered'],
+    ['altered 0', (f: any) => (f.altered = 0), 'wrong_type', 'altered'],
+    ['altered empty text', (f: any) => (f.altered = ''), 'wrong_type', 'altered'],
+    ['crop_cx as text', (f: any) => (f.chances[0].moments.start.crop_cx = '1'), 'wrong_type', 'chances[0].moments.start.crop_cx'],
+    ['crop_cy as text', (f: any) => (f.chances[0].moments.start.crop_cy = '1'), 'wrong_type', 'chances[0].moments.start.crop_cy'],
+  ])('%s', (_name, change, code, path) => {
+    refused(change, code, path);
+  });
+
   test.each(['', 'not json', '{"format":', 'NaN'])('text that is not JSON: %j', (text) => {
     expect(readRunFile(text)).toEqual({ ok: false, refusal: { code: 'not_json', path: '' } });
   });
@@ -254,14 +350,15 @@ describe('readRunFile: refusals', () => {
   });
   test('altered: true', () => refused((f) => (f.altered = true), 'wrong_type', 'altered'));
 
+  // The path names the object holding the extra key, never the key itself.
   test.each([
-    ['at the top', (f: any) => (f.athlete_name = 'made up'), 'athlete_name'],
-    ['in model', (f: any) => (f.model.extra = 1), 'model.extra'],
-    ['in clip', (f: any) => (f.clip.file_name = 'x'), 'clip.file_name'],
-    ['in a chance', (f: any) => (f.chances[0].chance = 1), 'chances[0].chance'],
-    ['in moments', (f: any) => (f.chances[0].moments.contact = {}), 'chances[0].moments.contact'],
-    ['in a moment', (f: any) => (f.chances[0].moments.middle.zoom = 1), 'chances[0].moments.middle.zoom'],
-    ['in a point', (f: any) => (firstPoint(f).z = 0), `${P0}.z`],
+    ['at the top', (f: any) => (f.athlete_name = 'made up'), ''],
+    ['in model', (f: any) => (f.model.extra = 1), 'model'],
+    ['in clip', (f: any) => (f.clip.file_name = 'x'), 'clip'],
+    ['in a chance', (f: any) => (f.chances[0].chance = 1), 'chances[0]'],
+    ['in moments', (f: any) => (f.chances[0].moments.contact = {}), 'chances[0].moments'],
+    ['in a moment', (f: any) => (f.chances[0].moments.middle.zoom = 1), 'chances[0].moments.middle'],
+    ['in a point', (f: any) => (firstPoint(f).z = 0), P0],
   ])('an extra key %s', (_name, change, path) => {
     refused(change, 'unknown_key', path);
   });
@@ -289,8 +386,13 @@ describe('readRunFile: refusals', () => {
     refused(change, 'wrong_type', path);
   });
 
-  test('a refusal never repeats a value from the file', () => {
-    const result = read((f) => (f.model.decode = 'made-up secret value'));
-    expect(JSON.stringify(result)).not.toContain('made-up secret value');
+  test.each([
+    ['a value', (f: any) => (f.model.decode = 'made-up secret')],
+    ['a key', (f: any) => (firstPoint(f)['made-up secret'] = 1)],
+    ['a point name', (f: any) => (firstPoint(f).point = 'made-up secret')],
+  ])('a refusal never repeats %s from the file', (_name, change) => {
+    const result = read(change);
+    expect(result).toMatchObject({ ok: false });
+    expect(JSON.stringify(result)).not.toContain('made-up secret');
   });
 });

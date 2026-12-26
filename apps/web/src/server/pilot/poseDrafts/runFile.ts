@@ -8,8 +8,8 @@
  * stored video's own hash itself (design section 5.3, slice 3b).
  *
  * JSON.parse keeps the last of two equal keys, so a repeated key is not
- * detected (accepted, 8101248969). A refusal names a code and a path, never a
- * value from the file.
+ * detected (accepted, 8101248969). A refusal names a code and a path built from
+ * the reader's own key names, never a key or value from the file.
  */
 import {
   BODY_POINTS_0_4,
@@ -102,7 +102,8 @@ function asObject(value: unknown, path: string): Record<string, unknown> {
 function exact<K extends string>(value: unknown, path: string, keys: readonly K[]): Record<K, unknown> {
   const object = asObject(value, path);
   for (const key of Object.keys(object)) {
-    if (!(keys as readonly string[]).includes(key)) refuse('unknown_key', at(path, key));
+    // The path stops at the object: the key is the file's own text.
+    if (!(keys as readonly string[]).includes(key)) refuse('unknown_key', path);
   }
   for (const key of keys) {
     if (!Object.prototype.hasOwnProperty.call(object, key)) refuse('missing_key', at(path, key));
