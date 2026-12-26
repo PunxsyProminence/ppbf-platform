@@ -6,6 +6,7 @@ import EmailAlertSwitch, { type EmailAlertSwitchStyles } from './EmailAlertSwitc
 import FightCard from './FightCard';
 import PushAlertSwitch from './PushAlertSwitch';
 import { requiresDocumentLoad } from './cameraDocuments';
+import { dropStartDayRecords } from '@/src/lib/gapStartDayRecords';
 import { changingSession } from '@/src/lib/sessionChanged';
 import { clearRoleSession } from './roleSession';
 import {
@@ -278,6 +279,7 @@ export default function ProfileSettings() {
       setSigningOutEverywhere(false);
       return;
     }
+    dropStartDayRecords();
     leaveSignedOut();
   }, [leaveSignedOut]);
 

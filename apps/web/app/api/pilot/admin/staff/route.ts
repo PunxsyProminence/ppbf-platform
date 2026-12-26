@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
+import { NotFoundError, ValidationError, neutralLoginRefusal } from '@/src/server/pilot/errors';
+import { listGuardianRecordedNames } from '@/src/server/pilot/guardianRecordedNames';
 import {
   jsonError,
   requireMicrosoftAuthenticatedPrincipal,
@@ -40,6 +41,10 @@ function assertOrgAdminInvitableRole(role: string): asserts role is InvitableSta
 // whether a parent account resolves any children is part of whether that row
 // can be described as working at all, and a console that had the members but
 // not the links would show a stranded guardian as healthy.
+//
+// A guardian's row also carries the name this gym recorded for them, or null.
+// It is added here, not in listOrganizationMembers, which the platform staff
+// list reads as well.
 export async function GET(request: NextRequest) {
   try {
     const principal = await requireMicrosoftOrAttestedLocalPinPrincipal(request);
@@ -47,10 +52,11 @@ export async function GET(request: NextRequest) {
       throw new Error('Forbidden: role not allowed');
     }
 
-    const [members, guardianLinks, organizationName] = await Promise.all([
+    const [members, guardianLinks, organizationName, guardianNames] = await Promise.all([
       listOrganizationMembers(principal.organizationId),
       listOrganizationGuardianLinks(principal.organizationId),
       getOrganizationName(principal.organizationId),
+      listGuardianRecordedNames(principal.organizationId),
     ]);
 
     return NextResponse.json({
@@ -59,7 +65,9 @@ export async function GET(request: NextRequest) {
       // What the console prints as the gym; the id above stays for callers
       // that key on it and is never printed (F-008).
       organization_name: organizationName,
-      members,
+      members: members.map((member) => (member.role === 'parent'
+        ? { ...member, guardian_recorded_name: guardianNames.get(member.account_id) ?? null }
+        : member)),
       guardian_links: guardianLinks,
     });
   } catch (error) {
@@ -203,7 +211,8 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
-    return jsonError(error);
+    // A login of another gym and the platform owner's get one answer (F-13).
+    return jsonError(neutralLoginRefusal(error, 'admin/staff'));
   }
 }
 

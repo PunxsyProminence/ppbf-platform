@@ -353,3 +353,161 @@ test('a complete notes list shows no partial-list sentence', async () => {
   await screen.findByText('Stayed after to help re-rack the bags.');
   expect(screen.queryByTestId('behaviour-notes-truncated')).toBeNull();
 });
+
+// RECOG-RETRY: one id per intended recognition, reused until it is confirmed.
+describe('a retried recognition', () => {
+  const realCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  let made = 0;
+
+  beforeEach(() => {
+    made = 0;
+    Object.defineProperty(globalThis, 'crypto', {
+      configurable: true,
+      value: { randomUUID: () => `00000000-0000-4000-8000-00000000000${(made += 1)}` },
+    });
+  });
+  afterEach(() => {
+    if (realCrypto) Object.defineProperty(globalThis, 'crypto', realCrypto);
+    else delete (globalThis as { crypto?: unknown }).crypto;
+  });
+
+  // `lost` posts reach the server but their reply never reaches the page.
+  async function renderPage(lost: number) {
+    const posts: Array<Record<string, unknown>> = [];
+    const base = mockFetch();
+    const roster = [{ athlete_id: 'a1', full_name: 'Test One' }, { athlete_id: 'a2', full_name: 'Test Two' }];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        return { ok: true, json: async () => ({ items: roster }) } as Response;
+      }
+      if (init?.method !== 'POST') return base(input, init);
+      posts.push(JSON.parse(String(init.body)));
+      if (posts.length <= lost) throw new TypeError('Failed to fetch');
+      return { ok: true, json: async () => ({ item: { recognition_id: 'rec-1' } }) } as Response;
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<BehaviorStandardsPage />);
+    });
+    return posts;
+  }
+
+  async function fill(note: string, athlete = 'a1', standard = 's1') {
+    fireEvent.change(await screen.findByLabelText('Standard', { selector: '#rec-standard' }), { target: { value: standard } });
+    fireEvent.change(screen.getByLabelText('Athlete', { selector: '#rec-athlete' }), { target: { value: athlete } });
+    fireEvent.change(screen.getByLabelText('What happened (optional)'), { target: { value: note } });
+  }
+
+  const press = () => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Record recognition' }));
+  });
+
+  test('sends the same id after a lost reply, and a new one for the next recognition', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toEqual({
+      action: 'recognize', standard_id: 's1', athlete_id: 'a1', note: 'came back',
+      recognition_id: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(posts[1]).toEqual(posts[0]);
+
+    // The same words again, after a confirmed save, are a new recognition.
+    await fill('came back');
+    await press();
+    expect(posts[2].recognition_id).toBe('00000000-0000-4000-8000-000000000002');
+  });
+
+  test('a changed note is a different send with its own id', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    await fill('came back twice');
+    await press();
+    expect(posts[1].recognition_id).not.toBe(posts[0].recognition_id);
+  });
+
+  test('a stray space around the note is the same send', async () => {
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press();
+    await fill(' came back ');
+    await press();
+    expect(posts[1]).toEqual(posts[0]);
+  });
+
+  test('another athlete or standard gets its own id, and the first one is still kept for its retry', async () => {
+    const posts = await renderPage(1);
+    await fill('came back', 'a1');
+    await press(); // lost
+    await fill('came back', 'a2');
+    await press();
+    await fill('came back', 'a1', 's2');
+    await press();
+    await fill('came back', 'a1');
+    await press(); // the retry of the first
+
+    expect(new Set(posts.slice(0, 3).map((p) => p.recognition_id)).size).toBe(3);
+    expect(posts[3]).toEqual(posts[0]);
+  });
+
+  // No randomUUID (it needs a secure context). All ones and all zeros pin the
+  // version and variant bits; the counting octets pin every octet's place.
+  test.each([
+    ['all 255', () => 0xff, 'ffffffff-ffff-4fff-bfff-ffffffffffff'],
+    ['all 0', () => 0x00, '00000000-0000-4000-8000-000000000000'],
+    ['0 to 15', (i: number) => i, '00010203-0405-4607-8809-0a0b0c0d0e0f'],
+  ])('without randomUUID, octets %s make a version 4 id, kept for the retry', async (_label, octet, id) => {
+    const getRandomValues = jest.fn((octets: Uint8Array) => {
+      octets.forEach((_, i) => { octets[i] = octet(i); });
+      return octets;
+    });
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: { getRandomValues } });
+    const posts = await renderPage(1);
+    await fill('came back');
+    await press(); // lost
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0].recognition_id).toBe(id);
+    // The server's UUID_PATTERN (app/api/pilot/coach/behavior-standards/route.ts).
+    expect(posts[0].recognition_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(posts[1]).toEqual(posts[0]);
+    expect(getRandomValues).toHaveBeenCalledTimes(1);
+  });
+
+  test('a send that cannot go out takes down the last success notice', async () => {
+    const posts = await renderPage(0);
+    await fill('came back');
+    await press();
+    expect(await screen.findByText(/Recognition recorded/)).toBeTruthy();
+
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+    await fill('came back again');
+    await press();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    expect(screen.getByText('Unable to record the recognition.')).toBeTruthy();
+    expect(posts).toHaveLength(1);
+  });
+
+  test.each([
+    ['crypto has neither maker', {}],
+    ['there is no crypto at all', undefined],
+  ])('sends nothing and shows the error line when %s', async (_label, value) => {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value });
+    const posts = await renderPage(0);
+    await fill('came back');
+    await press();
+
+    expect(screen.getByText('Unable to record the recognition.')).toBeTruthy();
+    expect(screen.queryByText(/Recognition recorded/)).toBeNull();
+    expect(posts).toHaveLength(0);
+    // The form keeps what was typed.
+    expect((screen.getByLabelText('What happened (optional)') as HTMLInputElement).value).toBe('came back');
+  });
+});

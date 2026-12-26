@@ -37,6 +37,14 @@ interface ProtocolRow {
   evaluation_plan: string;
   status: 'active' | 'retired' | 'superseded';
   created_at: string;
+  /** The gym's behaviour name it targets; null, or left out by an older answer, when none is named. */
+  behaviour_key?: string | null;
+}
+
+interface BehaviourName {
+  behaviour_key: string;
+  label: string;
+  status: string;
 }
 
 interface AthleteOption {
@@ -79,6 +87,10 @@ export default function InterventionProtocolsPage() {
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [athleteId, setAthleteId] = useState('');
+  const [behaviourKey, setBehaviourKey] = useState('');
+  // The gym's behaviour names: null until read, or when the read failed.
+  const [behaviours, setBehaviours] = useState<BehaviourName[] | null>(null);
+  const [behavioursFailed, setBehavioursFailed] = useState(false);
   const [exposure, setExposure] = useState<Record<string, string>>({});
   // A revision is a full re-statement filed as the next version, so it uses
   // the same form, loaded with the protocol being revised.
@@ -116,13 +128,30 @@ export default function InterventionProtocolsPage() {
         setLoaded(true);
       }
     })();
+    // On its own: the page works without the names, and says so.
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/coach/behaviour-keys`, { credentials: 'include', signal: controller.signal });
+        if (!response.ok) throw new Error('load failed');
+        const payload = (await response.json()) as { keys?: BehaviourName[] };
+        if (!controller.signal.aborted) setBehaviours(payload.keys ?? []);
+      } catch {
+        if (!controller.signal.aborted) setBehavioursFailed(true);
+      }
+    })();
     return () => controller.abort();
   }, [reload]);
+
+  /** A behaviour in the gym's words; its key when the names could not be read. */
+  const behaviourName = (key: string | null | undefined) => (key
+    ? behaviours?.find((name) => name.behaviour_key === key)?.label ?? key.replaceAll('_', ' ')
+    : 'not named');
 
   const clearForm = () => {
     setRevising(null);
     setForm(EMPTY_FORM);
     setAthleteId('');
+    setBehaviourKey('');
     setExposure({});
   };
 
@@ -140,6 +169,7 @@ export default function InterventionProtocolsPage() {
       evaluation_plan: protocol.evaluation_plan,
     });
     setAthleteId(protocol.athlete_id ?? '');
+    setBehaviourKey(protocol.behaviour_key ?? '');
     setExposure(Object.fromEntries(
       Object.entries(protocol.intended_exposure).map(([dimension, amount]) => [dimension, String(amount)]),
     ));
@@ -171,9 +201,12 @@ export default function InterventionProtocolsPage() {
           protocol_id: revising.protocol_id,
           ...form,
           intended_exposure: intendedExposure,
+          // Sent only when changed: left out, the new version keeps the behaviour. Null takes it away.
+          ...(behaviourKey === (revising.behaviour_key ?? '') ? {} : { behaviour_key: behaviourKey || null }),
         } : {
           ...form,
           athlete_id: athleteId || undefined,
+          behaviour_key: behaviourKey || undefined,
           intended_exposure: intendedExposure,
         }),
       });
@@ -221,6 +254,8 @@ export default function InterventionProtocolsPage() {
       setBusy(false);
     }
   };
+
+  const activeBehaviours = (behaviours ?? []).filter((name) => name.status === 'active');
 
   const textField = (key: keyof typeof EMPTY_FORM, label: string, hint?: string) => (
     <div className="field md:col-span-2">
@@ -273,6 +308,25 @@ export default function InterventionProtocolsPage() {
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                   ))}
                 </select>
+              </div>
+              <div className="field md:col-span-2">
+                <label className="t-label" htmlFor="proto-behaviour">Behaviour it targets (optional)</label>
+                <select id="proto-behaviour" className="select" value={behaviourKey} aria-describedby="proto-behaviour-hint"
+                  onChange={(e) => setBehaviourKey(e.target.value)}>
+                  <option value="">Not named</option>
+                  {/* The revised protocol's own behaviour stays on offer when its name was retired since or did not load. */}
+                  {revising?.behaviour_key && !activeBehaviours.some((name) => name.behaviour_key === revising.behaviour_key) && (
+                    <option value={revising.behaviour_key}>{behaviourName(revising.behaviour_key)} (current)</option>
+                  )}
+                  {activeBehaviours.map((name) => (
+                    <option key={name.behaviour_key} value={name.behaviour_key}>{name.label}</option>
+                  ))}
+                </select>
+                <p id="proto-behaviour-hint" className="t-body text-[color:var(--bone-300)]" style={{ fontSize: 'var(--t-sm)' }}>
+                  {behavioursFailed ? 'The behaviour names could not be loaded. You can still file without one.'
+                    : behaviours?.length === 0 ? 'This gym has no behaviour names yet.'
+                      : 'The names coaches use when they report what they saw.'}
+                </p>
               </div>
               {textField('title', 'Title')}
               {textField('target_problem', 'Target problem', 'the observed problem, specifically')}
@@ -356,6 +410,9 @@ export default function InterventionProtocolsPage() {
                       <strong>Problem:</strong> {protocol.target_problem}
                     </p>
                     <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                      <strong>Behaviour:</strong> {behaviourName(protocol.behaviour_key)}
+                    </p>
+                    <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
                       <strong>Hypothesis:</strong> {protocol.hypothesis}
                     </p>
                     <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
@@ -385,7 +442,7 @@ export default function InterventionProtocolsPage() {
                     ) : null}
                     {comparing === protocol.lineage_id && (
                       // Keyed on the status too: a Retire while it is open re-reads the versions.
-                      <InterventionComparePanel key={protocol.status} lineageId={protocol.lineage_id}
+                      <InterventionComparePanel key={protocol.status} lineageId={protocol.lineage_id} behaviourName={behaviourName}
                         onClose={() => setComparing(null)} />
                     )}
                   </li>

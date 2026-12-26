@@ -128,6 +128,8 @@ const MAY_NAME_THE_TABLE = new Set([
   // energy and soreness for the wellness prompt, created_at for session auto-close.
   'apps/web/src/server/pilot/athleteCheckIns.ts',
   'apps/web/src/server/pilot/wellnessTrend.ts',
+  // SHADOW-RES-1: staff-only results read, design 7.1; selects the day and energy only.
+  'apps/web/src/server/pilot/gapOutcomeResults.ts',
   'apps/web/src/server/pilot/sessionAutoClose.ts',
   // NUTRI-1 PR 11b: the parent's narrow reader selects exactly three columns (tested below).
   'apps/web/src/server/pilot/youthRecoveryRead.ts',
@@ -230,7 +232,11 @@ describe('the recovery fields reach only the check-in and its readers', () => {
   });
 
   test('the readers that name the table select none of the new answers', () => {
-    for (const relative of ['apps/web/src/server/pilot/wellnessTrend.ts', 'apps/web/src/server/pilot/sessionAutoClose.ts']) {
+    for (const relative of [
+      'apps/web/src/server/pilot/wellnessTrend.ts',
+      'apps/web/src/server/pilot/sessionAutoClose.ts',
+      'apps/web/src/server/pilot/gapOutcomeResults.ts',
+    ]) {
       const source = fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8');
       expect({ relative, star: /select\s+(?:\w+\.)?\*|to_jsonb\(|row_to_json\(/i.test(source) })
         .toEqual({ relative, star: false });

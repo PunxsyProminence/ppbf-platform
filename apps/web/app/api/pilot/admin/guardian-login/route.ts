@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
+import { neutralLoginRefusal } from '@/src/server/pilot/errors';
 import { moveGuardianToLogin } from '@/src/server/pilot/guardianLoginMove';
 import { jsonError, requireMicrosoftAuthenticatedPrincipal } from '@/src/server/pilot/http';
 
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
       old_login_switched_off: moved.oldLoginSwitchedOff,
     });
   } catch (error) {
-    return jsonError(error);
+    // A login of another gym and the platform owner's get one answer (F-13).
+    return jsonError(neutralLoginRefusal(error, 'admin/guardian-login'));
   }
 }

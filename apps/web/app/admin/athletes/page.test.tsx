@@ -356,13 +356,14 @@ describe('/admin/athletes', () => {
     expect(screen.queryByText(/Jordan Rivera/)).toBeNull();
   });
 
-  test('two coaches who would read the same are told apart by their address', async () => {
+  // OD-2026-10-06-025: numbered and dated as on /admin/people, never by sign-in.
+  test('two coaches who would read the same are numbered, never told apart by their sign-in', async () => {
     global.fetch = consoleFetch((url) => (url.includes('/api/pilot/admin/staff')
       ? jsonResponse({
         ok: true,
         members: [
-          { account_id: 'coach-1', login_email: 'sam@a.org', role: 'coach', active_flag: true, membership_active: true },
-          { account_id: 'coach-2', login_email: 'sam@b.org', role: 'coach', active_flag: true, membership_active: true },
+          { account_id: 'coach-1', login_email: 'sam@one.example.test', role: 'coach', active_flag: true, membership_active: true, created_at: '2026-01-12T17:00:00Z' },
+          { account_id: 'coach-2', login_email: 'sam@two.example.test', role: 'coach', active_flag: true, membership_active: true, created_at: '2026-03-02T17:00:00Z' },
         ],
       })
       : undefined)) as unknown as typeof fetch;
@@ -372,7 +373,27 @@ describe('/admin/athletes', () => {
     fireEvent.click(await screen.findByRole('button', { name: /correct record/i }));
     const picker = await screen.findByLabelText(/coach/i, { selector: '#correct-coach' });
     expect([...picker.querySelectorAll('option')].map((option) => option.textContent))
-      .toEqual(['Coach Sam (sam@a.org)', 'Coach Sam (sam@b.org)']);
+      .toEqual(['Coach Sam (1 of 2, added Jan 12, 2026)', 'Coach Sam (2 of 2, added Mar 2, 2026)']);
+  });
+
+  test.each(['coach-1', 'sam@two.example.test'])('a stored staff name "%s" is not printed on the row or in the picker', async (stored) => {
+    global.fetch = consoleFetch((url) => (url.includes('/api/pilot/admin/staff')
+      ? jsonResponse({
+        ok: true,
+        members: [
+          { account_id: 'coach-1', login_email: 'dana@example.test', staff_display_name: stored, role: 'coach', active_flag: true, membership_active: true },
+          { account_id: 'coach-2', login_email: null, staff_display_name: 'coach-2', role: 'coach', active_flag: true, membership_active: true },
+        ],
+      })
+      : undefined)) as unknown as typeof fetch;
+
+    render(<AthleteRecordsPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /correct record/i }));
+    const picker = await screen.findByLabelText(/coach/i, { selector: '#correct-coach' });
+    expect([...picker.querySelectorAll('option')].map((option) => option.textContent))
+      .toEqual(['Coach Dana', 'coach name not available']);
+    expect(document.body.textContent).not.toMatch(/coach-[12]|@two|@example/);
   });
 
   test('coaches with no login address on file are still told apart in the picker', async () => {

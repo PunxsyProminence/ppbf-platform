@@ -6,7 +6,7 @@ import { assertShadowAuthority, type ShadowAutomationMode } from '@/src/server/p
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
 import {
   effectiveMedicalStatus,
-  getLatestMedicalAdministrativeStatus,
+  evaluateMedicalAdministrativeStatus,
   setMedicalAdministrativeStatus,
   type MedicalAdministrativeStatusValue,
 } from '@/src/server/pilot/shadowMedicalStatus';
@@ -74,16 +74,20 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
     await assertShadowRuntimeReadiness({ requiredTables: ['shadow_medical_administrative_status'] });
 
-    const status = await getLatestMedicalAdministrativeStatus(principal.organizationId, athleteId);
+    const { status, evaluatedAt } = await evaluateMedicalAdministrativeStatus(principal.organizationId, athleteId);
     // `status` is the row as stored -- a lapsed clearance still reads
     // status: 'cleared' there, because the record of who cleared this athlete
     // and when must not vanish. `effectiveStatus` is what the gates act on:
     // 'no_record', 'cleared_expired', or the stored value. Additive, so
     // existing readers of `status` are unaffected.
+    // `evaluatedAt` is the database's time of that read, and "expired" is judged
+    // against it, not this server's clock, so an answer cannot disagree with its
+    // own time (REREAD-6c). Athlete Safety orders answers by it.
     return NextResponse.json({
       ok: true,
       status,
-      effectiveStatus: effectiveMedicalStatus(status),
+      effectiveStatus: effectiveMedicalStatus(status, new Date(evaluatedAt)),
+      evaluatedAt,
     });
   } catch (error) {
     return jsonError(error);

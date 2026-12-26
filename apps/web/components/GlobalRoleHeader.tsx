@@ -10,6 +10,7 @@ import {
   subscribeRoleSession,
 } from "./roleSession";
 import { apiBase } from '@/lib/apiBase';
+import { getPilotRoleDestination } from '@/src/shared/pilotRoleRouting';
 import { roleWords } from '@/src/shared/roleWords';
 import { isRefusalSurface } from "./buildingMap";
 import ChromeLink from "./ChromeLink";
@@ -23,6 +24,7 @@ import CommandsOverlay from "./CommandsOverlay";
 import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SignedInName from "./SignedInName";
 import SoundToggle from "./SoundToggle";
+import { openInPlaceOnClick } from "./useTabParam";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
 import { announceRedirectSignInEnd } from "@/src/lib/sessionChanged";
@@ -219,6 +221,7 @@ export default function GlobalRoleHeader() {
     return (
       <div
         data-wall-session-exit=""
+        data-session-bar=""
         style={{ position: "fixed", top: "var(--s4)", right: "var(--s4)", zIndex: 900 }}
         className="mat-leather flex items-center gap-[var(--s3)] rounded-[var(--r-sm)] border-2 border-[var(--brass-700)] p-[var(--s2)] shadow-[0_3px_10px_rgba(0,0,0,.45)]"
       >
@@ -257,7 +260,7 @@ export default function GlobalRoleHeader() {
   // Minimal bar pre-auth, on login, and on a screen refusing this session.
   if (!session || pathname === "/login" || refusedHere) {
     return (
-      <header className={SHELL}>
+      <header data-session-bar="" className={SHELL}>
         <div className={BAR}>
           <span className={EYEBROW}>PPBF</span>
           {/* A refusal screen is still a signed-in screen: a marked gym tablet
@@ -303,8 +306,17 @@ export default function GlobalRoleHeader() {
     else router.replace("/login");
   }
 
+  /* The job bar's "Home" is the page the role lands on, so this "Home" names
+     the same one (UI walk U-17): one name, one place. An athlete has no job
+     bar, so theirs still goes by way of /dashboard, which loads the workspace
+     afresh. Changing its tab in place would go around the workspace's own tab
+     setter and leave a check-in acting on the tab they had left (review of
+     #3017, R1). */
+  const homeHref =
+    (session.role !== "athlete" && getPilotRoleDestination(session.role, session.boardSeat)) || "/dashboard";
+
   return (
-    <header className={SHELL}>
+    <header data-session-bar="" className={SHELL}>
       <div className={BAR}>
         {/* PHONE (parent walk 2026-10-19 item 11: the room name read "FRONT OF…").
             This group held the caption, the role plate and the corridor on one
@@ -428,9 +440,13 @@ export default function GlobalRoleHeader() {
               that the chassis has mounted. Re-reading the ruling, it names the
               duplicate in RoleStandaloneView, not this one. This is the
               original; the copy one band down is what goes. */}
-          <ChromeLink href="/dashboard" className={CONTROL_QUIET}>
-            Home
-          </ChromeLink>
+          {/* The same same-page handling as the job bar's Home: a Parent Hub tab
+              left open returns to Overview (review of #3017). */}
+          <span className="contents" onClickCapture={(event) => openInPlaceOnClick(event, homeHref)}>
+            <ChromeLink href={homeHref} className={CONTROL_QUIET}>
+              Home
+            </ChromeLink>
+          </span>
           <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={CONTROL_EXIT}>
             Logout
           </button>

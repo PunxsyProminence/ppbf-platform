@@ -47,6 +47,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let staffProvisioning: typeof import('./staffProvisioning');
 let auth: typeof import('./auth');
 let activation: typeof import('./activation');
+let intake: typeof import('./intake');
 let db: typeof import('./db');
 
 function connectionStringFor(database: string): string {
@@ -232,6 +233,7 @@ beforeAll(async () => {
   staffProvisioning = await import('./staffProvisioning');
   auth = await import('./auth');
   activation = await import('./activation');
+  intake = await import('./intake');
 });
 
 afterAll(async () => {
@@ -732,6 +734,157 @@ describe('a staff or guardian re-invite', () => {
     });
   });
 
+  // A-017. The upsert clears is_platform_owner, so without its own condition a
+  // login marked after the read was written over and lost the mark.
+  test.each([
+    ['an invite, the flag alone', false, 'parent'],
+    ['an invite, the role alone', false, 'platform_owner'],
+    ['intake, on the caller\'s transaction, the flag alone', true, 'parent'],
+  ])('a login marked the platform owner\'s between the read and the write is refused and left as it is (%s)', async (_label, asIntake, markedRole) => {
+    await insertAccount('acct-marked', 'parent', { email: EMAIL, microsoft: true });
+    const whole = () => db.queryOne('select * from pilot.accounts where account_id = $1', ['acct-marked']);
+    let marked: unknown = null;
+    // Committed on another connection, right after the read by address.
+    const markAfterRead = async (sql: string) => {
+      if (marked || !sql.includes('lower(login_email) = $1')) return;
+      await db.query('update pilot.accounts set role = $2, is_platform_owner = $3 where account_id = $1',
+        ['acct-marked', markedRole, markedRole === 'parent']);
+      marked = await whole();
+    };
+    const call = {
+      loginEmail: EMAIL, organizationId: ORG, role: 'parent' as const,
+      ...(asIntake ? { refuseRoleChange: true, refuseDeactivatedLogin: true } : {}),
+    };
+
+    let refusal: Promise<unknown>;
+    if (asIntake) {
+      refusal = db.withTransaction((tx) => {
+        const query = tx.query.bind(tx) as (sql: string, values?: unknown[]) => Promise<unknown>;
+        const spied = Object.create(tx, {
+          query: { value: async (sql: string, values?: unknown[]) => {
+            const result = await query(sql, values);
+            await markAfterRead(sql);
+            return result;
+          } },
+        });
+        return staffProvisioning.createOrUpdateMicrosoftStaffAccount(call, spied);
+      });
+    } else {
+      const realQueryOne = db.queryOne;
+      jest.spyOn(db, 'queryOne').mockImplementation((async (sql: string, params?: unknown[]) => {
+        const row = await realQueryOne(sql, params);
+        await markAfterRead(sql);
+        return row;
+      }) as typeof db.queryOne);
+      refusal = staffProvisioning.createOrUpdateMicrosoftStaffAccount(call);
+    }
+
+    await expect(refusal).rejects.toMatchObject({ name: 'LoginHeldElsewhereError', reason: 'platform_owner' });
+    expect(marked).not.toBeNull();
+    expect(await whole()).toEqual(marked);
+  });
+
+  // Audit F-13. The columns these reads select decide which refusal is thrown,
+  // and a mocked row cannot show that they exist.
+  test("another gym's login and the platform owner's are refused as held elsewhere, by address and by id", async () => {
+    await insertAthlete('ath-free');
+    await insertAccount('acct-there', 'coach', { organizationId: OTHER_ORG, email: EMAIL, microsoft: true });
+    await insertAccount('acct-owner', 'platform_owner', { email: 'owner@example.test', microsoft: true });
+    await insertAccount('acct-here', 'coach', { email: 'here@example.test', microsoft: true });
+
+    const invite = (loginEmail: string, accountIdHint?: string) => staffProvisioning.createOrUpdateMicrosoftStaffAccount({
+      loginEmail, organizationId: ORG, role: 'coach', accountIdHint,
+    });
+    const create = (accountId: string) => activation.provisionAthleteActivation({
+      accountId, athleteId: 'ath-free', organizationId: ORG,
+      issuedByAccountId: COACH_ID, issuedByRole: 'organization_admin', mode: 'create',
+    });
+    const elsewhere = (reason: string) => ({ name: 'LoginHeldElsewhereError', reason });
+
+    await expect(invite(EMAIL)).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(invite('owner@example.test')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(invite('new@example.test', 'acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(invite('new@example.test', 'acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(create('acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(create('acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+
+    // This gym's own taken id keeps the plain refusal.
+    await expect(invite('new@example.test', 'acct-here')).rejects.toMatchObject({ name: 'Error' });
+    await expect(create('acct-here')).rejects.toMatchObject({ name: 'Error', message: 'Account already exists' });
+  });
+
+  test("intake's checks refuse the same logins as held elsewhere, by address and by id", async () => {
+    await insertAthlete('ath-free');
+    await insertAccount('acct-there', 'coach', { organizationId: OTHER_ORG, email: EMAIL, microsoft: true });
+    await insertAccount('acct-owner', 'platform_owner', { email: 'owner@example.test', microsoft: true });
+    await insertAccount('acct-here', 'coach', { email: 'here@example.test', microsoft: true });
+
+    // Homed here with an ordinary role: only the flag says whose it is.
+    await insertAccount('acct-flag', 'coach', { email: 'flag@example.test', microsoft: true });
+    await db.query("update pilot.accounts set is_platform_owner = true where account_id = 'acct-flag'");
+
+    const guardian = (loginEmail: string, accountIdHint: string) => staffProvisioning.assertGuardianLoginProvisionable({
+      loginEmail, organizationId: ORG, accountIdHint,
+    });
+    const athlete = (accountId: string) => intake.assertAthleteAccountIdProvisionable({
+      accountId, athleteId: 'ath-free', organizationId: ORG,
+    });
+    const elsewhere = (reason: string) => ({ name: 'LoginHeldElsewhereError', reason });
+
+    await expect(guardian(EMAIL, 'acct-new')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(guardian('owner@example.test', 'acct-new')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(guardian('new@example.test', 'acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(guardian('new@example.test', 'acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(athlete('acct-there')).rejects.toMatchObject(elsewhere('other_organization'));
+    await expect(athlete('acct-owner')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(guardian('flag@example.test', 'acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(guardian('new@example.test', 'acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
+    await expect(athlete('acct-flag')).rejects.toMatchObject(elsewhere('platform_owner'));
+
+    // This gym's own coach is still named, and free ids still pass.
+    const ownCoach = { status: 409, code: 'EXISTING_ACCOUNT_ROLE_CONFLICT' };
+    await expect(guardian('new@example.test', 'acct-here')).rejects.toMatchObject(ownCoach);
+    await expect(athlete('acct-here')).rejects.toMatchObject(ownCoach);
+    await expect(guardian('new@example.test', 'acct-new')).resolves.toBeUndefined();
+    await expect(athlete('acct-new')).resolves.toBeUndefined();
+  });
+
+  // A-017: the athlete is read before the address, so an invite that could
+  // never link anyone cannot be used to test one.
+  test("a parent invite for an athlete it cannot link answers the same for every address", async () => {
+    await insertAthlete('ath-deleted', { deleted: true });
+    await insertAthlete('ath-adult');
+    await db.query("update pilot.athletes set dob = '1990-01-01' where athlete_id = 'ath-adult'");
+    await insertAthlete('ath-minor');
+    await insertAccount('acct-there', 'coach', { organizationId: OTHER_ORG, email: EMAIL, microsoft: true });
+    await insertAccount('acct-owner', 'platform_owner', { email: 'owner@example.test', microsoft: true });
+
+    const invite = (loginEmail: string, athleteId: string, organizationId = ORG) =>
+      staffProvisioning.createOrUpdateMicrosoftStaffAccount({
+        loginEmail, organizationId, role: 'parent',
+        guardian: { athleteId, fullName: 'Test Guardian', relationshipToAthlete: 'parent' },
+      });
+    const refusal = (loginEmail: string, athleteId: string, organizationId = ORG) =>
+      invite(loginEmail, athleteId, organizationId).then(() => 'invited', (error: Error) => error.message);
+
+    for (const [athleteId, message] of [
+      ['ath-made-up', 'Missing athlete_id: no athlete record "ath-made-up" in this organization'],
+      ['ath-deleted', 'Forbidden: athlete record "ath-deleted" is deleted; a guardian cannot be linked to it'],
+      ['ath-adult', 'Forbidden: this athlete is 18 or older; guardian access has ended'],
+    ]) {
+      for (const address of ['new@example.test', EMAIL, 'owner@example.test']) {
+        expect(await refusal(address, athleteId)).toBe(message);
+      }
+    }
+    // Another gym's athlete reads as one that does not exist.
+    expect(await refusal('new@example.test', 'ath-minor', OTHER_ORG))
+      .toBe('Missing athlete_id: no athlete record "ath-minor" in this organization');
+    expect(await accountRow('new@example.test')).toBeNull();
+
+    await expect(invite(EMAIL, 'ath-minor')).rejects.toMatchObject({ name: 'LoginHeldElsewhereError' });
+    await expect(invite('new@example.test', 'ath-minor')).resolves.toMatchObject({ created: true });
+  });
+
   test('a re-invite of a deactivated, not deleted, login still reactivates it', async () => {
     await insertAccount('acct-coach', 'coach', { email: EMAIL, microsoft: true, active: false });
 
@@ -992,52 +1145,10 @@ describe('an athlete\'s login is never made the gym\'s admin', () => {
   });
 });
 
-// The three routed paths DATA_RETENTION.md listed as still open. The athlete
-// shell only inserts, so it never wrote to a deleted login; it answered
-// "already linked" or "already exists" and said nothing about why. The
-// stranded-guardian repair and the platform-owner bootstrap did write.
-describe('the platform owner\'s athlete shell, the guardian repair and the owner bootstrap', () => {
-  test('athlete shell: a record a deleted login still holds is refused 409 without naming that login', async () => {
-    await insertAthlete('ath-held');
-    await insertAccount('acct-gone-athlete', 'athlete', { athleteId: 'ath-held', deleted: true });
-
-    const refusal = auth.createAthleteAccount('acct-new', 'ath-held', ORG);
-    await expect(refusal).rejects.toMatchObject({ status: 409, code: 'ATHLETE_RECORD_HELD_BY_DELETED_LOGIN' });
-    await expect(refusal).rejects.not.toThrow('acct-gone-athlete');
-    expect(await accountRow('acct-new')).toBeNull();
-  });
-
-  test('athlete shell: naming a deleted login as the account_id is refused 409 as deleted, in any organization', async () => {
-    await insertAthlete('ath-free');
-    await insertAccount('acct-gone', 'athlete', { deleted: true });
-    await insertAccount('acct-gone-other', 'coach', { organizationId: OTHER_ORG, deleted: true, microsoft: true });
-
-    await expect(auth.createAthleteAccount('acct-gone', 'ath-free', ORG)).rejects.toMatchObject({
-      status: 409,
-      code: 'DELETED_LOGIN',
-      message: DELETED_MESSAGE('acct-gone'),
-    });
-    await expect(auth.createAthleteAccount('acct-gone-other', 'ath-free', ORG)).rejects.toMatchObject({
-      status: 409,
-      code: 'DELETED_LOGIN',
-    });
-    expect(await accountRow('acct-gone')).toMatchObject({ athlete_id: null, active_flag: false, deleted: true });
-  });
-
-  test('athlete shell: a live holder, a live account_id and a free record behave as before', async () => {
-    await insertAthlete('ath-held-live');
-    await insertAthlete('ath-free');
-    await insertAccount('acct-live-athlete', 'athlete', { athleteId: 'ath-held-live' });
-    await insertAccount('acct-live-coach', 'coach', { microsoft: true });
-
-    await expect(auth.createAthleteAccount('acct-new', 'ath-held-live', ORG)).rejects.toThrow(
-      'Athlete is already linked to another account',
-    );
-    await expect(auth.createAthleteAccount('acct-live-coach', 'ath-free', ORG)).rejects.toThrow('Account already exists');
-    await auth.createAthleteAccount('acct-shell', 'ath-free', ORG);
-    expect(await accountRow('acct-shell')).toMatchObject({ athlete_id: 'ath-free', pin_hash: null, active_flag: false });
-  });
-
+// Two of the routed paths DATA_RETENTION.md listed as still open. The
+// stranded-guardian repair and the platform-owner bootstrap both wrote to a
+// deleted login.
+describe('the guardian repair, the owner bootstrap and the pending-activation create', () => {
   // The organization admin's create-user route (platform/users/create). It only
   // inserts, so a taken account_id was already refused; this pins that a
   // deleted one in the admin's own gym is refused as deleted, and that one in

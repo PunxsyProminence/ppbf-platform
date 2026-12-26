@@ -350,7 +350,7 @@ afterAll(async () => {
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
 });
 
 test("the seeded records exist for both athletes, so a refusal below is not \"there was nothing\"", async () => {
@@ -574,13 +574,13 @@ describe('display-name reads: a deleted person is named by neither', () => {
     await expect(getSubjectIdentity(ORG_ID, DELETED_ADMIN)).resolves.toBeNull();
   });
 
-  test('resolveActorDisplayName: live control, the athlete by name and the admin by email stem', async () => {
+  test('resolveActorDisplayName: live control, the athlete by name; an admin with no typed name by the phrase, not the login', async () => {
     await expect(resolveActorDisplayName({
       organizationId: ORG_ID, accountId: `acct-${LIVE_ATHLETE}`, role: 'athlete', selfAthleteId: LIVE_ATHLETE,
     })).resolves.toBe('Deleted Or Not');
     await expect(resolveActorDisplayName({
       organizationId: ORG_ID, accountId: LIVE_ADMIN, role: 'organization_admin',
-    })).resolves.toBe('Admin Pat Admin');
+    })).resolves.toBe('An administrator');
   });
 
   // The literal location the work item cited (profileDb.ts, resolveRelationship's
