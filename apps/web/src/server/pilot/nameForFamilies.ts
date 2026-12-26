@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 
-import { NAME_FOR_FAMILIES_MAX, givesWholeRecordedName } from '@/src/shared/nameForFamilies';
+import { NAME_FOR_FAMILIES_MAX, refusalForNameForFamilies } from '@/src/shared/nameForFamilies';
 import { query } from './db';
 import { getAthleteForUpdate } from './entities';
 import { ConflictError, ValidationError } from './errors';
@@ -43,16 +43,21 @@ export function parseNameForFamiliesInput(body: unknown): NameForFamiliesInput {
 /**
  * Confirms (or, with '', takes away) the name on the caller's transaction. The
  * row is locked first, so a correction of the recorded name either is seen here
- * and refused, or waits and then clears this confirmation.
+ * and refused, or waits and then clears this confirmation. Returns when it was
+ * confirmed by the database's clock, or null when it was taken away.
  */
 export async function setNameForFamilies(
   client: PoolClient,
   organizationId: string,
   accountId: string,
   input: NameForFamiliesInput,
-): Promise<void> {
+): Promise<{ confirmedAt: Date | null }> {
   const athlete = await getAthleteForUpdate(client, organizationId, input.athleteId);
-  if (!athlete) throw new Error('Missing athlete record');
+  // The access check read the row before this lock: an athlete deleted since is
+  // refused on the same condition, in the same words (assertAthleteBelongsToOrganization).
+  if (!athlete || (athlete as { deleted_at?: unknown }).deleted_at) {
+    throw new Error('Forbidden: athlete does not belong to organization');
+  }
   if (athlete.full_name !== input.recordedName) {
     throw new ConflictError(
       'Someone changed the recorded name since you opened it. Nothing was saved.',
@@ -67,17 +72,18 @@ export async function setNameForFamilies(
       'ATHLETE_RECORD_CHANGED',
     );
   }
-  if (input.name && givesWholeRecordedName(input.name, athlete.full_name)) {
-    throw new ValidationError('That is the whole recorded name. Other families see a first name and last initial.');
-  }
-  await client.query(
+  const refusal = input.name ? refusalForNameForFamilies(input.name, athlete.full_name) : null;
+  if (refusal) throw new ValidationError(refusal);
+  const updated = await client.query<{ confirmed_at: Date | null }>(
     `update pilot.athletes
         set name_for_families = $3::text,
             name_for_families_confirmed_by = case when $3::text is null then null else $4::text end,
             name_for_families_confirmed_at = case when $3::text is null then null else now() end
-      where organization_id = $1 and athlete_id = $2`,
+      where organization_id = $1 and athlete_id = $2
+      returning name_for_families_confirmed_at as confirmed_at`,
     [organizationId, input.athleteId, input.name || null, accountId],
   );
+  return { confirmedAt: updated.rows[0].confirmed_at };
 }
 
 /** Confirmed names by athlete id, for these athletes of this gym. An athlete with none is absent. */

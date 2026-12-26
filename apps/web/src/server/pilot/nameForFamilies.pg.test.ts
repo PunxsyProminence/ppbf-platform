@@ -266,8 +266,12 @@ test('a deleted athlete has no name for other families, confirmed or not', async
 describe('confirming', () => {
   test.each(['organization_admin', 'coach'])('%s of the gym: the text, who and when are stored, and the audit row holds no name', async (role) => {
     as(role);
-    expect((await confirm('Rowan S.')).status).toBe(200);
-    expect(await stored()).toEqual({ name: 'Rowan S.', by: `${ORG}-${role}`, at: expect.any(Date) });
+    const response = await confirm('Rowan S.');
+    expect(response.status).toBe(200);
+    const row = await stored();
+    expect(row).toEqual({ name: 'Rowan S.', by: `${ORG}-${role}`, at: expect.any(Date) });
+    // The database's time, as the next read sends it: never the browser's clock.
+    expect(await response.json()).toEqual({ ok: true, confirmed_at: row.at.toISOString() });
     expect(await stored(OTHER_ORG)).toEqual(NONE);
     const audit = (await client.query('select * from pilot.audit_events')).rows;
     expect(audit).toHaveLength(1);
@@ -303,6 +307,67 @@ describe('confirming', () => {
     as('coach');
     expect((await confirm(typed)).status).toBe(400);
     expect(await stored()).toEqual(NONE);
+  });
+
+  // Fix order 8100807850, item 1: only a first name and one last initial.
+  test.each([
+    ['an email address', 'rowan.s@example.test'],
+    ['a login id', 'rowan_s2'],
+    ['a uuid', '3f0c9a52-7b1e-4d0a-9c55-0a1b2c3d4e5f'],
+    ['a full surname', 'Ro Sampleton'],
+    ['a surname alone', 'Sampleton'],
+    ['no initial', 'Sam'],
+    ['two initials', 'Sam K. L.'],
+    ['initials only', 'S. K.'],
+    ['a digit', 'Sam2 K.'],
+    ['a slash', 'Sam/Ro K.'],
+    ['a colon', 'Sam: K.'],
+  ])('%s is refused, nothing is stored and a family is shown no name', async (_case, typed) => {
+    as('organization_admin');
+    const response = await confirm(typed);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('Other families see a first name and one last initial, like Sam K.');
+    expect(await stored()).toEqual(NONE);
+    expect((await client.query('select 1 from pilot.audit_events')).rowCount).toBe(0);
+    const seen = await familySees('parent');
+    expect(seen.names).toEqual([null, null]);
+    expect(seen.text).not.toContain(typed);
+  });
+
+  test.each(['Mary Ann S.', 'Jos\u00E9 L'])('%s is accepted and sent as it is', async (typed) => {
+    as('coach');
+    expect((await confirm(typed)).status).toBe(200);
+    expect((await familySees('parent')).names).toEqual([typed, typed]);
+  });
+
+  // Fix order item 2. The deletion holds the row when the access check reads it
+  // as live; the confirm is seen waiting for the lock before the deletion commits.
+  test('a deletion between the access check and the lock: refused as any deleted athlete, nothing written', async () => {
+    as('organization_admin');
+    const deleter = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await deleter.connect();
+    try {
+      await deleter.query('begin');
+      await deleter.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, PARTNER]);
+      const pending = confirm('Rowan S.');
+      let waiting = false;
+      for (let i = 0; i < 200 && !waiting; i += 1) {
+        waiting = Boolean((await client.query(
+          `select 1 from pg_stat_activity where datname = $1 and wait_event_type = 'Lock' and query like '%for update%'`, [TEST_DB_NAME])).rowCount);
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBe(true);
+      await deleter.query('commit');
+      const raced = await pending;
+      const plain = await confirm('Rowan S.');
+      expect(raced.status).toBe(plain.status);
+      expect(await raced.json()).toEqual(await plain.json());
+      expect(raced.status).toBe(403);
+    } finally {
+      await deleter.end();
+    }
+    expect(await stored()).toEqual(NONE);
+    expect((await client.query('select 1 from pilot.audit_events')).rowCount).toBe(0);
   });
 
   test('a deleted athlete is refused, for the gym\'s own staff too', async () => {

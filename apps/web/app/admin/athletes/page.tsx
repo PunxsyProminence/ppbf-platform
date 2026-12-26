@@ -289,6 +289,11 @@ function AthleteRecordsConsoleContent() {
   const selectedIdRef = useRef('');
   const saveSeqRef = useRef(0);
   const savingRef = useRef(false);
+  // Two saves on this page can have re-reads out at once. A read is taken only
+  // when it started after the one last taken, so the newest is what shows.
+  const loadSeqRef = useRef(0);
+  const loadTakenRef = useRef(0);
+  const nameSeqRef = useRef(0);
 
   // CT-15: the structured, authoritative emergency contacts for whichever
   // athlete is open -- a SEPARATE read from the roster row above, because
@@ -304,6 +309,7 @@ function AthleteRecordsConsoleContent() {
   // says so, so the open record and its typing stay; any other failed read
   // clears the list as before.
   const load = useCallback(async (options: { keepOnFailure?: boolean } = {}): Promise<RosterAthlete[] | null> => {
+    const loadSeq = ++loadSeqRef.current;
     if (!options.keepOnFailure) setError('');
 
     // One deadline for both reads, bodies included: a read that hangs after a
@@ -323,7 +329,7 @@ function AthleteRecordsConsoleContent() {
       let readable: RosterAthlete[] | null = null;
       if (!payload || !Array.isArray(payload.items)) {
         if (options.keepOnFailure && rosterLoadRef.current === 'loaded') {
-          setRosterStale(true);
+          if (loadSeq > loadTakenRef.current) setRosterStale(true);
         } else {
           setRoster([]);
           setUnreadableRows(0);
@@ -336,11 +342,14 @@ function AthleteRecordsConsoleContent() {
           .map(normalizeRosterAthlete)
           .filter((athlete): athlete is RosterAthlete => athlete !== null);
 
-        setRoster(readable);
-        setUnreadableRows(rows.length - readable.length);
-        setRosterLoad('loaded');
-        rosterLoadRef.current = 'loaded';
-        setRosterStale(false);
+        if (loadSeq > loadTakenRef.current) {
+          loadTakenRef.current = loadSeq;
+          setRoster(readable);
+          setUnreadableRows(rows.length - readable.length);
+          setRosterLoad('loaded');
+          rosterLoadRef.current = 'loaded';
+          setRosterStale(false);
+        }
       }
 
       // The coach directory only decides whether the assignment can be changed
@@ -525,6 +534,32 @@ function AthleteRecordsConsoleContent() {
     const labels = numberSameNames(entries);
     return new Map(coachChoices.map((coach, index) => [coach.account_id, labels[index]]));
   }, [coachChoices, coachDirectory, coachNameFor]);
+
+  // What a confirm did, said against the newest read: a save the record no longer
+  // shows (a correction since, or another member of staff) is not said as "now see".
+  const nameSaved = nameOutcome?.saved;
+  const nameSavedRow = nameSaved && roster.find((athlete) => athlete.athlete_id === nameSaved.athleteId);
+  const nameSavedShows = !nameSaved || (nameSavedRow?.full_name === nameSaved.recordedName
+    && (nameSavedRow.name_for_families ?? '') === nameSaved.name
+    && nameSavedRow.name_for_families_confirmed_at === nameSaved.confirmedAt);
+  const shownNameOutcome = nameSaved && !nameSavedShows
+    ? { ok: true, message: `The record for ${nameSaved.recordedName} has changed since that name was saved.` }
+    : nameOutcome;
+
+  async function takeNameOutcome(outcome: NameForFamiliesOutcome | null) {
+    const seq = ++nameSeqRef.current;
+    if (!outcome) {
+      setNameOutcome(null);
+      return;
+    }
+    if (!outcome.saved) setNameOutcome(outcome);
+    const rows = await load({ keepOnFailure: true });
+    if (!outcome.saved || seq !== nameSeqRef.current) return;
+    setNameOutcome(rows ? outcome : {
+      ok: true,
+      message: `The name other families see for ${outcome.saved.recordedName} was saved, but the record could not be read again, so this screen may not show it.`,
+    });
+  }
 
   function requestRecord(athlete: RosterAthlete) {
     if (hasUnsavedEdits && selectedId !== athlete.athlete_id) {
@@ -1197,21 +1232,8 @@ function AthleteRecordsConsoleContent() {
               recordedName={selected.full_name}
               confirmedName={selected.name_for_families}
               confirmedAt={selected.name_for_families_confirmed_at}
-              outcome={nameOutcome}
-              onOutcome={(outcome) => {
-                setNameOutcome(outcome);
-                if (!outcome) return;
-                // Shown as saved even if the read below fails.
-                const { saved } = outcome;
-                if (saved) {
-                  setRoster((rows) => rows.map((row) => (row.athlete_id === saved.athleteId ? {
-                    ...row,
-                    name_for_families: saved.name || null,
-                    name_for_families_confirmed_at: saved.name ? new Date().toISOString() : null,
-                  } : row)));
-                }
-                void load({ keepOnFailure: true });
-              }}
+              outcome={shownNameOutcome}
+              onOutcome={takeNameOutcome}
             />
 
             {/* Lane FU2: what the gym's coaches wrote about this athlete,

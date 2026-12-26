@@ -1,4 +1,4 @@
-import { givesWholeRecordedName, suggestNameForFamilies } from './nameForFamilies';
+import { givesWholeRecordedName, isFirstNameAndInitial, refusalForNameForFamilies, suggestNameForFamilies } from './nameForFamilies';
 
 // Made-up names only.
 describe('suggestNameForFamilies: a starting point for staff', () => {
@@ -14,7 +14,8 @@ describe('suggestNameForFamilies: a starting point for staff', () => {
     ['Mohamed Mohamed', 'Mohamed M.'],
     ['Li Li', 'Li L.'],
     ['Ann-Marie L.', 'Ann-Marie L.'],
-    ['J Sampleton', 'J S.'],
+    // One letter is no first name to suggest.
+    ['J Sampleton', ''],
     ['Rowan Sampleton (Ro)', 'Rowan S.'],
     ['Rowan Sampleton 3rd', 'Rowan S.'],
     ['Ann Anna', 'Ann A.'],
@@ -28,7 +29,40 @@ describe('suggestNameForFamilies: a starting point for staff', () => {
   ])('%p -> %p', (recorded, suggested) => {
     expect(suggestNameForFamilies(recorded)).toBe(suggested);
     // The app never suggests what the route then refuses.
-    if (suggested) expect(givesWholeRecordedName(suggested, recorded)).toBe(false);
+    if (suggested) expect(refusalForNameForFamilies(suggested, recorded)).toBeNull();
+  });
+});
+
+describe('isFirstNameAndInitial', () => {
+  test.each([
+    ['Sam K.', true],
+    ['Sam K', true],
+    ['Mary Ann S.', true],
+    ['Jos\u00E9 L', true],
+    ['Jose\u0301 N\u0303.', true],
+    ["D'Andre O.", true],
+    ['Ann-Marie L.', true],
+    ['\u0639\u0644\u06CC\u200C\u0631\u0636\u0627 \u0645.', true],
+    ['', false],
+    ['Sam', false],
+    ['S.', false],
+    ['Sam Kay', false],
+    ['Sam K..', false],
+    ['Sam K. L.', false],
+    ['Sam K L', false],
+    ['J. K.', false],
+    ['J K', false],
+    ['Sam (K.', false],
+    ['Sam\u00A0K.', false],
+    ['Sam \uFB00.', false],
+    ['Sam \u738B', false],
+    ['Sam \uAE40.', false],
+    ['sam@example.test K.', false],
+    ['Sam2 K.', false],
+    ['Sam/Ro K.', false],
+    ['Sam: K.', false],
+  ])('%p -> %p', (typed, allowed) => {
+    expect(isFirstNameAndInitial(typed)).toBe(allowed);
   });
 });
 

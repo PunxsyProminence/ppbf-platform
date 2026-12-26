@@ -47,17 +47,43 @@ export function givesWholeRecordedName(typed: string, fullName: string): boolean
   return said.includes(longer) && said.replace(longer, ' ').includes(shorter);
 }
 
+/** A given name as written: letters, with accents, apostrophes, hyphens and joiners inside. */
+const GIVEN_NAME = /^\p{L}[\p{L}\p{M}'\u2019\u200C\u200D-]*$/u;
+
+/**
+ * One or more given names, a space, then one letter with or without a full
+ * stop: "Sam K.", "Mary Ann S.", "Jos\u00E9 L". A given name that is itself one
+ * letter is a second initial. A Han or Hangul character, or a ligature, is more
+ * of a surname than its first letter.
+ */
+export function isFirstNameAndInitial(typed: string): boolean {
+  const words = typed.split(' ').filter(Boolean);
+  const last = (words.pop() ?? '').normalize('NFKC');
+  return words.length > 0
+    && /^\p{L}\p{M}*\.?$/u.test(last) && !/\p{Script=Han}|\p{Script=Hangul}/u.test(last)
+    && words.every((word) => GIVEN_NAME.test(word) && !isInitial(word.normalize('NFC').toLowerCase()));
+}
+
+/** Why a typed name may not be confirmed, or null. The server decides; the screen asks first. */
+export function refusalForNameForFamilies(typed: string, fullName: string): string | null {
+  if (!isFirstNameAndInitial(typed)) return 'Other families see a first name and one last initial, like Sam K.';
+  if (givesWholeRecordedName(typed, fullName)) {
+    return 'That is the whole recorded name. Other families see a first name and last initial.';
+  }
+  return null;
+}
+
 /**
  * "Rowan Sampleton" -> "Rowan S.": a starting point for staff to read and
  * correct, never sent to a family. One recorded text field cannot say which
  * word is the first name, so a surname written first is suggested wrongly and
  * a person has to look. '' when there are not two words, when a comma or an "@"
- * says this is not first name first, or when the initial is the whole surname.
+ * says this is not first name first, or when the result could not be confirmed.
  */
 export function suggestNameForFamilies(fullName: string): string {
   const words = fullName.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
   const initial = words[words.length - 1]?.match(/\p{L}\p{M}*/u)?.[0];
   if (words.length < 2 || /[,@]/.test(fullName) || !initial) return '';
   const suggestion = `${words[0]} ${initial.toUpperCase()}.`;
-  return givesWholeRecordedName(suggestion, fullName) ? '' : suggestion;
+  return refusalForNameForFamilies(suggestion, fullName) ? '' : suggestion;
 }

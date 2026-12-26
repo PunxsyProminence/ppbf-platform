@@ -1132,14 +1132,15 @@ describe('/admin/athletes: a save from a screen that no longer shows the record'
 describe('the name other families see', () => {
   const nameBox = () => screen.getByRole('textbox', { name: 'Name other families see' }) as HTMLInputElement;
   const nameState = () => screen.getByTestId('name-for-families-state').textContent;
+  const AT = '2026-12-26T15:00:00.000Z';
   let row: Record<string, unknown>;
 
   const nameOutcome = () => screen.getByTestId('name-for-families-outcome').textContent;
 
-  async function open(answer: () => Response, listDown = () => false) {
+  async function open(answer: () => Response | Promise<Response>, listDown = () => false) {
     row = { ...rosterBody.items[0], full_name: 'Rowan Sampleton' };
     const fetchMock = consoleFetch((url) => {
-      if (url.includes('/athletes/name-for-families')) return answer();
+      if (url.includes('/athletes/name-for-families')) return answer() as Response;
       return url.includes('/api/pilot/athletes/list') ? jsonResponse({ items: [row] }, !listDown(), listDown() ? 500 : 200) : undefined;
     });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -1150,8 +1151,8 @@ describe('the name other families see', () => {
 
   test('the suggestion is only in the box: nothing is sent until staff confirm, then the page shows it confirmed', async () => {
     const sends = await open(() => {
-      row = { ...row, name_for_families: 'Ro S.', name_for_families_confirmed_at: '2026-12-26T15:00:00.000Z' };
-      return jsonResponse({ ok: true });
+      row = { ...row, name_for_families: 'Ro S.', name_for_families_confirmed_at: AT };
+      return jsonResponse({ ok: true, confirmed_at: AT });
     });
     expect(nameBox().value).toBe('Rowan S.');
     expect(nameState()).toContain('Not confirmed');
@@ -1175,8 +1176,8 @@ describe('the name other families see', () => {
 
   test('correcting the recorded name afterwards takes the old "now see" line away', async () => {
     await open(() => {
-      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: '2026-12-26T15:00:00.000Z' };
-      return jsonResponse({ ok: true });
+      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: AT };
+      return jsonResponse({ ok: true, confirmed_at: AT });
     });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
     await waitFor(() => expect(nameOutcome()).toContain('now see'));
@@ -1190,12 +1191,21 @@ describe('the name other families see', () => {
   });
 
   test('a refusal is said in its own words, and the athlete stays unconfirmed', async () => {
-    await open(() => jsonResponse({ error: 'That is the whole recorded name.' }, false, 400));
+    const sends = await open(() => jsonResponse({ error: 'Someone changed the recorded name since you opened it. Nothing was saved.' }, false, 409));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(nameOutcome())
+      .toBe('▲ The name other families see for Rowan Sampleton was not saved. Someone changed the recorded name since you opened it. Nothing was saved.'));
+    expect(sends()).toHaveLength(1);
+    expect(nameState()).toContain('Not confirmed');
+  });
+
+  test('more than a first name and an initial is refused on the screen, before anything is sent', async () => {
+    const sends = await open(() => jsonResponse({ ok: true, confirmed_at: AT }));
     fireEvent.change(nameBox(), { target: { value: 'Rowan Sampleton' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
     await waitFor(() => expect(nameOutcome())
-      .toBe('▲ The name other families see for Rowan Sampleton was not saved. That is the whole recorded name.'));
-    expect(nameState()).toContain('Not confirmed');
+      .toBe('▲ The name other families see for Rowan Sampleton was not saved. Other families see a first name and one last initial, like Sam K.'));
+    expect(sends()).toHaveLength(0);
     expect(nameBox().value).toBe('Rowan Sampleton');
   });
 
@@ -1205,11 +1215,71 @@ describe('the name other families see', () => {
     await waitFor(() => expect(nameOutcome()).toContain('not known'));
   });
 
-  test('saved, but the record cannot be read again: the field still says what was saved', async () => {
+  test('saved, but the record cannot be read again: says so, and claims nothing the last read does not show', async () => {
     let listDown = false;
-    await open(() => { listDown = true; return jsonResponse({ ok: true }); }, () => listDown);
+    await open(() => { listDown = true; return jsonResponse({ ok: true, confirmed_at: AT }); }, () => listDown);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
-    await screen.findByText(/could not be read again/);
-    expect(nameState()).toContain('Other families see "Rowan S."');
+    await waitFor(() => expect(nameOutcome()).toContain('was saved, but the record could not be read again'));
+    expect(nameOutcome()).not.toContain('now see');
+    expect(nameState()).toContain('Not confirmed');
+  });
+
+  // Fix order 8100807850, item 3: overlapping saves.
+  test('a confirm answer that lands after a correction cleared it brings nothing back', async () => {
+    let answerConfirm: (response: Response) => void = () => {};
+    await open(() => new Promise<Response>((resolve) => { answerConfirm = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+
+    // The confirm committed, then the correction cleared it; the correction answers first.
+    row = { ...row, full_name: 'Rowan Fixturely' };
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Rowan Fixturely' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Correction' }));
+    await screen.findByRole('heading', { name: 'Rowan Fixturely' });
+
+    await act(async () => { answerConfirm(jsonResponse({ ok: true, confirmed_at: AT })); });
+    await waitFor(() => expect(nameOutcome()).toBe('The record for Rowan Sampleton has changed since that name was saved.'));
+    expect(nameState()).toContain('Not confirmed');
+    expect(document.body.textContent).not.toContain('now see');
+  });
+
+  test('another member of staff confirmed a different name meanwhile: the newest read shows, with its own date', async () => {
+    await open(() => {
+      row = { ...row, name_for_families: 'Ro S.', name_for_families_confirmed_at: '2026-11-02T15:00:00.000Z' };
+      return jsonResponse({ ok: true, confirmed_at: AT });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(nameOutcome()).toContain('has changed since that name was saved'));
+    expect(nameState()).toContain('Confirmed Nov 2, 2026. Other families see "Ro S."');
+    expect(document.body.textContent).not.toContain('now see');
+  });
+
+  test('a read that started before the newest one and lands after it is not taken', async () => {
+    const held: Array<(response: Response) => void> = [];
+    let hold = false;
+    await open(() => {
+      row = { ...row, name_for_families: 'Rowan S.', name_for_families_confirmed_at: AT };
+      return jsonResponse({ ok: true, confirmed_at: AT });
+    });
+    const base = global.fetch;
+    global.fetch = ((url: string, init?: RequestInit) => (hold && String(url).includes('/athletes/list')
+      ? new Promise<Response>((resolve) => { held.push(resolve); })
+      : base(url, init))) as typeof fetch;
+
+    // The confirm's re-read (sees the name) is held; the correction's, later, is taken first.
+    hold = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    const older = { ...row };
+    row = { ...row, full_name: 'Rowan Fixturely', name_for_families: null, name_for_families_confirmed_at: null };
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Rowan Fixturely' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Correction' }));
+    await waitFor(() => expect(held).toHaveLength(2));
+    await act(async () => { held[1](jsonResponse({ items: [row] })); });
+    await screen.findByRole('heading', { name: 'Rowan Fixturely' });
+
+    await act(async () => { held[0](jsonResponse({ items: [older] })); });
+    expect(screen.getByRole('heading', { name: 'Rowan Fixturely' })).toBeTruthy();
+    expect(nameState()).toContain('Not confirmed');
+    expect(document.body.textContent).not.toContain('now see');
   });
 });

@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateShort } from '@/src/lib/gymTime';
-import { NAME_FOR_FAMILIES_MAX, suggestNameForFamilies } from '@/src/shared/nameForFamilies';
+import { NAME_FOR_FAMILIES_MAX, refusalForNameForFamilies, suggestNameForFamilies } from '@/src/shared/nameForFamilies';
 
 const SAVE_DEADLINE_MS = 15_000;
 
@@ -12,8 +12,11 @@ const SAVE_DEADLINE_MS = 15_000;
 export interface NameForFamiliesOutcome {
   ok: boolean;
   message: string;
-  /** Set when saved: what the record now holds ('' when taken away). */
-  saved?: { athleteId: string; name: string };
+  /**
+   * Set when saved: what was written ('' when taken away), with the server's
+   * time. The page says `message` only while its newest read shows exactly this.
+   */
+  saved?: { athleteId: string; recordedName: string; name: string; confirmedAt: string | null };
 }
 
 export interface NameForFamiliesFieldProps {
@@ -24,8 +27,8 @@ export interface NameForFamiliesFieldProps {
   confirmedAt: string | null;
   /** Shown under the button. The page keeps it, so it outlasts a switch of athlete. */
   outcome: NameForFamiliesOutcome | null;
-  /** null when a save starts, then what happened; the page then reads the record again. */
-  onOutcome: (outcome: NameForFamiliesOutcome | null) => void;
+  /** null when a save starts, then what happened; resolves once the page has read the record again. */
+  onOutcome: (outcome: NameForFamiliesOutcome | null) => void | Promise<void>;
 }
 
 /**
@@ -50,9 +53,15 @@ export default function NameForFamiliesField({
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busyRef.current || idle) return;
+    const notSaved = (why: string) => ({ ok: false, message: `The name other families see for ${recordedName} was not saved. ${why}` });
+    const refusal = name ? refusalForNameForFamilies(name, recordedName) : null;
+    if (refusal) {
+      void onOutcome(notSaved(refusal));
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
-    onOutcome(null);
+    void onOutcome(null);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SAVE_DEADLINE_MS);
     let result: NameForFamiliesOutcome = {
@@ -68,25 +77,29 @@ export default function NameForFamiliesField({
         signal: controller.signal,
       });
       if (response.ok) {
+        const body = (await response.json()) as { confirmed_at?: string | null };
         result = {
           ok: true,
-          saved: { athleteId, name },
+          saved: { athleteId, recordedName, name, confirmedAt: body.confirmed_at ?? null },
           message: name
             ? `Other families now see ${recordedName} as "${name}"`
             : `Other families no longer see a name for ${recordedName}.`,
         };
       } else if (response.status < 500) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
-        result = { ok: false, message: `The name other families see for ${recordedName} was not saved. ${body.error || 'It was refused.'}` };
+        result = notSaved(body.error || 'It was refused.');
       }
     } catch {
       // The connection dropped or the deadline passed: not known, as worded above.
     } finally {
       clearTimeout(timer);
+    }
+    try {
+      await onOutcome(result);
+    } finally {
       busyRef.current = false;
       setBusy(false);
     }
-    onOutcome(result);
   }
 
   return (

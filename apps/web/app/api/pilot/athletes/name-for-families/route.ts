@@ -22,8 +22,8 @@ export async function POST(request: NextRequest) {
     const input = parseNameForFamiliesInput(await request.json());
     await assertActorCanAccessAthlete(principal, input.athleteId);
 
-    await withTransaction(async (client) => {
-      await setNameForFamilies(client, principal.organizationId, principal.accountId, input);
+    const { confirmedAt } = await withTransaction(async (client) => {
+      const done = await setNameForFamilies(client, principal.organizationId, principal.accountId, input);
       // The field's name, never the text: audit details are mirrored into
       // SHADOW's event stream (athletes/update states the same rule).
       await writePilotAuditEvent({
@@ -35,9 +35,10 @@ export async function POST(request: NextRequest) {
         entity_id: input.athleteId,
         details: { changed_fields: ['name_for_families'], name_for_families: input.name ? 'confirmed' : 'removed' },
       }, client);
+      return done;
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, confirmed_at: confirmedAt });
   } catch (error) {
     return jsonError(error);
   }
