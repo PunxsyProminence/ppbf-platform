@@ -510,10 +510,12 @@ function install(): void {
 }
 
 /** Called by a screen that keeps saves, when it opens: learns who is signed in. Settles once that is
- * known or the ask could not answer (saveQueueAccountConfirmed says which). */
+ * known or no ask is left that could say (saveQueueHoldsAccount says which). */
 export async function prepareSaveQueue(): Promise<void> {
   install();
   await learnAccount();
+  // An ask that was overtaken by a newer one answers nothing: the newer one is waited for.
+  while (learning !== null) await learning;
 }
 
 function msSinceMade(entry: Entry): number {
@@ -786,6 +788,11 @@ export function saveQueueGeneration(): number {
  */
 export function saveQueueAccountConfirmed(): boolean {
   return accountId !== null && !rechecking;
+}
+
+/** True once an account was confirmed and not dropped since, even while it is being checked again. */
+export function saveQueueHoldsAccount(): boolean {
+  return accountId !== null;
 }
 
 /** Clears the failed words and the not-sent count once the person has read them. */

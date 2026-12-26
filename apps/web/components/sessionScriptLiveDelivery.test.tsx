@@ -10,7 +10,7 @@ import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_L
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration } from '@/src/lib/saveQueue';
+import { saveQueueAccountConfirmed, prepareSaveQueue, RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration } from '@/src/lib/saveQueue';
 import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
@@ -4893,7 +4893,15 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     items: [{ execution_id: `exec-${name}`, lineage_id: `exec-${name}`, session_run_id: 'ssrun_1', athlete_name: name, protocol_title: 'Round-3 endurance block', created_at: 'x' }],
   });
 
-  it('after a drop the panel stays empty and says why until the account is known, asks again on return, and shows no late list of the last account\'s', async () => {
+  it.each([
+    ['the page is returned to', async () => { act(() => { window.dispatchEvent(new Event('focus')); }); }],
+    ['the page is shown again', async () => { act(() => { document.dispatchEvent(new Event('visibilitychange')); }); }],
+    ['it is back online', async () => { act(() => { window.dispatchEvent(new Event('online')); }); }],
+    ['the panel is opened again', async () => {
+      await tap('Done logging');
+      await tap('Log an intervention...');
+    }],
+  ])('after a drop the panel stays empty and says why until the account is known, asks again when %s, and shows no late list of the last account\'s', async (_when, comeBack) => {
     jest.useFakeTimers();
     let account: string | null = 'acct-a';
     let lateList: ((response: Response) => void) | undefined;
@@ -4925,12 +4933,9 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await jest.advanceTimersByTimeAsync(0);
     });
     expect(screen.queryByText('First Only')).toBeNull();
-    // The check works again when the page is returned to.
     account = 'acct-b';
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'));
-      await jest.advanceTimersByTimeAsync(0);
-    });
+    await comeBack();
+    await wait(0);
     expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
     expect(screen.getByText('Theirs Now')).toBeInTheDocument();
     expect(screen.getByText('Second Row')).toBeInTheDocument();
@@ -4955,9 +4960,81 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await jest.advanceTimersByTimeAsync(0);
     });
     expect(screen.queryByText(/was already logged/)).toBeNull();
+    // It may be the same coach, so that there was something to check is still said, naming nobody.
+    expect(screen.getByRole('alert')).toHaveTextContent('may not have been saved. Check The Work before logging it again.');
     expect(screen.queryByText('logged')).toBeNull();
     expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
     expect(lists()).toBe(2);
+  });
+
+  it.each([[true], [false]])('emptied that way with a log still unanswered (%s), the line is there only for that log, and the late answer changes nothing', async (sent) => {
+    jest.useFakeTimers();
+    let known = false;
+    let land: ((response: Response) => void) | undefined;
+    await renderKept(liveRun(), {
+      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-b' }) : jsonResponse({}, false, 500)),
+      logPost: () => new Promise<Response>((resolve) => { land = resolve; }),
+    });
+    await openLog();
+    fireEvent.change(screen.getByLabelText('When it started (optional)'), { target: { value: 'now' } });
+    if (sent) await logPair();
+    known = true;
+    await act(async () => {
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText(/may not have been saved/) !== null).toBe(sent);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
+    await act(async () => {
+      land?.(jsonResponse({ item: { execution_id: 'exec-1', created_at: 'x', actual_start: '2026-08-17T00:00:00.000Z' }, replayed: true }));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText(/was already logged/)).toBeNull();
+    expect(screen.queryByText('logged')).toBeNull();
+    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('proto-1');
+  });
+
+  it('a first check that is overtaken by a newer one is not a failed one: the same coach\'s picks stay', async () => {
+    jest.useFakeTimers();
+    const asks: Array<(response: Response) => void> = [];
+    await renderKept(liveRun(), { session: () => new Promise<Response>((resolve) => { asks.push(resolve); }) });
+    await openLog();
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await act(async () => {
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(asks.length).toBeGreaterThan(1);
+    for (const answer of asks) {
+      await act(async () => {
+        answer(jsonResponse({ authenticated: true, account_id: 'acct-a' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-1');
+  });
+
+  it('a known account whose re-check fails once as the console opens is not an unnamed one: the picks stay when it is confirmed again', async () => {
+    jest.useFakeTimers();
+    let fails = false;
+    mockFetch({ session: () => (fails ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: 'acct-a' })) });
+    await act(async () => {
+      void prepareSaveQueue();
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    fails = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      render(<SessionScriptLiveDelivery initialRun={liveRun()} onSettled={jest.fn()} onRunGone={jest.fn()} />);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    await openLog();
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    fails = false;
+    await wait(RESEND_MS);
+    expect(saveQueueAccountConfirmed()).toBe(true);
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-1');
   });
 
   it('a tap still waiting to be kept when the account goes is not sent as the next person\'s: the panel says so, with no name', async () => {

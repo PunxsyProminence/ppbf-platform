@@ -43,6 +43,7 @@ import {
   readSaveQueue,
   saveQueueAccountConfirmed,
   saveQueueGeneration,
+  saveQueueHoldsAccount,
   subscribeSaveQueue,
   type KeptSave,
 } from '@/src/lib/saveQueue';
@@ -253,6 +254,7 @@ const LOG_REFUSALS: Readonly<Record<string, string>> = {
     'The intervention was not logged: "Now" fell before this session began. Log it again, or choose "Not answered" for when it started.',
 };
 const LOG_ACCOUNT_CHANGED = 'The intervention was not logged: the sign-in on this page changed. Log it again.';
+const LOG_BEFORE_KNOWN = 'A log made before this page knew who was signed in may not have been saved. Check The Work before logging it again.';
 const LOG_NOT_YOURS = 'The intervention was not logged: another account had already logged it in this session. Log it again to record yours too.';
 const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
 /** A "Now" whose time this page could not vouch for (msSinceIfSure): the log is saved, its start is not. */
@@ -789,7 +791,7 @@ export default function SessionScriptLiveDelivery({
   // cannot name, so the first account it does confirm is taken for another one.
   const usedUnnamed = useRef(false);
   useEffect(() => {
-    void prepareSaveQueue().then(() => { usedUnnamed.current = !saveQueueAccountConfirmed(); });
+    void prepareSaveQueue().then(() => { usedUnnamed.current = !saveQueueHoldsAccount(); });
   }, []);
 
   // ---- Log an intervention against THIS run --------------------------
@@ -807,6 +809,10 @@ export default function SessionScriptLiveDelivery({
   // read again as that account.
   const [logAccount, setLogAccount] = useState<number | null>(0);
   const logLoads = useRef(0);
+  // Counts the emptyings, so an answer to an earlier person's tap is known when it comes; and whether a
+  // log sent today's way (not kept) is still without its answer.
+  const logPanelEpoch = useRef(0);
+  const logSending = useRef(false);
   useEffect(() => {
     if (logAccount === null) return undefined;
     let gone = false;
@@ -1198,11 +1204,11 @@ export default function SessionScriptLiveDelivery({
     const requestKey = keys.get(pair) ?? null;
     const athleteName = logAthletes.find((a) => a.athlete_id === logAthleteId)?.full_name ?? logAthleteId;
     const protocolTitle = logProtocols.find((p) => p.protocol_id === logProtocolId)?.title ?? logProtocolId;
-    // An answer that comes after a drop is for whoever tapped, not for whoever is here now.
-    const madeIn = saveQueueGeneration();
+    // An answer that comes after the panel was emptied is for whoever tapped, not for whoever is here now.
+    const madeIn = logPanelEpoch.current;
     const showLogged = (item: { execution_id: string; created_at: string }) => {
       keys.delete(pair);
-      if (saveQueueGeneration() !== madeIn) return;
+      if (logPanelEpoch.current !== madeIn) return;
       setLoggedInterventions((items) => [
         { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
         ...items,
@@ -1228,11 +1234,12 @@ export default function SessionScriptLiveDelivery({
         return;
       }
       // The account went while this waited to be kept: sent now, it would be the next person's.
-      if (saveQueueGeneration() !== madeIn) {
+      if (logPanelEpoch.current !== madeIn) {
         setLogError(LOG_ACCOUNT_CHANGED);
         return;
       }
-      const say = (words: string) => { if (saveQueueGeneration() === madeIn) setLogError(words); };
+      const say = (words: string) => { if (logPanelEpoch.current === madeIn) setLogError(words); };
+      logSending.current = true;
       // Today's way. The "before" picture, so a lost answer can be checked against it afterwards: an
       // earlier log of the same pair in this run (from before a reload, say) must not read as this
       // one. A failed read never stops the log, and a slow one holds it back three seconds at most.
@@ -1320,8 +1327,11 @@ export default function SessionScriptLiveDelivery({
       if (answersMissing(fresh[0], savedWithoutStart ? { ...logStart, when: '' } : logStart)) say(alreadyLogged(protocolTitle, athleteName));
       else say(savedWithoutStart ? SAVED_WITHOUT_START : LOG_SAVED);
     } finally {
-      // After a drop the button is the next person's, freed then.
-      if (saveQueueGeneration() === madeIn) setLogBusy(false);
+      // Once the panel was emptied the button is the next person's, freed then.
+      if (logPanelEpoch.current === madeIn) {
+        logSending.current = false;
+        setLogBusy(false);
+      }
     }
   }, [keptLog, logAthleteId, logAthletes, logBusy, logProtocolId, logProtocols, logStart, loggedInterventions, readRunExecutions, run.run_id]);
 
@@ -1797,8 +1807,14 @@ export default function SessionScriptLiveDelivery({
   // The log panel for the next person: what the last one picked and said, the lists read for them (the
   // decisions with the fields' own key), what they logged, and any words left there.
   const logPanelEmptied = useRef(false);
-  const emptyLogPanel = useCallback(() => {
+  const emptyLogPanel = useCallback((dropped: boolean) => {
     logPanelEmptied.current = true;
+    logPanelEpoch.current += 1;
+    // With no drop it may be the same coach: an outcome they were told, or still wait for, is not
+    // taken away without a word. The line names nobody.
+    const waited = logSending.current;
+    logSending.current = false;
+    setLogError((words) => (!dropped && (waited || words !== '') ? LOG_BEFORE_KNOWN : ''));
     setLogAccount(null);
     setLogAthletes([]);
     setLogAthletesState('loading');
@@ -1807,7 +1823,6 @@ export default function SessionScriptLiveDelivery({
     setLogAthleteId('');
     setLogProtocolId('');
     setLogStart(START_UNANSWERED);
-    setLogError('');
     setLogBusy(false);
     setLoggedInterventions([]);
     setRunLogs((current) => ({ ...current, failed: false, items: [] }));
@@ -1820,7 +1835,7 @@ export default function SessionScriptLiveDelivery({
       setAccountConfirmed(saveQueueAccountConfirmed());
       const confirmed = saveQueueAccountConfirmed();
       const dropped = saveQueueGeneration() !== seen;
-      if (dropped || (confirmed && usedUnnamed.current)) emptyLogPanel();
+      if (dropped || (confirmed && usedUnnamed.current)) emptyLogPanel(dropped);
       if (confirmed) {
         usedUnnamed.current = false;
         if (logPanelEmptied.current) {
