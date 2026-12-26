@@ -120,7 +120,7 @@ const tiersCase = (id: string, covers: string, list: readonly Tap[], over: Recor
 const TWO_CONTEXTS = (backs: readonly number[], over: Tap = {}): Tap[] => taps(backs, over).map((tap, i) => ({ ...tap, context: i % 2 ? 'sparring' : 'pads' }));
 const ESTABLISHED: Tap[] = [...PAIR, ...TWO_CONTEXTS([1, 3, 5, 9]), ...TWO_CONTEXTS([2, 4, 8], { coach: 'coach-2' })];
 
-/** Five agreeing judgments, and one the second coach read a fortnight later and differently. */
+/** Five agreeing judgments, and one the second coach read fifteen days later and differently. */
 const LATE: Tap[] = [...calibrating('coach-1', 'coach-2', 5, 10), { athlete: 'fake-a9', back: 20, key: 'late', session: 'late' },
   { athlete: 'fake-a9', back: 5, key: 'late', session: 'late', coach: 'coach-2', shown: false }, ...taps([1, 3])];
 
@@ -174,6 +174,10 @@ const CASES: GoldenCase[] = [
     ...PAIR, ...TWO_CONTEXTS([1, 3, 5]), ...together({ back: 7, key: 'both' }, { 'coach-1': false, 'coach-2': false })]),
   tiersCase('established', 'every number met', ESTABLISHED),
   tiersCase('lapsed', 'the two latest chances missed: established lapses, pattern stands', [...ESTABLISHED, ...taps([0, 0], { shown: false })]),
+  tiersCase('lapsed-by-a-tie', 'a hit and a miss at one instant are ordered by id, so two misses end the record', [
+    ...ESTABLISHED, { id: 'tie-2', back: 0, minutes: 0, key: 't2', shown: false }, { id: 'tie-1', back: 0, minutes: 0, key: 't1' },
+    { back: 0, minutes: 30, key: 't3', shown: false }]),
+  tiersCase('seen-once', 'a single occurrence, and its cause leads', [...PAIR, ...taps([1])]),
   tiersCase('lapsed-all', 'four latest chances missed: every tier lapses', [...ESTABLISHED, ...taps([0, 0, 0, 0], { shown: false })]),
   tiersCase('low-share', 'more misses than the share allows', [...PAIR, ...taps([1, 3, 5]), ...taps([2, 4, 6], { shown: false })]),
   tiersCase('share-on-the-line', 'exactly 3 of 5 meets 0.6', [...PAIR, ...taps([1, 3, 5]), ...taps([2, 4], { shown: false })]),
@@ -202,6 +206,11 @@ const CASES: GoldenCase[] = [
   tiersCase('two-phases', 'every phase is asked, the second exactly on its share; a session across the edge is in neither', [
     ...PAIR, ...TWO_CONTEXTS([1, 2, 3, 4]), ...together({ athlete: 'fake-a9', back: 5, key: 'p2' }, { 'coach-1': true, 'coach-2': true }),
     { back: 12, session: 'across', key: 'x1' }, { back: 6, session: 'across', key: 'x2' }], { calibrationPhases: phases(at(40), at(7), null) }),
+  tiersCase('second-phase-missed', 'one phase met, the next missed: the pair is not current', ESTABLISHED, { calibrationPhases: phases(at(40), at(7), null) }),
+  tiersCase('session-on-the-edge', 'a session exactly where a phase ends is in the next one; one that ends there is in neither', [
+    ...PAIR, ...taps([1, 3]), ...together({ athlete: 'fake-a9', back: 7, minutes: 0, key: 'edge' }, { 'coach-1': true, 'coach-2': true }),
+    { back: 8, session: 'ends', key: 'e1' }, { back: 7, minutes: 0, session: 'ends', key: 'e2' }],
+  { calibrationPhases: phases(at(40), at(7), null) }),
   tiersCase('empty-phase', 'a started phase with no session of the pair abstains', ESTABLISHED, { calibrationPhases: phases(at(60), at(40), null) }),
   tiersCase('phase-starts-now', 'a phase that starts at asOf has started, with no session yet', ESTABLISHED, { calibrationPhases: phases(at(40), AS_OF, null) }),
   tiersCase('phase-of-no-length', 'a phase that ends where it starts abstains, even pooled', ESTABLISHED,
@@ -392,12 +401,12 @@ describe('pattern tier golden vectors', () => {
     };
     expect(Object.fromEntries(['emerging', 'pattern-two-coaches', 'pattern-double-coded', 'established', 'lapsed', 'lapsed-all', 'share-on-the-line',
       'low-share', 'no-calibration-bar', 'uncalibrated', 'one-answer-window', 'one-answer-always', 'share-missed', 'held-by-uncalibrated',
-      'film-contradicts', 'nameless-agrees', 'just-calibrated', 'nearest-window-with-a-kappa', 'judged-when-the-second-coach-reads', 'disputed-beside-uncalibrated',
+      'lapsed-by-a-tie', 'second-phase-missed', 'session-on-the-edge', 'film-contradicts', 'nameless-agrees', 'just-calibrated', 'nearest-window-with-a-kappa', 'judged-when-the-second-coach-reads', 'disputed-beside-uncalibrated',
       'two-coaches-no-pair', 'film-against-uncalibrated', 'stored-approved', 'stored-approved-one-short'].map((id) => [id, tierOf(id)]))).toEqual({
       emerging: 'emerging', 'pattern-two-coaches': 'pattern', 'pattern-double-coded': 'pattern', established: 'established', lapsed: 'pattern',
       'lapsed-all': null, 'share-on-the-line': 'emerging', 'low-share': null, 'no-calibration-bar': null, uncalibrated: null, 'one-answer-window': 'emerging',
       'one-answer-always': null, 'share-missed': null, 'held-by-uncalibrated': null, 'film-contradicts': null, 'nameless-agrees': 'established',
-      'just-calibrated': 'emerging', 'nearest-window-with-a-kappa': null, 'judged-when-the-second-coach-reads': 'emerging',
+      'lapsed-by-a-tie': 'pattern', 'second-phase-missed': null, 'session-on-the-edge': 'emerging', 'just-calibrated': 'emerging', 'nearest-window-with-a-kappa': null, 'judged-when-the-second-coach-reads': 'emerging',
       'disputed-beside-uncalibrated': 'established', 'two-coaches-no-pair': 'pattern', 'film-against-uncalibrated': null, 'stored-approved': 'established', 'stored-approved-one-short': null,
     });
   });
