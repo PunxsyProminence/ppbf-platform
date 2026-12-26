@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
 import KnowledgeGraphPage from './page';
-import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
+import { clearRoleSession, createPersistentRoleSession, getRoleSessionSnapshot, ROLE_SESSION_TTL_MS } from '@/components/roleSession';
 import { resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 import KnowledgeLadderCard, { LADDER_REASON_SENTENCES, ladderSubjects } from './KnowledgeLadderCard';
 import { KNOWLEDGE_LADDER_REASONS, type KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
@@ -610,4 +610,44 @@ test('a refresh that is never answered: the next one clears the page before it a
   } finally {
     jest.useRealTimers();
   }
+});
+
+/* A notice clears the page before its handler returns. Sent outside act(), which would otherwise run the later render
+   an ordinary update leaves behind. */
+test.each([
+  ['the shared notice', () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue: 'start:one other-tab:1' }));
+  }],
+  ["the tablet's sign-out mark", () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.device.gymTabletSignedOutAt', newValue: '1000' }));
+  }],
+  ['the role session of this tab', () => clearRoleSession()],
+])('%s: no athlete data is left when the notice handler returns', async (_name, notify) => {
+  act(() => { createPersistentRoleSession('coach'); });
+  const reads = heldReads();
+  const { container } = render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  expect(container.textContent).toContain('ath-1');
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  notify();
+  expectCleared();
+  expect(container.textContent).not.toMatch(/ath-|Counted|Level:/);
+  expect(errors.mock.calls.filter(([message]) => String(message).includes('flushSync'))).toEqual([]);
+});
+
+// The one notice that can come during a render: the session bar finds this tab's 8-hour role cache expired. React
+// cannot flush there, so the page clears in the render that follows.
+test('the role cache expiring while another component renders still clears the page and asks again', async () => {
+  const Bar = () => <p>{getRoleSessionSnapshot()?.role ?? 'nobody'}</p>;
+  act(() => { createPersistentRoleSession('coach'); });
+  const reads = heldReads();
+  const view = render(<><Bar /><KnowledgeGraphPage /></>);
+  await answerRead(reads, 0, staffAnswer);
+  const now = Date.now();
+  jest.spyOn(Date, 'now').mockReturnValue(now + ROLE_SESSION_TTL_MS + 1);
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  view.rerender(<><Bar /><KnowledgeGraphPage /></>);
+  expect(screen.getByText('nobody')).toBeTruthy();
+  expectCleared();
+  expect(reads.length).toBeGreaterThan(1);
 });

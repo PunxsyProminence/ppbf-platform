@@ -162,18 +162,23 @@ export default function KnowledgeGraphPage() {
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) onReturn();
     };
+    // Flushed for the same reason as leaving: the cards are gone when the handler returns, not at a later render.
+    const onNotice = () => {
+      flushSync(drop);
+      void load('change');
+    };
     const onSession = () => {
       const session = readRoleSession();
       const firstSeen = !sessionKnown && session !== null;
       sessionKnown ||= session !== null;
-      if (!firstSeen) void load('change');
+      if (!firstSeen) onNotice();
     };
     // Another window was told that nobody is signed in, or signed somebody in.
     const onStorage = (event: StorageEvent) => {
-      if (event.key === SIGNED_OUT_KEY && event.newValue) void load('change');
+      if (event.key === SIGNED_OUT_KEY && event.newValue) onNotice();
     };
     // Before the listeners below: its own focus and visibility listeners stop waiting for a change's end first.
-    const unsubscribeChange = subscribeSessionChange(() => void load('change'));
+    const unsubscribeChange = subscribeSessionChange(onNotice);
     const unsubscribe = subscribeRoleSession(onSession);
     window.addEventListener('storage', onStorage);
     window.addEventListener('blur', onLeave);
