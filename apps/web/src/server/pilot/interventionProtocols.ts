@@ -154,6 +154,15 @@ export async function createProtocol(input: ProtocolContentInput & {
   return getProtocol(input.organizationId, protocolId);
 }
 
+/** Whose protocol this is (null: the whole gym's) and nothing else: what a route reads before it
+ * knows the caller may see it. */
+export async function getProtocolAthlete(organizationId: string, protocolId: string): Promise<{ athlete_id: string | null } | null> {
+  return queryOne<{ athlete_id: string | null }>(
+    'select athlete_id from pilot.intervention_protocols where organization_id = $1 and protocol_id = $2',
+    [organizationId, protocolId],
+  );
+}
+
 export async function getProtocol(organizationId: string, protocolId: string): Promise<InterventionProtocolRow | null> {
   return queryOne<InterventionProtocolRow>(
     `select ${FIELDS} ${FROM}

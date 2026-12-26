@@ -10,7 +10,7 @@ import { formatGymClock24, formatGymDateShort, formatGymDateTimeShort, gymDayIso
 // Wording PROPOSED.
 
 /** The nine setting words the behaviour reports use (ATTEMPT_CONTEXTS, behaviourObservations.ts). */
-const SETTINGS: ReadonlyArray<{ value: string; label: string }> = [
+export const SETTINGS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'context:session', label: 'Session' },
   { value: 'context:drill_assignment', label: 'Drill assignment' },
   { value: 'context:assessment', label: 'Assessment' },

@@ -7,7 +7,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import {
   closeExecution,
   correctExecution,
-  getExecution,
+  getExecutionAthlete,
   listExecutions,
   recordExecutionFacts,
   startExecution,
@@ -36,7 +36,7 @@ jest.mock('@/src/server/pilot/interventionExecutions', () => {
     ...actual,
     startExecution: jest.fn(),
     listExecutions: jest.fn().mockResolvedValue([]),
-    getExecution: jest.fn(),
+    getExecutionAthlete: jest.fn(),
     recordExecutionFacts: jest.fn(),
     closeExecution: jest.fn(),
     correctExecution: jest.fn(),
@@ -51,7 +51,7 @@ const mockStart = startExecution as jest.Mock;
 const mockRecord = recordExecutionFacts as jest.Mock;
 const mockClose = closeExecution as jest.Mock;
 const mockCorrect = correctExecution as jest.Mock;
-const mockGetExecution = getExecution as jest.Mock;
+const mockGetExecution = getExecutionAthlete as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 // The athlete gate is permissive by default so each test states its own
@@ -487,7 +487,8 @@ describe('when it started, and the setting it was trained in (SIA-05)', () => {
 
   test.each([
     ['nothing', {}, null, false],
-    ['null for both', { started_ms_ago: null, actual_start: null }, null, false],
+    ['a "now" with no time to vouch for', { started_ms_ago: null }, null, true],
+    ['a typed time beside it', { started_ms_ago: null, actual_start: '2026-03-10T15:15' }, '2026-03-10T19:15:00.000Z', false],
     ['this moment', { started_ms_ago: 0 }, '2026-03-10T20:00:00.000Z', true],
     ['a tap 90 seconds old', { started_ms_ago: 90_000 }, '2026-03-10T19:58:30.000Z', true],
     ['a tap a whole day old', { started_ms_ago: DAY_MS }, '2026-03-09T20:00:00.000Z', true],

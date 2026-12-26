@@ -9,6 +9,8 @@ import { clearRoleSession, createPersistentRoleSession } from '@/components/role
 import { writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 
 import {
+  CLOCKS_AGREE_MS,
+  msSinceIfSure,
   ANSWER_WAIT_MS,
   KEEP_WAIT_MS,
   RESEND_MS,
@@ -122,6 +124,8 @@ afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
 });
+
+const DAY = 24 * 60 * 60 * 1000;
 
 describe('a save that fails on a flaky connection is kept and resent until it lands', () => {
   test('a dropped connection, then a server error: it waits with its words, is resent every 15 seconds with the same request key, and lands once', async () => {
@@ -250,6 +254,20 @@ describe('a save that fails on a flaky connection is kept and resent until it la
     window.dispatchEvent(new Event('online'));
     await settle();
     expect(contexts[contexts.length - 1].msSinceMade).toBe(24 * 60 * 60 * 1000);
+  });
+
+  test.each([
+    ['in step', 90_000, 90_000, 90_000],
+    ['apart by as much as is believed', 90_000, 90_000 + CLOCKS_AGREE_MS, 90_000 + CLOCKS_AGREE_MS],
+    ['the wall clock set forward', 90_000, 90_001 + CLOCKS_AGREE_MS, null],
+    ['the wall clock set back', 90_001 + CLOCKS_AGREE_MS, 90_000, null],
+    ['the steady clock stopped (a sleeping tablet)', 0, 90_000, null],
+    ['a day, less a millisecond', DAY - 1, DAY - 1, DAY - 1],
+    ['a whole day', DAY, DAY, null],
+  ])('msSinceIfSure, the clocks %s', (_what, steady, wall, expected) => {
+    jest.spyOn(performance, 'now').mockReturnValue(1_000 + steady);
+    jest.spyOn(Date, 'now').mockReturnValue(5_000 + wall);
+    expect(msSinceIfSure(1_000, 5_000)).toBe(expected);
   });
 });
 

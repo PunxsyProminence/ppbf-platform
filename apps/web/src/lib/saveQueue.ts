@@ -64,6 +64,8 @@ import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 export const RESEND_MS = 15_000;
 /** The here-tap route's limit for tapped_ms_ago. */
 const MS_SINCE_MADE_MAX = 24 * 60 * 60 * 1000;
+/** How far the two clocks may differ on how long ago a save was made and still be believed. */
+export const CLOCKS_AGREE_MS = 5_000;
 /** A save that waited this long behind others has its account checked before its first send. */
 const WAITED_MS = 1_000;
 /** A send or an account check with no answer by then counts as unknown, so the queue moves on. */
@@ -91,6 +93,8 @@ export interface SendContext {
   madeByAccountId: string;
   /** Whole milliseconds since the save was made, for tapped_ms_ago. */
   msSinceMade: number;
+  /** The same, or null when it cannot be vouched for (msSinceIfSure). */
+  msSinceMadeIfSure: number | null;
   /**
    * One random id for this page (this tab's load), the same for every save it keeps, for page_id. In
    * memory only. The server can then tell two saves of one page, which this queue sends in the order
@@ -514,10 +518,22 @@ export function prepareSaveQueue(): void {
 function msSinceMade(entry: Entry): number {
   // The larger of two counts: performance.now() may stop while a tablet sleeps, and Date.now() can
   // be set back. Too large (the clock set forward while a save waited) makes a late here tap lose to a
-  // register change more often, and puts an intervention logged as "Now" that much too early: a sleep
-  // and a clock step look the same from here.
+  // register change more often. A time that is stored as when something happened uses msSinceIfSure.
   const elapsed = Math.max(performance.now() - entry.madeAtPerf, Date.now() - entry.madeAtWall);
   return Math.min(MS_SINCE_MADE_MAX, Math.max(0, Math.round(elapsed)));
+}
+
+/**
+ * Whole milliseconds since a moment read on both clocks (performance.now(), Date.now()), or null when
+ * it cannot be vouched for: the two disagree by more than CLOCKS_AGREE_MS (the device clock was
+ * changed, or performance.now() stopped while the tablet slept; the two look the same from here), or
+ * it is a day old or more.
+ */
+export function msSinceIfSure(atPerf: number, atWall: number): number | null {
+  const steady = performance.now() - atPerf;
+  const wall = Date.now() - atWall;
+  const elapsed = Math.round(Math.max(steady, wall));
+  return Math.abs(wall - steady) <= CLOCKS_AGREE_MS && elapsed < MS_SINCE_MADE_MAX ? Math.max(0, elapsed) : null;
 }
 
 async function codeOf(response: Response): Promise<unknown> {
@@ -602,6 +618,7 @@ async function pump(): Promise<void> {
           requestKey: head.requestKey,
           madeByAccountId: head.accountId,
           msSinceMade: msSinceMade(head),
+          msSinceMadeIfSure: msSinceIfSure(head.madeAtPerf, head.madeAtWall),
           pageId: pageId(head.accountId),
           first: head.sends === 0,
         });

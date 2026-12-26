@@ -120,6 +120,9 @@ export interface InterventionExecutionRow {
    * kept tap landed matches by this, never by athlete, protocol and run (W4 item 7). Null too on a
    * database without the request-key migration, where every read works as before. */
   request_key: string | null;
+  /** The account that made the lineage's first record: whose log the request key wrote. A correction
+   * is recorded by its corrector, so recorded_by_account_id cannot say. */
+  started_by_account_id: string;
   /** The setting it was trained in (TRAINED_SETTING_KEYS), or null: unanswered. */
   trained_task_context_key: string | null;
 }
@@ -135,6 +138,8 @@ const FIELDS = `e.organization_id, e.execution_id, e.lineage_id, e.version,
   e.correction_reason, e.created_at, e.xmin::text as row_version,
   (select to_jsonb(f) ->> 'request_key' from pilot.intervention_executions f
     where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as request_key,
+  (select f.recorded_by_account_id from pilot.intervention_executions f
+    where f.organization_id = e.organization_id and f.execution_id = e.lineage_id) as started_by_account_id,
   to_jsonb(e) ->> 'trained_task_context_key' as trained_task_context_key`;
 // (Read through to_jsonb, not as a column, so a database without the request-key migration answers
 // null instead of failing every read: a start without a key works there, as it always did. The trained
@@ -368,6 +373,14 @@ export async function startExecution(input: {
   return getExecution(input.organizationId, executionId);
 }
 
+/** Whose record this is and nothing else: what a route reads before it knows the caller may see it. */
+export async function getExecutionAthlete(organizationId: string, executionId: string): Promise<{ athlete_id: string } | null> {
+  return queryOne<{ athlete_id: string }>(
+    'select athlete_id from pilot.intervention_executions where organization_id = $1 and execution_id = $2',
+    [organizationId, executionId],
+  );
+}
+
 export async function getExecution(organizationId: string, executionId: string): Promise<InterventionExecutionRow | null> {
   return queryOne<InterventionExecutionRow>(
     `select ${FIELDS} ${FROM}
@@ -441,7 +454,9 @@ function factsParams(input: ExecutionFactsInput & { organizationId: string; exec
 }
 
 /** The SET for the trained setting, numbered after the statement's own parameters. Nothing when the
- * request says nothing about it, or clears one that is already unanswered. */
+ * request says nothing about it. A clear is always written, in the caller's one UPDATE: what the
+ * setting is now is never read first, since another write could fill it in between. The one thing
+ * asked is whether this database has the column yet (its migration may not have run). */
 async function settingSet(
   input: ExecutionFactsInput & { organizationId: string; executionId: string },
   parameter: number,
@@ -449,9 +464,13 @@ async function settingSet(
   if (input.trainedTaskContextKey) {
     return { sql: `trained_task_context_key = $${parameter},`, params: [input.trainedTaskContextKey] };
   }
-  if (input.trainedTaskContextKey === null
-    && (await getExecution(input.organizationId, input.executionId))?.trained_task_context_key) {
-    return { sql: 'trained_task_context_key = null,', params: [] };
+  if (input.trainedTaskContextKey === null) {
+    const table = await queryOne<{ has_setting: boolean }>(
+      `select to_jsonb(e) ? 'trained_task_context_key' as has_setting
+       from pilot.intervention_executions e where organization_id = $1 and execution_id = $2`,
+      [input.organizationId, input.executionId],
+    );
+    if (table?.has_setting) return { sql: 'trained_task_context_key = null,', params: [] };
   }
   return { sql: '', params: [] };
 }

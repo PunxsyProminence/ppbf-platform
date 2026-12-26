@@ -11,7 +11,7 @@ import {
   adherenceError,
   closeExecution,
   correctExecution,
-  getExecution,
+  getExecutionAthlete,
   listExecutions,
   recordExecutionFacts,
   startExecution,
@@ -74,6 +74,8 @@ function readRequestKey(raw: unknown): string | null {
 //              before and after this start (App Overwatch, comment 8071569751 on #3013). A log kept
 //              while the wifi was down still gets its tap's time. The limit is the here tap's own.
 //   "earlier": actual_start, a date and time the coach typed; with no zone it is the gym's time.
+//              Sent as null, it is a "now" whose time the page cannot vouch for (its clocks disagree, or
+//              the tap is over a day old): no start is stored, and a resend is still the same tap.
 // Neither is "not said": no start is stored, and a write to an existing record keeps the one it has.
 const STARTED_MS_AGO_MAX = 24 * 60 * 60 * 1000;
 const DATE_AND_TIME = /^(\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
@@ -98,7 +100,9 @@ function readActualStart(raw: unknown): string | undefined {
 function readStart(body: Record<string, unknown>): { actualStart: string | null; startIsMeasured: boolean } {
   const typed = readActualStart(body.actual_start);
   const ago = body.started_ms_ago;
-  if (ago === undefined || ago === null) return { actualStart: typed ?? null, startIsMeasured: false };
+  if (ago === undefined || ago === null) {
+    return { actualStart: typed ?? null, startIsMeasured: ago === null && typed === undefined };
+  }
   if (typed !== undefined) throw new ValidationError('Send started_ms_ago or actual_start, not both.');
   if (typeof ago !== 'number' || !Number.isSafeInteger(ago) || ago < 0 || ago > STARTED_MS_AGO_MAX) {
     throw new ValidationError(`started_ms_ago must be a whole number from 0 to ${STARTED_MS_AGO_MAX}.`);
@@ -234,9 +238,9 @@ export async function PATCH(request: NextRequest) {
     // (org, execution_id) with no athlete predicate, and correct supersedes by
     // lineage, so the org scope alone was the only barrier. Resolve the
     // execution's athlete and run it through the same central gate before any
-    // action. A hidden-not-found (not a 403) for an id in another org keeps
+    // action, reading nothing else of the record first. A hidden-not-found (not a 403) for an id in another org keeps
     // this from being an existence oracle, matching the reads.
-    const target = await getExecution(principal.organizationId, executionId);
+    const target = await getExecutionAthlete(principal.organizationId, executionId);
     if (!target) return hiddenNotFound();
     await assertActorCanAccessAthlete(principal, target.athlete_id);
 

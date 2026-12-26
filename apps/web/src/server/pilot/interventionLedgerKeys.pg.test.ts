@@ -48,6 +48,7 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 const ORG = 'org-ledger';
 const OTHER_ORG = 'org-ledger-elsewhere';
 const COACH = 'acct-ledger-coach';
+const SECOND_COACH = 'acct-ledger-second-coach';
 const OTHER_COACH = 'acct-ledger-elsewhere-coach';
 const ATHLETE = 'ath-ledger-1';
 const TEAMMATE = 'ath-ledger-2';
@@ -66,6 +67,8 @@ let db: Client;
 let executions: typeof import('@/app/api/pilot/coach/intervention-executions/route');
 let protocols: typeof import('@/app/api/pilot/coach/intervention-protocols/route');
 let decisions: typeof import('@/app/api/pilot/shadow/decisions/route');
+/** Runs a request as another account of the same gym. */
+let asSecondCoach: <T>(act: () => Promise<T>) => Promise<T>;
 let decisionId: string;
 let teammatesDecisionId: string;
 let otherGymsDecisionId: string;
@@ -160,6 +163,10 @@ beforeAll(async () => {
       );
     }
   }
+  await db.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+    [SECOND_COACH, ORG],
+  );
   for (const [org, key, status] of [
     [ORG, 'hands_drop', 'active'], [ORG, 'late_reset', 'active'], [ORG, 'old_name', 'active'],
     [ORG, 'retired_name', 'retired'], [OTHER_ORG, 'elsewhere_name', 'active'],
@@ -187,6 +194,14 @@ beforeAll(async () => {
     accountId: COACH, role: 'coach', organizationId: ORG, athleteId: null, sessionToken: 'fixture', authProvider: 'microsoft',
   };
   (requirePrincipal as jest.Mock).mockResolvedValue(principal);
+  asSecondCoach = async (act) => {
+    (requirePrincipal as jest.Mock).mockResolvedValue({ ...principal, accountId: SECOND_COACH, role: 'admin' });
+    try {
+      return await act();
+    } finally {
+      (requirePrincipal as jest.Mock).mockResolvedValue(principal);
+    }
+  };
   executions = await import('@/app/api/pilot/coach/intervention-executions/route');
   protocols = await import('@/app/api/pilot/coach/intervention-protocols/route');
   decisions = await import('@/app/api/pilot/shadow/decisions/route');
@@ -610,6 +625,31 @@ describe('the setting it was trained in', () => {
     expect(await settingOf(cleared.body.item?.execution_id)).toBeNull();
   });
 
+  test.each([['record', record], ['close', close]])('a clear sent by a %s while another write is filling the setting in still clears it', async (_label, write) => {
+    const id = (await start({})).body.item?.execution_id;
+    const other = new Client({ connectionString: connectionStringFor(DB_NAME) });
+    await other.connect();
+    try {
+      await other.query('begin');
+      await other.query('update pilot.intervention_executions set trained_task_context_key = $2 where execution_id = $1', [id, OPEN_FLOOR]);
+      const clearing = write(id, { trained_task_context_key: null });
+      // It has read all it will read and waits for the other write's row.
+      for (let tries = 0; ; tries += 1) {
+        const { rows } = await db.query<{ n: number }>(
+          "select count(*)::int as n from pg_stat_activity where datname = $1 and wait_event_type = 'Lock'", [DB_NAME],
+        );
+        if (rows[0].n > 0) break;
+        if (tries > 200) throw new Error('the clear never waited for the row');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      await other.query('commit');
+      expect((await clearing).status).toBe(200);
+      expect((await rowOf(id)).trained_task_context_key).toBeNull();
+    } finally {
+      await other.end();
+    }
+  });
+
   test('a record form that is out of date is refused, and does not change the setting', async () => {
     const started = await start({ trained_task_context_key: OPEN_SPARRING });
     const id = started.body.item?.execution_id;
@@ -631,6 +671,34 @@ describe('a start sent again with its key', () => {
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ replayed: true, item: { execution_id: first.body.item?.execution_id } });
     expect((await rowOf(first.body.item?.execution_id)).actual_start).toEqual(actual_start);
+  });
+
+  test.each([[0], [null]])('a "now" sent first as %s, then with no time the page can vouch for, is the first one, its start as it was', async (started_ms_ago) => {
+    const request_key = randomUUID();
+    const first = await start({ request_key, started_ms_ago });
+    const { actual_start } = await rowOf(first.body.item?.execution_id);
+    expect(actual_start === null).toBe(started_ms_ago === null);
+    const again = await refused('intervention_executions', () => start({ request_key, started_ms_ago: null }));
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ replayed: true, item: { execution_id: first.body.item?.execution_id } });
+    expect((await rowOf(first.body.item?.execution_id)).actual_start).toEqual(actual_start);
+  });
+
+  test('corrected by another account, it still says whose log the key wrote, in the replay and in the list', async () => {
+    const tap = { request_key: randomUUID() };
+    const first = await start(tap);
+    const corrected = await asSecondCoach(() => correct(first.body.item?.execution_id));
+    expect(corrected.status).toBe(200);
+    const says = {
+      execution_id: corrected.body.item?.execution_id, version: 2, request_key: tap.request_key,
+      recorded_by_account_id: SECOND_COACH, started_by_account_id: COACH,
+    };
+    // The other account's own tap under that key, as a shared tablet can send it.
+    const again = await asSecondCoach(() => refused('intervention_executions', () => start(tap)));
+    expect(again.body).toMatchObject({ replayed: true, item: says });
+    const listed = await executions.GET(new NextRequest(`http://localhost${EXECUTIONS}?athlete_id=${ATHLETE}`));
+    const { items } = (await listed.json()) as { items: Body[] };
+    expect(items.find((item) => item.request_key === tap.request_key)).toMatchObject(says);
   });
 
   test('is answered even when the resend would put its start before the live session', async () => {

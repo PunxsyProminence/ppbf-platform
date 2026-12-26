@@ -38,6 +38,7 @@ import SessionContactLevels, {
 } from '@/components/SessionContactLevels';
 import {
   keepSave,
+  msSinceIfSure,
   prepareSaveQueue,
   readSaveQueue,
   saveQueueAccountConfirmed,
@@ -252,15 +253,16 @@ const LOG_REFUSALS: Readonly<Record<string, string>> = {
     'The intervention was not logged: "Now" fell before this session began. Log it again, or choose "Not answered" for when it started.',
 };
 const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
-/** The most a tap can have waited and still say when it was: the queue counts no further. */
-const TAP_AGE_MAX_MS = 24 * 60 * 60 * 1000;
+/** A "Now" whose time this page could not vouch for (msSinceIfSure): the log is saved, its start is not. */
+const SAVED_WITHOUT_START = 'The intervention was saved without a start time. You can add it on The Work.';
 
-/** What the coach said about the start, as the route takes it. "Now" is the tap, `msAgo` before this send. */
-function startBody(answers: InterventionStart, msAgo: number): Record<string, unknown> {
+/** What the coach said about the start, as the route takes it. "Now" is the tap, `msAgo` before this
+ * send; null when that cannot be vouched for, which stores no start. */
+function startBody(answers: InterventionStart, msAgo: number | null): Record<string, unknown> {
   return {
     ...(answers.setting ? { trained_task_context_key: answers.setting } : {}),
     ...(answers.decisionId ? { decision_id: answers.decisionId } : {}),
-    ...(answers.when === 'now' && msAgo < TAP_AGE_MAX_MS ? { started_ms_ago: msAgo } : {}),
+    ...(answers.when === 'now' ? { started_ms_ago: msAgo } : {}),
     ...(answers.when === 'earlier' ? { actual_start: answers.earlier } : {}),
   };
 }
@@ -314,10 +316,18 @@ type RunExecution = HeldStart & {
   execution_id: string;
   created_at: string;
   recorded_by_account_id?: string;
+  /** Who made the lineage's first record, whoever corrected it since. */
+  started_by_account_id?: string;
   version?: number;
   /** The key that started the record's lineage: a kept log's landed check matches by it. */
   request_key?: string | null;
 };
+/** Whose log a record is. A correction is recorded by its corrector, so an answer that does not say who
+ * started it (a server older than this page) says it only while the record is uncorrected. */
+function startedBy(item: { started_by_account_id?: unknown; recorded_by_account_id?: unknown; version?: unknown } | undefined): string | null {
+  const by = item?.started_by_account_id ?? (item?.version === 1 ? item.recorded_by_account_id : null);
+  return typeof by === 'string' ? by : null;
+}
 /** A ledger that names no request keys (a server older than this page): which log is this tap's cannot be told by key. */
 function namesNoKeys(items: readonly RunExecution[]): boolean {
   return items.length > 0 && items.every((item) => item.request_key === undefined);
@@ -787,15 +797,23 @@ export default function SessionScriptLiveDelivery({
   const [logProtocols, setLogProtocols] = useState<InterventionProtocolOption[]>([]);
   const [logProtocolsState, setLogProtocolsState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
 
+  // The log panel belongs to one account: the queue's generation it was loaded in. A drop (another
+  // account, a sign-out) empties the panel and leaves this null until the account is confirmed; then
+  // everything in it is read again as that account.
+  const [logAccount, setLogAccount] = useState<number | null>(saveQueueGeneration);
   useEffect(() => {
+    if (logAccount === null) return undefined;
+    let gone = false;
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include' });
         if (!response.ok) throw new Error('athletes');
         const payload = (await response.json()) as { items?: InterventionAthleteOption[] };
+        if (gone) return;
         setLogAthletes(payload.items ?? []);
         setLogAthletesState('loaded');
       } catch {
+        if (gone) return;
         setLogAthletes([]);
         setLogAthletesState('unavailable');
       }
@@ -805,16 +823,23 @@ export default function SessionScriptLiveDelivery({
         const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, { credentials: 'include' });
         if (!response.ok) throw new Error('protocols');
         const payload = (await response.json()) as { items?: InterventionProtocolOption[] };
+        if (gone) return;
         setLogProtocols((payload.items ?? []).filter((p) => p.status === 'active'));
         setLogProtocolsState('loaded');
       } catch {
+        if (gone) return;
         setLogProtocols([]);
         setLogProtocolsState('unavailable');
       }
     })();
-  }, []);
+    return () => { gone = true; };
+  }, [logAccount]);
 
   const [logOpen, setLogOpen] = useState(false);
+  // After a drop, ask who is signed in now (asked again if the panel is opened and that is not known yet).
+  useEffect(() => {
+    if (logAccount === null) prepareSaveQueue();
+  }, [logAccount, logOpen]);
   // Read by a kept log's answer: words set in a closed panel would never be seen.
   const logOpenNow = useRef(false);
   useEffect(() => { logOpenNow.current = logOpen; }, [logOpen]);
@@ -839,6 +864,7 @@ export default function SessionScriptLiveDelivery({
     readonly items: readonly (LoggedIntervention & { lineage_id: string })[];
   }>({ runId: initialRun.run_id, failed: false, items: [] });
   const readRunLogs = useCallback(async (signal: AbortSignal) => {
+    if (logAccount === null) return;
     const runId = run.run_id;
     const deadline = new AbortController();
     const stop = () => deadline.abort();
@@ -880,7 +906,7 @@ export default function SessionScriptLiveDelivery({
     setRunLogs((current) => read
       ? { runId, failed: false, items: read }
       : { runId, failed: true, items: current.runId === runId ? current.items : [] });
-  }, [run.run_id]);
+  }, [run.run_id, logAccount]);
   useRereadOnReturn(readRunLogs);
   // Shown: this tablet's own logs of this run that the read has not returned yet, then the server's.
   // One record once: matched by its id, and by its lineage (a corrected log keeps the first id there).
@@ -973,9 +999,12 @@ export default function SessionScriptLiveDelivery({
       // The record this log was answered with is an earlier tap's, or lacks something this one said.
       let answersDropped = false;
       let keyUnread = false;
+      // A send of this "Now" went without its time; and the record it was answered with holds none.
+      let startDropped = false;
+      let savedWithoutStart = false;
       const offPanel = () => !onPage.current || finishKeptNow.current || !logOpenNow.current;
       let refusal: { error?: string; code?: string } = {};
-      let landedItem: { execution_id: string; created_at: string } | null = null;
+      let landedItem: RunExecution | null = null;
       // Who sent it last, and under which key.
       let sent: { by: string; key: string } | null = null;
       const label = `Intervention log: ${protocolTitle}`;
@@ -994,8 +1023,9 @@ export default function SessionScriptLiveDelivery({
       return {
         // No athlete name: the line can outlive the log panel on a shared floor screen.
         label,
-        send: ({ signal, requestKey, madeByAccountId, msSinceMade, first }) => {
+        send: ({ signal, requestKey, madeByAccountId, msSinceMadeIfSure, first }) => {
           firstSend = first;
+          if (answers.when === 'now' && msSinceMadeIfSure === null) startDropped = true;
           let key = requestKey;
           if (pairKey) {
             const owner = pairKeyAccounts.current.get(pairKey);
@@ -1020,14 +1050,14 @@ export default function SessionScriptLiveDelivery({
               // retry after today's "Try again", is the same log, never a second one.
               request_key: key,
               made_by_account_id: madeByAccountId,
-              ...startBody(answers, msSinceMade),
+              ...startBody(answers, msSinceMadeIfSure),
             }),
             signal,
           });
         },
         answerOf: async (response) => {
           const payload = (await response.clone().json().catch(() => ({}))) as {
-            item?: HeldStart & { recorded_by_account_id?: unknown; version?: unknown };
+            item?: HeldStart & { recorded_by_account_id?: unknown; started_by_account_id?: unknown; version?: unknown };
             replayed?: unknown;
             error?: string;
             code?: string;
@@ -1043,9 +1073,9 @@ export default function SessionScriptLiveDelivery({
                 typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(10_000) : undefined,
               );
               keyUnread = held === null;
-              const first = held?.find((item) => item.request_key === pairKey);
-              if (first?.version === 1 && typeof first.recorded_by_account_id === 'string' && first.recorded_by_account_id !== sent.by) {
-                pairKeyAccounts.current.set(pairKey, first.recorded_by_account_id);
+              const owner = startedBy(held?.find((item) => item.request_key === pairKey));
+              if (owner !== null && owner !== sent.by) {
+                pairKeyAccounts.current.set(pairKey, owner);
                 return 'unknown';
               }
             }
@@ -1053,12 +1083,10 @@ export default function SessionScriptLiveDelivery({
           }
           // The pair's key wrote another account's log (a key first sent on today's path, then someone
           // else signed in): this log is not written. The key is theirs; this one goes again under its own.
-          // Only an uncorrected record names who wrote it: a correction is recorded by the corrector, so
-          // a corrected replay counts as this log, as before (never a second one).
-          const recordedBy = payload.item?.recorded_by_account_id;
-          if (response.ok && payload.replayed === true && pairKey && sent?.key === pairKey && payload.item?.version === 1
-            && typeof recordedBy === 'string' && recordedBy !== sent.by) {
-            pairKeyAccounts.current.set(pairKey, recordedBy);
+          // Whose it is is who started it, whoever has corrected it since (startedBy).
+          const owner = startedBy(payload.item);
+          if (response.ok && payload.replayed === true && pairKey && sent?.key === pairKey && owner !== null && owner !== sent.by) {
+            pairKeyAccounts.current.set(pairKey, owner);
             return 'unknown';
           }
           if (!response.ok || !payload.item) return 'unknown';
@@ -1067,7 +1095,9 @@ export default function SessionScriptLiveDelivery({
             if (lander === undefined) keyLanders.current.set(sent.key, resolved);
             // "Now" is not compared by the server, so an earlier tap may have given another start.
             const earlierTap = firstSend || (lander !== undefined && lander !== resolved);
-            answersDropped = payload.replayed === true && ((earlierTap && answers.when === 'now') || answersMissing(payload.item, answers));
+            savedWithoutStart = startDropped && !payload.item.actual_start;
+            answersDropped = payload.replayed === true && ((earlierTap && answers.when === 'now')
+              || answersMissing(payload.item, savedWithoutStart ? { ...answers, when: '' } : answers));
           }
           return 'saved';
         },
@@ -1081,10 +1111,9 @@ export default function SessionScriptLiveDelivery({
           if (refusal.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') return false;
           const after = await readRunExecutions(athleteId, protocolId, signal);
           if (after === null || namesNoKeys(after)) return null;
-          // Another account's uncorrected log under a shared pair key (first sent on today's path) is
-          // not this one.
-          landedItem = after.find((item) => item.request_key === last.key
-            && (item.version !== 1 || item.recorded_by_account_id === last.by)) ?? null;
+          // Another account's log under a shared pair key (first sent on today's path) is not this one.
+          landedItem = after.find((item) => item.request_key === last.key && (startedBy(item) ?? last.by) === last.by) ?? null;
+          savedWithoutStart = startDropped && landedItem !== null && !landedItem.actual_start;
           return landedItem !== null;
         },
         onSaved: (response) => {
@@ -1095,9 +1124,10 @@ export default function SessionScriptLiveDelivery({
               : landedItem;
             if (item) showLogged(item);
           })();
-          if (!answersDropped) return undefined;
-          if (offPanel()) return alreadyLogged(protocolTitle, null);
-          setLogError(alreadyLogged(protocolTitle, athleteName));
+          const words = (name: string | null) => (answersDropped ? alreadyLogged(protocolTitle, name) : SAVED_WITHOUT_START);
+          if (!answersDropped && !savedWithoutStart) return undefined;
+          if (offPanel()) return words(null);
+          setLogError(words(athleteName));
           return undefined;
         },
         // Refused: said in the log panel, where the coach tapped.
@@ -1132,7 +1162,7 @@ export default function SessionScriptLiveDelivery({
       setLogError('Say when it started, or pick another answer for when.');
       return;
     }
-    const tappedAt = performance.now();
+    const tapped = { perf: performance.now(), wall: Date.now() };
     // The next log is answered afresh; one given while this log was on its way is for it, and stays.
     const clearChoices = () => {
       setLogProtocolId('');
@@ -1148,8 +1178,11 @@ export default function SessionScriptLiveDelivery({
     const requestKey = keys.get(pair) ?? null;
     const athleteName = logAthletes.find((a) => a.athlete_id === logAthleteId)?.full_name ?? logAthleteId;
     const protocolTitle = logProtocols.find((p) => p.protocol_id === logProtocolId)?.title ?? logProtocolId;
+    // An answer that comes after a drop is for whoever tapped, not for whoever is here now.
+    let madeIn = saveQueueGeneration();
     const showLogged = (item: { execution_id: string; created_at: string }) => {
       keys.delete(pair);
+      if (saveQueueGeneration() !== madeIn) return;
       setLoggedInterventions((items) => [
         { execution_id: item.execution_id, run_id: run.run_id, athlete_name: athleteName, protocol_title: protocolTitle, created_at: item.created_at },
         ...items,
@@ -1174,6 +1207,8 @@ export default function SessionScriptLiveDelivery({
         clearChoices();
         return;
       }
+      madeIn = saveQueueGeneration();
+      const say = (words: string) => { if (saveQueueGeneration() === madeIn) setLogError(words); };
       // Today's way. The "before" picture, so a lost answer can be checked against it afterwards: an
       // earlier log of the same pair in this run (from before a reload, say) must not read as this
       // one. A failed read never stops the log, and a slow one holds it back three seconds at most.
@@ -1182,6 +1217,8 @@ export default function SessionScriptLiveDelivery({
         logProtocolId,
         typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(3000) : undefined,
       );
+      const msAgo = msSinceIfSure(tapped.perf, tapped.wall);
+      const startDropped = logStart.when === 'now' && msAgo === null;
       try {
         const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
           method: 'POST',
@@ -1195,7 +1232,7 @@ export default function SessionScriptLiveDelivery({
             protocol_id: logProtocolId,
             session_run_id: run.run_id,
             ...(requestKey ? { request_key: requestKey } : {}),
-            ...startBody(logStart, Math.round(performance.now() - tappedAt)),
+            ...startBody(logStart, msAgo),
           }),
         });
         const payload = (await response.json().catch(() => ({}))) as {
@@ -1207,14 +1244,14 @@ export default function SessionScriptLiveDelivery({
         if (response.ok && payload.item) {
           showLogged(payload.item);
           if (payload.replayed === true && (logStart.when === 'now' || answersMissing(payload.item, logStart))) {
-            setLogError(alreadyLogged(protocolTitle, athleteName));
-          }
+            say(alreadyLogged(protocolTitle, athleteName));
+          } else if (startDropped && !payload.item.actual_start) say(SAVED_WITHOUT_START);
           return;
         }
         if (isRefusal(response.status)) {
           const reused = payload.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED';
           if (reused) keys.delete(pair);
-          setLogError(reused
+          say(reused
             ? alreadyLogged(protocolTitle, athleteName)
             : refusalWords({ error: payload.error, status: response.status }, LOG_REFUSALS, 'The intervention was not logged. Try again.'));
           return;
@@ -1224,7 +1261,7 @@ export default function SessionScriptLiveDelivery({
       }
       const after = await readRunExecutions(logAthleteId, logProtocolId);
       if (after === null) {
-        setLogError(LOG_UNCHECKED);
+        say(LOG_UNCHECKED);
         return;
       }
       // A tap that sent a key is matched by it alone (OVERWATCH 7158257725): another tab's tap of the
@@ -1237,16 +1274,18 @@ export default function SessionScriptLiveDelivery({
         ? after.filter((item) => item.request_key === requestKey)
         : after.filter((item) => !known.has(item.execution_id));
       if (fresh.length === 0) {
-        setLogError(LOG_NOT_SAVED);
+        say(LOG_NOT_SAVED);
         return;
       }
       // Without the before picture, a record this screen did not log cannot be placed (by key it can).
       if (!byKey && before === null) {
-        setLogError(LOG_UNCHECKED);
+        say(LOG_UNCHECKED);
         return;
       }
       showLogged(fresh[0]);
-      setLogError(answersMissing(fresh[0], logStart) ? alreadyLogged(protocolTitle, athleteName) : LOG_SAVED);
+      const savedWithoutStart = startDropped && !fresh[0].actual_start;
+      if (answersMissing(fresh[0], savedWithoutStart ? { ...logStart, when: '' } : logStart)) say(alreadyLogged(protocolTitle, athleteName));
+      else say(savedWithoutStart ? SAVED_WITHOUT_START : LOG_SAVED);
     } finally {
       setLogBusy(false);
     }
@@ -1727,10 +1766,22 @@ export default function SessionScriptLiveDelivery({
     let seen = saveQueueGeneration();
     return subscribeSaveQueue(() => {
       setAccountConfirmed(saveQueueAccountConfirmed());
+      if (saveQueueAccountConfirmed()) setLogAccount((loadedIn) => loadedIn ?? saveQueueGeneration());
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
-      // What the last person said about a log's start, the decision they picked included, goes too.
+      // The log panel goes too: what the last person picked and said, the lists read for them (the
+      // decisions with the fields' own key), what they logged, and any words left there.
+      setLogAccount(null);
+      setLogAthletes([]);
+      setLogAthletesState('loading');
+      setLogProtocols([]);
+      setLogProtocolsState('loading');
+      setLogAthleteId('');
+      setLogProtocolId('');
       setLogStart(START_UNANSWERED);
+      setLogError('');
+      setLoggedInterventions([]);
+      setRunLogs((current) => ({ ...current, failed: false, items: [] }));
       if (!notesInForm.current) return;
       notesInForm.current = false;
       notesNow.current = NO_NOTES;
@@ -2372,7 +2423,7 @@ export default function SessionScriptLiveDelivery({
             )}
             {logAthletesState !== 'unavailable' && logProtocolsState !== 'unavailable' && (
               <div className="grid grid-cols-1 items-end gap-[var(--s3)] md:grid-cols-2 [&>*]:min-w-0">
-                <InterventionStartFields idPrefix="log" floor athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
+                <InterventionStartFields key={logAccount} idPrefix="log" floor athleteId={logAthleteId} value={logStart} onChange={setLogStart} />
               </div>
             )}
 

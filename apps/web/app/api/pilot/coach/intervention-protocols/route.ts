@@ -7,7 +7,7 @@ import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/
 import {
   exposureShapeError,
   createProtocol,
-  getProtocol,
+  getProtocolAthlete,
   listProtocols,
   listProtocolVersions,
   reviseProtocol,
@@ -141,7 +141,7 @@ export async function PATCH(request: NextRequest) {
     // the protocol and, when it is athlete-specific, run its athlete through
     // the same central gate before either action. An org-wide protocol
     // (athlete_id null) stays staff-authorized, as it is on read.
-    const target = await getProtocol(principal.organizationId, protocolId);
+    const target = await getProtocolAthlete(principal.organizationId, protocolId);
     if (!target) return hiddenNotFound();
     if (target.athlete_id) await assertActorCanAccessAthlete(principal, target.athlete_id);
 

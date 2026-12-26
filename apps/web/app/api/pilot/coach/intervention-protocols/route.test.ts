@@ -8,7 +8,7 @@ import {
   createProtocol,
   listProtocols,
   listProtocolVersions,
-  getProtocol,
+  getProtocolAthlete,
   reviseProtocol,
   retireProtocol,
 } from '@/src/server/pilot/interventionProtocols';
@@ -37,7 +37,7 @@ jest.mock('@/src/server/pilot/interventionProtocols', () => {
     createProtocol: jest.fn(),
     listProtocols: jest.fn(),
     listProtocolVersions: jest.fn(),
-    getProtocol: jest.fn(),
+    getProtocolAthlete: jest.fn(),
     reviseProtocol: jest.fn(),
     retireProtocol: jest.fn(),
   };
@@ -51,7 +51,7 @@ const mockListVersions = listProtocolVersions as jest.Mock;
 const mockCreate = createProtocol as jest.Mock;
 const mockRevise = reviseProtocol as jest.Mock;
 const mockRetire = retireProtocol as jest.Mock;
-const mockGetProtocol = getProtocol as jest.Mock;
+const mockGetProtocol = getProtocolAthlete as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 
 // The athlete gate is permissive by default so each test states its own
