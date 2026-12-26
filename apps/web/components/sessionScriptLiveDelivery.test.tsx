@@ -5012,7 +5012,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       await wait(0);
       expect(logPostCalls(fetchMock)).toHaveLength(0);
       expect(screen.getByLabelText('Athlete')).toBeVisible();
-      expect(screen.getByRole('alert')).toHaveTextContent('Check The Work before logging it again.');
+      expect(screen.getByRole('alert')).toHaveTextContent('The intervention was not logged: the sign-in on this page changed. Log it again.');
     });
 
     it('two people on a page that never learns who is signed in: the first one\'s record, found after the second one\'s lost answer, is not called theirs', async () => {
