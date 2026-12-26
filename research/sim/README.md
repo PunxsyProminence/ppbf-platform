@@ -158,6 +158,22 @@ outcome adapter (`gapOutcome.ts`, D8) picks for Rule 7 on made-up 3-a-week serie
 `apps/web/src/server/pilot/gapOutcome.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alone.
 
+## Golden vectors for the pattern tiers (Track A of the replay)
+
+`ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
+which readings count, which coach pairs are calibrated, and what each tier still needs
+(`patterns/fromStore.ts`, `evidence.ts`, `episodes.ts`, `inference/reliability.ts`, `tiers.ts`), with
+the review point of `knowledgeLadderWriter.ts`. `golden/pattern_tiers.json` holds the vectors, one
+case to a line, and allows no tolerance. Regenerate, then run the Python tests:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/patterns/patternTiersGolden
+```
+
+Not copied: the check that a stored bar has its kind's shape, and `placementReadings`, which only the
+held lesson path passes. Fake ids must share one lower-case form, because the app orders readings with
+`localeCompare` and the twin by code point.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
