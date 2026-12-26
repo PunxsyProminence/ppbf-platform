@@ -135,7 +135,14 @@ export async function run() {
   );
   const sql = await fs.readFile(migrationPath, 'utf8');
   const client = new Client({ connectionString, ssl: sslConfig() });
-  await client.connect();
+  // A connection lost mid-run also rejects the waiting query, which is what gets
+  // reported; without a listener Node would print the driver's error and stack.
+  client.on('error', () => {});
+  try {
+    await client.connect();
+  } catch (error) {
+    throw new MigrationRefusal(`GOAL_REQUEST_KEY_CONNECT_FAILED (${sqlState(error)})`);
+  }
   try {
     const attempts = await applyMigrationWithRetry(client, sql, {
       onRetry: (attempt, error) => console.error(`lock busy on attempt ${attempt} of ${LOCK_RETRY.attempts}, nothing applied, retrying (${sqlState(error)})`),

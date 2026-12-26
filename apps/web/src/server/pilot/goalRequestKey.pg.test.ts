@@ -845,10 +845,31 @@ describe('goal request key migration', () => {
 
     // PostgreSQL's own words here would be: database "goalkey_absent" does not exist.
     const absent = await runCli(connectionStringFor('goalkey_absent'), 'goalkey_absent');
-    expect(absent).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nGOAL_REQUEST_KEY_APPLY_FAILED (SQLSTATE 3D000)\n' });
+    expect(absent).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nGOAL_REQUEST_KEY_CONNECT_FAILED (SQLSTATE 3D000)\n' });
 
     const elsewhere = await runCli(connectionStringFor('goalkey_cli'), 'another_database');
     expect(elsewhere).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nPOSTGRES_TARGET_MISMATCH\n' });
+  });
+
+  test('a connection cut while the runner waits is reported the same way, with no driver text or stack', async () => {
+    const holder = await freshDatabase('goalkey_cut');
+    try {
+      await holder.query('begin');
+      await holder.query('lock table pilot.goals in access share mode');
+      const run = runCli(connectionStringFor('goalkey_cut'), 'goalkey_cut');
+      let cut = 0;
+      for (let i = 0; i < 300 && cut === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        cut = (await moduleClient.query(
+          `select pg_terminate_backend(pid) from pg_stat_activity
+            where datname = 'goalkey_cut' and wait_event_type = 'Lock' and pid <> pg_backend_pid()`,
+        )).rows.length;
+      }
+      expect(cut).toBe(1);
+      expect(await run).toEqual({ code: 1, output: 'PILOT GOAL REQUEST KEY MIGRATION FAIL\nGOAL_REQUEST_KEY_APPLY_FAILED (SQLSTATE 57P01)\n' });
+    } finally {
+      await holder.end();
+    }
   });
 
   test('a failure this runner did not word is never printed in its own words', () => {
