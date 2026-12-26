@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     await assertActorCanAccessAthlete(principal, athleteId);
 
     const items = await listMentorshipsForAthlete(principal.organizationId, athleteId);
-    // F-11: the whole row (both children's ids, the coach's note) goes only to
+    // F-11: the whole row (both children's ids and names, the note) goes only to
     // the staff who make pairings. Every other caller admitted above -- athlete
     // and parent -- gets toFamilyMentorship. The role is the session's, never
     // anything in the request.
@@ -76,9 +76,9 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing mentor_athlete_id or mentee_athlete_id');
     }
 
-    // BOTH ends are authorized separately. A pairing puts each person's name on
-    // the other's screen, so entitlement to one of them is not entitlement to
-    // publish the other.
+    // BOTH ends are authorized separately. A pairing shows on both children's
+    // screens, so entitlement to one of them is not entitlement to pair the
+    // other.
     await assertActorCanAccessAthlete(principal, mentorAthleteId);
     await assertActorCanAccessAthlete(principal, menteeAthleteId);
 

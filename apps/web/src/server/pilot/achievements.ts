@@ -872,10 +872,13 @@ export async function listMentorshipsForAthlete(
  * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
  * athlete is denied other athlete records, a parent unrelated ones). So the
  * other child's athlete id is not sent, and neither is the coach's note on the
- * pairing. The names and dates stay: the screen shows them, and whether the
- * other child's full name should stay is a question with the owner. The asked-
- * about child's own id stays in whichever column is theirs, which is how the
- * screen tells which side of the pairing it is on.
+ * pairing. The other child's name is sent as null, whatever is recorded:
+ * pilot.athletes keeps one full_name, which cannot say which word is the first
+ * name, so no short form is worked out from it. Jason 2026-12-26: until staff
+ * confirm a name for other families, "families see 'your partner' with no
+ * name". The dates stay. The asked-about child's own name stays, and their own
+ * id in whichever column is theirs, which is how the screen tells which side
+ * of the pairing it is on.
  *
  * Named fields, never a spread (the contract familyRecordView.ts states): a
  * column a later change adds to the row reaches a family only if it is
@@ -884,9 +887,9 @@ export async function listMentorshipsForAthlete(
 export interface FamilyMentorship {
   mentorship_id: string;
   mentor_athlete_id: string | null;
-  mentor_name: string;
+  mentor_name: string | null;
   mentee_athlete_id: string | null;
-  mentee_name: string;
+  mentee_name: string | null;
   started_on: string;
   ended_on: string | null;
   note: null;
@@ -896,9 +899,9 @@ export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMe
   return {
     mentorship_id: row.mentorship_id,
     mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
-    mentor_name: row.mentor_name,
+    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : null,
     mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
-    mentee_name: row.mentee_name,
+    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : null,
     started_on: row.started_on,
     ended_on: row.ended_on,
     note: null,

@@ -125,7 +125,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
     {
       mentorship_id: 'm-1',
       mentor_athlete_id: 'ath-other-1',
-      mentor_name: 'Mentor Example',
+      mentor_name: 'Mentor Sampleton',
       mentee_athlete_id: 'ath-own',
       mentee_name: 'Own Example',
       started_on: '2026-11-01',
@@ -138,7 +138,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       mentor_athlete_id: 'ath-own',
       mentor_name: 'Own Example',
       mentee_athlete_id: 'ath-other-2',
-      mentee_name: 'Mentee Example',
+      mentee_name: 'Mentee Fixturely',
       started_on: '2026-10-01',
       ended_on: '2026-11-15',
       note: 'coach note two',
@@ -175,12 +175,16 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       for (const withheld of ['ath-other-1', 'ath-other-2', 'coach note one', 'coach note two', 'acct-made-up-coach']) {
         expect(text).not.toContain(withheld);
       }
+      // No word of the other child's recorded name either (Jason 2026-12-26).
+      for (const withheld of ['Mentor', 'Sampleton', 'Mentee', 'Fixturely']) {
+        expect(text).not.toContain(withheld);
+      }
       const { items } = JSON.parse(text);
       expect(items).toStrictEqual([
         {
           mentorship_id: 'm-1',
           mentor_athlete_id: null,
-          mentor_name: 'Mentor Example',
+          mentor_name: null,
           mentee_athlete_id: 'ath-own',
           mentee_name: 'Own Example',
           started_on: '2026-11-01',
@@ -192,7 +196,7 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
           mentor_athlete_id: 'ath-own',
           mentor_name: 'Own Example',
           mentee_athlete_id: null,
-          mentee_name: 'Mentee Example',
+          mentee_name: null,
           started_on: '2026-10-01',
           ended_on: '2026-11-15',
           note: null,
@@ -210,6 +214,30 @@ describe('GET /api/pilot/achievements/mentorships (audit F-11)', () => {
       const text = await (await read('athlete_id=ath-own&role=coach')).text();
       expect(text).not.toContain('ath-other-1');
       expect(text).not.toContain('coach note one');
+      expect(text).not.toContain('Sampleton');
+    });
+
+    // ChatGPT F1 (comment 8053922030 on #3010): one text field cannot say which
+    // word is the first name, so no shape of recorded name gives a family one.
+    test.each([
+      ['first name first', 'Rowan Sampleton'],
+      ['surname first, no comma', 'Sampleton Rowan'],
+      ['surname first with a comma', 'Sampleton, Rowan'],
+      ['no space', 'RowanSampleton Lee'],
+      ['one word', 'Sampleton'],
+      ['an email stored as the name', 'rowan.sampleton@example.test'],
+      ['no name', ''],
+    ])('%s: the other child is sent as null, on either side', async (_case, recorded) => {
+      as(role);
+      mockList.mockResolvedValue([
+        { ...ROWS[0], mentor_name: recorded },
+        { ...ROWS[1], mentee_name: recorded },
+      ]);
+      const text = await (await read()).text();
+      const { items } = JSON.parse(text);
+      expect(items.map((link: { mentor_name: string | null; mentee_name: string | null }) => [link.mentor_name, link.mentee_name]))
+        .toEqual([[null, 'Own Example'], ['Own Example', null]]);
+      expect(text).not.toMatch(/rowan|sampleton/i);
     });
   });
 
