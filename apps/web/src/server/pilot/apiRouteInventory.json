@@ -8000,7 +8000,7 @@
     "id": "app/api/pilot/coach/intervention-executions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/intervention-executions",
-    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete; accessibleAthleteIds for a request key that names another athlete's record",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -8012,14 +8012,15 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; audited.",
+    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; a request key that names another athlete's record is not found unless accessibleAthleteIds admits that athlete; audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete"
+        "assertActorCanAccessAthlete",
+        "accessibleAthleteIds"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
@@ -14880,7 +14881,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions. Reads one athlete decisions.",
+    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions, or before listDecisionTimes for details=none (the class screen: id, time and status only). Reads one athlete decisions.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14910,7 +14911,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:48 requireRole; :60 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
+    "notes": "decisions/route.ts:57 requireRole; :69 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

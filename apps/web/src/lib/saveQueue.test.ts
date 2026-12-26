@@ -6,9 +6,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { SIGNED_OUT_KEY, writeGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
+import { announceSessionChange } from '@/src/lib/sessionChanged';
 
 import {
+  CLOCKS_AGREE_MS,
+  msSinceIfSure,
   ANSWER_WAIT_MS,
   KEEP_WAIT_MS,
   RESEND_MS,
@@ -18,6 +21,11 @@ import {
   readSaveQueue,
   resetSaveQueueForTests,
   saveQueueAccountConfirmed,
+  saveQueueAccountId,
+  saveQueueAccountInDoubt,
+  saveQueueGeneration,
+  saveQueueHoldsAccount,
+  subscribeSaveQueue,
   type KeptSave,
   type SaveAnswer,
   type SendContext,
@@ -121,6 +129,93 @@ afterEach(() => {
   resetSaveQueueForTests();
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+
+describe('whose a save is, and whether the account is in doubt', () => {
+  test('a save picked under an account that changes before it is kept is not kept as the next one; without that word it is', async () => {
+    await settle();
+    const picked = saveQueueGeneration();
+    sessionAccount = 'acct-b';
+    window.dispatchEvent(new Event('focus'));
+    const { save } = scriptedSave('Log', [answer(200)]);
+    const plain = scriptedSave('Pause', [answer(200)]);
+    const asked = [keepSave(save, () => saveQueueGeneration() === picked), keepSave(plain.save)];
+    await settle();
+    await expect(Promise.all(asked)).resolves.toEqual(['not_kept', 'kept']);
+    expect(save.send).not.toHaveBeenCalled();
+    expect(plain.contexts[0].madeByAccountId).toBe('acct-b');
+    expect(saveQueueAccountId()).toBe('acct-b');
+  });
+
+  test('in doubt after a notice that the sign-in may be changing, until the account is confirmed; not for the same session written again, a return, or a check that fails', async () => {
+    await settle();
+    sessionAccount = 'unreachable';
+    for (const happens of [() => window.dispatchEvent(new Event('focus')), () => { createPersistentRoleSession('coach'); }]) {
+      happens();
+      await settle();
+      await jest.advanceTimersByTimeAsync(RESEND_MS);
+      expect([saveQueueHoldsAccount(), saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([true, false, false]);
+    }
+    const heard = jest.fn();
+    const stop = subscribeSaveQueue(() => heard(saveQueueAccountInDoubt()));
+    announceSessionChange();
+    expect(heard).toHaveBeenLastCalledWith(true);
+    stop();
+    // Neither a failed check nor the gate's own write takes the doubt away: only the answer does.
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    createPersistentRoleSession('coach');
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    sessionAccount = 'acct-a';
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect([saveQueueAccountConfirmed(), saveQueueAccountInDoubt()]).toEqual([true, false]);
+  });
+
+  test('a failed check before a resend sends nothing: the save stays kept, and goes once a check passes', async () => {
+    await settle();
+    const { save, contexts } = scriptedSave('Log', ['throw', answer(200)]);
+    await keepSave(save);
+    await settle();
+    expect(save.send).toHaveBeenCalledTimes(1);
+    sessionAccount = 'unreachable';
+    await jest.advanceTimersByTimeAsync(RESEND_MS * 3);
+    expect(save.send).toHaveBeenCalledTimes(1);
+    expect(readSaveQueue().waiting).toEqual(['Log']);
+    sessionAccount = 'acct-a';
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(save.send).toHaveBeenCalledTimes(2);
+    expect(contexts[1].madeByAccountId).toBe('acct-a');
+  });
+
+  test('on a page that has confirmed nobody, the sign-in mark another tab writes is asked about at once, any other stored thing is not', async () => {
+    resetSaveQueueForTests();
+    sessionAccount = 'unreachable';
+    prepareSaveQueue();
+    await settle();
+    const asked = sessionCalls;
+    window.dispatchEvent(new StorageEvent('storage', { key: 'something.else' }));
+    expect(sessionCalls).toBe(asked);
+    window.dispatchEvent(new StorageEvent('storage', { key: SIGNED_OUT_KEY }));
+    await settle();
+    expect(sessionCalls).toBe(asked + 1);
+  });
+
+  test('a doubt whose answer cannot be used, on a page that never knew the account, is asked again by itself', async () => {
+    resetSaveQueueForTests();
+    sessionAccount = 'hang';
+    announceSessionChange();
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    writeGymTabletSignedOutAt(Date.now());
+    sessionAccount = 'acct-a';
+    releaseSession!('acct-a');
+    await settle();
+    expect(saveQueueAccountInDoubt()).toBe(true);
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(saveQueueAccountInDoubt()).toBe(false);
+  });
 });
 
 describe('a save that fails on a flaky connection is kept and resent until it lands', () => {
@@ -250,6 +345,20 @@ describe('a save that fails on a flaky connection is kept and resent until it la
     window.dispatchEvent(new Event('online'));
     await settle();
     expect(contexts[contexts.length - 1].msSinceMade).toBe(24 * 60 * 60 * 1000);
+  });
+
+  test.each([
+    ['in step', 90_000, 90_000, 90_000],
+    ['apart by as much as is believed', 90_000, 90_000 + CLOCKS_AGREE_MS, 90_000 + CLOCKS_AGREE_MS],
+    ['the wall clock set forward', 90_000, 90_001 + CLOCKS_AGREE_MS, null],
+    ['the wall clock set back', 90_001 + CLOCKS_AGREE_MS, 90_000, null],
+    ['the steady clock stopped (a sleeping tablet)', 0, 90_000, null],
+    ['a day, less a millisecond', DAY - 1, DAY - 1, DAY - 1],
+    ['a whole day', DAY, DAY, null],
+  ])('msSinceIfSure, the clocks %s', (_what, steady, wall, expected) => {
+    jest.spyOn(performance, 'now').mockReturnValue(1_000 + steady);
+    jest.spyOn(Date, 'now').mockReturnValue(5_000 + wall);
+    expect(msSinceIfSure(1_000, 5_000)).toBe(expected);
   });
 });
 

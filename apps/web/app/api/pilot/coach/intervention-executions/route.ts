@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { accessibleAthleteIds, assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { parseInstantAsGymTime } from '@/src/lib/gymTime';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { refuseSaveMadeByAnotherAccount } from '@/src/server/pilot/queuedSaveAccount';
@@ -10,11 +11,12 @@ import {
   adherenceError,
   closeExecution,
   correctExecution,
-  getExecution,
+  getExecutionAthlete,
   listExecutions,
   recordExecutionFacts,
   startExecution,
   trainedContextError,
+  trainedSettingError,
   type AdherenceState,
   type ExecutionFactsInput,
   type TrainedContext,
@@ -64,7 +66,61 @@ function readRequestKey(raw: unknown): string | null {
   return raw;
 }
 
+// WHEN IT STARTED, AND ON WHICH CLOCK. A start is either
+//   "now":     started_ms_ago, the whole milliseconds since the coach's tap, taken off THE WEB SERVER'S
+//              CLOCK here (Date.now()). Not the tablet's clock, which can be wrong, and not the
+//              database's: a behaviour report with no given time is stamped on the web server's
+//              clock too (behaviourObservations.ts), and the lesson engine sorts those reports into
+//              before and after this start (App Overwatch, comment 8071569751 on #3013). A log kept
+//              while the wifi was down still gets its tap's time. The limit is the here tap's own.
+//              started_ms_ago sent as null is a "now" whose time the page cannot vouch for (its clocks
+//              disagree, or the tap is a day old): no start is stored, and a resend is the same tap.
+//   "earlier": actual_start, a date and time the coach typed; with no zone it is the gym's time.
+// Neither is "not said": no start is stored, and a write to an existing record keeps the one it has.
+const STARTED_MS_AGO_MAX = 24 * 60 * 60 * 1000;
+const DATE_AND_TIME = /^(\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
+
+/** A typed date and time: the gym's when it names no zone. */
+function readInstant(raw: unknown, field: string): Date | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  // The date and time alone are read first: with a zone on it, new Date would turn February 30 into March 2.
+  const written = DATE_AND_TIME.exec(text)?.[1];
+  const instant = written && parseInstantAsGymTime(written) ? parseInstantAsGymTime(text) : null;
+  if (!instant) throw new ValidationError(`${field} must be a date and time.`);
+  return instant;
+}
+
+function readActualStart(raw: unknown): string | undefined {
+  const instant = readInstant(raw, 'actual_start');
+  if (instant && instant.getTime() > Date.now()) throw new ValidationError('The start time is in the future.');
+  return instant?.toISOString();
+}
+
+function readStart(body: Record<string, unknown>): { actualStart: string | null; startIsMeasured: boolean } {
+  const typed = readActualStart(body.actual_start);
+  const ago = body.started_ms_ago;
+  if (ago === undefined || ago === null) {
+    return { actualStart: typed ?? null, startIsMeasured: ago === null && typed === undefined };
+  }
+  if (typed !== undefined) throw new ValidationError('Send started_ms_ago or actual_start, not both.');
+  if (typeof ago !== 'number' || !Number.isSafeInteger(ago) || ago < 0 || ago > STARTED_MS_AGO_MAX) {
+    throw new ValidationError(`started_ms_ago must be a whole number from 0 to ${STARTED_MS_AGO_MAX}.`);
+  }
+  return { actualStart: new Date(Date.now() - ago).toISOString(), startIsMeasured: true };
+}
+
+/** The trained setting as sent: undefined when left out, null for "not answered". */
+function readTrainedSetting(body: Record<string, unknown>): string | null | undefined {
+  const problem = trainedSettingError(body.trained_task_context_key);
+  if (problem) throw new ValidationError(problem);
+  return body.trained_task_context_key as string | null | undefined;
+}
+
 function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
+  if (body.started_ms_ago !== undefined && body.started_ms_ago !== null) {
+    throw new ValidationError('started_ms_ago is only for starting an intervention. Send actual_start.');
+  }
   const exposure = body.actual_exposure as Record<string, number> | undefined;
   const exposureError = exposureShapeError(exposure);
   if (exposureError) throw new ValidationError(exposureError.replace('intended_exposure', 'actual_exposure'));
@@ -86,7 +142,8 @@ function parseFacts(body: Record<string, unknown>): ExecutionFactsInput {
     deviations: optionalString(body.deviations),
     deviationReason: optionalString(body.deviation_reason),
     notes: optionalString(body.notes),
-    actualStart: optionalString(body.actual_start),
+    actualStart: readActualStart(body.actual_start),
+    trainedTaskContextKey: readTrainedSetting(body),
   };
 }
 
@@ -136,14 +193,19 @@ export async function POST(request: NextRequest) {
       decisionId: optionalString(body.decision_id)?.trim() || null,
       sessionRunId: optionalString(body.session_run_id)?.trim() || null,
       plannedStart: optionalString(body.planned_start) || null,
-      actualStart: optionalString(body.actual_start) || null,
+      ...readStart(body),
+      trainedTaskContextKey: readTrainedSetting(body) ?? null,
       recordedByAccountId: principal.accountId,
       requestKey,
+      maySeeAthlete: async (id) => (await accessibleAthleteIds(principal, [id])).has(id),
     });
 
     if (!started) return hiddenNotFound();
     const { replayed, ...item } = started;
-    if (replayed) return NextResponse.json({ item, replayed: true });
+    if (replayed) {
+      // replayed_own: a screen that does not know its own account still learns whose log the key wrote.
+      return NextResponse.json({ item, replayed: true, replayed_own: item.started_by_account_id === principal.accountId });
+    }
     await writePilotAuditEvent({
       event_type: 'create',
       actor_account_id: principal.accountId,
@@ -180,9 +242,9 @@ export async function PATCH(request: NextRequest) {
     // (org, execution_id) with no athlete predicate, and correct supersedes by
     // lineage, so the org scope alone was the only barrier. Resolve the
     // execution's athlete and run it through the same central gate before any
-    // action. A hidden-not-found (not a 403) for an id in another org keeps
+    // action, reading nothing else of the record first. A hidden-not-found (not a 403) for an id in another org keeps
     // this from being an existence oracle, matching the reads.
-    const target = await getExecution(principal.organizationId, executionId);
+    const target = await getExecutionAthlete(principal.organizationId, executionId);
     if (!target) return hiddenNotFound();
     await assertActorCanAccessAthlete(principal, target.athlete_id);
 
@@ -227,7 +289,7 @@ export async function PATCH(request: NextRequest) {
         executionId,
         outcome,
         stopChangeReason,
-        actualEnd: optionalString(body.actual_end) || null,
+        actualEnd: readInstant(body.actual_end, 'actual_end')?.toISOString() ?? null,
         expectedRowVersion,
       });
       if (!item) return hiddenNotFound();
@@ -251,7 +313,7 @@ export async function PATCH(request: NextRequest) {
         correctionReason,
         outcome: outcome as 'in_progress' | 'completed' | 'stopped' | undefined,
         stopChangeReason: optionalString(body.stop_change_reason),
-        actualEnd: optionalString(body.actual_end) || null,
+        actualEnd: readInstant(body.actual_end, 'actual_end')?.toISOString() ?? null,
         correctedByAccountId: principal.accountId,
         expectedRowVersion,
       });

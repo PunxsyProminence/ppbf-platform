@@ -5,8 +5,9 @@ import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
-import { formatGymDateShort } from '@/src/lib/gymTime';
+import { formatGymDateShort, formatGymDateTimeShort } from '@/src/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
+import InterventionStartFields, { gymDateTimeBox, SettingField, settingLabel, startAfter, type InterventionStart } from '@/components/InterventionStartFields';
 import KioskSurface from '@/components/KioskSurface';
 import { AthleteNameLink } from '@/components/AthleteRecordLinks';
 import { THE_WORK_PAGE } from '@/components/athleteRecordPages';
@@ -42,6 +43,10 @@ interface ExecutionRow {
   created_at: string;
   /** The record's version as the server read it; handed back with a save. */
   row_version?: string;
+  /** The setting it was trained in, when it started and the decision behind it: null, or left out by an older answer, when not said. */
+  trained_task_context_key?: string | null;
+  actual_start?: string | null;
+  decision_id?: string | null;
 }
 
 interface AthleteOption {
@@ -88,9 +93,19 @@ const START_REPLAYED = 'This start was already recorded by your earlier try, so 
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
 
+// A start refused because its key already started a run with other answers: that run is in the list.
+const START_ANSWERS_CHANGED = 'Your earlier try was already recorded, with the answers it had then. It is in the list below: '
+  + 'use Correct record there to put the setting or the start time right. Its decision cannot be added or changed. '
+  + 'To record another run, press Start execution again.';
+
+// The button says "Start execution", so the start opens on Now; the coach can say otherwise.
+const EMPTY_START: InterventionStart = { setting: '', when: 'now', earlier: '', decisionId: '' };
+
 const EMPTY_FACTS = {
   outcome: 'completed', adherence: 'unknown', trained_context: 'unknown',
-  deviations: '', deviation_reason: '', stop_change_reason: '', notes: '',
+  deviations: '', deviation_reason: '', stop_change_reason: '', notes: '', setting: '', started: '',
+  /** The recorded start as this form opened on it: what `started` is compared with. */
+  recordedStart: '',
 };
 
 function exposureText(exposure: Record<string, number>): string {
@@ -109,6 +124,7 @@ export default function InterventionExecutionsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [athleteId, setAthleteId] = useState('');
   const [protocolId, setProtocolId] = useState('');
+  const [start, setStart] = useState(EMPTY_START);
   // The start's request key (25B-F3): made at the first click and kept until
   // the start is confirmed, so a retry after a lost answer is the same
   // request, which the server answers with the run it already started.
@@ -119,7 +135,8 @@ export default function InterventionExecutionsPage() {
   // A correction re-states the actual facts, so it borrows the close-out
   // fields and adds the one thing only a correction needs: why. Either way
   // the fields open holding what the record says now -- both acts send every
-  // field they show, and a blank one would overwrite what was recorded.
+  // field they show but the setting and the start (sent only when changed),
+  // and a blank one would overwrite what was recorded.
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [correctionReason, setCorrectionReason] = useState('');
 
@@ -218,6 +235,8 @@ export default function InterventionExecutionsPage() {
   const chooseAthlete = (next: string) => {
     setNotice(null);
     setAthleteId(next);
+    // A decision is one athlete's.
+    setStart((current) => ({ ...current, decisionId: '' }));
     const stillFits = protocols.some((p) => p.protocol_id === protocolId
       && (p.athlete_id === null || p.athlete_id === next));
     if (!stillFits) setProtocolId('');
@@ -226,6 +245,10 @@ export default function InterventionExecutionsPage() {
   const handleStart = async () => {
     if (!athleteId || !protocolId) {
       setErrorMessage('Pick an athlete and a protocol first.');
+      return;
+    }
+    if (start.when === 'earlier' && !start.earlier) {
+      setErrorMessage('Say when it started, or pick another answer for when.');
       return;
     }
     setNotice(null);
@@ -240,20 +263,45 @@ export default function InterventionExecutionsPage() {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, protocol_id: protocolId, request_key: heldKey }),
+        body: JSON.stringify({
+          athlete_id: athleteId,
+          protocol_id: protocolId,
+          request_key: heldKey,
+          ...(start.setting ? { trained_task_context_key: start.setting } : {}),
+          ...(start.decisionId ? { decision_id: start.decisionId } : {}),
+          // "Now" is this press, a retry's included, taken off the server's clock, never the tablet's.
+          ...(start.when === 'now' ? { started_ms_ago: 0 } : {}),
+          ...(start.when === 'earlier' ? { actual_start: start.earlier } : {}),
+        }),
       });
       if (!response.ok) {
-        const err = (await response.json().catch(() => ({}))) as { error?: string };
+        const err = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+        if (err.code === 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED') {
+          // The earlier try did land, before these answers were changed. Its key is spent; a second
+          // run is not made for the coach, who may only have meant to change the first.
+          startKeysRef.current.delete(pair);
+          const read = await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '').then(() => true, () => false);
+          setErrorMessage(read ? null : NOT_REFRESHED);
+          setNotice(START_ANSWERS_CHANGED);
+          return;
+        }
         throw new Error(err.error || `Start failed (${response.status})`);
       }
       // The start is confirmed: the key is spent.
       startKeysRef.current.delete(pair);
-      const started = (await response.json().catch(() => ({}))) as { replayed?: boolean };
+      // The next start is answered afresh, so no answer is carried onto other work unseen. Answers
+      // given while this one was on its way are for the next start, and stay.
+      setStart((current) => startAfter(start, current, EMPTY_START));
+      const started = (await response.json().catch(() => ({}))) as { replayed?: boolean; item?: ExecutionRow };
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
       setErrorMessage(null);
-      if (started.replayed === true) setNotice(START_REPLAYED);
+      if (started.replayed === true) {
+        // The earlier try may have said another start than this one did, so the notice says which is recorded.
+        const recorded = formatGymDateTimeShort(started.item?.actual_start);
+        setNotice(`${START_REPLAYED} ${recorded ? `Its recorded start is ${recorded}.` : 'It has no recorded start.'} If that is wrong, use Correct record.`);
+      }
       await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
         .catch(() => setErrorMessage(NOT_REFRESHED));
     } catch (error) {
@@ -280,6 +328,9 @@ export default function InterventionExecutionsPage() {
       deviations: row.deviations,
       stop_change_reason: row.stop_change_reason,
       notes: row.notes,
+      setting: row.trained_task_context_key ?? '',
+      started: gymDateTimeBox(row.actual_start),
+      recordedStart: gymDateTimeBox(row.actual_start),
     });
     setCloseExposure(Object.fromEntries(
       Object.entries(row.actual_exposure).map(([dimension, amount]) => [dimension, String(amount)]),
@@ -320,6 +371,11 @@ export default function InterventionExecutionsPage() {
     return actualExposure;
   };
 
+  /** The setting, only when the form changed it: null when it was taken away. */
+  const changedSetting = (row: ExecutionRow) => (closeForm.setting === (row.trained_task_context_key ?? '')
+    ? {}
+    : { trained_task_context_key: closeForm.setting || null });
+
   const handleCorrect = async (row: ExecutionRow) => {
     const reason = correctionReason.trim();
     if (!reason) {
@@ -329,6 +385,10 @@ export default function InterventionExecutionsPage() {
     const closed = row.status !== 'in_progress';
     if (closed && closeForm.outcome === 'stopped' && !closeForm.stop_change_reason.trim()) {
       setErrorMessage('A stopped execution needs its stop/change reason.');
+      return;
+    }
+    if (closeForm.recordedStart && !closeForm.started) {
+      setErrorMessage('A recorded start time can be changed, not removed.');
       return;
     }
     const actualExposure = readExposure();
@@ -355,6 +415,9 @@ export default function InterventionExecutionsPage() {
           stop_change_reason: closeForm.stop_change_reason,
           notes: closeForm.notes,
           actual_exposure: actualExposure,
+          ...changedSetting(row),
+          // The box holds whole minutes, so an untouched start is not sent: it would lose its seconds.
+          ...(closeForm.started !== closeForm.recordedStart ? { actual_start: closeForm.started } : {}),
         }),
       });
       if (!response.ok) {
@@ -385,7 +448,8 @@ export default function InterventionExecutionsPage() {
       .catch(() => setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED)));
   };
 
-  const handleClose = async (executionId: string) => {
+  const handleClose = async (row: ExecutionRow) => {
+    const executionId = row.execution_id;
     const actualExposure = readExposure();
     if (!actualExposure) return;
     setNotice(null);
@@ -407,6 +471,7 @@ export default function InterventionExecutionsPage() {
           stop_change_reason: closeForm.stop_change_reason,
           notes: closeForm.notes,
           actual_exposure: actualExposure,
+          ...changedSetting(row),
         }),
       });
       if (!response.ok) {
@@ -478,7 +543,7 @@ export default function InterventionExecutionsPage() {
             </p>
           </header>
 
-          {notice && !errorMessage && (
+          {notice && (!errorMessage || errorMessage === NOT_REFRESHED) && (
             <div className="alert alert--info" role="status">
               <div className="alert-body">
                 <p className="alert-msg">{notice}</p>
@@ -524,6 +589,7 @@ export default function InterventionExecutionsPage() {
                   ))}
                 </select>
               </div>
+              <InterventionStartFields idPrefix="exec" athleteId={athleteId} value={start} onChange={setStart} />
             </div>
             <div className="mt-[var(--s4)]">
               <button type="button" className="btn" disabled={busy} onClick={() => void handleStart()}>
@@ -597,6 +663,11 @@ export default function InterventionExecutionsPage() {
                         <strong>Actual:</strong> {exposureText(row.actual_exposure)}
                       </p>
                     </div>
+                    <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+                      <strong>Setting:</strong> {settingLabel(row.trained_task_context_key)}
+                      {' · '}<strong>Started:</strong> {formatGymDateTimeShort(row.actual_start) ?? 'not recorded'}
+                      {' · '}<strong>Decision:</strong> {row.decision_id ? 'named at the start' : 'none named'}
+                    </p>
                     {row.deviations ? (
                       <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
                         <strong>Deviations:</strong> {row.deviations}
@@ -675,6 +746,16 @@ export default function InterventionExecutionsPage() {
                               ))}
                             </select>
                           </div>
+                          <SettingField id={`close-setting-${row.execution_id}`} value={closeForm.setting}
+                            hint="The kind of work it was done in. Trained context says how live it was."
+                            onChange={(setting) => setCloseForm((f) => ({ ...f, setting }))} />
+                          {correcting === row.execution_id && (
+                            <div className="field">
+                              <label className="t-label" htmlFor={`correct-start-${row.execution_id}`}>Started at (gym time)</label>
+                              <input id={`correct-start-${row.execution_id}`} type="datetime-local" className="input" value={closeForm.started}
+                                onChange={(e) => setCloseForm((f) => ({ ...f, started: e.target.value }))} />
+                            </div>
+                          )}
                         </div>
                         <fieldset className="mt-[var(--s2)]">
                           <legend className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Actual exposure delivered — per dimension, real units</legend>
@@ -716,7 +797,7 @@ export default function InterventionExecutionsPage() {
                             </button>
                           ) : (
                             <button type="button" className="btn" disabled={busy}
-                              onClick={() => void handleClose(row.execution_id)}>
+                              onClick={() => void handleClose(row)}>
                               {busy ? 'Recording…' : 'Record close-out'}
                             </button>
                           )}
