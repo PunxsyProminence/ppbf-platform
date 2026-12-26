@@ -876,9 +876,9 @@ export async function listMentorshipsForAthlete(
  * pilot.athletes keeps one full_name, which cannot say which word is the first
  * name, so no short form is worked out from it. Jason 2026-12-26: until staff
  * confirm a name for other families, "families see 'your partner' with no
- * name". The dates stay. The asked-about child's own id and name stay in
- * whichever columns are theirs, which is how the screen tells which side of
- * the pairing it is on.
+ * name". The dates stay. The asked-about child's own name stays, and their own
+ * id in whichever column is theirs, which is how the screen tells which side
+ * of the pairing it is on.
  *
  * Named fields, never a spread (the contract familyRecordView.ts states): a
  * column a later change adds to the row reaches a family only if it is

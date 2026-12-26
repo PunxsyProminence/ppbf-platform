@@ -76,9 +76,9 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing mentor_athlete_id or mentee_athlete_id');
     }
 
-    // BOTH ends are authorized separately. A pairing puts each person's name on
-    // the other's screen, so entitlement to one of them is not entitlement to
-    // publish the other.
+    // BOTH ends are authorized separately. A pairing shows on both children's
+    // screens, so entitlement to one of them is not entitlement to pair the
+    // other.
     await assertActorCanAccessAthlete(principal, mentorAthleteId);
     await assertActorCanAccessAthlete(principal, menteeAthleteId);
 
