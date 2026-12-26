@@ -47,6 +47,10 @@ const REVIEW_STATE_BADGES: Record<ShadowKnowledgeNode['review_state'], { classNa
  */
 const PROJECTION_READ_LIMIT = 120;
 
+// A session ended elsewhere (it ran out, or was revoked from another device) sends no notice here, so a page left in
+// view asks again this often, as SignedInName.tsx does.
+const REFRESH_MS = 5 * 60 * 1000;
+
 export default function KnowledgeGraphPage() {
   const [nodes, setNodes] = useState<ShadowKnowledgeNode[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
@@ -74,22 +78,33 @@ export default function KnowledgeGraphPage() {
     // This browser lets the window hear no other one, so it shows staff data only while it has focus.
     const deaf = () => sessionChanging() && !sessionChangeRunning();
 
-    const drop = () => {
+    const stopReading = () => {
       latest += 1;
       controller?.abort();
+    };
+    const drop = () => {
+      stopReading();
       setNodes([]);
       setLadder(null);
       setErrorMessage('');
       setProjectionLoading(true);
     };
 
-    const load = async () => {
-      drop();
+    const load = async (why: 'change' | 'return' | 'refresh') => {
       // A hidden page asks when it is seen. While a session change is running the server may still answer for the
-      // session before it: its end asks, and so does a return, which stops waiting for that end.
-      if (document.visibilityState === 'hidden' || sessionChangeRunning() || (deaf() && !document.hasFocus())) {
-        away = true;
-        return;
+      // session before it: its end asks, and so does a return, which does not wait for an end that may never come.
+      const putOff = document.visibilityState === 'hidden' || (why !== 'return' && sessionChangeRunning())
+        || (deaf() && !document.hasFocus());
+      if (why === 'refresh') {
+        // Nobody is known to have changed, so what is being read stays until the server answers.
+        if (putOff) return;
+        stopReading();
+      } else {
+        drop();
+        if (putOff) {
+          away = true;
+          return;
+        }
       }
       const mine = latest;
       controller = new AbortController();
@@ -111,8 +126,11 @@ export default function KnowledgeGraphPage() {
         if (mine !== latest) return;
         setNodes(payload.items ?? []);
         setLadder(payload.ladder ?? null);
+        setErrorMessage('');
       } catch (error) {
         if (mine !== latest) return;
+        setNodes([]);
+        setLadder(null);
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load SHADOW knowledge projection.');
       }
       setProjectionLoading(false);
@@ -130,7 +148,7 @@ export default function KnowledgeGraphPage() {
     const onReturn = () => {
       if (!away || document.visibilityState !== 'visible') return;
       away = false;
-      void load();
+      void load('return');
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') onPageHide();
@@ -143,14 +161,14 @@ export default function KnowledgeGraphPage() {
       const session = readRoleSession();
       const firstSeen = !sessionKnown && session !== null;
       sessionKnown ||= session !== null;
-      if (!firstSeen) void load();
+      if (!firstSeen) void load('change');
     };
     // Another window was told that nobody is signed in, or signed somebody in.
     const onStorage = (event: StorageEvent) => {
-      if (event.key === SIGNED_OUT_KEY && event.newValue) void load();
+      if (event.key === SIGNED_OUT_KEY && event.newValue) void load('change');
     };
     // Before the listeners below: its own focus and visibility listeners stop waiting for a change's end first.
-    const unsubscribeChange = subscribeSessionChange(() => void load());
+    const unsubscribeChange = subscribeSessionChange(() => void load('change'));
     const unsubscribe = subscribeRoleSession(onSession);
     window.addEventListener('storage', onStorage);
     window.addEventListener('blur', onLeave);
@@ -158,11 +176,12 @@ export default function KnowledgeGraphPage() {
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibility);
-    void load();
+    const timer = window.setInterval(() => void load('refresh'), REFRESH_MS);
+    void load('change');
 
     return () => {
-      latest += 1;
-      controller?.abort();
+      stopReading();
+      window.clearInterval(timer);
       unsubscribeChange();
       unsubscribe();
       window.removeEventListener('storage', onStorage);

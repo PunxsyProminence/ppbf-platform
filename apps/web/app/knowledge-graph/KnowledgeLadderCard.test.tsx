@@ -170,7 +170,11 @@ test('two athletes with the same behaviour have different card names', () => {
   expect(screen.getByRole('article', { name: 'drops lead hand athlete / ath-2' })).toBeTruthy();
 });
 
-const staffAnswer = { ok: true, json: async () => ({ ok: true, items: [], ladder: { items: [record()], truncated: false } }) } as Response;
+// An event card can print an athlete's record id, so it has to go with the ladder.
+const eventCard = {
+  type: 'Observation', title: 'EVENT_CARD', source_event_name: 'x', entity_type: 'athlete', entity_id: 'ath-9', review_state: 'unknown', created_at: 't',
+};
+const staffAnswer = { ok: true, json: async () => ({ ok: true, items: [eventCard], ladder: { items: [record()], truncated: false } }) } as Response;
 const plainAnswer = { ok: true, json: async () => ({ ok: true, items: [] }) } as Response;
 const refusedAnswer = { ok: false, json: async () => ({}) } as Response;
 
@@ -184,6 +188,10 @@ function heldReads() {
   )) as unknown as typeof fetch;
   return reads;
 }
+
+const expectCleared = () => {
+  for (const text of [COUNTED, 'drops lead hand', 'EVENT_CARD', 'athlete / ath-9']) expect(screen.queryByText(text)).toBeNull();
+};
 
 const answerRead = (reads: ReturnType<typeof heldReads>, index: number, response: Response) => act(async () => {
   reads[index].answer(response);
@@ -236,12 +244,11 @@ test.each(boundaries)('%s: the ladder leaves the screen at once and access is as
     expect(screen.getByText(COUNTED)).toBeTruthy();
 
     act(cross);
-    expect(screen.queryByText(COUNTED)).toBeNull();
+    expectCleared();
     expect(reads).toHaveLength(2);
 
     await answerRead(reads, 1, next);
-    expect(screen.queryByText(COUNTED)).toBeNull();
-    expect(screen.queryByText('drops lead hand')).toBeNull();
+    expectCleared();
     unmount();
     act(() => clearRoleSession());
   }
@@ -255,8 +262,7 @@ test.each([
   render(<KnowledgeGraphPage />);
   await answerRead(reads, 0, staffAnswer);
   act(leave);
-  expect(screen.queryByText(COUNTED)).toBeNull();
-  expect(screen.queryByText('drops lead hand')).toBeNull();
+  expectCleared();
   expect(screen.getByText('Loading knowledge projection...')).toBeTruthy();
   expect(reads).toHaveLength(1);
 
@@ -264,7 +270,7 @@ test.each([
   act(blurAndFocus);
   act(leave);
   await answerRead(reads, 1, staffAnswer);
-  expect(screen.queryByText(COUNTED)).toBeNull();
+  expectCleared();
 });
 
 test('a session change while the tab is hidden asks nothing until the tab is seen', async () => {
@@ -315,7 +321,7 @@ test('an answer to an outdated request is dropped, whether it arrives before or 
     const { unmount } = render(<KnowledgeGraphPage />);
     act(blurAndFocus);
     for (const index of order) await answerRead(reads, index, index === 0 ? staffAnswer : plainAnswer);
-    expect(screen.queryByText(COUNTED)).toBeNull();
+    expectCleared();
     expect(screen.getAllByText('No items.')).toHaveLength(4);
     unmount();
   }
@@ -356,12 +362,11 @@ test.each([
   ['hidden', () => setVisibility('hidden')],
 ])('a page %s is already cleared when the event handler returns', async (_name, leave) => {
   const reads = heldReads();
-  const { container } = render(<KnowledgeGraphPage />);
+  render(<KnowledgeGraphPage />);
   await answerRead(reads, 0, staffAnswer);
   jest.spyOn(console, 'error').mockImplementation(() => {});
   leave();
-  expect(container.textContent).not.toContain(COUNTED);
-  expect(container.textContent).not.toContain('drops lead hand');
+  expectCleared();
 });
 
 /** Runs with window.BroadcastChannel replaced; jsdom has none. */
@@ -397,8 +402,7 @@ test('another window signing out or in clears the ladder at once, and the server
     let finish!: () => void;
     let change!: Promise<void>;
     act(() => { change = other.changingSession(new Promise<void>((resolve) => { finish = resolve; })); });
-    expect(screen.queryByText(COUNTED)).toBeNull();
-    expect(screen.queryByText('drops lead hand')).toBeNull();
+    expectCleared();
     expect(reads).toHaveLength(1);
 
     await act(async () => {
@@ -407,7 +411,7 @@ test('another window signing out or in clears the ladder at once, and the server
     });
     expect(reads).toHaveLength(2);
     await answerRead(reads, 1, refusedAnswer);
-    expect(screen.queryByText(COUNTED)).toBeNull();
+    expectCleared();
     other.resetSessionChangedForTests();
   });
 });
@@ -421,7 +425,7 @@ test('notices heard through storage: a read already out is dropped, and coming b
   render(<KnowledgeGraphPage />);
   stored('ppbf.sessionChangedAt', 'start:one other-tab:1');
   await answerRead(reads, 0, staffAnswer);
-  expect(screen.queryByText(COUNTED)).toBeNull();
+  expectCleared();
   expect(reads).toHaveLength(1);
 
   act(() => { send(window, 'focus'); });
@@ -438,7 +442,7 @@ test('another window recording a sign-out on this device clears the ladder and a
   stored('ppbf.device.gymTabletSignedOutAt', null);
   expect(screen.getByText(COUNTED)).toBeTruthy();
   stored('ppbf.device.gymTabletSignedOutAt', '1000');
-  expect(screen.queryByText(COUNTED)).toBeNull();
+  expectCleared();
   expect(reads).toHaveLength(2);
 });
 
@@ -466,7 +470,7 @@ test('a window that can hear no other window shows the ladder only while it has 
 
     focused.mockReturnValue(false);
     act(() => { send(window, 'blur'); });
-    expect(screen.queryByText(COUNTED)).toBeNull();
+    expectCleared();
     expect(reads).toHaveLength(1);
   });
 });
@@ -477,4 +481,106 @@ test('a window that can hear the others keeps the ladder while it is not focused
   await answerRead(reads, 0, staffAnswer);
   act(() => { send(window, 'blur'); });
   expect(screen.getByText(COUNTED)).toBeTruthy();
+});
+
+// Chromium's order for a restore: visible, then pageshow, and no focus event.
+test('restored while a sign-in begun elsewhere never ended: the server is asked, not waited for', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(() => {
+    send(window, 'pagehide', true);
+    setVisibility('hidden');
+  });
+  window.localStorage.setItem('ppbf.sessionChangedAt', 'start:microsoft other-tab:1');
+  act(() => { setVisibility('visible'); });
+  act(() => { send(window, 'pageshow', true); });
+  await answerRead(reads, reads.length - 1, staffAnswer);
+  expect(screen.getByText(COUNTED)).toBeTruthy();
+  stored('ppbf.sessionChangedAt', 'end:microsoft other-tab:2');
+  expectCleared();
+});
+
+test.each([
+  ['refuses', (reads: ReturnType<typeof heldReads>) => reads[1].answer(refusedAnswer)],
+  ['does not answer', (reads: ReturnType<typeof heldReads>) => reads[1].fail(new Error('offline'))],
+])('left in view, the page asks again every five minutes, and clears when the server %s', async (_name, end) => {
+  jest.useFakeTimers();
+  try {
+    const reads = heldReads();
+    const { unmount } = render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000 - 1); });
+    expect(reads).toHaveLength(1);
+    act(() => { jest.advanceTimersByTime(1); });
+    expect(reads).toHaveLength(2);
+    // Nobody is known to have changed, so what is being read is not blanked while the server is asked.
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+
+    await act(async () => { end(reads); });
+    expectCleared();
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    await answerRead(reads, 2, staffAnswer);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(COUNTED)).toBeTruthy();
+    unmount();
+    jest.advanceTimersByTime(5 * 60 * 1000);
+    expect(reads).toHaveLength(3);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a refresh due while the page is hidden or a session change is running asks nothing', async () => {
+  jest.useFakeTimers();
+  try {
+    const reads = heldReads();
+    render(<KnowledgeGraphPage />);
+    await answerRead(reads, 0, staffAnswer);
+    act(() => setVisibility('hidden'));
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    expect(reads).toHaveLength(1);
+    act(() => setVisibility('visible'));
+    expect(reads).toHaveLength(2);
+    stored('ppbf.sessionChangedAt', 'start:one other-tab:1');
+    act(() => { jest.advanceTimersByTime(5 * 60 * 1000); });
+    expect(reads).toHaveLength(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('the badge matches the words: a tick only for a counted record', () => {
+  for (const [counted, glyph, className] of [[true, '✓', 'badge badge--cleared'], [false, '◌', 'badge badge--filed']] as const) {
+    const { unmount } = card(record({ counted, reasons: counted ? [] : ['SUPERSEDED'] }));
+    const badge = screen.getByText(counted ? 'Pattern: Counted' : 'Pattern: Not counted');
+    expect([badge.querySelector('i')?.textContent, badge.className]).toEqual([glyph, className]);
+    unmount();
+  }
+});
+
+test('of two lesson records for one behaviour, the newest is the one shown', () => {
+  const lesson = (snapshot_id: string) => record({ snapshot_id, policy_kind: 'athlete_lesson', tier: null, counted: false, reasons: ['LESSON_BAR_HELD'] });
+  expect(ladderSubjects([lesson('newer'), lesson('older')])[0].lesson?.snapshot_id).toBe('newer');
+});
+
+test('a failed read leaves the screen when the page asks again', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, refusedAnswer);
+  expect(screen.getByRole('alert')).toBeTruthy();
+  act(blurAndFocus);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Loading knowledge projection...')).toBeTruthy();
+});
+
+test('a sign-out before this tab had saved any session still clears the page', async () => {
+  const reads = heldReads();
+  render(<KnowledgeGraphPage />);
+  await answerRead(reads, 0, staffAnswer);
+  act(() => clearRoleSession());
+  expectCleared();
+  expect(reads).toHaveLength(2);
 });
