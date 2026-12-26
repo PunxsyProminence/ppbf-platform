@@ -16,7 +16,7 @@ No tier rule changes. What changes around the engine is which reports are held b
 
 **In version 1 the model's reading is a comparison, not a help.** A person, or the clip generator, says when each punch was, and the coach judges every one. The model starts to save work only when it can find the punches itself (N5) and has passed an accuracy test. What version 1 gives is the safe path, and a true record of how often the model and the coaches agree.
 
-**Version 1 accepts synthetic clips only.** The server refuses anything else (section 5.4). Film of a real person waits on the conditions in section 9.
+**Version 1 is for synthetic clips only.** Making a draft is switched off except on staging, and the server refuses a run file not marked synthetic (section 5.4). Film of a real person waits on the conditions in section 9.
 
 ## 2. What the model is
 
@@ -147,9 +147,9 @@ One JSON file per clip, made on the owner's PC. It holds no name, account id or 
 | `format` | `ppbf-pose-run-1` |
 | `model` | Name, SHA-256 of the ONNX file, precision, and the runtime and provider that actually ran |
 | `ontology_version` | `boxing-ontology-0.5` |
-| `synthetic` | `true`. Version 1 refuses anything else |
+| `synthetic` | `true`. Version 1 refuses anything else. This is the maker's word: the server cannot tell a synthetic clip by itself |
 | `clip` | SHA-256, width, height and length in milliseconds |
-| `chances_from` | `generator` (the synthetic clip's own truth) or `coach` (a person marked the times). `model` is refused in version 1 |
+| `chances_from` | `generator` (the synthetic clip's own truth). `coach` (a person marked the times) and `model` are refused in version 1 |
 | `chances[]` | In order: start, middle and end in milliseconds; punch type; lead side at the middle; and, for each moment, each point as placed with x and y, or not visible |
 
 **Every chance is in the list,** including those the model could not read. If only the clear or the "shown" ones were listed, the share the bar asks for would be false. The runs in section 7.4 show a second effect: 30 chances that are all "shown" never calibrate a new pair.
@@ -158,9 +158,9 @@ One JSON file per clip, made on the owner's PC. It holds no name, account id or 
 
 ### 5.2 The rule that turns points into a reading
 
-The rule lives in the app, in reviewed code with a version, not on the PC. It is a pure function: a chance in; `shown`, `not_shown` or `cannot_tell` out.
+The rule has one source: reviewed app code with a version. The model side's test command runs that same code, never a copy. It is a pure function: a chance in; `shown`, `not_shown` or `cannot_tell` out.
 
-**First rule, `rear-glove-chin-1` (PROPOSAL; section 9, Q6).** On a lead straight, at the middle moment, is the centre of the rear glove no lower in the picture than the tip of the chin?
+**First rule, `rear-glove-chin-1` (PROPOSAL; design call DC-8).** On a lead straight, at the middle moment, is the centre of the rear glove no lower in the picture than the tip of the chin?
 
 - **Source.** The gym's drill library: "Rear hand at the chin on every jab." (`web/seed-data/drill-library/seed_drill_scale_levels.csv:1407`) and "Rear hand protects chin." (`seed_drill_cues.csv:638`).
 - **It invents no number.** It compares two heights. Where to click both points is ruled: the centre of the padded knuckle area, and the tip of the chin (`pilot/calibration/ontology.ts:575-580`). "No lower than the chin" stands in for "at the chin"; it does not check how near the glove is (INFERRED).
@@ -180,19 +180,22 @@ The behaviour name a coach reads should say the same thing in words, for example
 | `pilot.behaviour_observations_draft_chances` | Draft, chance number, the three times, the model's reading |
 | `pilot.behaviour_observations`: `draft_id`, `draft_chance` | Both null on every report made without a draft; both set on one made from a draft |
 
-- **One draft per clip.** A unique key on gym, athlete, behaviour name and clip hash, among drafts not withdrawn. Without it, a second run of the same clip would count the same punches again: in a reviewer's run, 15 real chances filed through two drafts calibrated a pair and reached `emerging`. A clip that was re-cut or re-encoded has another hash and is not caught: a known limit.
+- **One draft per clip and behaviour.** A unique key on gym, athlete, behaviour name and clip hash, among drafts not withdrawn. The hash is the server's own, worked out from the stored video, never the run file's claim. The app keeps no video hash today, so slice 3b adds that step. Without it, a second run of the same clip would count the same punches again: in a reviewer's run, 15 real chances filed through two drafts calibrated a pair and reached `emerging`. A clip that was re-cut or re-encoded has another hash and is not caught: a known limit.
 - **A wrong draft** can be withdrawn while it has no tap. After the first tap it cannot be withdrawn or replaced.
 - **The names start with `behaviour_observations`** so the public-surface denylist covers them, as it does the windows table (`pilot/privacyTiers.ts:1443`; `infra/pilot_slice_postgres_behaviour_sample_windows_migration.sql:10-12`).
 - **Append-only,** like the windows table. The only updates are closing, withdrawing, the purge's de-identification and an account's removal. Context and task are fixed when the draft is made: a second coach's different answer would be refused by the reports table anyway (`infra/pilot_slice_postgres_learning_loop_migration.sql:281-289`).
+- **`draft_id` on a report** needs the same care as the video id below: deleting an athlete outside the purge must not fail because reports still point at drafts. Slice 2 leaves the key out, or tests that delete.
 - **The video id has no foreign key.** The purge deletes a person's videos before it de-identifies their reports (`web/scripts/pilot-cleanup-deleted-data.mjs:1699, :1716`), so a key would either stop the purge or delete a draft that kept reports point to (INFERRED). Slice 2 tests a purge with a draft and reports in place.
 - **The purge** gives the drafts row the athlete's token, as it does reports and windows (`:1413-1447`). The chances table names no athlete.
 - **Body points are not stored.** The app reads them from the run file, applies the rule and keeps only the reading and the file's hash (DC-4).
 
 ### 5.4 Making a draft, and the tap
 
-**Making one is refused** when the run file is not marked synthetic; the clip's hash is not the video's; the video is not Film Study media, is not this athlete's, or has no `recorded_at`; consent does not cover it; the clip already has a draft; or that athlete already has window reports on that behaviour from that gym day. The last stops one punch counting twice, live and on film. A window opened later the same day is not caught: a known limit for slice 3b's plan.
+**Making one is refused** when the run file is not marked synthetic; the clip's hash is not the video's; the video is not Film Study media, is not this athlete's, or has no `recorded_at`; consent does not cover it; the clip already has a draft for that behaviour; or that athlete already has any report on that behaviour from that gym day that did not come from a draft. The last stops one punch counting twice, live and on film. A report filed later the same day is not caught: a known limit for slice 3b's plan.
 
-**The synthetic-only refusal is code with a test, not a promise.** Lifting it is its own later PR, which must cite the answers in section 9.
+**Two locks keep real film out until slice 10, each with a test.** A server setting, off by default and turned on for staging only, allows drafts to be made at all. The run file must also be marked synthetic. The mark alone would not be enough, because a person writes it. Lifting either is slice 10's PR, which must cite the answers in section 9.
+
+**Closing.** Closing is always possible, even when a draft has been stopped because consent changed, so no tap stays hidden by accident. What the taps then count for is Q5. If fewer than two coaches have read the draft, Close asks first: a clip closed early can never be read by a pair.
 
 **A tap** goes through `recordBehaviourObservation`, which gains one input beside `windowChance`: a draft and a chance.
 
@@ -219,11 +222,13 @@ The behaviour name a coach reads should say the same thing in words, for example
 
 ### 5.6 A cost to know about
 
-A pair keeps its calibration only while at least one in five of its sessions on a behaviour is read by both (`pilot/patterns/inference/reliability.ts:630-664`; audit SIA-27). A draft read by one coach is one more session read by one. In the runs in section 7.4, 3 shared sessions carried 12 solo ones and failed at 13. The screen should say when a draft still needs its second reader. ALGO-PAIR-SHARE-WARN (8095388280) builds the general warning.
+A pair keeps its calibration only while at least one in five of its sessions on a behaviour is read by both (`pilot/patterns/inference/reliability.ts:630-664`; audit SIA-27). A draft read by one coach is one more session read by one. In the runs in section 7.4, 3 shared sessions carried 12 solo ones and failed at 13. The screen should say when a draft still needs its second reader, and Close asks (section 5.4). ALGO-PAIR-SHARE-WARN (8095388280) builds the general warning.
 
 ### 5.7 Design calls
 
-Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-2026-12-20-003). These are for the reviewers and App Overwatch.
+Both reviewers of this document agree with every recommended option below, DC-9 subject to App Overwatch.
+
+Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-2026-12-20-003). App Overwatch has the last look.
 
 | Call | Recommended | Other options |
 |---|---|---|
@@ -234,7 +239,7 @@ Algorithm calls are AI calls once two AI reviewers agree (OD-2026-12-11-005, OD-
 | DC-5 Which versions the first rule accepts | 0.4 and 0.5, the same 23 points | 0.2 as well, which compares across point lists |
 | DC-6 The session a film report is under | The gym day filmed | The class run, which #3083 will refuse |
 | DC-7 Who may not tap | The person who made the draft | Anyone may, and the pair may not be blind |
-| DC-8 The first behaviour | `rear-glove-chin-1` | Another that compares two points and needs no invented number |
+| DC-8 The first behaviour | `rear-glove-chin-1`, for the synthetic test. Decide again before real film | Another that compares two points and needs no invented number |
 | DC-9 A second way to log | A draft is read like a sampled window, on a clip | Windows only. LL-Q1 (OD-2026-11-21-004) chose the sampled window for logging; reading a draft adds a second place to tap, with the same two answers. App Overwatch should confirm it fits that ruling |
 
 ## 6. Build slices
@@ -246,7 +251,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 | # | Slice | After |
 |---|---|---|
 | M1 | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Answer N1 to N8 | nothing |
-| M2 | One command that makes the test clips with a truth file; one that runs the model and writes the run files. Answer N9 | M1; slice 1 fixes the run file format |
+| M2 | One command that makes the test clips with a truth file; one that runs the model and writes the run files. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
 
 **In the app**
 
@@ -255,7 +260,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 | 1 | Run file reader and the first rule: pure, no database, no route | `pilot/poseDrafts/runFile.ts`, `rules.ts` (new) | 250 | NONE | nothing |
 | 2 | Storage: two tables, two columns, guards, runner, purge, privacy entries | new `infra/` file and runner; `pilot-cleanup-deleted-data.mjs`; `privacyTiers.ts`; registration files | 400 | `pilot:apply-behaviour-drafts` (proposed name) | #3081 (holds `privacyTiers.ts`) |
 | 3a | The writer takes a draft chance; open drafts are hidden from the reports list and the tiers; the ladder's mark and the engine version | `behaviourObservations.ts`; `knowledgeLadderWriter.ts` | 250 | NONE | 2; #3083 (holds `behaviourObservations.ts`); in turn with ALGO-LADDER-CALLER |
-| 3b | Make, read, tap, close and withdraw a draft, with the refusals of section 5.4 | `pilot/behaviourDrafts.ts` (new); `videoDestination.ts` | 350 | NONE | 1, 3a |
+| 3b | Make, read, tap, close and withdraw a draft, with the refusals, the staging-only setting and the video hash of section 5.4 | `pilot/behaviourDrafts.ts` (new); `videoDestination.ts` | 400 | NONE | 1, 3a |
 | 4 | Routes: make a draft from a run file; list; read; tap, close and withdraw | `api/coach/behaviour-drafts/` (new); `apiRouteInventory.json` | 250 | NONE | 3b |
 | 5 | Coach screen: the clip at each chance, Shown, Not shown, skip, close, then the comparison. A filmed-day box beside "Choose a file" | new component on `web/app/coach/video-analysis/page.tsx`; `.../capture/page.tsx` | 400 | NONE | 4 |
 | 6 | Chain proof on real Postgres: run file, two coaches, both bars, `emerging`; and the refusals | new `.pg.test.ts` | 50, plus tests | NONE | 3b, 4 |
@@ -270,7 +275,7 @@ Slices 3a, 3b and 4 must extend the list of files allowed to import the report w
 | 7 | On-device running with onnxruntime-web, on synthetic clips first; likely two PRs. Touches `web/next.config.ts` | 600 | the GPU test; N1 to N3, N7, N8 |
 | 8 | A coach marks when each punch was, on Film Study video. Teach Shadow's screen cannot be used, by ruling | 400 | 5 |
 | 9 | Accuracy view: the model against the coaches' blind readings, as counts. The owner has chosen one blind two-coach check for Film Study's AI (Q-FILM-2, OD-2026-11-21-004); this could serve the same way for the pose model | 300 | 5 |
-| 10 | Lift the synthetic-only refusal | 50 | 7, 8 and every condition in section 9 |
+| 10 | Lift the two locks of section 5.4 | 50 | 7, 8 and every condition in section 9 |
 
 **Roles proposed.** Reading, tapping and closing: the windows route's own list, coach, organization admin and admin (`api/coach/behaviour-windows/route.ts:22`). Making or withdrawing a draft: organization admin only, as for the training export.
 
@@ -310,7 +315,7 @@ If one person plays every account, it still tests the chain. It does not test bl
 
 **Three synthetic clips of twelve jabs each,** from M2's command. Filmed days: three different gym days, at least 7 days from first to last, the last no later than yesterday. Across the 36 jabs, 30 have the rear glove at or above the chin and 6 do not, two in each clip. The last jab of the last clip is one of the 30.
 
-These numbers come from the approved bars (`pilot/learningPolicyApprovedV1.ts:31-39, :84-87`) and were tried on the engine (section 7.4). A pair needs 30 chances read by both, so 36 leaves room for 6 skips.
+These numbers come from the approved bars (`pilot/learningPolicyApprovedV1.ts:31-39, :84-87`) and were tried on the engine (section 7.4). A pair needs 30 chances read by both, so 36 leaves room for 6 skipped chances between the two coaches.
 
 ### 7.3 Steps
 
@@ -318,19 +323,19 @@ These numbers come from the approved bars (`pilot/learningPolicyApprovedV1.ts:31
 |---|---|---|---|---|
 | 1 | You | Run M2's clip command | Three clips that play, and a truth file | Anything missing: stop, tell App Overwatch |
 | 2 | You | Run M2's model command, fp32 | Three run files, each naming the GPU as what ran | A run file names the CPU: the GPU was not tested. Stop |
-| 3 | You | Read the summary that command prints: the model's reading of each jab against the truth | It prints, and at least 30 of 36 are not "cannot tell" | Fewer: the model side has work to do first. How many are *right* is noted, not passed or failed: no acceptance test exists yet |
+| 3 | You | Read the summary that command prints: the model's reading of each jab against the truth | It prints, and at least 30 of 36 are not "cannot tell" (30 is a PROPOSAL for this test only) | Fewer: the model side has work to do first. How many are *right* is noted, not passed or failed: no acceptance test exists yet |
 | 4 | You, as admin | On the Film Study capture page, choose each clip for the invented athlete and set its filmed day | Three videos listed | The page refuses one |
 | 5 | You | Wait for the upload scan | All three play | One is still held after an hour, or is refused: stop, tell App Overwatch. Whether the scan accepts a synthetic clip is not known |
 | 6 | You, as admin | Make a draft from each run file | Three drafts of twelve chances, and the pattern review still shows nothing for this behaviour | The pattern review shows a reading |
 | 7 | Coach 1 | Read all three drafts. Tap every chance, going by your own eyes | No model reading anywhere | One is visible |
 | 8 | Coach 2 | The same, without having seen the run files or coach 1's taps | No model reading, and nothing of coach 1 | Either is visible |
 | 9 | You | Look at the pattern review before closing | Still nothing | Anything: open drafts must not count |
-| 10 | A coach | Close the drafts | The model's readings appear beside your own and match step 2's files. The two altered ones (below) show as disagreements. Tapping stops | A reading differs from the file, or a tap is still taken |
-| 11 | A coach | Open the pattern review on `/coach/passbook` for yesterday | **`emerging`**, 3 sessions, about 36 chances | No tier. First check that neither coach skipped more than 6 and that they differ on 3 or fewer; if so, tell App Overwatch |
+| 10 | A coach | Close the drafts | The model's readings appear beside your own and match step 3's summary, except the two altered jabs the command listed (below), which show as disagreements. Tapping stops | Any other reading differs from the summary, or a tap is still taken |
+| 11 | A coach | Open the pattern review on `/coach/passbook` for yesterday | **`emerging`**, 3 sessions, about 36 chances | No tier. First check that at least 30 chances were tapped by both coaches and that they differ on 3 or fewer; if so, tell App Overwatch |
 | 12 | App Overwatch | Look at one stored report | It names its draft and chance, and the coach | Either is missing |
 | 13 | The invented athlete | Sign in and look around | Nothing about the drafts or reports | Anything is shown |
 
-**The coach must be able to overrule the model.** Before step 6, M2's command changes the model's points on two jabs in one run file, so that the rule's reading of them is wrong. At step 10 those two disagree with the coaches, and at step 11 the tier follows the coaches.
+**The coach must be able to overrule the model.** Before step 6, M2's command changes the model's points on two jabs in one run file, so that the rule's reading of them is wrong, and lists which two. At step 10 those two disagree with the coaches, and at step 11 the tier follows the coaches.
 
 **Optional, for `pattern`:** five clips of eight jabs, 6 of the 40 below the chin, over at least 14 days, with two different answers to "what they are doing".
 
@@ -379,7 +384,7 @@ Four conditions. None is met today, and slice 10 waits for all of them.
 3. The model runs inside the app on the gym's own devices (slice 7), or Q4 is answered another way.
 4. A coach can mark the punch times (slice 8), or the model has passed at finding them.
 
-**Questions for App Overwatch,** which routes them to the owner. Posted in full, with options, on issue #3005. None is decided here, and none holds slices M1, M2 and 1 to 6 or the test on synthetic clips.
+**Questions for App Overwatch,** which routes them to the owner. Posted in full, with options, on issue #3005 (comment 8095808178). None is decided here, and none holds slices M1, M2 and 1 to 6 or the test on synthetic clips.
 
 | # | Question | Recommended |
 |---|---|---|
