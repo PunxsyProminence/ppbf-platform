@@ -586,6 +586,26 @@ describe('a goal that may be stored but is not confirmed: the board never reads 
   });
 });
 
+test.each<[string, (press: () => void) => void]>([
+  ['the list read', (press) => { onList = () => { onList = () => {}; press(); }; }],
+  ['the sign-in check', (press) => { onSession = () => { onSession = () => {}; press(); }; }],
+])('Cancel during %s before a retry, the goal having landed late: the board does not read as empty', async (_when, during) => {
+  reply = 'never-stored';
+  await openGoalForm();
+  await pressCreate();
+  await screen.findByText(NOT_SAVED);
+  expect(screen.getByText(/Nothing on the board yet/)).toBeTruthy();
+
+  store(creates()[0]);
+  during(() => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+  await pressCreate();
+  await settle();
+
+  expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try loading your goals again' })).toBeTruthy();
+  expect(creates()).toHaveLength(1);
+});
+
 describe('a board read that was out while a goal was saved', () => {
   test.each(['first', 'manual'])('the %s read answers empty afterwards: the saved card stays', async (which) => {
     let release = () => {};
@@ -618,6 +638,39 @@ describe('a board read that was out while a goal was saved', () => {
     expect(cards()).toHaveLength(1);
   });
 });
+
+test.each(['answers empty', 'fails'])(
+  'an older board read that %s after a newer one changes nothing',
+  async (how) => {
+    let release = () => {};
+    let fail = () => {};
+    holdCounts = new Promise<void>((resolve, reject) => { release = resolve; fail = () => reject(new TypeError('late')); });
+    render(<AthleteWorkspace />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Progress' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Goals' }));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Land the jab' } });
+    fireEvent.change(screen.getByLabelText('Goal target date'), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps' } });
+    // The save is stored, its reply lost and its read back fails: the newer
+    // board read is the one that shows the goal.
+    holdCounts = null;
+    reply = 'stored-reply-lost';
+    listFailures = 1;
+    await pressCreate();
+    await settle();
+    expect(cards()).toHaveLength(1);
+
+    await act(async () => { if (how === 'fails') fail(); else release(); });
+    await settle();
+
+    expect(cards()).toHaveLength(1);
+    expect(screen.queryByText(/Nothing on the board yet/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try loading your goals again' })).toBeNull();
+  },
+);
 
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {

@@ -2107,6 +2107,8 @@ export default function AthleteWorkspace() {
   // Ids of the cards this page saved, in order: a board read that started before
   // one was saved must not take it off the board when it answers.
   const savedGoalIdsRef = useRef<string[]>([]);
+  // The newest board read: an older one that answers late changes nothing.
+  const latestBoardReadRef = useRef(0);
 
   // `boundKey`: apply the answers only if that sign-in is still the one.
   const loadGoals = useCallback(async (boundKey?: string | null) => {
@@ -2123,6 +2125,7 @@ export default function AthleteWorkspace() {
     }
 
     const savedBeforeRead = savedGoalIdsRef.current.length;
+    const read = ++latestBoardReadRef.current;
 
     try {
       setGoalsLoading(true);
@@ -2194,7 +2197,9 @@ export default function AthleteWorkspace() {
         relevant: '',
         timeBound: ''
       }));
-      if (boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same') {
+      const unconfirmed = boundKey !== undefined && (await checkSignIn(boundKey)) !== 'same';
+      if (read !== latestBoardReadRef.current) return;
+      if (unconfirmed) {
         // Nothing was applied: say so, never leave an unread board looking empty.
         setGoalsError('Your goals did not load. Try again.');
         return;
@@ -2205,9 +2210,10 @@ export default function AthleteWorkspace() {
       setOwnWordsActive(counts.own_words_active);
       setOwnWordsCount(counts.own_words_total);
     } catch (error) {
+      if (read !== latestBoardReadRef.current) return;
       setGoalsError(error instanceof Error ? error.message : 'Your goals did not load. Try again.');
     } finally {
-      setGoalsLoading(false);
+      if (read === latestBoardReadRef.current) setGoalsLoading(false);
     }
   }, [backendAthleteId, athleteIdentityState]);
 
@@ -3022,8 +3028,12 @@ export default function AthleteWorkspace() {
       // An earlier send with no answer may have landed since: look before sending.
       if (unconfirmed) {
         const earlierId = await findSentGoal(unconfirmed);
-        // Cancelled while reading: nothing is sent and nothing more is said.
-        if (cancelled()) return;
+        // Cancelled while reading: nothing is sent and nothing more is said. But
+        // anything short of "not there" may mean a stored goal the board lacks.
+        if (cancelled()) {
+          if (earlierId !== null) boardUnread();
+          return;
+        }
         if (typeof earlierId === 'object' && earlierId !== null) {
           boardUnread();
           await sayRefusal(earlierId.refused);
@@ -3032,7 +3042,10 @@ export default function AthleteWorkspace() {
         // This also confirms the sign-in just before a retry is sent.
         if (await notMine(sent.sessionKey, unconfirmed)) return;
         // Cancel may have been pressed while that check was out.
-        if (cancelled()) return;
+        if (cancelled()) {
+          if (earlierId !== null) boardUnread();
+          return;
+        }
         if (earlierId === 'unknown') {
           boardUnread();
           setGoalSyncMessage(notKnown);
