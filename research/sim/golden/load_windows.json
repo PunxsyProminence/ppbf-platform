@@ -1,0 +1,5018 @@
+{
+ "schema": 1,
+ "sources": [
+  "apps/web/src/server/pilot/weeklySessionLoad.ts"
+ ],
+ "generatedBy": "apps/web/src/server/pilot/weeklySessionLoad.pg.test.ts",
+ "note": "Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.",
+ "tolerance": {
+  "relative": 1e-12,
+  "absolute": 1e-12
+ },
+ "cases": [
+  {
+   "id": "every-day-noon",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-16",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-12",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-11",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-10",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-09",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-08",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-07",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-06",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-05",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-04",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-03",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-02",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-01",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-31",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-30",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-29",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-28",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-27",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-26",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-25",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-24",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-23",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-22",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-21",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-20",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-19",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-18",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-17",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-16",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-15",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-14",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-13",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-12",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-11",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-10",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-01-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2024-12-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2024-12-18"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2024-12-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2024-12-18"
+    }
+   ]
+  },
+  {
+   "id": "every-day-evening",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-01-16T03:30:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-16",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-12",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-11",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-10",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-09",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-08",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-07",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-06",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-05",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-04",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-03",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-02",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-01",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-31",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-30",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-29",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-28",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-27",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-26",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-25",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-24",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-23",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-22",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-21",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-20",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-19",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-18",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-17",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-16",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-15",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-14",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-13",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-12",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-11",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-10",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-01-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2024-12-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2024-12-18"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-01-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2024-12-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2024-12-18"
+    }
+   ]
+  },
+  {
+   "id": "every-day-before-spring-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-03-09T04:59:59.999Z",
+   "gymToday": "2025-03-08",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-09",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-08",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-07",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-06",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-05",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-04",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-03",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-02",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-01",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-28",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-27",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-26",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-25",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-24",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-23",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-22",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-21",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-20",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-19",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-18",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-17",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-16",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-15",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-14",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-13",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-12",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-11",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-10",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-09",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-08",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-07",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-06",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-05",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-04",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-03",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-02",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-01",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-31",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-03-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-03-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-02-22"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-02-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-02-08"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-22"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-08"
+    }
+   ]
+  },
+  {
+   "id": "every-day-spring-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-03-09T05:00:00.000Z",
+   "gymToday": "2025-03-09",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-10",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-09",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-08",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-07",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-06",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-05",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-04",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-03",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-02",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-01",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-28",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-27",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-26",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-25",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-24",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-23",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-22",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-21",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-20",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-19",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-18",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-17",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-16",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-15",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-14",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-13",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-12",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-11",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-10",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-09",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-08",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-07",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-06",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-05",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-04",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-03",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-02",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-01",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-03-09"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-03-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-02-23"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-02-16"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-02-09"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-09"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-23"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-16"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-09"
+    }
+   ]
+  },
+  {
+   "id": "every-day-before-first-summer-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-03-10T03:59:59.999Z",
+   "gymToday": "2025-03-09",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-10",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-09",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-08",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-07",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-06",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-05",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-04",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-03",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-02",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-01",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-28",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-27",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-26",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-25",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-24",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-23",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-22",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-21",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-20",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-19",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-18",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-17",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-16",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-15",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-14",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-13",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-12",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-11",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-10",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-09",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-08",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-07",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-06",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-05",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-04",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-03",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-02",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-01",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-03-09"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-03-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-02-23"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-02-16"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-02-09"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-09"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-23"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-16"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-09"
+    }
+   ]
+  },
+  {
+   "id": "every-day-first-summer-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-03-10T04:00:00.000Z",
+   "gymToday": "2025-03-10",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-11",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-10",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-09",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-08",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-07",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-06",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-05",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-04",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-03",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-02",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-03-01",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-28",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-27",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-26",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-25",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-24",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-23",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-22",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-21",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-20",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-19",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-18",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-17",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-16",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-15",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-14",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-13",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-12",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-11",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-10",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-09",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-08",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-07",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-06",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-05",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-04",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-03",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-02-02",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-03-10"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-03-03"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-02-24"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-02-17"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-02-10"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-10"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-03-03"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-24"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-17"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-02-10"
+    }
+   ]
+  },
+  {
+   "id": "every-day-before-autumn-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-11-02T03:59:59.999Z",
+   "gymToday": "2025-11-01",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-02",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-01",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-31",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-30",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-29",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-28",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-27",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-26",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-25",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-24",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-23",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-22",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-21",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-20",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-19",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-18",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-17",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-16",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-15",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-14",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-13",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-12",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-11",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-10",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-09",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-08",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-07",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-06",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-05",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-04",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-03",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-02",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-01",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-30",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-29",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-28",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-27",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-26",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-11-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-10-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-10-18"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-10-11"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-10-04"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-11-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-25"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-18"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-11"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-04"
+    }
+   ]
+  },
+  {
+   "id": "every-day-autumn-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-11-02T04:00:00.000Z",
+   "gymToday": "2025-11-02",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-03",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-02",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-01",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-31",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-30",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-29",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-28",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-27",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-26",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-25",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-24",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-23",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-22",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-21",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-20",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-19",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-18",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-17",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-16",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-15",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-14",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-13",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-12",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-11",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-10",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-09",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-08",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-07",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-06",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-05",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-04",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-03",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-02",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-01",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-30",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-29",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-28",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-27",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-11-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-10-26"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-10-19"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-10-12"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-10-05"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-11-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-26"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-19"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-12"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-05"
+    }
+   ]
+  },
+  {
+   "id": "every-day-before-first-winter-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-11-03T04:59:59.999Z",
+   "gymToday": "2025-11-02",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-03",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-02",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-01",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-31",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-30",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-29",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-28",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-27",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-26",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-25",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-24",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-23",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-22",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-21",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-20",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-19",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-18",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-17",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-16",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-15",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-14",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-13",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-12",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-11",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-10",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-09",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-08",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-07",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-06",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-05",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-04",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-03",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-02",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-01",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-30",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-29",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-28",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-27",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-11-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-10-26"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-10-19"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-10-12"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-10-05"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-11-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-26"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-19"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-12"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-05"
+    }
+   ]
+  },
+  {
+   "id": "every-day-first-winter-midnight",
+   "covers": "the edges of weeks 0 to 4, future and day 35 left out",
+   "asOf": "2025-11-03T05:00:00.000Z",
+   "gymToday": "2025-11-03",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-04",
+     "rpe": 1,
+     "minutes": 20,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-03",
+     "rpe": 2,
+     "minutes": 21,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-02",
+     "rpe": 3,
+     "minutes": 22,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-11-01",
+     "rpe": 4,
+     "minutes": 23,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-31",
+     "rpe": 5,
+     "minutes": 24,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-30",
+     "rpe": 6,
+     "minutes": 25,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-29",
+     "rpe": 7,
+     "minutes": 26,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-28",
+     "rpe": 8,
+     "minutes": 27,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-27",
+     "rpe": 9,
+     "minutes": 28,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-26",
+     "rpe": 1,
+     "minutes": 29,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-25",
+     "rpe": 2,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-24",
+     "rpe": 3,
+     "minutes": 31,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-23",
+     "rpe": 4,
+     "minutes": 32,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-22",
+     "rpe": 5,
+     "minutes": 33,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-21",
+     "rpe": 6,
+     "minutes": 34,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-20",
+     "rpe": 7,
+     "minutes": 35,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-19",
+     "rpe": 8,
+     "minutes": 36,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-18",
+     "rpe": 9,
+     "minutes": 37,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-17",
+     "rpe": 1,
+     "minutes": 38,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-16",
+     "rpe": 2,
+     "minutes": 39,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-15",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-14",
+     "rpe": 4,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-13",
+     "rpe": 5,
+     "minutes": 42,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-12",
+     "rpe": 6,
+     "minutes": 43,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-11",
+     "rpe": 7,
+     "minutes": 44,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-10",
+     "rpe": 8,
+     "minutes": 45,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-09",
+     "rpe": 9,
+     "minutes": 46,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-08",
+     "rpe": 1,
+     "minutes": 47,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-07",
+     "rpe": 2,
+     "minutes": 48,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-06",
+     "rpe": 3,
+     "minutes": 49,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-05",
+     "rpe": 4,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-04",
+     "rpe": 5,
+     "minutes": 51,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-03",
+     "rpe": 6,
+     "minutes": 52,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-02",
+     "rpe": 7,
+     "minutes": 53,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-10-01",
+     "rpe": 8,
+     "minutes": 54,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-30",
+     "rpe": 9,
+     "minutes": 55,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-29",
+     "rpe": 1,
+     "minutes": 56,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-09-28",
+     "rpe": 2,
+     "minutes": 57,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 868,
+     "session_count": 7,
+     "week_minutes": 168,
+     "newest_day": "2025-11-03"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 931,
+     "session_count": 7,
+     "week_minutes": 217,
+     "newest_day": "2025-10-27"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 1266,
+     "session_count": 7,
+     "week_minutes": 266,
+     "newest_day": "2025-10-20"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "week_load": 1693,
+     "session_count": 7,
+     "week_minutes": 315,
+     "newest_day": "2025-10-13"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "week_load": 2212,
+     "session_count": 7,
+     "week_minutes": 364,
+     "newest_day": "2025-10-06"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-11-03"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-27"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-20"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-13"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 7,
+     "rated": 7,
+     "marked_days": 0,
+     "newest_day": "2025-10-06"
+    }
+   ]
+  },
+  {
+   "id": "what-is-rated",
+   "covers": "only a self-report with minutes is load; the others are attended, unrated",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "rpe": 5,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 8,
+     "minutes": 90,
+     "method": "UNKNOWN",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-12",
+     "rpe": 6,
+     "minutes": null,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-11",
+     "rpe": null,
+     "minutes": 45,
+     "method": "UNKNOWN",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-10",
+     "rpe": null,
+     "minutes": null,
+     "method": "UNKNOWN",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-07",
+     "rpe": 6.5,
+     "minutes": 50,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-06",
+     "rpe": 7,
+     "minutes": 45,
+     "method": "UNKNOWN",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 300,
+     "session_count": 1,
+     "week_minutes": 60,
+     "newest_day": "2025-01-14"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 325,
+     "session_count": 1,
+     "week_minutes": 50,
+     "newest_day": "2025-01-07"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 5,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-14"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 2,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-07"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "two-a-day",
+   "covers": "two sessions on a day are two sessions",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 5,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 4,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": null,
+     "minutes": null,
+     "method": "UNKNOWN",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-02",
+     "rpe": 3,
+     "minutes": 40,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-01",
+     "rpe": 3,
+     "minutes": 41,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 420,
+     "session_count": 2,
+     "week_minutes": 90,
+     "newest_day": "2025-01-13"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "week_load": 120,
+     "session_count": 1,
+     "week_minutes": 40,
+     "newest_day": "2025-01-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "week_load": 123,
+     "session_count": 1,
+     "week_minutes": 41,
+     "newest_day": "2025-01-01"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 3,
+     "rated": 2,
+     "marked_days": 0,
+     "newest_day": "2025-01-13"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-02"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-01"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "open-today",
+   "covers": "open today and rated: load counts it, coverage does not yet",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": 6,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "rpe": 6,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": null,
+     "minutes": null,
+     "method": "UNKNOWN",
+     "completed": false
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 720,
+     "session_count": 2,
+     "week_minutes": 120,
+     "newest_day": "2025-01-15"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 2,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-14"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "open-today-beside-finished",
+   "covers": "the finished one of two sessions today counts",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": null,
+     "minutes": null,
+     "method": "UNKNOWN",
+     "completed": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": 5,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 150,
+     "session_count": 1,
+     "week_minutes": 30,
+     "newest_day": "2025-01-15"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "open-today-and-present",
+   "covers": "a register mark does not add back a session still open today",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "rpe": null,
+     "minutes": null,
+     "method": "UNKNOWN",
+     "completed": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-12",
+     "rpe": 5,
+     "minutes": 30,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "status": "present"
+    }
+   ],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 150,
+     "session_count": 1,
+     "week_minutes": 30,
+     "newest_day": "2025-01-12"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-12"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "register-days",
+   "covers": "a present day with no session is one attended; absent and excused are not; the window edges",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 5,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-16",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-12",
+     "status": "absent"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-11",
+     "status": "excused"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-08",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-12",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-11",
+     "status": "present"
+    }
+   ],
+   "marks": [],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 300,
+     "session_count": 1,
+     "week_minutes": 60,
+     "newest_day": "2025-01-13"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 2,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 1,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 1,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": "2024-12-12"
+    }
+   ]
+  },
+  {
+   "id": "rest-marks",
+   "covers": "marked days by week: overlap once, cleared not at all, longer than the window, ahead of today",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [],
+   "register": [],
+   "marks": [
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2024-12-26",
+     "last_day": "2025-01-08",
+     "cleared": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2025-01-07",
+     "last_day": "2025-01-10",
+     "cleared": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2025-01-11",
+     "last_day": "2025-01-12",
+     "cleared": true
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2024-12-06",
+     "last_day": "2024-12-13",
+     "cleared": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2025-01-14",
+     "last_day": "2025-01-19",
+     "cleared": false
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2025-01-17",
+     "last_day": "2025-01-20",
+     "cleared": false
+    }
+   ],
+   "loads": [],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 4,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 7,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 7,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 2,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "rest-mark-on-a-trained-week",
+   "covers": "a mark does not hide sessions",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "rpe": 6,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [],
+   "marks": [
+    {
+     "athlete_id": "FAKE-A1",
+     "first_day": "2025-01-09",
+     "last_day": "2025-01-15",
+     "cleared": false
+    }
+   ],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 360,
+     "session_count": 1,
+     "week_minutes": 60,
+     "newest_day": "2025-01-13"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 7,
+     "newest_day": "2025-01-13"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "nothing-at-all",
+   "covers": "no load row, and five coverage rows of zeros",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "sessions": [],
+   "register": [],
+   "marks": [],
+   "loads": [],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  },
+  {
+   "id": "only-those-asked",
+   "covers": "an athlete not asked for is left out of all three records",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A3",
+    "FAKE-A1"
+   ],
+   "sessions": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "rpe": 5,
+     "minutes": 60,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-14",
+     "rpe": 9,
+     "minutes": 100,
+     "method": "athlete_post_session_self_report",
+     "completed": true
+    }
+   ],
+   "register": [
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-12",
+     "status": "present"
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-12",
+     "status": "present"
+    }
+   ],
+   "marks": [
+    {
+     "athlete_id": "FAKE-A2",
+     "first_day": "2025-01-02",
+     "last_day": "2025-01-08",
+     "cleared": false
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "first_day": "2025-01-02",
+     "last_day": "2025-01-08",
+     "cleared": false
+    }
+   ],
+   "loads": [
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "week_load": 300,
+     "session_count": 1,
+     "week_minutes": 60,
+     "newest_day": "2025-01-14"
+    }
+   ],
+   "coverage": [
+    {
+     "athlete_id": "FAKE-A3",
+     "week_index": 0,
+     "attended": 1,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": "2025-01-12"
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 7,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 0,
+     "attended": 1,
+     "rated": 1,
+     "marked_days": 0,
+     "newest_day": "2025-01-14"
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 1,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 2,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 3,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "week_index": 4,
+     "attended": 0,
+     "rated": 0,
+     "marked_days": 0,
+     "newest_day": null
+    }
+   ]
+  }
+ ]
+}
