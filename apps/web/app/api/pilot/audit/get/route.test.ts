@@ -44,7 +44,7 @@ function owners(entries: Record<string, Record<string, string[]>>) {
 }
 
 function principal(role: string) {
-  return { accountId: 'acct-caller', role, organizationId: 'org-a', athleteId: null };
+  return { accountId: 'acct-caller', role, organizationId: 'org-a', athleteId: null, sessionToken: 'session-one' };
 }
 
 function request(body: Record<string, unknown>): NextRequest {
@@ -468,5 +468,234 @@ describe('POST /api/pilot/audit/get — calibration rows are withheld from every
       const response = await POST(request({ entity_type: entityType }));
       expect(response.status).toBe(403);
     })).then(() => expect(mockQuery).not.toHaveBeenCalled());
+  });
+});
+
+describe('POST /api/pilot/audit/get \u2014 show older', () => {
+  // A stand-in for the table that honours the two things paging binds: the
+  // position ($8, $9) and the window size ($6). Rows are newest first.
+  interface Stored {
+    audit_id: string;
+    entity_type: string;
+    entity_id: string;
+    details: Record<string, unknown>;
+    created_at: string;
+    position_at: string;
+  }
+
+  function stored(id: number, entityType: string, details: Record<string, unknown>, micros = id): Stored {
+    const at = `2026-10-01T12:00:00.${String(micros).padStart(6, '0')}Z`;
+    return {
+      audit_id: String(id),
+      entity_type: entityType,
+      entity_id: `e-${id}`,
+      details,
+      created_at: '2026-10-01T12:00:00.000Z',
+      position_at: at,
+    };
+  }
+
+  function serve(table: Stored[]) {
+    mockQuery.mockImplementation(async (_sql: string, params: unknown[]) => {
+      const before = params[7] as string | null;
+      const beforeId = params[8] as string | null;
+      return table
+        .filter((row) => before === null
+          || row.position_at < before
+          || (row.position_at === before && Number(row.audit_id) < Number(beforeId)))
+        .slice(0, params[5] as number);
+    });
+  }
+
+  type Page = {
+    events: Array<{ entity_id: string }>;
+    next_before: { before: string; before_id: string; trail: string } | null;
+  };
+
+  async function page(body: Record<string, unknown>): Promise<Page> {
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    return (await response.json()) as Page;
+  }
+
+  const ids = (from: Page) => from.events.map((event) => event.entity_id);
+
+  afterEach(() => {
+    mockQuery.mockReset();
+    mockRequirePrincipal.mockReset();
+    mockAccessible.mockReset();
+  });
+
+  test('an organization admin reads a second page that starts after the first and ends the trail', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    serve([5, 4, 3, 2, 1].map((id) => stored(id, 'training_hold', { athlete_id: 'ath-1' })));
+
+    const first = await page({ limit: 3 });
+    expect(ids(first)).toEqual(['e-5', 'e-4', 'e-3']);
+    expect(first.next_before).toMatchObject({ before: '2026-10-01T12:00:00.000003Z', before_id: '3' });
+
+    const second = await page({ limit: 3, ...first.next_before });
+    expect(ids(second)).toEqual(['e-2', 'e-1']);
+    expect(second.next_before).toBeNull();
+    expect(JSON.stringify([first.events, second.events])).not.toContain('position_at');
+  });
+
+  test('rows written in one transaction share a time and are neither skipped nor repeated', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    serve([4, 3, 2, 1].map((id) => stored(id, 'drill', {}, 7)));
+
+    const first = await page({ limit: 2 });
+    const second = await page({ limit: 2, ...first.next_before });
+    expect([...ids(first), ...ids(second)]).toEqual(['e-4', 'e-3', 'e-2', 'e-1']);
+
+    const [sql] = mockQuery.mock.calls[1];
+    expect(String(sql)).toContain('(created_at, audit_id) < ($8::timestamptz, $9::bigint)');
+    expect(String(sql)).toContain('order by created_at desc, audit_id desc');
+  });
+
+  test('a coach\'s second page is scoped as the first is, and no position names a hidden row', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockAccessible.mockImplementation(async (_actor: unknown, asked: string[]) =>
+      new Set(asked.filter((id) => id === 'ath-mine')));
+    // Alternating own and unreachable athletes, plus an owned type that names
+    // nobody and cannot be resolved.
+    serve([
+      stored(8, 'goal', { athlete_id: 'ath-mine' }),
+      stored(7, 'goal', { athlete_id: 'ath-victim' }),
+      stored(6, 'announcement', {}),
+      stored(5, 'goal', { athlete_id: 'ath-victim' }),
+      stored(4, 'goal', { athlete_id: 'ath-mine' }),
+      stored(3, 'coach_review', { session_id: 's-1' }),
+      stored(2, 'mentorship', { mentor_athlete_id: 'ath-mine', mentee_athlete_id: 'ath-victim' }),
+      stored(1, 'session', { athlete_id: 'ath-mine' }),
+    ]);
+
+    const first = await page({ limit: 2 });
+    expect(ids(first)).toEqual(['e-8', 'e-6']);
+    expect(first.next_before?.before_id).toBe('6');
+
+    const second = await page({ limit: 2, ...first.next_before });
+    expect(ids(second)).toEqual(['e-4', 'e-1']);
+    expect(second.next_before).toBeNull();
+
+    // Same allow-list, same coach flag, same withheld prefix on both pages.
+    const [one, two] = mockQuery.mock.calls.map(([, params]) => params as unknown[]);
+    expect(two.slice(0, 7)).toEqual(one.slice(0, 7));
+    expect(two[4]).toBe(true);
+  });
+
+  test('a full window of hidden rows does not end a coach\'s trail', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockAccessible.mockImplementation(async (_actor: unknown, asked: string[]) =>
+      new Set(asked.filter((id) => id === 'ath-mine')));
+    const hidden = Array.from({ length: 250 }, (_, index) => stored(300 - index, 'goal', { athlete_id: 'ath-victim' }));
+    serve([...hidden, stored(2, 'goal', { athlete_id: 'ath-mine' }), stored(1, 'goal', { athlete_id: 'ath-victim' })]);
+
+    const only = await page({ limit: 10 });
+    expect(ids(only)).toEqual(['e-2']);
+    expect(only.next_before).toBeNull();
+    expect(mockQuery).toHaveBeenCalledTimes(3);
+    // Every window was scoped, not only the first.
+    expect(mockAccessible).toHaveBeenCalledTimes(3);
+  });
+
+  test('a window holding exactly one page of readable rows does not end the trail, and the position is the last row served', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockAccessible.mockImplementation(async (_actor: unknown, asked: string[]) =>
+      new Set(asked.filter((id) => id === 'ath-mine')));
+    // The first window is 100 rows: 10 readable, then 90 hidden. One more
+    // readable row lies beyond it.
+    serve([
+      ...Array.from({ length: 100 }, (_, index) =>
+        stored(200 - index, 'goal', { athlete_id: index < 10 ? 'ath-mine' : 'ath-victim' })),
+      stored(1, 'goal', { athlete_id: 'ath-mine' }),
+    ]);
+
+    const first = await page({ limit: 10 });
+    expect(first.events).toHaveLength(10);
+    expect(first.next_before).toMatchObject({ before: '2026-10-01T12:00:00.000191Z', before_id: '191' });
+    expect(ids(await page({ limit: 10, ...first.next_before }))).toEqual(['e-1']);
+  });
+
+  // The query is mocked in this suite, so the text is pinned whole. The
+  // parentheses round the position are the organization boundary on an older
+  // page: without them its "or" would step outside every other condition.
+  test.each(['organization_admin', 'coach'])('the %s statement is the same on every page, with each condition joined by "and"', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role));
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const { next_before: next } = await page({ limit: 1 });
+    await page({ limit: 1, ...next });
+
+    const [first, older] = mockQuery.mock.calls as Array<[string, unknown[]]>;
+    expect(older[0]).toBe(first[0]);
+    expect(first[0].replace(/\s+/g, ' ').trim()).toBe(
+      'select *, to_char(created_at at time zone \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') as position_at'
+      + ' from pilot.audit_events'
+      + ' where organization_id = $1'
+      + ' and ($2::text is null or entity_type = $2)'
+      + ' and ($3::text is null or entity_id = $3)'
+      + ' and ($5::boolean is not true or entity_type = any($4::text[]))'
+      + ' and left(entity_type, length($7::text)) <> $7::text'
+      + ' and ($8::timestamptz is null or (created_at, audit_id) < ($8::timestamptz, $9::bigint))'
+      + ' order by created_at desc, audit_id desc'
+      + ' limit $6',
+    );
+    expect(older[1].slice(0, 7)).toEqual(first[1].slice(0, 7));
+    expect(older[1][0]).toBe('org-a');
+    expect(older[1].slice(7)).toEqual(['2026-10-01T12:00:00.000003Z', '3']);
+  });
+
+  test.each([
+    ['another session of the same account', { sessionToken: 'session-two' }],
+    ['another account', { accountId: 'acct-other' }],
+    ['another role', { role: 'organization_admin' }],
+    ['another organization', { organizationId: 'org-b' }],
+  ])('a position made under one sign-in is refused under %s, and nothing is read', async (_name, changed) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const first = await page({ limit: 1 });
+    mockQuery.mockClear();
+
+    mockRequirePrincipal.mockResolvedValueOnce({ ...principal('coach'), ...changed });
+    const response = await POST(request({ limit: 1, ...first.next_before }));
+    expect(response.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
+    // The mark names nobody.
+    expect(first.next_before?.trail).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  test('a position without its mark is refused', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    const response = await POST(request({ before: '2026-10-01T12:00:00Z', before_id: '9' }));
+    expect(response.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('a coach cannot page into a type the first page refuses, even with a position that is their own', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    serve([stored(3, 'drill', {}), stored(2, 'drill', {})]);
+    const first = await page({ limit: 1 });
+    expect(ids(await page({ limit: 1, ...first.next_before }))).toEqual(['e-2']);
+    mockQuery.mockClear();
+
+    const response = await POST(request({ limit: 1, ...first.next_before, entity_type: 'training_hold' }));
+    expect(response.status).toBe(403);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [{ before: '2026-10-01T12:00:00Z' }],
+    [{ before_id: '9' }],
+    [{ before: 'yesterday', before_id: '9' }],
+    [{ before: '2026-02-30T12:00:00Z', before_id: '9' }],
+    [{ before: '2026-10-01T12:00:00Z', before_id: '-1' }],
+    [{ before: '2026-10-01T12:00:00Z', before_id: 9 }],
+    [{ before: { $ne: null }, before_id: '9' }],
+    [{ limit: 'many' }],
+  ])('%j is a 400 and reads nothing', async (body) => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    const response = await POST(request(body));
+    expect(response.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
