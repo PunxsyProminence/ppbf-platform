@@ -64,6 +64,8 @@ export interface RoleSession {
 export interface AuthoritativePilotSessionPayload {
   authenticated?: unknown;
   role?: unknown;
+  account_id?: unknown;
+  organization_id?: unknown;
   auth_provider?: unknown;
   must_change_pin?: unknown;
   // The server's PIN-policy verdict for this session. Read, never computed --
@@ -76,7 +78,13 @@ export interface AuthoritativePilotSessionPayload {
 }
 
 export type AuthoritativeRoleSessionResolution =
-  | { ok: true; session: RoleSession; destination: string }
+  | {
+      ok: true;
+      session: RoleSession;
+      destination: string;
+      /** Whose session, in which gym, as which server role: only for telling two answers apart. Never stored. */
+      identity?: string;
+    }
   | {
       ok: false;
       reason:
@@ -88,6 +96,8 @@ export type AuthoritativeRoleSessionResolution =
       statusCode?: number;
       /** The server answered, and said nobody is signed in here (authenticated: false). */
       signedOut?: true;
+      /** An OK answer whose body did not arrive whole: it says nothing about anybody. */
+      unreadable?: true;
     };
 
 function notifyRoleSessionChange(): void {
@@ -321,6 +331,9 @@ export function resolveAuthoritativeRoleSession(
       ...(boardSeat ? { boardSeat } : {}),
     },
     destination,
+    ...(typeof payload.account_id === 'string' && payload.account_id
+      ? { identity: [payload.account_id, payload.organization_id, payload.role].join(' ') }
+      : {}),
   };
 }
 
@@ -358,7 +371,8 @@ export async function loadAuthoritativeRoleSession(
   }
 
   const payload = await response.json().catch(() => null) as AuthoritativePilotSessionPayload | null;
-  return resolveAuthoritativeRoleSession(payload);
+  const resolution = resolveAuthoritativeRoleSession(payload);
+  return !resolution.ok && payload === null ? { ...resolution, unreadable: true } : resolution;
 }
 
 export function isRoleSessionAllowed(session: RoleSession, allowedRoles: readonly ClubRole[]): boolean {
