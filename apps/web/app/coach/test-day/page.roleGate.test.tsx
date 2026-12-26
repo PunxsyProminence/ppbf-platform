@@ -6,6 +6,9 @@
  * The test-day screen under the real shell and RoleSessionGate (TESTDAY-GATE-1). page.test.tsx
  * stands the shell in; here a session notice really hides the page, which stops its effects and
  * keeps its state (React Activity). Only fetch and the router are stood in for.
+ *
+ * Also TESTDAY-ROSTER-REREAD-1: the roster is read again when the page is shown again, and a read
+ * that fails then keeps the roster and the typed numbers on screen.
  */
 
 import '@testing-library/jest-dom';
@@ -37,21 +40,28 @@ const respond = (body: unknown, status = 200) => ({ ok: status < 300, status, js
 let holding = false;
 let held: Array<() => void> = [];
 let saves: string[] = [];
+// The account a sign-in question names; null is a question that gets no usable answer.
+let account: string | null = COACH.account_id;
+// What the next roster reads answer, in order; with none left, the roster.
+let rosterReplies: Array<Response | Promise<Response>> = [];
+const roster = () => respond({ ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Ana Boxer' }], max_rows: 100 });
 
 beforeEach(() => {
   holding = false;
   held = [];
   saves = [];
+  account = COACH.account_id;
+  rosterReplies = [];
   global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/pilot/auth/session')) {
-      if (!holding) return respond(COACH);
+      if (!holding) return account ? respond({ ...COACH, account_id: account }) : respond({}, 500);
       return new Promise<Response>((resolve) => { held.push(() => resolve(respond(COACH))); });
     }
     if (url.includes('/api/pilot/scheduler')) return respond({ ok: true, classes: [], registrations: [], coaching_requests: [], attendance: [] });
     if (url.includes('/api/pilot/coach/test-day')) {
       const body = String(init?.body);
-      if (body.includes('accessible_athletes')) return respond({ ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Ana Boxer' }], max_rows: 100 });
+      if (body.includes('accessible_athletes')) return rosterReplies.shift() ?? roster();
       saves.push(body);
       return respond({ ok: true, written: 1, already_saved: 0, earlier_not_on_form: [] }, 201);
     }
@@ -106,4 +116,124 @@ test('a session notice while a save checks the sign-in leaves the form usable, t
     fireEvent.click(screen.getByRole('button', { name: 'Save test day' }));
   });
   expect(saves).toHaveLength(1);
+});
+
+let notices = 0;
+/** Another tab says the session changed: the page is hidden, then shown to the same coach. */
+async function hideAndShow() {
+  holding = true;
+  held = [];
+  await act(async () => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.sessionChangedAt', newValue: `changed other-tab:${++notices}` }));
+  });
+  expect(screen.getByText('Checking access')).toBeInTheDocument();
+  holding = false;
+  await act(async () => {
+    held.splice(0).forEach((release) => release());
+  });
+  expect(screen.queryByText('Checking access')).toBeNull();
+}
+
+/** A roster read that is answered when the test says. */
+function heldRead() {
+  let release: (response: Response) => void = () => {};
+  rosterReplies.push(new Promise<Response>((resolve) => { release = resolve; }));
+  return (response: Response) => act(async () => { release(response); });
+}
+
+const KEPT = 'Could not re-check the roster; your numbers are kept.';
+const saveButton = () => screen.getByRole('button', { name: 'Save test day' });
+
+async function renderTyped() {
+  await act(async () => {
+    render(<TestDayPage />);
+  });
+  fireEvent.change(height(), { target: { value: '151.4' } });
+}
+
+test.each([
+  ['the roster read fails', () => respond({}, 500), COACH.account_id],
+  ['the sign-in cannot be checked', roster, null],
+])('shown again and %s: the typed numbers stay on screen, so Save sends nothing unseen', async (_why, reply, accountThen) => {
+  await renderTyped();
+  const answerRead = heldRead();
+  await hideAndShow();
+  account = accountThen;
+  await answerRead(reply());
+
+  expect(screen.getByText(KEPT)).toBeVisible();
+  expect(screen.queryByText('Not loaded')).toBeNull();
+  expect(height()).toBeVisible();
+  expect(height()).toHaveValue('151.4');
+
+  account = COACH.account_id;
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  expect(saves).toHaveLength(1);
+  expect(JSON.parse(saves[0]).rows).toEqual([{ athlete_id: 'ath-1', height_cm: 151.4 }]);
+});
+
+test('a good read after a failed re-read takes the line away', async () => {
+  await renderTyped();
+  rosterReplies.push(respond({}, 500));
+  await hideAndShow();
+  expect(screen.getByText(KEPT)).toBeVisible();
+
+  await hideAndShow();
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(height()).toHaveValue('151.4');
+});
+
+test('a good read after a failed first read shows the form', async () => {
+  rosterReplies.push(respond({}, 500));
+  await act(async () => {
+    render(<TestDayPage />);
+  });
+  expect(screen.getByText('Not loaded')).toBeVisible();
+
+  await hideAndShow();
+  expect(screen.queryByText('Not loaded')).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(height()).toBeVisible();
+  expect(saveButton()).toBeEnabled();
+});
+
+test('a first read that fails says Not loaded, with no Save and never "no athletes"', async () => {
+  rosterReplies.push(respond({}, 500));
+  await act(async () => {
+    render(<TestDayPage />);
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('The roster could not be loaded. Reload to try again.');
+  expect(screen.queryByText(/No athletes/)).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Save test day' })).toBeNull();
+});
+
+test('a read left behind by hiding the page does not undo the newer one', async () => {
+  const answerFirst = heldRead();
+  await act(async () => {
+    render(<TestDayPage />);
+  });
+  // The read on show answers; one more read, by the run left behind, would fail.
+  rosterReplies.push(roster(), respond({}, 500));
+  await hideAndShow();
+  expect(height()).toBeVisible();
+
+  await answerFirst(roster());
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(screen.queryByText('Not loaded')).toBeNull();
+});
+
+test('another account found by the read after the page is shown again gets a cleared form', async () => {
+  await renderTyped();
+  const answerRead = heldRead();
+  await hideAndShow();
+  // Signed in as someone else after the gate answered; only this read's own check can see it.
+  account = 'acct-two';
+  await answerRead(respond({ code: 'TEST_DAY_SIGN_IN_CHANGED' }, 409));
+
+  expect(screen.getByRole('alert')).toHaveTextContent('has changed, so the form was cleared.');
+  expect(height()).toHaveValue('');
+  expect(saves).toHaveLength(0);
 });

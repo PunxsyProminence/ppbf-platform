@@ -305,8 +305,12 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
   // The server gives the roster only to this form's owner (DF-07). It is shown only once the sign-in,
   // asked after the read, is still theirs. A sign-in change announced meanwhile reads it again. The
   // sign-in is asked after a failed read too: the reason may be that someone else is signed in.
+  // A page hidden and shown again reads again (React Activity). If that read fails, the roster already
+  // shown and the numbers typed stay on screen, and a later good read clears the failure.
   useEffect(() => {
     let changed = false;
+    // A newer run of this read has taken over: this one's answer is not set.
+    let superseded = false;
     const unsubscribe = subscribeSessionChange(() => {
       changed = true;
     });
@@ -322,17 +326,21 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
             onOtherOwner(signedIn, '');
             return;
           }
+          if (superseded) return;
           if (changed) continue;
           // A roster that could not be read, or whose owner is not known, is never shown as "no athletes".
           if (read && signedIn) setRoster(read);
-          else setFailed(true);
+          setFailed(!(read && signedIn));
           return;
         }
       } finally {
         unsubscribe();
       }
     })();
-    return unsubscribe;
+    return () => {
+      superseded = true;
+      unsubscribe();
+    };
     // Once per form: another owner gets a new form.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -626,7 +634,19 @@ function TestDayForm({ who, notice, askSignedIn, onOtherOwner }: {
         ) : null}
       </div>
 
-      {failed ? (
+      {/* Always on the page, so the line is read out when it lands. */}
+      <div aria-live="polite">
+        {failed && roster ? (
+          <div className="alert alert--warning">
+            <span className="alert-icon" aria-hidden="true">▲</span>
+            <div className="alert-body">
+              <p className="alert-msg">Could not re-check the roster; your numbers are kept.</p>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {failed && roster === null ? (
         <div className="alert alert--warning" role="alert">
           <span className="alert-icon" aria-hidden="true">▲</span>
           <div className="alert-body">
