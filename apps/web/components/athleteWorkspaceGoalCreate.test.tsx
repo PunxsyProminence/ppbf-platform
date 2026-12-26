@@ -770,6 +770,26 @@ test.each<[string, Reply]>([['the save', 'ok'], ['its reconciliation', 'stored-r
   },
 );
 
+test('progress reported while an older board read is out stays when it answers', async () => {
+  store({ title: 'Older goal', metric: 'reps', target_date: '2027-03-01', created_at: '2026-01-01T00:00:00.000Z' });
+  reply = 'never-stored';
+  await openGoalForm();
+  // The read for the lost send fails, so the board is read again, and slowly.
+  listFailures = 1;
+  let release = () => {};
+  holdCounts = new Promise<void>((resolve) => { release = resolve; });
+  await pressCreate();
+  await settle();
+
+  await act(async () => { fireEvent.change(cards('Older goal')[0], { target: { value: '60' } }); });
+  await settle();
+  holdCounts = null;
+  await act(async () => { release(); });
+  await settle();
+
+  expect((cards('Older goal')[0] as HTMLSelectElement).value).toBe('60');
+});
+
 describe('which sign-in a send belongs to', () => {
   test('an unconfirmed sign-in owns nothing, not even another unconfirmed one', () => {
     expect(isSameSender(null, null)).toBe(false);
