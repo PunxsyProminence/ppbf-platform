@@ -386,6 +386,15 @@ const WELLNESS_CASES: { id: string; covers: string; asOf: string; ask: number[];
     ],
   },
   {
+    id: 'averages-round-half-up', covers: 'the 16th decimal rounds up, not down: 3 answers adding to 5, 9 adding to 32, 6 adding to 7 and to 10',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1],
+    checkIns: [
+      [0, 0, 1, 1], [0, 1, 2, 2], [0, 2, 2, 2],
+      ...Array.from({ length: 9 }, (_, i): CheckInSpec => [0, 7 + i, i < 5 ? 4 : 3, 1]),
+      ...Array.from({ length: 6 }, (_, i): CheckInSpec => [1, i, i < 1 ? 2 : 1, i < 4 ? 2 : 1]),
+    ],
+  },
+  {
     id: 'skipped-answers', covers: 'a skipped answer is in neither average, count nor newest day, item by item',
     asOf: GOLDEN_INSTANTS[0][1], ask: [0],
     checkIns: [[0, 0, null, 2], [0, 1, 4, null], [0, 2, 3, 5], [0, 6, 3, 5], [0, 8, null, 1], [0, 9, 5, null], [0, 34, 1, null]],

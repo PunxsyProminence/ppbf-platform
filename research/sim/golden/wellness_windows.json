@@ -3473,6 +3473,154 @@
    ]
   },
   {
+   "id": "averages-round-half-up",
+   "covers": "the 16th decimal rounds up, not down: 3 answers adding to 5, 9 adding to 32, 6 adding to 7 and to 10",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1",
+    "FAKE-A2"
+   ],
+   "checkIns": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-15",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-14",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-13",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-08",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-07",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-06",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-05",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-04",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-03",
+     "energy": 3,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-02",
+     "energy": 3,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-01",
+     "energy": 3,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-31",
+     "energy": 3,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-15",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-14",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-13",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-12",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-11",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-10",
+     "energy": 1,
+     "soreness": 1
+    }
+   ],
+   "windows": [
+    {
+     "athlete_id": "FAKE-A1",
+     "energy_recent_avg": 1.6666666666666667,
+     "energy_recent_count": 3,
+     "energy_prior_avg": 3.555555555555556,
+     "energy_prior_count": 9,
+     "energy_newest_day": "2025-01-15",
+     "soreness_recent_avg": 1.6666666666666667,
+     "soreness_recent_count": 3,
+     "soreness_prior_avg": 1,
+     "soreness_prior_count": 9,
+     "soreness_newest_day": "2025-01-15"
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "energy_recent_avg": 1.1666666666666667,
+     "energy_recent_count": 6,
+     "energy_prior_avg": null,
+     "energy_prior_count": 0,
+     "energy_newest_day": "2025-01-15",
+     "soreness_recent_avg": 1.6666666666666667,
+     "soreness_recent_count": 6,
+     "soreness_prior_avg": null,
+     "soreness_prior_count": 0,
+     "soreness_newest_day": "2025-01-15"
+    }
+   ]
+  },
+  {
    "id": "skipped-answers",
    "covers": "a skipped answer is in neither average, count nor newest day, item by item",
    "asOf": "2025-01-15T17:00:00.000Z",
