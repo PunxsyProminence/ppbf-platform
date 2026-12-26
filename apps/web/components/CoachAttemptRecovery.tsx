@@ -83,7 +83,9 @@ export default function CoachAttemptRecovery({ attempts }: { attempts: readonly 
       <h2 id="attempt-recovery-heading" className="t-label">After a miss</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt below, the next attempt at the same metric and place, and when it was made
-        again. From the {readWords} read for this athlete. What happened, not why.
+        again. When no assignment was recorded, attempts at the same metric and place are read together, whatever
+        the drill; a recorded session id is its own place. From the {readWords} read for this athlete. What
+        happened, not why.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>

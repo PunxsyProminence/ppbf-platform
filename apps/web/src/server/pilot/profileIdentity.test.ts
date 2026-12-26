@@ -325,8 +325,7 @@ describe('the card', () => {
     );
 
     it('a family viewer whose only name is their account id is given the floor, not the id', () => {
-      // profileDb.staffDisplayName returns the account id when a login has no
-      // usable email stem -- for a parent, an email-shaped id.
+      // A second guard: profileDb.staffDisplayName no longer answers the id (A-016).
       const card = buildFightCard(
         { ...base, accountId: PARENT, fullName: PARENT, viewerAccountId: PARENT, viewerRole: 'parent' },
         now,
@@ -352,5 +351,40 @@ describe('the card', () => {
         accountId: CHILD, athleteId: 'ath 1&x=y', viewerAccountId: PARENT, viewerRole: 'parent',
       })).toBe('?athlete_id=ath%201%26x%3Dy');
     });
+  });
+});
+
+describe('staffOwnCard: whose card drops the athlete-only lines (U-09)', () => {
+  const own = {
+    accountId: 'acct-self',
+    viewerAccountId: 'acct-self',
+    athleteId: null,
+    fullName: 'Sam Adeyemi',
+    ringName: null,
+    corner: 'none' as const,
+    program: 'unstated' as const,
+    coachName: null,
+    coachAccountId: null,
+    coachPhotoAvailable: false,
+    memberSince: null,
+    photoAvailable: false,
+  };
+  const at = new Date('2026-06-01T00:00:00Z');
+
+  test.each(['coach', 'organization_admin', 'admin', 'platform_owner', 'board', 'volunteer', 'staff'] as const)(
+    'a %s reading their own card',
+    (role) => {
+      expect(buildFightCard({ ...own, viewerRole: role }, at).staffOwnCard).toBe(true);
+    },
+  );
+
+  test('not an athlete’s or a parent’s own card', () => {
+    expect(buildFightCard({ ...own, athleteId: 'ath-1', viewerRole: 'athlete' }, at)).not.toHaveProperty('staffOwnCard');
+    expect(buildFightCard({ ...own, viewerRole: 'parent' }, at)).not.toHaveProperty('staffOwnCard');
+  });
+
+  test('not an account that holds an athlete record, and not someone else’s card', () => {
+    expect(buildFightCard({ ...own, athleteId: 'ath-1', viewerRole: 'coach' }, at)).not.toHaveProperty('staffOwnCard');
+    expect(buildFightCard({ ...own, viewerAccountId: 'acct-other', viewerRole: 'coach' }, at)).not.toHaveProperty('staffOwnCard');
   });
 });

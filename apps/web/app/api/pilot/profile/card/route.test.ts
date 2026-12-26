@@ -111,8 +111,8 @@ describe('GET /api/pilot/profile/card: the coach line, by viewer role', () => {
 });
 
 describe('GET /api/pilot/profile/card: a coach whose staff name IS the account id', () => {
-  // profileDb.staffDisplayName returns the account id when the login email
-  // yields no name, and a capitalised stem otherwise ("Rnolan7").
+  // A second guard: profileDb.staffDisplayName no longer answers the id
+  // (A-016), and the family reader is asked whatever it answers.
   test.each(['athlete', 'parent'] as const)('%s viewer never sees it, under any key', async (role) => {
     const viewer = VIEWERS[role];
     mockPrincipal.mockResolvedValue(
@@ -134,8 +134,7 @@ describe('GET /api/pilot/profile/card: a coach whose staff name IS the account i
 
 /*
  * #1558 item three: the card OF a staff member, opened by a family viewer
- * (their child's coach). The staff name falls back to the account id, or
- * keeps the login's digits; a family viewer is given the family name reader's
+ * (their child's coach). The staff name keeps the login's digits; a family viewer is given the family name reader's
  * name instead (OD-2026-10-06-025 ruling 2). Staff viewers, and anyone looking
  * at their OWN card, read the name as before.
  */
@@ -272,7 +271,7 @@ describe('GET /api/pilot/profile/card: no account id on a family card (F-119)', 
       // A minor's face reaches their own coach, not the whole staff (decidePortrait).
       photoAvailable: role === 'coach',
       portraitPath: '/api/pilot/profile/card/photo?athlete_id=ath-1',
-      coachPortraitPath: '/api/pilot/profile/card/coach-photo?athlete_id=ath-1&coach_name=Ray%20Nolan',
+      coachPortraitPath: '/api/pilot/profile/card/coach-photo?athlete_id=ath-1&coach_name=Ray%20Nolan&coach_account_id=acct-coach-7f3a',
     });
   });
 });

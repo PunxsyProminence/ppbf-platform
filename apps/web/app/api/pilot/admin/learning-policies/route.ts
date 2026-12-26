@@ -15,7 +15,11 @@ export const runtime = 'nodejs';
 // learningPolicyApprovedV1.ts). Staff read the bars in force so a coach can
 // see what the app's words rest on. Ratifying is the organization admin's
 // alone (Jason 2026-10-18, "A: Gym admin only (Rec.)"), on a
-// Microsoft-authenticated session. A bar names no athlete.
+// Microsoft-authenticated session. A bar names no athlete. The same route
+// ratifies the gap-outcome verdict bar (kind gap_outcome_verdict,
+// OD-2026-12-23-001; D5 of OD-2026-12-20-004), under the same role rule, and
+// only as approved (learningPolicies.ts assertApprovedBar). The lesson bar is
+// held, a 409 before any write (SIA-07; learningPolicies.ts HELD_KINDS).
 
 const READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 const RATIFY_ROLES = ['organization_admin'] as const;
@@ -41,8 +45,12 @@ export async function POST(request: NextRequest) {
     // (roleAlias.ts); the ruling names the organization admin alone, so the
     // role is checked exactly here (and again by the table).
     if (principal.role !== 'organization_admin') throw new Error('Forbidden: role not allowed');
-    // A body of null, a number or a list is not a request: read as empty, refused below.
-    const parsed: unknown = await request.json().catch(() => null);
+    // Parsed here, in this module's realm, so the approved-bar checks
+    // (learningPolicies.ts assertApprovedBar; the gap bar's gate admits only
+    // this realm's plain data) see plain data whatever realm the Request comes
+    // from. A body of null, a number or a list is not a request: read as empty,
+    // refused below; an empty or unparseable body likewise.
+    const parsed: unknown = await request.text().then((text) => JSON.parse(text) as unknown).catch(() => null);
     const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
     if (typeof body.kind !== 'string') {
       return NextResponse.json({ ok: false, error: 'kind, parameters and citations are required.' }, { status: 400 });

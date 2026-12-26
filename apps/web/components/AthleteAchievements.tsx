@@ -485,11 +485,11 @@ export default function AthleteAchievements({
   if (state === 'unavailable') {
     return (
       <section className={SHELL(isFamily)} aria-label="Achievements">
-        <p className={isFamily ? 't-body' : 'text-[length:var(--t-md)] text-[color:var(--bone-300)]'} role="alert">
+        <p className={isFamily ? 't-body' : 'text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'} role="alert">
           This did not load. It is a connection problem, not an empty record —
           nothing already earned has gone anywhere.
         </p>
-        <button type="button" onClick={() => void load()} className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)]">
+        <button type="button" onClick={() => void load()} className={`${PAPER_BTN(isFamily)} mt-[var(--s3)] min-h-[var(--tap)]`}>
           Try again
         </button>
       </section>
@@ -605,7 +605,7 @@ export default function AthleteAchievements({
             ) : null}
             <button
               type="button"
-              className="btn btn--ghost mt-[var(--s2)] min-h-[var(--tap)] disabled:cursor-not-allowed disabled:opacity-60"
+              className={`${PAPER_BTN(isFamily)} mt-[var(--s2)] min-h-[var(--tap)] disabled:cursor-not-allowed disabled:opacity-60`}
               disabled={loadOut || olderState === 'loading'}
               onClick={() => void showOlder()}
             >
@@ -613,7 +613,7 @@ export default function AthleteAchievements({
             </button>
           </div>
         ) : null}
-        {olderShown ? <p role="status" className="t-muted mt-[var(--s2)]">Older ones are shown.</p> : null}
+        {olderShown ? <p role="status" className={isFamily ? 't-muted mt-[var(--s2)]' : 'mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}>Older ones are shown.</p> : null}
       </div>
 
       {/* ------------------------------------------------------------------ */}
@@ -643,7 +643,7 @@ export default function AthleteAchievements({
                   key={link.mentorship_id}
                   className={isFamily
                     ? 't-body rounded-[var(--r-md)] border border-[color:rgba(0,0,0,.14)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)]'
-                    : 'rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.26)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-200)]'}
+                    : 'rounded-[var(--r-md)] border border-[color:rgba(0,0,0,.24)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink)]'}
                 >
                   {line}
                   {/* A closed pairing is history, never a failure — the copy
@@ -707,10 +707,10 @@ export default function AthleteAchievements({
                 disabled={savingProgram}
                 aria-pressed={program === option}
                 className={
-                  'inline-flex min-h-[var(--tap)] items-center rounded-[var(--r-md)] border-2 px-[var(--s4)] font-mono text-[length:var(--t-md)] font-bold uppercase tracking-[0.08em] transition focus-visible:outline-none focus-visible:shadow-[var(--focus)] '
+                  'ach-program inline-flex min-h-[var(--tap)] items-center rounded-[var(--r-md)] border-2 px-[var(--s4)] font-mono text-[length:var(--t-md)] font-bold uppercase tracking-[0.08em] transition focus-visible:outline-none focus-visible:shadow-[var(--focus)] '
                   + (program === option
-                    ? 'border-[color:var(--brass-600)] bg-[var(--brass-500)] text-[color:var(--hide-950)]'
-                    : 'border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.26)] text-[color:var(--bone-300)]')
+                    ? 'border-[color:var(--hide-950)] bg-[var(--brass-400)] text-[color:var(--hide-950)]'
+                    : 'border-[color:var(--card-ink-muted)] bg-[var(--paper-2)] text-[color:var(--card-ink)]')
                 }
               >
                 {PROGRAM_LABEL[option]}
@@ -738,7 +738,7 @@ export function withoutKey<T>(saves: Readonly<Record<string, T>>, key: string): 
 export function SaveNote({ state }: { state: SaveState | undefined }) {
   if (!state || state === 'idle') return null;
   return (
-    <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]" role="status">
+    <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink)]" role="status">
       {state === 'saving' ? 'Saving...' : 'That did not save. Try again.'}
     </p>
   );
@@ -764,6 +764,14 @@ function NOTE_CARD(isFamily: boolean): string {
   return isFamily
     ? 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] p-[var(--s4)]'
     : 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] p-[var(--s4)]';
+}
+
+/* A button on the athlete's paper card takes the plain .btn face: the ghost
+   face is bone on a black wash, made for leather, and on paper it read cream on
+   grey-beige (UI walk U-03). The family hub is .on-canvas, which restates the
+   ghost in ink, so it keeps it. */
+function PAPER_BTN(isFamily: boolean): string {
+  return isFamily ? 'btn btn--ghost' : 'btn';
 }
 
 /* A small drawing beside each track's name. Decoration only: the name beside it
@@ -870,7 +878,7 @@ function TrackPanel({
             className={
               (isFamily
                 ? 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] t-body'
-                : 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-600)] bg-[rgba(0,0,0,.3)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]')
+                : 'rounded-[var(--r-md)] border-2 border-[color:var(--brass-700)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink)]')
               + (pressedKey === milestone.key ? ' tcard-seal-slot--pressed' : '')
             }
           >
@@ -886,7 +894,7 @@ function TrackPanel({
             key={milestone.key}
             className={isFamily
               ? 'rounded-[var(--r-md)] border border-dashed border-[color:rgba(0,0,0,.24)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)] t-muted'
-              : 'rounded-[var(--r-md)] border border-dashed border-[color:rgb(var(--brass-400-rgb)_/_.28)] bg-[rgba(0,0,0,.18)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-400)]'}
+              : 'rounded-[var(--r-md)] border border-dashed border-[color:rgba(0,0,0,.24)] bg-[var(--paper)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}
           >
             {/* "Ahead", never "locked". No unearned milestone anywhere states a
                 reason it is unearned, so its absence cannot be read backwards
@@ -901,7 +909,7 @@ function TrackPanel({
                 <button
                   type="button"
                   onClick={() => onMark(milestone)}
-                  className="btn btn--ghost ml-[var(--s3)] min-h-[var(--tap)]"
+                  className="btn ml-[var(--s3)] min-h-[var(--tap)]"
                 >
                   I did it
                 </button>
@@ -936,7 +944,7 @@ function UndoLine({
             onClick={() => onUndo(milestone)}
             disabled={state.undoing}
             aria-label={`Undo "${milestone.label}"`}
-            className="btn btn--ghost min-h-[var(--tap)] disabled:opacity-60"
+            className="btn min-h-[var(--tap)] disabled:opacity-60"
           >
             {state.undoing ? 'Undoing…' : 'Undo'}
           </button>

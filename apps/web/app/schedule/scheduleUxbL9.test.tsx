@@ -45,6 +45,7 @@ interface Options {
   /** What a POST answers: ok, a refusal, or a reply that is not JSON. */
   post?: 'ok' | 'refused' | 'broken';
   authBroken?: boolean;
+  members?: typeof MEMBERS;
 }
 
 const notJson = (): Promise<Response> => Promise.resolve({
@@ -55,7 +56,7 @@ function json(payload: unknown, ok = true): Promise<Response> {
   return Promise.resolve({ ok, status: ok ? 200 : 502, json: () => Promise.resolve(payload) } as Response);
 }
 
-function install({ role = 'coach', schedulerBroken, reloadHangs, post = 'ok', authBroken }: Options = {}): jest.Mock {
+function install({ role = 'coach', schedulerBroken, reloadHangs, post = 'ok', authBroken, members = MEMBERS }: Options = {}): jest.Mock {
   let schedulerGets = 0;
   const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -63,7 +64,7 @@ function install({ role = 'coach', schedulerBroken, reloadHangs, post = 'ok', au
       return authBroken ? notJson() : json({ authenticated: true, role, athlete_id: null });
     }
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
-    if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members: MEMBERS });
+    if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members });
     if (url.split('?')[0].endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       if (post === 'broken') return notJson();
       return post === 'refused' ? json({ ok: false, error: 'This class was cancelled.' }, false) : json({ ok: true });
@@ -209,6 +210,23 @@ describe('coaches by name only (Q3, OD-2026-10-06-025)', () => {
     const labels = within(picker).getAllByRole('option').map((option) => option.textContent);
     expect(labels).toEqual(expect.arrayContaining(['Coach Jane Doe (1 of 2, added Jan 15, 2026)', 'Coach Jane Doe (2 of 2, added Mar 2, 2026)']));
     expect(labels.join(' ')).not.toMatch(/@/);
+  });
+
+  test('logins that differ only by a "+tag" give one name, numbered the same way (UI walk U-06)', async () => {
+    install({
+      role: 'organization_admin',
+      members: [
+        { ...MEMBERS[0], login_email: 'jane.doe@gym.example' },
+        { ...MEMBERS[1], login_email: 'jane.doe+test@gym.example' },
+      ],
+    });
+    render(<SchedulerPage />);
+
+    const picker = await screen.findByLabelText(/Coach to assign/);
+    await waitFor(() => expect(within(picker).getAllByRole('option').length).toBeGreaterThan(2));
+    const labels = within(picker).getAllByRole('option').map((option) => option.textContent);
+    expect(labels).toEqual(expect.arrayContaining(['Coach Jane Doe (1 of 2, added Jan 15, 2026)', 'Coach Jane Doe (2 of 2, added Mar 2, 2026)']));
+    expect(labels.join(' ')).not.toMatch(/[+@]|test/i);
   });
 });
 

@@ -580,8 +580,8 @@ describe('sign-in status labels follow the credential policy', () => {
     }) as never;
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Issue New Activation Code' }));
-    // ath-3 is not on the roster this page read, so the login id stands in for the name (F-110).
-    expect(screen.getByText('Issues ath-new a new one-time activation code now. The code issued before stops working.')).toBeTruthy();
+    // ath-3 is not on the roster this page read: the role, never the login id.
+    expect(screen.getByText('Issues Athlete, name not recorded a new one-time activation code now. The code issued before stops working.')).toBeTruthy();
     expect(screen.queryByText(/Their PIN stops working/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Keep The Current Code' })).toBeTruthy();
   });
@@ -604,14 +604,91 @@ describe('sign-in status labels follow the credential policy', () => {
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'ajohnson' }]));
   });
 
-  test('a roster that could not be read leaves the login id in the armed sentence', async () => {
+  test('an unread roster withholds the athlete row controls, and none comes back armed once it is read', async () => {
+    const options: MockOptions = {
+      members: [
+        { account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        guardianMember({ account_id: 'coach-1', login_email: 'coach@example.test', role: 'coach' }),
+      ],
+      roster: ROSTER,
+    };
+    global.fetch = fetchMock(options) as never;
+    render(<PeopleConsolePage />);
+    const athleteControls = () => [
+      screen.queryByRole('button', { name: 'Issue New Activation Code' }),
+      screen.queryByRole('button', { name: 'Deactivate Sam Rivera' }),
+      screen.queryByRole('button', { name: 'Sign Sam Rivera out on every device' }),
+    ];
+    const notice = () => screen.queryByText(/The athlete roster could not be read/);
+    // Any save re-reads both lists.
+    const reread = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
+    };
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Sam Rivera' }));
+    expect(screen.getByRole('button', { name: 'Confirm Deactivate' })).toBeTruthy();
+
+    options.rosterOk = false;
+    reread();
+    await waitFor(() => expect(notice()).not.toBeNull());
+    // The stale name is still held, so the controls are looked for by any name.
+    expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+    expect(athleteControls()).toEqual([null, null, null]);
+    // The coach's row keeps its own.
+    expect(screen.getByRole('button', { name: /^Deactivate Coach/ })).toBeTruthy();
+
+    options.rosterOk = true;
+    reread();
+    await waitFor(() => expect(notice()).toBeNull());
+    expect(athleteControls()).not.toContain(null);
+    expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+  });
+
+  test('an unread roster withholds Microsoft sign-in reset on an athlete row, and drops it if armed', async () => {
+    const options: MockOptions = {
+      members: [
+        { account_id: 'ath-ms', login_email: 'athlete@example.test', auth_provider: 'microsoft', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: false, membership_active: true },
+        guardianMember({ account_id: 'coach-1', login_email: 'coach@example.test', role: 'coach' }),
+      ],
+      roster: ROSTER,
+    };
+    global.fetch = fetchMock(options) as never;
+    render(<PeopleConsolePage />);
+    const reread = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Name' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
+    };
+    fireEvent.click(await screen.findByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' }));
+    expect(screen.getByRole('button', { name: 'Confirm Reset' })).toBeTruthy();
+
+    options.rosterOk = false;
+    reread();
+    await waitFor(() => expect(screen.getByText(/The athlete roster could not be read/)).toBeTruthy());
+    expect(screen.getByText(/or Microsoft sign-in reset\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' })).toBeNull();
+    // The coach's row keeps its own.
+    expect(screen.getByRole('button', { name: /^Reset Microsoft sign-in for Coach/ })).toBeTruthy();
+
+    options.rosterOk = true;
+    reread();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset Microsoft sign-in for Sam Rivera' })).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+  });
+
+  test('a first read with no roster offers no athlete row control', async () => {
     global.fetch = fetchMock({
-      members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true }],
+      members: [{ account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        { account_id: 'ath-new', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: false, membership_active: false },
+        // Switched off, so it would otherwise offer Reactivate.
+        { account_id: 'ath-off', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-1', active_flag: false, has_pin: true, membership_active: false }],
       rosterOk: false,
     }) as never;
     render(<PeopleConsolePage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Issue New Activation Code' }));
-    expect(screen.getByText(/^Issues sriv a new one-time activation code now\. Their PIN stops working/)).toBeTruthy();
+    expect(await screen.findByText(/The athlete roster could not be read/)).toBeTruthy();
+    expect(screen.queryByText(/Issue New Activation Code/)).toBeNull();
+    expect(within(screen.getByRole('table')).queryAllByRole('button')).toEqual([]);
   });
 });
 
@@ -805,6 +882,41 @@ describe('removing a guardian link', () => {
       expect(screen.getByText('Sam Rivera')).toBeTruthy();
       expect(screen.getAllByRole('button', { name: 'Remove' }).length).toBeGreaterThan(0);
     });
+
+    test.each(['refused roster', 'thrown staff'])('a %s re-read takes the athlete row controls away and keeps the list', async (how) => {
+      const options: MockOptions = {
+        ...LINKED,
+        roster: ROSTER,
+        members: [
+          ...LINKED.members,
+          { account_id: 'sriv', login_email: null, auth_provider: 'ppbf_local', role: 'athlete', athlete_id: 'ath-2', active_flag: true, has_pin: true, membership_active: true },
+        ],
+        onDelete: () => {
+          if (how === 'refused roster') options.rosterOk = false;
+          return 'network-error';
+        },
+        onStaffGet: (call) => (how === 'thrown staff' && call >= 2 ? 'network-error' : undefined),
+      };
+      global.fetch = fetchMock(options) as never;
+      render(<PeopleConsolePage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Sam Rivera' }));
+      const region = screen.getAllByRole('status').find((node) => node.textContent === '');
+      expect(region).toBeTruthy();
+      const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
+      fireEvent.click(removeButtons[1]);
+      fireEvent.click(screen.getByRole('button', { name: /Confirm Remove/i }));
+
+      // The same region that was there before now carries the sentence.
+      await waitFor(() => expect(region?.textContent).toMatch(/The athlete roster could not be read/));
+      expect(screen.queryByRole('button', { name: 'Confirm Deactivate' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Deactivate Sam Rivera' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Sign Sam Rivera out on every device' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Issue New Activation Code' })).toBeNull();
+      // The kept roster still names the athlete on their own row.
+      const ownRow = within(screen.getByRole('table')).getAllByRole('row')
+        .find((row) => row.querySelector('td span')?.textContent === 'Sam Rivera');
+      expect(ownRow).toBeTruthy();
+    });
   });
 
   test('moves the guardian record to a new email only after it is typed and confirmed', async () => {
@@ -832,7 +944,8 @@ describe('removing a guardian link', () => {
       from_account_id: 'dana@example.com',
       to_email: 'dana.new@example.com',
     });
-    expect(await screen.findByText(/Moved to dana\.new@example\.com\. Nothing was sent.*The old sign-in, dana@example\.com, is switched off/)).toBeTruthy();
+    expect(await screen.findByText(/Moved to dana\.new@example\.com\. Nothing was sent.*The old sign-in is switched off\./)).toBeTruthy();
+    expect(screen.queryByText(/dana@example\.com/)).toBeNull();
   });
 
   test('shows the server refusal of a move verbatim', async () => {
@@ -888,6 +1001,8 @@ describe('the add-athlete form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create Sign-In & Get Code' }));
     await waitFor(() => expect(bodies).toEqual([{ account_id: 'alex-login', athlete_id: 'ath-1' }]));
     expect(await screen.findByText('CDEF-3456-GHJK')).toBeTruthy();
+    // The new login is not on the member list yet: the roster names it.
+    expect(screen.getByRole('heading', { name: 'Activation code for Alex Johnson' })).toBeTruthy();
   });
 
   // F-102, Jason: "B: Change the guidance (Recommended)". The sign-in ID
@@ -1242,11 +1357,11 @@ describe('the roster is a ruled register', () => {
 
     const { container } = render(<PeopleConsolePage />);
 
-    await screen.findByText('coach@example.com');
+    await screen.findByText('Coach, name not recorded');
     const table = container.querySelector('table.ledger');
     expect(table).not.toBeNull();
     expect(table?.querySelector('caption')?.textContent).toBe('Everyone in this gym');
-    expect(screen.getByText('coach@example.com').closest('tr')).not.toBeNull();
+    expect(screen.getByText('Coach, name not recorded').closest('tr')).not.toBeNull();
   });
 
   test('the empty roster is on the system, and carries the invite the DNA names', async () => {
@@ -1342,7 +1457,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set Name' }));
-    const input = screen.getByLabelText(/Name for coach@example.com/);
+    const input = screen.getByLabelText(/Name for Coach, name not recorded/);
     expect(document.activeElement).toBe(input);
     fireEvent.change(input, { target: { value: '  Jordan   Smith ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
@@ -1350,7 +1465,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
     await waitFor(() => expect(patched).toEqual([{ account_id: 'coach@example.com', display_name: 'Jordan Smith' }]));
     expect(await screen.findByText(/Saved the name "Jordan Smith"/)).toBeTruthy();
     // Shown from the re-read list, not from what was typed.
-    expect(await screen.findByText('Jordan Smith')).toBeTruthy();
+    expect(await screen.findAllByText('Jordan Smith')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Edit Name' })).toBeTruthy();
   });
 
@@ -1385,9 +1500,9 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
     }) as never;
 
     render(<PeopleConsolePage />);
-    expect(await screen.findByText('Jordan Smith')).toBeTruthy();
+    expect(await screen.findAllByText('Jordan Smith')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Edit Name' }));
-    const input = screen.getByLabelText(/Name for coach@example.com/) as HTMLInputElement;
+    const input = screen.getByLabelText(/Name for Jordan Smith/) as HTMLInputElement;
     expect(input.value).toBe('Jordan Smith');
     fireEvent.change(input, { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
@@ -1409,12 +1524,12 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set Name' }));
-    fireEvent.change(screen.getByLabelText(/Name for coach@example.com/), { target: { value: 'm'.repeat(61) } });
+    fireEvent.change(screen.getByLabelText(/Name for Coach, name not recorded/), { target: { value: 'm'.repeat(61) } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('A display name is at most 60 characters.');
-    expect(screen.getByLabelText(/Name for coach@example.com/).getAttribute('aria-describedby')).toContain(alert.id);
+    expect(screen.getByLabelText(/Name for Coach, name not recorded/).getAttribute('aria-describedby')).toContain(alert.id);
     expect(patched).toHaveLength(0);
   });
 
@@ -1424,7 +1539,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
 
-    expect(await screen.findByText('Jordan Smith')).toBeTruthy();
+    expect(await screen.findAllByText('Jordan Smith')).toHaveLength(2);
     expect(screen.getByText('Sign in with Microsoft to set a name.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Edit Name|Set Name/ })).toBeNull();
   });
@@ -1438,7 +1553,7 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
 
     render(<PeopleConsolePage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Set Name' }));
-    fireEvent.change(screen.getByLabelText(/Name for coach@example.com/), { target: { value: 'Mike' } });
+    fireEvent.change(screen.getByLabelText(/Name for Coach, name not recorded/), { target: { value: 'Mike' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Name' }));
 
     expect(await screen.findByText(/no coach or staff member with that account in this gym/)).toBeTruthy();
@@ -1446,17 +1561,162 @@ describe('the name the gym types for a coach or staff member (Q1 part B)', () =>
   });
 });
 
+/* The roster and the stranded-guardian notice named people by sign-in address
+   or account id. They give a name, else the role and that none is held
+   (OD-2026-10-06-025). */
+describe('a person is never shown by sign-in address or account id', () => {
+  const person = (accountId: string, role: string, overrides: Record<string, unknown> = {}) =>
+    guardianMember({ account_id: accountId, login_email: `${accountId}@example.test`, role, ...overrides });
+
+  async function renderPeople(members: unknown[], options: Partial<MockOptions> = {}) {
+    global.fetch = fetchMock({ members, roster: ROSTER, ...options }) as never;
+    const view = render(<PeopleConsolePage />);
+    await screen.findByRole('table');
+    return view;
+  }
+
+  /** Text, control labels and every other attribute a person or a screen reader is given. */
+  function expectNeither(container: HTMLElement, ...secrets: string[]) {
+    const given = [
+      container.textContent ?? '',
+      ...[...container.querySelectorAll('*')].flatMap((element) =>
+        ['aria-label', 'title', 'placeholder', 'value', 'alt'].map((name) => element.getAttribute(name) ?? '')),
+    ].join('\n');
+    for (const secret of secrets) expect(given).not.toContain(secret);
+  }
+
+  const banner = () => screen.getByText(/linked to no athlete$/).parentElement as HTMLElement;
+  const listed = () => within(banner()).getAllByRole('listitem').map((item) => item.textContent);
+
+  test('a guardian linked to nobody is listed by the name the login gives, never the address or the id', async () => {
+    const { container } = await renderPeople([person('acct-7f3', 'parent', { login_email: 'dana.fixture@example.test' })]);
+    expect(listed()).toEqual(['Dana Fixture']);
+    expectNeither(container, 'acct-7f3', '@example.test', 'dana.fixture');
+  });
+
+  test('with no name to give, the role; rows that read the same are numbered and dated, in the list as on the rows', async () => {
+    const { container } = await renderPeople([
+      person('acct-1a', 'parent', { login_email: 'office@example.test', created_at: '2026-01-15T17:00:00.000Z' }),
+      person('acct-2b', 'parent', { login_email: null, created_at: '2026-03-02T17:00:00.000Z' }),
+    ]);
+    const labels = [
+      'Parent, name not recorded (1 of 2, added Jan 15, 2026)',
+      'Parent, name not recorded (2 of 2, added Mar 2, 2026)',
+    ];
+    expect(listed()).toEqual(labels);
+    for (const label of labels) {
+      expect(within(screen.getByRole('table')).getByText(label)).toBeTruthy();
+    }
+    expectNeither(container, 'acct-1a', 'acct-2b', '@example.test');
+  });
+
+  // Lane PEOPLE-GUARDIAN-NAME: a login that gives no name ("office@") left a
+  // guardian listed as a role and a date.
+  test('a guardian whose login gives no name has the name the gym recorded, in the list, on the row and on its controls', async () => {
+    const { container } = await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'office@example.test', guardian_recorded_name: 'Test Guardian One' }),
+      person('acct-g2', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian Two' }),
+      person('acct-g3', 'parent', { login_email: 'info@example.test', guardian_recorded_name: null }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian One', 'Test Guardian Two', 'Parent, name not recorded']);
+    const table = within(screen.getByRole('table'));
+    for (const label of listed()) expect(table.getByText(label as string)).toBeTruthy();
+    fireEvent.click(table.getByRole('button', { name: 'Sign Test Guardian One out on every device' }));
+    expect(table.getByText(/^Signs Test Guardian One out on every device now/)).toBeTruthy();
+    expectNeither(container, 'acct-g', '@example.test');
+  });
+
+  test('two guardians recorded under one name are numbered and dated, never told apart by address or id', async () => {
+    const { container } = await renderPeople([
+      person('acct-g1', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian', created_at: '2026-01-15T17:00:00.000Z' }),
+      person('acct-g2', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian', created_at: '2026-03-02T17:00:00.000Z' }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian (1 of 2, added Jan 15, 2026)', 'Test Guardian (2 of 2, added Mar 2, 2026)']);
+    expectNeither(container, 'acct-g', '@example.test');
+  });
+
+  test('the recorded name comes before the one the login gives, or a roster name, and on a guardian row only', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'dana.fixture@example.test', guardian_recorded_name: 'Test Recorded Name' }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-1', guardian_recorded_name: 'Test Second Name' }),
+      person('acct-g3', 'parent', { login_email: 'robin.fixture@example.test', guardian_recorded_name: null }),
+      person('acct-c1', 'coach', { login_email: 'coach@example.test', guardian_recorded_name: 'Test Coach Record' }),
+    ]);
+    expect(listed()).toEqual(['Test Recorded Name', 'Test Second Name', 'Robin Fixture']);
+    expect(within(screen.getByRole('table')).getByText('Coach, name not recorded')).toBeTruthy();
+    expect(screen.queryByText(/Dana Fixture|Test Coach Record/)).toBeNull();
+  });
+
+  test('a guardian row that carries an athlete_id is never named by that athlete', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { athlete_id: 'ath-1', login_email: 'dana.fixture@example.test', guardian_recorded_name: null }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-2', login_email: null, guardian_recorded_name: null }),
+    ]);
+    expect(listed()).toEqual(['Dana Fixture', 'Parent, name not recorded']);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByRole('button', { name: 'Sign Dana Fixture out on every device' })).toBeTruthy();
+    expect(table.queryByText(/Alex Johnson|Sam Rivera/)).toBeNull();
+    expect(table.queryByRole('button', { name: /Alex Johnson|Sam Rivera/ })).toBeNull();
+  });
+
+  test.each(['guardian', 'parent', 'GuArDiAn', 'PARENT', 'parent.guardian2'])(
+    'a guardian whose login is only a role word (%s@) has no name from it',
+    async (local) => {
+      await renderPeople([person('acct-g1', 'parent', { login_email: `${local}@example.test`, guardian_recorded_name: null })]);
+      expect(listed()).toEqual(['Parent, name not recorded']);
+    },
+  );
+
+  test('the guardian role words are refused on a guardian row only, and inside a longer name they stay', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'dana.guardian@example.test', guardian_recorded_name: null }),
+      person('acct-c1', 'coach', { login_email: 'guardian@example.test' }),
+    ]);
+    expect(listed()).toEqual(['Dana Guardian']);
+    expect(within(screen.getByRole('table')).getByText('Guardian')).toBeTruthy();
+  });
+
+  test('a staff name left from an earlier role does not name a guardian; the recorded name does', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: null, staff_display_name: 'Test Old Staff Name', guardian_recorded_name: 'Test Guardian One' }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian One']);
+  });
+
+  test('a staff row and its controls give the typed name, or the role', async () => {
+    const { container } = await renderPeople([
+      person('acct-c1', 'coach', { staff_display_name: 'Jordan Fixture' }),
+      person('acct-c2', 'coach', { login_email: 'coach@example.test' }),
+    ]);
+    expect(screen.getByRole('button', { name: 'Deactivate Jordan Fixture' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Deactivate Coach, name not recorded' })).toBeTruthy();
+    expectNeither(container, 'acct-c1', 'acct-c2', '@example.test');
+  });
+
+  test.each([
+    ['not on the roster', { roster: ROSTER }, 'Athlete, name not recorded'],
+    ['on a roster that could not be read', { rosterOk: false }, 'Athlete, name could not be read'],
+  ])('an athlete %s is not named by the login id', async (_case, options, label) => {
+    const { container } = await renderPeople(
+      [person('southpaw-9', 'athlete', { login_email: null, auth_provider: 'ppbf_local', athlete_id: 'ath-9', has_pin: true })],
+      options,
+    );
+    expect(within(screen.getByRole('table')).getByText(label)).toBeTruthy();
+    expectNeither(container, 'southpaw-9');
+  });
+});
+
 /* Lane U1, SC2-5 (dry-run line 23): the Add Athlete coach picker showed a bare
    login email. It names each coach as the gym typed it, or as their login
-   reads when no name is typed; two coaches who read the same keep their login
-   after the name, so the admin can tell them apart. */
+   reads when no name is typed; two coaches who read the same are numbered,
+   never told apart by sign-in address or account id (OD-2026-10-06-025). */
 describe('the Add Athlete coach picker names coaches', () => {
   const coach = (account_id: string, login_email: string, staff_display_name: string | null) => ({
     account_id, login_email, staff_display_name, auth_provider: 'microsoft', role: 'coach',
     athlete_id: null, active_flag: true, has_pin: false, membership_active: true,
   });
 
-  test('by the typed name, never the bare login; a shared name keeps the login', async () => {
+  test('by the typed name, never the bare login; a shared name is numbered', async () => {
     global.fetch = fetchMock({
       roster: ROSTER,
       members: [
@@ -1473,9 +1733,73 @@ describe('the Add Athlete coach picker names coaches', () => {
     const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
     expect(labels).toContain('Jordan Rivera');
     expect(labels).toContain('Sam Ruiz');
-    expect(labels).toContain('Alex Kim (alex.one@example.com)');
-    expect(labels).toContain('Alex Kim (alex.two@example.com)');
-    expect(labels).not.toContain('jrivera@example.com');
+    expect(labels).toContain('Alex Kim (1 of 2)');
+    expect(labels).toContain('Alex Kim (2 of 2)');
+    expect(labels.join(' ')).not.toMatch(/@/);
+  });
+
+  test('two who read the same are told apart by the date each account was added, never by address or id', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        { ...coach('acct-1', 'alex.one@example.com', 'Alex Kim'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-2', 'alex.two@example.com', 'Alex Kim'), created_at: '2026-03-02T17:00:00.000Z' },
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Alex Kim (1 of 2, added Jan 15, 2026)', 'Alex Kim (2 of 2, added Mar 2, 2026)']);
+    expect(labels.join(' ')).not.toMatch(/@|acct-|alex\.|example/);
+  });
+
+  test('a stored address or account id is not shown, and a typed look-alike of a label stays distinct', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        { ...coach('acct-1', 'pat.lee@example.com', 'someone@example.com'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-2', 'sam.ruiz@example.com', 'acct-2'), created_at: '2026-01-15T17:00:00.000Z' },
+        { ...coach('acct-3', 'sam.ruiz+b@example.com', null), created_at: '2026-03-02T17:00:00.000Z' },
+        coach('acct-4', 'other@example.com', 'Sam Ruiz (1 of 2, added Jan 15, 2026)'),
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels[1]).toBe('Pat Lee');
+    expect(new Set(labels).size).toBe(5);
+    expect(labels.join(' ')).not.toMatch(/@|acct-/);
+  });
+
+  test('a coach typed as the placeholder words does not read the same as the placeholder', async () => {
+    global.fetch = fetchMock({ roster: ROSTER, members: [coach('acct-1', 'pat.lee@example.com', 'Choose a coach...')] }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Choose a coach... (2 of 2)']);
+  });
+
+  test('a "+tag" login reads as a name, numbered if shared, never the tag or the account id (U-06)', async () => {
+    global.fetch = fetchMock({
+      roster: ROSTER,
+      members: [
+        coach('acct-1', 'pat.lee@example.com', null),
+        coach('acct-2', 'pat.lee+test@example.com', null),
+        coach('acct-3', 'admin+coachtest@example.com', null),
+      ],
+    }) as never;
+    render(<PeopleConsolePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Athlete' }));
+
+    const picker = await screen.findByLabelText(/^Coach$/);
+    const labels = Array.from((picker as HTMLSelectElement).options).map((option) => option.textContent);
+    expect(labels).toEqual(['Choose a coach...', 'Pat Lee (1 of 2)', 'Pat Lee (2 of 2)', 'Gym office']);
   });
 });
 

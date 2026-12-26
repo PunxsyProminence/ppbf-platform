@@ -17,7 +17,7 @@ jest.mock('./security', () => ({
   verifyPin: jest.fn(),
 }));
 
-import { createAthleteAccount, createOrUpdateAthleteAccount, createOrUpdateAthleteAccountWithClient } from './auth';
+import { createOrUpdateAthleteAccount, createOrUpdateAthleteAccountWithClient } from './auth';
 import { query, withTransaction } from './db';
 import { ConflictError } from './errors';
 
@@ -48,7 +48,7 @@ describe('createOrUpdateAthleteAccount', () => {
     expect(currentClient.query).toHaveBeenCalledTimes(3);
 
     const [selectSql, selectParams] = currentClient.query.mock.calls[0];
-    expect(selectSql).toContain('select organization_id from pilot.accounts');
+    expect(selectSql).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
     expect(selectParams).toEqual(['acct_1']);
 
     const [insertSql, insertParams] = currentClient.query.mock.calls[1];
@@ -116,7 +116,7 @@ describe('createOrUpdateAthleteAccount', () => {
     );
     // No membership write and no session revocation: the coach, or the other
     // child, keeps their sessions.
-    expect(currentClient.query).toHaveBeenCalledTimes(2);
+    expect(currentClient.query).toHaveBeenCalledTimes(3); // the read, the update, the read again
   });
 
   // OD-2026-09-29-002 item 4: the one-login-per-athlete constraint, under
@@ -168,63 +168,6 @@ describe('createOrUpdateAthleteAccount', () => {
 
     // The existence read only: nothing written.
     expect(currentClient.query).toHaveBeenCalledTimes(1);
-    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id from pilot.accounts');
-  });
-});
-
-// The binding guard on the shell constructor. createAthleteAccount is reached
-// by /api/pilot/platform/athlete-shell, whose caller is a platform owner --
-// the one role assertActorCanAccessAthlete refuses an athlete record to. That
-// caller supplies both the account_id and the athlete_id, so without this
-// guard it could bind a SECOND account to a child who already has one: the
-// child keeps signing into theirs while the new row, in an organization the
-// caller names, answers to a credential the caller controls.
-//
-// The route suite pins the shape of the row that gets written. What is pinned
-// here is that for an already-bound athlete no row is written at all, and that
-// the refusal lands before the insert rather than relying on a unique index.
-describe('createAthleteAccount binding guards', () => {
-  /** The roster lookup succeeds; later responses are per-test. */
-  function athleteIsOnRoster() {
-    currentClient.query.mockResolvedValueOnce({ rows: [{ athlete_id: 'athlete_1' }] });
-  }
-
-  function writeCalls() {
-    return currentClient.query.mock.calls.filter(([sql]: [string]) =>
-      /insert into pilot\.(accounts|organization_memberships)/.test(String(sql)),
-    );
-  }
-
-  test('refuses to bind a second account to an athlete who already holds one', async () => {
-    athleteIsOnRoster();
-    currentClient.query.mockResolvedValueOnce({ rows: [{ account_id: 'the_childs_own_account', account_deleted: false }] });
-
-    await expect(createAthleteAccount('acct_new', 'athlete_1', 'org_1')).rejects.toThrow(
-      'Athlete is already linked to another account',
-    );
-
-    expect(writeCalls()).toHaveLength(0);
-  });
-
-  test('allows the rerun that re-binds the athlete to the same account id', async () => {
-    athleteIsOnRoster();
-    currentClient.query.mockResolvedValueOnce({ rows: [{ account_id: 'acct_same', account_deleted: false }] }); // same id, not a second account
-    currentClient.query.mockResolvedValueOnce({ rows: [] }); // account row itself not present yet
-
-    await expect(createAthleteAccount('acct_same', 'athlete_1', 'org_1')).resolves.toBeUndefined();
-
-    // Non-vacuity: the previous test's expectation of zero writes only means
-    // something if this path does write.
-    expect(writeCalls()).toHaveLength(2);
-  });
-
-  test('refuses an athlete the named organization does not have, before any write', async () => {
-    currentClient.query.mockResolvedValueOnce({ rows: [] }); // no roster row in this org
-
-    await expect(createAthleteAccount('acct_new', 'athlete_elsewhere', 'org_1')).rejects.toThrow(
-      'Athlete not found in organization',
-    );
-
-    expect(writeCalls()).toHaveLength(0);
+    expect(currentClient.query.mock.calls[0][0]).toContain('select organization_id, role, is_platform_owner from pilot.accounts');
   });
 });

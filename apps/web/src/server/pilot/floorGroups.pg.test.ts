@@ -341,6 +341,68 @@ describe('the real floor-group lifecycle against real rows', () => {
     }
   });
 
+  test('F-08: addGroup stores only a live coach or admin of this gym, read from the membership', async () => {
+    const client = await freshDatabase('floor_group_coach');
+    activeClient = client;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await client.query(migrationSql);
+      // [account, home role, home gym, role of the membership in ORG_ID or null, membership active]
+      const accounts: Array<[string, string, string, string | null, boolean]> = [
+        ['acct-home-coach', 'coach', ORG_ID, 'coach', true],
+        ['acct-home-admin', 'organization_admin', ORG_ID, 'organization_admin', true],
+        ['acct-legacy-admin', 'admin', ORG_ID, 'admin', true],
+        ['acct-visiting-coach', 'coach', OTHER_ORG_ID, 'coach', true],
+        ['acct-other-gym-coach', 'coach', OTHER_ORG_ID, null, true],
+        ['acct-parent', 'parent', ORG_ID, 'parent', true],
+        ['acct-athlete', 'athlete', ORG_ID, 'athlete', true],
+        ['acct-coach-elsewhere-parent-here', 'coach', OTHER_ORG_ID, 'parent', true],
+        ['acct-left-coach', 'coach', ORG_ID, 'coach', false],
+        ['acct-inactive-coach', 'coach', ORG_ID, 'coach', true],
+        ['acct-deleted-coach', 'coach', ORG_ID, 'coach', true],
+      ];
+      for (const [account, homeRole, homeOrg, memberRole, active] of accounts) {
+        await client.query(
+          `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`,
+          [account, homeRole, homeOrg],
+        );
+        if (memberRole) {
+          await client.query(
+            `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, $4)`,
+            [account, ORG_ID, memberRole, active],
+          );
+        }
+      }
+      // Active in their own gym, so only the organization keeps them out here.
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role) values ('acct-other-gym-coach', $1, 'coach')`,
+        [OTHER_ORG_ID],
+      );
+      await client.query(`update pilot.accounts set active_flag = false where account_id = 'acct-inactive-coach'`);
+      await client.query(`update pilot.accounts set deleted_at = now(), active_flag = true where account_id = 'acct-deleted-coach'`);
+
+      const plan = await createPlan({ organizationId: ORG_ID, planOn: '2026-08-10', createdByAccountId: ADMIN_ID });
+      const add = (coachAccountId: string) => addGroup({
+        organizationId: ORG_ID, planId: plan!.plan_id, groupName: coachAccountId, coachAccountId,
+      });
+
+      const allowed = ['acct-home-admin', 'acct-home-coach', 'acct-legacy-admin', 'acct-visiting-coach'];
+      for (const account of allowed) {
+        expect(await add(account)).toMatchObject({ coach_account_id: account });
+      }
+      const refused = [...accounts.map(([account]) => account).filter((account) => !allowed.includes(account)), 'acct-nobody'];
+      expect(refused).toHaveLength(8);
+      for (const account of refused) {
+        expect({ account, group: await add(account) }).toEqual({ account, group: null });
+      }
+      const saved = await listGroups(ORG_ID, plan!.plan_id);
+      expect(saved.map((group) => group.coach_account_id)).toEqual(allowed);
+    } finally {
+      warn.mockRestore();
+      await client.end();
+    }
+  });
+
   test('placeAthlete moves an athlete rather than duplicating them, and refuses an unknown group or athlete', async () => {
     const client = await freshDatabase('floor_place_athlete');
     activeClient = client;

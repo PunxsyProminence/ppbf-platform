@@ -1167,7 +1167,7 @@ export async function listCoachDisplayNames(
   const found = new Map(rows.map((row) => [row.account_id, row]));
   for (const accountId of wanted) {
     const row = found.get(accountId);
-    names.set(accountId, coachDisplayNameFor(row?.staff_display_name, row?.login_email));
+    names.set(accountId, coachDisplayNameFor(row?.staff_display_name, row?.login_email, accountId));
   }
   return names;
 }

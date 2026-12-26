@@ -6,6 +6,7 @@ import { GET } from './route';
 import { downloadPilotProfilePhoto } from '@/src/server/pilot/blob';
 import { queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { buildFightCard, FAMILY_NAME_FLOOR } from '@/src/server/pilot/profileIdentity';
 import {
   assertViewerMayReachSubject,
   getAccountProfile,
@@ -92,6 +93,7 @@ const RELATIONSHIPS: Record<string, Record<string, string>> = {
 
 function principal(role: string, accountId: string, athleteId: string | null = null) {
   currentShownName = shownName(role);
+  currentCoachId = role === 'athlete' || role === 'parent' ? '' : `&coach_account_id=${COACH}`;
   return { accountId, role, organizationId: ORG, athleteId } as never;
 }
 
@@ -104,11 +106,12 @@ function request(query = '', coachName: string | null = null): NextRequest {
   const name = coachName ?? currentShownName;
   const join = query ? '&' : '?';
   return new NextRequest(
-    `https://ppbf.example/api/pilot/profile/card/coach-photo${query}${join}coach_name=${encodeURIComponent(name)}`,
+    `https://ppbf.example/api/pilot/profile/card/coach-photo${query}${join}coach_name=${encodeURIComponent(name)}${currentCoachId}`,
   );
 }
 
 let currentShownName = 'Coach Ray';
+let currentCoachId = '';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -229,6 +232,29 @@ describe('GET /api/pilot/profile/card/coach-photo', () => {
     mockPrincipal.mockResolvedValue(principal('parent', PARENT));
     await expectHidden(await GET(request('?athlete_id=ath-1', 'Coach Okafor')));
   });
+
+  // A016-01: two unnamed coaches read the same, so the name cannot tell them
+  // apart. The path is the one the real card builds for this viewer.
+  test.each(['coach', 'organization_admin', 'admin'] as const)(
+    'a %s whose card was built for one unnamed coach never gets another unnamed coach\'s face',
+    async (role) => {
+      const VIEWER = 'acct-viewer';
+      const pathFor = (coachAccountId: string) => buildFightCard({
+        accountId: ATHLETE, athleteId: 'ath-1', fullName: 'Marisol Vance', ringName: null, corner: 'none',
+        program: 'unstated', coachName: FAMILY_NAME_FLOOR, coachAccountId, coachPhotoAvailable: true,
+        memberSince: null, photoAvailable: false, viewerRole: role, viewerAccountId: VIEWER,
+      }, new Date()).coachPortraitPath;
+      mockPrincipal.mockResolvedValue(principal(role, VIEWER));
+      mockRelationship.mockResolvedValue('organization_staff' as never);
+      mockIdentity.mockImplementation(async (_org, accountId) => ({
+        ...(IDENTITIES[accountId] as object), ...(accountId === COACH ? { fullName: FAMILY_NAME_FLOOR } : {}),
+      }) as never);
+
+      // The coach of record is COACH now; the card was built for another.
+      await expectHidden(await GET(new NextRequest(`https://ppbf.example${pathFor('acct-coach-before')}`)));
+      await expectCoachBytes(await GET(new NextRequest(`https://ppbf.example${pathFor(COACH)}`)));
+    },
+  );
 
   test('a request that does not say which coach it shows gets the plate', async () => {
     mockPrincipal.mockResolvedValue(principal('athlete', ATHLETE, 'ath-1'));

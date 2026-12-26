@@ -37,6 +37,21 @@ jest.mock('next/link', () => ({
 
 const originalFetch = global.fetch;
 
+/** What each row is called on screen: a name, or the role and that none is held. */
+const NAMES: Record<string, string> = {
+  'coach@example.com': 'Coach, name not recorded',
+  'staff@example.com': 'Staff, name not recorded',
+  'admin-1': 'Gym Admin, name not recorded',
+  'peer-admin@example.com': 'Peer Admin',
+  'legacy-admin@example.com': 'Legacy Admin',
+  'gone-coach@example.com': 'Gone Coach',
+  'volunteer@example.com': 'Volunteer',
+  'parent@example.com': 'Parent',
+  'board@example.com': 'Board',
+  'athlete-on': 'Athlete, name not recorded',
+};
+const shown = (id: string): string => NAMES[id] ?? id;
+
 function member(accountId: string, role: string, overrides: Record<string, unknown> = {}) {
   return {
     account_id: accountId,
@@ -105,7 +120,7 @@ function installFetch(onClear: (body: Record<string, unknown>) => Outcome = () =
 async function renderConsole(onClear?: (body: Record<string, unknown>) => Outcome): Promise<jest.Mock> {
   const mock = installFetch(onClear);
   render(<PeopleConsolePage />);
-  await screen.findByText('coach@example.com');
+  await screen.findByText('Coach, name not recorded');
   return mock;
 }
 
@@ -114,12 +129,12 @@ function clears(mock: jest.Mock): Array<[string, RequestInit]> {
 }
 
 function rowOf(label: string): HTMLElement {
-  const row = screen.getAllByText(label).map((node) => node.closest('tr')).find((tr) => tr !== null);
+  const row = screen.getAllByText(shown(label)).map((node) => node.closest('tr')).find((tr) => tr !== null);
   if (!row) throw new Error(`no register row for ${label}`);
   return row as HTMLElement;
 }
 
-const clearName = (who: string) => `Clear labelling PIN for ${who}`;
+const clearName = (who: string) => `Clear labelling PIN for ${shown(who)}`;
 
 afterEach(() => {
   global.fetch = originalFetch;
@@ -153,7 +168,7 @@ describe('it asks first', () => {
 
     expect(clears(mock)).toHaveLength(0);
     expect(within(rowOf('coach@example.com')).getByText(
-      /Clears coach@example\.com's labelling PIN, if they have one\. They set a new one themselves on Teach Shadow\./,
+      /Clears Coach, name not recorded's labelling PIN, if they have one\. They set a new one themselves on Teach Shadow\./,
     )).not.toBeNull();
   });
 
@@ -181,7 +196,7 @@ describe('the clear', () => {
     expect(init.method).toBe('DELETE');
     expect(JSON.parse(String(init.body))).toEqual({ account_id: 'coach@example.com' });
     expect(await screen.findByText(
-      "coach@example.com's labelling PIN is cleared. They set a new one themselves on Teach Shadow.",
+      "Coach, name not recorded's labelling PIN is cleared. They set a new one themselves on Teach Shadow.",
     )).not.toBeNull();
     expect(within(rowOf('coach@example.com')).queryByRole('button', { name: 'Confirm Clear' })).toBeNull();
     expect(within(rowOf('coach@example.com')).getByRole('button', { name: clearName('coach@example.com') })).not.toBeNull();
@@ -193,7 +208,7 @@ describe('the clear', () => {
     fireEvent.click(screen.getByRole('button', { name: clearName('coach@example.com') }));
     fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Clear' }));
 
-    expect(await screen.findByText('coach@example.com had no labelling PIN, so nothing changed.')).not.toBeNull();
+    expect(await screen.findByText('Coach, name not recorded had no labelling PIN, so nothing changed.')).not.toBeNull();
     expect(screen.queryByText(/labelling PIN is cleared/)).toBeNull();
   });
 
@@ -236,11 +251,11 @@ describe('an armed clear is never out of sight, and never comes back armed', () 
     serverChange((rows) => rows.map((m) => (m.account_id === 'coach@example.com'
       ? { ...m, active_flag: false, membership_active: false }
       : m)));
-    fireEvent.click(screen.getByRole('button', { name: 'Reactivate gone-coach@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Gone Coach' }));
     await waitFor(() => expect(within(rowOf('coach@example.com')).getByText('Deactivated')).not.toBeNull());
     expect(screen.queryByRole('button', { name: 'Confirm Clear' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reactivate coach@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Coach, name not recorded' }));
     await waitFor(() => expect(within(rowOf('coach@example.com')).queryByText('Deactivated')).toBeNull());
     expect(within(rowOf('coach@example.com')).getByRole('button', { name: clearName('coach@example.com') })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Confirm Clear' })).toBeNull();

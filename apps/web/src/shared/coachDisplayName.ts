@@ -52,7 +52,9 @@ const ROLE_WORDS: ReadonlySet<string> = new Set(['coach', 'admin', 'staff', 'off
  * gives no name; the caller chooses the floor.
  */
 export function deriveStaffDisplayName(loginEmail: string | null | undefined): string | null {
-  const local = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
+  // A "+tag" is mail routing, not part of anybody's name (UI walk U-06):
+  // "dave+test@" is Dave.
+  const local = (loginEmail ?? '').split('@')[0]?.split('+')[0]?.trim() ?? '';
   const spoken = local
     .replace(/[._-]+/g, ' ')
     .replace(/\d+/g, ' ')
@@ -70,15 +72,45 @@ export function deriveStaffDisplayName(loginEmail: string | null | undefined): s
    like one ("Coachman", "Coach's") is part of the name. */
 const LEADING_TITLES = /^(?:(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*)+/iu;
 
+const ONE_TITLE = /^(?:coach|admin)(?=[\s\-–—:.,]|$)[\s\-–—:.,]*/iu;
+
+/** A value as a sign-in is recognised: full-width and small forms read as ASCII. For comparing only. */
+export function foldForSignIn(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase();
+}
+
+/** Whether a typed name is the person's own account id, with or without a leading title. */
+export function isOwnAccountId(name: string | null | undefined, accountId: string | null | undefined): boolean {
+  const id = foldForSignIn(accountId ?? '');
+  if (!id) return false;
+  // One title at a time: an id can itself begin with one ("coach-7").
+  let rest = foldForSignIn(name ?? '');
+  while (rest !== id) {
+    const next = rest.replace(ONE_TITLE, '').trim();
+    if (next === rest) return false;
+    rest = next;
+  }
+  return true;
+}
+
 /**
  * The name the gym typed (pilot.account_profiles.staff_display_name; Jason
  * 2026-10-19, Q1 part B) without a leading title. Null when nothing is left
  * but titles and role words ("Coach", "Admin", "Staff"): those name nobody,
  * as with a login (ROLE_WORDS above), and the caller falls back to the login.
+ *
+ * Null too when the stored value is an identifier, not a name: an email
+ * address (anything with "@"), or the person's own account id where the
+ * caller has it (OD-2026-10-06-025). Decided at read time, so values already
+ * stored are covered.
  */
-export function bareTypedStaffName(storedName: string | null | undefined): string | null {
+export function bareTypedStaffName(
+  storedName: string | null | undefined,
+  accountId?: string,
+): string | null {
   const bare = (storedName ?? '').trim().replace(LEADING_TITLES, '').trim();
-  if (!bare) return null;
+  if (!bare || foldForSignIn(bare).includes('@')) return null;
+  if (isOwnAccountId(storedName, accountId)) return null;
   if (bare.split(/\s+/).every((part) => ROLE_WORDS.has(part.toLowerCase()))) return null;
   return bare;
 }
@@ -90,15 +122,38 @@ export function bareTypedStaffName(storedName: string | null | undefined): strin
 export function coachDisplayNameFor(
   storedName: string | null | undefined,
   loginEmail: string | null | undefined,
+  accountId?: string,
 ): string {
-  const bare = bareTypedStaffName(storedName);
+  const bare = bareTypedStaffName(storedName, accountId);
   return bare ? `Coach ${bare}` : deriveCoachDisplayName(loginEmail);
+}
+
+/**
+ * The labels a coach picker prints, in the order given: a name only one entry
+ * has stays as it is; entries that read the same are numbered, and dated when
+ * a date is known ("(1 of 2, added <date>)", UI walk U-15). The rule runs
+ * until no two labels match, so a typed name that already reads like a
+ * numbered label is told apart as well.
+ */
+export function numberSameNames(entries: readonly { name: string; added: string | null }[]): string[] {
+  let labels = entries.map((entry) => entry.name);
+  while (new Set(labels).size < labels.length) {
+    const current = labels;
+    labels = current.map((label, index) => {
+      const same = current.flatMap((other, at) => (other === label ? [at] : []));
+      if (same.length < 2) return label;
+      const { added } = entries[index];
+      return `${label} (${same.indexOf(index) + 1} of ${same.length}${added ? `, added ${added}` : ''})`;
+    });
+  }
+  return labels;
 }
 
 /** The same without the title, for staff who are not all coaches; null when neither names them. */
 export function staffDisplayNameFor(
   storedName: string | null | undefined,
   loginEmail: string | null | undefined,
+  accountId?: string,
 ): string | null {
-  return bareTypedStaffName(storedName) ?? deriveStaffDisplayName(loginEmail);
+  return bareTypedStaffName(storedName, accountId) ?? deriveStaffDisplayName(loginEmail);
 }

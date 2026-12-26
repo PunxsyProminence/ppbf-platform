@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
+import { sessionDisplayName } from '@/src/server/pilot/sessionDisplayName';
 import { resolvePrincipal } from '@/src/server/pilot/auth';
 import { listSeatsForAccount } from '@/src/server/pilot/boardSeats';
 
@@ -8,11 +9,13 @@ jest.mock('@/src/server/pilot/auth', () => ({
   resolvePrincipal: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/sessionDisplayName', () => ({ sessionDisplayName: jest.fn() }));
 jest.mock('@/src/server/pilot/boardSeats', () => ({
   ...jest.requireActual('@/src/server/pilot/boardSeats'),
   listSeatsForAccount: jest.fn(),
 }));
 
+const mockReadDisplayName = jest.mocked(sessionDisplayName);
 const mockResolvePrincipal = jest.mocked(resolvePrincipal);
 const mockListSeatsForAccount = jest.mocked(listSeatsForAccount);
 
@@ -38,6 +41,54 @@ afterEach(() => {
 });
 
 describe('POST /api/pilot/auth/session', () => {
+  const ask = async (principal: never, query: string) => {
+    mockResolvePrincipal.mockResolvedValueOnce(principal);
+    mockReadDisplayName.mockReturnValueOnce('Test Coach');
+    const response = await POST(new NextRequest(`https://ppbf.example/api/pilot/auth/session${query}`, { method: 'POST' }));
+    return await response.json() as Record<string, unknown>;
+  };
+
+  test('gives the caller\'s own name only to a request that asks for it', async () => {
+    const principal = boardPrincipal({ role: 'coach' });
+
+    expect(await ask(principal, '?name=1')).toMatchObject({ authenticated: true, display_name: 'Test Coach' });
+    expect(mockReadDisplayName).toHaveBeenCalledWith(principal);
+    expect(mockResolvePrincipal).toHaveBeenLastCalledWith(expect.anything(), true);
+
+    mockReadDisplayName.mockReset();
+    expect(await ask(principal, '')).not.toHaveProperty('display_name');
+    expect(mockResolvePrincipal).toHaveBeenLastCalledWith(expect.anything(), false);
+    expect(mockReadDisplayName).not.toHaveBeenCalled();
+  });
+
+  // The one case here with the real name rule, so the header's answer is pinned
+  // end to end: the "+tag" of a login is not part of the name (#3001).
+  test.each([
+    ['dave+test@example.test', 'Dave'],
+    ['coach+jordan@example.test', undefined],
+  ])('?name=1 for the login %s answers display_name %s', async (email, expected) => {
+    const actual = jest.requireActual<typeof import('@/src/server/pilot/sessionDisplayName')>(
+      '@/src/server/pilot/sessionDisplayName',
+    );
+    mockResolvePrincipal.mockResolvedValueOnce(boardPrincipal({ role: 'coach', ownName: { own_login_email: email } }));
+    // ask() above can leave a queued answer unused; drop it first.
+    mockReadDisplayName.mockReset().mockImplementationOnce(actual.sessionDisplayName);
+
+    const response = await POST(new NextRequest('https://ppbf.example/api/pilot/auth/session?name=1', { method: 'POST' }));
+
+    const payload = await response.json() as Record<string, unknown>;
+    expect(payload.authenticated).toBe(true);
+    // No name is an absent field, not null.
+    expect(payload.display_name).toBe(expected);
+  });
+
+  test('reads no name for a session on a starting PIN', async () => {
+    const answer = await ask(boardPrincipal({ role: 'athlete', mustChangePin: true }), '?name=1');
+
+    expect(answer).not.toHaveProperty('display_name');
+    expect(mockReadDisplayName).not.toHaveBeenCalled();
+  });
+
   test('returns a non-cacheable unauthenticated response when the server session is absent or expired', async () => {
     mockResolvePrincipal.mockResolvedValueOnce(null);
 

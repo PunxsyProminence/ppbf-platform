@@ -34,7 +34,7 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 | labels, follow-ups, regression, recheck | `labels`, `followUpWeeks`, `regressionAfterConsecutive`, `regressionWhenEffectRuleFails`, `recheckAfterAbsenceDays` | not engine inputs; consumed by the knowledge-ladder step (D3) that names `improved_after`, `likely_worked`, `worked_replicated` (INFERRED: `lessons.ts` has no demonstration count) |
 | `requireSameObserversAndTiming` | the flag | no consumer found (UNVERIFIED); a v2 converter must either feed a check or the bar should drop the field |
 
-D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields; the converter hands those only to the behaviour-lesson path.
+D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields. As built, this converter serves the behaviour-lesson path only; suggestion (gap) outcomes get their own approved, separately scoped verdict policy from `gapOutcomeVerdictPolicy.ts` (OD-2026-12-23-001), and neither path supplies the other's values.
 
 ## 3. The four fields: proposed values for a v2 bar (none ratified)
 

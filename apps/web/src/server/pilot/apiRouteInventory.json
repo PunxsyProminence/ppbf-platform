@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:40, assertActorCanAccessAthlete :47 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions).",
+    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -132,7 +132,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole :59 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :72-73; createMentorship + audit event.",
+    "notes": "requireRole :69 (coach/org admin); assertActorCanAccessAthlete on BOTH mentor and mentee :82-83; createMentorship + audit event.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -162,7 +162,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "requireRole :109; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
+    "notes": "requireRole :119; resolves both athlete ids via getMentorshipAthleteIds then assertActorCanAccessAthlete on the mentor AND the mentee before endMentorship (sets end date). Route survey 2026-10-07 B1: previously the mentor only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -1570,7 +1570,7 @@
     "id": "app/api/pilot/admin/gym-capabilities/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/gym-capabilities",
-    "gate": "requirePrincipal + requireRole + resolveWriteOrganizationId (platform_owner only for a gym it names)",
+    "gate": "requirePrincipal + requireRole + resolveWriteOrganizationId + seedGymCapabilities (platform_owner only for a gym it names that has no capability row)",
     "rolesAdmitted": [
       "platform_owner",
       "organization_admin",
@@ -1582,7 +1582,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole(platform_owner + GYM_ADMIN_ROLES), then resolveWriteOrganizationId: organization_admin/admin write the session gym's flags only (a body organization_id is ignored); platform_owner is kept for the new-gym wizard only (OD-2026-10-10-004 ruling 3, \"truly platform-level\") and must name the gym in body.organization_id, else 403; the reserved platform shelf is refused 400. Any gym it names is admitted, its own session gym included. A body that is not a JSON object, or carries no capabilityAccess object, is refused 400 for every role. The platform_owner write is audited (entity gym_capability_access) under the gym acted on, in the same transaction as the upsert. Not athlete data.",
+    "notes": "requireRole(platform_owner + GYM_ADMIN_ROLES), then resolveWriteOrganizationId: organization_admin/admin write the session gym's flags only (a body organization_id is ignored); platform_owner is kept for seeding a new gym only (OD-2026-10-10-004 ruling 3, \"truly platform-level\") and must name the gym in body.organization_id, else 403; the reserved platform shelf is refused 400. It only seeds: a gym that already has a capability row, its own session gym included, is refused 403 by the insert itself (on conflict do nothing, one inserted row required). A body that is not a JSON object, or carries no capabilityAccess object, is refused 400 for every role. The platform_owner write is audited (entity gym_capability_access) under the gym acted on, in the same transaction as the seed insert. Not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -3683,13 +3683,13 @@
     "rolesAdmitted": [
       "any-authenticated"
     ],
-    "athleteData": false,
+    "athleteData": true,
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing.",
+    "notes": "With ?name=1 returns the caller's own display_name (sessionDisplayName.ts; not on a starting PIN). session/route.ts:36-60 echoes the caller's own principal (account_id, role, org, athlete_id, board seats); no body input. Unauthenticated callers get {authenticated:false}. mechanical writesLikely=true is a false positive; resolvePrincipal can revoke an expired session (auth.ts:672) but the route itself writes nothing.",
     "mechanical": {
       "sessionGates": [
         "resolvePrincipal"
@@ -8000,7 +8000,7 @@
     "id": "app/api/pilot/coach/intervention-executions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/intervention-executions",
-    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(EXECUTION_ROLES) + assertActorCanAccessAthlete; accessibleAthleteIds for a request key that names another athlete's record",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -8012,14 +8012,15 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; audited.",
+    "notes": "Starts an intervention execution for athlete_id after assertActorCanAccessAthlete; a request key that names another athlete's record is not found unless accessibleAthleteIds admits that athlete; audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete"
+        "assertActorCanAccessAthlete",
+        "accessibleAthleteIds"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
@@ -10027,6 +10028,38 @@
     }
   },
   {
+    "id": "app/api/pilot/goals/active-count/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/goals/active-count",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach",
+      "athlete",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Counts one athlete's goals in SQL, no page limit (CORNERQ-1b, 28C-F6). Same role gate and assertActorCanAccessAthlete before read as goals/list (parent = linked child only). Roles outside readsFullGoals (goalProjection.ts: athlete, coach), the gym admin included, are sent smart_active only: no own-words number is read or sent.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach,organization_admin,parent"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/goals/get/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/goals/get",
@@ -10181,7 +10214,7 @@
     "id": "app/api/pilot/goals/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/goals",
-    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete (payload and stored owner)",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "athlete"
     ],
@@ -10191,7 +10224,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Creates or updates a SMART goal; athlete only (lane N8-05). goals/route.ts role gate; access on the payload athlete and on an existing goal's stored owner with compare-and-set; audit write.",
+    "notes": "Creates a SMART goal; athlete only (lane N8-05). The server picks the goal id and ignores any sent (A-013), so this route never rewrites a stored goal. goals/route.ts role gate; access on the payload athlete; audit write.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -12525,33 +12558,6 @@
     }
   },
   {
-    "id": "app/api/pilot/platform/athlete-shell/route.ts#POST",
-    "method": "POST",
-    "path": "/api/pilot/platform/athlete-shell",
-    "gate": "requireMicrosoftAuthenticatedPrincipal + requireRole(platform_owner)",
-    "rolesAdmitted": [
-      "platform_owner"
-    ],
-    "athleteData": true,
-    "writes": true,
-    "coachReachRule": "n/a",
-    "missingGate": false,
-    "looksWrong": "platform_owner creates an athlete account shell bound to an athlete id from the request body, with no athlete-record access check.",
-    "confidence": "medium",
-    "notes": "Creates a pending athlete account linking account_id to athlete_id (credential-of-a-person data); gate athlete-shell/route.ts:11-12; gym admin must still issue activation code.",
-    "mechanical": {
-      "sessionGates": [
-        "requireMicrosoftAuthenticatedPrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole"
-      ],
-      "roleLiterals": [
-        "platform_owner"
-      ]
-    }
-  },
-  {
     "id": "app/api/pilot/platform/gym-summary/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/platform/gym-summary",
@@ -13279,7 +13285,7 @@
     "id": "app/api/pilot/progression/assignments/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/assignments",
-    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(DRILL_ASSIGNER_ROLES) + assertActorCanAccessAthlete",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -13301,7 +13307,7 @@
         "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
-        "admin,coach,organization_admin"
+        "<[...DRILL_ASSIGNER_ROLES]>"
       ]
     }
   },
@@ -13435,6 +13441,36 @@
     }
   },
   {
+    "id": "app/api/pilot/progression/gap-outcomes/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/progression/gap-outcomes",
+    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff-only before/after results for one athlete's rule-filed gaps (SHADOW U5 design 7.1). Reach check before any read; another gym's, a deleted or an unknown athlete gets one 404. Its only write closes that athlete's expired start-day attempts (7.3).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/progression/gaps/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/progression/gaps",
@@ -13483,6 +13519,66 @@
     "looksWrong": "",
     "confidence": "high",
     "notes": "Creates a manual progression gap for athlete_id (route.ts:42-70); reach check at route.ts:58 before the write.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/progression/gaps/start-day/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/progression/gaps/start-day",
+    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The coach-recorded start day of an athlete's gaps, for the staff control (SHADOW U5 design 7.3). Role gate, then reach check on athlete_id; a refused reach returns 404. Org taken from session. Its only write closes that athlete's overdue save attempts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/progression/gaps/start-day/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/progression/gaps/start-day",
+    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Sets, changes or clears a gap's coach-recorded start day (SHADOW U5 design 7.3). Role gate, then the saving account must be the signed-in one, then the reach check on athlete_id; gym, athlete and gap must be one row. Refused reach or mismatch returns 404. Org taken from session. One audit row per applied change.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14785,7 +14881,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions. Reads one athlete decisions.",
+    "notes": "decisions/route.ts:21 requireRole; :28 assertActorCanAccessAthlete(athleteId) before listDecisions, or before listDecisionTimes for details=none (the class screen: id, time and status only). Reads one athlete decisions.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14815,7 +14911,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decisions/route.ts:48 requireRole; :60 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
+    "notes": "decisions/route.ts:57 requireRole; :69 assertActorCanAccessAthlete before recordDecision; recordDecision scopes the cited recommendation to the same athlete (shadowDecisions.ts ~:38-41). The athlete's medical status never refuses it; the status on file is stored with the decision (medical_status_snapshot_id, audit after_state; issue #1474). Writes a decision row.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14877,9 +14973,9 @@
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "platform_owner can read the gym-shelf review queue, which lists athlete-scoped documents (document_name + subject_id) that assertActorCanAccessAthlete would refuse it.",
+    "looksWrong": "",
     "confidence": "medium",
-    "notes": "evidence/review/route.ts:49-51 requireRole + resolveLibraryShelf(...,\"review\") which keeps gym-shelf review open to platform_owner (libraryShelf.ts:38-52). listShadowLibraryReviewQueue (shadowLibrary.ts ~:850) returns d.subject_id and d.document_name for athlete-filed documents. Coach not admitted so coach-reach n/a.",
+    "notes": "requireRole + resolveLibraryShelf(...,\"review\"), which keeps gym-shelf review open to platform_owner. listShadowLibraryReviewQueue returns d.subject_id and d.document_name for athlete-filed documents to organization_admin and admin only; for platform_owner the route passes gymWideDocumentsOnly, which leaves them out (OD-2026-09-28-005, audit F-02). Coach not admitted so coach-reach n/a.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14906,9 +15002,9 @@
     "writes": true,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "platform_owner can approve/reject/complete indexing on gym-shelf documents including athlete-scoped ones (subject_id), with no athlete-access check.",
+    "looksWrong": "",
     "confidence": "medium",
-    "notes": "evidence/review/route.ts:70,77 requireRole + resolveLibraryShelf(\"review\"); reviews sources/documents and completes indexing (:79-122). No assertActorCanAccessAthlete for athlete-scoped documents; org admin may reach any athlete so only the platform_owner admission is notable (per OD-2026-10-02-013 answer 5A comment at :21-25).",
+    "notes": "requireRole + resolveLibraryShelf(\"review\"); reviews sources/documents and completes indexing. platform_owner reviews gym-wide documents only (OD-2026-10-02-013 answer 5A): mayReviewDocument answers 404 for one filed against an athlete, in both document branches (OD-2026-09-28-005, audit F-03). Org admin may reach any athlete.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18331,23 +18427,31 @@
     "id": "app/api/pilot/wall-of-names/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/wall-of-names",
-    "gate": "requirePrincipal only",
+    "gate": "requirePrincipal + requireRole",
     "rolesAdmitted": [
-      "any-authenticated"
+      "athlete",
+      "parent",
+      "coach",
+      "organization_admin",
+      "admin"
     ],
     "athleteData": true,
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "Any signed-in role (athlete, parent, board, volunteer, staff, platform_owner) gets the full gym roster of athlete names; names are rendered through the wall display gate (mode off/initials/consent, default initials) so minors are reduced to initials unless consent mode and waiver allow.",
-    "confidence": "medium",
-    "notes": "Returns the wall-of-names board built by loadWallOfNames (wallOfNamesDb.ts) from pilot.athletes full_name plus waivers, scoped to principal.organizationId. Name visibility is decided in wallDisplay.ts (resolveDisplayVisibility), not by role. No role check in the route (route.ts L13).",
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Returns the wall-of-names board built by loadWallOfNames (wallOfNamesDb.ts) from pilot.athletes full_name plus waivers, scoped to principal.organizationId. Name visibility is decided in wallDisplay.ts (resolveDisplayVisibility), not by role. Members only (audit F-12): requireRole refuses board, platform_owner, volunteer and staff before anything is read.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
-      "authorizationGates": [],
-      "roleLiterals": []
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "athlete,coach,organization_admin,parent"
+      ]
     }
   },
   {
@@ -18719,26 +18823,26 @@
     "id": "app/api/pilot/coach/behaviour-windows/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-windows",
-    "gate": "requirePrincipal + requireRole(WINDOW_ROLES) + assertActorCanAccessAthlete",
+    "gate": "requirePrincipal + requireRole(WINDOW_ROLES) + accessibleAthleteIds",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
       "admin"
     ],
     "athleteData": true,
-    "writes": false,
+    "writes": true,
     "coachReachRule": "applied",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "PATTERN-1e-3. The open sampled windows of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id).",
+    "notes": "PATTERN-1e-3. The open sampled windows of the caller's gym (?open=gym, after the idle sweep) or of one session run, so a second coach can join (Q2 A); windows whose athlete the caller may not reach are left out. The window table's athlete id is staff only (FIELD_TIERS behaviour_observations_windows.athlete_id). writes: with ?open=gym, before listing it settles this gym's runs idle past 3 hours and closes their windows (closeIdleSessionRuns, which throws, so a failed close fails the read; no audit row).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
         "requireRole",
-        "assertActorCanAccessAthlete"
+        "accessibleAthleteIds"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"
