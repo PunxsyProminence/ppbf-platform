@@ -339,6 +339,7 @@
     "test:migrations:learning-loop": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/learningLoopMigration.pg.test.ts --testTimeout=180000",
     "test:migrations:intervention-execution-request-key": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/interventionExecutionRequestKey.pg.test.ts --testTimeout=180000",
     "test:migrations:session-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionDisplayName.pg.test.ts --testTimeout=180000",
+    "test:migrations:guardian-recorded-names": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/guardianRecordedNames.pg.test.ts --testTimeout=180000",
     "test:migrations:staff-display-name": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/staffDisplayName.pg.test.ts --testTimeout=180000",
     "test:migrations:attendance-reconciled-cancelled": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/attendanceReconciledCancelled.pg.test.ts --testTimeout=180000",
     "test:migrations:ring-name-lock": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/ringNameLock.pg.test.ts --testTimeout=180000",
