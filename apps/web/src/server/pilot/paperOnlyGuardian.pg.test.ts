@@ -563,8 +563,8 @@ describe('an unlink racing the deletion of the login', () => {
   const [KID, SIBLING] = ['ATH-RACE-1', 'ATH-RACE-2'];
   let holder: Client;
 
-  /** A live login holding both children, photo-only for KID. A paper-only guardian stays, so no deletion withdraws a child. */
-  async function seedGuardian(accountId: string): Promise<string> {
+  /** A live login holding both children, with this choice for KID. A paper-only guardian stays, so no deletion withdraws a child. */
+  async function seedGuardian(accountId: string, choice: 'photo-only' | 'withdrawn' | 'video' = 'photo-only'): Promise<string> {
     const parentId = `par-${accountId}`;
     await db.query(
       `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag) values ($1, 'parent', $2, 'microsoft', true)`,
@@ -580,13 +580,31 @@ describe('an unlink racing the deletion of the login', () => {
     await db.query(
       `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name, signed_by_role,
          signed_at, consent_version, status, covers_video)
-       values ($1, gen_random_uuid(), $2, $3, 'photo_media', 'Made Up', 'guardian', now(), 'v1', 'signed', false)`,
-      [ORG, KID, parentId],
+       values ($1, gen_random_uuid(), $2, $3, 'photo_media', 'Made Up', 'guardian', now(), 'v1', $4, $5)`,
+      [ORG, KID, parentId, choice === 'withdrawn' ? 'withdrawn' : 'signed', choice !== 'photo-only'],
     );
     return parentId;
   }
 
   const unlink = (accountId: string) => staffProvisioning.removeGuardianLink({ organizationId: ORG, accountId, athleteId: KID });
+  // The real route, which writes the audit row.
+  const removeByLogin = (accountId: string) => {
+    mockRequireMicrosoft.mockResolvedValue(principal(ADMIN, 'organization_admin'));
+    return staffDelete(new NextRequest('http://localhost/api/pilot/admin/staff', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ account_id: accountId, athlete_id: KID }),
+    }));
+  };
+  const auditRows = async (parentId: string) => (await db.query(
+    `select entity_type, entity_id, details->'login_deleted' as login_deleted, details ? 'paper_only' as says_paper_only
+       from pilot.audit_events
+      where organization_id = $1 and details->>'action' = 'organization_admin_remove_guardian_link'
+        and details->>'guardian_parent_id' = $2`,
+    [ORG, parentId],
+  )).rows;
+  const markDeleted = (accountId: string, on: Client) =>
+    on.query('update pilot.accounts set deleted_at = now(), active_flag = false where account_id = $1', [accountId]);
   const isLinked = async (parentId: string) => (await db.query(
     'select 1 from pilot.guardian_links where organization_id = $1 and parent_id = $2 and athlete_id = $3',
     [ORG, parentId, KID],
@@ -623,21 +641,45 @@ describe('an unlink racing the deletion of the login', () => {
   afterEach(async () => { await holder.query('rollback'); });
   afterAll(async () => { await holder.end(); });
 
-  test('deletion first: the unlink waits for it, then keeps the deleted guardian\'s photo-only choice', async () => {
-    const parentId = await seedGuardian('race-deletion-first');
-    await holder.query('begin');
-    await holder.query(`update pilot.accounts set deleted_at = now(), active_flag = false where account_id = 'race-deletion-first'`);
+  test('unlinking a deleted login named by account is audited as that login, deleted', async () => {
+    const parentId = await seedGuardian('deleted-by-account', 'video');
+    await markDeleted('deleted-by-account', db);
 
-    const outcome = unlink('race-deletion-first').then(() => 'removed', (error: Error) => error.message);
+    expect((await removeByLogin('deleted-by-account')).status).toBe(200);
+    expect(await auditRows(parentId)).toEqual([
+      { entity_type: 'account', entity_id: 'deleted-by-account', login_deleted: true, says_paper_only: false },
+    ]);
+  });
+
+  test.each([
+    ['photo-only', 403, /photos only/],
+    ['withdrawn', 403, /withdrawn media consent/],
+    ['video', 200, null],
+  ] as const)('deletion first, %s: the unlink waits, then follows the deleted-login rules', async (choice, status, refusal) => {
+    const accountId = `race-deletion-first-${choice}`;
+    const parentId = await seedGuardian(accountId, choice);
+    await holder.query('begin');
+    await markDeleted(accountId, holder);
+
+    const pending = removeByLogin(accountId);
     try {
       await waitForBlocked(1);
     } finally {
       await holder.query('commit');
-      await outcome;
+      await pending;
     }
 
-    expect(await outcome).toMatch(/photos only/);
-    expect(await isLinked(parentId)).toBe(true);
+    const response = await pending;
+    expect(response.status).toBe(status);
+    if (refusal) {
+      expect(((await response.json()) as { error: string }).error).toMatch(refusal);
+      expect(await auditRows(parentId)).toEqual([]);
+    } else {
+      expect(await auditRows(parentId)).toEqual([
+        { entity_type: 'account', entity_id: accountId, login_deleted: true, says_paper_only: false },
+      ]);
+    }
+    expect(await isLinked(parentId)).toBe(refusal !== null);
   });
 
   test('unlink first: the deletion waits until it has committed', async () => {
@@ -668,7 +710,7 @@ describe('an unlink racing the deletion of the login', () => {
   // The purge locks links, then a deleted login. An unlink waiting on that login could close a cycle.
   test('an unlink never waits on the row of a login already deleted', async () => {
     await seedGuardian('race-already-deleted');
-    await db.query(`update pilot.accounts set deleted_at = now(), active_flag = false where account_id = 'race-already-deleted'`);
+    await markDeleted('race-already-deleted', db);
     await holder.query('begin');
     await holder.query(`select 1 from pilot.accounts where account_id = 'race-already-deleted' for update`);
 
