@@ -10,7 +10,7 @@ import SessionScriptLiveDelivery, { EARLIER_SESSION_NOTES_WORDS, FINISH_FIELDS_L
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
 import { unknownOffPage } from './SessionRunClass';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
-import { saveQueueAccountConfirmed, prepareSaveQueue, RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration } from '@/src/lib/saveQueue';
+import { saveQueueAccountConfirmed, prepareSaveQueue, RESEND_MS, keepSave, readSaveQueue, resetSaveQueueForTests, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 import { keepFinishNotes, resetFinishNotesForTests } from '@/src/lib/finishNotesKept';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValidation';
@@ -4943,7 +4943,8 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.getByText('Second Row')).toBeInTheDocument();
   });
 
-  // In one act: the answers come after the drop, and before React has cleaned up the reads that asked.
+  // The drop comes from a session check, not a sign-out on this page: React then draws later, and the held
+  // answers, given in the same moment, come before it has cleaned up the reads that asked.
   it.each([['answers', true], ['fails', false]])('a read sent under the last account that %s right after the drop, before the screen has caught up, shows none of their names or rows', async (_what, ok) => {
     jest.useFakeTimers();
     let account: string | null = 'acct-a';
@@ -4951,7 +4952,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     const held = (response: () => Response) => new Promise<Response>((resolve) => { landers.push(() => resolve(ok ? response() : jsonResponse({}, false, 500))); });
     let logReads = 0;
     await renderKept(liveRun(), {
-      session: () => (account === null ? jsonResponse({}, false, 500) : jsonResponse({ authenticated: true, account_id: account })),
+      session: () => jsonResponse(account === null ? { authenticated: false } : { authenticated: true, account_id: account }),
       athletes: () => held(() => jsonResponse({ items: [{ athlete_id: 'ath-a', full_name: 'First Only' }] })),
       protocols: () => held(() => jsonResponse({ items: [{ protocol_id: 'p-a', title: 'First Plan', version: 1, athlete_id: null, status: 'active' }] })),
       runLogGet: () => {
@@ -4969,11 +4970,15 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     });
     expect(landers).toHaveLength(3);
     account = null;
+    const before = saveQueueGeneration();
+    const stop = subscribeSaveQueue(() => {
+      if (saveQueueGeneration() !== before) for (const land of landers.splice(0)) land();
+    });
     await act(async () => {
-      clearRoleSession();
-      for (const land of landers) land();
+      window.dispatchEvent(new Event('focus'));
       await jest.advanceTimersByTimeAsync(0);
     });
+    stop();
     for (const words of [/First Only/, /First Plan/, /First Row/, /Late Row/, /could not be loaded/]) expect(screen.queryByText(words)).toBeNull();
     expect(screen.queryByTestId('run-logs-unread')).toBeNull();
     expect(screen.getByText(/This page is checking who is signed in/)).toBeInTheDocument();
