@@ -250,14 +250,15 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
         with pytest.raises(SystemExit, match=message):
             item8d.main([*tiny, "confirm"])
     (tmp_path / "holdout.json").unlink()
-    for rows in (doc["results"][1:], [{**r, "tally": {**r["tally"], "athletes": 40}} for r in doc["results"]]):
+    for rows in (doc["results"][1:], doc["results"] + doc["results"][-1:],
+                 [{**r, "tally": {**r["tally"], "watched": 84, "days": 84 * r["tally"]["athletes"]}} for r in doc["results"]], [{**r, "tally": {**r["tally"], "athletes": 40}} for r in doc["results"]]):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": rows}))
         for command in ("confirm", "report"):
-            with pytest.raises(SystemExit, match="does not hold the cells"):
+            with pytest.raises(SystemExit, match="does not hold the pre-registered cells"):
                 item8d.main([*tiny, command])
     (tmp_path / "exploration.json").write_text(json.dumps(doc))
     changed = [r for r in doc["results"] if r["cell"]["effect"]][:1]
-    for change, message in (({"results": changed}, "does not hold the cells"), ({"ratios": [2.0]}, "ratios differ"),
+    for change, message in (({"results": changed}, "does not hold the pre-registered cells"), ({"ratios": [2.0]}, "ratios differ"),
                             ({"pins": {"head": "abc", "code": ["other"]}}, "not that of the earlier step")):
         (tmp_path / "holdout.json").write_text(json.dumps({**held, **change}))
         with pytest.raises(SystemExit, match=message):

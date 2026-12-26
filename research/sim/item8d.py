@@ -68,10 +68,8 @@ def load_run(args, split: str, cells: list) -> dict:
     wrong = [key for key, value in plan(split, args.tiny).items() if doc.get(key) != value]
     if wrong:
         raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
-    reps = doc["null_reps"], doc["change_reps"]
-    if [(r["cell"], r["tally"]["athletes"]) for r in doc["results"]] != [
-            (c, reps[c["effect"] != 0]) for c in sorted(cells, key=lambda c: run_a.cell_key("rule7", c))]:
-        raise SystemExit(f"{split}.json does not hold the cells and athletes of its run.")
+    item8c.require_cells(f"{split}.json", "rule7", doc["results"], cells, (doc["null_reps"], doc["change_reps"]),
+                         (run_d.WATCH_DAYS, run_d.CHANGE_DAYS))
     return doc
 
 
