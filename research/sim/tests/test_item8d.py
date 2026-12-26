@@ -281,6 +281,9 @@ def test_counts_that_no_run_can_write_are_refused(monkeypatch, tmp_path):
            put("first_is7_2", n, 20), put("load_days", read + 1, 0), put("load_days", loads - 1, 3), put("rule7_days", sevens - 1),
            put("rule7_days", good["load_days"][2] + 1), put("turned", good["turned"][2] + 1), put("rule6", loads + 1),
            put("rule6", loads - sevens - 1), put("load_days", good["load_days"][1] + 1), put("rule7_days", good["rule7_days"][1] + 1)]
+    bad += [{**good, "down_days": good["rule7_days"][0] - 1},
+            {**good, "never_read": 1, "silent_days": good["watched"] - 1}]
+    assert max(sum(good[f"first_load_{k}"]) for k in range(4)) < n
     assert [i for i, tally in enumerate(bad) if report_8d.adds_up(tally)] == []
     monkeypatch.setattr(item8d, "pins", lambda: {"head": "test", "code": ["same"]})
     tiny = ["--tiny", "--out", str(tmp_path)]
