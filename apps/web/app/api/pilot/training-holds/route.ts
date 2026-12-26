@@ -47,8 +47,7 @@ const TEXT_FIELD_MAX = 2000;
  * about it, not just an unattributed note. Resolved through the same
  * getSubjectIdentity() every other staff-facing-name lookup in the app
  * uses -- since #1558 item three, the family name reader (familyHoldPlacerName),
- * because the staff name falls back to the account id when the login email
- * gives no name.
+ * because the staff name keeps the login's digits.
  */
 
 interface AthleteFacingHold {
@@ -71,9 +70,8 @@ async function athleteFacing(organizationId: string, hold: TrainingHoldRow): Pro
     // named by the existing phrase, never by the account id: a staff id is
     // often the login email (OD-2026-10-06 Q6: a display name, never the id).
     // Named by the family name reader (#1558 item three; OD-2026-10-06-025
-    // ruling 2): the staff name getSubjectIdentity gives staff screens falls
-    // back to the account id, or keeps the login's digits ("Mike1987"), and
-    // either is most of a login email. A deleted placer is the floor phrase.
+    // ruling 2): the staff name getSubjectIdentity gives staff screens keeps
+    // the login's digits ("Mike1987"), which is most of a login email. A deleted placer is the floor phrase.
     // By the placer's role (Codex on #1592): an organization admin is not
     // "Coach" to the family; see familyHoldPlacerName.
     placed_by_name: await familyHoldPlacerName(organizationId, hold.placed_by_account_id, hold.placed_by_role),
