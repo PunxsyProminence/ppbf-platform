@@ -16,7 +16,8 @@ Records:
   session       {"athlete_id", "date", "rpe", "minutes", "method", "completed"}
   register day  {"athlete_id", "date", "status"}
   rest mark     {"athlete_id", "first_day", "last_day", "cleared"}
-Every day is ``YYYY-MM-DD``; any other form is refused. Asking for one athlete twice is refused
+Every day is ``YYYY-MM-DD``; any other form is refused where it is read. Minutes and answers are
+whole numbers (``90.0`` is read as 90); a part of one is refused, as the columns are integers. Asking for one athlete twice is refused
 too: the SQL would count that athlete's coverage twice.
 
 Numbers equal the SQL's to the last bit. Postgres adds up ``numeric`` load exactly and rounds an
@@ -90,13 +91,19 @@ def _by_athlete(records) -> dict:
     return groups
 
 
+def _whole(value) -> int:
+    if value != int(value):
+        raise ValueError(f"not a whole number: {value!r}")
+    return int(value)
+
+
 def _average(values):
     """``avg(integer)::float8`` for answers of 1 to 5: the quotient rounded half up at 16 decimals."""
     if not values:
         return None
     total = 0
     for value in values:
-        total += value
+        total += _whole(value)
     return (2 * total * 10**16 + len(values)) // (2 * len(values)) / 10**16
 
 
@@ -140,9 +147,9 @@ def weekly_session_loads(sessions, athlete_ids, gym_today: str) -> list:
         for week in sorted(weeks):
             load = minutes = 0
             for session in weeks[week]:
-                rpe = session["rpe"]
-                load += (rpe if isinstance(rpe, int) else Fraction(str(rpe))) * session["minutes"]
-                minutes += session["minutes"]
+                rpe, lasted = session["rpe"], _whole(session["minutes"])
+                load += (rpe if isinstance(rpe, int) else Fraction(str(rpe))) * lasted
+                minutes += lasted
             rows.append({"athlete_id": athlete_id, "week_index": week, "week_load": float(load),
                          "session_count": len(weeks[week]), "week_minutes": minutes,
                          "newest_day": max(session["date"] for session in weeks[week])})
