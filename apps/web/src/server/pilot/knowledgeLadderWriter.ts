@@ -317,8 +317,10 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
   'tiers@1': '913bc51a03115b782cddd000ab4f5103142332cd4513ce3b49d44472c987cc44',
   // The same engine; the fingerprint now covers more of what it runs (#2987 review F3, round 2).
   'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
+  // A pair in full agreement keeps the standing of its last window in which kappa had a value (SIA-20 ruling).
+  'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
 });
-export const PATTERN_ENGINE_VERSION = 'tiers@2';
+export const PATTERN_ENGINE_VERSION = 'tiers@3';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
 async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
