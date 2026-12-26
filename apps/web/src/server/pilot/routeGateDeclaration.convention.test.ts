@@ -655,17 +655,6 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'has since changed can still end the session (design comment '
       + '7411059591, PUNCH-1 item 4).',
   ],
-  [
-    'app/api/pilot/wall-of-names/route.ts#GET',
-    'OPEN BY DESIGN to every role that can sign in, and safe because of the '
-      + 'payload rather than the audience: the wallDisplay.ts name gate '
-      + 'resolves every athlete to initials unless a guardian has signed a '
-      + 'release naming a display surface AND an operator has switched '
-      + 'PPBF_WALL_DISPLAY_NAMES to consent (neither exists today), the ids are '
-      + 'hashed so it cannot be scraped for a roster, and there is no '
-      + 'per-person number on it at all. Organization from the session, never '
-      + 'the request.',
-  ],
 ]);
 
 // ---------------------------------------------------------------------------
