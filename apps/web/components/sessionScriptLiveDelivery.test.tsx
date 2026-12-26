@@ -124,7 +124,7 @@ interface Handlers {
   /** GET /api/pilot/shadow/decisions?athleteId=: what a log may name as the decision behind it. */
   decisions?: (url: string) => Response | Promise<Response>;
   logPost?: (body: Record<string, unknown>) => Response | Promise<Response>;
-  /** GET of the intervention ledger for one athlete (the before picture and the recovery read). */
+  /** GET of the intervention ledger for one athlete (read after a refused resend). */
   logGet?: () => Response | Promise<Response>;
   /** GET of this run's logs, the list in the log panel (LIVECLASS-1). Unset: none logged yet. */
   runLogGet?: (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -140,7 +140,7 @@ interface Handlers {
   drill?: (url: string) => Response | Promise<Response>;
   /** GET /api/pilot/gym-tvs: the TVs the status line reads (lane U2-6a). */
   tvs?: () => Response | Promise<Response>;
-  /** POST /api/pilot/auth/session: who is signed in, for the kept-save queue (W4 item 7). Unset, it fails, so saves go today's way. */
+  /** POST /api/pilot/auth/session: who is signed in, for the kept-save queue (W4 item 7). Unset, it fails: run actions go today's way, and the log panel stays off. */
   session?: () => Response | Promise<Response>;
 }
 
@@ -3565,7 +3565,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(screen.queryByText('logged')).toBeNull();
   });
 
-  it('a log under this tap\'s own key that another account wrote (a pair key first sent on today\'s path) is not taken for this tap\'s refused RESEND', async () => {
+  it('a log under this tap\'s own key that another account wrote is not taken for this tap\'s refused RESEND', async () => {
     jest.useFakeTimers();
     let posts = 0;
     let key: unknown = null;
@@ -4759,13 +4759,38 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await show(() => { ({ rerender } = render(page('visible'))); });
     await openLog();
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-9' } });
+    fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } });
     await show(() => rerender(page('hidden')));
     account = 'acct-b';
     await show(() => { window.dispatchEvent(new Event('focus')); });
     await show(() => rerender(page('visible')));
     expect(screen.queryByText('Only Theirs')).toBeNull();
     expect(screen.getByText('Jordan P.')).toBeInTheDocument();
-    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('');
+    // Theirs would still be offered to the next one, so only an emptied panel shows none chosen.
+    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('');
+  });
+
+  it.each([
+    ['choices made', async () => { fireEvent.change(screen.getByLabelText('Protocol'), { target: { value: 'proto-1' } }); }, 'What was chosen here was cleared: this page had to check again who is signed in.'],
+    ['nothing chosen or said', async () => {}, null],
+    ['a log to check on The Work', async () => { await logPair(); }, 'Check The Work before logging it again.'],
+  ])('the same coach confirmed again after a drop, with %s: nothing is taken away without a word', async (_what, before, words) => {
+    jest.useFakeTimers();
+    await renderKept(liveRun(), {
+      logPost: () => jsonResponse({ error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' }, false, 409),
+      logGet: () => jsonResponse({}, false, 500),
+    });
+    await openLog();
+    await before();
+    await act(async () => {
+      clearRoleSession();
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(saveQueueAccountConfirmed()).toBe(true);
+    expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('');
+    if (words === null) expect(screen.queryByRole('alert')).toBeNull();
+    else expect(screen.getByRole('alert')).toHaveTextContent(words);
   });
 
   it('a pair key that replays another account\'s log is theirs: this account\'s log is sent again under its own key, and written', async () => {

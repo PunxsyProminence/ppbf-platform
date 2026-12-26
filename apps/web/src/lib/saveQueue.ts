@@ -198,8 +198,7 @@ let learning: Promise<string | null> | null = null;
 let learnSeq = 0;
 /** The role session was written again and no answer has confirmed the account since. */
 let rechecking = false;
-/** That re-check followed a sign that the sign-in may have changed (the role session written again), or
- * could not be answered; a return to the page alone is no such sign. */
+/** A notice said the sign-in may be changing, and no answer has confirmed the account since. */
 let doubted = false;
 /** How many re-checks have begun: an answer to an ask made before the latest one began never ends it. */
 let rechecks = 0;
@@ -495,8 +494,8 @@ function install(): void {
     // No mark since: a page read its session again, or someone signed in by a path that writes no
     // mark. Only a count shows until the account is confirmed; another account or nobody drops
     // everything; an ask that cannot answer is asked again every 15 seconds. No doubt by itself: the page's
-    // gate writes the session again each time the server has named the same person, and a sign-in on this
-    // device clears it, leaves a mark or sends the notice below.
+    // gate writes the session again each time the server has named the same person, and the app's own sign-ins
+    // clear it, leave a mark or send the notice below.
     recheck();
   });
   // Somebody said that who is signed in may be changing (this tab or another): that is a doubt until the

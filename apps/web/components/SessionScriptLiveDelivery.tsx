@@ -252,6 +252,8 @@ const LOG_REFUSALS: Readonly<Record<string, string>> = {
 };
 // True however the account went: another one, a sign-out, or this page's own record of it running out.
 const LOG_ACCOUNT_CHANGED = 'The intervention was not logged: this page had to check again who is signed in. Log it again.';
+/** Said when an account check empties the panel; it names nobody, as the next person may read it. */
+const LOG_CHOICES_CLEARED = 'What was chosen here was cleared: this page had to check again who is signed in.';
 /** This browser cannot make the random key a kept save needs. */
 const LOG_NOT_KEPT = 'The intervention was not logged from here. Log it on The Work instead.';
 const START_UNANSWERED: InterventionStart = { setting: '', when: '', earlier: '', decisionId: '' };
@@ -869,6 +871,8 @@ export default function SessionScriptLiveDelivery({
   const [logProtocolId, setLogProtocolId] = useState('');
   // Opens unanswered: the panel is for work delivered in this session, which may be over by now.
   const [logStart, setLogStart] = useState(START_UNANSWERED);
+  const logChosen = useRef(false);
+  useEffect(() => { logChosen.current = logAthleteId !== '' || logProtocolId !== '' || logStart !== START_UNANSWERED; }, [logAthleteId, logProtocolId, logStart]);
   const [logBusy, setLogBusy] = useState(false);
   const [logError, setLogError] = useState('');
   // Kept logs not yet saved: said in the log panel too, where the coach tapped (W4 item 7).
@@ -960,10 +964,10 @@ export default function SessionScriptLiveDelivery({
   // athlete and protocol in this run gets one random request key, sent again on every retry of
   // that pair while its answer is unsettled; the server answers a repeated key with the execution
   // the first send started (POST intervention-executions, request_key). Only an answer about THIS
-  // tap ends it: logged (said by the server or found by the check), or its key refused as another
+  // tap ends it: logged (said by the server), or its key refused as another
   // intervention's. Any other refusal keeps the key -- a refused retry says nothing about an
   // earlier send still in flight, and a key that names nothing is simply written. Null marks a pair
-  // whose key could not be made (no randomUUID); then none is sent, as before.
+  // whose key could not be made here (no randomUUID); the save queue's own key is sent then.
   const logRequestKeys = useRef(new Map<string, string | null>());
   // Each pair key belongs to the account whose kept log first sent it, or whose log the server says
   // it wrote. The server answers a repeated key within the organization, so another account's tap of
@@ -1107,8 +1111,8 @@ export default function SessionScriptLiveDelivery({
             }
             return 'refused';
           }
-          // The pair's key wrote another account's log (someone
-          // else signed in): this log is not written. The key is theirs; this one goes again under its own.
+          // The pair's key wrote another account's log: this log is not written. The key is theirs; this one
+          // goes again under its own.
           // Whose it is is who started it, whoever has corrected it since (startedBy).
           const owner = startedBy(payload.item);
           if (response.ok && payload.replayed === true && pairKey && sent?.key === pairKey && owner !== null && owner !== sent.by) {
@@ -1192,7 +1196,6 @@ export default function SessionScriptLiveDelivery({
     // Whose tap this is. Known whenever the panel can be used; it must still be them when the log is kept.
     const sender = saveQueueAccountId();
     const madeUnder = saveQueueGeneration();
-    const accountMoved = () => sender === null || saveQueueAccountId() !== sender || saveQueueGeneration() !== madeUnder;
     // The next log is answered afresh; one given while this log was on its way is for it, and stays.
     const clearChoices = () => {
       setLogProtocolId('');
@@ -1220,7 +1223,7 @@ export default function SessionScriptLiveDelivery({
         keptLog(logAthleteId, logProtocolId, athleteName, protocolTitle, requestKey, () => {
           if (keys.get(pair) === requestKey) keys.delete(pair);
         }, resolved, logStart),
-        () => !accountMoved(),
+        () => saveQueueAccountId() === sender,
       );
       if (kept === 'kept') {
         // Said once kept (the account check settles first), unless it was answered already.
@@ -1230,7 +1233,7 @@ export default function SessionScriptLiveDelivery({
       }
       // Nothing was sent, and there is no other way to send it: the console logs only what is kept, and so
       // always names who made it.
-      setLogError(accountMoved() ? LOG_ACCOUNT_CHANGED : LOG_NOT_KEPT);
+      setLogError(sender === null || saveQueueGeneration() !== madeUnder ? LOG_ACCOUNT_CHANGED : LOG_NOT_KEPT);
     } finally {
       // Once the panel was emptied the button is the next person's, freed then.
       if (logPanelEpoch.current === madeIn) setLogBusy(false);
@@ -1715,7 +1718,11 @@ export default function SessionScriptLiveDelivery({
     if (logPanelEmptied.current) return;
     logPanelEmptied.current = true;
     logPanelEpoch.current += 1;
-    setLogError('');
+    // What still tells someone to act stays: it names nobody.
+    setLogError((words) => {
+      if (words === LOG_UNCHECKED || words === LOG_ACCOUNT_CHANGED) return words;
+      return logChosen.current ? LOG_CHOICES_CLEARED : '';
+    });
     setLogAccount(null);
     setLogAthletes([]);
     setLogAthletesState('loading');
