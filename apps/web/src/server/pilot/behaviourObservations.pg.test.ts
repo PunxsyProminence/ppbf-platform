@@ -38,6 +38,7 @@ const ORG = 'org-bw-1';
 const OTHER_ORG = 'org-bw-2';
 const COACH = 'acct-bw-coach';
 const SECOND_COACH = 'acct-bw-coach-2';
+const THIRD_COACH = 'acct-bw-coach-3';
 const OTHER_GYM_COACH = 'acct-bw-other';
 const ATHLETE = 'ath-bw-1';
 const TEAMMATE = 'ath-bw-2';
@@ -133,7 +134,7 @@ beforeAll(async () => {
     [ORG, OTHER_ORG],
   );
   for (const [accountId, role, organizationId] of [
-    [COACH, 'coach', ORG], [SECOND_COACH, 'coach', ORG], [OTHER_GYM_COACH, 'coach', OTHER_ORG],
+    [COACH, 'coach', ORG], [SECOND_COACH, 'coach', ORG], [THIRD_COACH, 'coach', ORG], [OTHER_GYM_COACH, 'coach', OTHER_ORG],
   ]) {
     await db.query(
       `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`,
@@ -185,11 +186,12 @@ beforeAll(async () => {
      values ($1, 'run-bw-x', null, null, $2, current_date, 'completed', now() - interval '1 hour', now())`,
     [OTHER_ORG, OTHER_GYM_COACH],
   );
+  // Live: a report under a session run is made while it runs (SWEEP-RACE-1).
   await db.query(
     `insert into pilot.session_script_runs
        (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
         run_state, started_at, ended_at)
-     values ($1, 'run-bw-1', null, null, $2, current_date, 'completed', now() - interval '1 hour', now())`,
+     values ($1, 'run-bw-1', null, null, $2, current_date, 'in_progress', now() - interval '1 hour', null)`,
     [ORG, COACH],
   );
   await db.query(
@@ -229,12 +231,13 @@ beforeAll(async () => {
       [ORG, blockId, scriptId, drillId],
     );
   }
+  // Another coach's: a coach has one live run at a time.
   await db.query(
     `insert into pilot.session_script_runs
        (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
-        run_state, started_at, ended_at)
-     values ($1, 'run-bw-2', 'scr-bw-1', 1, $2, current_date, 'completed', now() - interval '1 hour', now())`,
-    [ORG, COACH],
+        run_state, started_at, ended_at, current_block_id)
+     values ($1, 'run-bw-2', 'scr-bw-1', 1, $2, current_date, 'in_progress', now() - interval '1 hour', null, 'blk-bw-1')`,
+    [ORG, SECOND_COACH],
   );
 
   // Who a coach marked present (Jason 2026-10-18, "A: Strict (Rec.)"): both
@@ -439,8 +442,8 @@ describe('a report filed under a session run is about an athlete marked present 
       `insert into pilot.session_script_runs
          (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
           run_state, started_at, ended_at)
-       values ($1, 'run-bw-3', null, null, $2, current_date, 'completed', now() - interval '1 hour', now())`,
-      [ORG, COACH],
+       values ($1, 'run-bw-3', null, null, $2, current_date, 'in_progress', now() - interval '1 hour', null)`,
+      [ORG, THIRD_COACH],
     );
     await expect(writer.recordBehaviourObservation({ ...base, session: { runId: 'run-bw-3' } }))
       .rejects.toThrow('That athlete is not marked present in that session run. Presence is marked on the live run screen.');
@@ -451,5 +454,32 @@ describe('a report filed under a session run is about an athlete marked present 
     await expect(writer.recordBehaviourObservation({
       ...base, athleteId: TEAMMATE, session: { date: '2026-10-18' }, context: { attemptContext: 'open_floor' },
     })).resolves.toEqual(expect.objectContaining({ session_key: 'day:2026-10-18' }));
+  });
+});
+
+describe('a report after class (SWEEP-RACE-1; Overwatch 8093955153 Q1 A)', () => {
+  test.each(['completed', 'abandoned'])('under a run that is %s it is refused and nothing is written; filed against the day it saves', async (state) => {
+    const runId = `run-bw-ended-${state}`;
+    await db.query(
+      `insert into pilot.session_script_runs
+         (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+          run_state, started_at, ended_at)
+       values ($1, $2, null, null, $3, current_date, $4, now() - interval '1 hour', now())`,
+      [ORG, runId, COACH, state],
+    );
+    await db.query(
+      `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
+       values ($1, $2, $3, $4, 'coach')`,
+      [ORG, runId, ATHLETE, COACH],
+    );
+    const refusal = await writer.recordBehaviourObservation({ ...base, session: { runId } }).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ message: 'That session run has ended.', status: 400 });
+    const written = await db.query(
+      'select 1 from pilot.behaviour_observations where organization_id = $1 and session_key = $2',
+      [ORG, `run:${runId}`],
+    );
+    expect(written.rows).toEqual([]);
+    await expect(writer.recordBehaviourObservation({ ...base, session: { date: '2026-10-18' } }))
+      .resolves.toEqual(expect.objectContaining({ session_key: 'day:2026-10-18' }));
   });
 });

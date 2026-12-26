@@ -496,6 +496,9 @@ describe('listLiveTvRounds on a real database (QE A, F13)', () => {
 
   test('a failed idle close fails the read', async () => {
     const gym = await newGym('close-fails');
+    // A run to close: with nothing idle no close is tried.
+    const forgottenId = (await startSessionScriptRun(gym.organizationId, gym.coachId, {})).run_id;
+    await setRun(gym, forgottenId, { startedAt: at(-240), shown: true });
     mockFailTransactions = true;
     await expect(listLiveTvRounds(gym.organizationId, NOW)).rejects.toThrow('injected failure');
   });

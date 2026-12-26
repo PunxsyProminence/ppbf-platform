@@ -172,9 +172,18 @@ function toLiveRun(row: SessionScriptRunRow, now: Date = new Date()): LiveSessio
 // a start (so a forgotten run does not hold the one-live-per-coach slot), the two history reads,
 // and in gymTvs.ts the paired TV's read, the Paired TVs list and a send to a TV. Dropping it from
 // the TV needs nothing more: the TV only honours a run that is in_progress and shown
-// (LIVE_SHOWN_RUN), so a settled run reads as "nothing on this TV". One transaction per
-// organization: the settling statement, and only when it settled a run, that run's open sampled
-// windows closed (closeRunWindows, PATTERN-1e-2). It never touches a run already settled.
+// (LIVE_SHOWN_RUN), so a settled run reads as "nothing on this TV". It never touches a run already
+// settled.
+//
+// A SAVE AT THE SAME MOMENT (SWEEP-RACE-1). One plain read finds the runs that look idle; usually
+// there are none, and that is all a sweep does. Otherwise one transaction locks those runs, asks all
+// the activity again in a new statement, settles only the runs still idle, and closes their open
+// sampled windows (closeRunWindows, PATTERN-1e-2). A save that holds its run's row while it writes
+// (a behaviour report or tap, an intervention, a presence mark, the round clock) is therefore either
+// committed and seen here, or waits for the close and finds the run ended. A staff note holds no run
+// row: one not yet committed when the runs are locked is not seen.
+// NEVER CALL A SWEEP WHILE HOLDING A RUN'S ROW, for share or for update: it runs on its own
+// connection and would wait for the caller, which is waiting for it.
 export const SESSION_RUN_IDLE_LIMIT_SECONDS = 3 * 60 * 60;
 // PROPOSED copy (new words; Jason has not seen them).
 export const SESSION_RUN_IDLE_CLOSE_NOTE = 'Closed automatically after 3 hours with no recorded activity.';
@@ -264,12 +273,37 @@ export async function closeIdleSessionRuns(
   const now = options.now ?? new Date();
   const limit = options.idleLimitSeconds ?? SESSION_RUN_IDLE_LIMIT_SECONDS;
   const sources = await readActivitySources();
+  const looksIdle = await query<{ run_id: string }>(
+    `select r.run_id
+       from pilot.session_script_runs r
+      where r.organization_id = $1
+        and r.run_state = 'in_progress'
+        and r.started_at is not null
+        and ${lastActivitySql(sources)} <= $2::timestamptz - make_interval(secs => $3::integer)`,
+    [organizationId, now, limit],
+  );
+  if (looksIdle.length === 0) return [];
   return withTransaction(async (client) => {
+    // READ COMMITTED, set and not assumed: the settling statement must see what committed while the
+    // lock below waited.
+    await client.query('set transaction isolation level read committed');
+    // The run rows before anything else, in run order, so two sweeps cannot deadlock. FOR UPDATE and
+    // not the weaker lock an update takes: a new intervention's foreign key to the run waits for it.
+    const held = await client.query<{ run_id: string }>(
+      `select run_id
+         from pilot.session_script_runs
+        where organization_id = $1 and run_id = any($2::text[])
+        order by run_id
+          for update`,
+      [organizationId, looksIdle.map((row) => row.run_id)],
+    );
+    // A statement of its own, after the lock: it judges every signal as it now stands.
     const { rows } = await client.query<{ run_id: string }>(
       `with idle as (
          select r.organization_id, r.run_id, ${lastActivitySql(sources)} as last_activity_at
            from pilot.session_script_runs r
           where r.organization_id = $1
+            and r.run_id = any($5::text[])
             and r.run_state = 'in_progress'
             and r.started_at is not null
        )
@@ -294,15 +328,11 @@ export async function closeIdleSessionRuns(
          from idle i
         where r.organization_id = i.organization_id
           and r.run_id = i.run_id
-          -- Re-read under the row lock: a coach's own finish that committed first wins, and so does a
-          -- pause or resume (the run's own signals are asked again of the locked row, not only of the
-          -- statement's snapshot above).
-          and r.run_state = 'in_progress'
-          and least($2::timestamptz, greatest(${RUN_ROW_SIGNALS.join(', ')}))
-                <= $2::timestamptz - make_interval(secs => $3::integer)
+          -- Under the row lock taken above, so a coach's own finish that committed first wins, and so
+          -- does a pause, a resume or any save counted as activity.
           and i.last_activity_at <= $2::timestamptz - make_interval(secs => $3::integer)
         returning r.run_id`,
-      [organizationId, now, limit, SESSION_RUN_IDLE_CLOSE_NOTE],
+      [organizationId, now, limit, SESSION_RUN_IDLE_CLOSE_NOTE, held.rows.map((row) => row.run_id)],
     );
     const closed = rows.map((row) => row.run_id);
     await closeRunWindows(client, organizationId, closed);

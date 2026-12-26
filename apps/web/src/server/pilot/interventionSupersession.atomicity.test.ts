@@ -164,6 +164,8 @@ function execute(sql: string, params: unknown[] = []): StoredRow[] {
   }
 
   /* ---- executions ---- */
+  // The session an execution belongs to, held first. No execution here is logged in one.
+  if (/select run_id from pilot\.session_script_runs[\s\S]*for share/.test(sql)) return [];
   // The record's status, row version and trained setting: what a correction reads first, and
   // reads again under its row lock. The lock itself is not modelled -- one
   // writer runs at a time here; interventionWriteRaces.pg.test.ts runs two.
