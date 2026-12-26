@@ -783,10 +783,11 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(stored.map((row) => row.episode_id)).size).toBe(1);
   });
 
-  // The last cases of this track take the main behaviour's tier away, so they come after everything that needs it.
+  // The last cases of this track push both misses out of the pair's latest thirty judgments, so they come after everything
+  // that needs the earlier record. The pair keeps its standing, and the main behaviour its tier.
   // Ruled by App Overwatch on PR #3002 (comment 8036829339, 2026-12-24): when kappa has no value because both coaches gave
   // the same answer on every judgment in the latest 30, the pair keeps the standing from its most recent window in which
-  // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now. A build item after the audit.
+  // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now.
   //
   // Built (SIA-20, #3064). Four cases, in two groups of two: the tier, then the ladder. In each group a "fixture" case makes
   // the record (two taps; one save) and asserts only what holds with or without the ruling, and the case after it reads that
