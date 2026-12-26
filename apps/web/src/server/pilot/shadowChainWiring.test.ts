@@ -256,18 +256,14 @@ describe('SIA-05: nothing gives the intervention ledger what the lesson engine r
   });
 });
 
-describe('SIA-09: no route writes the coach-recorded start day', () => {
+// Fixed by #3063 (the write route and its control); one case in the pair's place.
+describe('SIA-09: a route writes the coach-recorded start day, and one screen has its control', () => {
   // U5 design 7.3 names the route: POST /api/pilot/progression/gaps/start-day.
-  const route = 'app/api/pilot/progression/gaps/start-day/route.ts';
-  const exists = () => fs.existsSync(path.join(WEB_ROOT, route));
-  const handlesPost = () => exists() && /export\s+(async\s+)?function\s+POST\b/.test(withoutComments(fs.readFileSync(path.join(WEB_ROOT, route), 'utf8')));
-
-  test('SIA-09 today: the start-day write route is not in the tree', () => {
-    expect(exists()).toBe(false);
-  });
-
-  test.failing('SIA-09: the start-day route exists and handles POST (U5 design 7.3)', () => {
-    expect(handlesPost()).toBe(true);
+  test('SIA-09 (#3063): the route handles GET and POST; one client file names it, and one page mounts its control', () => {
+    const route = code('app/api/pilot/progression/gaps/start-day/route.ts');
+    for (const method of ['GET', 'POST']) expect(route).toMatch(new RegExp(`export\\s+async\\s+function\\s+${method}\\b`));
+    expect(naming(CLIENT, '/api/pilot/progression/gaps/start-day')).toEqual(['components/GapStartDay.tsx']);
+    expect(CLIENT.filter((file) => code(file).includes('<GapStartDayControl'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
   });
 });
 
