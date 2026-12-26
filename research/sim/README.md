@@ -108,15 +108,16 @@ python3 -m pytest research/sim
 ```
 
 The cases sit on both sides of the 7, 28 and 35-day edges, the gym's midnight and both
-clock changes, and cover skipped answers, unrated and still-open sessions, register days and rest marks.
+clock changes, and cover averages whose last digit plain division gets wrong, skipped answers, unrated and still-open sessions, register days and rest marks.
 Not copied: the organization filter and the `pilot.attendance_reconciled` view, whose answer
-(one status per athlete and day) the twin takes as input.
+(one status per athlete and day) the twin takes as input. These two files allow no tolerance:
+the twin must equal the SQL to the last bit.
 
-**What CI runs.** The database suites run only when a pull request changes a path the
-classifier counts as a migration path (`isMigrationPath`, `scripts/ci-classify-paths.mjs`).
-`research/sim/` is not one. A pull request that changes only the twin or a golden file
-gets the Python check against the committed file, not the SQL. After changing a golden file by hand
-or a query, run the commands above yourself.
+**What CI runs.** On a pull request the database suites run only when it is not a draft and it
+changes a path the classifier counts as a migration path (`isMigrationPath`,
+`scripts/ci-classify-paths.mjs`). `research/sim/` is not one. So a pull request that changes only
+the twin or a golden file gets the Python check against the committed file, not the SQL. Never edit
+these files by hand: regenerate them. The same commands without `PPBF_WRITE_GOLDEN=1` check them.
 
 ## Golden vectors, third file (item 7b, part 2)
 

@@ -6,8 +6,8 @@
  "generatedBy": "apps/web/src/server/pilot/wellnessTrend.pg.test.ts",
  "note": "Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.",
  "tolerance": {
-  "relative": 1e-12,
-  "absolute": 1e-12
+  "relative": 0,
+  "absolute": 0
  },
  "cases": [
   {
@@ -2547,6 +2547,928 @@
      "soreness_prior_avg": 3,
      "soreness_prior_count": 28,
      "soreness_newest_day": "2025-11-03"
+    }
+   ]
+  },
+  {
+   "id": "every-day-winter-in-2027",
+   "covers": "the 7-day and 28-day edges, future and day 35 left out",
+   "asOf": "2027-03-12T04:30:00.000Z",
+   "gymToday": "2027-03-11",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "checkIns": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-12",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-11",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-10",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-09",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-08",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-07",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-06",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-05",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-04",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-03",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-02",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-03-01",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-28",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-27",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-26",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-25",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-24",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-23",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-22",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-21",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-20",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-19",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-18",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-17",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-16",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-15",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-14",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-13",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-12",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-11",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-10",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-09",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-08",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-07",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-06",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-05",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-04",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-02-03",
+     "energy": 3,
+     "soreness": 2
+    }
+   ],
+   "windows": [
+    {
+     "athlete_id": "FAKE-A1",
+     "energy_recent_avg": 2.857142857142857,
+     "energy_recent_count": 7,
+     "energy_prior_avg": 3.0357142857142856,
+     "energy_prior_count": 28,
+     "energy_newest_day": "2027-03-11",
+     "soreness_recent_avg": 3,
+     "soreness_recent_count": 7,
+     "soreness_prior_avg": 3,
+     "soreness_prior_count": 28,
+     "soreness_newest_day": "2027-03-11"
+    }
+   ]
+  },
+  {
+   "id": "every-day-summer-in-2027",
+   "covers": "the 7-day and 28-day edges, future and day 35 left out",
+   "asOf": "2027-11-05T04:30:00.000Z",
+   "gymToday": "2027-11-05",
+   "ask": [
+    "FAKE-A1"
+   ],
+   "checkIns": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-06",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-05",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-04",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-03",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-02",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-11-01",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-31",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-30",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-29",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-28",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-27",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-26",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-25",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-24",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-23",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-22",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-21",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-20",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-19",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-18",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-17",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-16",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-15",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-14",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-13",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-12",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-11",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-10",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-09",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-08",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-07",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-06",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-05",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-04",
+     "energy": 4,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-03",
+     "energy": 5,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-02",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-10-01",
+     "energy": 2,
+     "soreness": 4
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2027-09-30",
+     "energy": 3,
+     "soreness": 2
+    }
+   ],
+   "windows": [
+    {
+     "athlete_id": "FAKE-A1",
+     "energy_recent_avg": 2.857142857142857,
+     "energy_recent_count": 7,
+     "energy_prior_avg": 3.0357142857142856,
+     "energy_prior_count": 28,
+     "energy_newest_day": "2027-11-05",
+     "soreness_recent_avg": 3,
+     "soreness_recent_count": 7,
+     "soreness_prior_avg": 3,
+     "soreness_prior_count": 28,
+     "soreness_newest_day": "2027-11-05"
+    }
+   ]
+  },
+  {
+   "id": "averages-to-the-last-bit",
+   "covers": "averages that sum / count gets wrong in the last digit (9 answers adding to 11, and longer ones)",
+   "asOf": "2025-01-15T17:00:00.000Z",
+   "gymToday": "2025-01-15",
+   "ask": [
+    "FAKE-A1",
+    "FAKE-A2",
+    "FAKE-A3"
+   ],
+   "checkIns": [
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-08",
+     "energy": 2,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-07",
+     "energy": 2,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-06",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-05",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-04",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-03",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-02",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2025-01-01",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A1",
+     "date": "2024-12-31",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-08",
+     "energy": 1,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-07",
+     "energy": 2,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-06",
+     "energy": 3,
+     "soreness": 5
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-05",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-04",
+     "energy": 5,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-03",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-02",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2025-01-01",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-31",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-30",
+     "energy": 5,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-29",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-28",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-27",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-26",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-25",
+     "energy": 5,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-24",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-23",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-22",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-21",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-20",
+     "energy": 5,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-19",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-18",
+     "energy": 2,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "date": "2024-12-17",
+     "energy": 3,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-08",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-07",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-06",
+     "energy": 4,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-05",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-04",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-03",
+     "energy": 4,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-02",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2025-01-01",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-31",
+     "energy": 4,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-30",
+     "energy": 4,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-29",
+     "energy": 4,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-28",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-27",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-26",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-25",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-24",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-23",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-22",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-21",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-20",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-19",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-18",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-17",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-16",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-15",
+     "energy": 1,
+     "soreness": 1
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-14",
+     "energy": 1,
+     "soreness": 2
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-13",
+     "energy": 1,
+     "soreness": 3
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "date": "2024-12-12",
+     "energy": 1,
+     "soreness": 1
+    }
+   ],
+   "windows": [
+    {
+     "athlete_id": "FAKE-A1",
+     "energy_recent_avg": null,
+     "energy_recent_count": 0,
+     "energy_prior_avg": 1.222222222222222,
+     "energy_prior_count": 9,
+     "energy_newest_day": "2025-01-08",
+     "soreness_recent_avg": null,
+     "soreness_recent_count": 0,
+     "soreness_prior_avg": 1.4444444444444444,
+     "soreness_prior_count": 9,
+     "soreness_newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A2",
+     "energy_recent_avg": null,
+     "energy_recent_count": 0,
+     "energy_prior_avg": 2.869565217391304,
+     "energy_prior_count": 23,
+     "energy_newest_day": "2025-01-08",
+     "soreness_recent_avg": null,
+     "soreness_recent_count": 0,
+     "soreness_prior_avg": 2.391304347826087,
+     "soreness_prior_count": 23,
+     "soreness_newest_day": "2025-01-08"
+    },
+    {
+     "athlete_id": "FAKE-A3",
+     "energy_recent_avg": null,
+     "energy_recent_count": 0,
+     "energy_prior_avg": 2.1785714285714284,
+     "energy_prior_count": 28,
+     "energy_newest_day": "2025-01-08",
+     "soreness_recent_avg": null,
+     "soreness_recent_count": 0,
+     "soreness_prior_avg": 1.9642857142857142,
+     "soreness_prior_count": 28,
+     "soreness_newest_day": "2025-01-08"
     }
    ]
   },

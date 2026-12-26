@@ -338,7 +338,7 @@ async function expectGolden(cases: readonly unknown[], sources: readonly string[
     sources,
     generatedBy,
     note: 'Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.',
-    tolerance: { relative: 1e-12, absolute: 1e-12 },
+    tolerance: { relative: 0, absolute: 0 },
     cases,
   }, null, 1)}\n`;
   const committed = await fs.readFile(GOLDEN_FILE, 'utf8').then((file) => file.replace(/\r\n/g, '\n'), () => '');
@@ -362,6 +362,9 @@ const GOLDEN_INSTANTS = [
   ['autumn-midnight', '2025-11-02T04:00:00.000Z'],
   ['before-first-winter-midnight', '2025-11-03T04:59:59.999Z'],
   ['first-winter-midnight', '2025-11-03T05:00:00.000Z'],
+  // Another year: the clock changes on March 14 and November 7, not on 2025's dates.
+  ['winter-in-2027', '2027-03-12T04:30:00.000Z'],
+  ['summer-in-2027', '2027-11-05T04:30:00.000Z'],
 ] as const;
 
 interface FakeCheckIn { athlete_id: string; date: string; energy: number | null; soreness: number | null }
@@ -373,6 +376,15 @@ const WELLNESS_CASES: { id: string; covers: string; asOf: string; ask: number[];
   ...GOLDEN_INSTANTS.map(([name, asOf]) => ({
     id: `every-day-${name}`, covers: 'the 7-day and 28-day edges, future and day 35 left out', asOf, ask: [0], checkIns: EVERY_DAY,
   })),
+  {
+    id: 'averages-to-the-last-bit', covers: 'averages that sum / count gets wrong in the last digit (9 answers adding to 11, and longer ones)',
+    asOf: GOLDEN_INSTANTS[0][1], ask: [0, 1, 2],
+    checkIns: [
+      ...Array.from({ length: 9 }, (_, i): CheckInSpec => [0, 7 + i, i < 2 ? 2 : 1, i < 7 ? 1 : 3]),
+      ...Array.from({ length: 23 }, (_, i): CheckInSpec => [1, 7 + i, (i % 5) + 1, i < 3 ? 5 : 2]),
+      ...Array.from({ length: 28 }, (_, i): CheckInSpec => [2, 7 + i, i < 11 ? 4 : 1, (i % 3) + 1]),
+    ],
+  },
   {
     id: 'skipped-answers', covers: 'a skipped answer is in neither average, count nor newest day, item by item',
     asOf: GOLDEN_INSTANTS[0][1], ask: [0],

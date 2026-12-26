@@ -62,6 +62,28 @@ def test_the_rows_feed_the_reader_twins():
     assert [(d["item"], d["prior_avg"], d["recent_avg"]) for d in declines] == [("energy", 4, 2.5)]
 
 
-def test_gym_day_refuses_years_before_its_clock_rule():
-    with pytest.raises(ValueError):
-        day_windows.gym_day("2006-06-01T12:00:00.000Z")
+def test_a_doubled_week_in_tenths_still_reads_as_double():
+    """Rule 6 compares the ratio with 2.0 and has no tolerance, so 1.9999999999999998 would be silent."""
+    case = next(c for c in LOAD["cases"] if c["id"] == "tenths-on-the-line")
+    today = case["gymToday"]
+    jumps = load_jumps.read_load_jumps(
+        day_windows.weekly_session_loads(case["sessions"], ["FAKE-A1"], today),
+        day_windows.weekly_load_coverage(case["sessions"], [], [], ["FAKE-A1"], today))
+    assert [j["ratio"] for j in jumps] == [2.0]
+
+
+@pytest.mark.parametrize("instant", ["2006-06-01T12:00:00.000Z", "2025-01-15", "not a time"])
+def test_gym_day_refuses_what_it_cannot_read(instant):
+    with pytest.raises(ValueError, match="clock rule|full ISO instant"):
+        day_windows.gym_day(instant)
+
+
+def test_other_day_forms_and_repeated_athletes_are_refused():
+    session = {"athlete_id": "FAKE-A1", "date": "20250114", "rpe": 5, "minutes": 60,
+               "method": day_windows.SELF_REPORT, "completed": True}
+    for read in (lambda ask: day_windows.weekly_session_loads([session], ask, "2025-01-15"),
+                 lambda ask: day_windows.weekly_load_coverage([session], [], [], ask, "2025-01-15")):
+        with pytest.raises(ValueError, match="YYYY-MM-DD"):
+            read(["FAKE-A1"])
+        with pytest.raises(ValueError, match="twice"):
+            read(["FAKE-A2", "FAKE-A2"])

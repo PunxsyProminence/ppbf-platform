@@ -542,7 +542,7 @@ async function expectGolden(cases: readonly unknown[], sources: readonly string[
     sources,
     generatedBy,
     note: 'Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.',
-    tolerance: { relative: 1e-12, absolute: 1e-12 },
+    tolerance: { relative: 0, absolute: 0 },
     cases,
   }, null, 1)}\n`;
   const committed = await fs.readFile(GOLDEN_FILE, 'utf8').then((file) => file.replace(/\r\n/g, '\n'), () => '');
@@ -566,6 +566,9 @@ const GOLDEN_INSTANTS = [
   ['autumn-midnight', '2025-11-02T04:00:00.000Z'],
   ['before-first-winter-midnight', '2025-11-03T04:59:59.999Z'],
   ['first-winter-midnight', '2025-11-03T05:00:00.000Z'],
+  // Another year: the clock changes on March 14 and November 7, not on 2025's dates.
+  ['winter-in-2027', '2027-03-12T04:30:00.000Z'],
+  ['summer-in-2027', '2027-11-05T04:30:00.000Z'],
 ] as const;
 
 type SessionSpec = readonly [athlete: number, daysBack: number, rpe: number | null, minutes: number | null, method?: string, completed?: boolean];
@@ -586,6 +589,10 @@ const LOAD_CASES: LoadCase[] = [
   {
     id: 'what-is-rated', covers: 'only a self-report with minutes is load; the others are attended, unrated', asOf: NOON, ask: [0],
     sessions: [[0, 1, 5, 60], [0, 2, 8, 90, 'UNKNOWN'], [0, 3, 6, null], [0, 4, null, 45], [0, 5, null, null], [0, 8, 6.5, 50], [0, 9, 7, 45, 'UNKNOWN']],
+  },
+  {
+    id: 'tenths-on-the-line', covers: 'ratings in tenths add up exactly: 126 against a usual 63 is a ratio of 2.0', asOf: NOON, ask: [0, 1],
+    sessions: [[0, 1, 1.4, 90], [0, 8, 1, 63], [0, 15, 1, 63], [0, 22, 1, 63], [1, 1, 0.1, 3], [1, 2, 0.7, 11], [1, 3, 2.3, 37], [1, 9, 8.6, 95]],
   },
   {
     id: 'two-a-day', covers: 'two sessions on a day are two sessions', asOf: NOON, ask: [0],
