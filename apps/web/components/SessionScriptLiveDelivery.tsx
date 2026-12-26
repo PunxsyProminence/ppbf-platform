@@ -1815,6 +1815,9 @@ export default function SessionScriptLiveDelivery({
   // decisions with the fields' own key), what they logged, and any words left there.
   const logPanelEmptied = useRef(false);
   const emptyLogPanel = useCallback((dropped: boolean) => {
+    // Emptied and not loaded since (a second drop while nobody is confirmed): nobody has used it, and
+    // what it says of the tap it refused stays.
+    if (logPanelEmptied.current) return;
     logPanelEmptied.current = true;
     logPanelEpoch.current += 1;
     // With no drop it may be the same coach: an outcome they were told, or still wait for, is not
