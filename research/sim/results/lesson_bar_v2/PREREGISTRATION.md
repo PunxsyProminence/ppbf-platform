@@ -146,5 +146,6 @@ rates, the `established` counts and the engine's own use of both are held to the
 
 All before any run: lags 5 and 8 added, and all four required of `record` and `last_5`; `fresh_5` judged only at 5
 and 8; every after length from 5 to 10, not three; so 864 null cells (432 for `fresh_5`), not 216; 40,000 and
-5,000 lessons a cell, not 10,000 and 2,000; power compared on the shared lags; the ties report (App Overwatch,
+5,000 lessons a cell, not 10,000 and 2,000; power compared on the shared lags; a tie on
+power goes to the simpler baseline rule before the lower worst rate; the ties report (App Overwatch,
 comment 8095628359); the tier must still hold when the lesson starts.
