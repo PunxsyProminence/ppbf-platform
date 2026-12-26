@@ -5,11 +5,11 @@
 // SHADOW U3: every state and reason code the knowledge ladder reader can return has words on the knowledge page, an
 // unrecognised one falls back to a plain sentence, and without a `ladder` in the answer the page is as it was.
 
-import type { ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
 import KnowledgeGraphPage from './page';
-import { clearRoleSession, createPersistentRoleSession, getRoleSessionSnapshot, ROLE_SESSION_TTL_MS } from '@/components/roleSession';
+import { clearRoleSession, createPersistentRoleSession, getRoleSessionSnapshot, ROLE_SESSION_TTL_MS, subscribeRoleSession } from '@/components/roleSession';
 import { resetSessionChangedForTests } from '@/src/lib/sessionChanged';
 import KnowledgeLadderCard, { LADDER_REASON_SENTENCES, ladderSubjects } from './KnowledgeLadderCard';
 import { KNOWLEDGE_LADDER_REASONS, type KnowledgeLadderState } from '@/src/server/pilot/knowledgeLadderReader';
@@ -635,19 +635,23 @@ test.each([
   expect(errors.mock.calls.filter(([message]) => String(message).includes('flushSync'))).toEqual([]);
 });
 
-// The one notice that can come during a render: the session bar finds this tab's 8-hour role cache expired. React
-// cannot flush there, so the page clears in the render that follows.
-test('the role cache expiring while another component renders still clears the page and asks again', async () => {
-  const Bar = () => <p>{getRoleSessionSnapshot()?.role ?? 'nobody'}</p>;
+// The session bar can find this tab's 8-hour role cache expired while it renders. The notice waits for that render to
+// end (roleSession.ts), so the page can clear with flushSync here too.
+test('the role cache expiring while another component renders clears the page right after that render, with no flushSync warning', async () => {
+  const Bar = () => <p>{useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null)?.role ?? 'nobody'}</p>;
   act(() => { createPersistentRoleSession('coach'); });
   const reads = heldReads();
-  const view = render(<><Bar /><KnowledgeGraphPage /></>);
+  const { container, rerender } = render(<><Bar /><KnowledgeGraphPage /></>);
   await answerRead(reads, 0, staffAnswer);
+  expect(container.textContent).toContain('ath-1');
   const now = Date.now();
   jest.spyOn(Date, 'now').mockReturnValue(now + ROLE_SESSION_TTL_MS + 1);
-  jest.spyOn(console, 'error').mockImplementation(() => {});
-  view.rerender(<><Bar /><KnowledgeGraphPage /></>);
-  expect(screen.getByText('nobody')).toBeTruthy();
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  rerender(<><Bar /><KnowledgeGraphPage /></>);
+  await Promise.resolve();
+  expect(errors.mock.calls.filter(([message]) => /flushSync|while rendering a different component/.test(String(message)))).toEqual([]);
   expectCleared();
-  expect(reads.length).toBeGreaterThan(1);
+  expect(container.textContent).not.toMatch(/ath-|Counted|Level:/);
+  expect(screen.getByText('nobody')).toBeTruthy();
+  expect(reads).toHaveLength(2);
 });
