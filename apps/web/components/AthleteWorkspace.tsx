@@ -2226,11 +2226,13 @@ export default function AthleteWorkspace() {
         timeBound: ''
       }));
       const who = boundKey === undefined ? 'same' : await checkSignIn(boundKey);
-      if (read !== latestBoardReadRef.current) return;
+      // Somebody else is acted on even by a read that has been overtaken: the
+      // newer one may never answer, and the earlier goals must not stay up.
       if (who === 'other') {
         dropEarlierGoals();
         return;
       }
+      if (read !== latestBoardReadRef.current) return;
       if (who !== 'same') {
         // Nothing was applied: say so, never leave an unread board looking empty.
         setGoalsError('Your goals did not load. Try again.');

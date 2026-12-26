@@ -846,6 +846,43 @@ describe('another sign-in positively named: none of the earlier goals stay on sc
     gone();
   });
 
+  test.each(['is still pending', 'then fails'])(
+    'an overtaken board re-read that finds another sign-in still takes the cards down (newer read %s)',
+    async (how) => {
+      older();
+      await openGoalForm();
+      // The read for the lost send fails; the board re-read waits on its sign-in check.
+      reply = 'never-stored';
+      listFailures = 1;
+      let answer = () => {};
+      const check = new Promise<void>((resolve) => { answer = resolve; });
+      sessionCalls = 0;
+      onSession = (call) => { if (call === 3) holdSession = check; };
+      await pressCreate();
+      await settle();
+      holdSession = null;
+      expect(cards('Older goal')).toHaveLength(1);
+
+      // The own-words board saves and asks for the board again: a newer read.
+      let fail = () => {};
+      holdCounts = new Promise<void>((_resolve, reject) => { fail = () => reject(new TypeError('late')); });
+      fireEvent.change(screen.getByLabelText('What do you want to be able to do?'), { target: { value: 'Skip for a minute' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Put it on the board' })); });
+      await settle();
+      expect(cards('Older goal')).toHaveLength(1);
+
+      session = OTHER;
+      await act(async () => { answer(); });
+      await settle();
+      if (how === 'then fails') {
+        await act(async () => { fail(); });
+        await settle();
+      }
+
+      gone();
+    },
+  );
+
   test('a board read started while the refusal is being checked is not applied', async () => {
     reply = 'stored-reply-lost';
     await openGoalForm();
