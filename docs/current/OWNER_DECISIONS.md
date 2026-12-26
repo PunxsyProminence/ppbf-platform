@@ -829,17 +829,28 @@ and should not try to.
 
 **Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
 
-**Jason (2026-12-26, time not in the item):** *"1approve 2 will be A and B done,....... put the layers in place to prevent this from happening again, the keep working"*
+**Jason (2026-12-26 14:24:36 UTC):** *"1approve 2 will be A and B done,....... put the layers in place to prevent this from happening again, the keep working"*
 
-The text of the questions he was answering is not in the item.
+**The first question, App Overwatch's words, asked 14:10:07 UTC** (from App Overwatch's fix order, #3044 comment 8096286684): "Do you approve these three exceptions, the only cases where a new job may still be something other than algorithm work?" It listed exactly three:
 
-**App Overwatch's reading of the answers, not his words** (the "1", "2" and "(J) Jason" wording is App Overwatch's):
+1. "A release already underway would ship something false or harmful, and the change can't just be left out of that release."
+2. "A serious safety, privacy or access defect is already live on the site."
+3. "A fix round on a change already being built."
 
-- "1" approves the four exceptions to the algorithm-only rule: (1) a release in its window would ship something false or harmful and the change cannot be left out; (2) a HIGH hard-floor defect live in production; (3) a fix round on a PR in flight; (J) Jason asked for it himself.
+**The second question, App Overwatch's words** (from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not): "Which GPU test are you waiting to run?" Options: A "the pose model sending what it sees into SHADOW", B "SHADOW's own math", C "something else".
+
+**Ruling:**
+
+- "1approve" approves the three exceptions above to the algorithm-only rule.
+- Work he asks for himself was not in the question, and "1approve" does not cover it. The work item, and App Overwatch's standing instruction (#3005 comment 8095332514), list it as a fourth, "(J)". The fix order corrects the work item: it is his own standing authority.
+
+**App Overwatch's reading of the second answer, not his words:**
+
 - "2" puts both in scope before GPU testing: the pose model's output reaching SHADOW, and SHADOW's own math (the simulation).
-- The layers: one priority list, a dispatch gate, a drift check, findings tagged THIS-PR or PRE-EXISTING with PRE-EXISTING parked, and the priority in every 15-minute check.
 
-**Ruling:** his words above, as App Overwatch reads them in the three points.
+**What App Overwatch then set up for "put the layers in place", not an answer to either question and not his words:**
+
+- The layers: one priority list, a dispatch gate, a drift check, findings tagged THIS-PR or PRE-EXISTING with PRE-EXISTING parked, and the priority in every 15-minute check.
 
 **Status:** recorded 2026-12-26 by PR.
 
@@ -849,11 +860,11 @@ The text of the questions he was answering is not in the item.
 
 **Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
 
-**Jason (2026-12-26, time not in the item):** *"What caused that drift?..."*
+**Jason (2026-12-26, between 14:00 and 14:10 UTC):** *"What caused that drift? Seems like everything we start to work on something new we end up drifting towards that even tho my russet says otherwise"*
 
-The quotation ends in an ellipsis, as the item gives it; the item does not say whether text was left out, and nothing is added here.
+The whole message and the times here are from App Overwatch's fix order, #3044 comment 8096286684; the work item had only its opening words.
 
-**Jason (2026-12-26, time not in the item):** *"Validate the cause against and outside sourc3 and validated with chat gpt to do the same"*
+**Jason (2026-12-26, between 14:00 and 14:10 UTC):** *"Validate the cause against and outside sourc3 and validated with chat gpt to do the same"*
 
 **App Overwatch's finding, not his words:** "The cause as validated: no priority source for the next item, and a self-feeding review loop (ChatGPT: both SUPPORTED, the first primary)." The validation itself was not read or checked by this lane.
 
@@ -867,7 +878,9 @@ The quotation ends in an ellipsis, as the item gives it; the item does not say w
 
 **Provenance: REPORTED.** His words, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
 
-**Jason (2026-12-26 14:00 UTC):** *"While we have definitely put a dent in things, we were supposed  to be focusing primarily  getting  the algorith connected end to end, I can not test it with a GPU until that is done, build what is need to get that done, #1 focus, finish what is being worked on now and everything that start now is there to support the algorithm, you seemed to have drifted towards the safety, legal and minors stuff"*
+**Jason (2026-12-26 14:00:41 UTC):** *"While we have definitely put a dent in things, we were supposed  to be focusing primarily  getting  the algorith connected end to end, I can not test it with a GPU until that is done, build what is need to get that done, #1 focus, finish what is being worked on now and everything that start now is there to support the algorithm, you seemed to have drifted towards the safety, legal and minors stuff"*
+
+The seconds are from App Overwatch's fix order, #3044 comment 8096286684.
 
 **Ruling:** as his words above. App Overwatch's standing instruction applying it is #3005 comment 8095332514.
 
@@ -879,9 +892,9 @@ The quotation ends in an ellipsis, as the item gives it; the item does not say w
 
 **Provenance: REPORTED.** His answer to an App Overwatch question, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
 
-**Jason (2026-12-26, time not in the item; relayed by 13:14:16 UTC):** *"2"*
+**Jason (2026-12-26 13:12:53 UTC), option-card answer:** *"2"*
 
-The question's text is not in the item.
+The question's text is not in the item. The time is from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not.
 
 **The option he picked, in App Overwatch's wording (not his words):** add a drill pick. The coach picks the drill when logging an attempt. App Overwatch states that this was against the "keep as is" recommendation and that the cost was stated in the option. Relay comment #3013 8093909812 (2026-12-26 13:14:16 UTC, read by this lane) names the option "Add a drill pick" and quotes it as "The coach picks the drill when logging an attempt. Pro: a separate count per drill."; the cost is not in that quotation.
 
@@ -897,9 +910,9 @@ The question's text is not in the item.
 
 **Provenance: REPORTED.** His answer to an App Overwatch AskUserQuestion card, taken from #3005 comment 8095345920 (App Overwatch's work item RECORDS-OD-1226, 2026-12-26 14:28:28 UTC). App Overwatch names its desktop transcript `~/.claude/projects/C--Dev/90cf4cc2-fb64-4f04-9559-c585f5541f55.jsonl` as the source; this lane did not read it.
 
-**Jason (2026-12-26, time not in the item; relayed by 13:14:00 UTC), option-card answer:** *"1"*
+**Jason (2026-12-26 13:12:53 UTC), option-card answer:** *"1"*
 
-The question's text is not in the item.
+The question's text is not in the item. The time is from the Claude review, #3044 comment 8096267890, which read the transcript; this lane did not.
 
 **The option he picked, in App Overwatch's wording (not his words):** staff confirm it. Each athlete gets a "name other families see" field, prefilled with first name plus last initial, which staff confirm once. Until it is confirmed, families see "your partner" with no name. Relay comment #3005 8093904436 (2026-12-26 13:14:00 UTC, read by this lane) names the option "Staff confirm it" and gives the same terms.
 
