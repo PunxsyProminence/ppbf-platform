@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { roleWords } from '@/src/shared/roleWords';
 
 /**
  * The screen the SHADOW human-review queue never had.
@@ -53,6 +54,12 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
  * recorded its message, or after the chat was purged) says "exchange not
  * recorded".
  *
+ * WHO A TICKET IS ABOUT is printed by the name the gym recorded and the role, both resolved by
+ * the server in the session's gym (listHumanReviews), and the age band when the person's athlete
+ * record gives one; with no recorded name, the role and "name not recorded". The same, without
+ * an age band, for whoever last touched it. No login or account id is printed, and the server
+ * sends none (in this app the account id is the login address).
+ *
  * ORDERING is the server's, not this page's: listHumanReviews sorts
  * critical -> high -> moderate, then oldest first within a severity. The oldest
  * critical ticket is the first row on screen, which is the only ordering a
@@ -82,15 +89,23 @@ type Severity = 'critical' | 'high' | 'moderate';
 interface HumanReview {
   review_id: string;
   conversation_id: string | null;
-  account_id: string;
   category: string;
   severity: Severity;
   summary: string;
   status: ReviewStatus;
   metadata: Record<string, unknown> | null;
-  reviewed_by: string | null;
+  /** Whether anyone has touched the ticket. The server sends no account id: in this app it is the login. */
+  reviewed: boolean;
   reviewed_at: string | null;
   created_at: string;
+  /** The recorded name and role of the person the ticket is about, resolved by the server in the session's gym. */
+  account_name?: string | null;
+  account_role?: string | null;
+  /** Only when the person's athlete record carries a date of birth; null for everyone else. */
+  account_age_band?: 'under_18' | 'adult' | 'age_not_on_record' | null;
+  /** The same for whoever last touched the ticket. */
+  reviewer_name?: string | null;
+  reviewer_role?: string | null;
 }
 
 interface ExchangeMessage {
@@ -103,7 +118,7 @@ interface ExchangeMessage {
 type ReviewExchange =
   | {
       recorded: true;
-      subject: { accountId: string; role: string | null; ageBand: 'under_18' | 'adult' | 'age_not_on_record' };
+      subject: { role: string | null; ageBand: 'under_18' | 'adult' | 'age_not_on_record' };
       userMessage: ExchangeMessage | null;
       assistantMessage: ExchangeMessage & { responseState: 'ok' | 'filtered' | null };
     }
@@ -192,6 +207,24 @@ const SEVERITY_STYLE: Record<Severity, { label: string; rung: string; glyph: str
   high: { label: 'HIGH', rung: 'badge--restricted', glyph: '▲' },
   moderate: { label: 'MODERATE', rung: 'badge--monitor', glyph: '◉' },
 };
+
+/**
+ * Who a ticket is about, or who last touched it: the name the gym recorded and the role
+ * (roleWords, the words the People page prints), then the age band when the person's athlete
+ * record gives one (ageBandLabel, as the exchange panel words it). With no recorded name it says
+ * so beside the role. Never the login or the account id: the route sends the name already
+ * resolved, and this page prints nothing else to say who someone is.
+ */
+function personLabel(
+  name: string | null | undefined,
+  role: string | null | undefined,
+  ageBand?: 'under_18' | 'adult' | 'age_not_on_record' | null,
+): string {
+  const roleText = roleWords(role) || 'Role not recorded';
+  const recorded = name?.trim();
+  const who = recorded ? `${recorded} · ${roleText}` : `${roleText} · name not recorded`;
+  return ageBand && AGE_BAND_LABEL[ageBand] ? `${who} · ${ageBandLabel(role ?? null, ageBand)}` : who;
+}
 
 function formatWhen(value: string | null): string {
   if (!value) return '--';
@@ -510,14 +543,14 @@ function ShadowReviewsConsole() {
 
               <dl className="mt-[var(--s3)] space-y-[var(--s2)]">
                 <div>
-                  <dt className="t-eyebrow">Account</dt>
-                  <dd className="t-data"><code>{review.account_id}</code></dd>
+                  <dt className="t-eyebrow">Person</dt>
+                  <dd className="t-body">{personLabel(review.account_name, review.account_role, review.account_age_band)}</dd>
                 </div>
-                {review.reviewed_by && (
+                {review.reviewed && (
                   <div>
                     <dt className="t-eyebrow">Last touched by</dt>
                     <dd className="t-data">
-                      <code>{review.reviewed_by}</code> · {formatWhen(review.reviewed_at)}
+                      {personLabel(review.reviewer_name, review.reviewer_role)} · {formatWhen(review.reviewed_at)}
                     </dd>
                   </div>
                 )}
