@@ -283,6 +283,31 @@ describe('REREAD-6 (18C-F9): read again on return', () => {
     expect(deskName()).toBe('Reception');
   });
 
+  // REREAD-6c (R2 and R5 on #3028): as useRereadOnReturn does, any doubt reads at once.
+  test('a return is read at once, and nothing throws, when the browser cannot give its monotonic clock', async () => {
+    // For room names only: React reads the same clock, and cannot do without it.
+    const real = performance.now.bind(performance);
+    let refused = 0;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => {
+      const caller = new Error().stack?.split('\n').slice(1).find((line) => !/jest-mock|roomNames\.test/.test(line));
+      if (!caller?.includes('roomNames.ts')) return real();
+      refused += 1;
+      throw new Error('no clock');
+    });
+    const fetchMock = jest.fn().mockResolvedValueOnce(lobby).mockResolvedValue(reception);
+    try {
+      await open(fetchMock);
+      now += 200; // inside the pair's one second by the wall clock
+      act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      await settle();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(deskName()).toBe('Reception');
+  });
+
   test('a name put back to its default goes back to the default', async () => {
     await open(jest.fn().mockResolvedValueOnce(lobby).mockResolvedValueOnce(answer({})));
     await comeBack();
