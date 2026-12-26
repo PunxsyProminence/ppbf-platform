@@ -424,10 +424,10 @@ export const BUILDING: readonly Door[] = [
 
   // ----------------------------------------------------------------- floor --
   /* "Wall of Names", not "Name Sync": the page's own header calls it the Wall
-     of Names and serves initials and years to every signed-in role. There is
+     of Names and serves initials and years to the gym's members. There is
      no synchronizing anything here, and a catalog entry that describes a
      directory tool sends a coach looking for admin settings. */
-  { href: '/names', label: 'The Wall of Names', room: 'floor', roles: ['athlete', 'coach', 'parent', 'admin', 'platform_owner', 'staff', 'volunteer', 'board'],
+  { href: '/names', label: 'The Wall of Names', room: 'floor', roles: ['athlete', 'coach', 'parent', 'admin'],
     keywords: 'names roll honour honor alumni initials years wall directory',
     hint: 'Everyone who has trained here — initials and years.' },
   { href: '/schedule', label: 'Schedule', room: 'floor',
