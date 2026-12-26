@@ -99,6 +99,8 @@ def load_run(args, split: str) -> dict:
         raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
     require_cells(f"{split}.json", "wellness", doc["results"], run_c.cells(doc["grid"]), (doc["null_reps"], doc["power_reps"]),
                   (run_c.WATCH_DAYS, run_c.LATE_DAYS))
+    if not all(report_8c.adds_up(r["tally"]) for r in doc["results"]):
+        raise SystemExit(f"{split}.json has a cell whose counts do not add up.")
     return doc
 
 
@@ -154,7 +156,8 @@ def main(argv=None) -> None:
             raise SystemExit("confirmation.json exists: the hold-out is used once.")
         now = pins()
         require_code(selection["code"], now, selection["head"])
-        if report_8c.select(load_run(args, "exploration")["results"])["pick"] != selection["pick"]:
+        rule = report_8c.select(load_run(args, "exploration")["results"])
+        if any(selection.get(key) != value for key, value in rule.items()):
             raise SystemExit("selection.json is not what the rule picks from exploration.json.")
         if not (args.out / "holdout.json").exists():  # there already if an earlier confirm stopped after the run
             run("holdout", args)
