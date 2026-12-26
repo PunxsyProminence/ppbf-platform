@@ -6,10 +6,12 @@
 // AN UNCHANGED STANDING WRITES NOTHING (SIA-24; App Overwatch, issue 3013, comment 8095379965, Q1 A). When the subject has
 // exactly one current snapshot and it stores what this run would store in every field but the cutoff (the tier, both bars by id
 // and version, the engine version, the admitted report ids, the evaluation), the answer is `unchanged`. Lists are compared
-// whatever their order. A new or revised report of the subject's, another bar, another engine version or a lapse is a change,
-// at the same tier too; a teammate's report that leaves the stored fields as they are is not. Two current snapshots (a fork)
-// still write, which closes the fork. So a current snapshot's cutoff is the first review point that found this standing, not
-// the last one that checked it: nothing stores the last check.
+// whatever their order. A new or revised admitted report of the subject's, another bar, another engine version or a lapse is a
+// change, at the same tier too; a teammate's report that leaves the stored fields as they are is not. Two current snapshots (a
+// fork) still write, which closes the fork. So a current snapshot's cutoff is the first review point that found this standing,
+// not the last one that checked it: nothing stores the last check. One consequence: a run at an earlier review point that
+// finishes after a later one answered `unchanged` cannot see that the later one checked, and may save its own standing if that
+// differs. It carries its true cutoff, and the next run replaces it.
 //
 // OFF BY DEFAULT: nothing is written unless PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is exactly 'true'. STAFF ONLY AND THIS GYM'S
 // ONLY: its one caller is POST /api/pilot/coach/knowledge-ladder, which checks the role and the athlete and passes the
@@ -31,7 +33,8 @@
 //   4. FRESH OR NOTHING (#2987 reviews F1, F1-A to F1-C). If the mark under the lock or the one before COMMIT differs from the
 //      read's (a report, a revision, a teammate's calibration report, a de-identification, an observer gone, a sampled window
 //      opened or closed, a bar ratified or retired), or a current snapshot was saved after step 1's clock (another writer read
-//      later evidence), the attempt is rolled back and the whole of it runs again. So an older read never replaces a newer one.
+//      later evidence), the attempt is rolled back and the whole of it runs again. So an older read never replaces a newer one
+//      that was saved.
 //   5. Also again on 40P01 (a deadlock, e.g. with the retention purge's name scrub), 55P03 (the lock timeout), an admitted
 //      report revised after the mark (the guard), or a bar ratified mid-write (the guard): up to LADDER_ATTEMPTS times. Then
 //      that behaviour is `busy`; the request answers 409 "Nothing was saved" only when no behaviour was written.
