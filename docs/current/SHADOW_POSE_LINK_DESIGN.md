@@ -263,7 +263,7 @@ Sizes are estimates, outside tests. Each is its own draft PR with its own plan a
 | # | Slice | After |
 |---|---|---|
 | M1 (queue item 20, ALGO-POSE-CONTRACT-05) | Retarget the model's contract to 0.5, points in `BODY_POINTS_0_4` order; retrain on synthetic data; export again. Confirm or answer N1 to N8 | nothing |
-| M2 | One command that makes the test clips, in a format browsers play (H.264 MP4, or VP8 or VP9 WebM), with a truth file; one that runs the model and writes the run files. It prints each clip's hash for lock 3. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
+| M2 | One command that makes the test clips, in a format browsers play (H.264 MP4, or VP8 or VP9 WebM), with a truth file; one that checks those clips against the registered hashes; one that runs the model and writes the run files. It prints each clip's hash for lock 3. Answer N9 | M1; slice 1, for the run file format and the rule's code, which M2 runs to print each reading. The PC keeps the run files |
 | M3 | A person finder: where the athlete is in the picture. The synthetic clips use the true points for the crop; real film needs this. **Synthetic clips only until Q1, Q2, Q3 and Q5 are answered.** Answer N6 and N10. Not designed here | the GPU test |
 
 **In the app**
