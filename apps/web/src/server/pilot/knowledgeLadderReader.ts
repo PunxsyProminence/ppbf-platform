@@ -15,8 +15,9 @@
 //   JSON, the admitted report ids, the bar ids. The page's words are product UI (U3), not this module's.
 //
 // CURRENT ROWS ONLY (SIA-24): a snapshot a supersession names is replaced (migration :14-15) and is not read, so replaced rows
-// never use up the limit. Both sides of a fork are current and both are read, the older with NEWER_SNAPSHOT. Replaced rows stay
-// in the table; a reader that needs one (the snapshot current when an intervention began, the SIA-23 ruling) reads it there.
+// never use up the limit. Both sides of a fork are current and both are read; the older pattern row says NEWER_SNAPSHOT.
+// Replaced rows stay in the table; a reader that needs one (the snapshot current when an intervention began, the SIA-23
+// ruling) reads it there.
 //
 // STAFF ONLY, SCOPED ON THE SERVER: coach, organization admin (and its legacy alias admin) of the caller's own gym,
 // from the session (principal.organizationId), never from the request. Athletes, parents, volunteers, staff, the board
