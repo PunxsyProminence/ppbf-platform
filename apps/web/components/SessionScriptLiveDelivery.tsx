@@ -813,6 +813,8 @@ export default function SessionScriptLiveDelivery({
   // log sent today's way (not kept) is still without its answer.
   const logPanelEpoch = useRef(0);
   const logSending = useRef(false);
+  // Whether the panel's words are about a log sent that way, not a tap that was never sent.
+  const logToldOf = useRef(false);
   useEffect(() => {
     if (logAccount === null) return undefined;
     let gone = false;
@@ -1180,6 +1182,7 @@ export default function SessionScriptLiveDelivery({
     // session. The button is locked too; this covers a tap in flight.
     if (logBusy || finishKeptNow.current || finishAskedNow.current) return;
     if (notLiveNow.current === runIdNow.current) return;
+    logToldOf.current = false;
     if (!logAthleteId || !logProtocolId) {
       setLogError('Pick an athlete and a protocol first.');
       return;
@@ -1238,7 +1241,11 @@ export default function SessionScriptLiveDelivery({
         setLogError(LOG_ACCOUNT_CHANGED);
         return;
       }
-      const say = (words: string) => { if (logPanelEpoch.current === madeIn) setLogError(words); };
+      const say = (words: string) => {
+        if (logPanelEpoch.current !== madeIn) return;
+        logToldOf.current = true;
+        setLogError(words);
+      };
       logSending.current = true;
       // Today's way. The "before" picture, so a lost answer can be checked against it afterwards: an
       // earlier log of the same pair in this run (from before a reload, say) must not read as this
@@ -1813,8 +1820,10 @@ export default function SessionScriptLiveDelivery({
     // With no drop it may be the same coach: an outcome they were told, or still wait for, is not
     // taken away without a word. The line names nobody.
     const waited = logSending.current;
+    const told = logToldOf.current;
     logSending.current = false;
-    setLogError((words) => (!dropped && (waited || words !== '') ? LOG_BEFORE_KNOWN : ''));
+    logToldOf.current = false;
+    setLogError((words) => (!dropped && (waited || (told && words !== '')) ? LOG_BEFORE_KNOWN : ''));
     setLogAccount(null);
     setLogAthletes([]);
     setLogAthletesState('loading');
@@ -1836,8 +1845,9 @@ export default function SessionScriptLiveDelivery({
       const confirmed = saveQueueAccountConfirmed();
       const dropped = saveQueueGeneration() !== seen;
       if (dropped || (confirmed && usedUnnamed.current)) emptyLogPanel(dropped);
+      // Either way the panel is empty until an account is confirmed: nobody unnamed uses it any more.
+      if (dropped || confirmed) usedUnnamed.current = false;
       if (confirmed) {
-        usedUnnamed.current = false;
         if (logPanelEmptied.current) {
           logPanelEmptied.current = false;
           logLoads.current += 1;

@@ -4997,6 +4997,42 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect((screen.getByLabelText('Protocol') as HTMLSelectElement).value).toBe('proto-1');
   });
 
+  it('words about a tap that was never sent do not become a log to check', async () => {
+    jest.useFakeTimers();
+    let known = false;
+    const { fetchMock } = await renderKept(liveRun(), {
+      session: () => (known ? jsonResponse({ authenticated: true, account_id: 'acct-a' }) : jsonResponse({}, false, 500)),
+    });
+    await openLog();
+    await tap('Log intervention');
+    expect(screen.getByRole('alert')).toHaveTextContent('Pick an athlete and a protocol first.');
+    known = true;
+    await act(async () => {
+      createPersistentRoleSession('coach');
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+    expect(screen.queryByText(/may not have been saved/)).toBeNull();
+  });
+
+  it('a tap refused because the sign-in went keeps saying it was not logged once the next account is confirmed', async () => {
+    jest.useFakeTimers();
+    let answer: () => Response = () => jsonResponse({}, false, 500);
+    const { fetchMock } = await renderKept(liveRun(), { session: () => answer() });
+    await openLog();
+    answer = () => jsonResponse({ authenticated: false });
+    await logPair();
+    expect(screen.getByRole('alert')).toHaveTextContent('the sign-in on this page changed. Log it again.');
+    answer = () => jsonResponse({ authenticated: true, account_id: 'acct-b' });
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.queryByText(/This page is checking who is signed in/)).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('the sign-in on this page changed. Log it again.');
+    expect(logPostCalls(fetchMock)).toHaveLength(0);
+  });
+
   it('a first check that is overtaken by a newer one is not a failed one: the same coach\'s picks stay', async () => {
     jest.useFakeTimers();
     const asks: Array<(response: Response) => void> = [];
