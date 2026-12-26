@@ -45,7 +45,7 @@ let saves: string[] = [];
 let account: string | null = COACH.account_id;
 // What the next roster reads answer, in order; with none left, the roster.
 let rosterReplies: Array<Response | Promise<Response>> = [];
-let saveReplies: Response[] = [];
+let saveReplies: Array<Response | Promise<Response>> = [];
 const roster = () => respond({ ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Ana Boxer' }], max_rows: 100 });
 
 beforeEach(() => {
@@ -349,4 +349,41 @@ test('a save already waiting on its sign-in check sends nothing once the re-read
   expect(height()).toHaveValue('151.4');
   expect(screen.getByRole('alert')).toHaveTextContent('nothing was sent');
   expect(saveButton()).toBeEnabled();
+});
+
+test.each([
+  ['cannot be checked', null],
+  ['still names this coach', COACH.account_id],
+])('a save refused as signed-in-changed and the sign-in %s: no roster, no names, no Save; the save stays held', async (_why, accountThen) => {
+  await renderTyped();
+  // An earlier press that got no answer is held.
+  saveReplies.push(respond({}, 502));
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+
+  let answerSave: (response: Response) => void = () => {};
+  saveReplies.push(new Promise<Response>((resolve) => { answerSave = resolve; }));
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  account = accountThen;
+  await act(async () => { answerSave(CHANGED()); });
+  expect(screen.queryByLabelText(/Height/)).toBeNull();
+  expect(screen.queryByText('Ana Boxer')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Save|Saving/ })).toBeNull();
+  expect(screen.queryByText(KEPT)).toBeNull();
+  expect(screen.getByText('Not loaded')).toBeVisible();
+  expect(screen.getByText(/Signed-in account changed/)).toBeVisible();
+  expect(saves).toHaveLength(2);
+
+  account = COACH.account_id;
+  await hideAndShow();
+  expect(height()).toHaveValue('151.4');
+  await act(async () => {
+    fireEvent.click(saveButton());
+  });
+  const keys = saves.map((body) => JSON.parse(body).request_key);
+  expect(keys).toHaveLength(3);
+  expect(new Set(keys).size).toBe(1);
 });

@@ -1113,7 +1113,7 @@ describe('the save key belongs to one test date', () => {
   });
 
   test.each([['an unanswered save held', true], ['nothing held', false]])(
-    'a save the server refuses because the sign-in changed keeps the numbers and what was held (%s)', async (_word, isHeld) => {
+    'a save the server refuses because the sign-in changed takes the roster down and keeps what was held (%s)', async (_word, isHeld) => {
       const before = isHeld ? JSON.stringify({ '2026-09-01': { key: 'key-a', uncertain: true, press: 'press-a' } }) : null;
       if (before) window.sessionStorage.setItem(STORE, before);
       saveAnswers = [respond(409, { error: 'The signed-in account changed, so nothing from this press was saved.', code: 'TEST_DAY_SIGN_IN_CHANGED' })];
@@ -1122,15 +1122,12 @@ describe('the save key belongs to one test date', () => {
       type('Ana Boxer: Height (cm)', '151.4');
       await pressSave();
       expect(saves()[0]).toMatchObject({ expected_organization_id: 'gym-1', expected_account_id: 'coach-a@example.com' });
-      expect(screen.getByRole('alert').textContent).toBe('Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.');
-      expect((screen.getByLabelText('Ana Boxer: Height (cm)') as HTMLInputElement).value).toBe('151.4');
+      expect(screen.getByText('Signed-in account changed; check who is signed in, then save again. Nothing from this press was saved.')).toBeTruthy();
+      // No roster, so no Save, even for the same coach (page.roleGate.test.tsx reads it again and retries).
+      expect(screen.queryByText('Ana Boxer')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Save test day' })).toBeNull();
       expect(window.sessionStorage.getItem(STORE)).toBe(before);
       expect(sent()).toHaveLength(1);
-      // The same coach, checked and signed in: the next press is the held save, or a new one.
-      await pressSave();
-      expect(sent()).toHaveLength(2);
-      if (isHeld) expect(sent()[1].key).toBe('key-a');
-      expect(screen.getByRole('status').textContent).toMatch(/saved: 1 result\.$/);
     });
 
   test('a sign-in that cannot be read sends nothing and keeps the numbers; at the start it loads no form', async () => {
