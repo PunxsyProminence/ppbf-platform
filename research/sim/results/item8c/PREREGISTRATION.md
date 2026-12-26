@@ -66,6 +66,8 @@ everything today's rule flags, so it could pass only on an exact tie. That leave
 0.75. So "nothing proposed" does not mean that 1.0 is the best cut, and a stricter cut can only appear in the
 table of trade-offs.
 
+A result file is read only if it holds every cell above once and no other, with all its athletes and days.
+
 **Hold-out, once,** and only if something is proposed. `selection.json` is committed first, and must be what the rule
 picks from `exploration.json`. The same cells
 run on the hold-out seed. The pick is CONFIRMED if it beats today's rule there by point 1, and otherwise
