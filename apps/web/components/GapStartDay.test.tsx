@@ -1034,6 +1034,41 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       expect(sent.slice(count).map((body) => body.gap_id)).toEqual(['gap-2']);
     });
 
+    test.each<[string, Reply]>([['is dropped', 'dropped'], ['hangs', 'hangs']])('the read made after a check %s: the day the check read, and its control, stay', async (_name, failure) => {
+      const both = items(item({ start_day: '2026-12-02', start_day_version: 1 }), item({ gap_id: 'gap-2' }));
+      await bothHeldAndBack(() => { reads = ['hangs', both, failure]; });
+      await check();
+      const before = readUrls.length;
+      await pass(120_000);
+      expect(before).toBeGreaterThan(2);
+      expect(notice()).toBeNull();
+      expect(screen.getAllByRole('status')[0]).toHaveTextContent('Start day: December 2, 2026.');
+      expect(field()).toBeEnabled();
+    });
+
+    test('a refusal of the read made after a check does take the days away', async () => {
+      await bothHeldAndBack(() => { reads = ['hangs', items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' })), refused(404)]; });
+      await check();
+      expect(notice()).toBe('The start days could not be read.');
+    });
+
+    test('after the visit’s own read failed, a check still lets the other gap’s change be recovered', async () => {
+      await bothHeldAndBack(() => { reads = ['dropped', items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }))]; });
+      const count = sent.length;
+      await check();
+      await pass(60_000);
+      expect(sent.slice(count).map((body) => body.gap_id)).toEqual(['gap-2']);
+    });
+
+    test('once the visit’s changes have been sent again, a check brings no further read', async () => {
+      await held();
+      reads = [items(item({ start_day: '2026-12-02', start_day_version: 1 }))];
+      const before = readUrls.length;
+      await check();
+      await pass(60_000);
+      expect(readUrls).toHaveLength(before + 1);
+    });
+
     test('when its reads all fail, the page’s own read does not send the change the coach asked to check', async () => {
       const both = items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' }));
       await bothHeldAndBack(() => { reads = ['hangs', ...READ_BACK_WAITS_MS.map((): Reply => 'dropped'), both]; });
