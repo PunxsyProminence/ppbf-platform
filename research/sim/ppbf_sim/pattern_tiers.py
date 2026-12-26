@@ -14,13 +14,16 @@ Not copied:
 - ``placementReadings``, which only the held lesson path would pass;
 - the fields the tiers never read (task constraint, fatigue context, the source's reference id);
 - the database read before all this (behaviourObservations.ts), which leaves out revised and
-  de-identified reports and taps of a sampled window still open. The caller leaves them out.
+  de-identified reports and taps of a sampled window still open. The caller leaves them out. A
+  revision keeps the time of the report it revises, so ``as_of`` does not hide it: a caller that
+  replays day by day must hold back each revision until the day it was written.
 
 Ids: readings at one instant are ordered by id, here by code point and in the app by
 ``localeCompare``. Use uuids, or zero-padded lower-case letters, digits and hyphens. Other ids
 (``a1_5`` beside ``a10_2``) can order differently and change a tier.
 Times: whole ISO instants to the millisecond, from 2007 on. A time that starts like a date but is
-written another way (six decimals, no ``T``) is refused, though the app may read it.
+written another way (six decimals, no ``T``) is refused, though the app may read it. The refusal is
+in ``observation_from_stored``, so build every reading with it. A gym-day phase edge is ``YYYY-MM-DD``.
 """
 
 from __future__ import annotations
@@ -336,7 +339,8 @@ def pattern_window_phase(bar, as_of) -> list:
 
 def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_of, phases="window") -> dict:
     """The coach pairs as ``evaluatePatternTiers`` judges them. They are the same for every athlete of
-    a gym for one behaviour at one instant, under one bar and calibration, so a caller may compute them once and pass them on."""
+    a gym for one behaviour at one instant, under the same bar, calibration and phases, so a caller may
+    compute them once and pass them on."""
     if calibration is None:
         return {}
     by_athlete: dict = {}
