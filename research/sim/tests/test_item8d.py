@@ -145,7 +145,7 @@ def test_the_tables_print_each_number_in_its_own_column(tmp_path):
     changed = _record(_cell(2.0, 1.5), load=[(6, 40), (13, 10), (27, 30)], rule7=[(6, 5), (7, 15), (14, 30)],
                       first_is_rule7=[0, 0, 60, 0])
     again = _record(_cell(), load=[(5, 10)], rule7=[(9, 2)])
-    report_8d.write_tables(tmp_path, {"pins": {"head": "test"}, "results": [unchanged, changed]}, {"results": [again]})
+    report_8d.write_tables(tmp_path, {"pins": {"head": "test"}, "results": [unchanged, changed, _record(_cell(1.5, 1.5))]}, {"results": [again]})
     lines = (tmp_path / "tables.md").read_text().splitlines()
     assert "| 0.3 | 0.0 | 30.0 | 4.0 | 1.0 | 20.0 | 7.0 | 30.0 |" in lines
     assert "| 2.0 | 1.5 | 0.0 | 40.0 | 50.0 | 80.0 | 5.0 | 20.0 | 50.0 | 75.0 |" in lines
@@ -170,7 +170,7 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
     for command in (["benchmark"], ["explore"], ["report"], ["confirm"], ["report"]):
         item8d.main([*tiny, *command])
     doc, held = (json.loads((tmp_path / f"{name}.json").read_text()) for name in ("exploration", "holdout"))
-    assert (doc["split"], len(doc["results"])) == ("tiny-exploration", 4)
+    assert (doc["split"], doc["master_seed"], len(doc["results"])) == ("tiny-exploration", 2026122713, 4)
     assert (held["split"], len(held["results"]), held["results"][0]["cell"]["effect"]) == ("tiny-holdout", 1, 0.0)
     assert "again on fresh athletes" in (tmp_path / "tables.md").read_text()
     for command in ("explore", "confirm"):
