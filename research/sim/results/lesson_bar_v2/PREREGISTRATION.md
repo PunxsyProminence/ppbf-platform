@@ -85,6 +85,8 @@ The engine's trend measure is tau-a: a tied pair counts as no trend but stays in
 toward 0. For no-effect baselines, by chances a session and split into tied (any two sessions with the same rate)
 and untied, the selection file gives how many each ceiling refuses by tau-a, and how many the same baselines would
 have refused by tau-b, which corrects for ties. Lessons the dual criterion's own trend screen refused are included.
+A baseline with every value tied counts as tau-b 0 (tau-b is undefined there); such baselines are among the tied
+ones and are also reported as their own count, `flat`.
 Untied baselines can occur only with `last_5` or `fresh_5` at 10 chances: 2 chances give three possible rates, and
 9 sessions with all-different rates would miss too often to be `established`. So a row with no untied lessons says
 nothing about untied series; tau-a against tau-b on the same baselines is the comparison that shows what ties do.
@@ -123,9 +125,9 @@ Each chunk of 500 lessons is seeded with the first 8 bytes, big-endian, of
 ## Checks
 
 The parity suite runs before every run, which refuses on uncommitted code and records HEAD and the hashes of the
-code. Selection, the hold-out, the sensitivity runs and the readings all refuse if the code or this file changed since
-the exploration; selection closes once a hold-out file exists. The twin
-judges one lesson in 100 again, in full, under four pairs, and stops the run on any difference. The session
+code. A result file is read only if it holds exactly its pre-registered cells, each once and in full. Selection,
+the hold-out, the sensitivity runs and the readings all refuse if the code or this file changed since the
+exploration; selection closes once a hold-out file exists. The twin judges one lesson in 100 again, in full, under four pairs, and stops the run on any difference. The session
 rates, the `established` counts and the engine's own use of both are held to the app by
 `golden/lesson_series.json`.
 

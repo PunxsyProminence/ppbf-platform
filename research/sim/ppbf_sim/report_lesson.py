@@ -60,15 +60,19 @@ def select(records) -> dict:
 
 
 def ties_table(records, baseline: str) -> list:
-    """How often each trend ceiling refuses a no-effect baseline, tied against untied, by tau-a and by tau-b."""
+    """How often each trend ceiling refuses a no-effect baseline, tied against untied, by tau-a and by tau-b.
+
+    ``flat`` counts the baselines with every value the same, which are among the tied ones."""
     tallies, lags = BASELINES[baseline]
     rows = []
     for chances in sorted({r["cell"]["chances"] for r in records}):
         for kind in ("tied", "untied"):
             keys = [(key.split(","), n) for r in records if r["cell"]["effect"] == 0 and r["cell"]["lag"] in lags
                     and r["cell"]["chances"] == chances for key, n in r["tally"][f"{tallies}|ties"].items()]
-            seen = [(int(a), int(b), n) for (word, a, b), n in keys if word == kind]
-            rows.append({"chances": chances, "baselines": kind, "lessons": sum(n for *_, n in seen), "refused": {
+            seen = [(int(a), int(b), n) for (word, a, b), n in keys if (word == "untied") == (kind == "untied")]
+            flat = sum(n for (word, *_), n in keys if word == "flat" and kind == "tied")
+            rows.append({"chances": chances, "baselines": kind, "lessons": sum(n for *_, n in seen), "flat": flat,
+                         "refused": {
                 str(CEILINGS[c]): {"tau_a": sum(n for a, _, n in seen if a <= c),
                                    "tau_b": sum(n for _, b, n in seen if b <= c)}
                 for c in range(1, len(CEILINGS))}})

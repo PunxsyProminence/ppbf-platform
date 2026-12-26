@@ -72,13 +72,13 @@ def verdict(judged, floor: int, ceiling: int) -> str:
 
 
 def ties(baseline: tuple) -> str:
-    """"tied|untied,ceilings met by the engine's tau-a,ceilings met by tau-b" (tau-b corrects for ties)."""
+    """"flat|tied|untied,ceilings met by the engine's tau-a,ceilings met by tau-b" (tau-b corrects for ties)."""
     pairs = len(baseline) * (len(baseline) - 1) // 2
     tied = sum(baseline.count(v) * (baseline.count(v) - 1) // 2 for v in set(baseline))
     tau_a = abs(single_case.kendall_tau(baseline))
-    tau_b = tau_a / (1 - tied / pairs) ** 0.5 if tied < pairs else 0.0  # a flat baseline has no trend
+    tau_b = tau_a / (1 - tied / pairs) ** 0.5 if tied < pairs else 0.0  # undefined when flat: counted as 0
     met = [len([c for c in CEILINGS if tau <= c]) for tau in (tau_a, tau_b)]
-    return f"{'tied' if tied else 'untied'},{met[0]},{met[1]}"
+    return f"{'flat' if tied == pairs else 'tied' if tied else 'untied'},{met[0]},{met[1]}"
 
 
 def check_with_twin(baseline, after, judged) -> None:

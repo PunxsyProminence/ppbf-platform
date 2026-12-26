@@ -42,7 +42,7 @@ def pins() -> dict:
         if not committed(path):
             raise SystemExit(f"{path} must be committed, unchanged, before a run.")
     return {**item8a.pins(), "code": [item8a._git("rev-parse", f"HEAD:{path}") for path in (
-        "research/sim/ppbf_sim", "research/sim/lesson_bar.py", f"{WHERE}/PREREGISTRATION.md")]}
+        "research/sim/ppbf_sim", "research/sim/lesson_bar.py", "research/sim/item8a.py", f"{WHERE}/PREREGISTRATION.md")]}
 
 
 def run(split: str, name: str, cells: list, args) -> None:
@@ -62,22 +62,41 @@ def run(split: str, name: str, cells: list, args) -> None:
     print(f"{name}: {len(records)} cells, {meta['wall_seconds']} s")
 
 
-def load(split: str, names: list, code: list) -> tuple:
-    """(records of each file, the runs' heads), only if every file is a full run of this code."""
+def whole(records: list, cells: list, looks: bool) -> bool:
+    """Exactly the expected cells, each once, with every lesson of its size in every tally."""
+    def key(cell):
+        return run_a.cell_key("", cell)
+    if sorted(key(r["cell"]) for r in records) != sorted(key(c) for c in cells):
+        return False
+    counted = {f"{rule}|{n}" for rule in run_lesson.RULES for n in (*run_lesson.AFTER, "ties")}
+    seen = {f"{rule}|looks" for rule in run_lesson.RULES} if looks else set()  # a lesson adds to many candidates
+    for r in records:
+        size = REPS[0] if r["cell"]["effect"] == 0 else REPS[1]
+        if (r["lessons"] != size or set(r["tally"]) != counted | seen
+                or any(sum(r["tally"][name].values()) != size for name in counted)
+                or any(n > size for name in seen for n in r["tally"][name].values())):
+            return False
+    return True
+
+
+def load(split: str, files: dict, code: list) -> tuple:
+    """(records of each file, the runs' heads); ``files`` is name -> its cells. Every file must be the full run."""
     docs = []
-    for name in names:
+    for name in files:
         if not (OUT / name).exists():
             raise SystemExit(f"{name} is missing: run it first.")
         docs.append(json.loads((OUT / name).read_text(encoding="utf-8")))
-    for name, doc in zip(names, docs):
+    for (name, cells), doc in zip(files.items(), docs):
         if ([doc[k] for k in ("split", "master_seed", "null_reps", "power_reps")] != [split, SEEDS[split], *REPS]
                 or doc["pins"]["code"] != code):
             raise SystemExit(f"{name} is not a full {split} run of the same code.")
-    return [d["results"] for d in docs], {n: d["pins"]["head"] for n, d in zip(names, docs)}
+        if not whole(doc["results"], cells, split == "sensitivity"):
+            raise SystemExit(f"{name} does not hold its pre-registered cells, each once and in full.")
+    return [d["results"] for d in docs], {n: d["pins"]["head"] for n, d in zip(files, docs)}
 
 
-def lag_files(split: str) -> list:
-    return [f"{split}_lag{lag}.json" for lag in run_lesson.LAGS]
+def lag_files(split: str) -> dict:
+    return {f"{split}_lag{lag}.json": run_lesson.decision_cells(lag) for lag in run_lesson.LAGS}
 
 
 def write(name: str, content: dict) -> None:
@@ -85,6 +104,7 @@ def write(name: str, content: dict) -> None:
 
 
 def benchmark() -> None:
+    pins()
     for lag, chances in ((0, 2), (8, 2), (0, 10), (8, 10)):
         cell = {**run_lesson.BASE, "chances": chances, "level": 0.9, "phi": 0.6, "trend": 0.05, "lag": lag, "effect": 0.0}
         for kind in ("lesson", "sensitivity"):
@@ -143,7 +163,8 @@ def main(argv=None) -> None:
                                         **report_lesson.confirm(selection, [r for part in parts for r in part])})
         else:
             names = list(run_lesson.SENSITIVITY)
-            parts, heads = load("sensitivity", [f"sensitivity_{n}.json" for n in names], now["code"])
+            parts, heads = load("sensitivity", {f"sensitivity_{n}.json": run_lesson.sensitivity_cells(n) for n in names},
+                                now["code"])
             write("sensitivity_readings.json", {"head": now["head"], "sensitivity_heads": heads,
                                                 **report_lesson.read_sensitivity(selection, dict(zip(names, parts)))})
 

@@ -192,7 +192,7 @@ def test_a_chunks_tallies_match_a_full_recount_by_the_twin(monkeypatch):
 
 def test_ties():
     count = len(run_lesson.CEILINGS)
-    assert run_lesson.ties((1.0,) * 5) == f"tied,{count},{count}"
+    assert run_lesson.ties((1.0,) * 5) == f"flat,{count},{count}"  # tau-b undefined: counted as 0
     assert run_lesson.ties((1.0, 0.9, 0.8, 0.7, 0.6)) == "untied,0,0"  # tau 1: even OPEN refuses it
     # 5 falling pairs of 6 with one tie: tau-a 0.833 passes 0.9, tau-b 0.913 does not.
     assert run_lesson.ties((1.0, 0.9, 0.9, 0.8)) == "tied,2,1"
@@ -206,7 +206,7 @@ def _records(null_effects, power_effects, lessons=40000):
         for cell in run_lesson.decision_cells(lag):
             hits = power_effects if cell["effect"] else null_effects(cell)
             tally = {f"{r}|{n}": {f"{f},9": hits, "0,9": lessons - hits} for r in run_lesson.RULES for n in run_lesson.AFTER}
-            tally.update({f"{r}|ties": {"tied,2,1": lessons - 100, "untied,9,9": 100} for r in run_lesson.RULES})
+            tally.update({f"{r}|ties": {"tied,2,1": lessons - 150, "flat,9,9": 50, "untied,9,9": 100} for r in run_lesson.RULES})
             out.append({"cell": cell, "lessons": lessons, "tally": tally})
     return out
 
@@ -271,8 +271,9 @@ def test_power_is_the_mean_on_the_lags_every_rule_shares():
     assert picked["open"]["record"]["floor"] == run_a.OPEN_NAP_FLOOR
     tied, untied = picked["ties"]["fresh_5"][:2]
     assert (tied["chances"], tied["baselines"], tied["lessons"], untied["lessons"]) == (2, "tied", 36 * 39900, 3600)
-    assert tied["refused"]["0.9"] == {"tau_a": 0, "tau_b": 36 * 39900}
-    assert tied["refused"]["0.8"]["tau_a"] == 36 * 39900 and untied["refused"]["0.2"] == {"tau_a": 0, "tau_b": 0}
+    assert (tied["flat"], untied["flat"]) == (36 * 50, 0)
+    assert tied["refused"]["0.9"] == {"tau_a": 0, "tau_b": 36 * 39850}
+    assert tied["refused"]["0.8"]["tau_a"] == 36 * 39850 and untied["refused"]["0.2"] == {"tau_a": 0, "tau_b": 0}
 
 
 def _part(name, hits, looks=0):
@@ -332,9 +333,14 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
 
     def simulate(task, processes):
         split, cells = task
-        tally = {f"{r}|{n}": {"11,9": hits[split], "0,9": 40000 - hits[split]} for r in run_lesson.RULES for n in run_lesson.AFTER}
-        tally.update({f"{r}|{k}": {} for r in run_lesson.RULES for k in ("ties", "looks")})
-        return [{"cell": c, "lessons": 40000, "tally": tally} for c in cells]
+        out = []
+        for cell in cells:
+            size = 5000 if cell["effect"] else 40000
+            tally = {f"{r}|{n}": {"11,9": hits[split], "0,9": size - hits[split]} for r in run_lesson.RULES for n in run_lesson.AFTER}
+            tally.update({f"{r}|ties": {"tied,9,9": size} for r in run_lesson.RULES})
+            tally.update({f"{r}|looks": {"1,1": size} for r in run_lesson.RULES} if split == "sensitivity" else {})
+            out.append({"cell": cell, "lessons": size, "tally": tally})
+        return out
 
     monkeypatch.setattr(lesson_bar, "OUT", tmp_path)
     monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
@@ -361,7 +367,26 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
         (tmp_path / "exploration_lag8.json").write_text(json.dumps({**whole, **wrong}))
         with pytest.raises(SystemExit, match="not a full exploration run"):
             go("select")
+    cells, other = whole["results"], read("exploration_lag0.json")["results"]
+
+    def changed(index=0, **tally):
+        return [{**r, "tally": {**r["tally"], **tally}} if i == index else r for i, r in enumerate(cells)]
+
+    effect = next(i for i, r in enumerate(cells) if r["cell"]["effect"])
+    for wrong in (cells[1:], cells + cells[:1], cells[1:] + cells[1:2], cells[1:] + other[:1], cells + other[:1], other,
+                  [{**cells[0], "lessons": 39999}] + cells[1:], changed(**{"record|5": {"0,9": 39999}}),
+                  changed(**{"last_5|ties": {"tied,9,9": 40001}}), changed(effect, **{"last_5|10": {"0,9": 40000}}),
+                  changed(**{"record|11": {"0,9": 40000}}),
+                  [{**cells[0], "tally": {k: v for k, v in cells[0]["tally"].items() if k != "last_5|8"}}] + cells[1:]):
+        (tmp_path / "exploration_lag8.json").write_text(json.dumps({**whole, "results": wrong}))
+        with pytest.raises(SystemExit, match="exploration_lag8.json does not hold its pre-registered cells"):
+            go("select")
     (tmp_path / "exploration_lag8.json").write_text(json.dumps(whole))
+    lag3 = (tmp_path / "exploration_lag3.json").read_text()
+    (tmp_path / "exploration_lag3.json").write_text((tmp_path / "exploration_lag0.json").read_text())
+    with pytest.raises(SystemExit, match="exploration_lag3.json does not hold its pre-registered cells"):
+        go("select")
+    (tmp_path / "exploration_lag3.json").write_text(lag3)
 
     def refused_after_a_change(*command):
         files = sorted(tmp_path.iterdir())
@@ -394,6 +419,13 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
     go("sensitivity")
     assert len(asked) == before + 1
     refused_after_a_change("read")
+    good = read("sensitivity_base.json")
+    good["results"][0]["tally"]["record|looks"] = {"1,1": 40001}
+    (tmp_path / "sensitivity_base.json").write_text(json.dumps(good))
+    with pytest.raises(SystemExit, match="sensitivity_base.json does not hold"):
+        go("read")
+    good["results"][0]["tally"]["record|looks"] = {"1,1": 40000}
+    (tmp_path / "sensitivity_base.json").write_text(json.dumps(good))
     go("read")
     assert read("sensitivity_readings.json")["coach_change_60"]["reading"] == "dropping defensible"
     assert set(asked) == {("lesson", "exploration", 2026122611, (40000, 5000, 500)),
@@ -412,5 +444,30 @@ def test_the_pins_need_this_file_and_the_pre_registration(monkeypatch):
             lesson_bar.pins()
     monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
     monkeypatch.setattr(lesson_bar.item8a, "pins", lambda: (_ for _ in ()).throw(SystemExit("item 8a's checks")))
-    with pytest.raises(SystemExit, match="item 8a's checks"):
-        lesson_bar.pins()
+    for command in (lesson_bar.pins, lesson_bar.benchmark):
+        with pytest.raises(SystemExit, match="item 8a's checks"):
+            command()
+
+
+def test_a_real_run_passes_the_file_check(monkeypatch):
+    """The commands above are stubbed; this holds the check to what the runner really writes, through JSON."""
+    monkeypatch.setattr(lesson_bar, "REPS", (30, 20))
+    for kind, looks in (("lesson", False), ("sensitivity", True)):
+        cells = [{**CELL, "lag": 0}, {**CELL, "lag": 0, "effect": 0.5}]
+        records = json.loads(json.dumps(run_lesson.run_tasks(run_a.build_tasks(kind, cells, 9, "test", 30, 20, 25), 1)))
+        assert lesson_bar.whole(records, cells, looks)
+        assert not lesson_bar.whole(records, cells, not looks) and not lesson_bar.whole(records, cells[:1], looks)
+
+
+def test_the_pinned_code_is_everything_a_run_uses(monkeypatch):
+    blobs = {"research/sim/ppbf_sim": "p", "research/sim/lesson_bar.py": "l", "research/sim/item8a.py": "i",
+             "research/sim/results/lesson_bar_v2/PREREGISTRATION.md": "r"}
+    monkeypatch.setattr(lesson_bar, "committed", lambda path: True)
+    monkeypatch.setattr(lesson_bar.item8a, "pins", lambda: {"head": "h"})
+    monkeypatch.setattr(lesson_bar.item8a, "_git", lambda command, ref: blobs[ref.removeprefix("HEAD:")])
+    before = lesson_bar.pins()["code"]
+    assert sorted(before) == sorted(blobs.values())
+    for path in blobs:
+        blobs[path] += " changed"
+        assert lesson_bar.pins()["code"] != before
+        before = lesson_bar.pins()["code"]
