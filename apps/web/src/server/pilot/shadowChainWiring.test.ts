@@ -138,12 +138,6 @@ const UNCALLED: readonly Probe[] = [
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
   },
-  {
-    id: 'SIA-11',
-    fixed: 'something calls the gap outcome (the staff results read of U5 design 7.1)',
-    needle: 'assessGapOutcome',
-    today: ['src/server/pilot/gapOutcome.ts'],
-  },
 ];
 
 describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
@@ -154,6 +148,15 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   test.failing(`${id}: ${fixed}`, () => {
     expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
   });
+});
+
+// The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
+// PostgreSQL in gapOutcomeResults.pg.test.ts. No screen calls the route yet.
+test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
+  expect(naming(SERVER, 'assessGapOutcome')).toEqual(['src/server/pilot/gapOutcome.ts', 'src/server/pilot/gapOutcomeResults.ts']);
+  expect(naming(SERVER, 'readGapOutcomes')).toEqual([
+    'app/api/pilot/progression/gap-outcomes/route.ts', 'src/server/pilot/gapOutcomeResults.ts',
+  ]);
 });
 
 describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
