@@ -116,7 +116,7 @@ describe('createOrUpdateAthleteAccount', () => {
     );
     // No membership write and no session revocation: the coach, or the other
     // child, keeps their sessions.
-    expect(currentClient.query).toHaveBeenCalledTimes(2);
+    expect(currentClient.query).toHaveBeenCalledTimes(3); // the read, the update, the read again
   });
 
   // OD-2026-09-29-002 item 4: the one-login-per-athlete constraint, under

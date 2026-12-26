@@ -1348,31 +1348,39 @@ export async function createOrUpdateAthleteAccountWithClient(
   }
 }
 
+/**
+ * Whether the login exists; refuses one that is another gym's, or the platform
+ * owner's. Typed, so a route recognises the refusal by class and not by its
+ * words.
+ *
+ * Takes no row lock. FOR UPDATE here made a waiver or session insert that
+ * references the login wait on the promotion, which could deadlock with the
+ * athlete's own media consent; anything weaker would be raised by the update
+ * on a first link, since athlete_id is in a unique key (#3065).
+ */
+async function loginExistsHere(client: PoolClient, accountId: string, organizationId: string): Promise<boolean> {
+  const { rows } = await client.query<{ organization_id: string; role: string; is_platform_owner: boolean }>(
+    'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
+    [accountId],
+  );
+  if (rows.length === 0) return false;
+  const heldElsewhere = loginHeldElsewhereReason(rows[0], organizationId);
+  if (heldElsewhere) {
+    throw new LoginHeldElsewhereError(
+      heldElsewhere === 'other_organization' ? 'Account already exists in another organization' : 'Account already exists',
+      heldElsewhere,
+    );
+  }
+  return true;
+}
+
 async function writeAthleteAccount(
   client: PoolClient,
   accountId: string,
   athleteId: string,
   organizationId: string,
 ): Promise<void> {
-  // Check if account exists and verify ownership. The row stays locked to the
-  // end of the transaction, so a platform-owner mark or a move to another gym
-  // is either seen here or waits until this write is finished.
-  const existingAccount = await client.query<{ organization_id: string; role: string; is_platform_owner: boolean }>(
-    'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1 for update',
-    [accountId]
-  );
-
-  if (existingAccount.rows.length > 0) {
-    // Another gym's login, or the platform owner's—reject to prevent takeover.
-    // Typed, so a route recognises it by class and not by these words.
-    const heldElsewhere = loginHeldElsewhereReason(existingAccount.rows[0], organizationId);
-    if (heldElsewhere) {
-      throw new LoginHeldElsewhereError(
-        heldElsewhere === 'other_organization' ? 'Account already exists in another organization' : 'Account already exists',
-        heldElsewhere,
-      );
-    }
-
+  if (await loginExistsHere(client, accountId, organizationId)) {
     // Same organization—update is allowed. The PIN is changing, so revoke
     // every existing session for this account in the same transaction.
     //
@@ -1389,8 +1397,8 @@ async function writeAthleteAccount(
     // new login and the deleted one stays deleted (OD-2026-09-30-004 e1).
     //
     // Nor a login marked the platform owner's, which never becomes an athlete
-    // login. The locked read above already refused one; this holds the rule in
-    // the write itself.
+    // login. The read above refuses one; this holds the rule in the write, which
+    // waits for a mark still being made and then checks again.
     const updated = await client.query<{ account_id: string }>(
       `update pilot.accounts a set
          role = $1,
@@ -1408,8 +1416,11 @@ async function writeAthleteAccount(
     );
 
     if (updated.rows.length === 0) {
+      // Read again: a login that became another gym's or the platform owner's
+      // after the read above gets the same refusal that read gives.
+      await loginExistsHere(client, accountId, organizationId);
       // Thrown inside the transaction, so nothing below runs and nothing is
-      // committed. Worded to be true for every way the where clause can
+      // committed. Worded to be true for every other way the where clause can
       // miss, since this statement cannot tell which one it was.
       throw new ConflictError(
         `Conflict: account_id "${accountId}" cannot be made the login for athlete record "${athleteId}". `
