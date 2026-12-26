@@ -1,6 +1,8 @@
 """Item 8d: the made-up load series, the Rule 6 and 7 scorer, the tables and the command line, on tiny grids."""
 
+import itertools
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -13,25 +15,35 @@ import item8d  # noqa: E402
 from ppbf_sim import day_series, progression_rules, report_8d, run_a, run_d, synth  # noqa: E402
 
 
-def _sessions(seed=1, days=70, cv=0.3, missing=0.0, jump=1.0, change_day=35):
-    return run_d.sessions(random.Random(seed), days, cv, missing, jump, change_day)
+def _sessions(seed=1, days=70, cv=0.3, missing=0.0, jump=1.0, change_day=35, sessions=3):
+    return run_d.train(random.Random(seed), days, sessions, cv, missing, jump, change_day)
 
 
-def test_every_seven_days_hold_three_sessions():
-    record = _sessions()
-    dates = [r["date"] for r in record]
+@pytest.mark.parametrize("sessions, weekdays", [(3, [0, 2, 4]), (4, [0, 2, 4, 5])])
+def test_every_seven_days_hold_the_asked_sessions(sessions, weekdays):
+    dates = [r["date"] for r in _sessions(sessions=sessions)]
+    assert dates == [day_series.day_name(d) for d in range(70) if d % 7 in weekdays]
     for first in range(64):
-        assert sum(1 for d in range(first, first + 7) if day_series.day_name(d) in dates) == 3
+        assert sum(1 for d in range(first, first + 7) if day_series.day_name(d) in dates) == sessions
+
+
+def drawn_factor(rng, cv):
+    sigma = math.log(1 + cv * cv) ** 0.5
+    return math.exp(sigma * synth.normal(rng) - sigma * sigma / 2)
 
 
 def test_a_week_shares_one_factor_with_the_asked_spread():
-    minutes = [r["minutes"] for r in _sessions(days=7 * 6000)]
+    minutes = [r["minutes"] for r in _sessions(days=7 * 20000, cv=0.5)]
     weeks = [minutes[i:i + 3] for i in range(0, len(minutes), 3)]
     assert all(len(set(week)) == 1 for week in weeks)
     values = [week[0] for week in weeks]
     mean = sum(values) / len(values)
     cv = (sum((v - mean) ** 2 for v in values) / len(values)) ** 0.5 / mean
-    assert abs(mean - 30) < 0.5 and abs(cv - 0.3) < 0.015
+    assert abs(mean - 30) < 0.5 and abs(cv - 0.5) < 0.012
+    exact = [30 * drawn_factor(random.Random(seed), 0.3) for seed in range(8)]
+    assert [_sessions(seed, days=7)[0]["minutes"] for seed in range(8)] == [round(x) for x in exact]
+    assert any(x % 1 > 0.5 for x in exact)  # rounded, not cut
+    assert min(r["minutes"] for r in _sessions(days=7000, jump=0.001, change_day=0)) == 1
     assert max(r["minutes"] for r in _sessions(days=7 * 3000, cv=0.5, jump=2.5, change_day=0)) == 300
 
 
@@ -55,6 +67,9 @@ def test_a_day_goes_through_the_apps_rules():
     assert run_d.read_day(_checks(3), jumped, 41) == (2.0, True, "load_up_wellness_down")
     one_unrated = [{**r, "rpe": None} if r["date"] == day_series.day_name(9) else r for r in jumped]
     assert run_d.read_day(_checks(3), one_unrated, 41) == (None, True, None)  # 2 of 3 rated is not a logged week
+    four = [{**r, "rpe": None} if r["date"] in (day_series.day_name(9), day_series.day_name(16)) else r
+            for r in _sessions(cv=0.0, sessions=4)]
+    assert run_d.read_day(_checks(3), four, 41) == (4 / 3.5, True, None)  # 3 of 4 is, and the ratio reads high
 
 
 def test_tally_counts_days_firsts_and_the_rule_of_the_first_prompt():
@@ -67,7 +82,12 @@ def test_tally_counts_days_firsts_and_the_rule_of_the_first_prompt():
     assert (tally["athletes"], tally["days"], tally["silent_days"], tally["never_read"], tally["down_days"]) == (3, 18, 7, 1, 10)
     assert tally["load_days"] == [11, 4, 4, 3] and tally["rule7_days"] == [3, 3, 3, 3]
     assert tally["first_load_2"] == [0, 1, 1, 0, 0, 0] and tally["first_rule7_2"] == [0, 0, 1, 1, 0, 0]
-    assert tally["first_load_0"] == [2, 0, 0, 0, 0, 0] and tally["first_is_rule7"] == [0, 1, 1, 2]
+    assert tally["first_load_0"] == [2, 0, 0, 0, 0, 0] and tally["first_is7_0"] == [0] * 6
+    assert tally["first_is7_2"] == [0, 0, 1, 0, 0, 0] and tally["first_is7_3"] == [0, 0, 1, 1, 0, 0]
+    assert tally["rule6"] == [2, 1, 1, 0] and tally["turned"] == [2, 1, 1, 0]
+    after = run_d.new_tally(3)
+    run_d.add_athlete(after, [seven, six, quiet])
+    assert after["rule6"][2] == 1 and after["turned"][2] == 0  # Rule 6 came after Rule 7
 
 
 def test_the_scorer_stops_when_it_differs_from_the_twin():
@@ -78,15 +98,15 @@ def test_the_scorer_stops_when_it_differs_from_the_twin():
 
 def test_a_change_starts_on_the_first_watched_day(monkeypatch):
     asked, days = [], []
-    checks, trained, read = day_series.check_ins, run_d.sessions, run_d.read_day
+    checks, trained, read = day_series.check_ins, run_d.train, run_d.read_day
     monkeypatch.setattr(day_series, "check_ins", lambda *a: asked.append(a[1:]) or checks(*a))
-    monkeypatch.setattr(run_d, "sessions", lambda *a: asked.append(a[1:]) or trained(*a))
+    monkeypatch.setattr(run_d, "train", lambda *a: asked.append(a[1:]) or trained(*a))
     monkeypatch.setattr(run_d, "read_day", lambda c, t, day: days.append(day) or read(c, t, day))
-    base = {"load_cv": 0.3, "missing": 0.1, "phi": 0.6}
+    base = {"sessions": 4, "load_cv": 0.3, "missing": 0.1, "phi": 0.6}
     run_d.run_chunk(("rule7", {**base, "jump": 1.0, "worse": 0.0, "effect": 0.0}, 1, "test", 0, 1))
     run_d.run_chunk(("rule7", {**base, "jump": 2.5, "worse": 1.5, "effect": 1.0}, 1, "test", 0, 1))
-    assert asked == [(119, 3, 0.6, 1.0, {"energy": 0.0, "soreness": 0.0}, 35), (119, 0.3, 0.1, 1.0, 35),
-                     (63, 3, 0.6, 1.0, {"energy": 1.5, "soreness": 1.5}, 35), (63, 0.3, 0.1, 2.5, 35)]
+    assert asked == [(119, 3, 0.6, 1.0, {"energy": 0.0, "soreness": 0.0}, 35), (119, 4, 0.3, 0.1, 1.0, 35),
+                     (63, 3, 0.6, 1.0, {"energy": 1.5, "soreness": 1.5}, 35), (63, 4, 0.3, 0.1, 2.5, 35)]
     assert days == [*range(35, 119), *range(35, 63)]
 
 
@@ -99,7 +119,7 @@ def test_results_do_not_depend_on_order_or_processes_and_chunks_differ():
 
 
 def test_the_full_run_is_the_pre_registered_one():
-    assert run_d.GRID == {"load_cvs": [0.15, 0.3, 0.5], "missing": [0.0, 0.1, 0.25], "phis": [0.0, 0.3, 0.6],
+    assert run_d.GRID == {"sessions": [3, 4], "load_cvs": [0.15, 0.3, 0.5], "missing": [0.0, 0.1, 0.25], "phis": [0.0, 0.3, 0.6],
                           "jumps": [1.0, 1.5, 2.0, 2.5], "worse": [0.0, 1.0, 1.5]}
     assert (run_d.RPE, run_d.MINUTES, run_d.LONGEST, run_d.CHECK_INS, run_d.SPREAD) == (5, 30, 300, 3, 1.0)
     assert run_d.RATIOS[run_d.TODAY] == progression_rules.LOAD_JUMP_RATIO == 2.0
@@ -115,22 +135,23 @@ def test_the_full_run_is_the_pre_registered_one():
                 sizes = {}
                 for _, cell, _, _, _, reps in tasks:
                     sizes[run_a.cell_key("rule7", cell)] = sizes.get(run_a.cell_key("rule7", cell), 0) + reps
-                assert sorted(sizes.values()) == [2000] * 297 + [10000] * 27
+                assert sorted(sizes.values()) == [2000] * 594 + [10000] * 54
             seeds[tiny, split] = {synth.derive_seed(s, name, run_a.cell_key(k, c), n) for k, c, s, name, n, _ in tasks}
     assert len(set.union(*seeds.values())) == sum(map(len, seeds.values()))  # no athlete is drawn twice
 
 
-def _record(cell, athletes=100, load=(), rule7=(), **counts):
+def _cell(jump=1.0, worse=0.0, phi=0.0, missing=0.0, sessions=3, cv=0.3):
+    return {"sessions": sessions, "load_cv": cv, "missing": missing, "phi": phi, "jump": jump, "worse": worse,
+            "effect": float(jump != 1 or worse != 0)}
+
+
+def _record(cell, load=(), rule7=(), is7=(), k=2, **counts):
     watched = 28 if cell["effect"] else 84
-    tally = {**run_d.new_tally(watched), "athletes": athletes, "days": athletes * watched, **counts}
-    for what, firsts in (("load", load), ("rule7", rule7)):
+    tally = {**run_d.new_tally(watched), "athletes": 100, "days": 100 * watched, **counts}
+    for what, firsts in (("load", load), ("rule7", rule7), ("is7", is7)):
         for day, count in firsts:
-            tally[f"first_{what}_{run_d.TODAY}"][day] = count
+            tally[f"first_{what}_{k}"][day] = count
     return {"cell": cell, "tally": tally}
-
-
-def _cell(jump=1.0, worse=0.0, phi=0.0):
-    return {"load_cv": 0.3, "missing": 0.0, "phi": phi, "jump": jump, "worse": worse, "effect": float(jump != 1 or worse != 0)}
 
 
 def test_the_hold_out_takes_the_five_worst_unchanged_cells():
@@ -139,19 +160,66 @@ def test_the_hold_out_takes_the_five_worst_unchanged_cells():
     assert [c["phi"] for c in report_8d.worst_unchanged(records)] == [0.1, 0.2, 0.6, 0.4, 0.5]
 
 
-def test_the_tables_print_each_number_in_its_own_column(tmp_path):
-    unchanged = _record(_cell(), load=[(5, 10), (80, 20)], rule7=[(9, 4)], rule7_days=[0, 0, 84, 0], silent_days=1680,
-                        never_read=7, down_days=2520)
-    changed = _record(_cell(2.0, 1.5), load=[(6, 40), (13, 10), (27, 30)], rule7=[(6, 5), (7, 15), (14, 30)],
-                      first_is_rule7=[0, 0, 60, 0])
-    again = _record(_cell(), load=[(5, 10)], rule7=[(9, 2)])
-    report_8d.write_tables(tmp_path, {"pins": {"head": "test"}, "results": [unchanged, changed, _record(_cell(1.5, 1.5))]}, {"results": [again]})
-    lines = (tmp_path / "tables.md").read_text().splitlines()
-    assert "| 0.3 | 0.0 | 30.0 | 4.0 | 1.0 | 20.0 | 7.0 | 30.0 |" in lines
-    assert "| 2.0 | 1.5 | 0.0 | 40.0 | 50.0 | 80.0 | 5.0 | 20.0 | 50.0 | 75.0 |" in lines
-    assert "| 2.0 | 30.0 | 4.0 | 20.0 |" in lines and "| 1.75 | 0.0 | 0.0 | 0.0 |" in lines
+def _made_up():
+    """Every cell of a small grid, each factor adding its own amount, so a wrong group or column shows."""
+    records = []
+    for sessions, missing, cv, phi, (jump, worse) in itertools.product(
+            (3, 4), (0.0, 0.1), (0.3, 0.5), (0.0, 0.6), ((1.0, 0.0), (1.0, 1.5), (2.0, 0.0), (2.0, 1.5))):
+        n = 10 + (sessions == 4) + 2 * (missing > 0) + 4 * (cv > 0.3) + 8 * (phi > 0) + 16 * (worse > 0) + 8 * (jump > 1)
+        r = _record(_cell(jump, worse, phi, missing, sessions, cv), load=[(6, n), (13, 2), (27, 4)],
+                    rule7=[(6, n - 5), (7, 1), (14, 2)], is7=[(6, 5)], rule7_days=[0, 0, 84 * n, 0], rule6=[0, 0, n + 1, 0],
+                    down_days=84 * (n + 2), silent_days=84 * (n + 3), never_read=n + 4, turned=[0, 0, 3, 0])
+        if not r["cell"]["effect"]:
+            r["tally"]["first_load_2"][80], r["tally"]["first_is7_2"][80] = 6, 3
+        records.append(r)
+    return records
+
+
+def test_the_tables_put_each_number_under_its_own_heading(tmp_path):
+    records = _made_up()
+    report_8d.write_tables(tmp_path, {"pins": {"head": "test"}, "results": records},
+                           {"results": [_record(_cell(phi=0.6), load=[(5, 10)], rule7=[(9, 2)])]})
+    text = (tmp_path / "tables.md").read_text()
     low, high = run_a.wilson(2, 100)
-    assert f"| 0.3 | 0.0 | 0.0 | 4.0 | 2.0 ({100 * low:.1f}-{100 * high:.1f}) |" in lines
+    # Unchanged, 3 sessions, none missing, CV 0.3: n is 10 and 18 over phi, so 14 on average.
+    assert """
+| sessions a week | ratings missing | load spread (CV) | any load prompt | Rule 6 | Rule 7 | days with Rule 7 | days wellness is down | days the load reader is silent | never read | Rule 6 first, then Rule 7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | 0.0 | 0.3 | 26.0 | 15.0 | 12.0 | 14.0 | 16.0 | 17.0 | 18.0 | 16.7 (36) |
+| 3 | 0.0 | 0.5 | 30.0 | 19.0 | 16.0 | 18.0 | 20.0 | 21.0 | 22.0 | 13.6 (44) |
+| 3 | 10.0 | 0.3 | 28.0 | 17.0 | 14.0 | 16.0 | 18.0 | 19.0 | 20.0 | 15.0 (40) |
+| 3 | 10.0 | 0.5 | 32.0 | 21.0 | 18.0 | 20.0 | 22.0 | 23.0 | 24.0 | 12.5 (48) |
+| 4 | 0.0 | 0.3 | 27.0 | 16.0 | 13.0 | 15.0 | 17.0 | 18.0 | 19.0 | 15.8 (38) |
+""" in text
+    assert """
+| phi | any load prompt | Rule 7 |
+|---|---|---|
+| 0.0 | 24.5 | 10.5 |
+| 0.6 | 32.5 | 18.5 |
+""" in text
+    # From the change: n is 16, 32, 24 and 40 on average over CV and phi, at 3 sessions with none missing.
+    assert """
+| sessions a week | ratings missing | load x | wellness worse by | load prompt in 7 days | in 14 | in 28 | Rule 7 in 7 days | in 14 | in 28 | first is Rule 7 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3 | 0.0 | 1.0 | 0.0 | 16.0 | 18.0 | 22.0 | 11.0 | 12.0 | 14.0 | 22.7 (88) |
+| 3 | 0.0 | 1.0 | 1.5 | 32.0 | 34.0 | 38.0 | 27.0 | 28.0 | 30.0 | 13.2 (152) |
+| 3 | 0.0 | 2.0 | 0.0 | 24.0 | 26.0 | 30.0 | 19.0 | 20.0 | 22.0 | 16.7 (120) |
+| 3 | 0.0 | 2.0 | 1.5 | 40.0 | 42.0 | 46.0 | 35.0 | 36.0 | 38.0 | 10.9 (184) |
+| 3 | 10.0 | 1.0 | 0.0 | 18.0 | 20.0 | 24.0 | 13.0 | 14.0 | 16.0 | 20.8 (96) |
+""" in text
+    assert """
+| ratio | unchanged: any load prompt, 12 weeks | unchanged: Rule 7, 12 weeks | unchanged: Rule 7 in 14 days | load 2x or more and wellness worse: Rule 7 in 14 days |
+|---|---|---|---|---|
+| 1.5 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 1.75 | 0.0 | 0.0 | 0.0 | 0.0 |
+| 2.0 | 28.5 | 14.5 | 12.5 | 36.5 |
+""" in text
+    assert f"""
+| sessions a week | ratings missing | load spread (CV) | phi | Rule 7 in 12 weeks, exploration | hold-out (95%) |
+|---|---|---|---|---|---|
+| 3 | 0.0 | 0.3 | 0.6 | 16.0 | 2.0 ({100 * low:.1f}-{100 * high:.1f}) |
+""" in text
+    assert report_8d.pooled(records, lambda t: 0, lambda t: 0) == "- (0)"
 
 
 def test_the_committed_ruling_c_table_is_what_item_8bs_file_gives(tmp_path):
@@ -180,6 +248,45 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, **change}))
         with pytest.raises(SystemExit, match=message):
             item8d.main([*tiny, "confirm"])
+    (tmp_path / "holdout.json").unlink()
+    for rows in (doc["results"][1:], [{**r, "tally": {**r["tally"], "athletes": 39}} for r in doc["results"]]):
+        (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": rows}))
+        for command in ("confirm", "report"):
+            with pytest.raises(SystemExit, match="does not hold the cells"):
+                item8d.main([*tiny, command])
+    (tmp_path / "exploration.json").write_text(json.dumps(doc))
+    changed = [r for r in doc["results"] if r["cell"]["effect"]][:1]
+    for change, message in (({"results": changed}, "does not hold the cells"), ({"ratios": [2.0]}, "ratios differ"),
+                            ({"pins": {"head": "abc", "code": ["other"]}}, "not that of the earlier step")):
+        (tmp_path / "holdout.json").write_text(json.dumps({**held, **change}))
+        with pytest.raises(SystemExit, match=message):
+            item8d.main([*tiny, "report"])
+
+
+def test_a_run_and_a_benchmark_pin_the_code_and_use_the_processes_asked_for(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(item8d, "pins", lambda: asked.append("pins") or {"head": "pinned", "code": []})
+    monkeypatch.setattr(run_d, "run_tasks", lambda tasks, processes: asked.append(processes) or [])
+    monkeypatch.setattr(run_d, "benchmark", lambda *args: asked.append(args) or [])
+    for command in (["explore", "--processes", "3"], ["benchmark", "--processes", "1,6"]):
+        item8d.main(["--tiny", "--out", str(tmp_path), *command])
+    assert asked == ["pins", 3, "pins", ([1, 6], 2, 2026122710, 10000, 2000)]
+    for name in ("exploration", "benchmark"):
+        assert json.loads((tmp_path / f"{name}.json").read_text())["pins"]["head"] == "pinned"
+
+
+def test_the_benchmark_weighs_unchanged_and_changed_cells_as_the_full_grid_does(monkeypatch):
+    clock, ran = [0.0], []
+
+    def fake(tasks, processes):
+        ran.append(tasks[0][1])
+        clock[0] += 60.0 if tasks[0][1]["effect"] else 1.0
+    monkeypatch.setattr(run_d, "run_tasks", fake)
+    monkeypatch.setattr(run_d.time, "perf_counter", lambda: clock[0])
+    rows = run_d.benchmark([2], 5, 1, 1000, 100)
+    # An unchanged athlete takes 1/10 s and a changed one 6 s: 54 cells of 1000 and 594 of 100.
+    assert rows == [{"processes": 2, "projected_minutes": round((54 * 1000 * 0.1 + 594 * 100 * 6) / 60, 1)}]
+    assert len(ran) == 12
 
 
 def test_a_trial_never_writes_among_the_real_results(tmp_path):

@@ -8,7 +8,7 @@
 
 Seeds, cells and measures are in results/item8d/PREREGISTRATION.md, committed before any run. The first three
 commands refuse on uncommitted code or a failing parity suite; confirm also needs explore's code. Never run by
-CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes from seeds of their own.
+CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes, never the real run's.
 """
 
 from __future__ import annotations
@@ -63,18 +63,22 @@ def run(split: str, args, cells: list) -> None:
     print(f"{split}.json: {len(records)} cells, {meta['wall_seconds']} s")
 
 
-def load_run(args, split: str) -> dict:
+def load_run(args, split: str, cells: list) -> dict:
     doc = item8c.load(args, f"{split}.json")
     wrong = [key for key, value in plan(split, args.tiny).items() if doc.get(key) != value]
     if wrong:
         raise SystemExit(f"{split}.json is not the pre-registered run: {', '.join(wrong)} differ.")
+    reps = doc["null_reps"], doc["change_reps"]
+    if [(r["cell"], r["tally"]["athletes"]) for r in doc["results"]] != [
+            (c, reps[c["effect"] != 0]) for c in sorted(cells, key=lambda c: run_a.cell_key("rule7", c))]:
+        raise SystemExit(f"{split}.json does not hold the cells and athletes of its run.")
     return doc
 
 
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
-    parser.add_argument("--tiny", action="store_true", help="a few athletes from their own seeds, to try a command")
+    parser.add_argument("--tiny", action="store_true", help="a few athletes, never the real run's, to try a command")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("benchmark").add_argument("--processes", default="1")
     for name in ("explore", "confirm"):
@@ -87,21 +91,25 @@ def main(argv=None) -> None:
     if args.tiny and SIM in (args.out.resolve(), *args.out.resolve().parents):
         raise SystemExit("--tiny must write outside research/sim, where the real results are.")
 
+    every = run_d.cells(plan("exploration", args.tiny)["grid"])
     if args.command == "benchmark":
         meta = {"item": "8d", "pins": pins(), "master_seed": SEEDS["benchmark"]}
-        rows = run_d.benchmark([int(n) for n in args.processes.split(",")], 2 if args.tiny else 50, SEEDS["benchmark"], *REPS)
+        rows = run_d.benchmark([int(n) for n in args.processes.split(",")], 2 if args.tiny else 400, SEEDS["benchmark"], *REPS)
         item8a._write(args.out, "benchmark.json", meta, rows)
         for row in rows:
             print(f"{row['processes']} processes: the full grid would take about {row['projected_minutes']} minutes")
     elif args.command == "explore":
-        run("exploration", args, run_d.cells(plan("exploration", args.tiny)["grid"]))
+        run("exploration", args, every)
     elif args.command == "confirm":
-        doc = load_run(args, "exploration")
+        doc = load_run(args, "exploration", every)
         item8c.require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
         run("holdout", args, report_8d.worst_unchanged(doc["results"]))
     elif args.command == "report":
-        holdout = load_run(args, "holdout") if (args.out / "holdout.json").exists() else None
-        report_8d.write_tables(args.out, load_run(args, "exploration"), holdout)
+        doc, holdout = load_run(args, "exploration", every), None
+        if (args.out / "holdout.json").exists():
+            holdout = load_run(args, "holdout", report_8d.worst_unchanged(doc["results"]))
+            item8c.require_code(holdout["pins"]["code"], doc["pins"], doc["pins"]["head"])
+        report_8d.write_tables(args.out, doc, holdout)
     else:
         doc = json.loads((SIM / "results" / "item8b" / "exploration_plain.json").read_text(encoding="utf-8"))
         args.out.mkdir(parents=True, exist_ok=True)
