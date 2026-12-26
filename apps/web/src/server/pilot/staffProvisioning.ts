@@ -1099,6 +1099,22 @@ export async function removeGuardianLink(params: {
   }
 
   return withTransaction(async (client) => {
+    // Held to commit, so this and a deletion of the login queue: every rule
+    // below reads one deletion state, and the audit row says that one. The
+    // login before the links, as deletion, the invite and the email move take
+    // it. NOT a login already deleted: that is not undone, and the purge takes
+    // links before such a login, so waiting on it here could deadlock. By
+    // record, a login that is not deleted is refused below, so none is taken.
+    if (accountId) {
+      await client.query(
+        `select 1 from pilot.accounts a
+          where a.account_id = $2 and not ${accountDeletedSql('a')}
+            and exists (select 1 from pilot.parents p where p.organization_id = $1 and p.account_id = a.account_id)
+            for share of a`,
+        [organizationId, accountId],
+      );
+    }
+
     const parentRows = paperParentId
       ? await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.parent_id = $2`, [organizationId, paperParentId])
       : await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.account_id = $2`, [organizationId, accountId]);
