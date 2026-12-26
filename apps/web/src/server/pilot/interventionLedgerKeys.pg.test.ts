@@ -23,6 +23,8 @@ import { Client } from 'pg';
 import type { PilotPrincipal } from './auth';
 import { closePool } from './db';
 import { requirePrincipal } from './http';
+import { getExecutionAthlete } from './interventionExecutions';
+import { getProtocolAthlete } from './interventionProtocols';
 import { readLessonLedgerInputs } from './lessonLedgerInputs';
 
 jest.mock('./http', () => {
@@ -735,5 +737,42 @@ describe('a start sent again with its key', () => {
     const again = await start(tap);
     expect(again.status).toBe(200);
     expect(again.body.replayed).toBe(true);
+  });
+});
+
+/* ------------------------------------------------- read before the gate -- */
+
+test('what a route reads before it knows the caller may see the record is whose it is, and nothing else', async () => {
+  const id = (await start({})).body.item?.execution_id as string;
+  expect(await getExecutionAthlete(ORG, id)).toEqual({ athlete_id: ATHLETE });
+  expect(await getProtocolAthlete(ORG, protocolId)).toEqual({ athlete_id: ATHLETE });
+  expect(await getExecutionAthlete(OTHER_ORG, id)).toBeNull();
+  expect(await getProtocolAthlete(OTHER_ORG, protocolId)).toBeNull();
+});
+
+test("a start for one athlete under another's protocol is not found, and reads none of that protocol's words", async () => {
+  const reads = jest.spyOn(Client.prototype, 'query');
+  const answer = await refused('intervention_executions', () => start({ athlete_id: TEAMMATE }));
+  expect(answer.status).toBe(404);
+  const sent = reads.mock.calls.map(([sql]) => String(sql));
+  expect(sent.some((sql) => sql.includes('pilot.intervention_protocols'))).toBe(true);
+  expect(sent.filter((sql) => sql.includes('hypothesis'))).toEqual([]);
+});
+
+/* ------------------------------------------ before the setting migration -- */
+
+// Last: the column is gone from here on.
+describe('on a database that has not had the setting migration', () => {
+  beforeAll(async () => {
+    await db.query('alter table pilot.intervention_executions drop column trained_task_context_key cascade');
+  });
+
+  test('a start, record, close, correction and list that name no setting, or clear it, work', async () => {
+    const id = (await start({ trained_task_context_key: null })).body.item?.execution_id;
+    for (const body of [{}, { trained_task_context_key: null }]) expect((await record(id, body)).status).toBe(200);
+    expect((await close(id, { trained_task_context_key: null })).status).toBe(200);
+    expect((await correct(id, { trained_task_context_key: null })).status).toBe(200);
+    const listed = await executions.GET(new NextRequest(`http://localhost${EXECUTIONS}?athlete_id=${ATHLETE}`));
+    expect(listed.status).toBe(200);
   });
 });

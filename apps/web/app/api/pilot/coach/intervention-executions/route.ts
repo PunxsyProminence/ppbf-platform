@@ -73,9 +73,9 @@ function readRequestKey(raw: unknown): string | null {
 //              clock too (behaviourObservations.ts), and the lesson engine sorts those reports into
 //              before and after this start (App Overwatch, comment 8071569751 on #3013). A log kept
 //              while the wifi was down still gets its tap's time. The limit is the here tap's own.
+//              started_ms_ago sent as null is a "now" whose time the page cannot vouch for (its clocks
+//              disagree, or the tap is a day old): no start is stored, and a resend is the same tap.
 //   "earlier": actual_start, a date and time the coach typed; with no zone it is the gym's time.
-//              Sent as null, it is a "now" whose time the page cannot vouch for (its clocks disagree, or
-//              the tap is over a day old): no start is stored, and a resend is still the same tap.
 // Neither is "not said": no start is stored, and a write to an existing record keeps the one it has.
 const STARTED_MS_AGO_MAX = 24 * 60 * 60 * 1000;
 const DATE_AND_TIME = /^(\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)(?:[Zz]|[+-]\d{2}:?\d{2})?$/;
@@ -201,7 +201,10 @@ export async function POST(request: NextRequest) {
 
     if (!started) return hiddenNotFound();
     const { replayed, ...item } = started;
-    if (replayed) return NextResponse.json({ item, replayed: true });
+    if (replayed) {
+      // replayed_own: a screen that does not know its own account still learns whose log the key wrote.
+      return NextResponse.json({ item, replayed: true, replayed_own: item.started_by_account_id === principal.accountId });
+    }
     await writePilotAuditEvent({
       event_type: 'create',
       actor_account_id: principal.accountId,

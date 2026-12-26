@@ -334,7 +334,7 @@ describe('POST request_key (F-135)', () => {
   test('a replay is answered with the first execution and replayed: true, and records no second audit event', async () => {
     mockRequirePrincipal.mockResolvedValue(principal({}));
     mockStart.mockResolvedValue({
-      execution_id: 'ex-first', protocol_id: 'p-1', protocol_version: 1, athlete_id: 'ath-1', decision_id: null, replayed: true,
+      execution_id: 'ex-first', protocol_id: 'p-1', protocol_version: 1, athlete_id: 'ath-1', decision_id: null, replayed: true, started_by_account_id: 'acct-1',
     });
 
     const response = await POST(bodyRequest('POST', { athlete_id: 'ath-1', protocol_id: 'p-1', request_key: 'tap-1' }));
@@ -344,6 +344,14 @@ describe('POST request_key (F-135)', () => {
     expect(payload.item.execution_id).toBe('ex-first');
     expect(payload.item).not.toHaveProperty('replayed');
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test.each([['acct-1', true], ['acct-2', false]])('a replay of a record %s started says whether it is the caller\'s own: %s', async (started_by_account_id, own) => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    // Corrected by the caller since, which makes it no more theirs.
+    mockStart.mockResolvedValue({ execution_id: 'ex-first', athlete_id: 'ath-1', replayed: true, recorded_by_account_id: 'acct-1', started_by_account_id });
+    const response = await POST(bodyRequest('POST', { athlete_id: 'ath-1', protocol_id: 'p-1', request_key: 'tap-1' }));
+    expect(await response.json()).toMatchObject({ replayed: true, replayed_own: own });
   });
 
   test('a first start says nothing about replay', async () => {

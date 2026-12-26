@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
-import { getProtocol } from './interventionProtocols';
+import { getProtocol, getProtocolAthlete } from './interventionProtocols';
 import { recordChanged } from './interventionRecordChanged';
 import { ATTEMPT_CONTEXT_TYPES } from './trainingAttempts';
 
@@ -297,10 +297,12 @@ export async function startExecution(input: {
   );
   if (!athlete) return null;
 
+  // A protocol designed for one athlete never silently applies to another, and nothing more of it is
+  // read for one it is not for.
+  const designedFor = await getProtocolAthlete(input.organizationId, input.protocolId);
+  if (!designedFor || (designedFor.athlete_id && designedFor.athlete_id !== input.athleteId)) return null;
   const protocol = await getProtocol(input.organizationId, input.protocolId);
   if (!protocol) return null;
-  // A protocol designed for one athlete never silently applies to another.
-  if (protocol.athlete_id && protocol.athlete_id !== input.athleteId) return null;
   // Revised or retired since the coach's list was loaded: told so, with the
   // sentence every other out-of-date save gets, instead of "Not found". Asked
   // only AFTER the two checks above, so it is said only of a protocol this

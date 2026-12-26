@@ -509,10 +509,11 @@ function install(): void {
   });
 }
 
-/** Called by a screen that keeps saves, when it opens: learns who is signed in. */
-export function prepareSaveQueue(): void {
+/** Called by a screen that keeps saves, when it opens: learns who is signed in. Settles once that is
+ * known or the ask could not answer (saveQueueAccountConfirmed says which). */
+export async function prepareSaveQueue(): Promise<void> {
   install();
-  void learnAccount();
+  await learnAccount();
 }
 
 function msSinceMade(entry: Entry): number {

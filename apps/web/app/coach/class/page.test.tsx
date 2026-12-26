@@ -306,6 +306,7 @@ test('the screen names the saves this page keeps: a pause sent on a lost connect
   });
   const waiting = (await screen.findByText(WAITING_WORDS)).closest('[role="status"]') as HTMLElement;
   expect(within(waiting).getByText('Pause session')).toBeInTheDocument();
+  cleanup(); // Mounted, the console asks who is signed in after a drop, and that answer would outlive the reset.
   act(() => {
     resetSaveQueueForTests();
   });
@@ -503,6 +504,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   const settledRun = (body: Record<string, unknown>) => plainRun({ run_state: body.run_state, ended_at: '2026-11-19T23:00:00.000Z' });
   // A test that fails half way never leaves its fake timers or kept saves to the next (reviewer B).
   afterEach(() => {
+    cleanup(); // Mounted, the console asks who is signed in after a drop, and that answer would outlive the reset.
     act(() => { resetSaveQueueForTests(); });
     jest.useRealTimers();
   });
