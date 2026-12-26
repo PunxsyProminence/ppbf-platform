@@ -1,0 +1,105 @@
+/**
+ * @jest-environment jsdom
+ */
+import '@testing-library/jest-dom';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import BehaviourPairShare from '@/components/BehaviourPairShare';
+
+// ALGO-PAIR-SHARE-WARN: the coach's own pairs against the double-coding share.
+// Below, at and above the bar; no calibrated pair; a failed read says it could
+// not be checked and is never "no pairs".
+
+const base = { ok: true, asOfDay: '2026-12-06', notEvaluated: null, calibrationBarInForce: true, minimumShare: 0.2, windowDays: 84 };
+const pair = (overrides: Record<string, unknown> = {}) => ({
+  behaviour: 'Drops lead hand', colleague: 'Sam Example', sharedSessions: 9, sessions: 30, moreAllowed: 15, state: 'room', ...overrides,
+});
+
+const fetchMock = jest.fn();
+const answer = (body: unknown, status = 200) => fetchMock.mockResolvedValue({ ok: status < 400, status, json: async () => body });
+const page = () => document.body.textContent ?? '';
+
+beforeEach(() => { global.fetch = fetchMock as unknown as typeof fetch; });
+afterEach(() => { cleanup(); fetchMock.mockReset(); });
+
+async function show(pairs: unknown[], overrides: Record<string, unknown> = {}) {
+  answer({ ...base, pairs, ...overrides });
+  render(<BehaviourPairShare />);
+  await waitFor(() => expect(page()).not.toContain('Checking your double-marking'));
+}
+
+test('it reads the staff route once, with the session and no parameter', async () => {
+  await show([]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0][0]).toMatch(/\/api\/pilot\/coach\/behaviour-double-read$/);
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+});
+
+test('above the bar: the counts and the room left', async () => {
+  await show([pair()]);
+  expect(screen.getByText('Drops lead hand, with Sam Example: you both marked the same attempt in 9 of 30 sessions.')).toBeInTheDocument();
+  expect(screen.getByText('If nothing else changes, the share still holds with up to 15 more sessions where you don’t both mark the same attempt.')).toBeInTheDocument();
+  expect(page()).toContain('All athletes.');
+  expect(page()).toContain('at least 20% of the sessions');
+  expect(page()).toContain('over the last 84 days');
+});
+
+test('above the bar with room for one says one session', async () => {
+  await show([pair({ moreAllowed: 1 })]);
+  expect(screen.getByText('If nothing else changes, the share still holds with 1 more session where you don’t both mark the same attempt.')).toBeInTheDocument();
+});
+
+test('at the bar: the next one puts the pair under, and says how to avoid it without comparing', async () => {
+  await show([pair({ sharedSessions: 6, moreAllowed: 0, state: 'at_bar' })]);
+  expect(screen.getByText('One more session without an attempt you both mark puts this pair under. Next time, both mark the same attempts, each on your own screen, without comparing.')).toBeInTheDocument();
+});
+
+test('below the bar: said, with what stopped counting', async () => {
+  await show([pair({ sharedSessions: 5, moreAllowed: 0, state: 'below' })]);
+  expect(page()).toMatch(/this pair was under the share, so attempts you both marked did not count\./);
+  expect(page()).not.toMatch(/share still holds/);
+});
+
+test('no session in the window: said', async () => {
+  await show([pair({ sharedSessions: 0, sessions: 0, moreAllowed: 0, state: 'no_sessions' })]);
+  expect(screen.getByText('Neither of you marked it in the last 84 days, so the pair is not calibrated.')).toBeInTheDocument();
+});
+
+test('no calibrated pair: says there is no share to keep up', async () => {
+  await show([]);
+  expect(page()).toContain('No behaviour has a pair of yours with a current colleague that passes the agreement check, so there is no share to keep up.');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test.each([
+  [{ notEvaluated: 'no_pattern_bar_in_force', minimumShare: null, windowDays: null }, 'No pattern bar is in force, so this is not worked out.'],
+  [{ notEvaluated: 'pattern_bar_unreadable', minimumShare: null, windowDays: null }, 'The pattern bar in force cannot be read, so this is not worked out.'],
+  [{ notEvaluated: 'calibration_bar_unreadable', minimumShare: null, windowDays: null }, 'The calibration bar in force cannot be read, so this is not worked out.'],
+  [{ calibrationBarInForce: false, minimumShare: null }, 'No calibration bar is in force, so no pair is calibrated.'],
+])('a bar missing or unreadable is said, never "no pairs"', async (overrides, words) => {
+  await show([], overrides);
+  expect(screen.getByText(words)).toBeInTheDocument();
+  expect(page()).not.toContain('there is no share to keep up');
+});
+
+test.each([
+  ['a server error', () => answer({ ok: false }, 500)],
+  ['a refusal', () => answer({ ok: false }, 403)],
+  ['no connection', () => fetchMock.mockRejectedValue(new Error('offline'))],
+  ['an answer without pairs', () => answer(base)],
+  ['a pair it cannot read', () => answer({ ...base, pairs: [pair({ sessions: 'many' })] })],
+])('%s: says it could not be checked', async (_name, serve) => {
+  serve();
+  render(<BehaviourPairShare />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Your double-marking could not be checked.');
+  expect(page()).not.toContain('there is no share to keep up');
+});
+
+test('try again reads again', async () => {
+  answer({ ok: false }, 500);
+  render(<BehaviourPairShare />);
+  await screen.findByRole('alert');
+  answer({ ...base, pairs: [pair()] });
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText(/9 of 30 sessions/)).toBeInTheDocument();
+});

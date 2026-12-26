@@ -186,6 +186,10 @@ beforeEach(() => {
     if (patterns) {
       return respond(200, { ok: true, reviewDate: patterns[1], asOf: '', bars: null, notEvaluated: null, behaviours: [] });
     }
+    // The coach's own double-marking block beside it (ALGO-PAIR-SHARE-WARN): no pairs by default.
+    if (url.endsWith('/api/pilot/coach/behaviour-double-read')) {
+      return respond(200, { ok: true, asOfDay: '2026-12-06', notEvaluated: null, calibrationBarInForce: true, minimumShare: 0.2, windowDays: 84, pairs: [] });
+    }
     const detail = Object.keys(detailAnswers).find((path) => url.includes(path));
     if (detail) {
       if (holdDetail) await holdDetail;
