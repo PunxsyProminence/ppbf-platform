@@ -131,10 +131,20 @@ jobs:
       carried: ${{ steps.supersede.outputs.carried }}
 
     steps:
+      # CHECKOUTS (lane CI-CHECKOUT-1). Every checkout step has its own
+      # time limit, so a stuck fetch is reported under this step's name. (Here
+      # and in validate the job's own limit is as short or shorter.)
+      # `filter: blob:none` keeps every commit and tree and leaves out old file
+      # contents; git downloads one only when something reads it. A full-depth
+      # checkout fetches all tags whatever `fetch-tags` says.
+      #
+      # classify needs history: merge-base and the diff below.
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -655,10 +665,12 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
 
     steps:
+      # No step here reads git history.
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -708,10 +720,14 @@ jobs:
       CI: true
 
     steps:
+      # Needs history: releaseGoBack.test.ts and researchRepairPlan.test.ts
+      # read old commits of this repository.
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -767,10 +783,14 @@ jobs:
       CI: true
 
     steps:
+      # Needs history: schema-catalog-compare.pg.test.ts builds real releases
+      # from old commits.
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -800,10 +820,14 @@ jobs:
       CI: true
 
     steps:
+      # No suite here needs git history. It takes the same inputs as classify,
+      # unit and pg; a shallower fetch here has not run in Actions.
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - name: Set up Node
         uses: actions/setup-node@v7
@@ -931,6 +955,7 @@ jobs:
 
       - name: Check out source
         uses: actions/checkout@v7
+        timeout-minutes: 10
 
       - name: Set up Node
         uses: actions/setup-node@v7
