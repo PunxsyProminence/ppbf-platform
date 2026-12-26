@@ -120,7 +120,12 @@ const tiersCase = (id: string, covers: string, list: readonly Tap[], over: Recor
 const TWO_CONTEXTS = (backs: readonly number[], over: Tap = {}): Tap[] => taps(backs, over).map((tap, i) => ({ ...tap, context: i % 2 ? 'sparring' : 'pads' }));
 const ESTABLISHED: Tap[] = [...PAIR, ...TWO_CONTEXTS([1, 3, 5, 9]), ...TWO_CONTEXTS([2, 4, 8], { coach: 'coach-2' })];
 
-// A small generator, so many mixtures are covered without writing each by hand. Fixed seeds.
+/** Five agreeing judgments, and one the second coach read a fortnight later and differently. */
+const LATE: Tap[] = [...calibrating('coach-1', 'coach-2', 5, 10), { athlete: 'fake-a9', back: 20, key: 'late', session: 'late' },
+  { athlete: 'fake-a9', back: 5, key: 'late', session: 'late', coach: 'coach-2', shown: false }, ...taps([1, 3])];
+
+// A small generator of mixtures no one would write by hand. The seeds are fixed, and picked to end
+// at pattern, at established and at none, nearly all with a calibrated pair.
 function mixture(seed: number, count: number): Tap[] {
   let state = seed;
   const next = (below: number) => {
@@ -137,9 +142,10 @@ function mixture(seed: number, count: number): Tap[] {
     };
     const shown = next(4) !== 0;
     const coaches = one(['coach-1'], ['coach-2'], ['coach-1', 'coach-2'], ['coach-1', 'coach-2'], ['coach-1', 'coach-2'], next(4) === 0 ? ['coach-1', 'coach-3'] : ['coach-2']);
+    const own = list.length; // where the first coach's own reading goes
     for (const coach of coaches) list.push({ ...attempt, coach, minutes: next(50), certainty: one('stated', 'probable', 'uncertain'), shown: next(14) === 0 ? !shown : shown });
     if (next(20) === 0) list.push({ ...attempt, coach: null, by: 'ai_proposed', source: 'computer_vision', shown: next(6) === 0 ? !shown : shown });
-    if (next(15) === 0) list.push({ ...attempt, coach: coaches[0], shown: !shown, minutes: 55, supersedes: `r${String(list.length - 1).padStart(4, '0')}` });
+    if (next(15) === 0) list.push({ ...attempt, coach: coaches[0], shown: !shown, minutes: 55, supersedes: `r${String(own).padStart(4, '0')}` });
     if (next(25) === 0) list.push({ ...attempt, quality: 'failed' });
   }
   return list;
@@ -151,7 +157,7 @@ const storedCase = (id: string, covers: string, list: readonly Tap[], policies: 
   id, fn: 'evaluateStoredPatternStanding', covers, input: { athleteId: 'fake-a1', readings: readings(list), policies, asOf },
 });
 const APPROVED = [policy('pattern_formation', 1, APPROVED_PATTERN_FORMATION_V1), policy('observer_calibration', 1, APPROVED_OBSERVER_CALIBRATION_V1)];
-/** Forty shared judgments and an athlete's twelve attempts over 29 days: what the approved bars ask for. */
+/** Forty shared judgments (the approved bars ask for thirty) and an athlete's twelve attempts over 29 days (they ask for 28). */
 const APPROVED_EVIDENCE: Tap[] = [
   ...calibrating('coach-1', 'coach-2', 40, 5),
   ...TWO_CONTEXTS([1, 5, 9, 13, 17, 21, 30]).map((tap, i) => ({ ...tap, context: ['pads', 'sparring', 'bag'][i % 3] })),
@@ -164,8 +170,8 @@ const CASES: GoldenCase[] = [
   tiersCase('nothing', 'no readings at all', []),
   tiersCase('emerging', 'one calibrated coach carries emerging alone', [...PAIR, ...taps([1, 3])]),
   tiersCase('pattern-two-coaches', 'two coaches', [...PAIR, ...TWO_CONTEXTS([1, 3]), ...TWO_CONTEXTS([5, 7], { coach: 'coach-2' })]),
-  tiersCase('pattern-double-coded', 'the double-coded share in place of a second coach who saw it', [
-    ...PAIR, ...TWO_CONTEXTS([1, 3, 5]), ...together({ back: 7, key: 'both' }, { 'coach-1': true, 'coach-2': true })]),
+  tiersCase('pattern-double-coded', 'one coach saw it; a miss both coaches scored puts the double-coded share exactly on its line', [
+    ...PAIR, ...TWO_CONTEXTS([1, 3, 5]), ...together({ back: 7, key: 'both' }, { 'coach-1': false, 'coach-2': false })]),
   tiersCase('established', 'every number met', ESTABLISHED),
   tiersCase('lapsed', 'the two latest chances missed: established lapses, pattern stands', [...ESTABLISHED, ...taps([0, 0], { shown: false })]),
   tiersCase('lapsed-all', 'four latest chances missed: every tier lapses', [...ESTABLISHED, ...taps([0, 0, 0, 0], { shown: false })]),
@@ -193,13 +199,18 @@ const CASES: GoldenCase[] = [
   tiersCase('share-missed', 'the pair stopped double-coding', [...calibrating('coach-1', 'coach-2', 6, 31), ...PAIR.slice(0, 2), ...taps([1, 2, 3, 4, 5, 6, 7])]),
   tiersCase('ongoing-abstains', 'the pair coded nothing in the window', [...calibrating('coach-1', 'coach-2', 6, 31), ...taps([1, 3], { coach: 'coach-3' })]),
   tiersCase('no-phases', 'null phases abstain', ESTABLISHED, { calibrationPhases: null }),
-  tiersCase('two-phases', 'every phase is asked; a session across the edge is in neither', [...ESTABLISHED, { back: 12, session: 's-fake-a1-5', key: 'late' }],
-    { calibrationPhases: phases(at(40), at(7), null) }),
+  tiersCase('two-phases', 'every phase is asked, the second exactly on its share; a session across the edge is in neither', [
+    ...PAIR, ...TWO_CONTEXTS([1, 2, 3, 4]), ...together({ athlete: 'fake-a9', back: 5, key: 'p2' }, { 'coach-1': true, 'coach-2': true }),
+    { back: 12, session: 'across', key: 'x1' }, { back: 6, session: 'across', key: 'x2' }], { calibrationPhases: phases(at(40), at(7), null) }),
+  tiersCase('empty-phase', 'a started phase with no session of the pair abstains', ESTABLISHED, { calibrationPhases: phases(at(60), at(40), null) }),
+  tiersCase('phase-starts-now', 'a phase that starts at asOf has started, with no session yet', ESTABLISHED, { calibrationPhases: phases(at(40), AS_OF, null) }),
+  tiersCase('phase-of-no-length', 'a phase that ends where it starts abstains, even pooled', ESTABLISHED,
+    { calibrationPhases: [...phases(at(40), null), ...phases(at(9), at(9))], calibration: { ...PAIRS_OF_FOUR, ongoingDoubleCodedScope: 'overall' } }),
   tiersCase('phase-not-started', 'a phase after asOf is not judged yet', ESTABLISHED, { calibrationPhases: phases(at(40), at(-5), null) }),
   tiersCase('phase-backwards', 'a phase that ends before it starts abstains', ESTABLISHED, { calibrationPhases: phases(at(5), at(9)) }),
   tiersCase('phases-overall', 'overall pools the phases', ESTABLISHED, { calibrationPhases: phases(at(40), at(7), null), calibration: { ...PAIRS_OF_FOUR, ongoingDoubleCodedScope: 'overall' } }),
   tiersCase('three-coaches', 'a third coach never undoes a calibrated pair', [
-    ...ESTABLISHED, ...calibrating('coach-1', 'coach-3', 6, 20), ...taps([2, 6], { coach: 'coach-3' })]),
+    ...ESTABLISHED, ...calibrating('coach-1', 'coach-3', 6, 20), ...taps([2, 6], { coach: 'coach-3', key: 'third' })]),
   // disputes, holds, film
   tiersCase('disputed', 'two calibrated coaches disagree: the attempt is left out and listed', [
     ...ESTABLISHED, ...together({ back: 6, key: 'dis' }, { 'coach-1': true, 'coach-2': false })]),
@@ -226,9 +237,22 @@ const CASES: GoldenCase[] = [
   tiersCase('nearest-window-with-a-kappa', 'the window one step back decides, and it is not good enough', [
     ...['yy', 'nn', 'yy', 'nn', 'yn', 'yy', 'yy', 'yy', 'yy'].flatMap((v, i) => (
       together({ athlete: 'fake-a9', back: 20 - i, key: `w${i}` }, { 'coach-1': v[0] === 'y', 'coach-2': v[1] === 'y' }))), ...taps([1, 3])]),
-  tiersCase('judged-when-the-second-coach-reads', 'a judgment is dated by its later reading; agreement exactly on the bar', [
-    ...calibrating('coach-1', 'coach-2', 5, 10), { athlete: 'fake-a9', back: 20, key: 'late', session: 'late' },
-    { athlete: 'fake-a9', back: 5, key: 'late', session: 'late', coach: 'coach-2', shown: false, context: 'pads' }, ...taps([1, 3])]),
+  tiersCase('judged-when-the-second-coach-reads', 'a judgment is dated by its later reading; agreement exactly on the bar', LATE),
+  tiersCase('agreement-short', 'kappa met, agreement not', LATE, { calibration: { ...PAIRS_OF_FOUR, minimumAgreement: 0.8 } }),
+  tiersCase('kappa-on-the-line', 'kappa exactly on its bar', LATE, { calibration: { ...PAIRS_OF_FOUR, minimumKappa: 0.5 } }),
+  tiersCase('oldest-window', 'only the very first window has a kappa, and it stands', [
+    ...['n', 'y', 'y', 'y', 'y', 'y'].flatMap((v, i) => together({ athlete: 'fake-a9', back: 12 - i, key: `o${i}` }, { 'coach-1': v === 'y', 'coach-2': v === 'y' })), ...taps([1, 3])]),
+  tiersCase('one-class-two-athletes', 'one session and key, two athletes, opposite verdicts: two attempts', [
+    ...PAIR, ...together({ athlete: 'fake-a9', back: 5, session: 'class', key: 'c' }, { 'coach-1': true, 'coach-2': true }),
+    ...together({ athlete: 'fake-a2', back: 5, session: 'class', key: 'c' }, { 'coach-1': false, 'coach-2': false }), ...taps([1, 3])]),
+  tiersCase('one-key-two-contexts', 'one session and key in two contexts: two attempts, and film of one says nothing about the other', [
+    ...PAIR, ...taps([1, 3]), { back: 5, key: 'k' }, { back: 5, key: 'k', context: 'sparring', shown: false },
+    { back: 3, key: 'a-3-1', context: 'bag', coach: null, by: 'ai_proposed', source: 'computer_vision', shown: false }]),
+  tiersCase('no-pair-beside-uncalibrated', 'calibrated coaches who are no pair, with an uncalibrated third: nothing to hold', [
+    ...calibrating('coach-1', 'coach-2', 6, 10), ...calibrating('coach-3', 'coach-4', 6, 20), ...taps([1, 3]),
+    ...together({ back: 5, key: 'np' }, { 'coach-1': true, 'coach-3': true, 'coach-9': true })]),
+  tiersCase('at-as-of', 'a reading at asOf itself is seen; a time with an offset is the same instant', [
+    ...PAIR, { at: AS_OF, key: 'now', session: 'now' }, { at: '2026-05-20T00:00:00.000-04:00', key: 'offset', session: 'offset' }]),
   tiersCase('one-phase-backwards', 'one phase that ends before it starts abstains, even pooled', ESTABLISHED,
     { calibrationPhases: [...phases(at(40), null), ...phases(at(5), at(9))], calibration: { ...PAIRS_OF_FOUR, ongoingDoubleCodedScope: 'overall' } }),
   tiersCase('disputed-beside-uncalibrated', 'calibrated coaches already disagree: a third, uncalibrated reading holds nothing', [
@@ -244,20 +268,24 @@ const CASES: GoldenCase[] = [
     ...ESTABLISHED, { back: 6, key: 'fu', coach: 'coach-9' }, { back: 6, key: 'fu', coach: null, by: 'ai_proposed', source: 'computer_vision', shown: false }]),
   tiersCase('watched-film-against-live', 'a coach who watched film against a coach who was there', [
     ...ESTABLISHED, { back: 6, key: 'wf', source: 'computer_vision' }, { back: 6, key: 'wf', coach: 'coach-2', shown: false }]),
+  tiersCase('blame-tied', 'two causes named equally often: neither leads', [...PAIR, ...taps([1]), ...taps([3], { target: 'coach_cue' })]),
   tiersCase('blame-unresolved', 'unresolved blame points at nobody', [...PAIR, ...taps([1, 3], { target: 'unresolved' })]),
-  ...[11, 23, 37, 41, 59, 67, 73, 83].map((seed) => tiersCase(`mixture-${seed}`, 'a generated mixture', mixture(seed, 32))),
+  ...[3, 6, 11, 12, 28, 31, 38, 44, 74, 155].map((seed) => tiersCase(`mixture-${seed}`, 'a generated mixture', mixture(seed, 32))),
   // admission
   {
     id: 'admission', fn: 'admitObservations', covers: 'every reason a reading is left out, and which revisions count',
     input: {
       athleteId: 'fake-a1', asOf: AS_OF, readings: readings([
         { back: 1 }, { back: 2, gym: 'OTHER-GYM' }, { back: 2, athlete: 'fake-a2' }, { back: 2, behaviour: 'other' }, { at: 'not a time' },
-        { back: 3, id: 'dup' }, { back: 2, id: 'dup' }, { back: 5, quality: 'failed' },
+        { back: 3, id: 'dup' }, { back: 2, id: 'dup', supersedes: 'old7' }, { back: 9, id: 'old7' }, // nor a repeated id
+        { back: 9, id: 'old6' }, { back: 8, athlete: 'fake-a2', supersedes: 'old6' }, // nor another athlete's
+        { back: 5, quality: 'failed' },
         { back: 9, id: 'old1' }, { back: 8, supersedes: 'old1' }, // the same coach revises
         { back: 9, id: 'old2' }, { back: 8, supersedes: 'old2', coach: 'coach-2' }, // another coach does not
         { back: 9, id: 'old3' }, { back: 8, supersedes: 'old3', quality: 'failed' }, // nor a failed reading
         { back: 9, id: 'old4', coach: null }, { back: 8, supersedes: 'old4', coach: null }, // nor one naming nobody
         { back: 9, id: 'self', supersedes: 'self', coach: null }, { back: 9, id: 'old5' }, { back: -1, supersedes: 'old5' }, // nor a later one
+        { at: '2026-05-20T00:00:00.000-04:00' }, { at: '2026-05-20T03:00:00.000Z' }, // ordered as instants, not as written
       ]),
     },
   },
@@ -346,6 +374,15 @@ describe('pattern tier golden vectors', () => {
       'ATHLETE_SCOPE_MISMATCH', 'BEHAVIOUR_KEY_MISMATCH', 'DUPLICATE_OBSERVATION_ID', 'INVALID_TIMESTAMP',
       'ORGANIZATION_SCOPE_MISMATCH', 'SOURCE_QUALITY_FAIL', 'SUPERSEDED_OBSERVATION',
     ]);
+  });
+
+  it('the mixtures end at pattern, established and none', () => {
+    const mixtures = OUTCOMES.filter((c) => c.id.startsWith('mixture-')).map((c) => c.expected.tier ?? 'none');
+    expect([...new Set(mixtures)].sort()).toEqual(['established', 'none', 'pattern']);
+  });
+
+  it('the double-coded case has one coach who saw it, so only the shared attempt can carry it', () => {
+    expect(OUTCOMES.find((c) => c.id === 'pattern-double-coded')!.expected).toMatchObject({ tier: 'pattern', counts: { coaches: 1, doubleCodedShare: 0.25 } });
   });
 
   it('the named cases land where they are meant to', () => {

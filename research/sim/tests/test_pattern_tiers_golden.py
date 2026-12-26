@@ -67,10 +67,12 @@ def test_pairs_judged_once_give_the_same_answer():
     """The replay judges the coach pairs once a day and passes them on for every athlete."""
     a = next(c for c in CASES if c["id"] == "established")["input"]
     readings = [twin.observation_from_stored(_stored(values)) for values in a["readings"]]
-    own = [r for r in readings if r["athleteId"] == a["athleteId"]]
-    args = (GYM, a["athleteId"], BEHAVIOUR, own, readings, a["bar"], a["calibration"], a["asOf"])
     pairs = twin.judged_pairs(GYM, BEHAVIOUR, readings, a["bar"], a["calibration"], a["asOf"])
-    assert twin.evaluate_pattern_tiers(*args, pairs=pairs) == twin.evaluate_pattern_tiers(*args)
+    for athlete in ("fake-a1", "fake-a9"):
+        own = [r for r in readings if r["athleteId"] == athlete]
+        args = (GYM, athlete, BEHAVIOUR, own, readings, a["bar"], a["calibration"], a["asOf"])
+        assert twin.evaluate_pattern_tiers(*args, pairs=pairs) == twin.evaluate_pattern_tiers(*args)
+        assert twin.evaluate_pattern_tiers(*args, pairs={})["counts"]["codedChances"] == 0  # what is passed is used
 
 
 @pytest.mark.parametrize("written", ["2026-05-22T22:00:00.123456Z", "2026-05-22 22:00:00+00", "2026-05-22"])

@@ -16,7 +16,8 @@ SHADOW algorithm lane; the plan is section 8 of the lane's consolidated file
 - **Nothing here changes the app.** Simulation results become proposals with
   their numbers and uncertainty; thresholds change only by ratified policy.
 - **Fixture values are not policy.** Policy and rule values in the golden
-  vectors are chosen to hit branches and boundaries. None is a ratified number.
+  vectors are chosen to hit branches and boundaries. None is a ratified number,
+  except the approved bars that a golden suite imports from the app and names as approved.
 
 ## Golden vectors
 

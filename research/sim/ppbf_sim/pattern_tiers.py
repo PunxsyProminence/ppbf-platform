@@ -336,7 +336,7 @@ def pattern_window_phase(bar, as_of) -> list:
 
 def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_of, phases="window") -> dict:
     """The coach pairs as ``evaluatePatternTiers`` judges them. They are the same for every athlete of
-    a gym at one instant, under one bar and calibration, so a caller may compute them once and pass them on."""
+    a gym for one behaviour at one instant, under one bar and calibration, so a caller may compute them once and pass them on."""
     if calibration is None:
         return {}
     by_athlete: dict = {}
