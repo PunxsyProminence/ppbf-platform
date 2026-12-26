@@ -114,7 +114,7 @@ export default function NameForFamiliesField({
         />
       </div>
       <button type="submit" aria-disabled={busy || idle} className="btn w-full">
-        {busy ? 'Saving...'
+        {busy ? 'Saving…'
           : idle ? (confirmedName ? 'Confirmed' : 'Type a name to confirm')
             : name ? 'Confirm this name' : 'Take the name away'}
       </button>
