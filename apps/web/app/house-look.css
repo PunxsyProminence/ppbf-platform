@@ -74,7 +74,7 @@
   [data-room='frontdesk'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-walnut.webp'); --dim: .37; --stock: url('/look/manila.webp'); --stock-color: #dec48e; --title: var(--head); --edge: #6b3a12; }
   [data-room='backoffice'] { --wall: url('/look/wall-green.webp'); --dim: .37; --stock: url('/look/ledger.webp'); --stock-color: #cbdabe; --title: var(--typed); --edge: #2f5a3c; }
   [data-room='safety'] { --wall: url('/look/wall-tile.webp'); --dim: .47; --stock: url('/look/white.webp'); --stock-color: #f3eee0; --edge: #8a4a00; }
-  [data-room='setup'] { --wall: url('/look/wall-peg.webp'); --dim: .37; --edge: #6b3a12; }
+  [data-room='setup'] { --wall: url('/look/wall-peg.webp'); --dim: .45; --edge: #6b3a12; }
   [data-room='workshop'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-peg.webp'); --dim: .37; --stock: url('/look/kraft.webp'); --stock-color: #c49e6a; --title: var(--head); --edge: #17100b; }
   [data-room='board'] { --wall: url('/look/wall-walnut.webp'); --dim: .24; --title: var(--slab); --title-ink: #ffd98c; --edge: #5a1410; }
   [data-room='files'] { --wall: url('/look/wall-files.webp'); --dim: .37; --title: var(--typed); --edge: #3a4a34; }
@@ -142,7 +142,7 @@
   /* ------------------------------------------- what the colour names mean */
   /* On a wall. */
   [data-room][data-room] {
-    --ink: #fff4d9; --ink-soft: #f0e2c0; --line: rgb(255 244 217 / .34); --mark: #ffd98c;
+    --ink: #fff4d9; --ink-soft: #f0e2c0; --line: rgb(255 244 217 / .34); --mark: #ffd98c; --under-stamp: #17100b;
     --bone-100: #fff4d9; --bone-200: #fff4d9; --bone-300: #f4e7c8; --bone-400: #eadbb8; --bone-500: #ddcba4; --bone-600: #cdb98f; --bone-700: #b8a47a;
     --brass-200: #ffe3a6; --brass-300: #ffd98c; --brass-400: #ffd98c; --brass-500: #f0c266; --brass-600: #f0c266; --brass-700: #e0b050; --brass-800: #ffd98c; --brass-900: #ffe3a6;
     --brass-400-rgb: 255 244 217; --brass-300-rgb: 255 244 217; --brass-800-rgb: 255 244 217;
@@ -152,7 +152,7 @@
   }
   /* On paper. */
   [data-room][data-room] :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .job-bar__sheet, .plaque, .frame-in, .pickconfirm, .coach-floor-focus__panel, .athlete-corner__panel, .btn--ghost, .btn--secondary, .btn--lever, .gym-wall, [class*=' bg-[rgb(var(--brass-400-rgb)']:not(.cb *), :not(main):is(.mat-cork, .clipping, .commands-sheet, .fightcard, .tactical-panel, .paper-ticket, .ledger-tape, .gym-locker-tile, [class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan'], [class*=' bg-[var(--paper)]'], [class*=' bg-[var(--paper-2)]'], .ge-scripts > div > header, .ge-scripts article, .ge-scripts ol[aria-label^='Session blocks'] > li)) {
-    --ink: #17120e; --ink-soft: var(--paper-soft); --line: rgb(23 16 11 / .42); --mark: var(--paper-mark);
+    --ink: #17120e; --ink-soft: var(--paper-soft); --line: rgb(23 16 11 / .42); --mark: var(--paper-mark); --under-stamp: none;
     --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c14; --bone-400: var(--paper-soft); --bone-500: #4a3e30; --bone-600: #4a3e30; --bone-700: #574937;
     --brass-200: #5a100c; --brass-300: var(--paper-mark); --brass-400: #7a1510; --brass-500: #7a1510; --brass-600: #7a1510; --brass-700: #6b1a12; --brass-800: #5a100c; --brass-900: #3d0a08;
     --brass-400-rgb: 23 16 11; --brass-300-rgb: 23 16 11; --brass-800-rgb: 23 16 11;
@@ -296,8 +296,8 @@
   /* ------------------------------------------------------- stamps and tags */
   :is(.badge, .plaque):not(.cb *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
   :is(.badge, .plaque):not(.cb *)::before { background: none; }
-  /* A stamp is ink on whatever it was pressed on, so nobody takes it for a button. */
-  .stamp:not(.cb *) { background: none; color: var(--mark); border: 5px double currentColor; border-radius: 0; box-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .05em; }
+  /* A stamp is ink on the sheet it was pressed on, so nobody takes it for a button; on a bare wall it has a plate of its own. */
+  .stamp:not(.cb *) { background: var(--under-stamp); color: var(--mark); border: 5px double currentColor; border-radius: 0; box-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .05em; }
   .stamp--green:not(.cb *) { color: var(--cleared-ink); }
   /* THE MEDICAL STOP, and nothing else: a stop sign, in the red that is kept for it. */
   .badge--locked:not(.cb *) { background: var(--locked); color: #fff8e6; border-color: #fff8e6; box-shadow: 0 0 0 4px var(--locked); margin: 4px; }
