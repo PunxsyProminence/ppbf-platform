@@ -39,7 +39,8 @@ export const APPROVED_LESSON_POLICY_V2_CITATIONS: readonly Citation[] = deepFree
   {
     source: 'PPBF lesson bar v2 simulation, research/sim/results/lesson_bar_v2/, reported in docs/current/SHADOW_LESSON_BAR_V2.md',
     note: 'NAP floor 0.96 and |Kendall tau| ceiling 0.2: pre-registered in 1e21829b, selected in 3968f94a, confirmed once on the hold-out in 3b3ad09f. '
-      + 'Worst no-effect cell 4.46%, 95% upper bound 4.66%; power 32.0% at lags 5 and 8. Synthetic data.',
+      + 'Worst no-effect cell 4.46%, 95% upper bound 4.66%; power 32.0% at lags 5 and 8. Synthetic data. '
+      + 'The runs had no timing check (OD-2026-12-27-005); with it, power is lower (inferred).',
   },
   ...APPROVED_CITATIONS_V1.athlete_lesson,
 ]);

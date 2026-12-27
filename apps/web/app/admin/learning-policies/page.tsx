@@ -121,7 +121,7 @@ const BARS: readonly Bar[] = [
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
     waits: 'Nothing in the app reads this bar yet. It waits for the lesson evaluator, which is not built, before an admin can put it in force.',
     lines: [
-      'It misses most lessons that worked: in made-up test data it found about 1 in 3. "No effect found" never means the lesson failed.',
+      'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, lowers it further. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
         + 'at about the same time of day, once the lesson is logged as delivered.',
       `Check 1: ${pct(lessonFields.minimumNonoverlap)}+ of before/after pairs favor the later session (ties count half), with an exact `
