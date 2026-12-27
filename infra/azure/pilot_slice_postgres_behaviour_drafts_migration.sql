@@ -41,9 +41,10 @@ create table if not exists pilot.behaviour_observations_drafts (
   draft_id uuid not null default gen_random_uuid(),
   athlete_id text not null,
   behaviour_key text not null,
-  -- Null only once de-identified: other records name this id beside the athlete.
+  -- This and the two hashes of the clip and the run file are null only once
+  -- de-identified: other records tie them to the athlete.
   video_session_id text null,
-  clip_sha256 text not null,
+  clip_sha256 text null,
   -- The rule's own id, whose last part is its version (poseDrafts/rules.ts).
   rule text not null,
   model_name text not null,
@@ -54,7 +55,7 @@ create table if not exists pilot.behaviour_observations_drafts (
   -- The chances changed on purpose for a test; empty when none were.
   altered integer[] not null,
   ontology_version text not null,
-  run_file_sha256 text not null,
+  run_file_sha256 text null,
   chances_from text not null,
   synthetic boolean not null,
   -- The gym's calendar day the clip was filmed.
@@ -71,7 +72,9 @@ create table if not exists pilot.behaviour_observations_drafts (
   constraint pilot_behaviour_drafts_pkey primary key (organization_id, draft_id),
   constraint pilot_behaviour_drafts_key_fk foreign key (organization_id, behaviour_key)
     references pilot.behaviour_keys(organization_id, behaviour_key),
-  constraint pilot_behaviour_drafts_video_check check (video_session_id is not null or deidentified_at is not null),
+  constraint pilot_behaviour_drafts_source_check
+    check (deidentified_at is not null
+           or (video_session_id is not null and clip_sha256 is not null and run_file_sha256 is not null)),
   constraint pilot_behaviour_drafts_hashes_check
     check (clip_sha256 ~ '^[0-9a-f]{64}$' and model_sha256 ~ '^[0-9a-f]{64}$' and run_file_sha256 ~ '^[0-9a-f]{64}$'),
   constraint pilot_behaviour_drafts_rule_check check (rule ~ '^[a-z][a-z0-9-]{0,78}-[1-9][0-9]{0,3}$'),
@@ -194,15 +197,16 @@ begin
     end if;
     -- (5) The purge's de-identification of a DELETED athlete's draft
     -- (scripts/pilot-cleanup-deleted-data.mjs), before it deletes the athlete:
-    -- the athlete key becomes the purge's token and the video id goes, once.
-    if old.deidentified_at is null and new.deidentified_at is not null and new.video_session_id is null
+    -- the athlete key becomes the purge's token, and the video id and both hashes go, once.
+    if old.deidentified_at is null and new.deidentified_at is not null
+       and new.video_session_id is null and new.clip_sha256 is null and new.run_file_sha256 is null
        and new.athlete_id ~ '^anon_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
        and not exists (
          select 1 from pilot.athletes a
           where a.organization_id = old.organization_id and a.athlete_id = old.athlete_id
             and a.deleted_at is null)
-       and to_jsonb(new) - array['athlete_id', 'video_session_id', 'deidentified_at']
-         = to_jsonb(old) - array['athlete_id', 'video_session_id', 'deidentified_at'] then
+       and to_jsonb(new) - array['athlete_id', 'video_session_id', 'clip_sha256', 'run_file_sha256', 'deidentified_at']
+         = to_jsonb(old) - array['athlete_id', 'video_session_id', 'clip_sha256', 'run_file_sha256', 'deidentified_at'] then
       return new;
     end if;
     raise exception 'BEHAVIOUR_DRAFT_IS_NOT_CHANGED'

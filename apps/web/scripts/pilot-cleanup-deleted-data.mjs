@@ -1447,13 +1447,14 @@ async function deidentifyBehaviourObservationsWindows(client, tables, athlete, t
 /* THE CHILD'S POSE DRAFTS (pilot.behaviour_observations_drafts, ALGO-POSE-SLICE-2)
    take the same token as their reports and windows. The video id goes too: the
    audit log keeps rows that hold a video id beside the athlete's id, which would
-   name the person again. The chances name nobody and stay. Runs before the
+   name the person again. So do the clip's and the run file's hashes, which a live
+   draft of the same clip for another athlete also holds. The chances stay. Runs before the
    athlete row goes, whose follow trigger deletes any draft still naming the child. */
 async function deidentifyBehaviourObservationsDrafts(client, tables, athlete, token) {
   if (!tables.behaviourObservationsDrafts) return 0;
   const result = await client.query(
     `update pilot.behaviour_observations_drafts
-        set athlete_id = $3, video_session_id = null, deidentified_at = now()
+        set athlete_id = $3, video_session_id = null, clip_sha256 = null, run_file_sha256 = null, deidentified_at = now()
       where organization_id = $1 and athlete_id = $2`,
     [athlete.organization_id, athlete.athlete_id, token],
   );

@@ -24,8 +24,8 @@ const REPORTS = 'pilot.behaviour_observations';
 // Every column in order, `!` for not null, as format_type names the type, `=` its default.
 const COLUMNS = {
   drafts: [DRAFTS, 'organization_id text!, draft_id uuid!=gen_random_uuid(), athlete_id text!, behaviour_key text!, video_session_id text, '
-    + 'clip_sha256 text!, rule text!, model_name text!, model_sha256 text!, model_precision text!, model_runtime text!, '
-    + 'crop_from text!, altered integer[]!, ontology_version text!, run_file_sha256 text!, chances_from text!, synthetic boolean!, '
+    + 'clip_sha256 text, rule text!, model_name text!, model_sha256 text!, model_precision text!, model_runtime text!, '
+    + 'crop_from text!, altered integer[]!, ontology_version text!, run_file_sha256 text, chances_from text!, synthetic boolean!, '
     + 'filmed_on date!, task_context_key text!, task_constraint text!, created_by_account_id text, '
     + 'created_at timestamp with time zone!=now(), closed_at timestamp with time zone, stopped_at timestamp with time zone, '
     + 'withdrawn_at timestamp with time zone, deidentified_at timestamp with time zone'],
@@ -33,7 +33,7 @@ const COLUMNS = {
 };
 // Every key and check on each table, as `md5` of "name definition" lines in name order (keyDigest below).
 // The same on 16 and 18. Changing one in the migration means recomputing its digest with that query.
-const KEY_DIGESTS = { drafts: [DRAFTS, 'e2b5a4998aecfc2048cfa9dbb913bef5'], chances: [CHANCES, '4fab4eced2e50d8a37fe34a0750a50c1'] };
+const KEY_DIGESTS = { drafts: [DRAFTS, '39c8a30dce9773afd4a7d2b0fd8bfd34'], chances: [CHANCES, '4fab4eced2e50d8a37fe34a0750a50c1'] };
 // Table, trigger, function, the dollar quote of its body in the file, and pg_trigger.tgtype
 // (row 1, before 2, insert 4, delete 8, update 16).
 const TRIGGERS = {

@@ -434,6 +434,8 @@ describe('making a draft', () => {
     ['a video of another gym', { video_session_id: videoOf('ath-bd-far') }, 'pilot_behaviour_drafts_film_study_video'],
     ['a video of another gym, filed under the same athlete id', { video_session_id: `far-${videoOf(ATHLETE)}` }, 'pilot_behaviour_drafts_film_study_video'],
     ['no video', { video_session_id: null }, 'pilot_behaviour_drafts_film_study_video'],
+    ['no clip hash', { clip_sha256: null }, 'pilot_behaviour_drafts_source_check'],
+    ['no run file hash', { run_file_sha256: null }, 'pilot_behaviour_drafts_source_check'],
     ['teaching footage', { video_session_id: 'video-bd-teaching' }, 'pilot_behaviour_drafts_film_study_video'],
     ['no maker', { created_by_account_id: null }, 'pilot_behaviour_drafts_maker_of_this_gym'],
     ['a maker of another gym', { created_by_account_id: OTHER_GYM_COACH }, 'pilot_behaviour_drafts_maker_of_this_gym'],
@@ -580,8 +582,10 @@ describe('the five updates, and nothing else', () => {
     `clip_sha256 = repeat('d', 64)`,
     'altered = array[1]',
     'video_session_id = null',
+    'clip_sha256 = null',
+    'run_file_sha256 = null',
     'created_by_account_id = null',
-    `athlete_id = 'anon_00000000-0000-4000-8000-000000000001', video_session_id = null, deidentified_at = now()`,
+    `athlete_id = 'anon_00000000-0000-4000-8000-000000000001', video_session_id = null, clip_sha256 = null, run_file_sha256 = null, deidentified_at = now()`,
   ])('refuses: %s', async (assignment) => {
     expect(await refusal(setDraft(await makeDraft(), assignment))).toEqual(refused('pilot_behaviour_drafts_append_only'));
   });
@@ -730,7 +734,7 @@ describe('when the athlete goes', () => {
     }
   });
 
-  test('the purge, with a draft and two coaches\' reports in place, keeps them under one token and clears the video id', async () => {
+  test('the purge, with a draft and two coaches\' reports in place, keeps them under one token and clears the video id and both hashes', async () => {
     const [open, closed] = [await makeDraft({ athlete_id: PURGED }), await makeDraft({ athlete_id: PURGED })];
     for (const observer of [COACH_A, COACH_B]) {
       await tap(open, { athlete_id: PURGED, observer_account_id: observer });
@@ -783,7 +787,7 @@ describe('when the athlete goes', () => {
     const token = drafts[0]?.athlete_id;
     expect(token).toMatch(/^anon_[0-9a-f-]{36}$/);
     drafts.forEach((draft, i) => expect(draft).toEqual({
-      ...before[i], athlete_id: token, video_session_id: null, deidentified_at: expect.any(Date),
+      ...before[i], athlete_id: token, video_session_id: null, clip_sha256: null, run_file_sha256: null, deidentified_at: expect.any(Date),
     }));
     const reports = await db.query('select distinct athlete_id, count(*)::int as n from pilot.behaviour_observations where draft_id = any($1::uuid[]) group by 1', [mine]);
     expect(reports.rows).toEqual([{ athlete_id: token, n: 5 }]);
@@ -808,12 +812,43 @@ describe('when the athlete goes', () => {
     expect((await refusal(tap(open, { athlete_id: token }))).code).toBe('23514');
   });
 
+  test('one clip drafted for two athletes: after one is purged, their draft shares nothing that says which clip it was', async () => {
+    const [gone, stays] = ['ath-bd-pair-a', 'ath-bd-pair-b'];
+    for (const athlete of [gone, stays]) {
+      await db.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+                                     active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Fixture Athlete', '1996-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [ORG, athlete, COACH_A],
+      );
+      await insertVideo(videoOf(athlete), ORG, athlete);
+    }
+    const same = { clip_sha256: freshClip(), run_file_sha256: 'e'.repeat(64) };
+    const [a, b] = [await makeDraft({ athlete_id: gone, ...same }), await makeDraft({ athlete_id: stays, ...same })];
+    const shared = async () => {
+      const [rowA, rowB] = [await readDraft(a), await readDraft(b)];
+      return Object.keys(rowA ?? {}).filter((column) => rowA?.[column] !== null && JSON.stringify(rowA?.[column]) === JSON.stringify(rowB?.[column]));
+    };
+    // What every draft of one gym, day, behaviour, model and rule has in common, by one maker.
+    const common = [
+      'organization_id', 'behaviour_key', 'rule', 'model_name', 'model_sha256', 'model_precision', 'model_runtime', 'crop_from', 'altered',
+      'ontology_version', 'chances_from', 'synthetic', 'filmed_on', 'task_context_key', 'task_constraint', 'created_by_account_id',
+    ];
+    expect((await shared()).sort()).toEqual([...common, 'clip_sha256', 'run_file_sha256'].sort());
+    await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where athlete_id = $1`, [gone]);
+    expect(await runCleanup(true)).toEqual(expect.objectContaining({ behaviour_observations_drafts_deidentified: 1 }));
+    expect((await shared()).sort()).toEqual([...common].sort());
+    expect(await readDraft(b)).toEqual(expect.objectContaining({ athlete_id: stays, ...same }));
+  });
+
   const TOKEN = 'anon_00000000-0000-4000-8000-000000000003';
+  const GONE = 'video_session_id = null, clip_sha256 = null, run_file_sha256 = null';
   test.each([
-    ['keeping the video id', `athlete_id = '${TOKEN}', deidentified_at = now()`],
-    ['an id that is not a token', `athlete_id = 'someone-else', video_session_id = null, deidentified_at = now()`],
-    ['another change beside it', `athlete_id = '${TOKEN}', video_session_id = null, deidentified_at = now(), rule = 'other-1'`],
-    ['no de-identified time', `athlete_id = '${TOKEN}', video_session_id = null`],
+    ['the video id kept', `athlete_id = '${TOKEN}', clip_sha256 = null, run_file_sha256 = null, deidentified_at = now()`],
+    ['the clip hash kept', `athlete_id = '${TOKEN}', video_session_id = null, run_file_sha256 = null, deidentified_at = now()`],
+    ['the run file hash kept', `athlete_id = '${TOKEN}', video_session_id = null, clip_sha256 = null, deidentified_at = now()`],
+    ['an id that is not a token', `athlete_id = 'someone-else', ${GONE}, deidentified_at = now()`],
+    ['another change beside it', `athlete_id = '${TOKEN}', ${GONE}, deidentified_at = now(), rule = 'other-1'`],
+    ['no de-identified time', `athlete_id = '${TOKEN}', ${GONE}`],
   ])('de-identifying a deleted athlete\'s draft is refused with %s', async (_name, assignment) => {
     const id = await makeDraft({ athlete_id: OTHER_ATHLETE });
     await db.query('begin');

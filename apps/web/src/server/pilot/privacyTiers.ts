@@ -1025,7 +1025,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
       + '(its section 9, Q6). No route or app function reads or writes it yet; the slices that add one name it '
       + 'here. The denylist entry pilot.behaviour_observations covers it by name, as a substring. The '
-      + 'purge gives it the token of the person\'s reports and clears the video id.',
+      + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
   },
   'behaviour_observations_draft_chances.reading': {
     tier: 'organization',
