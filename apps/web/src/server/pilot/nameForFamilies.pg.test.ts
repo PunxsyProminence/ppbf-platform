@@ -303,10 +303,36 @@ describe('confirming', () => {
     expect(await stored()).toEqual(NONE);
   });
 
-  test.each([RECORDED, 'sampleton ROWAN', 'Rowan  Sampleton Jr', 'RowanSampleton', 'SampletonRowan', 'R\u00F3wan Sampl\u00E9ton'])('the whole recorded name is refused (%s)', async (typed) => {
+  const FORMAT = 'Other families see a first name and one last initial, like Sam K.';
+  const WHOLE = 'That is the whole recorded name. Other families see a first name and last initial.';
+
+  const LAST = 'That shows the last name. Other families see a first name and last initial.';
+
+  // The message is asserted, not only the 400: each check has to do its own refusing.
+  test.each([
+    [RECORDED, WHOLE],
+    ['sampleton ROWAN', WHOLE],
+    ['Rowan  Sampleton Jr', WHOLE],
+    ['RowanSampleton', WHOLE],
+    ['SampletonRowan', WHOLE],
+    ['R\u00F3wan Sampl\u00E9ton', WHOLE],
+    ['Rowan Sampleton S.', WHOLE],
+    ['Sampleton Rowan R.', WHOLE],
+    ['Rowan Sampleton Jr S.', WHOLE],
+    ['Ro Sampleton S.', LAST],
+    ['Ro-Sampleton S.', LAST],
+    ['Sam Sampleton K.', LAST],
+    ['Sampleton S.', LAST],
+    ['Ro Sampleton', LAST],
+    ['Sampleton', LAST],
+  ])('the whole recorded name or the last name is refused (%s), nothing is stored and a family is shown no name', async (typed, message) => {
     as('coach');
-    expect((await confirm(typed)).status).toBe(400);
+    const response = await confirm(typed);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe(message);
     expect(await stored()).toEqual(NONE);
+    expect((await client.query('select 1 from pilot.audit_events')).rowCount).toBe(0);
+    expect((await familySees('parent')).names).toEqual([null, null]);
   });
 
   // Fix order 8100807850, item 1: only a first name and one last initial.
@@ -314,8 +340,7 @@ describe('confirming', () => {
     ['an email address', 'rowan.s@example.test'],
     ['a login id', 'rowan_s2'],
     ['a uuid', '3f0c9a52-7b1e-4d0a-9c55-0a1b2c3d4e5f'],
-    ['a full surname', 'Ro Sampleton'],
-    ['a surname alone', 'Sampleton'],
+    ['a written-out last name', 'Ro Kay'],
     ['no initial', 'Sam'],
     ['two initials', 'Sam K. L.'],
     ['initials only', 'S. K.'],
@@ -326,7 +351,7 @@ describe('confirming', () => {
     as('organization_admin');
     const response = await confirm(typed);
     expect(response.status).toBe(400);
-    expect((await response.json()).error).toBe('Other families see a first name and one last initial, like Sam K.');
+    expect((await response.json()).error).toBe(FORMAT);
     expect(await stored()).toEqual(NONE);
     expect((await client.query('select 1 from pilot.audit_events')).rowCount).toBe(0);
     const seen = await familySees('parent');
@@ -338,6 +363,18 @@ describe('confirming', () => {
     as('coach');
     expect((await confirm(typed)).status).toBe(200);
     expect((await familySees('parent')).names).toEqual([typed, typed]);
+  });
+
+  test('a record with a comma: the last name before it is refused, the first name after it is not', async () => {
+    await client.query('update pilot.athletes set full_name = $1 where organization_id = $2 and athlete_id = $3', ['Sampleton, Rowan', ORG, PARTNER]);
+    as('coach');
+    const send = (name: string) => confirmPOST(post({ athlete_id: PARTNER, name, recorded_name: 'Sampleton, Rowan', shown_name: null }));
+    const refused = await send('Ro Sampleton S.');
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toBe(LAST);
+    expect(await stored()).toEqual(NONE);
+    expect((await send('Rowan S.')).status).toBe(200);
+    expect((await familySees('parent')).names).toEqual(['Rowan S.', 'Rowan S.']);
   });
 
   // Fix order item 2. The deletion holds the row when the access check reads it

@@ -1,4 +1,4 @@
-import { givesWholeRecordedName, isFirstNameAndInitial, refusalForNameForFamilies, suggestNameForFamilies } from './nameForFamilies';
+import { givesWholeRecordedName, isFirstNameAndInitial, refusalForNameForFamilies, showsLastName, suggestNameForFamilies } from './nameForFamilies';
 
 // Made-up names only.
 describe('suggestNameForFamilies: a starting point for staff', () => {
@@ -72,6 +72,55 @@ describe('isFirstNameAndInitial', () => {
   ])('%p -> %p', (typed, allowed) => {
     expect(isFirstNameAndInitial(typed)).toBe(allowed);
   });
+});
+
+describe('showsLastName', () => {
+  test.each([
+    ['Ro Sampleton S.', 'Rowan Sampleton', true],
+    ['Ro-Sampleton S.', 'Rowan Sampleton', true],
+    ['Sam Sampleton K.', 'Rowan Sampleton', true],
+    ['Sampleton S.', 'Rowan Sampleton', true],
+    ['Ro SAMPL\u00C9TON S.', 'Rowan Sampleton', true],
+    ['Ro O\u2019Testa O.', "Rowan O'Testa", true],
+    ['Ro Sampleton S.', 'Rowan Sampleton Jr.', true],
+    ['Ro Sampleton S.', 'Rowan Sampleton, Jr', true],
+    ['Ro Sampleton S.', 'Sampleton, Rowan', true],
+    ['Ro Cruz C.', 'De La Cruz, Rowan', true],
+    // A double surname: its last word, and either half when it has a hyphen.
+    ['Ro Fixturely S.', 'Rowan Sampleton Fixturely', true],
+    ['Rowan Sampleton S.', 'Rowan Sampleton-Kay', true],
+    ['Rowan Kay S.', 'Rowan Sampleton-Kay', true],
+    ['Ro Sampleton S.', 'rowan.sampleton@example.test', true],
+    // A surname-first record with no comma: refused until the record is corrected.
+    ['Rowan S.', 'Sampleton Rowan', true],
+
+    ['Rowan S.', 'Rowan Sampleton', false],
+    ['Ro-Ro S.', 'Rowan Sampleton', false],
+    ['Rowan S.', 'Sampleton, Rowan', false],
+    ['Rowan S.', 'Rowan Sampleton, Jr', false],
+    ['Mary Ann S.', 'Mary Ann Smith', false],
+    ['Ann S.', 'Mary Ann Smith', false],
+    ['Rowan Lee S.', 'Rowan Lee Sampleton', false],
+    ['Mohamed M.', 'Mohamed Mohamed', false],
+    ['Li L.', 'Li, Li', false],
+    ['Ann-Marie A.', 'Ann-Marie Ann', false],
+    ['Rowan S.', 'Rowan S.', false],
+    ['Rowan S.', 'Rowan', false],
+  ])('%p for %p -> %p', (typed, recorded, shows) => {
+    expect(showsLastName(typed, recorded)).toBe(shows);
+  });
+});
+
+test('refusalForNameForFamilies: the whole name, then the last name, then the format', () => {
+  const recorded = 'Rowan Sampleton';
+  expect(refusalForNameForFamilies('Rowan Sampleton S.', recorded))
+    .toBe('That is the whole recorded name. Other families see a first name and last initial.');
+  for (const typed of ['Ro Sampleton S.', 'Ro Sampleton']) {
+    expect(refusalForNameForFamilies(typed, recorded))
+      .toBe('That shows the last name. Other families see a first name and last initial.');
+  }
+  expect(refusalForNameForFamilies('Ro', recorded)).toBe('Other families see a first name and one last initial, like Sam K.');
+  expect(refusalForNameForFamilies('Rowan S.', recorded)).toBeNull();
 });
 
 describe('givesWholeRecordedName', () => {

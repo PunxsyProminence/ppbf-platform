@@ -28,10 +28,9 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * one-word record is a whole name. Without a comma, a record that ends in one
  * letter ("Rowan S.") is read as a first name and an initial, and may be used.
  *
- * A guard against a slip, not a proof. It does not catch a surname typed alone,
- * half of a double surname, an email with no dot between the names, a last word
- * that is one letter ("Malcolm X", "Rowan Sampleton V"), or a letter with no
- * plain form typed as one ("\u00F8" as "o").
+ * A guard against a slip, not a proof. It does not catch an email with no dot
+ * between the names, a last word that is one letter ("Malcolm X", "Rowan
+ * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const recorded = comparedWords(fullName);
@@ -70,12 +69,56 @@ export function isFirstNameAndInitial(typed: string): boolean {
     && words.every((word) => GIVEN_NAME.test(word) && word.split('-').every(isWrittenOut));
 }
 
-/** Why a typed name may not be confirmed, or null. The server decides; the screen asks first. */
+/** A word as compared, whole and by its hyphen parts, initials left out. */
+const comparedForms = (word: string) => [word, ...word.split('-')]
+  .map((part) => allWords(part).join('')).filter((form) => form && !isInitial(form));
+
+/**
+ * True when a typed word is the recorded last name, or a hyphen part of it
+ * (fix order 8107247297): "Ro Sampleton S." for "Rowan Sampleton". The last name
+ * is the last recorded word, or every word before a comma ("Sampleton, Rowan").
+ * An email cannot say which of its first two words it is, so both count. A last
+ * name that is also the first name ("Mohamed Mohamed") may be typed as one.
+ *
+ * A record written surname first with no comma ("Sampleton Rowan") cannot be
+ * told apart, so its first name is refused until the record is corrected, and
+ * "Sampleton R." is not caught.
+ */
+export function showsLastName(typed: string, fullName: string): boolean {
+  const isOwnWord = (word: string) => comparedWords(word).length > 0;
+  const wordsOf = (text: string) => text.replace(/\([^)]*\)/g, ' ').split(/[\s,]+/).filter(isOwnWord);
+  const [before, ...rest] = fullName.split(',');
+  const after = wordsOf(rest.join(' '));
+  let lastName: string[];
+  let firstName: string | undefined;
+  if (fullName.includes('@')) {
+    lastName = comparedWords(fullName).slice(0, 2);
+  } else if (after.length > 0) {
+    lastName = wordsOf(before);
+    [firstName] = after;
+  } else {
+    const words = wordsOf(fullName);
+    lastName = words.slice(1).slice(-1);
+    [firstName] = words;
+  }
+  const allowed = new Set(firstName ? comparedForms(firstName) : []);
+  const refused = new Set(lastName.flatMap(comparedForms).filter((form) => !allowed.has(form)));
+  return typed.split(/\s+/).flatMap(comparedForms).some((form) => refused.has(form));
+}
+
+/**
+ * Why a typed name may not be confirmed, or null. The server decides; the
+ * screen asks first. The format comes last: "Ro Sampleton" is told that it shows
+ * the last name, not to add an initial to it.
+ */
 export function refusalForNameForFamilies(typed: string, fullName: string): string | null {
-  if (!isFirstNameAndInitial(typed)) return 'Other families see a first name and one last initial, like Sam K.';
   if (givesWholeRecordedName(typed, fullName)) {
     return 'That is the whole recorded name. Other families see a first name and last initial.';
   }
+  if (showsLastName(typed, fullName)) {
+    return 'That shows the last name. Other families see a first name and last initial.';
+  }
+  if (!isFirstNameAndInitial(typed)) return 'Other families see a first name and one last initial, like Sam K.';
   return null;
 }
 

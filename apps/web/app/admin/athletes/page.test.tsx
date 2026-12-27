@@ -1201,12 +1201,18 @@ describe('the name other families see', () => {
 
   test('more than a first name and an initial is refused on the screen, before anything is sent', async () => {
     const sends = await open(() => jsonResponse({ ok: true, confirmed_at: AT }));
-    fireEvent.change(nameBox(), { target: { value: 'Rowan Sampleton' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
-    await waitFor(() => expect(nameOutcome())
-      .toBe('▲ The name other families see for Rowan Sampleton was not saved. Other families see a first name and one last initial, like Sam K.'));
+    for (const [typed, why] of [
+      ['Ro Kay', 'Other families see a first name and one last initial, like Sam K.'],
+      ['Ro Sampleton', 'That shows the last name. Other families see a first name and last initial.'],
+      ['Rowan Sampleton', 'That is the whole recorded name. Other families see a first name and last initial.'],
+    ]) {
+      fireEvent.change(nameBox(), { target: { value: typed } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm this name' }));
+      await waitFor(() => expect(nameOutcome())
+        .toBe(`▲ The name other families see for Rowan Sampleton was not saved. ${why}`));
+      expect(nameBox().value).toBe(typed);
+    }
     expect(sends()).toHaveLength(0);
-    expect(nameBox().value).toBe('Rowan Sampleton');
   });
 
   test('a lost answer is said to be not known', async () => {
