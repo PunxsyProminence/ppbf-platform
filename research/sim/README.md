@@ -182,6 +182,21 @@ The module's docstring lists what is not copied and what a caller must give it. 
 fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
 tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
+## Golden vectors for the recurrence model (item 8, run (e))
+
+`golden/recurrence.json` holds vectors for `assessRecurrence` (`patterns/inference/recurrence.ts`: the Beta posterior
+with a gym prior, its credible interval and the sequential test), the functions of `beta.ts` under it, and every refusal
+of `assertPatternInferencePolicy` (`policy.ts`). Written by
+`apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. On the golden cases numbers match within
+1e-12, and the interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at 1e-12;
+one case with shapes of 190,000 has 1e-7. That is what was tested, not a general guarantee: a last bit in a log grows
+with the size of the posterior, prior pseudo-counts and trials together. Use the twin up to about 1,000 of the two
+together; `recurrence.py` says what happens beyond. The verdict counts a boundary as reached within `TIE_BAND` (1e-9,
+times the boundary where that is above 1), in the app and in the twin, so an exact tie does not hang on the last bit of
+a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
+library or is retired is open (OD-2026-12-20-004, D1).
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
@@ -280,7 +295,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
 
-**For both:** each result pins a hash of the whole `ppbf_sim/` folder, and a later step refuses when it has changed. So
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
+pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
 make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
 
 ## Still to come
