@@ -113,7 +113,7 @@ test.each([
   expect(screen.getByText('Retired: Drops the lead hand')).toBeInTheDocument();
 });
 
-test('a refusal is shown as the server says it, the name stays, and the words do not stand over another name', async () => {
+test('a refusal is shown as the server says it, the name stays, and under another name the words say which', async () => {
   serve({ save: () => respond({ ok: false, error: 'A window is open on this behaviour. Close it, or wait for its session to end.' }, 409) });
   await showList();
   await retireIt();
@@ -121,7 +121,56 @@ test('a refusal is shown as the server says it, the name stays, and the words do
   expect(screen.getByText(words)).toBeInTheDocument();
   expect(offered()).toEqual(['k_drop', 'k_step']);
   await pick('k_step');
-  expect(screen.queryByText(words)).toBeNull();
+  expect(screen.getByText(`Drops the lead hand (SK-JAB-01): ${words}`)).toBeInTheDocument();
+  // The next press is about the next name: the old words go.
+  await press(/^Retire this name/);
+  expect(screen.queryByText(/Not retired/)).toBeNull();
+});
+
+test('a refusal outlives a read that takes its name off the picker: a colleague retired it meanwhile', async () => {
+  serve({
+    save: () => respond({ ok: false, error: 'A window is open on this behaviour. Close it, or wait for its session to end.' }, 409),
+    reread: () => respond({ ok: true, keys: [{ ...DROP, status: 'retired' }, STEP], skillCodes: ['SK-JAB-01'] }),
+  });
+  await showList();
+  await retireIt();
+  expect(offered()).toEqual(['k_step']);
+  expect(screen.getByText('Drops the lead hand (SK-JAB-01): Not retired: A window is open on this behaviour. Close it, or wait for its session to end.')).toBeInTheDocument();
+});
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const status = (words: string) => screen.getByText(words, { selector: '[role="status"]' });
+
+test('the keyboard keeps its place: asked, focus is on Keep it with the warning tied to both answers; kept, it goes back', async () => {
+  serve();
+  await showList();
+  await press(/^Retire this name/);
+  const warning = screen.getByText(/^Retire Drops the lead hand/);
+  expect(document.activeElement).toBe(button('Keep it'));
+  for (const described of [button('Keep it'), button('Yes, retire it'), screen.getByRole('group', { name: 'Retire this name' })]) {
+    expect(described).toHaveAccessibleDescription(warning.textContent!);
+  }
+  await press('Keep it');
+  expect(document.activeElement).toBe(button(/^Retire this name/));
+});
+
+test.each([
+  ['it is retired', undefined, 'Retired: Drops the lead hand'],
+  ['it is refused', () => respond({ ok: false, error: 'No.' }, 409), 'Not retired: No.'],
+])('after yes, focus is on the words that say what happened: %s', async (_how, save, words) => {
+  serve({ save });
+  await showList();
+  await retireIt();
+  expect(document.activeElement).toBe(status(words));
+});
+
+test('picking another name puts the question away without taking focus from the picker', async () => {
+  serve();
+  await showList();
+  await press(/^Retire this name/);
+  picker().focus();
+  await pick('k_step');
+  expect(document.activeElement).toBe(picker());
 });
 
 test.each([

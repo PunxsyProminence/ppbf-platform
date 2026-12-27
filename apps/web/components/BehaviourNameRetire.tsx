@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { AddedBehaviourName } from '@/components/BehaviourNameAdd';
 import { apiBase } from '@/lib/apiBase';
@@ -10,6 +10,9 @@ import { apiBase } from '@/lib/apiBase';
 // decides who may and whether now, and its refusal is shown as it says it. Retiring cannot be undone,
 // so it is asked twice, and the question is about one name: picking another puts it away. A save with
 // no readable answer can be sent again: a name already retired is answered as it stands.
+//
+// Each press takes its own button away, so focus is put somewhere each time: on "Keep it" when asked
+// (its warning read out with it), back on the button it came from, or on the words saying what happened.
 
 const UNKNOWN = 'It is not known whether the name was retired. Trying again is safe.';
 
@@ -28,8 +31,20 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
   unconfirmed: boolean;
 }) {
   const [asking, setAsking] = useState('');
-  // The words, and the name they are about: a refusal is not left standing over another name.
-  const [said, setSaid] = useState({ words: '', about: '' });
+  // The words, and the name they are about. They stay until the next press: a read that moves the picker on
+  // by itself must not take a refusal with it, so under another name they say which one they mean.
+  const [said, setSaid] = useState({ words: '', about: '', aboutShown: '' });
+  const warningId = useId();
+  const triggerButton = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  // The button to focus once it is on screen.
+  const focusNext = useRef<'trigger' | 'keep' | null>(null);
+  useEffect(() => {
+    if (!focusNext.current) return;
+    (focusNext.current === 'keep' ? keepButton : triggerButton).current?.focus();
+    focusNext.current = null;
+  });
   // Another name picked: the question about the last one is put away, not kept for when it is picked again.
   if (asking && asking !== name?.behaviour_key) setAsking('');
   const alive = useRef(true);
@@ -38,10 +53,13 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
     return () => { alive.current = false; };
   }, []);
 
-  const retire = async (behaviourKey: string) => {
+  const retire = async (behaviourKey: string, shown: string) => {
+    const say = (words: string) => setSaid({ words, about: behaviourKey, aboutShown: shown });
+    // Before the button goes: the status is always on screen.
+    status.current?.focus();
     onBusy(true);
     setAsking('');
-    setSaid({ words: 'Saving…', about: behaviourKey });
+    say('Saving…');
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/behaviour-keys`, {
         method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json' },
@@ -58,44 +76,48 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
         return;
       }
       if (retired) {
-        // No `about`: the name has left the picker, and these words stay.
-        setSaid({ words: `Retired: ${retired.label}`, about: '' });
+        // No `about`: these words name the name themselves.
+        setSaid({ words: `Retired: ${retired.label}`, about: '', aboutShown: '' });
         await onRetired(retired);
       } else if (refused) {
-        setSaid({ words: `Not retired: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`, about: behaviourKey });
+        say(`Not retired: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
         if (response.status !== 400) await onListMoved();
       } else {
-        setSaid({ words: UNKNOWN, about: behaviourKey });
+        say(UNKNOWN);
       }
     } catch {
       onUncertain();
-      setSaid({ words: UNKNOWN, about: behaviourKey });
+      say(UNKNOWN);
     } finally {
       // Released even when this control has gone: the flag belongs to the panel.
       onBusy(false);
     }
   };
 
-  const stale = (said.about !== '' && said.about !== name?.behaviour_key) || (said.words === UNKNOWN && !unconfirmed);
+  // "Not known" goes once the list has been read again: the list then says.
+  const gone = said.words === UNKNOWN && !unconfirmed;
+  const named = said.about !== '' && said.about !== name?.behaviour_key ? `${said.aboutShown}: ${said.words}` : said.words;
 
   return (
     <div className="space-y-[var(--s2)]">
       {name && asking !== name.behaviour_key ? (
-        <button type="button" className="btn btn--tap btn--ghost" disabled={busy} aria-busy={busy}
-          onClick={() => { setSaid({ words: '', about: '' }); setAsking(name.behaviour_key); }}>
+        <button ref={triggerButton} type="button" className="btn btn--tap btn--ghost" disabled={busy} aria-busy={busy}
+          onClick={() => { focusNext.current = 'keep'; setSaid({ words: '', about: '', aboutShown: '' }); setAsking(name.behaviour_key); }}>
           Retire this name<span className="sr-only">{` (${shownAs(name)})`}</span>
         </button>
       ) : null}
       {name && asking === name.behaviour_key ? (
-        <div role="group" aria-label="Retire this name" className="space-y-[var(--s2)]">
-          <p>{`Retire ${shownAs(name)} for the whole gym? No new window, tap or report can be filed under it, and filed reports cannot be corrected. Reports already filed are kept. Test plans that name it stay active and can still be started, but get no new reports on it. This cannot be undone. Adding the same words again makes a new name with no reports.`}</p>
+        <div role="group" aria-label="Retire this name" aria-describedby={warningId} className="space-y-[var(--s2)]">
+          <p id={warningId}>{`Retire ${shownAs(name)} for the whole gym? No new window, tap or report can be filed under it, and filed reports cannot be corrected. Reports already filed are kept. Test plans that name it stay active and can still be started, but get no new reports on it. This cannot be undone. Adding the same words again makes a new name with no reports.`}</p>
           <div className="flex flex-wrap gap-[var(--s4)]">
-            <button type="button" className="btn btn--tap" disabled={busy} aria-busy={busy} onClick={() => void retire(name.behaviour_key)}>Yes, retire it</button>
-            <button type="button" className="btn btn--tap btn--ghost" disabled={busy} onClick={() => setAsking('')}>Keep it</button>
+            <button type="button" className="btn btn--tap" disabled={busy} aria-busy={busy} aria-describedby={warningId}
+              onClick={() => void retire(name.behaviour_key, shownAs(name))}>Yes, retire it</button>
+            <button ref={keepButton} type="button" className="btn btn--tap btn--ghost" disabled={busy} aria-describedby={warningId}
+              onClick={() => { focusNext.current = 'trigger'; setAsking(''); }}>Keep it</button>
           </div>
         </div>
       ) : null}
-      <p role="status">{stale ? '' : said.words}</p>
+      <p ref={status} role="status" tabIndex={-1}>{gone ? '' : named}</p>
     </div>
   );
 }
