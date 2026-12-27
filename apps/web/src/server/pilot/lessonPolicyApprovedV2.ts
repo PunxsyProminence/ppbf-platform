@@ -1,5 +1,5 @@
 import type { Citation } from './learningPolicies';
-import { APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1 } from './learningPolicyApprovedV1';
+import { APPROVED_ATHLETE_LESSON_V1, APPROVED_CITATIONS_V1, deepFreeze } from './learningPolicyApprovedV1';
 import type { ApprovedLessonPolicySet } from './lessonPolicyConverter';
 
 // The v2 behaviour-lesson policy set (OD-2026-12-27-006, an AI call under
@@ -14,14 +14,6 @@ import type { ApprovedLessonPolicySet } from './lessonPolicyConverter';
 // Before the values may judge a lesson, everything that decision leaves to the
 // evaluator must be built (SHADOW_LESSON_BAR_V2.md section 9 lists it). Nothing
 // in the app calls the lesson engine yet.
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const inner of Object.values(value as object)) deepFreeze(inner);
-  }
-  return value;
-}
 
 export const APPROVED_LESSON_POLICY_V2: ApprovedLessonPolicySet = deepFreeze({
   bar: APPROVED_ATHLETE_LESSON_V1,

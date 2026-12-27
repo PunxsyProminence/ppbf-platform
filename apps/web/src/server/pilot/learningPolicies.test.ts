@@ -209,6 +209,19 @@ describe('a bar is exactly its kind\'s shape', () => {
   });
 });
 
+test('the approved v1 bars and sources are frozen where they are declared, at every depth', () => {
+  jest.isolateModules(() => {
+    // Loaded on its own: no other module has had the chance to freeze it.
+    const alone = jest.requireActual<Record<string, unknown>>('./learningPolicyApprovedV1');
+    const open = (value: unknown, at: string): string[] => (value && typeof value === 'object' ? [
+      ...(Object.isFrozen(value) ? [] : [at]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${at}.${key}`)),
+    ] : []);
+    const bars = Object.entries(alone).filter(([name]) => name.startsWith('APPROVED_'));
+    expect(bars).toHaveLength(4);
+    expect(bars.flatMap(([name, value]) => open(value, name))).toEqual([]);
+  });
+});
+
 describe('only the approved bar and sources can be put in force (OD-2026-10-18-003)', () => {
   test('the approved bar and sources of each kind pass, as a client would send them', () => {
     expect(() => assertApprovedBar('pattern_formation', clone(APPROVED_PATTERN_FORMATION_V1), citationsFrom(clone(APPROVED_CITATIONS_V1.pattern_formation)))).not.toThrow();

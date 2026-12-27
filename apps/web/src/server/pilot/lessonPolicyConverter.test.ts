@@ -156,7 +156,14 @@ describe('convertLessonBar', () => {
       .toEqual({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [] });
   });
 
+  it('refuses the v2 set with another retention window, named by the bar it disagrees with', () => {
+    expect(convertLessonBar(v2({ engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, retentionWindowDays: 2 } })))
+      .toMatchObject({ state: 'refused', reasons: ['RETENTION_WINDOW_DISAGREES_WITH_DELAYED_PROBE'] });
+  });
+
   it('refuses the v2 fields on any other bar', () => {
+    const effectRule = { ...APPROVED_ATHLETE_LESSON_V1.effectRule, shiftSd: 0.2 };
+    expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, effectRule } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
     expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, afterPoints: 6 } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
   });
 

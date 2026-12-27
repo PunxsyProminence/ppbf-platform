@@ -147,3 +147,15 @@ export const APPROVED_CITATIONS_V1 = {
     },
   ],
 } satisfies Record<string, Citation[]>;
+
+export function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value as object)) deepFreeze(inner);
+  }
+  return value;
+}
+
+// Frozen where they are declared, so nothing can change an approved number at
+// run time, whichever module loads first. The v2 lesson set holds the v1 lesson bar.
+deepFreeze([APPROVED_PATTERN_FORMATION_V1, APPROVED_ATHLETE_LESSON_V1, APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_CITATIONS_V1]);

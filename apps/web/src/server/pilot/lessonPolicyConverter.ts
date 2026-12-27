@@ -53,11 +53,12 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
 
 /**
  * The complete policies a gym admin may ratify: the bar and its engine fields
- * together. One today, the v2 set. Adding an entry is an AI call two reviewers
- * agree on (OD-2026-12-20-003), recorded in OWNER_DECISIONS.md first; the v2 set
+ * together. One today, the v2 set. Adding an entry takes the owner's decision, or
+ * an AI call two reviewers agree on (OD-2026-12-20-003), recorded in OWNER_DECISIONS.md first; the v2 set
  * is OD-2026-12-27-006. The v2 gap-outcome values (OD-2026-12-23-001) and item
  * 8b's plain-series 0.88/0.2 are not entries. Any other bar or fields are
- * refused with ENGINE_FIELDS_NOT_APPROVED. Deeply frozen: it cannot be changed
+ * refused: ENGINE_FIELDS_NOT_APPROVED, unless an earlier check already names why.
+ * Deeply frozen: it cannot be changed
  * at runtime. Tests of other values use `convertLessonBarWith`.
  */
 export interface ApprovedLessonPolicySet {
