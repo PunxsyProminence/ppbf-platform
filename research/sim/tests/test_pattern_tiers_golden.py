@@ -163,3 +163,5 @@ def test_the_steps_that_take_a_bar_themselves_refuse_a_part_too():
         twin.assess_pair_calibration([], {"minimumPairedJudgments": 30.5})
     with pytest.raises(ValueError, match="whole number"):
         twin.pattern_window_phase({"currentWithinDays": 84.5}, "2026-05-22T22:00:00.000Z")
+    with pytest.raises(ValueError, match="at least 1: 0"):
+        twin.pattern_window_phase({"currentWithinDays": 0}, "2026-05-22T22:00:00.000Z")
