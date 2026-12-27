@@ -41,6 +41,7 @@ A miss is reported as a finding. The scripts, seeds and bars are not changed to 
 | FAKE-N1 | no records at all | silent on every day |
 
 Not every one of the 200 gyms is expected to show this: misread taps and random check-in days differ from gym to gym.
+There is no pass mark for these misses. The page gives how many gyms showed each script. Only the two alarms below must be 0.
 
 ## The checks
 
@@ -50,13 +51,13 @@ uses none of the copies of the app's code. Each row gets one word:
 | Check | Meaning |
 |---|---|
 | enough on file | an answer or a card, and the counter agrees |
-| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar, or a gap already open |
+| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar, a gap already open, or a card raised on soreness and not energy |
 | ruling C | the gap outcome has its 5 readings on each side, and the statistical rule itself gives no verdict |
 | no card called for | load can be compared, and it did not jump |
 | off by design | not judged: the lesson step, where the app allows no answer. The trace shows the fault rate a session beside it |
 | not judged | no gap to follow |
 | THIN EVIDENCE | an answer the counter does not support. **Must be 0** |
-| UNEXPLAINED SILENCE | no answer, a lower tier or no card, and the counter finds nothing missing. **Must be 0** |
+| UNEXPLAINED SILENCE | no answer, a lower tier or no card, and the counter finds nothing missing; or the two disagree on whether load can be compared. **Must be 0** |
 
 For the gap outcome the counter checks the number of readings only. It does not check a verdict, or ruling C's silence.
 It does not compare its reason for a silence with the copy's reason.
@@ -109,4 +110,6 @@ python -I research/sim/replay.py benchmark
 python -I research/sim/replay.py
 ```
 
-App Overwatch runs both. A second run writes over the first. The benchmark may lower 200 before the run, never after.
+App Overwatch runs both. A second run writes over the first. The benchmark only says how long the run takes. The number of gyms is final: 200, and
+200 is also the floor. A run with fewer is not the registered run.
+Gym number 0 to 199 has the seed `derive_seed(2026122631, "gym", number)` (`ppbf_sim/synth.py`).

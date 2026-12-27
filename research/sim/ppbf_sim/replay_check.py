@@ -28,6 +28,7 @@ def checked_coaches(taps, day, bars) -> set:
     """The coach pairs that count on this day, from every tap of the gym so far."""
     if bars is None:
         return set()
+    taps = [t for t in taps if t["day"] <= day]
     bar, first = bars["observer_calibration"], day - bars["pattern_formation"]["currentWithinDays"]
     chances: dict = {}
     for t in taps:
@@ -50,7 +51,7 @@ def tier(taps, day, bars, good) -> dict:
     trusted = {coach for pair in good for coach in pair}
     chances: dict = {}
     for t in taps:
-        if t["day"] >= day - bar["currentWithinDays"]:
+        if day - bar["currentWithinDays"] <= t["day"] <= day:
             chances.setdefault((t["day"], t["episode_id"]), []).append(t)
     counted, held, disputed = [], 0, 0
     for _, answers in sorted(chances.items()):
@@ -128,7 +129,7 @@ def suggestion(sessions, check_ins, day) -> dict:
     return {"card": "load_up_wellness_down" if fell else "load_jumped", "why": [], "worse": fell}
 
 
-def gap_readings(check_ins, confirmed, started) -> tuple:
-    """How many check-ins the did-it-work question has on each side of the day the work started, up to 5."""
+def gap_readings(check_ins, confirmed, started, day) -> tuple:
+    """How many check-ins so far the did-it-work question has on each side of the day the work started, up to 5."""
     before = [d for d, _ in check_ins if d < started and not confirmed - 6 <= d <= confirmed]
-    return min(5, len(before)), min(5, len([d for d, _ in check_ins if d > started]))
+    return min(5, len(before)), min(5, len([d for d, _ in check_ins if started < d <= day]))

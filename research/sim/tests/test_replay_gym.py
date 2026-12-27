@@ -208,7 +208,17 @@ def test_a_card_counts_by_hand(sessions, check_ins, card, why):
 
 def test_gap_readings_leave_out_the_week_that_fired_and_the_day_the_work_started():
     days = [(d, {}) for d in (10, 12, 13, 14, 20, 21, 22, 23, 24, 25)]
-    assert replay_check.gap_readings(days, 20, 23) == (5, 2)  # days 10, 12, 13, 21 and 22; then 24 and 25
-    assert replay_check.gap_readings([(22, {}), (23, {})], 10, 23) == (1, 0)
+    assert replay_check.gap_readings(days, 20, 23, 25) == (5, 2)  # days 10, 12, 13, 21 and 22; then 24 and 25
+    assert replay_check.gap_readings([(22, {}), (23, {})], 10, 23, 25) == (1, 0)
     edge = [(d, {}) for d in (13, 14, 20)]
-    assert replay_check.gap_readings(edge, 20, 23) == (1, 0)  # the week is days 14 to 20
+    assert replay_check.gap_readings(edge, 20, 23, 25) == (1, 0)  # the week is days 14 to 20
+
+
+def test_the_counter_leaves_out_later_records_by_itself():
+    future = [t for t in paired() if t["day"] > 1]
+    assert replay_check.checked_coaches(future, 1, BARS) == set()
+    assert replay_check.tier([t for t in emerging() if t["day"] > 1], 1, BARS, PAIR)["tier"] is None
+    assert replay_check.checked_coaches(paired(), 30, BARS) and not replay_check.checked_coaches(paired(), 29, BARS)
+    assert replay_check.tier(emerging(), 8, BARS, PAIR)["tier"] == "emerging" and replay_check.tier(emerging(), 7, BARS, PAIR)["tier"] is None
+    assert replay_check.suggestion(month(week(29, 6, 300)), [], 28)["card"] is None
+    assert [replay_check.gap_readings([(d, {}) for d in (24, 25)], 20, 23, day) for day in (23, 24, 25)] == [(0, 0), (0, 1), (0, 2)]
