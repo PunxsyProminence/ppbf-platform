@@ -10,7 +10,7 @@ export const NAME_FOR_FAMILIES_MAX = 80;
  * The words of a name as compared: lower case, no accents, apostrophes, hyphens
  * or joiners ("O\u2019Brien" is "obrien").
  */
-const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
+const SUFFIXES = new Set(['jr', 'junior', 'sr', 'senior', 'ii', 'iii', 'iv']);
 const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
   .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -28,8 +28,10 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * one-word record is a whole name. Without a comma, a record that ends in one
  * letter ("Rowan S.") is read as a first name and an initial, and may be used.
  *
- * A guard against a slip, not a proof. It does not catch an email with no dot
- * between the names, a last word that is one letter ("Malcolm X", "Rowan
+ * A guard against a slip, not a proof; showsLastName adds to it. Neither catches
+ * the first word of a last name written as two ("Rowan Sampleton Kay", "Rowan De
+ * La Cruz"), names joined up ("RoSampleton S."), an email whose first two words
+ * are not the two names, a last word that is one letter ("Malcolm X", "Rowan
  * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
@@ -70,7 +72,7 @@ export function isFirstNameAndInitial(typed: string): boolean {
 }
 
 /** A word as compared, whole and by its hyphen parts, initials left out. */
-const comparedForms = (word: string) => [word, ...word.split('-')]
+const comparedForms = (word: string) => [word, ...word.split(/[-\u2010-\u2015/]/)]
   .map((part) => allWords(part).join('')).filter((form) => form && !isInitial(form));
 
 /**
