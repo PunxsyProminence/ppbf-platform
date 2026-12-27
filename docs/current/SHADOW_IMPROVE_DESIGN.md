@@ -230,7 +230,7 @@ Even then most real differences will not show. By arithmetic, with independent r
 - Drills with no skill code cannot be matched. The screen gives the count and links to the full list. Until more are coded, that count will be large. Secondary skills add almost nothing yet: the seed file has one.
 - **Energy has no skill code.** For an energy target the matched list is empty and says so. The coach uses the full list, and the work can still be recorded as an episode.
 - **The nutrition pointer is the same at every age**, following the owner's "Like adults". It speaks only when logged intake is below the coach's target, so it never suggests eating less, to anyone. The rule behind it is off until the coach also sets a day count, and it needs a low end to the target. The wording is about the log: "Logged energy was below the target on N of the last 7 days. Food may not all be logged." For a minor, the coach-set limits are asked for first, as for every option (section 6).
-- **A weight-cut plan is not an option here, for any athlete.** Plans, the youth margins and their checks belong to NUTRI-2 (N2-9b for under-18s). The pointer still shows during a plan, because a shortfall during a cut is what a coach most needs to see. Beside it stand the date the target was set and the plan's status: a link to the active plan, "no active plan", or "plan status could not be read". Today the status is always unknown, because no reader for plans exists yet (`pilot/nutritionRecoveryRules.ts:38`). NUTRI-2's own coach alerts are not changed.
+- **A weight-cut plan is not an option here, for any athlete.** Plans, the youth margins and their checks belong to NUTRI-2 (N2-9b for under-18s). The pointer still shows during a plan, because a shortfall during a cut is what a coach most needs to see. Beside it stand the date the target was set and the plan's status: a link to the active plan, "no active plan", or "plan status could not be read". When both dates are known and the target is older than the plan, it adds "This target was set before the current plan." Today the status is always unknown, because no reader for plans exists yet (`pilot/nutritionRecoveryRules.ts:38`). NUTRI-2's own coach alerts are not changed.
 
 **2. Check limits** (section 6).
 
@@ -459,7 +459,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. The other thirteen votes did not change. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
@@ -476,7 +476,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 11 | An option past a limit | Out of the ordering, named with its limit, open to the coach / left out with a count / ordered with a warning | Agree | Agree |
 | 12 | An active hold | Warn, keep the list, drop only the next-step prompt / draft nothing | Agree | Agree |
 | 13 | "After" starts | At the last delivered session / at the first, as the gap verdict does | Agree | Agree |
-| 14 | The nutrition pointer | Only below a coach's target, at every age, shown with the plan's status during a weight-cut plan / silent during a plan / also above a target / adults only | Pending | Pending |
+| 14 | The nutrition pointer | Only below a coach's target, at every age, shown with the plan's status during a weight-cut plan / silent during a plan / also above a target / adults only | Agree | Agree |
 
 ### 11.3 Outside sources to check: all UNVERIFIED
 
