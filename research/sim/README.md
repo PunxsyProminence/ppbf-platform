@@ -295,10 +295,22 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
 
-**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
-pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
-make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+## Item 8e: can a gym's own records tell K?
 
-## Still to come
+`ppbf_sim/run_e.py` makes gyms with a known K, the weight of the gym prior in the recurrence model ("Buhlmann k"), and
+sees how well two estimators find it from the counts, and what a wrong K costs. `ppbf_sim/report_8e.py` holds the rule
+that picks one and writes the tables.
 
-Buhlmann k recovery, the last part of item 8.
+```sh
+python -I research/sim/item8e.py benchmark --processes 1,6,12
+python -I research/sim/item8e.py explore --processes 12
+python -I research/sim/item8e.py select                    # after exploration.json is committed
+python -I research/sim/item8e.py confirm --processes 12   # once, after selection.json is committed too
+python -I research/sim/item8e.py report
+```
+
+Seeds, cells, the rule and the policies it covers were fixed before any run in `results/item8e/PREREGISTRATION.md`.
+
+**For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
+command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
+changed. So make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
