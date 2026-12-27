@@ -16,15 +16,14 @@ import type {
 // Row ids (P1-P6, W1-W6, R1-R4, C1-C5) are the report's section 1 table.
 //
 // NOTHING HERE IS IN FORCE. These are the payloads a gym admin ratifies through
-// /api/pilot/admin/learning-policies, but for the lesson bar, which is ratified
-// only inside the v2 set (lessonPolicyApprovedV2.ts); until then the evaluators
-// read no bar and abstain. The report is a RESEARCH DRAFT: the citations below name what each
-// number leans on, and no study figure may be quoted in app copy without
-// re-opening the source (report section 9). W5 (smallest detectable change on a
-// scored measure) is not here: behaviour reports are present/absent only
-// (pilot.behaviour_observations.polarity); it belongs with the first scored
-// measure. W7 (across athletes) is not here either: a lesson about one athlete
-// never generalizes by itself (patterns/lessons.ts assertLessonIsNotMethodology).
+// /api/pilot/admin/learning-policies, but for the lesson bar, which is ratified only
+// inside the v2 set (lessonPolicyApprovedV2.ts); until then the evaluators read no bar and
+// abstain. The report is a RESEARCH DRAFT: the citations below name what each number leans
+// on, and no study figure may be quoted in app copy without re-opening the source (report
+// section 9). W5 (smallest detectable change on a scored measure) is not here: behaviour
+// reports are present/absent only (pilot.behaviour_observations.polarity); it belongs with
+// the first scored measure. W7 (across athletes) is not here either: a lesson about one
+// athlete never generalizes by itself (patterns/lessons.ts assertLessonIsNotMethodology).
 
 export const APPROVED_PATTERN_FORMATION_V1: PatternFormationBar = {
   currentWithinDays: 84, // P4: evidence older than 12 weeks drops out of "current"

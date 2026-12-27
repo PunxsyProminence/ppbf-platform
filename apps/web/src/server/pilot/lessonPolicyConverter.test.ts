@@ -90,6 +90,22 @@ describe('the production registry', () => {
     expect([...seen]).toEqual(['refused', 'converted']);
   });
 
+  it('the bar\'s own numbers come from the approved set too, not from a bar that changes between reads', () => {
+    const seen = new Set<string>();
+    for (let honest = 0; honest <= 30; honest += 1) {
+      let reads = 0;
+      const bar = { ...APPROVED_LESSON_POLICY_V2.bar };
+      Object.defineProperty(bar, 'baselinePoints', { enumerable: true, get: () => { reads += 1; return reads <= honest ? 5 : 4; } });
+      const conversion = convertLessonBar({
+        policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+        bar, engineFields: APPROVED_LESSON_POLICY_V2.engineFields,
+      });
+      seen.add(conversion.state);
+      if (conversion.state === 'converted') expect(conversion.policies.behaviourLesson.verdictPolicy.minimumBaselineObservations).toBe(5);
+    }
+    expect([...seen]).toEqual(['refused', 'converted']);
+  });
+
   it('who signed it is read once: a value that throws or changes later cannot get past the check', () => {
     let reads = 0;
     const input = {

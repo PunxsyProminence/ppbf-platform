@@ -267,7 +267,7 @@ function LearningBars() {
                     : 'Not in force'}
                 </p>
               )}
-              {bar.waits && <p className="t-body mt-[var(--s2)]">{bar.waits}</p>}
+              {bar.waits && !inForce && <p className="t-body mt-[var(--s2)]">{bar.waits}</p>}
               <ul className="t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>

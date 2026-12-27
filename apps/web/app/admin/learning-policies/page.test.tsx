@@ -328,6 +328,8 @@ describe('the lesson bar', () => {
     const region = await waitFor(() => lessonSection());
     await waitFor(() => expect(within(region).getByText(/In force: version 1/)).toBeInTheDocument());
     expect(within(region).queryByRole('button', { name: /Put in force/ })).toBeNull();
+    // It no longer waits to be put in force, so the card does not say so.
+    expect(within(region).queryByText(/It waits for the lesson evaluator/)).toBeNull();
   });
 
   test.each([['a v1 lesson bar', APPROVED_LESSON_POLICY_V2.bar], ['no parameters', null],
