@@ -24,6 +24,25 @@ export interface ClearanceReading {
   expired_at: string | null;
   // The end date of a clearance still in force: when to ask the route again.
   ends_at: string | null;
+  // When the database evaluated this answer (the route's `evaluatedAt`), for ordering answers; null when the answer
+  // did not say. Athlete Safety orders by it; the Clearance Board does not.
+  evaluated_at?: string | null;
+  // Set when the server refused the read (401, 403), always with 'unavailable'. Athlete Safety takes medical information
+  // down on it; the Clearance Board does not look at it.
+  refused?: 'signed_out' | 'not_allowed';
+}
+
+/* The one form the route sends: UTC, six decimals. Same width every time, so two of them compare as text to the
+   microsecond, which a Date (milliseconds) would lose. Anything else is no time, and so is a date or a time of day that
+   does not exist: as text, month 99 is later than every real answer. Date moves 30 February and 24:00 on to another
+   day, so what it gives back is compared. */
+const EVALUATED_AT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.\d{6}Z$/;
+
+function evaluatedAt(value: unknown): string | null {
+  const second = typeof value === 'string' ? EVALUATED_AT.exec(value)?.[1] : undefined;
+  if (!second) return null;
+  const read = new Date(`${second}Z`);
+  return !Number.isNaN(read.getTime()) && read.toISOString().startsWith(second) ? (value as string) : null;
 }
 
 const CLEARANCE_VALUES: ReadonlySet<string> = new Set(['cleared', 'restricted', 'not_cleared', 'pending']);
@@ -67,12 +86,15 @@ export async function readClearance(athleteId: string): Promise<ClearanceReading
       `${apiBase()}/api/pilot/shadow/medical-status?athleteId=${encodeURIComponent(athleteId)}`,
       { method: 'GET', credentials: 'include' },
     );
+    if (statusRes.status === 401) return { ...CLEARANCE_UNREAD, refused: 'signed_out' };
+    if (statusRes.status === 403) return { ...CLEARANCE_UNREAD, refused: 'not_allowed' };
     if (!statusRes.ok) return CLEARANCE_UNREAD;
-    const payload = (await statusRes.json()) as { ok?: unknown; status?: unknown; effectiveStatus?: unknown } | null;
+    const payload = (await statusRes.json()) as { ok?: unknown; status?: unknown; effectiveStatus?: unknown; evaluatedAt?: unknown } | null;
     if (!payload || payload.ok !== true || !('status' in payload)) return CLEARANCE_UNREAD;
+    const evaluated_at = evaluatedAt(payload.evaluatedAt);
     const effective = payload.effectiveStatus;
     if (payload.status === null) {
-      return effective === 'no_record' ? { ...CLEARANCE_UNREAD, clearance: null } : CLEARANCE_UNREAD;
+      return effective === 'no_record' ? { ...CLEARANCE_UNREAD, clearance: null, evaluated_at } : CLEARANCE_UNREAD;
     }
     if (!isClearanceRow(payload.status, athleteId)) return CLEARANCE_UNREAD;
     const stored = payload.status;
@@ -84,10 +106,11 @@ export async function readClearance(athleteId: string): Promise<ClearanceReading
         effective_at: stored.effective_at,
         expired_at: null,
         ends_at: stored.status === 'cleared' ? endDate : null,
+        evaluated_at,
       };
     }
     if (stored.status === 'cleared' && effective === 'cleared_expired') {
-      return { clearance: 'cleared_expired', effective_at: null, expired_at: endDate, ends_at: null };
+      return { clearance: 'cleared_expired', effective_at: null, expired_at: endDate, ends_at: null, evaluated_at };
     }
     return CLEARANCE_UNREAD;
   } catch {

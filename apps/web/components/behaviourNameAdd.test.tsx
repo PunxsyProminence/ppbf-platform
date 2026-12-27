@@ -41,7 +41,7 @@ function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list
       return answer;
     }
     if (call.url === KEYS) return saved && list ? list() : respond({ ok: true, keys: saved ? [...names, NEW] : names, skillCodes });
-    if (call.url === `${WINDOWS}?sessionRunId=run-1`) return respond({ ok: true, windows: [] });
+    if (call.url === `${WINDOWS}?open=gym`) return respond({ ok: true, windows: [] });
     if (call.url === WINDOWS && call.method === 'POST') return respond({ ok: true, window: ROW }, 201);
     if (call.url === `${WINDOWS}/win-1`) return respond({ ok: true, window: ROW, currentChance: 1, myTaps: [] });
     throw new Error(`unexpected ${call.method} ${call.url}`);
@@ -235,7 +235,7 @@ test.each([
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === KEYS) return respond({ ok: true, keys: twins, skillCodes: [] });
-    if (url === `${WINDOWS}?sessionRunId=run-1`) return respond({ ok: true, windows: [row] });
+    if (url === `${WINDOWS}?open=gym`) return respond({ ok: true, windows: [row] });
     if (url === WINDOWS && init?.method === 'POST') {
       sent.push(JSON.parse(String(init.body)).behaviourKey);
       return respond({ ok: true, window: row }, 201);
@@ -260,7 +260,7 @@ test.each([
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === KEYS) return Promise.resolve(respond({ ok: true, keys: [OLD], skillCodes: ['SK-JAB-01'] }));
-    if (url === `${WINDOWS}?sessionRunId=run-1`) return Promise.resolve(respond({ ok: true, windows: [ROW] }));
+    if (url === `${WINDOWS}?open=gym`) return Promise.resolve(respond({ ok: true, windows: [ROW] }));
     if (url === WINDOWS && init?.method === 'POST') return Promise.resolve(respond({ ok: false, error: 'No.' }, 400));
     return new Promise<Response>(() => {});
   }) as unknown as typeof fetch;

@@ -435,7 +435,7 @@ export default function SetupWizard() {
                 <li><strong>1. Invite the gym admin as an Entra guest</strong> if their email is outside your Microsoft tenant — they cannot sign in until you do</li>
                 <li><strong>2. Have them sign in with Microsoft</strong> and open People to add their coaches</li>
                 {/* Step 3 told the admin to hand out "the starting PIN". There
-                    is no starting PIN: createAthleteAccount inserts pin_hash
+                    is no starting PIN: provisionAthleteActivation inserts pin_hash
                     null, so a new athlete holds no credential at all until an
                     activation code is issued and redeemed. An admin following
                     this guide had nothing to hand out and no step telling them

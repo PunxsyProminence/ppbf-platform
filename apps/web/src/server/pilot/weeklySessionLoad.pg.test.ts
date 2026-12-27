@@ -506,3 +506,153 @@ describe('getWeeklyLoadCoverage on real rows (lane R6-b2)', () => {
     ]);
   });
 });
+
+// ── Golden file for the simulation lane (research/sim/ppbf_sim/day_windows.py) ──
+// The queries above have no pure half a unit suite could run, so their answers on made-up records
+// are written here, by the real SQL, and the Python copy is held to them. Regenerate after a
+// deliberate change to a query:
+//   PPBF_WRITE_GOLDEN=1 npm run test:migrations:weekly-session-load
+// then run `python3 -m pytest research/sim` and commit both.
+const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/load_windows.json');
+const FAKE_ATHLETES = ['FAKE-A1', 'FAKE-A2', 'FAKE-A3'];
+
+/** The gym day at `asOf`, by the server, and a day `n` before it. */
+async function goldenDays(asOf: string) {
+  const { rows: [row] } = await client.query<{ day: string }>(
+    `select ($1::timestamptz at time zone 'America/New_York')::date::text as day`, [asOf],
+  );
+  const base = Date.parse(`${row.day}T00:00:00Z`);
+  return { gymToday: row.day, before: (n: number) => new Date(base - n * 86_400_000).toISOString().slice(0, 10) };
+}
+
+async function addFakeAthletes() {
+  for (const athleteId of FAKE_ATHLETES) {
+    await client.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, $2, '2000-01-01', '75', 'active', 'contact', true, $3, now(), now())`,
+      [ORG_ID, athleteId, COACH_ID],
+    );
+  }
+}
+
+async function expectGolden(cases: readonly unknown[], sources: readonly string[], generatedBy: string) {
+  const text = `${JSON.stringify({
+    schema: 1,
+    sources,
+    generatedBy,
+    note: 'Synthetic parity fixtures: made-up records read by the real SQL. No value is a ratified threshold.',
+    tolerance: { relative: 0, absolute: 0 },
+    cases,
+  }, null, 1)}\n`;
+  const committed = await fs.readFile(GOLDEN_FILE, 'utf8').then((file) => file.replace(/\r\n/g, '\n'), () => '');
+  // Read before anything is written, and never written in CI, as readersGolden.test.ts does.
+  if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) {
+    await fs.writeFile(GOLDEN_FILE, text);
+    return;
+  }
+  expect(committed).toBe(text);
+}
+
+// Noon; a gym evening already tomorrow in UTC; and each side of midnight around both clock changes.
+const GOLDEN_INSTANTS = [
+  ['noon', '2025-01-15T17:00:00.000Z'],
+  ['evening', '2025-01-16T03:30:00.000Z'],
+  ['before-spring-midnight', '2025-03-09T04:59:59.999Z'],
+  ['spring-midnight', '2025-03-09T05:00:00.000Z'],
+  ['before-first-summer-midnight', '2025-03-10T03:59:59.999Z'],
+  ['first-summer-midnight', '2025-03-10T04:00:00.000Z'],
+  ['before-autumn-midnight', '2025-11-02T03:59:59.999Z'],
+  ['autumn-midnight', '2025-11-02T04:00:00.000Z'],
+  ['before-first-winter-midnight', '2025-11-03T04:59:59.999Z'],
+  ['first-winter-midnight', '2025-11-03T05:00:00.000Z'],
+  // Another year: the clock changes on March 14 and November 7, not on 2025's dates.
+  ['winter-in-2027', '2027-03-12T04:30:00.000Z'],
+  ['summer-in-2027', '2027-11-05T04:30:00.000Z'],
+] as const;
+
+type SessionSpec = readonly [athlete: number, daysBack: number, rpe: number | null, minutes: number | null, method?: string, completed?: boolean];
+type RegisterSpec = readonly [athlete: number, daysBack: number, status: string];
+type MarkSpec = readonly [athlete: number, firstBack: number, lastBack: number, cleared?: boolean];
+interface LoadCase {
+  id: string; covers: string; asOf: string; ask: number[];
+  sessions?: SessionSpec[]; register?: RegisterSpec[]; marks?: MarkSpec[];
+}
+
+const NOON = GOLDEN_INSTANTS[0][1];
+// Every day from tomorrow to 36 days back, each with minutes of its own, so a session in the wrong week shows.
+const EVERY_DAY: SessionSpec[] = Array.from({ length: 38 }, (_, i) => [0, i - 1, (i % 9) + 1, 20 + i]);
+const LOAD_CASES: LoadCase[] = [
+  ...GOLDEN_INSTANTS.map(([name, asOf]) => ({
+    id: `every-day-${name}`, covers: 'the edges of weeks 0 to 4, future and day 35 left out', asOf, ask: [0], sessions: EVERY_DAY,
+  })),
+  {
+    id: 'what-is-rated', covers: 'only a self-report with minutes is load; the others are attended, unrated', asOf: NOON, ask: [0],
+    sessions: [[0, 1, 5, 60], [0, 2, 8, 90, 'UNKNOWN'], [0, 3, 6, null], [0, 4, null, 45], [0, 5, null, null], [0, 8, 6.5, 50], [0, 9, 7, 45, 'UNKNOWN']],
+  },
+  {
+    id: 'tenths-on-the-line', covers: 'ratings in tenths add up exactly: 126 against a usual 63 is a ratio of 2.0', asOf: NOON, ask: [0, 1],
+    sessions: [[0, 1, 1.4, 90], [0, 8, 1, 63], [0, 15, 1, 63], [0, 22, 1, 63], [1, 1, 0.1, 3], [1, 2, 0.7, 11], [1, 3, 2.3, 37], [1, 9, 8.6, 95]],
+  },
+  {
+    id: 'two-a-day', covers: 'two sessions on a day are two sessions', asOf: NOON, ask: [0],
+    sessions: [[0, 2, 5, 60], [0, 2, 4, 30], [0, 2, null, null], [0, 13, 3, 40], [0, 14, 3, 41]],
+  },
+  {
+    id: 'open-today', covers: 'open today and rated: load counts it, coverage does not yet', asOf: NOON, ask: [0],
+    sessions: [[0, 0, 6, 60, undefined, false], [0, 1, 6, 60, undefined, false], [0, 2, null, null, undefined, false]],
+  },
+  {
+    id: 'open-today-beside-finished', covers: 'the finished one of two sessions today counts', asOf: NOON, ask: [0],
+    sessions: [[0, 0, null, null, undefined, false], [0, 0, 5, 30]],
+  },
+  {
+    id: 'open-today-and-present', covers: 'a register mark does not add back a session still open today', asOf: NOON, ask: [0],
+    sessions: [[0, 0, null, null, undefined, false], [0, 3, 5, 30]], register: [[0, 0, 'present']],
+  },
+  {
+    id: 'register-days', covers: 'a present day with no session is one attended; absent and excused are not; the window edges', asOf: NOON, ask: [0],
+    sessions: [[0, 2, 5, 60]],
+    register: [[0, -1, 'present'], [0, 0, 'present'], [0, 2, 'present'], [0, 3, 'absent'], [0, 4, 'excused'], [0, 7, 'present'], [0, 34, 'present'], [0, 35, 'present']],
+  },
+  {
+    id: 'rest-marks', covers: 'marked days by week: overlap once, cleared not at all, longer than the window, ahead of today', asOf: NOON, ask: [0],
+    marks: [[0, 20, 7], [0, 8, 5], [0, 4, 3, true], [0, 40, 33], [0, 1, -4], [0, -2, -5]],
+  },
+  {
+    id: 'rest-mark-on-a-trained-week', covers: 'a mark does not hide sessions', asOf: NOON, ask: [0], sessions: [[0, 2, 6, 60]], marks: [[0, 6, 0]],
+  },
+  { id: 'nothing-at-all', covers: 'no load row, and five coverage rows of zeros', asOf: NOON, ask: [0] },
+  {
+    id: 'only-those-asked', covers: 'an athlete not asked for is left out of all three records', asOf: NOON, ask: [2, 0],
+    sessions: [[0, 1, 5, 60], [1, 1, 9, 100]], register: [[1, 3, 'present'], [2, 3, 'present']], marks: [[1, 13, 7], [2, 13, 7]],
+  },
+];
+
+test('the committed golden file holds what the two load reads answer', async () => {
+  await addFakeAthletes();
+  const cases = [];
+  for (const spec of LOAD_CASES) {
+    const { gymToday, before } = await goldenDays(spec.asOf);
+    const sessions = (spec.sessions ?? []).map(([athlete, back, rpe, minutes, method, completed]) => ({
+      athlete_id: FAKE_ATHLETES[athlete], date: before(back), rpe, minutes,
+      method: method ?? (rpe === null ? 'UNKNOWN' : SELF_REPORT), completed: completed ?? true,
+    }));
+    const register = (spec.register ?? []).map(([athlete, back, status]) => ({ athlete_id: FAKE_ATHLETES[athlete], date: before(back), status }));
+    const marks = (spec.marks ?? []).map(([athlete, first, last, cleared]) => ({
+      athlete_id: FAKE_ATHLETES[athlete], first_day: before(first), last_day: before(last), cleared: cleared ?? false,
+    }));
+    const ask = spec.ask.map((athlete) => FAKE_ATHLETES[athlete]);
+    const byAskThenWeek = (left: { athlete_id: string; week_index: number }, right: { athlete_id: string; week_index: number }) => (
+      ask.indexOf(left.athlete_id) - ask.indexOf(right.athlete_id) || left.week_index - right.week_index);
+    await client.query('begin');
+    for (const { athlete_id: athleteId, ...row } of sessions) await addSession({ athleteId, ...row });
+    for (const row of register) await addRegister(row.date, row.status, row.athlete_id);
+    for (const row of marks) await addMark(row.first_day, row.last_day, { cleared: row.cleared, athleteId: row.athlete_id });
+    const loads = (await getWeeklySessionLoads(ORG_ID, ask, new Date(spec.asOf))).sort(byAskThenWeek);
+    const coverage = (await getWeeklyLoadCoverage(ORG_ID, ask, new Date(spec.asOf))).sort(byAskThenWeek);
+    await client.query('rollback');
+    cases.push({ id: spec.id, covers: spec.covers, asOf: spec.asOf, gymToday, ask, sessions, register, marks, loads, coverage });
+  }
+  await expectGolden(cases, ['apps/web/src/server/pilot/weeklySessionLoad.ts'], 'apps/web/src/server/pilot/weeklySessionLoad.pg.test.ts');
+});

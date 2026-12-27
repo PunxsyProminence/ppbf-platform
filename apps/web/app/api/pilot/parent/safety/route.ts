@@ -109,9 +109,8 @@ async function athleteFacing(organizationId: string, hold: TrainingHoldRow): Pro
     // As in training-holds: a placer who resolves to nobody gets the existing
     // phrase, never the account id (often the login email).
     // Named by the family name reader (#1558 item three; OD-2026-10-06-025
-    // ruling 2): the staff name getSubjectIdentity gives staff screens falls
-    // back to the account id, or keeps the login's digits ("Mike1987"), and
-    // either is most of a login email. A deleted placer is the floor phrase.
+    // ruling 2): the staff name getSubjectIdentity gives staff screens keeps
+    // the login's digits ("Mike1987"), which is most of a login email. A deleted placer is the floor phrase.
     // By the placer's role (Codex on #1592): an organization admin is not
     // "Coach" to the family; see familyHoldPlacerName.
     placed_by_name: await familyHoldPlacerName(organizationId, hold.placed_by_account_id, hold.placed_by_role),

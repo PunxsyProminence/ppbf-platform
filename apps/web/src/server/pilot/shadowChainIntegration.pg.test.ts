@@ -11,8 +11,9 @@
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
  * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
- * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
+ * #2994 gave the start day its column and #3063 its write route and control (SIA-09). Their cases are ordinary assertions.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
+ * #3072 gave the intervention ledger the behaviour, the trained setting, the start time and the decision (SIA-05, SIA-19).
  *
  * A link that works has an ordinary assertion. A break the audit proved is named with its id (SIA-nn):
  *   "SIA-nn today"  pins what main does now, so the reason the next case fails has been watched;
@@ -25,8 +26,8 @@
  * a "fixture" case included, something else changed: read that first. If ONLY a "today" case goes red, main changed in
  * a way the expected failure could not recognise: read the change and rewrite the pair. A "today" case with no expected
  * failure beside it pins behaviour that is by ruling or by design, or whose fix no source read for the audit defines.
- * Neither case of a pair makes a record a later case stands on. Where a pair needs a record of its own, a case named
- * "fixture" makes it just before the pair (SIA-20): keep that case when the pair is converted. Cases run in file order
+ * Neither case of a pair makes a record a later case stands on. Where a case needs a record of its own, a case named
+ * "fixture" makes it just before: keep that case. Cases run in file order
  * on one record, so a case outside a pair may be what a later case stands on: rewrite such a case, do not delete it.
  * Missing callers, missing writers and missing screens are in shadowChainWiring.test.ts, which runs with `npm test`.
  *
@@ -35,9 +36,10 @@
  *
  * WHAT IS REAL AND WHAT IS NOT. The route handlers, the writers, the engines and the database are the real ones, and the
  * role, scope and Microsoft-session checks behind the sign-in run as written. Where a screen has the step, the request is
- * that screen's: its route, and the body its code sends when nothing optional is filled in. A second coach joins a
- * window as their own class screen does (a session of their own, the athlete marked here on it, then Open for the same
- * behaviour). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
+ * that screen's: its route, and the body its code sends when nothing optional is filled in, but for the intervention's
+ * behaviour, setting, start and decision, which are filled in because the lesson stage reads them, and the adherence,
+ * setting kind and notes of its close. A second coach joins a
+ * window from their own class screen with no session of their own: the gym's open windows, then Join (#3067). A behaviour name is added with the body the add-a-name control sends (components/BehaviourNameAdd.tsx, on
  * main since #3024, SIA-01; the control's own test pins that body). The names are added here before any class, where
  * the screen offers the control under a live session. Six kinds of request here are sent by no screen, each marked
  * where it is made: saving the ladder (SIA-02), the free-form report (SIA-26), the pattern read asked for no day (to
@@ -53,9 +55,9 @@
  *     own clock run as they are. So a class "on" an earlier day has that day only in its reports' observed time, which is
  *     all the tier engine reads; its session, presence mark and window rows carry the database's today. A session's
  *     date is in its request body, as the app sends it;
- *   - five values written by SQL, each marked at the statement: the ledger's two keys, which no writer sets, and its
- *     start time, which the route takes and no screen sends (SIA-05); and two drill assignments (SIA-13), written past
- *     the app's assign route because that route needs a library drill this fixture does not have;
+ *   - three rows written by SQL, each marked at the statement: the coach's decision an intervention names, which the
+ *     decision routes would write; and two drill assignments (SIA-13), written past the app's assign route because that
+ *     route needs a library drill this fixture does not have;
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
  *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
  *     cannot be called without one;
@@ -305,39 +307,29 @@ const markHere = (who: Who, runId: string) => call(who, postRunAthlete, `${RUNS}
 }, runContext(runId));
 
 /**
- * Another coach joins the class's windows the way their own class screen lets them (SIA-18): they start a "No class"
- * session of their own, mark the athlete here on it, and press Open for the same behaviour. The answer is the first
- * coach's window, which their screen then reads. Returns their own session's id.
+ * Another coach joins the class's windows from their own class screen (SIA-18, closed by #3067): with no session of
+ * their own they read the gym's open windows, and Join reads the window: where the count stands, and none of the
+ * other coach's taps.
  */
-async function joinFromOwnScreen(who: Who, live: LiveClass, plans: WindowPlan[], started?: (runId: string) => void): Promise<string> {
-  const ownRun = await call(who, postRun, RUNS, {});
-  expectStatus(ownRun, 201);
-  const ownRunId = (ownRun.json.run as { run_id: string }).run_id;
-  started?.(ownRunId);
-  expectStatus(await markHere(who, ownRunId), 200);
-  // The Join list their panel reads is their own session's, so it never shows the other coach's window.
-  expect(await call(who, getWindows, `${WINDOWS}?sessionRunId=${ownRunId}`)).toMatchObject({ status: 200, json: { windows: [] } });
+async function joinFromClassScreen(who: Who, live: LiveClass, plans: WindowPlan[]): Promise<void> {
+  const listed = await call(who, getWindows, `${WINDOWS}?open=gym`);
+  expectStatus(listed, 200);
+  const open = (listed.json.windows as { window_id: string }[]).map((window) => window.window_id);
   for (const [index, plan] of plans.entries()) {
     if (!plan.taps.some(({ by }) => by.includes(who))) continue;
-    const joined = await call(who, postWindow, WINDOWS, {
-      athleteId: ATHLETE, behaviourKey: plan.behaviourKey, sessionRunId: ownRunId, attemptContext: plan.setting, taskConstraint: 'controlled',
-      chances: plan.taps.length,
-    });
-    expectStatus(joined, 201);
-    expect(joined.json.window).toMatchObject({ window_id: live.windowIds[index], run_id: live.runId });
-    // The screen reads the window it was handed: where the count stands, and none of the other coach's taps.
+    expect(open).toContain(live.windowIds[index]);
     const read = await call(who, getWindow, `${WINDOWS}/${live.windowIds[index]}`, undefined, windowContext(live.windowIds[index]));
     expect(read).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
   }
-  return ownRunId;
 }
 
 /**
  * One class on one gym day, as the live-session screen runs it: coach A starts a plain session, marks the athlete here,
- * and opens one sampled window per behaviour; every other coach named joins from their own screen; each chance is tapped
- * by the coaches named; the windows are closed and the sessions finished. Every step is a request a screen sends. The
- * clock moves on a minute for each chance. If a step fails, the sessions are still finished before the failure is
- * passed on: a session left live would stop the next class from starting, and that failure would hide this one.
+ * and opens one sampled window per behaviour; every other coach named joins from their class screen, with no session of
+ * their own; each chance is tapped by the coaches named; the windows are closed and coach A's session finished. Every
+ * step is a request a screen sends. The clock moves on a minute for each chance. If a step fails, the session is still
+ * finished before the failure is passed on: a session left live would stop the next class from starting, and that
+ * failure would hide this one.
  */
 async function runClass(day: string, plans: WindowPlan[], startMinute = 0, whileOpen?: (live: LiveClass) => Promise<void>): Promise<LiveClass> {
   let minute = startMinute;
@@ -345,8 +337,6 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
     const started = await call('coach-a', postRun, RUNS, {});
     expectStatus(started, 201);
     const runId = (started.json.run as { run_id: string }).run_id;
-    // Every session this class starts, coach A's first; they are finished in reverse, coach A's last.
-    const sessions: [Who, string][] = [['coach-a', runId]];
     const windowIds: string[] = [];
     const live = { runId, windowIds };
     try {
@@ -361,7 +351,7 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
       }
       await whileOpen?.(live);
       const others = [...new Set(plans.flatMap((plan) => plan.taps.flatMap(({ by }) => by)))].filter((who) => who !== 'coach-a');
-      for (const who of others) await joinFromOwnScreen(who, live, plans, (ownRunId) => sessions.push([who, ownRunId]));
+      for (const who of others) await joinFromClassScreen(who, live, plans);
       for (const [index, plan] of plans.entries()) {
         for (const [chance, { polarity, by }] of plan.taps.entries()) {
           minute += 1;
@@ -371,10 +361,10 @@ async function runClass(day: string, plans: WindowPlan[], startMinute = 0, while
         expectStatus(await tap('coach-a', windowIds[index], { action: 'close' }), 200);
       }
     } catch (error) {
-      for (const [who, sessionId] of [...sessions].reverse()) await abandonRun(who, sessionId).catch(() => undefined);
+      await abandonRun('coach-a', runId).catch(() => undefined);
       throw error;
     }
-    for (const [who, sessionId] of [...sessions].reverse()) expectStatus(await finishRun(who, sessionId), 200);
+    expectStatus(await finishRun('coach-a', runId), 200);
     return live;
   });
 }
@@ -460,9 +450,9 @@ const EARLIER_ENERGY = [
 ];
 const THIS_WEEK_ENERGY = [{ day: -6, energy: 1 }, { day: -5, energy: 1 }, { day: -3, energy: 2 }, { day: -1, energy: 1 }];
 const TODAY_ENERGY = 2;
-// What the readings would be after the work began, filed on the five days after today. No reader of these exists on main
-// (SIA-11), and the U5 design's read leaves out days after the gym's today (7.1): on the day this file runs that read
-// would still answer "too few after points". The gap-outcome cases hand the adapter every stored row.
+// What the readings would be after the work began, filed on the five days after today. The U5 design's read (SIA-11)
+// leaves out days after the gym's today (7.1): on the day this file runs that read would still answer "too few after
+// points". The gap-outcome cases hand the adapter every stored row.
 const LATER_ENERGY = [{ day: 1, energy: 5 }, { day: 2, energy: 5 }, { day: 3, energy: 4 }, { day: 4, energy: 5 }, { day: 5, energy: 5 }];
 
 /** The athlete's own check-in through the route, on the gym day the clock stands at. */
@@ -581,32 +571,44 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(Object.values(behaviour)).size).toBe(3);
   });
 
-  test('SIA-18 today: a second coach reaches the first coach\'s window only through a session of their own; the Join list never shows it', async () => {
+  test('a second coach with no session of their own finds the first coach\'s windows on the Join list, and both coaches\' taps pair in them (SIA-18, #3067)', async () => {
     const live = await runClass(dayFromToday(CLASS_DAYS[0]), fixtureClass(0), 0, async ({ runId, windowIds }) => {
-      // Before coach B has a session of their own, their class screen has nothing to show: it reads the signed-in
-      // coach's own live session, and they have none. The window panel is mounted only under that session
-      // (shadowChainWiring.test.ts pins where).
+      // Coach B has no session, and starts none.
       const own = await call('coach-b', getRuns, RUNS);
       expectStatus(own, 200);
       expect(own.json.run).toBeNull();
+      // Their class screen's Join list is the gym's open windows: coach A's, by athlete name, with no coach's account
+      // id and no run id.
+      const gym = await call('coach-b', getWindows, `${WINDOWS}?open=gym`);
+      expectStatus(gym, 200);
+      const listed = gym.json.windows as Record<string, unknown>[];
+      expect(listed.map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
+      for (const window of listed) {
+        expect(window.athlete_name).toEqual(expect.any(String));
+        expect(window).not.toHaveProperty('opened_by_account_id');
+        expect(window).not.toHaveProperty('run_id');
+      }
+      for (const windowId of windowIds) {
+        const read = await call('coach-b', getWindow, `${WINDOWS}/${windowId}`, undefined, windowContext(windowId));
+        expect(read).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
+      }
       // The next two requests are probes: no screen sends them, because no screen hands coach B another coach's
       // session id. Coach A's session reads as missing to coach B: they cannot mark anyone here on it.
       const mark = await markHere('coach-b', runId);
       expect(mark).toMatchObject({ status: 404, json: { error: 'SESSION_RUN_NOT_FOUND' } });
-      // The list route would show coach B the session's open windows, given its id. No screen asks with another
-      // coach's session id, so this is the server's answer only.
-      const listed = await call('coach-b', getWindows, `${WINDOWS}?sessionRunId=${runId}`);
-      expectStatus(listed, 200);
-      expect((listed.json.windows as { window_id: string }[]).map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
-      // What coach B can do from their screen follows in runClass (joinFromOwnScreen): a session of their own, the
-      // athlete marked here on it, Open for the same behaviour. That hands back coach A's window.
+      // The list route's one-run form still answers for that session, given its id.
+      const ofRun = await call('coach-b', getWindows, `${WINDOWS}?sessionRunId=${runId}`);
+      expectStatus(ofRun, 200);
+      expect((ofRun.json.windows as { window_id: string }[]).map((window) => window.window_id).sort()).toEqual([...windowIds].sort());
     });
     // Both coaches' taps landed on coach A's windows, under coach A's session: every chance of the class is one moment
-    // read by two coaches, and nothing is filed under coach B's own session.
+    // read by two coaches, and coach B, who has no session, files nothing anywhere else.
     expect(await rows(
       `select session_key, count(distinct episode_id)::int as chances, count(*)::int as reports, count(distinct observer_account_id)::int as coaches
          from pilot.behaviour_observations where organization_id = $1 group by session_key`, [ORG],
     )).toEqual([{ session_key: `run:${live.runId}`, chances: 2 * CHANCES_IN_CLASS[0], reports: 4 * CHANCES_IN_CLASS[0], coaches: 2 }]);
+    // The gym's only session is coach A's.
+    expect(await count('select count(*)::int as n from pilot.session_script_runs where organization_id = $1', [ORG])).toBe(1);
   });
 
   test('seven more classes: thirty chances of each behaviour, each tapped by both coaches through the window route', async () => {
@@ -728,17 +730,18 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(asAthlete.json).not.toHaveProperty('ladder');
   });
 
-  test('SIA-24 today: a second save with nothing changed writes another snapshot and replaces the first', async () => {
+  // SIA-24, closed by lane ALGO-LADDER-CALLER: an unchanged standing is not saved again, and the read returns current rows only.
+  test('SIA-24: a second save with nothing changed writes nothing, and the read still returns the one snapshot', async () => {
+    const before = await ladderOfMain();
     const again = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await snapshots()).toBe(2);
-    // The read returns both, newest first: the new one counts, the replaced one does not.
-    const [newest, replaced] = await ladderOfMain();
-    expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(replaced).toMatchObject({ tier: 'established', counted: false, reasons: ['SUPERSEDED', 'NEWER_SNAPSHOT'] });
-    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word for each.
-    expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
-    expect(d23WordFor(replaced)).toBeNull();
+    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'unchanged', superseded: 0 }] } });
+    expect(await snapshots()).toBe(1);
+    const items = await ladderOfMain();
+    expect(items).toEqual(before);
+    expect(items).toHaveLength(1);
+    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word.
+    expect(items[0]).toMatchObject({ tier: 'established', counted: true, reasons: [] });
+    expect(d23WordFor(items[0])).toBe('ESTABLISHED_IN_CONTEXT');
   });
 
   test('SIA-21 today (by ruling): one chance a not-yet-calibrated coach taps beside a calibrated coach withholds every tier of that behaviour', async () => {
@@ -783,22 +786,16 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(new Set(stored.map((row) => row.episode_id)).size).toBe(1);
   });
 
-  // The last cases of this track take the main behaviour's tier away, so they come after everything that needs it.
+  // The last cases of this track push both misses out of the pair's latest thirty judgments, so they come after everything
+  // that needs the earlier record. The pair keeps its standing, and the main behaviour its tier.
   // Ruled by App Overwatch on PR #3002 (comment 8036829339, 2026-12-24): when kappa has no value because both coaches gave
   // the same answer on every judgment in the latest 30, the pair keeps the standing from its most recent window in which
-  // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now. A build item after the audit.
+  // kappa did have a value; a pair whose kappa never had a value is not calibrated, as now.
   //
-  // Six cases, in two groups of three: the tier, then the ladder. In each group a "fixture" case makes the record (two
-  // taps; one save) and asserts only what holds with or without the ruling while `recent` reports the latest window,
-  // and a pair follows it: a "today" case and an expected failure, which read that record and change nothing.
-  // WHEN THE RULING IS BUILT, and the pair then reads as `calibrated`, both pairs go red and both fixture cases stay
-  // green. Delete the two "today" cases, remove `.failing` from the two expected failures, and keep the two fixture
-  // cases: the cases left need the taps and the save. Then rewrite the comments left here, which speak of pairs and of
-  // a tier that goes away. A build that leaves `calibrated` to the latest window and carries the ruling in another field
-  // leaves the tier's expected failure as it is and turns the other three red: rewrite that pair for the new field.
-  // A build that changes what `recent` reports turns the first fixture case red: rewrite its last check for that build.
-  // These cases cannot tell the ruling from "no kappa in the latest window, so judge the whole record": on this record
-  // both give one answer. The build brings its own unit cases for "the most recent window in which kappa had a value".
+  // Built (SIA-20, #3064). Four cases, in two groups of two: the tier, then the ladder. In each group a "fixture" case makes
+  // the record (two taps; one save) and asserts only what holds with or without the ruling, and the case after it reads that
+  // record and changes nothing. This record cannot tell the ruling from "no kappa in the latest window, so judge the whole
+  // record"; the engine's unit cases in patterns/inference/calibrationAndCdc.test.ts do.
   test('SIA-20 fixture: two more agreed "shown" give the pair thirty-two paired judgments', async () => {
     // The record so far sits on the edge: its only two "not shown" are the two oldest of exactly thirty paired judgments.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
@@ -808,23 +805,13 @@ describe('track A: classes and taps to a ladder snapshot', () => {
       taps: [{ polarity: 'occurrence', by: ['coach-a', 'coach-b'] }, { polarity: 'occurrence', by: ['coach-a', 'coach-b'] }],
     }], 20);
     // Both taps are filed as paired judgments, and the latest thirty now hold one answer, so kappa has no value there.
-    // That premise is checked here, where it outlives the "today" case. What standing the engine gives the pair is the
-    // pair's business, below.
+    // That premise is checked here. The standing the engine gives the pair is checked in the next case.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     expect((await pairOf(behaviour.main)).recent).toEqual({ pairedJudgments: 30, observedAgreement: 1, kappa: null });
   });
 
-  test('SIA-20 today: once the pair\'s latest thirty judgments are all "shown", its calibration and the tier are gone', async () => {
-    // The two agreed "shown" pushed both misses out of the latest thirty. The pair still agrees on everything, kappa has
-    // no value, and the engine reads an undefined kappa as not calibrated (patterns/inference/reliability.ts).
-    expect(await pairOf(behaviour.main)).toEqual({ pairedJudgments: 32, calibrated: false, recent: { pairedJudgments: 30, observedAgreement: 1, kappa: null } });
-    expect(await standingOf(behaviour.main)).toMatchObject({
-      tier: null, calibrationBarInForce: true, counts: { sessions: 0, codedChances: 0, coaches: 0 }, unverifiedCounts: { codedChances: 32 },
-    });
-  });
-
-  test.failing('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
-    // Only on the record the fixture case made: if its two taps were never filed, this must not read as fixed.
+  test('SIA-20: a pair in full agreement keeps the standing of its last window in which kappa had a value, and the tier with it (ruled 2026-12-24)', async () => {
+    // Only on the record the fixture case made: without its two taps this would check nothing about the rule.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
     // The window before this one (judgments 2 to 31) still held one agreed "not shown": kappa 1, agreement 1, calibrated.
     expect((await pairOf(behaviour.main)).calibrated).toBe(true);
@@ -834,26 +821,29 @@ describe('track A: classes and taps to a ladder snapshot', () => {
 
   test('SIA-20 fixture, on the ladder: the ladder is saved once more, after those two taps', async () => {
     const saved = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    // A third snapshot of this behaviour replaces the second, whatever tier it carries.
+    // A second snapshot of this behaviour, with the two new reports, replaces the first, whatever tier it carries.
     expect(saved).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await ladderOfMain()).toHaveLength(3);
+    expect(await snapshots()).toBe(2);
+    expect(await ladderOfMain()).toHaveLength(1);
   });
 
-  test('SIA-20 today, on the ladder: the snapshot that save wrote has no tier and does not count', async () => {
-    const [newest, ...older] = await ladderOfMain();
-    expect(newest).toMatchObject({ tier: null, counted: false, reasons: ['TIER_NOT_ESTABLISHED'] });
-    expect(older.map((state) => state.counted)).toEqual([false, false]);
-    expect(d23WordFor(newest)).toBeNull();
-  });
-
-  test.failing('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
-    const [newest, ...older] = await ladderOfMain();
-    // Only on the record the two fixture cases made: without the two taps, or without the save, this must not read as fixed.
+  test('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
+    const [newest, ...others] = await ladderOfMain();
+    // Only on the record the two fixture cases made: without the two taps, or without the save, this would check nothing.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
-    expect(older).toHaveLength(2);
+    expect(await snapshots()).toBe(2);
     expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(older.map((state) => state.counted)).toEqual([false, false]);
     expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
+    // The replaced one is not read (SIA-24). It is still stored, and neither the database's D23 function nor the app's own
+    // D23 rule gives it the word.
+    expect(others).toEqual([]);
+    const replaced = await rows<{ tier: 'established'; in_context: boolean; current: boolean }>(
+      `select s.tier, pilot.knowledge_ladder_established_in_context(s.organization_id, s.snapshot_id) as in_context, x.superseded_snapshot_id is null as current
+         from pilot.knowledge_ladder_snapshots s
+         left join pilot.knowledge_ladder_supersessions x on x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id
+        where s.organization_id = $1 and s.snapshot_id::text <> $2`, [ORG, newest.snapshot_id]);
+    expect(replaced).toEqual([{ tier: 'established', in_context: false, current: false }]);
+    expect(establishedInContextFor({ tier: replaced[0].tier, barInForce: true, snapshotCurrent: replaced[0].current })).toBeNull();
     // And only with the tier itself back: a snapshot that is established while the pattern read is not is a stale save.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
   });
@@ -861,6 +851,9 @@ describe('track A: classes and taps to a ladder snapshot', () => {
 
 describe('track A, the lesson stage: held, and not fed', () => {
   let executionId: string;
+  let decisionId: string;
+  let setting: string;
+  const startedAt = middayAtGym(dayFromToday(-8));
   const EXECUTIONS = '/api/pilot/coach/intervention-executions';
   // No lesson policy is approved (SIA-04), and the engine cannot be called without one. These numbers are made up for
   // this file, to reach the engine's own checks; nothing here says what an approved policy should hold.
@@ -870,17 +863,27 @@ describe('track A, the lesson stage: held, and not fed', () => {
   };
 
   test('an intervention is logged, closed and reviewed through the ledger\'s routes, with the bodies the screens send', async () => {
+    // The coach's decision, by SQL: this file does not drive the decision routes. The setting is one the reports used.
+    [{ decision_id: decisionId }] = await rows<{ decision_id: string }>(
+      `insert into pilot.shadow_decisions (organization_id, athlete_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role)
+       values ($1, $2, 'fixture decision', 'fixture', $3, 'coach') returning decision_id`, [ORG, ATHLETE, COACH_A]);
+    [{ setting }] = await rows<{ setting: string }>(
+      `select task_context_key as setting from pilot.behaviour_observations
+        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 order by task_context_key limit 1`, [ORG, ATHLETE, behaviour.main]);
     // The protocol form's body (app/coach/intervention-protocols/page.tsx): every field of the form, the empty ones as
-    // empty text, the athlete, and no exposure filled in.
+    // empty text, the athlete, the behaviour picked, and no exposure filled in.
     const protocol = await call('coach-a', postProtocol, '/api/pilot/coach/intervention-protocols', {
       title: 'Fixture protocol (synthetic)', target_problem: 'fixture', hypothesis: 'fixture', intervention_description: 'fixture',
       intended_task_context: '', expected_outcome: 'fixture', contradicting_evidence: '', alternative_explanations: '', evaluation_plan: '',
-      athlete_id: ATHLETE, intended_exposure: {},
+      athlete_id: ATHLETE, behaviour_key: behaviour.main, intended_exposure: {},
     });
     expectStatus(protocol, 200);
-    // The start body of app/coach/intervention-executions/page.tsx: the athlete, the protocol and the tap's own key.
+    // The start body of app/coach/intervention-executions/page.tsx: the athlete, the protocol, the tap's own key, and the
+    // setting, the decision and an "Earlier" start, which its date box sends as the gym's own time.
+    const typedStart = new Date(startedAt).toLocaleString('sv-SE', { timeZone: GYM_TIME_ZONE }).slice(0, 16).replace(' ', 'T');
     const started = await call('coach-a', postExecution, EXECUTIONS, {
       athlete_id: ATHLETE, protocol_id: (protocol.json.item as { protocol_id: string }).protocol_id, request_key: randomUUID(),
+      trained_task_context_key: setting, decision_id: decisionId, actual_start: typedStart,
     });
     expectStatus(started, 200);
     const startedItem = started.json.item as { execution_id: string; row_version: string };
@@ -892,7 +895,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
       deviations: '', deviation_reason: '', stop_change_reason: '', notes: 'fixture', actual_exposure: {},
     }, { method: 'PATCH' });
     expectStatus(closed, 200);
-    expect(closed.json.item).toMatchObject({ status: 'completed' });
+    expect(closed.json.item).toMatchObject({ status: 'completed', trained_context: 'controlled' });
     // The review form's body (app/coach/intervention-review/page.tsx): a first review replaces none.
     const reviewed = await call('coach-a', postReview, '/api/pilot/coach/intervention-review', {
       action: 'review_outcome', execution_id: executionId, expected_review_id: null, performance_result: 'improved', performance_notes: 'fixture',
@@ -903,50 +906,25 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(inputs?.review).toMatchObject({ executionId, hypothesisResult: 'supported', performanceResult: 'improved', reviewedByAccountId: COACH_A });
   });
 
-  test('SIA-05 today: that execution has no behaviour, no trained setting and no start time, so the lesson engine gets no intervention', async () => {
-    const inputs = await readLessonLedgerInputs(ORG, executionId);
-    expect(inputs?.gaps).toEqual(['NO_BEHAVIOUR_KEY', 'NO_TRAINED_TASK_CONTEXT', 'NO_ACTUAL_START']);
-    expect(inputs?.intervention).toBeNull();
-    // The row the app wrote: both keys, the start time and the decision are empty. The setting kind the close form sent is kept.
-    expect(await rows(
-      `select p.behaviour_key, e.trained_task_context_key, e.actual_start, e.decision_id, e.trained_context
-         from pilot.intervention_executions e
-         join pilot.intervention_protocols p on p.organization_id = e.organization_id and p.protocol_id = e.protocol_id
-        where e.organization_id = $1 and e.execution_id = $2`, [ORG, executionId],
-    )).toEqual([{ behaviour_key: null, trained_task_context_key: null, actual_start: null, decision_id: null, trained_context: 'controlled' }]);
-  });
-
-  test('SIA-05 and SIA-19, fed past the app: with those three set in the table the execution reads as an intervention, and the engine blocks it for want of a decision', async () => {
-    // No writer fills the two keys and no screen sends a start time (shadowChainWiring.test.ts pins both and holds the
-    // expected failures), so all three are set here by SQL: the behaviour the coaches reported on, one of the reports' own
-    // setting keys, and a start time.
-    const [{ setting }] = await rows<{ setting: string }>(
-      `select task_context_key as setting from pilot.behaviour_observations
-        where organization_id = $1 and athlete_id = $2 and behaviour_key = $3 order by task_context_key limit 1`, [ORG, ATHLETE, behaviour.main]);
-    await db.query(
-      `update pilot.intervention_protocols set behaviour_key = $3
-        where organization_id = $1 and protocol_id = (select protocol_id from pilot.intervention_executions where organization_id = $1 and execution_id = $2)`,
-      [ORG, executionId, behaviour.main]);
-    // The ledger's own check on the setting key admits the reports' key as it is stored.
-    await db.query(
-      `update pilot.intervention_executions set trained_task_context_key = $3, actual_start = $4 where organization_id = $1 and execution_id = $2`,
-      [ORG, executionId, setting, middayAtGym(dayFromToday(-8))]);
-
+  test('that execution reads as an intervention, with its behaviour, trained setting, start time and decision, and no gap (SIA-05, #3072)', async () => {
     const inputs = await readLessonLedgerInputs(ORG, executionId);
     expect(inputs?.gaps).toEqual([]);
     expect(inputs?.intervention).toMatchObject({
       interventionId: executionId, organizationId: ORG, athleteId: ATHLETE, behaviourKey: behaviour.main, trainedTaskContextKey: setting,
-      startedAt: middayAtGym(dayFromToday(-8)), adherence: 'delivered_as_planned',
-      // The start body carries no decision, so none is stored.
-      decisionId: null,
+      startedAt, adherence: 'delivered_as_planned', decisionId,
     });
-    // SIA-19: the engine takes an intervention with no decision behind it as not authorized by a person.
-    const lesson = evaluateValidatedAthleteLesson({
+  });
+
+  test('the engine takes that decision as a person\'s authority; the same intervention without one it blocks (SIA-19, #3072)', async () => {
+    const intervention = (await readLessonLedgerInputs(ORG, executionId))!.intervention!;
+    const lessonFrom = (from: typeof intervention) => evaluateValidatedAthleteLesson({
       organizationId: ORG, athleteId: ATHLETE, behaviourKey: behaviour.main, patternState: 'ESTABLISHED_IN_CONTEXT',
-      intervention: inputs!.intervention, outcome: null, postObservations: [], asOf: new Date().toISOString(), policy: MADE_UP_POLICY,
+      intervention: from, outcome: null, postObservations: [], asOf: new Date().toISOString(), policy: MADE_UP_POLICY,
     });
-    expect(lesson.eligible).toBe(false);
-    expect(lesson.blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    expect(lessonFrom(intervention).blockers).not.toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    expect(lessonFrom({ ...intervention, decisionId: null }).blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
+    // Still no lesson: nobody has reviewed an outcome in the engine's words here (SIA-06), and the stage is held (SIA-04).
+    expect(lessonFrom(intervention).eligible).toBe(false);
   });
 
   test('SIA-22 today (no database): the lesson engine counts readings from a coach in no calibrated pair; given none of its single-case inputs it blocks', () => {
@@ -1011,7 +989,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     });
   };
 
-  test('SIA-23 today (no database): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
+  test('SIA-23 (no database; ruled and built, the database rule has its own suite): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
     // An established fault, then the athlete stops showing it, which is what a lesson that works looks like.
     // One early miss: 29 of 30 shown.
     const readings = thirtyPaired([0]);
@@ -1023,8 +1001,9 @@ describe('track A, the lesson stage: held, and not fed', () => {
     readings.push(...paired(-10, 0, 'counterexample', CONTEXTS[0]));
     expect(standing(-10)).toEqual({ tier: 'established', trailingMisses: 1, established: [] });
     readings.push(...paired(-9, 0, 'counterexample', CONTEXTS[1]));
-    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. D23 counts only
-    // `established`, from the current snapshot, so a snapshot saved from here on gives a lesson nothing to stand on.
+    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. A
+    // lesson keeps the snapshot current when its intervention began (knowledgeLadderLessonStart.pg.test.ts), so a snapshot saved
+    // from here on does not take its pattern away.
     expect(standing(-9)).toEqual({ tier: 'pattern', trailingMisses: 2, established: ['lapsed'] });
   });
 
@@ -1146,14 +1125,14 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, and has no writer of the start day and no caller', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, a coach records the start day, a staff-only read calls the outcome, and the coach\'s gap card shows it (SIA-11)', () => {
   test('the stored gap is one the outcome adapter recognizes (rule 7, raised on energy); as main stores it, the adapter stops at the start day', async () => {
     const gap = await storedGap();
     const fed = (evaluationDay: string | null) => assessGapOutcome({
       gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data, evaluationDay, deliveredDay: null, readings: [],
     });
     // Past NOT_A_RULE_GAP and TARGET_MEASURE_NOT_IN_TRIGGER: the rule name and the evidence key agree between the two stages.
-    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day (nothing writes one, SIA-09).
+    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day yet (a coach records it later, since #3063).
     expect(fed(gap.detection_data?.evaluated_on as string)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['NOT_DELIVERED'] });
     // A gap with no stamp stops one step earlier. That is a gap confirmed before #2992: nothing is back-filled (U5 design 7.2).
     expect(fed(null)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
@@ -1171,16 +1150,16 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 
   test('the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
-    // SIA-09: the storage is on main since #2994. The finding stays open for the rest. The route that would write the
-    // column is not in the tree (pinned in shadowChainWiring.test.ts); a search by hand found no other code that writes
-    // it and no screen with the control (the report's SIA-09).
+    // SIA-09, closed: the storage is on main since #2994, and #3063 added the route that writes the column and the
+    // screen's control (pinned in shadowChainWiring.test.ts; the route's own database suite is
+    // gapStartDayRoute.pg.test.ts). This case checks the column only.
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
   });
 
-  // From here the test supplies what main still cannot: the start day (its column is on main since #2994 and nothing
-  // writes it, SIA-09) and a caller that reads the gap, the check-ins and the bar in force and passes them on (SIA-11).
+  // From here the test supplies two things itself: the start day (a coach records it since #3063, SIA-09) and the call
+  // that passes the gap, check-ins and bar in force on (the results read does that since #3062, for the coach's gap card; SIA-11).
   // The evaluation day is the one the server stamped at confirm (since #2992, which closed SIA-08). The bar itself is
   // the app's: ratified through the route and read back by its own reader (both since #3003, which closed SIA-10 and
   // SIA-12). The suggestion was confirmed today; the work "starts" today.

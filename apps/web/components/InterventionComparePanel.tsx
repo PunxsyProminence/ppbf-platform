@@ -42,6 +42,8 @@ export interface ComparedVersion {
   status: 'active' | 'retired' | 'superseded';
   supersedes_protocol_id: string | null;
   created_at: string;
+  /** Null, or left out by an older answer, when no behaviour is named. */
+  behaviour_key?: string | null;
 }
 
 interface RunExecution {
@@ -122,9 +124,12 @@ function Mark({ changed }: { changed: boolean }) {
 
 export default function InterventionComparePanel({
   lineageId,
+  behaviourName,
   onClose,
 }: {
   readonly lineageId: string;
+  /** A behaviour in the gym's words, or "not named"; the page has read the names. */
+  readonly behaviourName: (key: string | null | undefined) => string;
   readonly onClose: () => void;
 }) {
   const [versions, setVersions] = useState<ComparedVersion[]>([]);
@@ -304,6 +309,15 @@ export default function InterventionComparePanel({
                 </div>
               );
             })}
+            <div>
+              <dt className="t-label flex flex-wrap items-center gap-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
+                Behaviour <Mark changed={(left.behaviour_key ?? null) !== (right.behaviour_key ?? null)} />
+              </dt>
+              <dd className="mt-[var(--s1)] grid gap-[var(--s2)] md:grid-cols-2">
+                <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>{behaviourName(left.behaviour_key)}</p>
+                <p className="t-body" style={{ fontSize: 'var(--t-sm)' }}>{behaviourName(right.behaviour_key)}</p>
+              </dd>
+            </div>
             <div>
               <dt className="t-label" style={{ fontSize: 'var(--t-xs)' }}>Intended exposure</dt>
               <dd className="mt-[var(--s1)]">

@@ -161,6 +161,22 @@ test.each([
   expect(within(table).getByText('Showing 0 of 3')).toBeTruthy();
 });
 
+// Lane PEOPLE-GUARDIAN-NAME.
+test.each([
+  ['a guardian by the name the gym recorded', 'recorded guard', 'Test Recorded Guardian'],
+  ['a guardian by the recorded name when the login gives another', 'other record', 'Test Other Record'],
+])('finds %s', async (_label, text, shownAs) => {
+  installFetch([
+    member({ account_id: 'acct-g1', login_email: 'office@example.test', role: 'parent', guardian_recorded_name: 'Test Recorded Guardian' }),
+    member({ account_id: 'acct-g2', login_email: 'dana.fixture@example.test', role: 'parent', guardian_recorded_name: 'Test Other Record' }),
+    member({ account_id: 'acct-g3', login_email: null, role: 'parent', guardian_recorded_name: null }),
+  ]);
+  const table = await roster();
+  find(text);
+  expect(rows(table)).toHaveLength(1);
+  expect(within(rows(table)[0]).getByText(shownAs)).toBeTruthy();
+});
+
 test('does not find an athlete login by its address when it has no athlete record', async () => {
   installFetch([member({ account_id: 'acct-loose', login_email: 'loose-athlete@example.test', auth_provider: 'ppbf_local', role: 'athlete' })]);
   const table = await roster();

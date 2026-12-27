@@ -35,9 +35,9 @@ function staffKey(organizationId: string, accountId: string): string {
 }
 
 /* The name an athlete or parent is shown for a staff member (#1558 item
-   three; OD-2026-10-06-025 ruling 2). staffDisplayName falls back to the
-   account id when the login email gives no name, and keeps the login's digits,
-   and the account id is the login email unless somebody chose otherwise. A
+   three; OD-2026-10-06-025 ruling 2). staffDisplayName keeps the login's
+   digits, and the account id is the login email unless somebody chose
+   otherwise. A
    family reader gets the digit-free name, or this phrase when there is none.
    PROPOSED wording, accepted by Overwatch for this lane; not an owner ruling.
    Every other reader of the list reads the name as before. */

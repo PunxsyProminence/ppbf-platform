@@ -436,7 +436,7 @@ beforeEach(() => {
       return jsonResponse({ card: profileCard });
     }
     if (url.includes('/api/pilot/auth/session')) {
-      return jsonResponse(authenticated ? { authenticated: true, athlete_id: 'ath_test' } : { authenticated: false });
+      return jsonResponse(authenticated ? { authenticated: true, organization_id: 'gym_test', account_id: 'acct_test', athlete_id: 'ath_test' } : { authenticated: false });
     }
     if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
       throw new TypeError('Failed to fetch');

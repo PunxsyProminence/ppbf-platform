@@ -12,7 +12,8 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024).
+ * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the knowledge page's ladder, SIA-03, #2993;
+ * the colleague's Join list, SIA-18, #3067; and what the intervention ledger records, SIA-05 and SIA-19, #3072).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
@@ -138,12 +139,6 @@ const UNCALLED: readonly Probe[] = [
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
   },
-  {
-    id: 'SIA-11',
-    fixed: 'something calls the gap outcome (the staff results read of U5 design 7.1)',
-    needle: 'assessGapOutcome',
-    today: ['src/server/pilot/gapOutcome.ts'],
-  },
 ];
 
 describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
@@ -154,6 +149,19 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   test.failing(`${id}: ${fixed}`, () => {
     expect(calling(SERVER, needle).filter((file) => !today.includes(file)).length).toBeGreaterThan(0);
   });
+});
+
+// The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
+// PostgreSQL in gapOutcomeResults.pg.test.ts. What the screen shows is tested in components/GapResults.test.tsx.
+test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
+  expect(naming(SERVER, 'assessGapOutcome')).toEqual(['src/server/pilot/gapOutcome.ts', 'src/server/pilot/gapOutcomeResults.ts']);
+  expect(naming(SERVER, 'readGapOutcomes')).toEqual([
+    'app/api/pilot/progression/gap-outcomes/route.ts', 'src/server/pilot/gapOutcomeResults.ts',
+  ]);
+});
+test('SIA-11: one client file calls the results route, and only the staff gap page mounts it (U5 design sections 2 and 3)', () => {
+  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapResults.tsx']);
+  expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
 describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
@@ -199,25 +207,20 @@ describe('SIA-02: nothing calls the ladder writer', () => {
   });
 });
 
-describe('SIA-03: the ladder read reaches no screen', () => {
+// The reader, since #2993. This case replaced the pair that looked for one. It is still a scan: what the page shows is
+// tested in app/knowledge-graph/KnowledgeLadderCard.test.tsx. The reader's switch stays off by default, and the page's
+// Finding and Validated Lesson columns are still fed by nothing (audit section 6).
+test('SIA-03: the one screen that calls the knowledge projection reads its ladder and mounts the ladder card (since #2993)', () => {
   const page = 'app/knowledge-graph/page.tsx';
-  const readers = () => naming(CLIENT, '/api/pilot/shadow/knowledge-projection');
-  // Reading the answer's `ladder` field, or naming the reader's types.
-  const readsLadder = (file: string) => /\.ladder\b|KnowledgeLadder/.test(code(file));
-
-  test('SIA-03 today: the one screen that calls the knowledge projection never reads its ladder', () => {
-    expect(readers()).toEqual([page]);
-    expect(readsLadder(page)).toBe(false);
-  });
-
-  test.failing('SIA-03: a screen that calls the knowledge projection reads its ladder', () => {
-    expect(readers().some(readsLadder)).toBe(true);
-  });
+  expect(naming(CLIENT, '/api/pilot/shadow/knowledge-projection')).toEqual([page]);
+  expect(code(page)).toContain('setLadder(payload.ladder ?? null)');
+  expect(CLIENT.filter((file) => code(file).includes('<KnowledgeLadderCard'))).toEqual([page]);
 });
 
-describe('SIA-05: nothing gives the intervention ledger what the lesson engine reads from it', () => {
-  // The two key columns: named today only by the lesson reader and the migration's runner.
-  const READERS = ['scripts/pilot-apply-learning-loop-migration.mjs', 'src/server/pilot/lessonLedgerInputs.ts'];
+// SIA-05 and SIA-19, closed by #3072. These cases replaced the pairs that looked for a writer and for a screen. They are
+// still scans: that the values reach the row, and leave the lesson reader no gap, is tested in
+// interventionLedgerKeys.pg.test.ts and shadowChainIntegration.pg.test.ts; what each screen sends, in its own tests.
+describe('SIA-05: the intervention ledger is given what the lesson engine reads from it', () => {
   /**
    * The files that write a table (an insert or an update) and put the column in an insert's column list or assign it.
    * Text shapes, not parsed SQL: in a file that writes the table, `column = $n` in a where clause reads as an assignment.
@@ -229,42 +232,44 @@ describe('SIA-05: nothing gives the intervention ledger what the lesson engine r
     return writesTable && (insertLists.some((list) => new RegExp(`\\b${column}\\b`).test(list)) || new RegExp(`\\b${column}\\s*=`).test(text));
   });
 
-  test('SIA-05 today: only the reader and the migration runner name the two key columns, and no writer of either table sets one', () => {
-    expect(naming(SERVER, 'trained_task_context_key')).toEqual(READERS);
-    expect(naming(SERVER, 'intervention_protocols').filter((file) => code(file).includes('behaviour_key'))).toEqual(READERS);
-    expect(writing('intervention_executions', 'trained_task_context_key')).toEqual([]);
-    expect(writing('intervention_protocols', 'behaviour_key')).toEqual([]);
-    // The control: the same scan finds the writer of a column that is written.
+  test('one module writes the protocol\'s behaviour, and one the execution\'s trained setting (SIA-05, #3072)', () => {
+    expect(writing('intervention_protocols', 'behaviour_key')).toEqual(['src/server/pilot/interventionProtocols.ts']);
+    expect(writing('intervention_executions', 'trained_task_context_key')).toEqual(['src/server/pilot/interventionExecutions.ts']);
+    // The control: the same scan finds the writer of a column that was written before.
     expect(writing('intervention_executions', 'actual_start')).toEqual(['src/server/pilot/interventionExecutions.ts']);
   });
 
-  test.failing('SIA-05: a writer sets the protocol\'s behaviour and the execution\'s trained setting', () => {
-    expect(writing('intervention_executions', 'trained_task_context_key').length).toBeGreaterThan(0);
-    expect(writing('intervention_protocols', 'behaviour_key').length).toBeGreaterThan(0);
+  test('the protocol form sends the behaviour, and The Work the setting and the start time, in a request body (SIA-05, #3072)', () => {
+    // The form picks one of two bodies inside JSON.stringify (a new protocol, a revision), a shape sendsInBody misses.
+    expect(naming(CLIENT, '/api/pilot/coach/intervention-protocols').filter((file) => (
+      /\bbehaviour_key: behaviourKey \|\| undefined\b/.test(code(file)) && /\bbehaviour_key: behaviourKey \|\| null\b/.test(code(file)))))
+      .toEqual(['app/coach/intervention-protocols/page.tsx']);
+    expect(CLIENT.filter((file) => sendsInBody(file, 'trained_task_context_key'))).toEqual(['app/coach/intervention-executions/page.tsx']);
+    expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start'))).toEqual(['app/coach/intervention-executions/page.tsx']);
+    // The Work's correction names the start too, so the start form's own two ways to say it are pinned by their text.
+    const theWork = code('app/coach/intervention-executions/page.tsx');
+    expect(theWork).toContain("start.when === 'now' ? { started_ms_ago: 0 }");
+    expect(theWork).toContain("start.when === 'earlier' ? { actual_start: start.earlier }");
   });
 
-  test('SIA-05 today: no screen sends an execution\'s start time (the one screen file naming it reads it)', () => {
-    expect(naming(CLIENT, 'actual_start')).toEqual(['src/lib/missToMake.ts']);
-    expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start'))).toEqual([]);
-  });
-
-  test.failing('SIA-05: a screen sends an execution\'s start time in a request body', () => {
-    expect(CLIENT.filter((file) => sendsInBody(file, 'actual_start')).length).toBeGreaterThan(0);
+  test('the live console sends the setting and the start time in its one start body (SIA-05, #3072)', () => {
+    // It builds them in a function (startBody), a shape sendsInBody misses.
+    const liveConsole = code('components/SessionScriptLiveDelivery.tsx');
+    expect(liveConsole).toContain('trained_task_context_key: answers.setting');
+    expect(liveConsole).toContain('started_ms_ago: msAgo');
+    expect(liveConsole).toContain('actual_start: answers.earlier');
+    expect(liveConsole.match(/\.\.\.startBody\(/g)).toHaveLength(1);
   });
 });
 
-describe('SIA-09: no route writes the coach-recorded start day', () => {
+// Fixed by #3063 (the write route and its control); one case in the pair's place.
+describe('SIA-09: a route writes the coach-recorded start day, and one screen has its control', () => {
   // U5 design 7.3 names the route: POST /api/pilot/progression/gaps/start-day.
-  const route = 'app/api/pilot/progression/gaps/start-day/route.ts';
-  const exists = () => fs.existsSync(path.join(WEB_ROOT, route));
-  const handlesPost = () => exists() && /export\s+(async\s+)?function\s+POST\b/.test(withoutComments(fs.readFileSync(path.join(WEB_ROOT, route), 'utf8')));
-
-  test('SIA-09 today: the start-day write route is not in the tree', () => {
-    expect(exists()).toBe(false);
-  });
-
-  test.failing('SIA-09: the start-day route exists and handles POST (U5 design 7.3)', () => {
-    expect(handlesPost()).toBe(true);
+  test('SIA-09 (#3063): the route handles GET and POST; one client file names it, and one page mounts its control', () => {
+    const route = code('app/api/pilot/progression/gaps/start-day/route.ts');
+    for (const method of ['GET', 'POST']) expect(route).toMatch(new RegExp(`export\\s+async\\s+function\\s+${method}\\b`));
+    expect(naming(CLIENT, '/api/pilot/progression/gaps/start-day')).toEqual(['components/GapStartDay.tsx']);
+    expect(CLIENT.filter((file) => code(file).includes('<GapStartDayControl'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
   });
 });
 
@@ -283,34 +288,32 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   });
 });
 
-describe('SIA-18: a sampled window is reached only from a coach\'s own live session (pinned, no expected failure)', () => {
+describe('SIA-18: a coach joins a colleague\'s sampled window from the Join list (on main since #3067)', () => {
   const windowsRoute = '/api/pilot/coach/behaviour-windows';
   const mounting = (component: string) => CLIENT.filter((file) => code(file).includes(`<${component}`));
 
-  test('SIA-18 today: one screen file names the windows route; it is mounted only down the class page\'s own-session console, and its Join list asks for that session\'s windows', () => {
+  // This case replaced the "today" pin of the break. It is still a scan: what the screens do is tested in
+  // components/behaviourSampleWindow.test.tsx and app/coach/class/page.test.tsx, and what the route answers in
+  // behaviourSampleWindows.pg.test.ts.
+  test('one screen file names the windows route and asks it for the gym\'s open windows; the class page mounts the colleague\'s block only with no live session (#3067)', () => {
     expect(naming(CLIENT, windowsRoute)).toEqual(['components/BehaviourSampleWindow.tsx']);
-    expect(mounting('BehaviourSampleWindow')).toEqual(['components/SessionRunPresence.tsx']);
-    expect(mounting('SessionRunPresence')).toEqual(['components/SessionScriptLiveDelivery.tsx']);
-    expect(mounting('SessionScriptLiveDelivery')).toEqual(['app/coach/class/page.tsx']);
-    // The session that page shows is the signed-in coach's own: its route reads it by the caller's account.
-    expect(code('app/api/pilot/session-scripts/runs/route.ts')).toContain('getLiveRunForCoach(principal.organizationId, principal.accountId)');
-    // The panel's one list call names the session it was mounted under, so it lists that session's windows only.
+    // The panel is mounted down the own-session console, and by the colleague's block in its own file.
+    expect(mounting('BehaviourSampleWindow')).toEqual(['components/BehaviourSampleWindow.tsx', 'components/SessionRunPresence.tsx']);
+    expect(mounting('ColleagueBehaviourWindows')).toEqual(['app/coach/class/page.tsx']);
+    expect(code('app/coach/class/page.tsx')).toContain('!liveRun && liveRunCheck === \'checked\' && <ColleagueBehaviourWindows');
     const panel = code('components/BehaviourSampleWindow.tsx');
-    expect(panel.match(/sessionRunId=/g)).toHaveLength(1);
-    expect(panel).toContain('?sessionRunId=${encodeURIComponent(runId)}');
+    expect(panel).toContain('?open=gym');
+    expect(panel).not.toContain('sessionRunId=');
   });
 });
 
-describe('SIA-19: no screen sends the decision an intervention was authorized by', () => {
-  const callers = () => naming(CLIENT, '/api/pilot/coach/intervention-executions');
-
-  test('SIA-19 today: the screen files that name the executions route send no decision in any request body', () => {
-    expect(callers()).toEqual(['app/coach/intervention-executions/page.tsx', 'components/CoachMissToMake.tsx', 'components/SessionScriptLiveDelivery.tsx']);
-    expect(callers().filter((file) => /decision_id|decisionId/.test(code(file)))).toEqual([]);
-  });
-
-  test.failing('SIA-19: a screen that logs an intervention sends the decision behind it in a request body', () => {
-    expect(callers().some((file) => sendsInBody(file, 'decision_id'))).toBe(true);
+describe('SIA-19: a screen sends the decision an intervention was authorized by', () => {
+  test('The Work sends it in a request body, and the live console names it too (SIA-19, #3072)', () => {
+    const callers = naming(CLIENT, '/api/pilot/coach/intervention-executions');
+    expect(callers).toEqual(['app/coach/intervention-executions/page.tsx', 'components/CoachMissToMake.tsx', 'components/SessionScriptLiveDelivery.tsx']);
+    expect(callers.filter((file) => sendsInBody(file, 'decision_id'))).toEqual(['app/coach/intervention-executions/page.tsx']);
+    // The console builds its body in a function (startBody), a shape sendsInBody misses.
+    expect(callers.filter((file) => /\bdecision_id: answers\.decisionId\b/.test(code(file)))).toEqual(['components/SessionScriptLiveDelivery.tsx']);
   });
 });
 

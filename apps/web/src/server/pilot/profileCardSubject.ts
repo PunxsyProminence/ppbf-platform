@@ -48,8 +48,7 @@ export async function resolveCardSubjectAccountId(
  *
  * Staff get the card's own staff name (profileDb.staffDisplayName), as before.
  * An athlete or parent gets getCoachDisplayName, the reader every other family
- * screen uses (OD-2026-10-06-025 ruling 2): staffDisplayName returns the
- * account id when a login email yields no name, and otherwise a capitalised
+ * screen uses (OD-2026-10-06-025 ruling 2): staffDisplayName gives a capitalised
  * email stem, which for a coach provisioned with an email-shaped id is most of
  * the id. getCoachDisplayName drops digits, never returns an id, and falls to
  * "Your coach".

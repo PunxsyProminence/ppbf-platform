@@ -1610,6 +1610,79 @@ describe('a person is never shown by sign-in address or account id', () => {
     expectNeither(container, 'acct-1a', 'acct-2b', '@example.test');
   });
 
+  // Lane PEOPLE-GUARDIAN-NAME: a login that gives no name ("office@") left a
+  // guardian listed as a role and a date.
+  test('a guardian whose login gives no name has the name the gym recorded, in the list, on the row and on its controls', async () => {
+    const { container } = await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'office@example.test', guardian_recorded_name: 'Test Guardian One' }),
+      person('acct-g2', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian Two' }),
+      person('acct-g3', 'parent', { login_email: 'info@example.test', guardian_recorded_name: null }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian One', 'Test Guardian Two', 'Parent, name not recorded']);
+    const table = within(screen.getByRole('table'));
+    for (const label of listed()) expect(table.getByText(label as string)).toBeTruthy();
+    fireEvent.click(table.getByRole('button', { name: 'Sign Test Guardian One out on every device' }));
+    expect(table.getByText(/^Signs Test Guardian One out on every device now/)).toBeTruthy();
+    expectNeither(container, 'acct-g', '@example.test');
+  });
+
+  test('two guardians recorded under one name are numbered and dated, never told apart by address or id', async () => {
+    const { container } = await renderPeople([
+      person('acct-g1', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian', created_at: '2026-01-15T17:00:00.000Z' }),
+      person('acct-g2', 'parent', { login_email: null, guardian_recorded_name: 'Test Guardian', created_at: '2026-03-02T17:00:00.000Z' }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian (1 of 2, added Jan 15, 2026)', 'Test Guardian (2 of 2, added Mar 2, 2026)']);
+    expectNeither(container, 'acct-g', '@example.test');
+  });
+
+  test('the recorded name comes before the one the login gives, or a roster name, and on a guardian row only', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'dana.fixture@example.test', guardian_recorded_name: 'Test Recorded Name' }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-1', guardian_recorded_name: 'Test Second Name' }),
+      person('acct-g3', 'parent', { login_email: 'robin.fixture@example.test', guardian_recorded_name: null }),
+      person('acct-c1', 'coach', { login_email: 'coach@example.test', guardian_recorded_name: 'Test Coach Record' }),
+    ]);
+    expect(listed()).toEqual(['Test Recorded Name', 'Test Second Name', 'Robin Fixture']);
+    expect(within(screen.getByRole('table')).getByText('Coach, name not recorded')).toBeTruthy();
+    expect(screen.queryByText(/Dana Fixture|Test Coach Record/)).toBeNull();
+  });
+
+  test('a guardian row that carries an athlete_id is never named by that athlete', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { athlete_id: 'ath-1', login_email: 'dana.fixture@example.test', guardian_recorded_name: null }),
+      person('acct-g2', 'parent', { athlete_id: 'ath-2', login_email: null, guardian_recorded_name: null }),
+    ]);
+    expect(listed()).toEqual(['Dana Fixture', 'Parent, name not recorded']);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByRole('button', { name: 'Sign Dana Fixture out on every device' })).toBeTruthy();
+    expect(table.queryByText(/Alex Johnson|Sam Rivera/)).toBeNull();
+    expect(table.queryByRole('button', { name: /Alex Johnson|Sam Rivera/ })).toBeNull();
+  });
+
+  test.each(['guardian', 'parent', 'GuArDiAn', 'PARENT', 'parent.guardian2'])(
+    'a guardian whose login is only a role word (%s@) has no name from it',
+    async (local) => {
+      await renderPeople([person('acct-g1', 'parent', { login_email: `${local}@example.test`, guardian_recorded_name: null })]);
+      expect(listed()).toEqual(['Parent, name not recorded']);
+    },
+  );
+
+  test('the guardian role words are refused on a guardian row only, and inside a longer name they stay', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: 'dana.guardian@example.test', guardian_recorded_name: null }),
+      person('acct-c1', 'coach', { login_email: 'guardian@example.test' }),
+    ]);
+    expect(listed()).toEqual(['Dana Guardian']);
+    expect(within(screen.getByRole('table')).getByText('Guardian')).toBeTruthy();
+  });
+
+  test('a staff name left from an earlier role does not name a guardian; the recorded name does', async () => {
+    await renderPeople([
+      person('acct-g1', 'parent', { login_email: null, staff_display_name: 'Test Old Staff Name', guardian_recorded_name: 'Test Guardian One' }),
+    ]);
+    expect(listed()).toEqual(['Test Guardian One']);
+  });
+
   test('a staff row and its controls give the typed name, or the role', async () => {
     const { container } = await renderPeople([
       person('acct-c1', 'coach', { staff_display_name: 'Jordan Fixture' }),

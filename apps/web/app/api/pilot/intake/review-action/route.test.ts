@@ -790,7 +790,8 @@ describe('intake promotion provisions guardians who can actually sign in', () =>
 
     test('an athlete account_id another gym took after the check', async () => {
       stubAccounts({});
-      mockAthleteAccount.mockRejectedValueOnce(new Error('Account already exists in another organization'));
+      // Words auth.ts does not use: the route goes by the type.
+      mockAthleteAccount.mockRejectedValueOnce(new LoginHeldElsewhereError('Any other words', 'other_organization'));
       await expectNeutral(athletePromoteRequest({ account_id: 'athlete-1' }), 'other_organization');
       expect(mockUpdateStatus).not.toHaveBeenCalled();
     });
