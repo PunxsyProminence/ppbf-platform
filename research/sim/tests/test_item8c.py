@@ -491,7 +491,7 @@ IMPOSSIBLE = {
         _tally(84, {0: (3.0, 0.0)}, {1: (0.0, 3.0)}), ("soon", range(15), -1), ("late", range(15), -1), ("late_lost", range(15), 1),
         ("late_lost", ALL, -1)),
     "both items share more when stricter: late": (  # one athlete has only 2 check-ins at first, and more from day 20
-        _tally(84, BOTH, {0: (3.0, 0.0, 0.0) * 3, 20: (3.0, 3.0)}),
+        _tally(84, {8: (3.0, 3.0)}, {8: (3.0, 0.0, 0.0) * 3, 20: (3.0, 3.0)}),
         ("late", range(5, 10), 1), ("late_lost", range(5, 10), -1)),
     "either gains more than its two items": (
         _tally(84, ENERGY, SORENESS, {0: (0.8, 0.0)}),
