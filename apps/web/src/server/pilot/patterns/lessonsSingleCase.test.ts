@@ -888,6 +888,9 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
 
   test('a morning and evening mix blocks, even when each median is within the other side\'s times', () => {
     expect(compare(before('09:00:00', '19:00:00'), after('09:30:00', '18:00:00')).blockers).toEqual(DIFFERS);
+    // The mix can be after the lesson alone: one reading there is before noon.
+    const oneEarly = after('11:55:00', '12:15:00', '12:20:00', '12:30:00', '12:40:00');
+    expect(compare(before('12:00:00', '13:00:00'), oneEarly).blockers).toEqual(DIFFERS);
   });
 
   test('noon belongs to the afternoon', () => {
@@ -908,6 +911,13 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
     })));
     expect(compare(spread, once).blockers).toEqual([]);
     expect(compare(spread, [...once, ...again]).blockers).toEqual(DIFFERS);
+    // The same before it: 20 attempts at 18:15, each read again twice at 18:55.
+    const first = before('18:15:00').map((reading) => ({ ...reading, opportunityKey: `rep-${reading.observationId}` }));
+    const reread = ['b', 'c'].flatMap((copy) => first.map((reading) => ({
+      ...reading, observationId: `${reading.observationId}-${copy}`, observedAt: reading.observedAt.replace('T22:15', 'T22:55'),
+    })));
+    expect(compare(first, once).blockers).toEqual([]);
+    expect(compare([...first, ...reread], once).blockers).toEqual(DIFFERS);
   });
 
   test('the clock is the gym\'s, not UTC: 18:00 in winter time and 18:00 in summer time are the same time of day', () => {
