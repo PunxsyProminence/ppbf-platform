@@ -5,6 +5,7 @@ Run from the repository root:  python3 -m pytest research/sim
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -97,3 +98,68 @@ def test_pairs_count_for_nothing_without_a_calibration_bar():
 def test_an_unreadable_as_of_is_refused():
     with pytest.raises(TypeError):
         twin.evaluate_pattern_tiers(GYM, "fake-a1", BEHAVIOUR, [], [], {}, None, "not a time")
+
+
+# Every whole number of the two bars that the twin reads, with the least the app allows (learningPolicies.ts).
+WHOLE = [("calibration", ("minimumPairedJudgments",), 2), ("bar", ("currentWithinDays",), 1)] + [
+    ("bar", ("tiers", tier, *path), least) for tier in twin.TIERS
+    for path, least in ((("minimumSessions",), 1), (("minimumCodedChances",), 1), (("minimumContexts",), 1), (("minimumSpanDays",), 0),
+                        (("lapseAfterMisses",), 1), (("observers", "minimumCoaches"), 1), (("observers", "minimumSessionsPerCoach"), 1))]
+
+
+def _with(bars, which, path, change):
+    changed = copy.deepcopy(bars)
+    holder = changed[which]
+    for key in path[:-1]:
+        holder = holder[key]
+    holder[path[-1]] = change(holder[path[-1]])
+    return changed
+
+
+def _evaluate(a, bars, readings=None, **more):
+    readings = [twin.observation_from_stored(_stored(values)) for values in a["readings"]] if readings is None else readings
+    own = [r for r in readings if r["athleteId"] == a["athleteId"]]
+    return twin.evaluate_pattern_tiers(GYM, a["athleteId"], BEHAVIOUR, own, readings, bars["bar"], bars["calibration"], a["asOf"], **more)
+
+
+def test_a_whole_number_written_as_a_float_gives_the_same_full_answer():
+    a = next(c for c in CASES if c["id"] == "established")["input"]
+    floats = {"bar": a["bar"], "calibration": a["calibration"]}
+    answer = _evaluate(a, floats)
+    assert answer["tier"] == "established"
+    for which, path, _ in WHOLE:
+        floats = _with(floats, which, path, lambda n: None if n is None else float(n))
+    assert json.dumps(_evaluate(a, floats)) == json.dumps(answer)
+
+
+def test_thirty_paired_judgments_of_the_approved_bar_may_be_30_or_30_point_0_but_not_30_point_5():
+    case = copy.deepcopy(next(c for c in CASES if c["id"] == "stored-approved"))
+    bar = next(p for p in case["input"]["policies"] if p["policy_kind"] == "observer_calibration" and p["status"] == "active")["parameters"]
+    answer = _run(case)
+    assert bar["minimumPairedJudgments"] == 30 and answer["evaluation"]["tier"] == "established"
+    bar["minimumPairedJudgments"] = 30.0
+    assert json.dumps(_run(case)) == json.dumps(answer)
+    bar["minimumPairedJudgments"] = 30.5
+    with pytest.raises(ValueError, match="minimumPairedJudgments must be a whole number of at least 2: 30.5"):
+        _run(case)
+
+
+@pytest.mark.parametrize("which, path, least", WHOLE, ids=[".".join(path) for _, path, _ in WHOLE])
+def test_a_part_of_a_whole_number_is_refused_and_never_cut(which, path, least):
+    a = next(c for c in CASES if c["id"] == "established")["input"]
+    bars = {"bar": a["bar"], "calibration": a["calibration"]}
+    for wrong in (30.5, least - 1, float("nan"), True, "30"):
+        broken = _with(bars, which, path, lambda _, wrong=wrong: wrong)
+        for more in ({}, {"pairs": {}}):  # also when the pairs were judged before
+            with pytest.raises(ValueError, match=rf"parameters\.{'.'.join(path)} must be a whole number of at least {least}"):
+                _evaluate(a, broken, **more)
+        with pytest.raises(ValueError, match="whole number"):
+            twin.judged_pairs(GYM, BEHAVIOUR, [], broken["bar"], broken["calibration"], a["asOf"])
+    _evaluate(a, _with(bars, which, path, lambda _: least))
+
+
+def test_the_steps_that_take_a_bar_themselves_refuse_a_part_too():
+    with pytest.raises(ValueError, match="whole number"):
+        twin.assess_pair_calibration([], {"minimumPairedJudgments": 30.5})
+    with pytest.raises(ValueError, match="whole number"):
+        twin.pattern_window_phase({"currentWithinDays": 84.5}, "2026-05-22T22:00:00.000Z")

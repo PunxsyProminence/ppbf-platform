@@ -10,7 +10,8 @@ the twin rules. Readings and results keep the TypeScript's own key names.
 
 Not copied:
 - the refusal of an unreadable bar (``barFor``: its shape, tiers that rise, a window as long as the
-  longest span). A caller that tries bars of its own must give only bars the app would accept;
+  longest span), except its whole numbers: 30.0 is read as 30, and 30.5 or a number below the app's
+  minimum is refused, never cut. A caller that tries bars of its own must give only bars the app would accept;
 - ``placementReadings``, which only the held lesson path would pass;
 - the fields the tiers never read (task constraint, fatigue context, the source's reference id);
 - the database read before all this (behaviourObservations.ts), which leaves out revised and
@@ -34,7 +35,7 @@ from datetime import date, timedelta
 from functools import lru_cache
 
 from .day_windows import gym_day
-from .js_compat import iso_from_ms, parse_ms
+from .js_compat import iso_from_ms, is_integer, parse_ms
 
 TIERS = ("emerging", "pattern", "established")
 ATTRIBUTION_TARGETS = ("athlete", "coach_cue", "task_design", "partner_role", "environment", "equipment", "unresolved")
@@ -61,6 +62,33 @@ def _sort_key(reading):
 
 def _by_human(reading) -> bool:
     return reading["interpretation"] == "human_observed"
+
+
+# ── learningPolicies.ts: the whole numbers of a bar, with the least each may be ──
+WHOLE_IN_TIER = {"minimumSessions": 1, "minimumCodedChances": 1, "minimumContexts": 1, "minimumSpanDays": 0,
+                 "lapseAfterMisses": 1}
+
+
+def _whole(holder, name, minimum, at) -> int:
+    value = holder[name]
+    if not is_integer(value) or value < minimum:
+        raise ValueError(f"{at}.{name} must be a whole number of at least {minimum}: {value!r}")
+    return int(value)
+
+
+def _calibration_bar(bar) -> dict:
+    return {**bar, "minimumPairedJudgments": _whole(bar, "minimumPairedJudgments", 2, "parameters")}
+
+
+def _pattern_bar(bar) -> dict:
+    tiers = {}
+    for name in TIERS:
+        tier, at = bar["tiers"][name], f"parameters.tiers.{name}"
+        rule = {**tier["observers"], "minimumCoaches": _whole(tier["observers"], "minimumCoaches", 1, f"{at}.observers")}
+        if rule["minimumSessionsPerCoach"] is not None:
+            rule["minimumSessionsPerCoach"] = _whole(rule, "minimumSessionsPerCoach", 1, f"{at}.observers")
+        tiers[name] = {**tier, **{key: _whole(tier, key, least, at) for key, least in WHOLE_IN_TIER.items()}, "observers": rule}
+    return {**bar, "currentWithinDays": _whole(bar, "currentWithinDays", 1, "parameters"), "tiers": tiers}
 
 
 # ── evidence.ts ──
@@ -219,6 +247,7 @@ def _attempt_key(reading) -> str:
 
 def assess_pair_calibration(readings, bar) -> dict:
     """Pairs keyed by their two sorted observers."""
+    bar = _calibration_bar(bar)
     attempts: dict = {}
     for r in readings:
         if r["observerAccountId"] and _by_human(r) and r["opportunityKey"]:
@@ -233,7 +262,7 @@ def assess_pair_calibration(readings, bar) -> dict:
                 by_pair.setdefault((a, b), []).append(
                     (max(at[a], at[b]), attempt, verdicts[a] == "occurrence", verdicts[b] == "occurrence"))
     pairs = {}
-    size = max(1, bar["minimumPairedJudgments"])
+    size = bar["minimumPairedJudgments"]
     for pair, judgments in by_pair.items():
         ordered = sorted(judgments, key=lambda j: (j[0], j[1]))
         pooled = _agreement_of(ordered)
@@ -333,7 +362,7 @@ def _coded_chances(episodes, readings_of) -> list:
 
 
 def pattern_window_phase(bar, as_of) -> list:
-    first = date.fromisoformat(gym_day(as_of)) - timedelta(days=bar["currentWithinDays"])
+    first = date.fromisoformat(gym_day(as_of)) - timedelta(days=_whole(bar, "currentWithinDays", 1, "parameters"))
     return [{"from": first.isoformat(), "to": None, "gymDays": True}]
 
 
@@ -341,6 +370,7 @@ def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_
     """The coach pairs as ``evaluatePatternTiers`` judges them. They are the same for every athlete of
     a gym for one behaviour at one instant, under the same bar, calibration and phases, so a caller may
     compute them once and pass them on."""
+    bar = _pattern_bar(bar)
     if calibration is None:
         return {}
     by_athlete: dict = {}
@@ -388,6 +418,8 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
                            calibration, as_of, phases="window", pairs=None) -> dict:
     if math.isnan(_ms(as_of)):
         raise TypeError("evaluatePatternTiers requires a valid asOf timestamp.")
+    bar = _pattern_bar(bar)
+    calibration = None if calibration is None else _calibration_bar(calibration)
     scope = {"organizationId": organization_id, "athleteId": athlete_id, "behaviourKey": behaviour_key}
     admitted = admit_observations(scope, observations, as_of)["admitted"]
     if pairs is None or calibration is None:
