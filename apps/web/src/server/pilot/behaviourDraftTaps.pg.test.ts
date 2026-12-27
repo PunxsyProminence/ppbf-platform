@@ -18,7 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
-import { addGymDays, gymDayIso } from '../../lib/gymTime';
+import { addGymDays, gymDayIso, parseInstantAsGymTime } from '../../lib/gymTime';
 import { resolvePrincipal } from './auth';
 import { closePool } from './db';
 import {
@@ -273,6 +273,8 @@ describe('a tap on a draft\'s chance', () => {
     ['an unknown draft', 'That draft is not in this gym.', () => tap(randomUUID())],
     ['another gym\'s coach', 'That draft is not in this gym.', async () => tap(await makeDraft(), 1, { organizationId: OTHER_ORG, observerAccountId: OTHER_GYM_COACH })],
     ['an id that is not one', 'draft is invalid.', () => tap('two words')],
+    ['an id with a NUL after it', 'draft is invalid.', async () => tap(`${await makeDraft()}\0`)],
+    ['a chance sent as text', 'That chance is not in this draft.', async () => tap(await makeDraft(), '1' as never)],
     ['chance 0', 'That chance is not in this draft.', async () => tap(await makeDraft(), 0)],
     ['a chance past the last', 'That chance is not in this draft.', async () => tap(await makeDraft(), 3)],
     ['half a chance', 'That chance is not in this draft.', async () => tap(await makeDraft(), 1.5)],
@@ -281,7 +283,7 @@ describe('a tap on a draft\'s chance', () => {
     ['someone who is not staff here', 'Only staff of this gym', async () => tap(await makeDraft(), 1, { observerAccountId: OTHER_GYM_COACH })],
     ['neither shown nor not shown', 'polarity must be one of', async () => tap(await makeDraft(), 1, { polarity: 'cannot_tell' })],
     ['a video with no recording time', 'has no recording time', async () => tap(await makeDraft({}, { recordedAt: null }))],
-    ['a video that is gone', 'has no recording time', async () => {
+    ['a video that is gone', 'That draft\'s video is gone.', async () => {
       const id = await makeDraft();
       await db.query('delete from pilot.video_sessions where video_session_id = (select video_session_id from pilot.behaviour_observations_drafts where draft_id = $1)', [id]);
       return tap(id);
@@ -313,6 +315,41 @@ describe('a tap on a draft\'s chance', () => {
       await expect(tap(draft, 1, { [field]: undefined } as Partial<Tap>)).resolves.toMatchObject({ athlete_id: ATHLETE });
     },
   );
+
+  test('a field sent inside the chance is refused too', async () => {
+    const draft = await makeDraft();
+    const draftChance = { draftId: draft, chance: 1, check: passes, athleteId: TEAMMATE };
+    await expect(tap(draft, 1, { draftChance })).rejects.toThrow('A draft tap is shown or not shown, with nothing else.');
+    expect(await tapsOf(draft)).toEqual([]);
+  });
+
+  test('the types refuse it as well: a tap that names an athlete, and an ordinary report that names a chance', () => {
+    // @ts-expect-error The athlete is the draft's.
+    const named: Tap = { ...tapInput('d'), athleteId: ATHLETE };
+    const ordinary = {
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, observerAccountId: COACH_A, authorRole: 'coach', session: { date: FILMED },
+      context: { attemptContext: 'film_study' }, taskConstraint: 'live', polarity: 'occurrence', attributionTarget: 'unresolved',
+      attributionCertainty: 'uncertain', draftChance: { draftId: 'd', chance: 1 },
+    };
+    // @ts-expect-error A chance with no check fits neither input.
+    const mixed: Parameters<typeof reports.recordBehaviourObservation>[0] = ordinary;
+    expect([named, mixed]).toHaveLength(2);
+  });
+
+  test('a chance past gym midnight is still the filmed day\'s', async () => {
+    const lastSecond = parseInstantAsGymTime(`${FILMED}T23:59:59`)!;
+    const draft = await makeDraft({}, { recordedAt: lastSecond.toISOString() });
+    await tap(draft, 2);
+    const [row] = await tapsOf(draft);
+    expect([row.session_key, gymDayIso(row.observed_at as Date)]).toEqual([`day:${FILMED}`, dayAgo(4)]);
+  });
+
+  test('one coach\'s taps at the same moment are one chain, each filed', async () => {
+    const draft = await makeDraft();
+    const taps = await Promise.all(Array.from({ length: 5 }, () => tap(draft)));
+    expect(taps.filter((row) => row.supersedes_observation_id === null)).toHaveLength(1);
+    expect(new Set(taps.map((row) => row.supersedes_observation_id)).size).toBe(5);
+  });
 
   test('a tap that waited on a close is refused', async () => {
     const draft = await makeDraft();
@@ -361,6 +398,25 @@ describe('the caller\'s tap-time check', () => {
     await expect(tap(draft, 1, { draftChance: { draftId: draft, chance: 1, check: refusing } })).rejects.toThrow('Consent no longer covers this video.');
     expect(await tapsOf(draft)).toEqual([]);
     expect((await db.query('select improvement_direction from pilot.behaviour_keys where behaviour_key = $1', [KEY])).rows).toEqual([{ improvement_direction: null }]);
+  });
+
+  test('is given READ COMMITTED whatever the database\'s own default', async () => {
+    const draft = await makeDraft();
+    let isolation = '';
+    await db.query(`alter database ${DB_NAME} set default_transaction_isolation = 'repeatable read'`);
+    await closePool(); // so the next connection takes it
+    try {
+      await tap(draft, 1, {
+        draftChance: {
+          draftId: draft, chance: 1,
+          check: async (client) => { isolation = (await client.query(`select current_setting('transaction_isolation') as level`)).rows[0].level; },
+        },
+      });
+    } finally {
+      await db.query(`alter database ${DB_NAME} reset default_transaction_isolation`);
+      await closePool();
+    }
+    expect(isolation).toBe('read committed');
   });
 
   test('runs first: before the draft is read or any lock is taken, in the transaction that files the tap', async () => {

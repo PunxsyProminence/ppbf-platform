@@ -351,6 +351,8 @@ export interface RecordBehaviourObservationInput {
    * drill and task, and the report a bare tap (no cause, note, time or more).
    */
   windowChance?: { windowId: string; chance: number };
+  /** A draft tap is its own input, RecordDraftTapInput. */
+  draftChance?: never;
   taskConstraint: string;
   fatigueContext?: string;
   polarity: string;
@@ -373,16 +375,15 @@ export type DraftTapCheck = (
 
 /**
  * A tap on one chance of a pose draft (docs/current/SHADOW_POSE_LINK_DESIGN.md 5.4). The athlete, behaviour,
- * context, task, day and time all come from the draft and its video, so a caller has nowhere to name them.
+ * context, task, day and time all come from the draft and its video, so naming one is a type error.
  */
-export interface RecordDraftTapInput {
-  organizationId: string;
-  observerAccountId: string;
-  authorRole: string;
-  polarity: string;
-  draftChance: { draftId: string; chance: number; check: DraftTapCheck };
-}
+type DraftTapField = 'organizationId' | 'observerAccountId' | 'authorRole' | 'polarity';
+export type RecordDraftTapInput = Pick<RecordBehaviourObservationInput, DraftTapField>
+  & { [Field in Exclude<keyof RecordBehaviourObservationInput, DraftTapField | 'draftChance'>]?: never }
+  & { draftChance: { draftId: string; chance: number; check: DraftTapCheck } };
 const DRAFT_TAP_FIELDS = new Set(['organizationId', 'observerAccountId', 'authorRole', 'polarity', 'draftChance']);
+const DRAFT_CHANCE_FIELDS = new Set(['draftId', 'chance', 'check']);
+const DRAFT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const REFUSALS: Record<string, string> = {
   pilot_behaviour_observations_live_athlete: 'That athlete is not on this gym\'s roster.',
@@ -698,7 +699,7 @@ function isoTime(value: string): string {
 export async function recordBehaviourObservation(
   input: RecordBehaviourObservationInput | RecordDraftTapInput,
 ): Promise<BehaviourObservationRow> {
-  if ('draftChance' in input) return recordDraftTap(input);
+  if (input.draftChance !== undefined) return recordDraftTap(input);
   const taskConstraint = oneOf(input.taskConstraint, TASK_CONSTRAINTS, 'taskConstraint');
   const fatigueContext = oneOf(input.fatigueContext ?? 'unknown', FATIGUE_CONTEXTS, 'fatigueContext');
   const polarity = oneOf(input.polarity, POLARITIES, 'polarity');
@@ -787,13 +788,16 @@ async function fileReport(client: PoolClient, report: FiledReport): Promise<Beha
 async function recordDraftTap(input: RecordDraftTapInput): Promise<BehaviourObservationRow> {
   const polarity = oneOf(input.polarity, POLARITIES, 'polarity');
   // At run time too, not only in the type: an athlete, a note or a time sent along is refused, never dropped in silence.
-  if (Object.entries(input).some(([field, value]) => value !== undefined && !DRAFT_TAP_FIELDS.has(field))) {
+  const unknown = (fields: object, known: Set<string>) => Object.entries(fields).some(([field, value]) => value !== undefined && !known.has(field));
+  if (unknown(input, DRAFT_TAP_FIELDS) || unknown(input.draftChance, DRAFT_CHANCE_FIELDS)) {
     throw new ValidationError('A draft tap is shown or not shown, with nothing else.');
   }
   const { organizationId, observerAccountId, authorRole } = input;
   const { draftId, chance, check } = input.draftChance;
   // A caller's mistake, not a coach's.
   if (typeof check !== 'function') throw new Error('A draft tap needs its tap-time check.');
+  if (typeof draftId !== 'string' || !DRAFT_ID.test(draftId)) throw new ValidationError('draft is invalid.');
+  if (!Number.isInteger(chance)) throw new ValidationError('That chance is not in this draft.');
   try {
     return await withTransaction(async (client) => {
       // READ COMMITTED, set and not assumed: a tap that waited on a close reads the draft as it now stands.
@@ -810,14 +814,14 @@ async function recordDraftTap(input: RecordDraftTapInput): Promise<BehaviourObse
            from pilot.behaviour_observations_drafts
           where organization_id = $1 and draft_id::text = $2
           for share`,
-        [organizationId, plainId(draftId, 'draft')],
+        [organizationId, draftId],
       );
       const draft = drafts.rows[0];
       if (!draft) throw new ValidationError('That draft is not in this gym.');
       if (draft.withdrawn) throw new ValidationError('That draft was withdrawn.');
       if (draft.closed) throw new ValidationError('That draft is closed.');
       if (draft.stopped) throw new ValidationError('That draft has stopped, so it takes no more taps.');
-      // Compared as text, so no number sent can be a database error.
+      // Compared as text, so a number too large for the column is no database error.
       const chances = await client.query<{ chance: number; middle_ms: number }>(
         `select chance, middle_ms from pilot.behaviour_observations_draft_chances
           where organization_id = $1 and draft_id = $2 and chance::text = $3`,
@@ -829,7 +833,8 @@ async function recordDraftTap(input: RecordDraftTapInput): Promise<BehaviourObse
         'select recorded_at from pilot.video_sessions where organization_id = $1 and video_session_id = $2',
         [organizationId, draft.video_session_id],
       );
-      const recordedAt = videos.rows[0]?.recorded_at ?? null;
+      if (!videos.rows[0]) throw new ValidationError('That draft\'s video is gone.');
+      const recordedAt = videos.rows[0].recorded_at;
       if (recordedAt === null) throw new ValidationError('That draft\'s video has no recording time, so a tap cannot be dated.');
       if (gymDayIso(recordedAt) !== draft.filmed_on) {
         throw new ValidationError('That draft\'s filming day is not the day its video was recorded.');

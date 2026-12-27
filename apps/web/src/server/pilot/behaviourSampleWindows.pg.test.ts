@@ -970,7 +970,7 @@ async function release(holder: Client): Promise<void> {
 const close = (windowId: string, by = COACH_A) => windows.closeBehaviourWindow({ organizationId: ORG, windowId, closedByAccountId: by });
 
 /** A report straight through the writer on a window chance: a bare tap unless overridden. */
-const direct = (windowId: string, chance: number, overrides: Partial<Parameters<typeof writer.recordBehaviourObservation>[0]> = {}) =>
+const direct = (windowId: string, chance: number, overrides: Partial<import('./behaviourObservations').RecordBehaviourObservationInput> = {}) =>
   writer.recordBehaviourObservation({
     organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, observerAccountId: COACH_A, authorRole: 'coach',
     session: { runId: RUN }, context: { drillId: DRILL }, windowChance: { windowId, chance }, taskConstraint: 'controlled',
