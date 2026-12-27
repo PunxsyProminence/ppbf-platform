@@ -842,7 +842,7 @@ and should not try to.
 - **Reviewer one, Claude:** an App Overwatch Opus reviewer, file `lesson-v2-ratify-claude.md`, first line "LESSON V2 RATIFY". It recomputed 14 of 240 qualifying candidates, with 0.96/0.2 the pre-registered pick. On the hold-out, the worst no-effect cell is 1782 of 40,000 = 4.455%, with a 95% upper bound of 4.66% (4.87% adjusted for 864 cells). Power at lags 5 and 8 is about 32%.
 - **Reviewer two, ChatGPT:** normal chat, not shown reviewer one.
   - Round 1, "CHATGPT CONFLICT" (chat 6b3114d3-2cb0-83ea-9b4b-8a1b223615a6): the statistics pass, recomputed to the same figures, with the commit order pre-registration 1e21829b, then selection 3968f94a, then the hold-out and confirmation 3b3ad09f. No authorized source for transfer contexts = 1.
-  - Round 2, "CHATGPT LESSON V2 RATIFY" (chat 6b3115b1-1fdc-83e8-9636-ac483135127d), once given the source: the owner-approved P3 row ("A: Adopt as written (Rec.)", 2026-10-18; `learningPolicyApprovedV1.ts:8-16`, in force at `:35`, `:44` and `:53` as 1/2/3 contexts), whose default is 2 contexts for "general". Since `minimumTransferContexts` counts "Distinct untrained task contexts" (`patterns/lessons.ts:84`), the value 1 means trained plus one untrained = 2.
+  - Round 2, "CHATGPT LESSON V2 RATIFY" (chat 6b3115b1-1fdc-83e8-9636-ac483135127d), once given the source: the owner-approved P3 row ("A: Adopt as written (Rec.)", 2026-10-18; `learningPolicyApprovedV1.ts:8-16`, approved in `learningPolicyApprovedV1.ts` at `:35`, `:44` and `:54` as 1/2/3 contexts; the file's header says these payloads are in force only once ratified in the app), whose default is 2 contexts for "general". Since `minimumTransferContexts` counts "Distinct untrained task contexts" (`patterns/lessons.ts:84`), the value 1 means trained plus one untrained = 2.
 - **Provenance of each field:**
   - `minimumTransferContexts` 1: P3-derived, a policy choice ratified by this call, not an explicit 2026-10-18 approval of the lesson field;
   - `retentionWindowDays` and `minimumRetentionObservations`: from the v1 bar (`learningPolicyApprovedV1.ts:70`, `:73-76`);
@@ -994,7 +994,7 @@ Listed for the owner's end-of-build review.
 - Q1: an adult's supplement dose outside the Long Road dose saves; the athlete is warned and coaches are alerted, and a coach may set that athlete's own range with a reason.
 - Q2: the sleep target for ages 8 to 12 is 9-12 hours. Ages 13-17 and adults stay at 8-10.
 - Q3: for under-18s, with no date of birth counting as under 18, weight-cut plans and body-fat targets are available as for adults, with age-tuned margins and the coach-set minors' limits, and no sign-offs.
-- Q4: a youth's linked parent sees the log entries only, not the nutrition alerts.
+- Q4: a youth's linked parent sees the log entries only, not the nutrition alerts. Parents keep reading the log entries (OD-2026-12-16-005) and the body-mass flag (OD-2026-10-04-006); the answer adds no nutrition, dose or weight alerts for them. (#3005 comment 8108870461; added by App Overwatch's fix order, #3005 comment 8122886907.)
 
 **Status:** recorded 2026-12-27 by PR.
 
