@@ -196,9 +196,17 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 - It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
 - It shows that each side's median falls within the other's observed window. It does not show equal spreads of times, or equal conditions inside a session.
 - A wide baseline can pass a narrow time after it only if its own median falls inside that narrow time.
-- The rates above take every reading as its own draw over the hour. A session's readings may sit close together: with all of them inside one 10-minute block, 15% to 22% of unchanged lessons abstain at 5 sessions before and 5 after (the relay's made-up runs, #3013 comment 8122128241).
+- The rates above take every reading as its own draw over the hour, but a session's readings may sit close together. At the bar's minimum of 5 sessions a side, 15% to 22% of unchanged lessons abstain when each session's readings are bunched, against 3% or less when they are spread over the class (table below); with one reading a session it is the 28.5% above. App Overwatch accepted this as a limit in the safe direction (#3013 comment 8122290124).
 - An attempt two coaches disagreed on adds nothing to either rate, but its clock times still count here.
 - Classes that cross noon always abstain, which is the safe direction.
+
+Share of unchanged lessons that abstain when a session has several readings (the relay's made-up runs, #3013 comment 8122128241, section 2):
+
+| sessions before / after | 2 to 10 readings a session, inside one 10-minute block | 2 to 10 readings a session, spread over the class |
+|---|---|---|
+| 5 / 5 | 15% to 22% | 3% at 2 a session, under 0.1% at 4 or more |
+| 24 / 5 | 4% to 6% | under 0.5% |
+| 24 / 10 | 0.15% to 0.4% | at most 10 in 200,000 |
 
 ## 7. Decision d2: the match state comes from the coach's ledger review
 
