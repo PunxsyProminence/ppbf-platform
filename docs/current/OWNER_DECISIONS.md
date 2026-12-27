@@ -892,6 +892,15 @@ Listed for the owner's end-of-build review.
 - unchanged lessons that abstain under b2: 28.5% at 5/5 readings, 3.2% at 10/10, 0.4% at 15/15, 9.1% at 24/5, 0.8% at 24/10;
 - false passes at 15/15: start-of-class against end-of-class 0%, a partial shift about 0.07%, a half-overlapping shift about 13% (the accepted limit).
 
+**Limits of TIMING-4** (App Overwatch's fix order, #3005 comment 8122593115):
+
+- b2 can miss overlapping shifts: a half-overlapping shift passes about 13% of the time at 15/15 readings, and 9% to 13% at other counts (#3013 8122128241);
+- at the bar's minimum of 5 sessions a side, readings bunched within a session make 15% to 22% of unchanged lessons abstain. This is accepted as a stated limit, in the safe direction (#3013 8122128241, accepted in 8122290124);
+- classes that cross noon always abstain, under rule (a);
+- it is a timing-comparability safeguard, not proof of identical collection conditions. It is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
+- weekly cadence is not part of it, and stays with Bar v2 section 9 point 3;
+- the simulations are synthetic, not measured PPBF data.
+
 **History, TIMING-3 as agreed in round 3** (its rule (b) is replaced; the rest stands):
 
 - every reading counts, by its gym-local clock time from `observedAt`;
@@ -905,7 +914,7 @@ Listed for the owner's end-of-build review.
   - ChatGPT in normal chat, three rounds: TIMING OTHER (chat 6b3112e3-fb70-83e8-8ecc-0a06a9bcbe6d), TIMING-2 CHANGE (6b311364-e104-83ea-bdc4-a8ffbbf119c4), "CHATGPT TIMING-3 AGREE" (6b3113d4-e5cc-83ea-9989-7d6d633d5b89).
 - **Files:** App Overwatch's reviews folder, `item9-timing-claude.md` and `item9-timing-chatgpt.md`.
 
-**Limits the work item states, written for TIMING-3** (the amendment gives no revised list):
+**Limits the work item states, written for TIMING-3:**
 
 - containment shows consistency with the baseline's observed window, not equal timing distributions;
 - a wide baseline window can hide a shift inside it;
@@ -949,7 +958,7 @@ Listed for the owner's end-of-build review.
 
 ## OD-2026-12-27-002 -- POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video
 
-**Provenance: PRIMARY (option-card choices).** As the app reported it: the card was closed by a chat message before submit, and the app gave these as the choices made. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, which gives no UTC time for them. This lane did not receive or read the words directly.
+**Provenance: PRIMARY (option-card choices).** As the app reported it: the card was closed by a chat message before submit, and the app gave these as the choices made. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The app's note is dated 2026-12-26 20:05:44 UTC, and its words were "a chat message closed these questions before their answers were submitted, nothing was refused" (App Overwatch's fix order, #3005 comment 8122593115). This lane did not receive or read the words directly.
 
 **The questions and the choices, as the item gives them** (the question text is the card's; the owner's choice is the option label after each question):
 
@@ -970,7 +979,7 @@ Listed for the owner's end-of-build review.
 
 ## OD-2026-12-27-001 -- NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries only
 
-**Provenance: PRIMARY (option-card answers).** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, which gives no UTC time for them. These close Questions 1 to 4 that OD-2026-12-19-001 records as still open. This lane did not receive or read the words directly.
+**Provenance: PRIMARY (option-card answers).** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The card was answered at 2026-12-27 01:38:38 UTC (App Overwatch's fix order, #3005 comment 8122593115). These close Questions 1 to 4 that OD-2026-12-19-001 records as still open. This lane did not receive or read the words directly.
 
 **The questions and the answers, as the item gives them** (the question text is the card's; the owner's answer is the option label after each "="):
 
