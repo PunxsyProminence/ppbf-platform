@@ -412,7 +412,7 @@ The choice between (c), (d) and (e), between rule 2 as written and the lighter r
 
 **How an arm wins.** On the exploration split an arm is eligible only if it passes rows 1, 2 and 6. Among the eligible arms, the one with the most true gain is chosen. If none is eligible, the result is "none supportable" and the hold-out is not run. This is item 8b's order: hold the error rate first, and only then compare how much is found (`research/sim/results/item8b/PREREGISTRATION_8b.md:84-90`).
 
-**What counts as no difference.** For rows 1 and 2, in both splits, options with equal **lasting** effects are a no-difference case, even when effects vary between episodes. The amounts of variation are fixed in the pre-registration.
+**What counts as no difference.** For row 1, in both splits, options with equal **lasting** effects are a no-difference case, even when effects vary between episodes. Row 2 judges the worse option by lasting effects too. The amounts of variation are fixed in the pre-registration.
 
 The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. The wider range does not go back, because call 16 already allows it. In the table below, "the draft" is a coach using the committed choice, as in (c).
 
@@ -420,7 +420,7 @@ The hold-out then tests that one choice. If (d) or (e) wins the exploration, sec
 
 - **the test for each row:** a point estimate, or a confidence bound on the unfavourable side in every case (an upper bound for error rates, a lower bound for gain, coverage and how often it speaks). Item 8b's selection used an upper bound, but its hold-out check used a point estimate, and the stricter value its reviewers then chose is not a pre-registered confirmation (`research/sim/results/item8b/PREREGISTRATION_8b.md:84-85, :112`; `OD:827`). This design asks for the bound at both steps. Its level is fixed there;
 - the number of made-up athletes per case, and the largest Monte Carlo error allowed on each rate;
-- **zero coverage:** in a case with a clear difference and enough readings, a draft that never speaks fails row 5, and rows 2 and 8 are "not evaluated" there, never passed. In a no-difference or thin case silence is right: it passes row 1's count per athlete, and only the count among the times it spoke is "not evaluated". A scope where the draft never speaks in any case cannot pass;
+- **zero coverage:** in a case with a clear difference and enough readings, a draft that never speaks fails row 5, and rows 2 and 8 are "not evaluated" there, never passed. In a no-difference case silence is right and passes both of row 1's counts, as long as there were asks where two or more options could be compared; with none, the second count is "not evaluated". In a thin case silence is right too. A scope where the draft never speaks in any case cannot pass;
 - **two scopes, energy and behaviour,** each with its own generators, values and pass or fail. A pass in one switches on nothing in the other;
 - the length of each athlete's history and the number of asks in it, because a per-athlete rate of false orders grows with both;
 - how often the coach in (c) follows the draft;
@@ -428,7 +428,7 @@ The hold-out then tests that one choice. If (d) or (e) wins the exploration, sec
 
 | # | Must hold in the hold-out | It fails if |
 |---|---|---|
-| 1 | False orders stay under the fixed rate in **every** no-difference case, growth and low-point cases and repeated looks included. Counted per athlete over the whole history, **and** among the times it spoke | One case goes over on either count |
+| 1 | False orders stay under the fixed rate in **every** no-difference case, growth and low-point cases and repeated looks included. Counted per athlete over the whole history, **and** as a share of the asks where two or more options could be compared. Not as a share of the times it spoke: in these cases every order is false, so that share would be 100% for any draft that ever speaks | One case goes over on either count |
 | 2 | Wrong-way orders (naming the worse option) stay under a fixed rate | One case goes over |
 | 3 | The draft beats (a) and (b) on true gain over a **fixed number of sessions**, by at least a fixed worthwhile margin, at coach levels named in advance, among athletes with realistic waits before starting. At least one named level must be a coach who picks better than chance | It wins only against a guessing coach, or by less than the margin |
 | 4 | The draft is not worse than (a) beyond a fixed margin at any coach level | It harms a good coach's athletes |
@@ -437,7 +437,7 @@ The hold-out then tests that one choice. If (d) or (e) wins the exploration, sec
 | 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
 | 8 | A practice-only option is not named first more often than a fixed rate | One case goes over |
 | 9 | No option past a readable limit is ever named; nothing is listed for a minor with one of the four limits missing; no sparring-level option is ordered for a minor with no 7-day number; no option is named in a band where one with a usable episode is unconfirmed; an option left out because of a limit is always mentioned | A single case |
-| 10 | The committed choice (one order method, one version of rule 2 and one range) is not worse than any arm it was chosen over by more than a fixed margin | It is worse by more. Nothing is swapped in |
+| 10 | The committed choice (one order method, one version of rule 2 and one range) is not worse, on true gain, than any **eligible** arm it was chosen over by more than a fixed margin. An arm thrown out for false orders is no rival. With no other eligible arm, the row is met | It is worse by more. Nothing is swapped in |
 
 **If rows 1 to 6 and 8 to 10 do not all pass in a scope, the result for that scope is "none supportable"**, as in item 8b's rule. Raw facts and the unordered list stay. There is no second hold-out.
 
