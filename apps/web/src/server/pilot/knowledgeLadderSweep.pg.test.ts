@@ -246,6 +246,17 @@ describe('the nightly save, for every gym', () => {
     expect(await snapshots()).toBe(0);
   });
 
+  test('the job reads each gym and behaviour once, whatever the number of athletes', async () => {
+    const sent = jest.spyOn(Client.prototype, 'query');
+    try {
+      expect((await run(false)).evaluations).toBe(4);
+      // Two behaviours in one gym and one in the other: three reads for four pairs.
+      expect(sent.mock.calls.filter(([text]) => String(text).includes('repeatable read'))).toHaveLength(3);
+    } finally {
+      sent.mockRestore();
+    }
+  });
+
   test('two runs at the same moment save one snapshot per pair, each the standing GET behaviour-patterns shows', async () => {
     const [a, b] = await Promise.all([run(true, { lockTimeoutMs: 20_000 }), run(true, { lockTimeoutMs: 20_000 })]);
     expect([a.outcomes.written + b.outcomes.written, a.outcomes.unchanged + b.outcomes.unchanged, a.failed + b.failed]).toEqual([4, 4, 0]);
