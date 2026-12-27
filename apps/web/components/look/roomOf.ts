@@ -18,7 +18,7 @@ const DOORS: readonly (readonly [HouseRoom, readonly string[]])[] = [
   ['cabinet', ['/coach/drills']],
   ['corner', ['/athlete/dashboard', '/dashboard', '/athlete/mental-skills']],
   ['locker', ['/athlete', '/earned', '/profile', '/workspace', '/coach/development', '/coach/credentials', '/staff-credentials']],
-  ['family', ['/parent', '/guardian', '/coach/parent-resources']],
+  ['family', ['/parent', '/coach/parent-resources']],
   ['plans', ['/coach/class-plans', '/coach/session-scripts', '/coach/workout-templates', '/coach/development-blocks', '/coach/floor-groups', '/schedule']],
   ['book', [
     '/coach/passbook', '/coach/passbook-gaps', '/coach/assessments', '/coach/mental-skills', '/coach/cohorts', '/coach/adult-pathway',

@@ -1,9 +1,9 @@
 /* THE NEW LOOK, for every page at once: an old boxing gym. Block, plank and brick
    for walls; card stock, tape and ink for everything that hangs on them.
 
-   NOTHING HERE APPLIES UNTIL A DEVICE ASKS FOR IT. Every rule sits under
-   :root[data-look='new'], which only houseLookScript.ts sets, and only on screen:
-   paper that comes out of a printer is not repainted.
+   A DEVICE CAN KEEP THE OLD LOOK. Every rule sits under :root[data-look='new'],
+   which only houseLookScript.ts sets, and only on screen: paper that comes out of
+   a printer is not repainted.
 
    HOW IT WORKS. The pages draw with the design system's shared parts (.btn,
    .mat-leather, .t-body ...) and with its colour names (--bone-300, --hide-950
@@ -18,7 +18,8 @@
    lettering, so the clinic does not look like the back office.
 
    COLOUR IS NEVER THE ONLY SIGN OF A STATE, here as in the old look: the glyphs
-   and words are the page's and stay. --locked is not touched. */
+   and words are the page's and stay. --locked is used where the old look uses it,
+   for a medical stop and a critical notice, and keeps its value. */
 
 @font-face {
   /* Anton, Copyright 2020 The Anton Project Authors, SIL Open Font License 1.1. The Latin letters only. */
@@ -45,14 +46,14 @@
   [data-room] {
     --wall: url('/class-board/wood-wall.webp'); --dim: .37; --stock: url('/look/bone.webp'); --stock-color: #ece2c6;
     --title: var(--head); --title-ink: #fff4d9; --edge: #a3211a; --paper-mark: #7a1510; --paper-soft: #3b3126;
-    --mess: url('/look/ring.webp') calc(100% + 54px) 18px / 220px no-repeat;
+    --mess: url('/look/ring.webp') calc(100% + 54px) -28px / min(220px, 40%) no-repeat;
   }
   [data-room]::before {
     content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
     background: linear-gradient(rgb(18 12 7 / var(--dim)), rgb(18 12 7 / calc(var(--dim) + .12))), var(--wall) center / cover, #1a130d;
   }
   /* Where people fight, it is blood. Everywhere else it is coffee. */
-  [data-room]:is([data-room='street'], [data-room='corner'], [data-room='locker'], [data-room='floor'], [data-room='cabinet'], [data-room='away'], [data-room='teach'], [data-room='plans']) { --mess: url('/look/blood.webp') 100% 8px / 260px no-repeat; }
+  [data-room]:is([data-room='street'], [data-room='corner'], [data-room='locker'], [data-room='floor'], [data-room='cabinet'], [data-room='away'], [data-room='teach'], [data-room='plans']) { --mess: url('/look/blood.webp') calc(100% + 22px) -20px / min(240px, 34%) no-repeat; }
   /* A phone's words run the full width, so the mark goes small and into the corner. */
   @media (max-width: 767px) {
     [data-room] { --mess: url('/look/ring.webp') calc(100% + 62px) -44px / 150px no-repeat; }
@@ -130,7 +131,7 @@
    and is left alone here: it has its own sheet (the drill cabinet). */
 :root[data-look='new'][data-look='new'][data-look='new']:not(:has([data-room='plain'], main[data-look='new'])) {
   /* A page's own ground gives way to the wall. */
-  :is(main, .room, .on-canvas, .on-plaster, .ppbf, [class*='room--'], [class^='ge-'], [class*=' ge-']):not(.mat-leather, .mat-leather--raised, .mat-paper, .ge-enamel, .ge-pictogram) {
+  :is(main, .room, .on-canvas, .on-plaster, .ppbf, [class^='room--'], [class*=' room--'], [class^='ge-'], [class*=' ge-']):not(.cb, .mat-leather, .mat-leather--raised, .mat-paper, .ge-enamel, .ge-pictogram) {
     background: none; color: #fff4d9; box-shadow: none; border-color: transparent;
   }
   :is(.room, [class^='ge-'], [class*=' ge-'])::before,
@@ -150,7 +151,7 @@
     color: #fff4d9;
   }
   /* On paper. */
-  [data-room][data-room] :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .job-bar__sheet, .plaque, .frame-in, .pickconfirm, .coach-floor-focus__panel, .athlete-corner__panel, .btn--ghost, .btn--secondary, .btn--lever, .gym-wall, :not(main):is(.mat-cork, .clipping, .commands-sheet, .fightcard, .tactical-panel, .paper-ticket, .ledger-tape, .gym-locker-tile, [class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan'], [class*=' bg-[var(--paper)]'], [class*=' bg-[var(--paper-2)]'], .ge-scripts > div > header, .ge-scripts article, .ge-scripts ol[aria-label^='Session blocks'] > li)) {
+  [data-room][data-room] :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .job-bar__sheet, .plaque, .frame-in, .pickconfirm, .coach-floor-focus__panel, .athlete-corner__panel, .btn--ghost, .btn--secondary, .btn--lever, .gym-wall, [class*=' bg-[rgb(var(--brass-400-rgb)']:not(.cb *), :not(main):is(.mat-cork, .clipping, .commands-sheet, .fightcard, .tactical-panel, .paper-ticket, .ledger-tape, .gym-locker-tile, [class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan'], [class*=' bg-[var(--paper)]'], [class*=' bg-[var(--paper-2)]'], .ge-scripts > div > header, .ge-scripts article, .ge-scripts ol[aria-label^='Session blocks'] > li)) {
     --ink: #17120e; --ink-soft: var(--paper-soft); --line: rgb(23 16 11 / .42); --mark: var(--paper-mark);
     --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c14; --bone-400: var(--paper-soft); --bone-500: #4a3e30; --bone-600: #4a3e30; --bone-700: #574937;
     --brass-200: #5a100c; --brass-300: var(--paper-mark); --brass-400: #7a1510; --brass-500: #7a1510; --brass-600: #7a1510; --brass-700: #6b1a12; --brass-800: #5a100c; --brass-900: #3d0a08;
@@ -162,7 +163,7 @@
     color: #17120e;
   }
   /* Names of dark leather, used as ink on the old light grounds: they are the ink of whatever they stand on now. */
-  :is([class*='text-[color:var(--hide'], [class*='text-[var(--hide'], [class*='text-[var(--black'], [class*='text-[var(--gray-dark']) { --hide-950: var(--ink); --hide-900: var(--ink); --hide-800: var(--ink); --hide-700: var(--ink-soft); --hide-600: var(--ink-soft); --black: var(--ink); --gray-dark: var(--ink-soft); }
+  :is([class*='text-[color:var(--hide'], [class*='text-[var(--hide'], [class*='text-[var(--black'], [class*='text-[var(--gray-dark'], .tcard-earned, .gym-wall-note, .gym-wall-count) { --hide-950: var(--ink); --hide-900: var(--ink); --hide-800: var(--ink); --hide-700: var(--ink-soft); --hide-600: var(--ink-soft); --black: var(--ink); --gray-dark: var(--ink-soft); }
   /* What was a brass plate is black with pale letters, and a brass plate that is pressed is stamped red. */
   :is([class^='bg-[var(--brass'], [class*=' bg-[var(--brass'], [class^='bg-[color:var(--brass'], [class*=' bg-[color:var(--brass'], .mat-brass, .mat-brass--dark, .mat-brass--patina):not(.cb *, .cb) {
     --ink: #fff8e6; --ink-soft: #fff4d9; --mark: #ffd98c; --hide-950: #fff8e6; --hide-900: #fff8e6; --hide-800: #fff4d9; --bone-100: #fff8e6; --bone-200: #fff8e6; --bone-300: #fff4d9; --card-ink: #fff8e6;
@@ -181,21 +182,21 @@
     color: var(--ink); font-family: var(--head); font-weight: 400; letter-spacing: .01em; line-height: 1.12; text-transform: uppercase; text-shadow: none; background: none; -webkit-text-fill-color: currentColor;
   }
   [data-room][data-room] h1:not(.cb *) { font-family: var(--title); font-size: clamp(34px, 4.6vw, 60px); line-height: 1.04; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
-  [data-room][data-room] :is(.t-body, .t-label, .t-data, .t-typed, .stat-val, .stat-note, dd, li, p):not(.cb *, .mat-slate *, .chalkboard *, .badge, .stamp, .btn) { color: var(--ink); }
+  [data-room][data-room] :is(.t-body, .t-label, .t-data, .t-typed, .stat-val, .stat-note, :is(dd, li, p):not([class*='text-[color'], [class*='text-[var('])):not(.cb *, .mat-slate *, .chalkboard *, .badge, .stamp, .btn) { color: var(--ink); }
   [data-room][data-room] :is(.t-muted, .stat-label, .empty-msg, .alert-body):not(.cb *, .mat-slate *) { color: var(--ink-soft); }
   [data-room][data-room] :is(.t-eyebrow, .t-label, legend, th):not(.cb *, .mat-slate *) { font-family: var(--font-body); font-weight: 800; letter-spacing: .02em; text-transform: none; }
   [data-room][data-room] .t-eyebrow:not(.cb *) { color: var(--mark); }
   [data-room][data-room] .t-data:not(.cb *) { font-family: var(--font-body); font-weight: 600; letter-spacing: 0; }
   /* On the bare wall a word carries its own shade. */
   [data-room][data-room] :is(main, .room) { text-shadow: 0 1px 2px #120c07, 0 0 9px #120c07; }
-  :is(.mat-leather, .mat-leather--raised, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .btn, .btn--lever, .badge, .stamp, .plaque, .input, .select, .textarea, .job-bar__sheet, .frame-in) { text-shadow: none; }
+  :is(.mat-leather, .mat-leather--raised, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .btn, .btn--lever, .badge, .stamp, .plaque, .input, .select, .textarea, .job-bar__sheet, .frame-in, .pickconfirm, [class*=' bg-[rgb(var(--brass-400-rgb)']) { text-shadow: none; }
   [data-room][data-room] a:not(.btn, .badge, .job-bar *, .cb *, [data-session-bar] *, .house-look-back *) { color: var(--mark); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 
   /* The way to SHADOW chat, the same black plate on a wall or on paper, and under the clinic's lamp. */
   [data-room][data-room] a[class*='currentColor_38%']:not(.btn, .job-bar *) { background: #17100b; border-color: #ffd98c; color: #ffd98c; text-shadow: none; text-decoration: none; }
 
   /* The rows of links to a page's neighbours: big enough to read, and to hit with a thumb. */
-  ul:has(> li > .tap-link) { font-size: 18px; font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
+  ul:has(> li > .tap-link) { font-size: var(--t-md); font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
   .tap-link:not([data-surface='kiosk'] *) { display: inline-block; padding-block: 8px; }
 
   /* ----------------------------------------------------------------- paper */
@@ -245,23 +246,29 @@
   :is(main, .room) :is(section, article, form, div).mat-leather--raised:nth-of-type(6n + 5):not(.mat-leather *) { background: url('/look/duct.webp') calc(100% - 34px) -19px / 150px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
 
   /* --------------------------------------------------------------- buttons */
-  [data-room][data-room] .btn:not(.cb *) {
+  /* What it is ... */
+  [data-room][data-room] :is(.btn, .btn--lever):not(.cb *) {
     background: #a3211a; background-image: none; border: 3px solid #17100b; border-radius: 0; box-shadow: 0 5px 0 #17100b; color: #fff8e6; filter: none; text-shadow: none;
     font-family: var(--head); font-weight: 400; font-size: 20px; letter-spacing: .02em; line-height: 1.15; text-transform: uppercase; text-decoration: none; padding-block: 7px;
   }
-  [data-room][data-room] .btn:not(.cb *)::before, [data-room][data-room] .btn:not(.cb *)::after { content: none; }
+  [data-room][data-room] :is(.btn, .btn--lever):not(.cb *)::before { content: none; }
+  /* The turning mark of a button that is sending is an ::after, and stays. */
+  [data-room][data-room] :is(.btn, .btn--lever):not([aria-busy='true'], .cb *)::after { content: none; }
   [data-room][data-room] :is(.btn--ghost, .btn--secondary, .btn--lever):not(.cb *) { background: #fff8e6; color: #17120e; }
-  [data-room][data-room] .btn:not(:disabled, [aria-disabled='true'], .cb *):hover { filter: brightness(1.08); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
-  [data-room][data-room] .btn:not(:disabled, .cb *):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
-  [data-room][data-room] .btn:is(:disabled, [aria-disabled='true']):not(.cb *) { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
-  .btn[aria-pressed='true'], .btn[aria-current], .btn[aria-selected='true'] { background: #17100b; color: #ffd98c; }
-
-  .btn--danger:not(:disabled) { background: #17100b; border-color: #a3211a; color: #fff8e6; }
-  .btn--lever { background: #fff8e6; background-image: none; border: 2px solid #17100b; border-radius: 0; box-shadow: 0 3px 0 #17100b; color: #17120e; filter: none; font-family: var(--head); font-weight: 400; font-size: 17px; letter-spacing: .02em; text-shadow: none; }
-  .btn--lever::before { content: none; }
-  .btn--lever:hover { background: #ffffff; color: #17120e; border-color: #17100b; }
-  .btn--lever:disabled { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
-  [data-room][data-room] td .btn { font-size: 17px; box-shadow: 0 3px 0 #17100b; }
+  [data-room][data-room] :is(.btn--lever, td .btn):not(.cb *) { font-size: 17px; border-width: 2px; box-shadow: 0 3px 0 #17100b; }
+  [data-room][data-room] [data-surface='kiosk'] :is(.btn--lever, td .btn):not(.cb *) { font-size: 20px; }
+  /* What cannot be taken back is striped, so it is never taken for the button beside it. */
+  [data-room][data-room] .btn--danger:not(.cb *) { background: repeating-linear-gradient(135deg, #17100b 0 14px, #4a120d 14px 28px); border-color: #a3211a; color: #fff8e6; }
+  /* ... then the state it is in. */
+  [data-room][data-room] :is(.btn, .btn--lever):is([aria-pressed='true'], [aria-current], [aria-selected='true']):not(.cb *) { background: #17100b; color: #ffd98c; }
+  [data-room][data-room] :is(.btn, .btn--lever):not(:disabled, [aria-disabled='true'], .cb *):hover { filter: brightness(1.08); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
+  [data-room][data-room] :is(.btn, .btn--lever):not(:disabled, .cb *):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
+  [data-room][data-room] :is(.btn, .btn--lever):is(:disabled, [aria-disabled='true']):not(.cb *) { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
+  [data-room][data-room] :is(.btn, .btn--lever)[aria-busy='true']:not(.cb *) { background: #e6dabe; color: #17120e; border-style: solid; }
+  /* Colours the reader's own: what is picked has the heavier frame. */
+  @media (forced-colors: active) {
+    [data-room][data-room] :is(.btn:not(.btn--ghost, .btn--secondary, .btn--lever), :is(button, a):is([aria-pressed='true'], [aria-selected='true'], [aria-current], [class*='bg-[var(--accent-strong)]']), [class*=' bg-[rgb(var(--brass-400-rgb)']) { border: 7px double; }
+  }
 
   /* Choices and tab strips: labels, and the one that is on is stamped red. */
   [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):not(.btn, .cb *, .cb-tag, .job-bar *) {
@@ -287,19 +294,26 @@
   :is(input[type='checkbox'], input[type='radio']) { accent-color: #a3211a; color-scheme: light; }
 
   /* ------------------------------------------------------- stamps and tags */
-  :is(.badge, .stamp, .plaque):not(.cb *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
-  :is(.badge, .stamp, .plaque):not(.cb *)::before { background: none; }
+  :is(.badge, .plaque):not(.cb *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
+  :is(.badge, .plaque):not(.cb *)::before { background: none; }
+  /* A stamp is ink on whatever it was pressed on, so nobody takes it for a button. */
+  .stamp:not(.cb *) { background: none; color: var(--mark); border: 5px double currentColor; border-radius: 0; box-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .05em; }
+  .stamp--green:not(.cb *) { color: var(--cleared-ink); }
+  /* THE MEDICAL STOP, and nothing else: a stop sign, in the red that is kept for it. */
+  .badge--locked:not(.cb *) { background: var(--locked); color: #fff8e6; border-color: #fff8e6; box-shadow: 0 0 0 4px var(--locked); margin: 4px; }
   .badge--restricted:not(.cb *) { background: #ffe2bf; color: #6b2a04; }
-  .badge--cleared:not(.cb *), .stamp--green:not(.cb *) { background: #dcefd9; color: #1c5230; }
+  .badge--cleared:not(.cb *) { background: #dcefd9; color: #1c5230; }
   .badge--monitor:not(.cb *) { background: #d5e8f2; color: #174a68; }
   .badge--filed:not(.cb *) { background: #e9e1cd; color: #3b3126; }
   .plaque *, .badge *, .stamp * { color: inherit; }
 
   /* ---------------------------------------------------- notices and blanks */
   .alert { background: #fbf6e8; border: 3px solid #17100b; border-left: 12px solid #6b2a04; border-radius: 0; box-shadow: 0 6px 14px rgb(0 0 0 / .5); }
+  .alert--critical { background: #fbe3dc; border-color: var(--locked); border-left-width: 22px; }
+  .alert--critical .alert-icon { color: var(--locked); }
   .alert--success { border-left-color: #1c5230; }
   .alert--info { border-left-color: #174a68; }
-  .alert :is(.alert-title, .alert-msg, .alert-icon) { color: #17120e; }
+  .alert :is(.alert-title, .alert-msg) { color: #17120e; }
   .alert--warning .alert-icon { color: #6b2a04; }
   .empty { background: rgb(255 253 244 / .5); border: 3px dashed #574937; border-radius: 0; box-shadow: none; }
   :is(main, .room) .empty:not(.mat-leather *, .mat-leather--raised *, .mat-paper *) { background: var(--stock) 0 0 / 512px, var(--stock-color); }

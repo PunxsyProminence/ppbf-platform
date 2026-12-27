@@ -49,7 +49,7 @@ export default function PlateVariantGround({ children }: { readonly children: Re
     <div className="contents" data-plate-variant={plateVariantTokens(pathname)} data-room={room}>
       {children}
       {/* A whole new page load, not a <Link>: a look never changes under a page in use. */}
-      {wayBack ? <p className="house-look-back"><a href="?look=old">Use the old look</a></p> : null}
+      {wayBack ? <p className="house-look-back print:hidden"><a href="?look=old">Use the old look</a></p> : null}
     </div>
   );
 }
