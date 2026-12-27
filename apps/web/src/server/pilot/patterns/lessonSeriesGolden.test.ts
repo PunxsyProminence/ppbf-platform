@@ -29,7 +29,7 @@ import { buildSessionRateSeries } from './inference/drift';
 import type { RulingCAssessment, SingleCaseDesignPolicy } from './inference/singleCase';
 import { evaluateValidatedAthleteLesson } from './lessons';
 import { evaluatePatternTiers } from './tiers';
-import type { BehaviourObservation } from './types';
+import type { BehaviourObservation, InterventionOutcomeReview } from './types';
 
 const GOLDEN_FILE = path.resolve(__dirname, '../../../../../..', 'research/sim/golden/lesson_series.json');
 const DAY_MS = 86_400_000;
@@ -147,7 +147,7 @@ function tierCounts({ sessions, asOfDay }: (typeof TIER_CASES)[string]) {
   };
 }
 
-function lessonVerdict({ before, after, policy }: (typeof LESSON_CASES)[string]): RulingCAssessment {
+function lessonOf({ before, after, policy }: (typeof LESSON_CASES)[string], outcome: InterventionOutcomeReview | null = null) {
   const bar = APPROVED_ATHLETE_LESSON_V1;
   return evaluateValidatedAthleteLesson({
     ...SCOPE,
@@ -156,7 +156,7 @@ function lessonVerdict({ before, after, policy }: (typeof LESSON_CASES)[string])
       ...SCOPE, interventionId: 'i-1', decisionId: 'd-1', startedAt: new Date(DAY_0 + 30 * DAY_MS).toISOString(),
       trainedTaskContextKey: 'task-0', description: 'fixture', adherence: 'delivered_as_planned',
     },
-    outcome: null,
+    outcome,
     preObservations: readingsOf(before),
     postObservations: readingsOf(after),
     policy: {
@@ -172,8 +172,10 @@ function lessonVerdict({ before, after, policy }: (typeof LESSON_CASES)[string])
     },
     improvementDirection: 'decrease',
     asOf: new Date(DAY_0 + 60 * DAY_MS).toISOString(),
-  }).singleCase as RulingCAssessment;
+  });
 }
+
+const lessonVerdict = (input: (typeof LESSON_CASES)[string]) => lessonOf(input).singleCase as RulingCAssessment;
 
 const rates = (input: (typeof RATE_CASES)[string]) => buildSessionRateSeries(
   input.map((r, i) => reading(`r${i}`, r.sessionId, r.at, r.occurrence)),
@@ -231,5 +233,17 @@ describe('lesson series golden vectors', () => {
     for (const [id, input] of Object.entries(LESSON_CASES)) {
       expect({ id, verdict: lessonVerdict(input).verdict }).toEqual({ id, verdict: input.intended });
     }
+  });
+
+  // docs/current/SHADOW_LESSON_BAR_V2.md section 7: a review is mapped so that every blocker it earns is raised, not the first.
+  it('a review left unresolved, of a performance that declined, raises both of its blockers', () => {
+    const review = {
+      outcomeId: 'o-1', interventionId: 'i-1', matchState: 'miss', reviewedByAccountId: 'coach-a',
+      reviewedAt: new Date(DAY_0 + 50 * DAY_MS).toISOString(), hypothesisResult: 'unresolved', performanceResult: 'declined',
+    } as const;
+    const outcomeBlockers = (outcome: InterventionOutcomeReview) => lessonOf(LESSON_CASES['the fault falls'], outcome)
+      .blockers.filter((code) => code.startsWith('OUTCOME_'));
+    expect(outcomeBlockers(review).sort()).toEqual(['OUTCOME_MISS', 'OUTCOME_UNRESOLVED']);
+    expect(outcomeBlockers({ ...review, matchState: 'match', hypothesisResult: 'supported', performanceResult: 'improved' })).toEqual([]);
   });
 });
