@@ -179,6 +179,9 @@ test.each([
   ['with the other direction', { improvement_direction: 'increase' }],
   ['with no direction', { improvement_direction: null }],
   ['with no words', { label: undefined }],
+  ['with a number for its words', { label: 7 }],
+  // JSON cannot carry this one. It is the one non-string with a trim() of its own, so only the type check refuses it.
+  ['with a wrapped string for its words', { label: Object(NEW.label) as string }],
   ['with no status', { status: undefined }],
   ['about a retired name', { status: 'retired' }],
   ['with no key', { behaviour_key: undefined }],
@@ -196,10 +199,22 @@ test.each([
   expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
 });
 
-test('the same words in another case, as the writer matches them, are the save', async () => {
-  serve({ save: () => respond({ ok: true, key: savedAs(SENT) }, 201) });
+test.each([[''], ['   ']])('a blank name (%j) answered by a row with a blank name is not taken as the save', async (blank) => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), label: blank } }, 201) });
   await showList();
-  await fill(`  ${NEW.label.toUpperCase()} `, 'SK-JAB-01');
+  await fill(blank, 'SK-JAB-01');
+  await press('Save the name');
+  expect(posts()).toHaveLength(1);
+  expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
+  expect(screen.queryByText(/^Saved/)).toBeNull();
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test('the same words in another case, as the writer matches them, are the save', async () => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), label: ` ${NEW.label} ` } }, 201) });
+  await showList();
+  await fill(`  ${NEW.label.toUpperCase()}`, 'SK-JAB-01');
   await press('Save the name');
   expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
 });

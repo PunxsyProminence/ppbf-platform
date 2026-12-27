@@ -29,7 +29,7 @@ function addedRow(
   sent: { label: string; skillId: string; better: string },
 ): AddedBehaviourName | null {
   const row = storedRow(key);
-  return row && typeof row.label === 'string' && row.status === 'active' && row.improvement_direction === sent.better
+  return row && typeof row.label === 'string' && row.label.trim() !== '' && row.status === 'active' && row.improvement_direction === sent.better
     && key?.skill_id === sent.skillId && row.label.trim().toLowerCase() === sent.label.trim().toLowerCase() ? row : null;
 }
 
