@@ -103,7 +103,7 @@ def test_the_likelihood_search_finds_the_top():
 
 def test_the_likelihoods_k_is_exact_not_only_near():
     """All with 2 chances: the best mean is the share, and P(1 hit) = 2 m (1 - m) K / (K + 1) fits the counts exactly."""
-    for none, one, both in ((30, 40, 30), (35, 45, 20), (2510, 4990, 2500)):
+    for none, one, both in ((30, 40, 30), (35, 45, 20), (2510, 4990, 2500), (5001, 9998, 5001)):  # the last has K 4,999
         n, share = none + one + both, (one / 2 + both) / (none + one + both)
         x = one / n / (2 * share * (1 - share))
         assert run_e.likelihood([2] * n, [0] * none + [1] * one + [2] * both) == pytest.approx(x / (1 - x), rel=2e-3)
