@@ -15,8 +15,11 @@
 -- reaches drafts); behaviour_observations.draft_id (outside the purge, an
 -- athlete's drafts go before their reports, and a key would refuse the delete).
 --
--- LOCKS: short exclusive ones on pilot.behaviour_observations (two nullable
--- columns, no rewrite) and pilot.athletes (a trigger); the runner bounds the wait.
+-- LOCKS, all taken first and none waited for: writes to organizations, accounts,
+-- athletes and behaviour_keys (keys and a trigger), and everything on
+-- behaviour_observations (two nullable columns, no rewrite). If one is busy this
+-- fails at once with nothing applied, and the runner tries again; waiting for one
+-- while holding another would block sign-ins or deadlock with an athlete's delete.
 -- DEPENDS ON pilot.behaviour_observations (learning-loop). Idempotent. No
 -- begin;/commit;: scripts/pilot-apply-behaviour-drafts-migration.mjs opens the
 -- transaction and checks the result. The tables' names start with
@@ -29,6 +32,9 @@ begin
   end if;
 end
 $behaviour_drafts_prerequisite$;
+
+lock table pilot.organizations, pilot.accounts, pilot.athletes, pilot.behaviour_keys in share row exclusive mode nowait;
+lock table pilot.behaviour_observations in access exclusive mode nowait;
 
 create table if not exists pilot.behaviour_observations_drafts (
   organization_id text not null references pilot.organizations(organization_id) on delete cascade,
@@ -168,8 +174,13 @@ begin
         return new;
       end if;
       -- (4) Withdrawing, which frees the clip for another draft: only while no
-      -- report names this one. A tap in flight holds the row, so this waits for it.
+      -- report names this one. A tap in flight holds the row, so this waits for it;
+      -- only READ COMMITTED then sees that tap, so any other level is refused.
       if new.withdrawn_at is not null and to_jsonb(new) - 'withdrawn_at' = to_jsonb(old) - 'withdrawn_at' then
+        if current_setting('transaction_isolation') <> 'read committed' then
+          raise exception 'BEHAVIOUR_DRAFT_WITHDRAWAL_NEEDS_READ_COMMITTED'
+            using errcode = '23514', constraint = 'pilot_behaviour_drafts_withdrawn_read_committed';
+        end if;
         if exists (
           select 1 from pilot.behaviour_observations o
            where o.organization_id = old.organization_id and o.draft_id = old.draft_id
@@ -204,10 +215,11 @@ begin
     raise exception 'BEHAVIOUR_DRAFT_IS_BORN_OPEN'
       using errcode = '23514', constraint = 'pilot_behaviour_drafts_born_open';
   end if;
-  if new.deidentified_at is not null or new.athlete_id like 'anon\_%'
-     or not exists (
-       select 1 from pilot.athletes a
-        where a.organization_id = new.organization_id and a.athlete_id = new.athlete_id and a.deleted_at is null) then
+  -- Held until this commits, so a delete of the athlete waits and then takes the draft too.
+  perform 1 from pilot.athletes a
+    where a.organization_id = new.organization_id and a.athlete_id = new.athlete_id and a.deleted_at is null
+      for key share;
+  if not found or new.deidentified_at is not null or new.athlete_id like 'anon\_%' then
     raise exception 'BEHAVIOUR_DRAFT_ATHLETE_OF_THIS_GYM'
       using errcode = '23514', constraint = 'pilot_behaviour_drafts_live_athlete';
   end if;
@@ -347,7 +359,7 @@ begin
 end;
 $behaviour_drafts_follow_athlete$;
 
-drop trigger if exists pilot_behaviour_observations_drafts_follow_athlete on pilot.athletes;
-create trigger pilot_behaviour_observations_drafts_follow_athlete
+-- Replaced, not dropped: a drop would lock out the roster's readers.
+create or replace trigger pilot_behaviour_observations_drafts_follow_athlete
   before delete on pilot.athletes
   for each row execute function pilot.behaviour_observations_drafts_follow_athlete();

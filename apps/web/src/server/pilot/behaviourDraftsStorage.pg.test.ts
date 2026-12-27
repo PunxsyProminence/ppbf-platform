@@ -45,6 +45,9 @@ const COACH_A = 'acct-bd-coach-a';
 const COACH_B = 'acct-bd-coach-b';
 const LEAVING_MAKER = 'acct-bd-leaving';
 const LAPSED = 'acct-bd-lapsed';
+const SWITCHED_OFF = 'acct-bd-off';
+const REMOVED = 'acct-bd-removed';
+const NOT_STAFF = 'acct-bd-athlete';
 const OTHER_GYM_COACH = 'acct-bd-other';
 const ATHLETE = 'ath-bd-1';
 const OTHER_ATHLETE = 'ath-bd-2';
@@ -121,7 +124,7 @@ async function makeDraft(over: Row = {}, chances: Row[] = [{}, { reading: 'canno
   try {
     await insertRow('behaviour_observations_drafts', row);
     for (const [i, chance] of chances.entries()) {
-      await insertRow('behaviour_observations_draft_chances', chanceRow(row.draft_id as string, i + 1, chance));
+      await insertRow('behaviour_observations_draft_chances', chanceRow(row.draft_id as string, i + 1, { organization_id: row.organization_id, ...chance }));
     }
     await db.query('commit');
   } catch (error) {
@@ -219,6 +222,7 @@ beforeAll(async () => {
   for (const [account, role, org] of [
     [ADMIN, 'organization_admin', ORG], [COACH_A, 'coach', ORG], [COACH_B, 'coach', ORG],
     [LEAVING_MAKER, 'organization_admin', ORG], [LAPSED, 'coach', ORG], [OTHER_GYM_COACH, 'coach', OTHER_ORG],
+    [SWITCHED_OFF, 'coach', ORG], [REMOVED, 'coach', ORG], [NOT_STAFF, 'athlete', ORG],
   ]) {
     await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [account, role, org]);
     await db.query(
@@ -226,14 +230,18 @@ beforeAll(async () => {
       [account, org, role, account !== LAPSED],
     );
   }
-  for (const [athlete, org] of [[ATHLETE, ORG], [OTHER_ATHLETE, ORG], [DELETED, ORG], [LEAVING, ORG], [PURGED, ORG], ['ath-bd-far', OTHER_ORG]]) {
+  await db.query('update pilot.accounts set active_flag = false where account_id = $1', [SWITCHED_OFF]);
+  await db.query('update pilot.accounts set deleted_at = now() where account_id = $1', [REMOVED]);
+  // The last three are of the other gym: one of its own, and two that share an id with this gym's.
+  for (const [athlete, org] of [[ATHLETE, ORG], [OTHER_ATHLETE, ORG], [DELETED, ORG], [LEAVING, ORG], [PURGED, ORG], ['ath-bd-far', OTHER_ORG],
+    [ATHLETE, OTHER_ORG], [LEAVING, OTHER_ORG]]) {
     await db.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
                                    active_flag, coach_id, created_at, updated_at, deleted_at)
        values ($1, $2, 'Fixture Athlete', '1996-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now(), $4)`,
       [org, athlete, org === ORG ? COACH_A : OTHER_GYM_COACH, athlete === DELETED ? new Date() : null],
     );
-    await insertVideo(videoOf(athlete), org, athlete);
+    await insertVideo(org === ORG || athlete === 'ath-bd-far' ? videoOf(athlete) : `far-${videoOf(athlete)}`, org, athlete);
   }
   for (const key of [KEY, OTHER_KEY, RETIRED_KEY]) {
     await db.query(
@@ -243,24 +251,30 @@ beforeAll(async () => {
   }
   await db.query(`update pilot.behaviour_keys set status = 'retired' where behaviour_key = $1`, [RETIRED_KEY]);
   await db.query(
-    `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
-     values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [ORG],
+    `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+     values ($1, $2, 'Fixture far', 'SK-JAB-01', $3)`, [OTHER_ORG, KEY, OTHER_GYM_COACH],
   );
-  await db.query(
-    `insert into pilot.drill_library
-       (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose, standard_setup, execution,
-        what_good_looks_like, what_bad_looks_like, contact_level, skill_id)
-     values ($1, 'drill-bd-1', 'lineage-bd-1', 'Jab return', 'technical', 'b', 'p', 's', 'e', 'g', 'bad', 'none', 'SK-JAB-01')`, [ORG],
-  );
-  await db.query(
-    `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, total_minutes, created_by_account_id)
-     values ($1, 'scr-bd-1', 'scr-bd-1', 1, 'Plan', 10, $2)`, [ORG, COACH_A],
-  );
-  await db.query(
-    `insert into pilot.session_script_blocks
-       (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say, block_kind, drill_id)
-     values ($1, 'blk-bd-1', 'scr-bd-1', 1, 0, 10, 'Block', 'say', 'drill_round', 'drill-bd-1')`, [ORG],
-  );
+  for (const [org, tag, by] of [[ORG, 'bd', COACH_A], [OTHER_ORG, 'far', OTHER_GYM_COACH]]) {
+    await db.query(
+      `insert into pilot.disciplines (organization_id, discipline, display_name, lane, exposure_model)
+       values ($1, 'boxing', 'Boxing', 'striking', 'head_impact')`, [org],
+    );
+    await db.query(
+      `insert into pilot.drill_library
+         (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose, standard_setup, execution,
+          what_good_looks_like, what_bad_looks_like, contact_level, skill_id)
+       values ($1, 'drill-' || $2::text, 'lineage-' || $2::text, 'Jab return', 'technical', 'b', 'p', 's', 'e', 'g', 'bad', 'none', 'SK-JAB-01')`, [org, tag],
+    );
+    await db.query(
+      `insert into pilot.session_scripts (organization_id, script_id, lineage_id, version, name, total_minutes, created_by_account_id)
+       values ($1, 'scr-' || $2::text, 'scr-' || $2::text, 1, 'Plan', 10, $3)`, [org, tag, by],
+    );
+    await db.query(
+      `insert into pilot.session_script_blocks
+         (organization_id, block_id, script_id, block_order, start_offset_min, end_offset_min, block_label, what_to_say, block_kind, drill_id)
+       values ($1, 'blk-' || $2::text, 'scr-' || $2::text, 1, 0, 10, 'Block', 'say', 'drill_round', 'drill-' || $2::text)`, [org, tag],
+    );
+  }
   // Teaching footage: a video with a take.
   await db.query(
     `insert into pilot.recording_sessions (recording_session_id, organization_id, created_by_account_id, training_context, join_code)
@@ -336,9 +350,17 @@ describe('the migration and its runner', () => {
 
   // Each drift is one the file, run again, does not put right by itself.
   test.each([
-    ['a missing check', 'alter table pilot.behaviour_observations_drafts drop constraint pilot_behaviour_drafts_rule_check', 'pilot_behaviour_drafts_rule_check'],
+    ['a missing check', 'alter table pilot.behaviour_observations_drafts drop constraint pilot_behaviour_drafts_rule_check', 'drafts_keys'],
     ['a widened synthetic check', `alter table pilot.behaviour_observations_drafts drop constraint pilot_behaviour_drafts_synthetic_only_check,
-        add constraint pilot_behaviour_drafts_synthetic_only_check check (synthetic is not null)`, 'synthetic_only'],
+        add constraint pilot_behaviour_drafts_synthetic_only_check check (synthetic is not null)`, 'drafts_keys, synthetic_only'],
+    ['chances that do not go with their draft', `alter table pilot.behaviour_observations_draft_chances drop constraint pilot_behaviour_draft_chances_draft_fk,
+        add constraint pilot_behaviour_draft_chances_draft_fk foreign key (organization_id, draft_id)
+          references pilot.behaviour_observations_drafts(organization_id, draft_id)`, 'chances_keys'],
+    ['a report pair check that holds nothing', `alter table pilot.behaviour_observations drop constraint pilot_behaviour_observations_draft_pair_check,
+        add constraint pilot_behaviour_observations_draft_pair_check check (true)`, 'report_pair_check'],
+    ['a key on a report\'s draft', `alter table pilot.behaviour_observations add constraint fixture_draft_fk foreign key (organization_id, draft_id)
+        references pilot.behaviour_observations_drafts(organization_id, draft_id)`, 'report_draft_has_no_key'],
+    ['a missing default', 'alter table pilot.behaviour_observations_drafts alter column draft_id drop default', 'drafts_columns'],
     ['another column', 'alter table pilot.behaviour_observations_draft_chances add column body_points jsonb', 'chances_columns'],
     ['a unique index of another shape', `drop index pilot.idx_behaviour_drafts_one_per_clip;
         create index idx_behaviour_drafts_one_per_clip on pilot.behaviour_observations_drafts(clip_sha256)`, 'one_per_clip_index'],
@@ -368,20 +390,24 @@ describe('the migration and its runner', () => {
     expect(runner.describeFailure(new Error('host secret-host'))).toBe('BEHAVIOUR_DRAFTS_APPLY_FAILED (no SQLSTATE)');
   });
 
-  test('a busy table is tried again, then refused with nothing applied', async () => {
-    const holder = await connect();
-    try {
-      await holder.query('begin');
-      await holder.query('lock table pilot.behaviour_observations in access share mode');
-      const impatient = migrationSql.replace('do $behaviour_drafts_prerequisite$', `set local lock_timeout = '100ms';\ndo $behaviour_drafts_prerequisite$`);
-      const error = await runner.applyMigrationWithRetry(db, impatient, { attempts: 2, delayMs: () => 1 }).then(() => null, (e: Error) => e);
-      expect(error?.message).toMatch(/^BEHAVIOUR_DRAFTS_LOCK_BUSY: a lock was still held after 2 attempts; nothing was applied/);
-    } finally {
-      await holder.query('rollback');
-      await holder.end();
-    }
-    expect(await runner.applyMigrationWithRetry(db, migrationSql)).toBe(1);
-  });
+  // Waiting for one table while holding another would block sign-ins, or deadlock with an athlete's delete.
+  test.each(['pilot.behaviour_observations', 'pilot.accounts', 'pilot.athletes', 'pilot.organizations', 'pilot.behaviour_keys'])(
+    'a busy %s is not waited for: tried again, then refused with nothing applied', async (table) => {
+      const holder = await connect();
+      try {
+        await holder.query('begin');
+        await holder.query(`lock table ${table} in ${table === 'pilot.behaviour_observations' ? 'access share' : 'row exclusive'} mode`);
+        const started = Date.now();
+        const error = await runner.applyMigrationWithRetry(db, migrationSql, { attempts: 2, delayMs: () => 1 }).then(() => null, (e: Error) => e);
+        expect(error?.message).toMatch(/^BEHAVIOUR_DRAFTS_LOCK_BUSY: a lock was still held after 2 attempts; nothing was applied/);
+        expect(Date.now() - started).toBeLessThan(5_000);
+      } finally {
+        await holder.query('rollback');
+        await holder.end();
+      }
+      expect(await runner.applyMigrationWithRetry(db, migrationSql)).toBe(1);
+    },
+  );
 });
 
 describe('making a draft', () => {
@@ -392,7 +418,7 @@ describe('making a draft', () => {
     expect(Math.abs((row?.created_at as Date).getTime() - Date.now())).toBeLessThan(60_000);
   });
 
-  test.each(['drill:lineage-bd-1', 'block:blk-bd-1', 'context:open_floor'])('is taken in the context %s', async (context) => {
+  test.each(['drill:lineage-bd', 'block:blk-bd', 'context:open_floor'])('is taken in the context %s', async (context) => {
     await expect(makeDraft({ task_context_key: context })).resolves.toEqual(expect.any(String));
   });
 
@@ -406,14 +432,18 @@ describe('making a draft', () => {
     ['a row already de-identified', { deidentified_at: '2026-01-01T00:00:00Z' }, 'pilot_behaviour_drafts_live_athlete'],
     ['another athlete\'s video', { video_session_id: videoOf(OTHER_ATHLETE) }, 'pilot_behaviour_drafts_film_study_video'],
     ['a video of another gym', { video_session_id: videoOf('ath-bd-far') }, 'pilot_behaviour_drafts_film_study_video'],
+    ['a video of another gym, filed under the same athlete id', { video_session_id: `far-${videoOf(ATHLETE)}` }, 'pilot_behaviour_drafts_film_study_video'],
     ['no video', { video_session_id: null }, 'pilot_behaviour_drafts_film_study_video'],
     ['teaching footage', { video_session_id: 'video-bd-teaching' }, 'pilot_behaviour_drafts_film_study_video'],
     ['no maker', { created_by_account_id: null }, 'pilot_behaviour_drafts_maker_of_this_gym'],
     ['a maker of another gym', { created_by_account_id: OTHER_GYM_COACH }, 'pilot_behaviour_drafts_maker_of_this_gym'],
     ['a maker whose seat lapsed', { created_by_account_id: LAPSED }, 'pilot_behaviour_drafts_maker_of_this_gym'],
+    ['a maker whose account is switched off', { created_by_account_id: SWITCHED_OFF }, 'pilot_behaviour_drafts_maker_of_this_gym'],
+    ['a maker whose account is deleted', { created_by_account_id: REMOVED }, 'pilot_behaviour_drafts_maker_of_this_gym'],
+    ['a maker who is not staff', { created_by_account_id: NOT_STAFF }, 'pilot_behaviour_drafts_maker_of_this_gym'],
     ['a retired behaviour name', { behaviour_key: RETIRED_KEY }, 'pilot_behaviour_drafts_active_key'],
-    ['a drill not in this gym', { task_context_key: 'drill:lineage-nowhere' }, 'pilot_behaviour_drafts_context_of_this_gym'],
-    ['a block not in this gym', { task_context_key: 'block:blk-nowhere' }, 'pilot_behaviour_drafts_context_of_this_gym'],
+    ['another gym\'s drill', { task_context_key: 'drill:lineage-far' }, 'pilot_behaviour_drafts_context_of_this_gym'],
+    ['another gym\'s block', { task_context_key: 'block:blk-far' }, 'pilot_behaviour_drafts_context_of_this_gym'],
     ['a context outside the fixed nine', { task_context_key: 'context:Fixture_free_text' }, 'pilot_behaviour_drafts_context_check'],
     ['an unknown task', { task_constraint: 'casual' }, 'pilot_behaviour_drafts_constraint_check'],
     ['a draft born closed', { closed_at: '2026-01-01T00:00:00Z' }, 'pilot_behaviour_drafts_born_open'],
@@ -490,6 +520,15 @@ describe('the five updates, and nothing else', () => {
     }
   });
 
+  test('the time is when the draft was taken, not when the transaction began', async () => {
+    const id = await makeDraft();
+    await db.query('begin');
+    const began = (await db.query<{ at: Date }>('select now() as at, pg_sleep(0.05)')).rows[0].at;
+    await setDraft(id, 'closed_at = now()');
+    await db.query('commit');
+    expect(((await readDraft(id))?.closed_at as Date).getTime()).toBeGreaterThan(began.getTime() + 40);
+  });
+
   test('a stopped draft can still be closed or, untapped, withdrawn', async () => {
     for (const next of ['closed_at', 'withdrawn_at']) {
       const id = await makeDraft();
@@ -515,9 +554,25 @@ describe('the five updates, and nothing else', () => {
     expect(await refusal(setDraft(id, 'withdrawn_at = now()'))).toEqual(refused('pilot_behaviour_drafts_withdrawn_untapped'));
   });
 
+  test.each(['repeatable read', 'serializable'])('a withdrawal under %s, which could miss a tap, is refused', async (level) => {
+    const id = await makeDraft();
+    const other = await connect();
+    try {
+      await other.query(`begin isolation level ${level}`);
+      await other.query('select 1 from pilot.organizations');
+      await tap(id);
+      expect(await refusal(setDraft(id, 'withdrawn_at = now()', other))).toEqual(refused('pilot_behaviour_drafts_withdrawn_read_committed'));
+    } finally {
+      await other.query('rollback');
+      await other.end();
+    }
+  });
+
   test.each([
     'closed_at = now(), stopped_at = now()',
     `closed_at = now(), rule = 'other-1'`,
+    `stopped_at = now(), rule = 'other-1'`,
+    `withdrawn_at = now(), rule = 'other-1'`,
     `athlete_id = '${OTHER_ATHLETE}'`,
     `behaviour_key = '${OTHER_KEY}'`,
     `task_constraint = 'live'`,
@@ -541,6 +596,18 @@ describe('the five updates, and nothing else', () => {
     const before = await readDraft(id);
     await db.query('delete from pilot.accounts where account_id = $1', [LEAVING_MAKER]);
     expect(await readDraft(id)).toEqual({ ...before, created_by_account_id: null });
+  });
+
+  test('clearing the maker from inside a trigger, as the key does, moves nothing else', async () => {
+    const id = await makeDraft();
+    await db.query('begin');
+    await db.query(`create table pilot.fixture_nudge (id int)`);
+    await db.query(`create function pilot.fixture_nudge() returns trigger language plpgsql as $f$ begin
+      update pilot.behaviour_observations_drafts set created_by_account_id = null, rule = 'other-1' where draft_id = '${id}'; return new; end $f$`);
+    await db.query('create trigger t before insert on pilot.fixture_nudge for each row execute function pilot.fixture_nudge()');
+    const outcome = await refusal(db.query('insert into pilot.fixture_nudge values (1)'));
+    await db.query('rollback');
+    expect(outcome).toEqual(refused('pilot_behaviour_drafts_append_only'));
   });
 });
 
@@ -627,9 +694,39 @@ describe('when the athlete goes', () => {
   test('outside the purge: the delete is not refused, and their draft, chances and reports go with them', async () => {
     const id = await makeDraft({ athlete_id: LEAVING });
     await tap(id, { athlete_id: LEAVING });
+    const far = await makeDraft({
+      organization_id: OTHER_ORG, athlete_id: LEAVING, video_session_id: `far-${videoOf(LEAVING)}`, created_by_account_id: OTHER_GYM_COACH,
+    });
     await db.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, LEAVING]);
     for (const table of ['behaviour_observations_drafts', 'behaviour_observations_draft_chances', 'behaviour_observations']) {
       expect((await db.query(`select 1 from pilot.${table} where draft_id = $1`, [id])).rows).toEqual([]);
+    }
+    // The other gym's athlete of the same id keeps theirs.
+    expect(await readDraft(far)).toEqual(expect.objectContaining({ athlete_id: LEAVING }));
+  });
+
+  test('a delete waits for a draft being made, and takes it too', async () => {
+    const racing = 'ath-bd-racing';
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+                                   active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Fixture Athlete', '1996-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [ORG, racing, COACH_A],
+    );
+    await insertVideo(videoOf(racing), ORG, racing);
+    const [maker, other] = [await connect(), await connect()];
+    try {
+      const pid = await pidOf(other);
+      const row = draftRow({ athlete_id: racing });
+      await maker.query('begin');
+      await insertRow('behaviour_observations_drafts', row, maker);
+      const waiting = refusal(other.query('delete from pilot.athletes where athlete_id = $1', [racing]));
+      expect(await waitsOnALock(pid)).toBe(true);
+      await maker.query('commit');
+      expect(await waiting).toEqual({});
+      expect(await readDraft(row.draft_id as string)).toBeUndefined();
+    } finally {
+      await maker.end();
+      await other.end();
     }
   });
 
@@ -640,51 +737,70 @@ describe('when the athlete goes', () => {
       await tap(closed, { athlete_id: PURGED, observer_account_id: observer });
     }
     await setDraft(closed, 'closed_at = now()');
-    const others = await makeDraft();
-    const untouched = await readDraft(others);
-    const clips = [(await readDraft(open))?.clip_sha256, (await readDraft(closed))?.clip_sha256];
+    const [stopped, withdrawn] = [await makeDraft({ athlete_id: PURGED }), await makeDraft({ athlete_id: PURGED })];
+    await tap(stopped, { athlete_id: PURGED });
+    await setDraft(stopped, 'stopped_at = now()');
+    await setDraft(withdrawn, 'withdrawn_at = now()');
+    // The same athlete id in another gym, deleted but not yet due: not this purge's.
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+                                   active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Fixture Athlete', '1996-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [OTHER_ORG, PURGED, OTHER_GYM_COACH],
+    );
+    await insertVideo('video-bd-far-same-id', OTHER_ORG, PURGED);
+    const far = await makeDraft({
+      organization_id: OTHER_ORG, athlete_id: PURGED, video_session_id: 'video-bd-far-same-id', created_by_account_id: OTHER_GYM_COACH,
+    });
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [OTHER_ORG, PURGED]);
+    const others = [await makeDraft(), far];
+    const untouched = await Promise.all(others.map(readDraft));
+    const mine = [open, closed, stopped, withdrawn];
+    const before = await Promise.all(mine.map(readDraft));
     // The audit log's own row, as the archive route writes it; the purge does not change that log.
     await db.query(
       `insert into pilot.audit_events (event_type, organization_id, entity_type, entity_id, details)
        values ('update', $1, 'video_session', $2, jsonb_build_object('athlete_id', $3::text))`, [ORG, videoOf(PURGED), PURGED],
     );
-    await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where athlete_id = $1`, [PURGED]);
+    await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, PURGED]);
 
-    // How many drafts the audit log still ties to the person, by their id or their video's.
+    // How many of this gym's drafts the audit log ties to the person directly, by their id or their video's.
     const tied = async () => (await db.query<{ n: number }>(
       `select count(*)::int as n from pilot.behaviour_observations_drafts d join pilot.audit_events a
           on a.entity_id = d.video_session_id or a.details->>'athlete_id' = d.athlete_id
-        where a.details->>'athlete_id' = $1`, [PURGED])).rows[0].n;
-    expect(await tied()).toBe(2);
+        where a.details->>'athlete_id' = $1 and d.organization_id = $2`, [PURGED, ORG])).rows[0].n;
+    expect(await tied()).toBe(4);
 
     const dry = await runCleanup(false);
-    expect(dry).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_behaviour_observations_drafts: 2 }));
+    expect(dry).toEqual(expect.objectContaining({ event: 'retention.cleanup.dry-run', would_deidentify_behaviour_observations_drafts: 4 }));
     expect((await readDraft(open))?.athlete_id).toBe(PURGED);
 
     const done = await runCleanup(true);
-    expect(done).toEqual(expect.objectContaining({ event: 'retention.cleanup.completed', behaviour_observations_drafts_deidentified: 2 }));
-    expect((await db.query('select 1 from pilot.athletes where athlete_id = $1', [PURGED])).rows).toEqual([]);
+    expect(done).toEqual(expect.objectContaining({ event: 'retention.cleanup.completed', behaviour_observations_drafts_deidentified: 4 }));
+    expect((await db.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, PURGED])).rows).toEqual([]);
     expect((await db.query('select 1 from pilot.video_sessions where video_session_id = $1', [videoOf(PURGED)])).rows).toEqual([]);
 
-    const drafts = [await readDraft(open), await readDraft(closed)];
+    const drafts = await Promise.all(mine.map(readDraft));
     const token = drafts[0]?.athlete_id;
     expect(token).toMatch(/^anon_[0-9a-f-]{36}$/);
-    drafts.forEach((draft, i) => expect(draft).toEqual(expect.objectContaining({
-      athlete_id: token, video_session_id: null, deidentified_at: expect.any(Date), clip_sha256: clips[i],
-    })));
-    const reports = await db.query('select distinct athlete_id, count(*)::int as n from pilot.behaviour_observations where draft_id = any($1::uuid[]) group by 1', [[open, closed]]);
-    expect(reports.rows).toEqual([{ athlete_id: token, n: 4 }]);
-    const chances = await db.query('select count(*)::int as n from pilot.behaviour_observations_draft_chances where draft_id = any($1::uuid[])', [[open, closed]]);
-    expect(chances.rows).toEqual([{ n: 4 }]);
+    drafts.forEach((draft, i) => expect(draft).toEqual({
+      ...before[i], athlete_id: token, video_session_id: null, deidentified_at: expect.any(Date),
+    }));
+    const reports = await db.query('select distinct athlete_id, count(*)::int as n from pilot.behaviour_observations where draft_id = any($1::uuid[]) group by 1', [mine]);
+    expect(reports.rows).toEqual([{ athlete_id: token, n: 5 }]);
+    const chances = await db.query('select count(*)::int as n from pilot.behaviour_observations_draft_chances where draft_id = any($1::uuid[])', [mine]);
+    expect(chances.rows).toEqual([{ n: 8 }]);
 
-    // No row of the three tables holds the athlete's id or the video's, and the audit log leads to none of them.
+    // No row of the three tables in this gym holds the athlete's id or the video's, and the audit log names none of them directly.
     for (const table of ['behaviour_observations_drafts', 'behaviour_observations_draft_chances', 'behaviour_observations']) {
-      const { rows } = await db.query(`select 1 from pilot.${table} t where to_jsonb(t)::text like any ($1::text[])`, [[`%"${PURGED}"%`, `%${videoOf(PURGED)}%`]]);
+      const { rows } = await db.query(
+        `select 1 from pilot.${table} t where t.organization_id = $1 and to_jsonb(t)::text like any ($2::text[])`,
+        [ORG, [`%"${PURGED}"%`, `%${videoOf(PURGED)}%`]],
+      );
       expect(rows).toEqual([]);
     }
     expect((await db.query('select 1 from pilot.audit_events where entity_id = $1', [videoOf(PURGED)])).rows).toHaveLength(1);
     expect(await tied()).toBe(0);
-    expect(await readDraft(others)).toEqual(untouched);
+    expect(await Promise.all(others.map(readDraft))).toEqual(untouched);
 
     // Once only, and the purged draft takes no tap.
     expect(await refusal(setDraft(open, `athlete_id = 'anon_00000000-0000-4000-8000-000000000002', deidentified_at = now()`)))
@@ -692,11 +808,17 @@ describe('when the athlete goes', () => {
     expect((await refusal(tap(open, { athlete_id: token }))).code).toBe('23514');
   });
 
-  test('de-identifying without clearing the video id is refused', async () => {
+  const TOKEN = 'anon_00000000-0000-4000-8000-000000000003';
+  test.each([
+    ['keeping the video id', `athlete_id = '${TOKEN}', deidentified_at = now()`],
+    ['an id that is not a token', `athlete_id = 'someone-else', video_session_id = null, deidentified_at = now()`],
+    ['another change beside it', `athlete_id = '${TOKEN}', video_session_id = null, deidentified_at = now(), rule = 'other-1'`],
+    ['no de-identified time', `athlete_id = '${TOKEN}', video_session_id = null`],
+  ])('de-identifying a deleted athlete\'s draft is refused with %s', async (_name, assignment) => {
     const id = await makeDraft({ athlete_id: OTHER_ATHLETE });
     await db.query('begin');
-    await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [OTHER_ATHLETE]);
-    const outcome = await refusal(setDraft(id, `athlete_id = 'anon_00000000-0000-4000-8000-000000000003', deidentified_at = now()`));
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, OTHER_ATHLETE]);
+    const outcome = await refusal(setDraft(id, assignment));
     await db.query('rollback');
     expect(outcome).toEqual(refused('pilot_behaviour_drafts_append_only'));
   });

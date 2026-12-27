@@ -21,23 +21,19 @@ const DRAFTS = 'pilot.behaviour_observations_drafts';
 const CHANCES = 'pilot.behaviour_observations_draft_chances';
 const REPORTS = 'pilot.behaviour_observations';
 
-// Every column in order, `!` for not null, as format_type names the type.
+// Every column in order, `!` for not null, as format_type names the type, `=` its default.
 const COLUMNS = {
-  drafts: [DRAFTS, 'organization_id text!, draft_id uuid!, athlete_id text!, behaviour_key text!, video_session_id text, '
+  drafts: [DRAFTS, 'organization_id text!, draft_id uuid!=gen_random_uuid(), athlete_id text!, behaviour_key text!, video_session_id text, '
     + 'clip_sha256 text!, rule text!, model_name text!, model_sha256 text!, model_precision text!, model_runtime text!, '
     + 'crop_from text!, altered integer[]!, ontology_version text!, run_file_sha256 text!, chances_from text!, synthetic boolean!, '
     + 'filmed_on date!, task_context_key text!, task_constraint text!, created_by_account_id text, '
-    + 'created_at timestamp with time zone!, closed_at timestamp with time zone, stopped_at timestamp with time zone, '
+    + 'created_at timestamp with time zone!=now(), closed_at timestamp with time zone, stopped_at timestamp with time zone, '
     + 'withdrawn_at timestamp with time zone, deidentified_at timestamp with time zone'],
   chances: [CHANCES, 'organization_id text!, draft_id uuid!, chance integer!, start_ms integer!, middle_ms integer!, end_ms integer!, reading text!'],
 };
-const constraints = (table, names) => names.map((name) => [table, name]);
-const CONSTRAINTS = [
-  ...constraints(DRAFTS, ['pkey', 'key_fk', 'video_check', 'hashes_check', 'rule_check', 'model_check', 'crop_check', 'altered_check',
-    'ontology_check', 'synthetic_only_check', 'context_check', 'constraint_check', 'deidentified_check'].map((name) => `pilot_behaviour_drafts_${name}`)),
-  ...constraints(CHANCES, ['pkey', 'draft_fk', 'chance_check', 'times_check', 'reading_check'].map((name) => `pilot_behaviour_draft_chances_${name}`)),
-  [REPORTS, 'pilot_behaviour_observations_draft_pair_check'],
-];
+// Every key and check on each table, as `md5` of "name definition" lines in name order (keyDigest below).
+// The same on 16 and 18. Changing one in the migration means recomputing its digest with that query.
+const KEY_DIGESTS = { drafts: [DRAFTS, 'e2b5a4998aecfc2048cfa9dbb913bef5'], chances: [CHANCES, '4fab4eced2e50d8a37fe34a0750a50c1'] };
 // Table, trigger, function, the dollar quote of its body in the file, and pg_trigger.tgtype
 // (row 1, before 2, insert 4, delete 8, update 16).
 const TRIGGERS = {
@@ -61,15 +57,19 @@ async function notReady(client, sql) {
   const check = async (name, text, params) => {
     if ((await client.query(`select (${text}) is true as ready`, params)).rows[0]?.ready !== true) missing.push(name);
   };
-  const columnList = `select string_agg(attname || ' ' || format_type(atttypid, atttypmod) || case when attnotnull then '!' else '' end, ', ' order by attnum)
-    from pg_attribute where attrelid = to_regclass($1) and attnum > 0 and not attisdropped`;
+  const columnList = `select string_agg(attname || ' ' || format_type(atttypid, atttypmod) || case when attnotnull then '!' else '' end
+      || coalesce('=' || pg_get_expr(adbin, adrelid), ''), ', ' order by attnum)
+    from pg_attribute left join pg_attrdef on adrelid = attrelid and adnum = attnum where attrelid = to_regclass($1) and attnum > 0 and not attisdropped`;
   for (const [name, [table, columns]] of Object.entries(COLUMNS)) await check(`${name}_columns`, `(${columnList}) = $2`, [table, columns]);
   await check('report_columns', `(${columnList} and attname in ('draft_id', 'draft_chance')) = 'draft_id uuid, draft_chance integer'`, [REPORTS]);
-  for (const [table, name] of CONSTRAINTS) {
-    await check(name, 'exists (select 1 from pg_constraint where conrelid = to_regclass($1) and conname = $2 and convalidated)', [table, name]);
-  }
-  await check('synthetic_only', `(select pg_get_constraintdef(oid) from pg_constraint where conrelid = to_regclass($1)
-    and conname = 'pilot_behaviour_drafts_synthetic_only_check') = $2`, [DRAFTS, "CHECK (((synthetic = true) AND (chances_from = 'generator'::text)))"]);
+  // contype: 18 also lists NOT NULLs here, 16 does not.
+  const keyDigest = `select md5(string_agg(conname || ' ' || pg_get_constraintdef(oid), E'\\n' order by conname collate "C")) from pg_constraint
+    where conrelid = to_regclass($1) and contype in ('p', 'f', 'c', 'u', 'x') and convalidated`;
+  for (const [name, [table, digest]] of Object.entries(KEY_DIGESTS)) await check(`${name}_keys`, `(${keyDigest}) = $2`, [table, digest]);
+  const definition = '(select pg_get_constraintdef(oid) from pg_constraint where conrelid = to_regclass($1) and conname = $2 and convalidated) = $3';
+  await check('report_pair_check', definition, [REPORTS, 'pilot_behaviour_observations_draft_pair_check', 'CHECK (((draft_id IS NULL) = (draft_chance IS NULL)))']);
+  await check('report_draft_has_no_key', "not exists (select 1 from pg_constraint where contype = 'f' and conrelid = to_regclass($1) and confrelid = to_regclass($2))", [REPORTS, DRAFTS]);
+  await check('synthetic_only', definition, [DRAFTS, 'pilot_behaviour_drafts_synthetic_only_check', "CHECK (((synthetic = true) AND (chances_from = 'generator'::text)))"]);
   for (const [name, definition] of Object.entries(INDEXES)) {
     await check(`${name}_index`, 'exists (select 1 from pg_index where indisvalid and indisready and pg_get_indexdef(indexrelid) = $1)', [definition]);
   }
@@ -103,7 +103,7 @@ export function describeFailure(error) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // Give up on a busy table rather than queue its writes behind this one.
+    // The file waits for no lock (NOWAIT); this bounds anything it did not name.
     await client.query("set local lock_timeout = '10s'");
     await client.query("set local statement_timeout = '30s'");
     await client.query(sql);
