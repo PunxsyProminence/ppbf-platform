@@ -262,6 +262,46 @@ it.each([
   delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
+it.each([
+  ['under the header', { top: 40, bottom: 100 }, -152],
+  ['under the phone\'s bar', { top: 560, bottom: 640 }, 52],
+  ['in the clear', { top: 300, bottom: 360 }, null],
+  ['in the clear, on the room\'s own sticky wall', { top: 300, bottom: 360 }, null, { top: 0, height: 660 }],
+])('moves what the keyboard lands on clear of the app\'s bars: %s', async (_where, at, moved, foot: object = { top: 600, height: 60 }) => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  const card = screen.getByRole('button', { name: 'Pivot out' });
+  const bar = (style: string, box: object) => {
+    const element = document.createElement('div');
+    element.style.cssText = style;
+    element.getBoundingClientRect = () => box as DOMRect;
+    document.body.append(element);
+    return element;
+  };
+  const header = bar('position: sticky', { bottom: 180, height: 180 });
+  const jobs = bar('position: fixed', foot);
+  window.innerHeight = 660;
+  document.elementFromPoint = (_x: number, y: number) => (y < 330 ? header : jobs);
+  const scroll = jest.spyOn(window, 'scrollBy').mockImplementation(() => {});
+  card.getBoundingClientRect = () => at as DOMRect;
+  card.matches = () => true;
+  card.focus();
+  await new Promise((done) => { window.requestAnimationFrame(() => window.requestAnimationFrame(done)); });
+  expect(scroll.mock.calls).toEqual(moved === null ? [] : [[0, moved]]);
+  // A mouse press never moves the button out from under itself.
+  card.blur();
+  scroll.mockClear();
+  card.matches = () => false;
+  card.focus();
+  await new Promise((done) => { window.requestAnimationFrame(() => window.requestAnimationFrame(done)); });
+  expect(scroll).not.toHaveBeenCalled();
+  scroll.mockRestore();
+  header.remove();
+  jobs.remove();
+  delete (document as Partial<Document>).elementFromPoint;
+});
+
 it('sends the server exactly what the old look sends, to browse, open and promote', async () => {
   const sent: string[][] = [];
   for (const look of ['old', 'new'] as const) {

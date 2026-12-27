@@ -77,6 +77,32 @@ export function drawersInOrder(categories: Iterable<string>): string[] {
   return [...new Set(categories)].sort((a, b) => place(a) - place(b) || drawerName(a).localeCompare(drawerName(b)));
 }
 
+/** The edge of the app's own bar at the top (`y` near 0) or the foot of the screen, whatever its height for this role and phone. */
+function barAt(y: number): DOMRect | null {
+  let bar: Element | null = document.elementFromPoint?.(window.innerWidth / 2, y) ?? null;
+  while (bar && !/sticky|fixed/.test(window.getComputedStyle(bar).position)) bar = bar.parentElement;
+  const box = bar?.getBoundingClientRect() ?? null;
+  // The room's wall is sticky too, and fills the screen: not a bar.
+  return box && box.height < window.innerHeight * 0.9 ? box : null;
+}
+
+/**
+ * Moves what the keyboard landed on clear of those bars. A browser counts a field
+ * under a sticky header as on screen, and lets somebody type into it unseen.
+ * Never for a mouse press, which would move the button out from under it.
+ */
+function keepInSight(target: Element) {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.matches(':focus-visible')) return;
+    const room = 12;
+    const top = (barAt(2)?.bottom ?? 0) + room;
+    const foot = (barAt(window.innerHeight - 2)?.top ?? window.innerHeight) - room;
+    const at = target.getBoundingClientRect();
+    const move = at.top < top ? at.top - top : Math.max(0, Math.min(at.bottom - foot, at.top - top));
+    if (move) window.scrollBy(0, move);
+  });
+}
+
 const cards = (count: number) => `${count} ${count === 1 ? 'card' : 'cards'}`;
 
 export default function DrillCabinet({
@@ -158,7 +184,7 @@ export default function DrillCabinet({
           )}
 
           <div className={styles.right}>
-            <section ref={tableRef} className={styles.table} aria-label="On the table">
+            <section ref={tableRef} className={styles.table} aria-label="On the table" onFocus={(event) => keepInSight(event.target)}>
               <div className={styles.news}>{news}</div>
               {openId && (
                 <p className={styles.note}>
@@ -224,10 +250,18 @@ export function CardNews({ told, children }: { /** The notice or refusal in word
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!told) return undefined;
-    // After the page has put focus back on the button, which scrolls to the button.
-    let frame = window.requestAnimationFrame(() => {
-      frame = window.requestAnimationFrame(() => ref.current?.scrollIntoView?.({ block: 'nearest' }));
-    });
+    // The page puts focus back on the button on the next frame and keepInSight moves
+    // on the one after, so this goes third: where both do not fit, the words win.
+    let frames = 3;
+    let frame = 0;
+    const next = () => {
+      if (frames === 0) ref.current?.scrollIntoView?.({ block: 'nearest' });
+      else {
+        frames -= 1;
+        frame = window.requestAnimationFrame(next);
+      }
+    };
+    next();
     return () => window.cancelAnimationFrame(frame);
   }, [told]);
   return <div ref={ref} className={styles.cardNews}>{children}</div>;

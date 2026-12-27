@@ -47,9 +47,11 @@
 .table { scroll-margin-top: 150px; }
 .news:empty, .cardNews:empty { display: none; }
 .news { margin-bottom: 14px; }
-/* On the opened card, a row of its own under the buttons. */
+/* On the opened card, a row of its own under the buttons; the cue box a refused Restore asks for comes after the words that ask. */
 .cardNews { flex-basis: 100%; scroll-margin: 240px 0 90px; }
 .cardNews > * { margin-top: 0 !important; }
+.cardNews { order: 1; }
+.cardNews ~ *, .table :global(.field):has(> [id^='restore-cues-']) { order: 2; }
 .label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 14px; }
 .label h2, .blank h2 { font: 400 clamp(32px, 4vw, 50px)/1 var(--head); text-transform: uppercase; }
 .label h2 { color: #fff4d9; text-shadow: 0 2px 0 #1b0f07, 0 0 14px #1b0f07; outline: 0; }
