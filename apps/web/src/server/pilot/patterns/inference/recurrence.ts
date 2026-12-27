@@ -87,6 +87,8 @@ export interface RecurrenceAssessment {
  * WHY 1e-9. It is far above rounding (at most 3.4e-14 at the exact ties of a
  * grid of 6,156 policies and every count up to 60 trials) and far below the
  * closest result on that grid that is not a tie (1.4e-6 from its boundary).
+ * Only error rates that sum to within about 1e-9 of 1 put no evidence at all
+ * inside it; such a policy tests nothing.
  */
 const TIE_BAND = 1e-9;
 

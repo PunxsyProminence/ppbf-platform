@@ -12,8 +12,8 @@ Parity details that matter:
 * ``TypeError`` is raised as ``TypeError`` and ``RangeError`` as ``ValueError``, with the TypeScript's message.
 * ``log``, ``exp`` and ``log1p`` come from each platform's own library and can differ in the last bit (``log(3)``
   does between Node 22 and Python). So numbers agree within the golden file's tolerance, not to the bit. The verdict
-  does not hang on that bit: both sides count a boundary as reached within ``TIE_BAND``. ``posteriorTooWide`` has no
-  such band. The credible interval and ``beta_quantile`` have a wider
+  does not hang on that bit: both sides count a boundary as reached within ``TIE_BAND``, times the boundary where that
+  is above 1. ``posteriorTooWide`` has no such band. The credible interval and ``beta_quantile`` have a wider
   tolerance, because bisection stops at 1e-12: a last bit can move an end by about that much.
 * Where JavaScript gives Infinity and Python would raise (a division by zero in ``log_gamma``, a too large ``exp``),
   ``_divide`` and ``_exp`` give Infinity too. ``exp`` was seen to overflow only at prior masses above 1e17, and no

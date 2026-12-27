@@ -116,6 +116,7 @@ const ASSESSED: ReadonlyArray<readonly [string, number, number, Change, string]>
   ['inside-the-band-of-a-small-boundary', 1, 1, { sequentialTest: rates(0.4, 0.6, 0.4 * (1 - 7e-10), 0.4) }, 'promote'],
   ['inside-the-band-of-a-large-boundary', 1, 1, { sequentialTest: rates(0.01, 0.99, 0.01 * (1 - 3e-9), 0.01) }, 'promote'],
   ['inside-the-lower-band', 1, 0, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25 * (1 - 5e-10)) }, 'reject'],
+  ['inside-the-lower-band-of-a-large-boundary', 1, 0, { sequentialTest: rates(0.01, 0.99, 0.01, 0.01 * (1 - 3e-9)) }, 'reject'],
   ['outside-the-lower-band', 1, 0, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25 * (1 - 2e-9)) }, 'continue_observing'],
   // With no trials the posterior is the flat prior, Beta(1, 1): exactly as wide as allowed is not too wide.
   ['just-too-wide', 0, 0, { recurrencePrior: { priorOccurrences: 1, priorNonOccurrences: 1 }, posteriorWidth: { maximumCredibleWidth: FLAT_WIDTH - 1e-6 } }, 'continue_observing'],

@@ -81,6 +81,8 @@ def test_the_constants_are_the_typescripts():
     for name in ("LANCZOS_G", "CONTINUED_FRACTION_MAX_ITERATIONS", "CONTINUED_FRACTION_EPSILON", "TINY",
                  "BISECTION_MAX_ITERATIONS", "BISECTION_TOLERANCE", "TIE_BAND"):
         assert getattr(recurrence, name) == float(re.search(rf"const {name} = ([^;]+);", source)[1])
+    listed = re.search(r"LANCZOS_COEFFICIENTS[^=]*= \[([^\]]+)\]", source)[1]
+    assert list(recurrence.LANCZOS_COEFFICIENTS) == [float(x) for x in listed.split(",") if x.strip()]
 
 
 def test_the_comparison_itself_catches_drift():
