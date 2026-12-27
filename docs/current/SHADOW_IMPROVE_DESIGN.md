@@ -1,6 +1,6 @@
 # SHADOW: from "find the problem" to "find the most efficient next step" (design only)
 
-**Status: DESIGN. No code, no migration, no number set, nothing in force.** Work item ALGO-IMPROVE-DESIGN (issue #3005, comment 8101310934; GO 8107008694). Read at main `8c6ac2a17de9893e5b774dfec378f971bf06d4a6`, 2026-12-27.
+**Status: DESIGN. No code, no migration, no number set, nothing in force.** Work item ALGO-IMPROVE-DESIGN (issue #3005, comment 8101310934; GO 8107008694). Read at main `8c6ac2a17de9893e5b774dfec378f971bf06d4a6`; every cited line reads the same at `b3fbd37` (2026-12-27).
 
 The owner, 2026-12-26, as quoted in the work item: *"ok we are not just looking for problems and gaps in training we are also looking for efficient improvment in the athlete"*.
 
@@ -66,6 +66,7 @@ Three questions go to the owner (section 11.1): using other athletes' records, s
 | OD-2026-10-17-022, item 2 (`OD:10359`) | Lessons and patterns "are seen by staff only, for now" | Everything here is staff-only |
 | OD-2026-10-17-024 (`OD:10309-10310`) | ChatGPT "does F2, the SHADOW recommendations"; a recommendation is "coach-requested"; "An automatic trigger is not ruled" | Options are drafted only when a coach asks. The F2 text draft and its contract are not changed. App Overwatch's GO covers this design, and its ChatGPT review is where F2's owner sees it |
 | OD-2026-11-21-004, F2REC-Q2 (`OD:5145`) | "Optional one-tap reason; accept/reject feeds pattern learning" | The optional reason is offered (section 7.2). How accept or reject feeds patterns stays with F2's owner |
+| Owner's answers to NUTRI-2 Questions 1 to 4 (App Overwatch, #3005 comment 8108870461, 2026-12-27; the `OWNER_DECISIONS.md` entry is still to come) | Question 3: "B: Like adults", with the youth margins of NUTRI2_PLAN section 2.1 and the coach-set limits, a missing limit asking. Question 4: "B: No, entries only" | Under-18s get the same nutrition pointer as adults (section 5). Nothing here reaches a parent |
 | OD-2026-10-17-018 | No weekly contact number | Contact is never load, and never a cost |
 | OD-2026-11-17-004, extended to Rule 7 by OD-2026-11-18-004 (`OD:6598`) | No load ratio for under-18s and their parents | No ratio of load to a usual week is made here, for anyone |
 | OD-2026-11-11-002 (`OD:8181-8188`) | "richer views of their OWN record (never cross-athlete comparison)" | Own record first; Question 1 |
@@ -223,12 +224,13 @@ Even then most real differences will not show. By arithmetic, with independent r
 |---|---|---|
 | Drills | Active drills whose primary **or secondary** skill matches the target's (`pilot.drill_library.skill_id`, `pilot.drill_secondary_skills`), and their coach-set easier links | A drill that names the current one as its easier option (the link read the other way: INFERRED to mean harder, so it is worded "the current drill is recorded as an easier option for this one"); the next demand level, A to B to C, with its review mark shown when its text is a draft or a scaffold |
 | Workouts | Active templates with an item on such a drill | The same, at the next level |
-| Nutrition, adults only | A target **the coach has already set** that the log shows is not being met, from the rules engine already planned for it (`docs/current/NUTRI2_PLAN.md:269-270`). No number is suggested (Question 2) | None |
+| Nutrition | Logged energy or protein **below** a target the coach has already set, from the rule already planned for it (`docs/current/NUTRI2_PLAN.md:269-270`). No number is suggested (Question 2) | None |
 
 - A library drill reaches an athlete only through the gym's own drill (`pilot.drills.reference_drill_id`). An option with none says "not in the gym's drills yet". A drill that still needs a coaching cue is shown as not assignable yet.
 - Drills with no skill code cannot be matched. The screen gives the count and links to the full list. Until more are coded, that count will be large. Secondary skills add almost nothing yet: the seed file has one.
 - **Energy has no skill code.** For an energy target the matched list is empty and says so. The coach uses the full list, and the work can still be recorded as an episode.
-- For an athlete under 18, or with no date of birth, there is **no nutrition option at all**. Pointing at an energy target could become a push to eat less, and NUTRI-2 Question 3 is open.
+- **The nutrition pointer is the same at every age**, following the owner's "Like adults". It speaks only when intake is below the coach's target, so it never suggests eating less, to anyone. For a minor, the coach-set limits are asked for first, as for every option (section 6).
+- **A weight-cut plan is not an option here, for any athlete.** Plans, the youth margins and their checks belong to NUTRI-2 (N2-9b for under-18s). While an athlete has an active plan, the pointer is silent and links to the plan, so the two never pull against each other.
 
 **2. Check limits** (section 6).
 
@@ -260,7 +262,7 @@ Limits are read before any ordering, for every option. **An option past a limit 
 | Hard or open sparring days in 7 | `max_hard_open_sessions_per_7_days`, and the count of hard **or** open days (`pilot/sparringExposure.ts:639`) | A sparring-level option that would pass it is listed with the limit. No running total is shown |
 | Heat minutes per session | `pilot/athleteMinorLimits.ts:50` | **No drill or template stores heat exposure** (searched both migrations), so code cannot check it. The limit is shown and the coach confirms the option fits |
 | Supervision | The coach's own words (`pilot/athleteMinorLimits.ts:52`) | Code cannot compare text. It is shown word for word and the coach confirms |
-| Weight-cut percent of body weight | `pilot/athleteMinorLimits.ts:51` | No option here is a weight cut. The limit is still asked for |
+| Weight-cut percent of body weight | `pilot/athleteMinorLimits.ts:51` | No option here is a weight cut, so there is nothing to compare. For a minor it is still asked for, and NUTRI-2's plans apply it |
 
 Heat and supervision are therefore **asked, not filtered**. For a minor, the coach confirms both when accepting an option, for that option, in every version of the screen. The app stores who confirmed, when, and which limit rows were shown. This one step is how a limit that code cannot check is asked about; it is part of call 5.
 
@@ -386,11 +388,11 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 |---|---|---|---|
 | 1 | Limits: a pure module and its loader, `limitsStopReason` reused, the two added checks, golden vectors | None | No |
 | 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the ask, accept and session days as inputs; slices 9 and 12 store them | None; better after Question 3 | No |
-| 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6), #3092 (16) | No |
+| 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6), #3092 (16, merged) | No |
 | 4 | Simulation: runner, rule, hold-out, report, and the decision "is an order worth building?" | 3 | No |
 | 5 | Skill codes for library drills: several PRs, one category each, starting with skills that already have a behaviour name. 677 seeded drills have none, and each code is a judgment, drafted by AI and checked by two reviewers | None | No (seed data) |
 | 6 | Raw facts: a pure module for readings, costs, settings and reasons | #3085 (5) and its PR b | No |
-| 7 | Raw facts, second part: tier moves with direction, test-day changes, load with wellness | 6; #3088 (1) and its nightly caller, for stored tiers | No |
+| 7 | Raw facts, second part: tier moves with direction, test-day changes, load with wellness | 6; #3088 (1, merged) and its nightly caller, for stored tiers | No |
 | 8 | Staff-only read, and "Before and after" on the gap card | 1, 6; #3089 (3); gap read merge (19) | No |
 | 9 | Record which option an execution was, and the day of each session: storage and writer | #3072 (4, merged); after #3090 (7), which reads the same table | Yes |
 | 10 | The option picker and the session days, in the live console and The Work | 9 | No |
@@ -401,7 +403,7 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | 15 | The options screen, unordered (Option D complete) | 7, 8, 10, 14 | No |
 | 16 | The approved set and its ratify card; then answers, the next-step prompt and naming, each only if its row passed | 4 passed and approved; 15; Question 3; the lesson path (8 to 12) for behaviours | Yes: `policy_kind` is a closed list (`infra/pilot_slice_postgres_learning_policy_gap_outcome_verdict_kind_migration.sql:133`). Likely two PRs |
 | 17 | Lesson labels as supported improvement | Lesson path (8 to 12), with `increase` behaviours fixed or refused; #2993 (2) | No |
-| 18 | Nutrition | Question 2; the N2-8 alert work | Depends on the answer |
+| 18 | Nutrition | Question 2; the N2-8 rules, and N2-9b for the active-plan check in under-18s | Depends on the answer |
 | 19 | Similar athletes, with a simulation of its own | Question 1; 16 | Depends on the answer |
 
 Slices 1 to 5 touch no screen and need no migration, so they can run beside other lanes. Pose links (#3086, #3094) need nothing from here: a pose reading reaches this design only as a coach's confirmed report. Pair share (13) and behaviour retire (14) are not needed.
@@ -430,17 +432,17 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("similar athlete", "cross-athlet
 
 **QUESTION FOR Jason: (2) may SHADOW suggest a nutrition number for a coach to approve?**
 
-Official form. OD-2026-12-19-001 builds coach-set targets into the app. For adults, NUTRI-2 already plans a helper that fills a published energy equation when a coach opens it (`docs/current/NUTRI2_PLAN.md:177-182`). OD-2026-12-16-005 lists "any AI-written nutrition advice" as not ruled. The open part is whether SHADOW may bring up a number itself, protein and other targets included.
+Official form. OD-2026-12-19-001 builds coach-set targets into the app. For an adult's plan, NUTRI-2 already plans a helper that fills a published energy equation when a coach opens it (`docs/current/NUTRI2_PLAN.md:177-182`). OD-2026-12-16-005 lists "any AI-written nutrition advice" as not ruled. The open part is whether SHADOW may bring up a number itself, protein and other targets included.
 
-- **A (recommended): no numbers.** For adults, the app points to a target the coach already set that is not being met. The coach decides whether to change it. Under-18s get nothing here.
+- **A (recommended): no numbers.** The app points to an energy or protein target the coach already set that is not being reached, at any age. The coach decides whether to change it.
 - **B: a drafted number, adults only**, from a published equation with its source shown. The coach edits and saves it.
 - **C: nothing on nutrition** in this feature.
 
-Plain English. When food looks like the thing holding an adult back, should the app say "the protein goal you set isn't being hit" (A), suggest a new number (B), or stay out of it (C)?
+Plain English. When food looks like the thing holding an athlete back, should the app say "the protein goal you set isn't being hit" (A), suggest a new number for adults (B), or stay out of it (C)?
 
-Weight cuts for under-18s are not part of this question. They wait on NUTRI-2 Question 3, and alerts to parents wait on Question 4 (`OD:1022-1024`). Nothing here assumes either answer.
+Your answers of 2026-12-27 to the NUTRI-2 questions (comment 8108870461) are applied and not asked again: under-18 weight-cut plans are available "like adults", and parents get no alerts. Neither says whether SHADOW may suggest a number.
 
-Checked, not answered in: `OWNER_DECISIONS.md` ("nutrition", "AI-written", "target", "meal plan"), `NUTRI2_PLAN.md` sections 2.1 and 6, comment 8107008694.
+Checked, not answered in: `OWNER_DECISIONS.md` ("nutrition", "AI-written", "target", "meal plan"), `NUTRI2_PLAN.md` sections 2.1 and 6, comments 8107008694 and 8108870461.
 
 **QUESTION FOR Jason: (3) may the app say which work was followed by the larger change for an athlete?**
 
@@ -457,7 +459,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. Twelve calls stand. They split on call 9, so it is not made here. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
@@ -474,6 +476,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 11 | An option past a limit | Out of the ordering, named with its limit, open to the coach / left out with a count / ordered with a warning | Agree | Agree |
 | 12 | An active hold | Warn, keep the list, drop only the next-step prompt / draft nothing | Agree | Agree |
 | 13 | "After" starts | At the last delivered session / at the first, as the gap verdict does | Agree | Agree |
+| 14 | The nutrition pointer | Only below a coach's target, at every age, and silent during an active weight-cut plan / also above a target / adults only | Pending | Pending |
 
 ### 11.3 Outside sources to check: all UNVERIFIED
 
@@ -503,4 +506,4 @@ U2, U3, U4, U8, U12, U14, U15 and U16 have no mark in the text above; the table 
 
 ### 11.4 Not done here
 
-No code, table, screen or number. No youth weight cut, parent alert, family view, contact clearance or medical use. No deployed system was checked: whether any gym has a behaviour name, a ratified bar or enough readings is UNKNOWN.
+No code, table, screen or number. No weight-cut plan, parent alert, family view, contact clearance or medical use. No deployed system was checked: whether any gym has a behaviour name, a ratified bar or enough readings is UNKNOWN.
