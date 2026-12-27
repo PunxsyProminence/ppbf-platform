@@ -17,12 +17,17 @@ function load(address = window.location.pathname + window.location.search) {
   window.history.replaceState(null, '', address);
   document.body.innerHTML = '';
   render(<Room />);
+  act(() => { jest.runAllTimers(); });
   return screen.getByRole('paragraph').textContent;
 }
 const address = () => window.location.pathname + window.location.search;
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => {
+  jest.useFakeTimers();
+  window.localStorage.clear();
+});
 afterEach(() => {
+  jest.useRealTimers();
   jest.restoreAllMocks();
   window.history.replaceState(null, '', '/');
 });
@@ -49,6 +54,15 @@ it('takes only the look out of the address, so a copied link switches nobody els
   load('/coach/drills?drill_id=d-7&look=new#card');
   expect(address()).toBe('/coach/drills?drill_id=d-7');
   expect(window.location.hash).toBe('#card');
+});
+
+it('leaves the address alone until Next has taken over the history, or Back would go dead', () => {
+  window.history.replaceState(null, '', '/coach/drills?look=new');
+  const write = jest.spyOn(window.history, 'replaceState');
+  render(<Room />);
+  expect(write).not.toHaveBeenCalled();
+  act(() => { jest.runAllTimers(); });
+  expect(write).toHaveBeenCalledTimes(1);
 });
 
 it('ignores a look it does not have, in the address and in storage', () => {
