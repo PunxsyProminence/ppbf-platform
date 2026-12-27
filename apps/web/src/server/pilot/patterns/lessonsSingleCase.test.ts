@@ -835,10 +835,10 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
     intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
     singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
   });
-  /** The readings at these gym clock times, in turn, each on its own day. The gym is four hours behind UTC in May and June. */
+  /** The readings at these gym clock times, in turn, each on the day it had. The gym is four hours behind UTC in May and June. */
   const at = (readings: readonly BehaviourObservation[], ...clocks: string[]) => readings.map((reading, index) => {
-    const [hour, ...rest] = clocks[index % clocks.length].split(':');
-    return { ...reading, observedAt: `${reading.observedAt.slice(0, 10)}T${String(Number(hour) + 4).padStart(2, '0')}:${rest.join(':')}Z` };
+    const asUtc = Date.parse(`${reading.observedAt.slice(0, 10)}T${clocks[index % clocks.length]}Z`);
+    return { ...reading, observedAt: new Date(asUtc + 4 * 3_600_000).toISOString() };
   });
   const before = (...clocks: string[]) => at(steadyBaseline, ...clocks);
   const after = (...clocks: string[]) => at(postObservations, ...clocks);

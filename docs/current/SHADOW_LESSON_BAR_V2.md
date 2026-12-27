@@ -21,7 +21,7 @@ Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/res
 What the two values do, in the cells tested:
 
 - **They rarely credit a lesson that did nothing.** The worst of 864 no-effect cells gave a false "effect" 4.46% of the time (95% upper bound 4.66%; the limit is 5%).
-- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, the lags the rule compares. Over every lag it was 29.0%, and 1.1% in the hardest cell (`results/confirmation.json`). "No effect detected" must never be shown as "the lesson did not work".
+- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, the lags the rule compares. Over every lag it was 29.0%, and 1.1% in the hardest cell (`results/confirmation.json`). Those runs had no timing check. With it (section 6) some lessons that worked abstain too, so the real share is lower, most of all at 5 sessions a side (INFERRED; no run combines the two). "No effect detected" must never be shown as "the lesson did not work".
 - **They often abstain.** 20.6% of no-effect baselines were called unstable.
 - **They hold only in the range tested:** a lesson that starts within 8 sessions of the tier being first reached, judged once at 5 to 10 after points, at 2 coded sessions a week. A lower start level (0.85) took false effects to 7.0%, and a steeper trend (0.1) to 11.1%. Three sessions a week is borderline, so it is not supported (section 4).
 
@@ -168,7 +168,7 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 - The check misses the same coaches doing different shares of the sessions.
 - "Timing" had no definition when this was written. It has one now, below.
 
-**The same timing (TIMING-4).** App Overwatch's answer on #3013 (comment 8122053666, replacing part of 8121569981), an AI call two reviewers agreed on under OD-2026-12-20-003. It is built in `pilot/patterns/lessons.ts` (`seriesTimingBlockers`). "The same timing" means the same time of day:
+**The same timing (TIMING-4).** App Overwatch's answer on #3013 (comment 8122053666, replacing part of 8121569981), an AI call two reviewers agreed on under OD-2026-12-20-003, recorded as OD-2026-12-27-005. It is built in `pilot/patterns/lessons.ts` (`seriesTimingBlockers`). "The same timing" means the same time of day:
 - **What it compares:** every reading that makes up the two series, by the gym's clock time of its `observedAt`, to the second.
 - **(a) Same half of the day:** all the readings, before and after, are before 12:00, or all are at or after it.
 - **(b2) Medians:** the median clock time of the readings after the lesson falls within the clock times of those before it, from the earliest to the latest, both included, and the median of those before falls within those after. For an even count the median is the mean of the two middle times, not rounded.
@@ -190,7 +190,7 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 |---|---|
 | start of class before, end of class after | 0% |
 | minutes 0 to 40 before, 30 to 60 after | 0.06% to 0.08% |
-| a shift that half overlaps | about 13%, the accepted limit |
+| a shift that half overlaps | about 13%, the accepted limit (9% to 13% at other counts, OD-2026-12-27-005) |
 
 **Limits of the timing rule:**
 - It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
@@ -325,26 +325,10 @@ Adding the set, ratifying it in the app and lifting the holds stay separate step
 - **Sensitivity:** check out `3b3ad09f` and run `sensitivity`, then `read`.
 - **Compare** the `results` part of each file. The header holds the time and machine. Identical numbers on another operating system are not promised.
 
-## 11. Text for the records PR
+## 11. Where this is recorded
 
-**Recorded since, in App Overwatch's words, as OD-2026-12-27-006 (the set) and OD-2026-12-27-005 (the timing).** Neither entry states d2, the match state taken from the ledger review. The text as proposed, with square brackets for whoever recorded it:
+In `OWNER_DECISIONS.md`, which is the source where it and this document differ: OD-2026-12-27-006 (the set) and OD-2026-12-27-005 (the timing). The draft text this section held is replaced by those entries.
 
-> ## OD-[date]-[number] -- An AI call, not the owner's words: D2's v2 behaviour-lesson bar, NAP floor 0.96 and |Kendall tau| ceiling 0.2, with the observer field kept and the match state taken from the ledger review
->
-> **Provenance: AI call ([reviewers and their review ids]), not the owner's words.** Made under OD-2026-12-20-003 ("a decision two AI reviewers agree on is made"), as D2 of OD-2026-12-20-004, and listed for the owner's end-of-build review.
->
-> **The call:** for behaviour lessons, verdict test C uses a NAP floor (`minimumNonoverlap`) of 0.96 and a ceiling on the baseline's |Kendall tau| (`maximumBaselineTrend`) of 0.2, with the approved v1 lesson bar unchanged. The other engine fields are `retentionWindowDays` 1, `minimumRetentionObservations` 1, `minimumTransferContexts` 1 and `acceptedMatchStates` `['match']`.
->
-> **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being first reached. Tested at 2 coded sessions a week; 3 or more a week is not supported. Outside these conditions the lesson abstains.
->
-> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "The same timing" is TIMING-4, the same time of day (section 6 of the design). **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
->
-> **Evidence:** `docs/current/SHADOW_LESSON_BAR_V2.md` and `research/sim/results/lesson_bar_v2/`. Pre-registered in #3091 before any run; hold-out run once and confirmed: worst no-effect cell 4.46%, 95% upper bound 4.66%, power 32.0% at lags 5 and 8. Synthetic data. The values fail with a true start level of 0.85 (7.0%) or a trend of 0.1 SD a session (11.1%).
->
-> **Options recorded:** 0.98 / 0.6 also held, with 29.4% power and 2.4% of baselines unstable instead of 20.7%. d1: drop the field, or keep it unchecked. d2: a decision's outcome.
->
-> **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, which look a lesson is judged at, or use of these values for anything but behaviour lessons.
->
-> **Status:** recorded [date] by PR.
->
-> ---
+Neither entry states these two calls, so they stand on sections 6 and 7 alone:
+- **d1's other half:** the same set of coaches must have recorded before and after the lesson, or it abstains.
+- **d2:** the match state is mapped from the coach's active ledger review, and every blocker the review earns is raised.
