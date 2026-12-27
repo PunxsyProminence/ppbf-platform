@@ -152,12 +152,16 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
 });
 
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
-// PostgreSQL in gapOutcomeResults.pg.test.ts. No screen calls the route yet.
+// PostgreSQL in gapOutcomeResults.pg.test.ts. What the screen shows is tested in components/GapResults.test.tsx.
 test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
   expect(naming(SERVER, 'assessGapOutcome')).toEqual(['src/server/pilot/gapOutcome.ts', 'src/server/pilot/gapOutcomeResults.ts']);
   expect(naming(SERVER, 'readGapOutcomes')).toEqual([
     'app/api/pilot/progression/gap-outcomes/route.ts', 'src/server/pilot/gapOutcomeResults.ts',
   ]);
+});
+test('SIA-11: one client file calls the results route, and only the staff gap page mounts it (U5 design sections 2 and 3)', () => {
+  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapResults.tsx']);
+  expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
 describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {

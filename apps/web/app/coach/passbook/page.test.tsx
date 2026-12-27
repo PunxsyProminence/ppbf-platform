@@ -186,6 +186,10 @@ beforeEach(() => {
     if (patterns) {
       return respond(200, { ok: true, reviewDate: patterns[1], asOf: '', bars: null, notEvaluated: null, behaviours: [] });
     }
+    // The coach's own double-marking block beside it (ALGO-PAIR-SHARE-WARN): no pairs by default.
+    if (url.endsWith('/api/pilot/coach/behaviour-double-read')) {
+      return respond(200, { ok: true, asOfDay: '2026-12-06', notEvaluated: null, calibrationBarInForce: true, minimumShare: 0.2, windowDays: 84, pairs: [] });
+    }
     const detail = Object.keys(detailAnswers).find((path) => url.includes(path));
     if (detail) {
       if (holdDetail) await holdDetail;
@@ -611,6 +615,23 @@ describe('opening one record (lane REC, REC-1)', () => {
     expect(document.body.textContent).not.toContain('ProgressNot reported yet');
     expect(posted('/api/pilot/sessions/get')).toHaveLength(1);
     expect(posted('/api/pilot/goals/get')).toHaveLength(1);
+  });
+});
+
+describe('your double-marking beside the book (ALGO-PAIR-SHARE-WARN)', () => {
+  const doubleReads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/pilot/coach/behaviour-double-read'));
+
+  test('nothing is read until a book is open', async () => {
+    render(<CoachPassbookPage />);
+    await act(async () => {});
+    expect(doubleReads()).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Your double-marking' })).toBeNull();
+  });
+
+  test('an open book shows the block, read once', async () => {
+    await open();
+    expect(screen.getByRole('region', { name: 'Your double-marking' }).textContent).toContain('there is no share to keep up');
+    expect(doubleReads()).toHaveLength(1);
   });
 });
 
