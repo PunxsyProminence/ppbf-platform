@@ -255,8 +255,10 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
         for command in ("confirm", "report"):
             with pytest.raises(SystemExit, match=message):
                 item8d.main([*tiny, command])
-    assert not (tmp_path / "tables.md").exists()
     (tmp_path / "holdout.json").unlink()
+    with pytest.raises(SystemExit, match="of abc"):  # without a hold-out file too
+        item8d.main([*tiny, "report"])
+    assert not (tmp_path / "tables.md").exists()
     for rows in (doc["results"][1:], doc["results"] + doc["results"][-1:],
                  [{**r, "tally": {**r["tally"], "watched": 84, "days": 84 * r["tally"]["athletes"]}} for r in doc["results"]], [{**r, "tally": {**r["tally"], "athletes": 40}} for r in doc["results"]]):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": rows}))
