@@ -182,6 +182,17 @@ The module's docstring lists what is not copied and what a caller must give it. 
 fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
 tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
+## Golden vectors for the recurrence model (item 8, run (e))
+
+`golden/recurrence.json` holds vectors for `assessRecurrence` (`patterns/inference/recurrence.ts`: the Beta posterior
+with a gym prior, its credible interval and the sequential test), the functions of `beta.ts` under it, and every
+refusal of `assertPatternInferencePolicy` (`policy.ts`). Written by
+`apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. Numbers match within 1e-12, and the
+ends of the interval within 1e-9, because the app finds them by bisection that stops at 1e-12. In the app only tests
+pass an inference policy today, so nothing live uses this model; whether it becomes a library or is retired is open
+(OD-2026-12-20-004, D1).
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
