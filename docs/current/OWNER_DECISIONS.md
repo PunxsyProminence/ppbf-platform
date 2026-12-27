@@ -876,16 +876,23 @@ Listed for the owner's end-of-build review.
 - rule (b) is replaced by (b2): the median gym-local clock time, in seconds, of each phase lies within the other phase's clock-time range, inclusive; for an even count, the median is the mean of the two middle values;
 - the blockers are unchanged.
 
+**What carries over, as #3013 comment 8122053666 states it** (only rule (b) is replaced):
+
+- rule (a): all readings in both phases fall in the same half of the day, all before 12:00 or all at or after 12:00, by gym-local clock time.
+- the blockers:
+  - (a) or (b2) fails: `SERIES_TIMING_DIFFERS`;
+  - an unreadable `observedAt`, or a side with no reading: `SERIES_TIMING_UNDEFINED`.
+
 **Why it changed:** a relay check (#3013 comment 8121786952) showed that containment passes an unchanged lesson only with probability b(b-1)/(n(n-1)), so 32% to 78% of honest lessons abstained.
 
-**Round 4:** ChatGPT chat 6b311970-6708-83ea-bad0-90941eda6a68, first line "CHATGPT TIMING-4 AGREE". ChatGPT "withdraw[s] my approval of the original containment rule".
+**Round 4:** "Both reviewers agree: Claude, and ChatGPT's "CHATGPT TIMING-4 AGREE" in round 4." (#3013 comment 8122053666). ChatGPT chat 6b311970-6708-83ea-bad0-90941eda6a68, first line "CHATGPT TIMING-4 AGREE". ChatGPT "withdraw[s] my approval of the original containment rule".
 
 **Measured (two independent runs of 200,000 trials):**
 
 - unchanged lessons that abstain under b2: 28.5% at 5/5 readings, 3.2% at 10/10, 0.4% at 15/15, 9.1% at 24/5, 0.8% at 24/10;
 - false passes at 15/15: start-of-class against end-of-class 0%, a partial shift about 0.07%, a half-overlapping shift about 13% (the accepted limit).
 
-**History, TIMING-3 as agreed in round 3 (replaced):**
+**History, TIMING-3 as agreed in round 3** (its rule (b) is replaced; the rest stands):
 
 - every reading counts, by its gym-local clock time from `observedAt`;
 - (a) all readings in both phases fall in the same half of the day: all before 12:00, or all at or after 12:00;
