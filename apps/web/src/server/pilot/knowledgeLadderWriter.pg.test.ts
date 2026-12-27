@@ -649,6 +649,35 @@ describe('with both bars in force', () => {
     const closeWindow = (windowId: string) => db.query(
       'update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [ORG, windowId],
     );
+    let drafts = 0;
+    /** An open pose draft of the athlete with one chance, on synthetic film of 20 June. */
+    const openDraft = async () => {
+      drafts += 1;
+      const video = `video-lw-${drafts}`;
+      await db.query(
+        `insert into pilot.video_sessions (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, blob_path, file_name,
+           file_size_bytes, mime_type, status, recorded_at)
+         values ($1, $2, $3, $4, 'Fixture clip', $1 || '/clip.mp4', 'clip.mp4', 1024, 'video/mp4', 'ready', '2026-06-20T22:00:00Z')`, [video, ORG, COACH_A, ATHLETE],
+      );
+      await db.query('begin'); // the chance's guard asks that it is written with its draft
+      const { rows } = await db.query<{ draft_id: string }>(
+        `insert into pilot.behaviour_observations_drafts (organization_id, athlete_id, behaviour_key, video_session_id, clip_sha256, rule, model_name,
+           model_sha256, model_precision, model_runtime, crop_from, altered, ontology_version, run_file_sha256, chances_from, synthetic, filmed_on,
+           task_context_key, task_constraint, created_by_account_id)
+         values ($1, $2, $3, $4, lpad($5, 64, '0'), 'fixture-rule-1', 'fixture-model', repeat('b', 64), 'fp32', 'fixture runtime', 'truth', '{}',
+           'boxing-ontology-0.5', repeat('c', 64), 'generator', true, '2026-06-20', 'context:film_study', 'controlled', $6) returning draft_id`,
+        [ORG, ATHLETE, KEY, video, String(drafts), OFFICE],
+      );
+      await db.query(
+        `insert into pilot.behaviour_observations_draft_chances (organization_id, draft_id, chance, start_ms, middle_ms, end_ms, reading)
+         values ($1, $2, 1, 0, 100, 200, 'shown')`, [ORG, rows[0].draft_id],
+      );
+      await db.query('commit');
+      return rows[0].draft_id;
+    };
+    const setDraft = (draftId: string, column: 'closed_at' | 'stopped_at') => db.query(
+      `update pilot.behaviour_observations_drafts set ${column} = now() where organization_id = $1 and draft_id = $2`, [ORG, draftId],
+    );
     /** One of the teammate's live reports by this coach, to revise. */
     const teammateReport = async (coach: string) => (await db.query<{ observation_id: string; episode_id: string; polarity: 'occurrence' | 'counterexample' }>(
       `select o.observation_id, o.episode_id, o.polarity from pilot.behaviour_observations o
@@ -780,6 +809,32 @@ describe('with both bars in force', () => {
       });
       expect(reasons).toEqual(['evidence_moved']);
       expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+    });
+
+    // ALGO-POSE-SLICE-3A: closing a draft changes no report, yet lets its taps count. Only the mark's drafts part can tell.
+    test.each<[string, 'beforeTransaction' | 'beforeInsert']>([
+      ['before the subject lock', 'beforeTransaction'],
+      ['after the second mark', 'beforeInsert'],
+    ])('a pose draft of this behaviour closed %s: the writer reads again, and saves the standing with its taps', async (_name, when) => {
+      const { recordBehaviourObservation } = await import('./behaviourObservations');
+      await changeStanding(); // so the first try reaches the insert
+      const draftId = await openDraft();
+      const taps: string[] = [];
+      for (const observerAccountId of [COACH_A, COACH_B]) {
+        taps.push((await recordBehaviourObservation({
+          organizationId: ORG, observerAccountId, authorRole: 'coach', polarity: 'occurrence', draftChance: { draftId, chance: 1, check: async () => {} },
+        })).observation_id);
+      }
+      const reasons: string[] = [];
+      const result = await write(ATHLETE, [KEY], {
+        [when]: async (attempt: number) => {
+          if (attempt === 1) await setDraft(draftId, 'closed_at');
+        },
+        onRetry: (_attempt, reason) => { reasons.push(reason); },
+      });
+      expect(reasons).toEqual(['evidence_moved']);
+      expect(result.writes).toEqual([{ behaviourKey: KEY, outcome: 'written', superseded: 1 }]);
+      expect((await ladder(ATHLETE, KEY))[0].admitted_observation_ids).toEqual(expect.arrayContaining(taps));
     });
 
     // F1-A: each committed after the second mark, while the writer holds the subject lock: the mark read last before COMMIT
@@ -958,6 +1013,9 @@ describe('with both bars in force', () => {
       const cutoff = '2026-07-01T00:00:00.000999Z';
       // One window left open while the mark is read, beside the closed ones, so both states are in it.
       const openId = await openWindow();
+      // Pose drafts in each state the mark tells apart; the tests above left closed ones.
+      const [openDraftId, stoppedId] = [await openDraft(), await openDraft()];
+      await setDraft(stoppedId, 'stopped_at');
       try {
         const reports = (await db.query<{ id: string; observer: string | null }>(
           `select o.observation_id::text as id, o.observer_account_id as observer from pilot.behaviour_observations o
@@ -974,15 +1032,23 @@ describe('with both bars in force', () => {
         const bars = (await db.query<{ policy_kind: string; policy_id: string; version: number }>(
           `select policy_kind, policy_id, version from pilot.learning_policies where organization_id = $1 and status = 'active' order by policy_kind`, [ORG],
         )).rows;
+        const poseDrafts = (await db.query<{ id: string; open: boolean; stopped: boolean }>(
+          `select draft_id::text as id, closed_at is null as open, stopped_at is not null as stopped
+             from pilot.behaviour_observations_drafts where organization_id = $1 and behaviour_key = $2`, [ORG, KEY],
+        )).rows.sort((x, y) => (x.id < y.id ? -1 : 1));
+        expect(new Set(poseDrafts.map((draft) => `${draft.open} ${draft.stopped}`))).toEqual(new Set(['true false', 'true true', 'false false']));
         const expected = [
           part(reports.map((row) => [row.id, row.observer])),
           part(windows.map((window) => [window.id, String(window.chances), String(window.open)])),
           bars.map((bar) => `${bar.policy_kind}:${bar.policy_id}:${bar.version}`).join(','),
+          part(poseDrafts.map((draft) => [draft.id, String(draft.open), String(draft.stopped)])),
         ].join('|');
-        const [{ mark }] = (await db.query<{ mark: string }>(writer.EVIDENCE_MARK(true), [ORG, KEY, cutoff])).rows;
+        const [{ mark }] = (await db.query<{ mark: string }>(writer.EVIDENCE_MARK(true, true), [ORG, KEY, cutoff])).rows;
         expect(mark).toBe(expected);
       } finally {
         await closeWindow(openId);
+        await setDraft(openDraftId, 'closed_at');
+        await setDraft(stoppedId, 'closed_at');
       }
     });
 
@@ -1202,6 +1268,8 @@ describe('with both bars in force', () => {
           PPBF_EXPECTED_POSTGRES_DATABASE: TEST_DB_NAME,
           PPBF_POSTGRES_DISABLE_SSL: 'true',
           PPBF_RETENTION_STORAGE_ACCOUNT_URL: '',
+          // The cleanup's own stand-in for the file store, for the drafts' videos: no clip exists, which counts as already gone.
+          PPBF_RETENTION_BLOB_STUB_DIR: DATA_DIR,
           PPBF_RETENTION_APPLY: 'true',
         },
       }, (_error, stdout, stderr) => {

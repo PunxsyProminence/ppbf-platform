@@ -310,7 +310,7 @@ interface Subject { readonly organizationId: string; readonly athleteId: string;
 // What the evaluation depends on, as one string, read three times: in the read's snapshot, under the subject lock, and last
 // before COMMIT. An EXACT comparison (#2987 review F7): each part is its row count and the SHA-256 of its rows in a canonical
 // order, each row a JSON array (so no two different row lists give the same text). sha256() is core PostgreSQL (11 and later;
-// production and staging run 16.15, docs/current/CAPDEL_PLAN.md:66-70), no extension. Three parts:
+// production and staging run 16.15, docs/current/CAPDEL_PLAN.md:66-70), no extension. Four parts:
 //   REPORTS: the effective evidence, as readBehaviourReadingsForEvaluation projects it (behaviourObservations.ts) and the
 //   engine admits it: every report of this behaviour in this gym, every athlete's (the subject's own and the teammates' that
 //   calibrate the coaches: tiers.ts admits both at asOf, :284 and admitCalibrationReadings), observed by the cutoff, not
@@ -326,6 +326,8 @@ interface Subject { readonly organizationId: string; readonly athleteId: string;
 //   open, in window_id order (behaviour_sample_windows migration:28-32).
 //   BARS: the gym's pattern and calibration bars in force, by kind, id and version, or none (learningPolicies.ts
 //   listActiveLearningPolicies); a bar row changes only from active to superseded (learning_loop migration:398-405).
+//   DRAFTS: the behaviour's pose drafts: draft_id, whether it is still open and whether it has stopped, in draft_id order.
+//   Closing one lets its taps count (openDraftEpisodes) and changes no report, so REPORTS alone would not move.
 const digest = (row: string, order: string) => `count(*) || '/' || encode(sha256(convert_to(coalesce(
          string_agg(array_to_json(array[${row}])::text, ',' order by ${order}), ''), 'UTF8')), 'hex')`;
 const REPORTS_MARK = `(select ${digest('o.observation_id::text, o.observer_account_id', 'o.observation_id')}
@@ -338,13 +340,17 @@ const WINDOWS_MARK = `(select ${digest('w.window_id::text, w.chances::text, (w.c
 const BARS_MARK = `(select coalesce(string_agg(p.policy_kind || ':' || p.policy_id || ':' || p.version, ',' order by p.policy_kind), 'no bars')
      from pilot.learning_policies p
     where p.organization_id = $1 and p.status = 'active' and p.policy_kind in ('pattern_formation', 'observer_calibration'))`;
+const DRAFTS_MARK = `(select ${digest('d.draft_id::text, (d.closed_at is null)::text, (d.stopped_at is not null)::text', 'd.draft_id')}
+     from pilot.behaviour_observations_drafts d where d.organization_id = $1 and d.behaviour_key = $2)`;
 /** The mark's one statement ($1 gym, $2 behaviour, $3 cutoff); exported for the pg test, which recomputes it independently. */
-export const EVIDENCE_MARK = (windows: boolean) => `select ${REPORTS_MARK} || '|' || ${windows ? WINDOWS_MARK : "'no windows'"} || '|' || ${BARS_MARK} as mark`;
+export const EVIDENCE_MARK = (windows: boolean, drafts: boolean) => `select ${REPORTS_MARK} || '|' || ${windows ? WINDOWS_MARK : "'no windows'"} || '|' || ${BARS_MARK}
+     || '|' || ${drafts ? DRAFTS_MARK : "'no drafts'"} as mark`;
 // The database clock before the read's snapshot, in ISO 8601 UTC to the microsecond (a JS Date would drop the microseconds; ISO
 // reads back the same under any DateStyle).
 const READ_CLOCK = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as read_at`;
-// Whether the windows table is applied: the first statement of the read, so it takes the read's snapshot.
-const WINDOWS_TABLE = `select to_regclass('pilot.behaviour_observations_windows') is not null as windows`;
+// Whether the windows and the drafts tables are applied: the first statement of the read, so it takes the read's snapshot.
+const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') is not null as windows,
+         to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
 /** A freshness check failed under the subject lock: the attempt is rolled back, and the whole of it runs again. */
 class LadderRetry extends Error {
@@ -366,7 +372,7 @@ function retryReason(error: unknown): string | null {
  * Each tier-engine version and the SHA-256 of the source it names: the patterns/ files fromStore.ts reaches, lib/gymTime.ts;
  * in learningPolicies.ts PATTERN_TIERS, the bar shapes and barFor, and which bars are in force (FIELDS,
  * listActiveLearningPolicies); in behaviourObservations.ts the window episode ids (uuidV5, WINDOW_EPISODE_NAMESPACE,
- * windowEpisodeId) and the evidence read (openWindowEpisodes, readBehaviourReadingsForEvaluation).
+ * windowEpisodeId) and the evidence read (openWindowEpisodes, openDraftEpisodes, readBehaviourReadingsForEvaluation).
  * knowledgeLadderWriter.test.ts computes it and fails until the current version names the current hash. APPEND-ONLY: a
  * changed engine is a new version, never a new hash for an old one (the test pins the history). The saved algorithm_version
  * carries the hash's first 12 hex digits, so two engines can never share one. (Not the release commit: the release stamp the
@@ -378,8 +384,10 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
   'tiers@2': 'e53359a4dc9bedba4bb487de8df65ecee28de9b649d320946ae8bb835b66f9c0',
   // A pair in full agreement keeps the standing of its last window in which kappa had a value (SIA-20 ruling).
   'tiers@3': 'b7d7ac8229beea030b6fd57c721fe9edcba6fb00dbc7f0fcd5b3814d495fc05e',
+  // A tap in a pose draft that is not closed is left out of the evidence read (ALGO-POSE-SLICE-3A).
+  'tiers@4': '4276b3dddfd816ae50b3cf604ab42c2adc1de7cab910fb82a9ed6f4fe5bca265',
 });
-export const PATTERN_ENGINE_VERSION = 'tiers@3';
+export const PATTERN_ENGINE_VERSION = 'tiers@4';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
 // A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts
@@ -402,8 +410,8 @@ async function readGym(subject: Subject, cutoff: string, key: string, attempt: n
   const [{ read_at: readAt }] = await query<{ read_at: string }>(READ_CLOCK);
   return hearing(withTransaction, async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
-    const [{ windows }] = (await client.query<{ windows: boolean }>(WINDOWS_TABLE)).rows;
-    const markSql = EVIDENCE_MARK(windows);
+    const [{ windows, drafts }] = (await client.query<{ windows: boolean; drafts: boolean }>(TAP_TABLES)).rows;
+    const markSql = EVIDENCE_MARK(windows, drafts);
     const [{ mark }] = (await client.query<{ mark: string }>(markSql, [subject.organizationId, subject.behaviourKey, cutoff])).rows;
     await options.afterFirstMark?.(attempt);
     const activePolicies = await readOnClient(client, () => listActiveLearningPolicies(subject.organizationId));

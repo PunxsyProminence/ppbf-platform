@@ -207,7 +207,7 @@ No single setting or claim opens it. Slice 10's PR opens them for daily use. Pha
 
 **Closing.** A coach can always close an open draft. Closing checks consent and the video again, in its own transaction, before any tap is released; if either fails, the draft is stopped instead. If fewer than two coaches have read it, Close asks first: a clip closed early can never be read by a pair.
 
-**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made **stay held back**. Closing a stopped draft does not release them, and a test pins "stopped, then closed". What becomes of them is Q5, and nothing here decides it.
+**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made stay hidden while it is not closed. **Closing a stopped draft releases them**, and a test pins "stopped, then closed": by App Overwatch's answer to Q5, reports coaches already made stay (issue #3005, comments 8102187206 and 8107043469).
 
 **A tap** goes through `recordBehaviourObservation`, which gains one input beside `windowChance`: a draft and a chance.
 
@@ -448,7 +448,7 @@ Five conditions for daily use. None is met today, and slice 10 waits for all of 
 | Q2 | May the model be run on film of athletes under 18? | PENDING OWNER | Adults only at first. An unknown date of birth counts as under 18 (OD-2026-10-04-010) |
 | Q3 | Does a signed consent that covers video also cover PPBF's own pose model reading that video? | PENDING OWNER | Yes: it is one more use inside Film Study, on the gym's own devices |
 | Q4 | May Film Study video be copied out of the app to the owner's PC to run the model? | Answered | No, by existing rulings: the model runs inside the app on the gym's own devices (OD-2026-10-02-011), and the only approved export is coach-marked points of adults (OD-2026-12-03-016) |
-| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | PENDING OWNER | Reports already made stay, as the coach's own. Until this is answered, a stopped draft's taps are held back |
+| Q5 | Consent is withdrawn, or the video is deleted, while the athlete stays in the gym. What happens to an open draft, and to reports coaches already made from it? | Answered | By existing rulings, as App Overwatch applied them (issue #3005, comments 8102180554, 8102187206 and 8107043469): reports already made stay, as the coach's own. The draft takes no new taps, and those already made count once it is closed |
 | Q6 | Do athletes or parents see a draft, or the model's reading? | Answered | No, staff only, under the same principle as OD-2026-10-17-022 |
 
 ## 10. Not checked

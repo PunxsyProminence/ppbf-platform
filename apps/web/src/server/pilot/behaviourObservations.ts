@@ -16,6 +16,7 @@ import type {
 } from './patterns';
 import type { StoredBehaviourReading } from './patterns/fromStore';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
+import { gymDayIso } from '../../lib/gymTime';
 
 // The learning loop's writer (lane L49): the gym's shared list of behaviour
 // names (Jason 2026-10-18 Q1, "A: Shared growing list") and a coach's report of
@@ -360,6 +361,29 @@ export interface RecordBehaviourObservationInput {
   observedAt?: string;
 }
 
+/**
+ * The tap-time check a draft tap's caller must hand over (App Overwatch 8128272936, Q2 A): consent, the video and
+ * the coach's access to the athlete. It runs in the tap's own transaction, before the writer takes any lock, so it
+ * sets the lock order; it throws to refuse.
+ */
+export type DraftTapCheck = (
+  client: PoolClient,
+  tap: { organizationId: string; draftId: string; observerAccountId: string },
+) => Promise<void>;
+
+/**
+ * A tap on one chance of a pose draft (docs/current/SHADOW_POSE_LINK_DESIGN.md 5.4). The athlete, behaviour,
+ * context, task, day and time all come from the draft and its video, so a caller has nowhere to name them.
+ */
+export interface RecordDraftTapInput {
+  organizationId: string;
+  observerAccountId: string;
+  authorRole: string;
+  polarity: string;
+  draftChance: { draftId: string; chance: number; check: DraftTapCheck };
+}
+const DRAFT_TAP_FIELDS = new Set(['organizationId', 'observerAccountId', 'authorRole', 'polarity', 'draftChance']);
+
 const REFUSALS: Record<string, string> = {
   pilot_behaviour_observations_live_athlete: 'That athlete is not on this gym\'s roster.',
   pilot_behaviour_observations_observer_of_this_gym: 'Only staff of this gym can file a behaviour report.',
@@ -367,6 +391,7 @@ const REFUSALS: Record<string, string> = {
   pilot_behaviour_observations_one_episode:
     'A report of the same moment must be about the same athlete, behaviour, session and drill.',
   pilot_behaviour_observations_own_revision: 'A report can only revise your own earlier report of the same moment.',
+  pilot_behaviour_observations_draft_not_maker: 'You made this draft, so you cannot tap it: your reading would not be blind.',
   pilot_behaviour_keys_creator_of_this_gym: 'Only staff of this gym can add a behaviour name.',
 };
 
@@ -523,8 +548,10 @@ export function uuidV5(name: string, namespace: string): string {
 
 /** PATTERN-1d's namespace for window chances: a fixed random UUID, never reused. */
 const WINDOW_EPISODE_NAMESPACE = '5d0c3a2e-8b7f-4c1e-9a64-2f8e1b7d4c90';
-/** A window chance's episode: version 5, where every other `ep:` id is a random version 4. */
-const WINDOW_EPISODE = /^ep:[0-9a-f]{8}-[0-9a-f]{4}-5/;
+/** Draft chances' own namespace: a fixed random UUID, never reused. */
+const DRAFT_EPISODE_NAMESPACE = 'a0869aad-3e28-4ec1-95ea-f526ca4358ea';
+/** A window's or a draft's chance: version 5, where every other `ep:` id is a random version 4. */
+const CHANCE_EPISODE = /^ep:[0-9a-f]{8}-[0-9a-f]{4}-5/;
 
 /** The episode's own lock, which the table's guard also takes. */
 async function lockEpisode(client: PoolClient, organizationId: string, episodeId: string): Promise<void> {
@@ -541,6 +568,11 @@ async function lockEpisode(client: PoolClient, organizationId: string, episodeId
  */
 export function windowEpisodeId(organizationId: string, windowId: string, chance: number): string {
   return `ep:${uuidV5(`${organizationId}|${windowId}|${chance}`, WINDOW_EPISODE_NAMESPACE)}`;
+}
+
+/** The episode of one chance in one pose draft: every coach who taps it writes here, so their readings pair up. */
+export function draftEpisodeId(organizationId: string, draftId: string, chance: number): string {
+  return `ep:${uuidV5(`${organizationId}|${draftId}|${chance}`, DRAFT_EPISODE_NAMESPACE)}`;
 }
 
 /** Where a report would be filed (behaviourSampleWindows.ts opens a window here): refused with the reason. */
@@ -629,9 +661,9 @@ async function episodeFor(
       [input.organizationId, plainId(input.sameMomentAs, 'report'), input.athleteId],
     );
     if (earlier.rows.length === 0) throw new ValidationError('That report is not this athlete\'s.');
-    // A window's chances take taps only, through the window's own checks.
-    if (WINDOW_EPISODE.test(earlier.rows[0].episode_id)) {
-      throw new ValidationError('That report is a tap in a sampled window; tap the window instead.');
+    // A window's or a draft's chances take taps only, through their own checks.
+    if (CHANCE_EPISODE.test(earlier.rows[0].episode_id)) {
+      throw new ValidationError('That report is a tap in a sampled window or a draft; tap it there instead.');
     }
     return {
       episodeId: earlier.rows[0].episode_id,
@@ -664,8 +696,9 @@ function isoTime(value: string): string {
 }
 
 export async function recordBehaviourObservation(
-  input: RecordBehaviourObservationInput,
+  input: RecordBehaviourObservationInput | RecordDraftTapInput,
 ): Promise<BehaviourObservationRow> {
+  if ('draftChance' in input) return recordDraftTap(input);
   const taskConstraint = oneOf(input.taskConstraint, TASK_CONSTRAINTS, 'taskConstraint');
   const fatigueContext = oneOf(input.fatigueContext ?? 'unknown', FATIGUE_CONTEXTS, 'fatigueContext');
   const polarity = oneOf(input.polarity, POLARITIES, 'polarity');
@@ -689,42 +722,129 @@ export async function recordBehaviourObservation(
       // revision written later is not read as a later event; a time sent with
       // it does not move the moment.
       const observedAt = momentAt ?? givenAt ?? new Date().toISOString();
-      // The episode's own lock (the table's guard takes the same one), before
-      // looking for this observer's earlier report: a double-tap cannot find
-      // "none" twice and count one coach's call twice.
-      await lockEpisode(client, input.organizationId, episodeId);
-      // This observer's own latest report of the episode, if any: the new
-      // report revises it rather than counting a second time.
-      const own = await client.query<{ observation_id: string }>(
-        `select o.observation_id from pilot.behaviour_observations o
-          where o.organization_id = $1 and o.episode_id = $2 and o.observer_account_id = $3
-            and not exists (
-              select 1 from pilot.behaviour_observations s
-               where s.organization_id = o.organization_id and s.supersedes_observation_id = o.observation_id)
-          order by o.created_at desc, o.observation_id desc
-          limit 1`,
-        [input.organizationId, episodeId, input.observerAccountId],
+      return fileReport(client, {
+        ...input, taskConstraint, fatigueContext, polarity, attributionTarget, attributionCertainty, sourceQuality,
+        note, episodeId, sessionKey, taskContextKey, observedAt, draft: null,
+      });
+    });
+  } catch (error) {
+    throw refusalFrom(error);
+  }
+}
+
+interface FiledReport {
+  organizationId: string; athleteId: string; behaviourKey: string; episodeId: string; sessionKey: string; taskContextKey: string;
+  taskConstraint: string; fatigueContext: string; polarity: string; attributionTarget: string; attributionCertainty: string;
+  sourceQuality: string; observerAccountId: string; authorRole: string; note: string; observedAt: string;
+  /** Null for a report made without a draft, whose insert then names neither draft column: a database without them still files it. */
+  draft: { id: string; chance: number } | null;
+}
+
+async function fileReport(client: PoolClient, report: FiledReport): Promise<BehaviourObservationRow> {
+  // The episode's own lock (the table's guard takes the same one), before
+  // looking for this observer's earlier report: a double-tap cannot find
+  // "none" twice and count one coach's call twice.
+  await lockEpisode(client, report.organizationId, report.episodeId);
+  // This observer's own latest report of the episode, if any: the new
+  // report revises it rather than counting a second time.
+  const own = await client.query<{ observation_id: string }>(
+    `select o.observation_id from pilot.behaviour_observations o
+      where o.organization_id = $1 and o.episode_id = $2 and o.observer_account_id = $3
+        and not exists (
+          select 1 from pilot.behaviour_observations s
+           where s.organization_id = o.organization_id and s.supersedes_observation_id = o.observation_id)
+      order by o.created_at desc, o.observation_id desc
+      limit 1`,
+    [report.organizationId, report.episodeId, report.observerAccountId],
+  );
+  const inserted = await client.query<{ observation_id: string }>(
+    `insert into pilot.behaviour_observations
+       (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key,
+        task_constraint, fatigue_context, polarity, attribution_target, attribution_certainty,
+        source_type, source_quality, interpretation, observer_account_id, author_role,
+        supersedes_observation_id, note, observed_at${report.draft ? ', draft_id, draft_chance' : ''})
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'coach_tag', $12, 'human_observed',
+             $13, $14, $15, $16, $17${report.draft ? ', $18, $19' : ''})
+     returning observation_id`,
+    [
+      report.organizationId, report.athleteId, report.behaviourKey, report.episodeId, report.sessionKey, report.taskContextKey,
+      report.taskConstraint, report.fatigueContext, report.polarity, report.attributionTarget, report.attributionCertainty,
+      report.sourceQuality, report.observerAccountId, report.authorRole, own.rows[0]?.observation_id ?? null, report.note,
+      report.observedAt, ...(report.draft ? [report.draft.id, report.draft.chance] : []),
+    ],
+  );
+  const rows = await client.query<BehaviourObservationRow>(
+    `${OBSERVATION_SELECT} where o.organization_id = $1 and o.observation_id = $2`,
+    [report.organizationId, inserted.rows[0].observation_id],
+  );
+  return rows.rows[0];
+}
+
+/**
+ * A coach's own report of one chance in an open pose draft: shown or not shown, and nothing else. The model's reading is
+ * never read or returned here. A closed draft takes no correction (design section 4, step 4).
+ */
+async function recordDraftTap(input: RecordDraftTapInput): Promise<BehaviourObservationRow> {
+  const polarity = oneOf(input.polarity, POLARITIES, 'polarity');
+  // At run time too, not only in the type: an athlete, a note or a time sent along is refused, never dropped in silence.
+  if (Object.entries(input).some(([field, value]) => value !== undefined && !DRAFT_TAP_FIELDS.has(field))) {
+    throw new ValidationError('A draft tap is shown or not shown, with nothing else.');
+  }
+  const { organizationId, observerAccountId, authorRole } = input;
+  const { draftId, chance, check } = input.draftChance;
+  // A caller's mistake, not a coach's.
+  if (typeof check !== 'function') throw new Error('A draft tap needs its tap-time check.');
+  try {
+    return await withTransaction(async (client) => {
+      // READ COMMITTED, set and not assumed: a tap that waited on a close reads the draft as it now stands.
+      await client.query('set transaction isolation level read committed');
+      await check(client, { organizationId, draftId, observerAccountId });
+      // Held for share until this tap commits: a close, stop or withdrawal waits.
+      const drafts = await client.query<{
+        id: string; athlete_id: string; behaviour_key: string; task_context_key: string; task_constraint: string;
+        filmed_on: string; video_session_id: string | null; closed: boolean; stopped: boolean; withdrawn: boolean;
+      }>(
+        `select draft_id::text as id, athlete_id, behaviour_key, task_context_key, task_constraint,
+                to_char(filmed_on, 'YYYY-MM-DD') as filmed_on, video_session_id,
+                closed_at is not null as closed, stopped_at is not null as stopped, withdrawn_at is not null as withdrawn
+           from pilot.behaviour_observations_drafts
+          where organization_id = $1 and draft_id::text = $2
+          for share`,
+        [organizationId, plainId(draftId, 'draft')],
       );
-      const inserted = await client.query<{ observation_id: string }>(
-        `insert into pilot.behaviour_observations
-           (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key,
-            task_constraint, fatigue_context, polarity, attribution_target, attribution_certainty,
-            source_type, source_quality, interpretation, observer_account_id, author_role,
-            supersedes_observation_id, note, observed_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'coach_tag', $12, 'human_observed',
-                 $13, $14, $15, $16, $17)
-         returning observation_id`,
-        [
-          input.organizationId, input.athleteId, input.behaviourKey, episodeId, sessionKey, taskContextKey,
-          taskConstraint, fatigueContext, polarity, attributionTarget, attributionCertainty, sourceQuality,
-          input.observerAccountId, input.authorRole, own.rows[0]?.observation_id ?? null, note, observedAt,
-        ],
+      const draft = drafts.rows[0];
+      if (!draft) throw new ValidationError('That draft is not in this gym.');
+      if (draft.withdrawn) throw new ValidationError('That draft was withdrawn.');
+      if (draft.closed) throw new ValidationError('That draft is closed.');
+      if (draft.stopped) throw new ValidationError('That draft has stopped, so it takes no more taps.');
+      // Compared as text, so no number sent can be a database error.
+      const chances = await client.query<{ chance: number; middle_ms: number }>(
+        `select chance, middle_ms from pilot.behaviour_observations_draft_chances
+          where organization_id = $1 and draft_id = $2 and chance::text = $3`,
+        [organizationId, draft.id, String(chance)],
       );
-      const rows = await client.query<BehaviourObservationRow>(
-        `${OBSERVATION_SELECT} where o.organization_id = $1 and o.observation_id = $2`,
-        [input.organizationId, inserted.rows[0].observation_id],
+      const found = chances.rows[0];
+      if (!found) throw new ValidationError('That chance is not in this draft.');
+      const videos = await client.query<{ recorded_at: Date | null }>(
+        'select recorded_at from pilot.video_sessions where organization_id = $1 and video_session_id = $2',
+        [organizationId, draft.video_session_id],
       );
-      return rows.rows[0];
+      const recordedAt = videos.rows[0]?.recorded_at ?? null;
+      if (recordedAt === null) throw new ValidationError('That draft\'s video has no recording time, so a tap cannot be dated.');
+      if (gymDayIso(recordedAt) !== draft.filmed_on) {
+        throw new ValidationError('That draft\'s filming day is not the day its video was recorded.');
+      }
+      const moment = recordedAt.getTime() + found.middle_ms;
+      // As isoTime refuses it: an upload's recording time is not checked against the clock.
+      if (moment > Date.now() + MAX_FUTURE_SKEW_MS) throw new ValidationError('That draft\'s video has a recording time in the future.');
+      return fileReport(client, {
+        organizationId, athleteId: draft.athlete_id, behaviourKey: draft.behaviour_key,
+        episodeId: draftEpisodeId(organizationId, draft.id, found.chance), sessionKey: `day:${draft.filmed_on}`,
+        taskContextKey: draft.task_context_key, taskConstraint: draft.task_constraint, fatigueContext: 'unknown', polarity,
+        attributionTarget: 'unresolved', attributionCertainty: 'uncertain', sourceQuality: 'moderate',
+        observerAccountId, authorRole, note: '', observedAt: new Date(moment).toISOString(),
+        draft: { id: draft.id, chance: found.chance },
+      });
     });
   } catch (error) {
     throw refusalFrom(error);
@@ -763,16 +883,42 @@ async function openWindowEpisodes(
     windowEpisodeId(organizationId, window.window_id, index + 1)));
 }
 
-/** One athlete's reports, newest first, as written: no evaluation, revisions included; an open window's taps left out. */
+/**
+ * The episodes of the taps, of one athlete or of one behaviour, whose pose draft is not closed: found by the report's own
+ * draft_id, and left out of the same reads for the same reason. A stopped draft still hides its taps; closing it releases
+ * them (App Overwatch 8128272936, Q1 A). None where the draft tables are not yet applied.
+ */
+async function openDraftEpisodes(
+  client: PoolClient,
+  organizationId: string,
+  by: { athleteId: string } | { behaviourKey: string },
+): Promise<string[]> {
+  const table = await client.query<{ present: boolean }>(
+    `select to_regclass('pilot.behaviour_observations_drafts') is not null as present`,
+  );
+  if (!table.rows[0]?.present) return [];
+  const taps = await client.query<{ episode_id: string }>(
+    `select distinct o.episode_id from pilot.behaviour_observations o
+       join pilot.behaviour_observations_drafts d on d.organization_id = o.organization_id and d.draft_id = o.draft_id
+      where o.organization_id = $1 and o.${'athleteId' in by ? 'athlete_id' : 'behaviour_key'} = $2 and d.closed_at is null`,
+    [organizationId, 'athleteId' in by ? by.athleteId : by.behaviourKey],
+  );
+  return taps.rows.map((tap) => tap.episode_id);
+}
+
+/** One athlete's reports, newest first, as written: no evaluation, revisions included; an open window's or draft's taps left out. */
 export async function listBehaviourObservations(
   organizationId: string,
   athleteId: string,
   limit = 200,
 ): Promise<BehaviourObservationRow[]> {
-  // One snapshot for both reads: a window opened and tapped between them cannot slip its taps through.
+  // One snapshot for every read: a window or draft opened and tapped between them cannot slip its taps through.
   return withTransaction(async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
-    const hidden = await openWindowEpisodes(client, organizationId, { athleteId });
+    const hidden = [
+      ...await openWindowEpisodes(client, organizationId, { athleteId }),
+      ...await openDraftEpisodes(client, organizationId, { athleteId }),
+    ];
     const rows = await client.query<BehaviourObservationRow>(
       `${OBSERVATION_SELECT}
         where o.organization_id = $1 and o.athlete_id = $2 and o.episode_id <> all($4::text[])
@@ -792,9 +938,9 @@ export async function listBehaviourObservations(
  * and once that coach's account goes both rows lose their observer, so the
  * engine could no longer tell the revision from a second call. Not read
  * either: the coach's note, any de-identified report (a purged athlete's), or
- * the taps of a sampled window still open (Overwatch 7085598624 point 2; the
- * open windows and the reports are read in one snapshot). No limit: a cut-off
- * list would count wrongly rather than fail.
+ * the taps of a sampled window or a pose draft still open (Overwatch 7085598624
+ * point 2, 8128272936; both and the reports are read in one snapshot). No limit:
+ * a cut-off list would count wrongly rather than fail.
  */
 export async function listBehaviourReadingsForEvaluation(
   organizationId: string,
@@ -815,7 +961,10 @@ export async function readBehaviourReadingsForEvaluation(
   organizationId: string,
   behaviourKey: string,
 ): Promise<StoredBehaviourReading[]> {
-  const hidden = await openWindowEpisodes(client, organizationId, { behaviourKey });
+  const hidden = [
+    ...await openWindowEpisodes(client, organizationId, { behaviourKey }),
+    ...await openDraftEpisodes(client, organizationId, { behaviourKey }),
+  ];
   const rows = await client.query<StoredBehaviourReading>(
     `select o.observation_id, o.organization_id, o.athlete_id, o.behaviour_key, o.episode_id, o.session_key, o.task_context_key,
             o.task_constraint, o.fatigue_context, o.polarity, o.attribution_target, o.attribution_certainty,

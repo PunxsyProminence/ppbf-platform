@@ -1257,7 +1257,7 @@ describe('taps (PATTERN-1d-2; Q2 A, Q3 A, Q8 A)', () => {
       organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, observerAccountId: COACH_A, authorRole: 'coach',
       session: { runId: RUN }, context: { drillId: DRILL }, sameMomentAs: tapped.observation_id, taskConstraint: 'live',
       polarity: 'counterexample', attributionTarget: 'athlete', attributionCertainty: 'stated',
-    })).rejects.toThrow('That report is a tap in a sampled window; tap the window instead.');
+    })).rejects.toThrow('That report is a tap in a sampled window or a draft; tap it there instead.');
     expect(await readingsOf(windowId, 2)).toHaveLength(1);
   });
 
