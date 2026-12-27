@@ -10,13 +10,19 @@ export const NAME_FOR_FAMILIES_MAX = 80;
  * The words of a name as compared: lower case, no accents, apostrophes, hyphens
  * or joiners ("O\u2019Brien" is "obrien").
  */
-const SUFFIXES = new Set(['jr', 'junior', 'sr', 'senior', 'ii', 'iii', 'iv']);
+const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
 const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
   .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * "Junior" and "Senior" are also first and last names, so they are a suffix only
+ * at the end, after two other words: "Rowan Sampleton Junior", not "Rowan Senior".
+ */
+const withoutLongSuffix = (words: string[]) => (
+  words.length > 2 && /^(junior|senior)$/.test(allWords(words[words.length - 1]).join('')) ? words.slice(0, -1) : words);
 /** A recorded name's own words: nothing in brackets, no "Jr", "III" or word with a digit. */
-const comparedWords = (name: string) => allWords(name.replace(/\([^)]*\)/g, ' '))
-  .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word));
+const comparedWords = (name: string) => withoutLongSuffix(allWords(name.replace(/\([^)]*\)/g, ' '))
+  .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word)));
 
 /** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
@@ -31,8 +37,8 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * A guard against a slip, not a proof; showsLastName adds to it. Neither catches
  * the first word of a last name written as two ("Rowan Sampleton Kay", "Rowan De
  * La Cruz"), names joined up ("RoSampleton S."), an email whose first two words
- * are not the two names, a last word that is one letter ("Malcolm X", "Rowan
- * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
+ * are not the two names, the last name "Senior" or "Junior" after two other
+ * names, a last word that is one letter ("Malcolm X", "Rowan Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const recorded = comparedWords(fullName);
@@ -89,19 +95,20 @@ const comparedForms = (word: string) => [word, ...word.split(/[-\u2010-\u2015/]/
 export function showsLastName(typed: string, fullName: string): boolean {
   const isOwnWord = (word: string) => comparedWords(word).length > 0;
   const wordsOf = (text: string) => text.replace(/\([^)]*\)/g, ' ').split(/[\s,]+/).filter(isOwnWord);
-  const [before, ...rest] = fullName.split(',');
-  const after = wordsOf(rest.join(' '));
+  const [beforeComma, ...rest] = fullName.split(',');
+  const before = wordsOf(beforeComma);
+  const own = withoutLongSuffix([...before, ...wordsOf(rest.join(' '))]);
+  const after = own.slice(before.length);
   let lastName: string[];
   let firstName: string | undefined;
   if (fullName.includes('@')) {
     lastName = comparedWords(fullName).slice(0, 2);
   } else if (after.length > 0) {
-    lastName = wordsOf(before);
+    lastName = before;
     [firstName] = after;
   } else {
-    const words = wordsOf(fullName);
-    lastName = words.slice(1).slice(-1);
-    [firstName] = words;
+    lastName = own.slice(1).slice(-1);
+    [firstName] = own;
   }
   const allowed = new Set(firstName ? comparedForms(firstName) : []);
   const refused = new Set(lastName.flatMap(comparedForms).filter((form) => !allowed.has(form)));
@@ -132,7 +139,9 @@ export function refusalForNameForFamilies(typed: string, fullName: string): stri
  * says this is not first name first, or when the result could not be confirmed.
  */
 export function suggestNameForFamilies(fullName: string): string {
-  const words = fullName.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter((word) => comparedWords(word).length > 0);
+  const words = withoutLongSuffix(
+    fullName.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).filter((word) => comparedWords(word).length > 0),
+  );
   const initial = words[words.length - 1]?.match(/[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]\p{M}*/u)?.[0];
   if (words.length < 2 || /[,@]/.test(fullName) || !initial) return '';
   const suggestion = `${words[0]} ${initial.toUpperCase()}.`;
