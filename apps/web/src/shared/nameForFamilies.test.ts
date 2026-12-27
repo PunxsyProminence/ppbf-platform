@@ -205,6 +205,23 @@ describe('showsLastName', () => {
   });
 });
 
+// REVIEW CHANGES e61c146a findings 3 to 6.
+test.each([
+  ['Ro Sampleton S.', 'rowan.sampleton2015@example.test', true],
+  ['Ro Sampleton S.', 'rowan.lee.sampleton@example.test', true],
+  ['Rowan Testa O.', "Rowan O'Testa", true],
+  ['Rowan Angelo D.', 'Rowan D\u2019Angelo', true],
+  ["Ro'Sampleton S.", 'Rowan Sampleton', true],
+  ['Rowan O.', "Rowan O'Testa", false],
+  ["D'Andre S.", "D'Andre Sampleton", false],
+  ['Ro Sampleton S.', '(Rowan Sampleton)', true],
+  ['Rowan S.', '(Rowan Sampleton)', false],
+  ['Ro Sampleton S.', 'Rowan-Sampleton', true],
+  ['Rowan S.', 'Rowan-Sampleton', false],
+])('showsLastName: %p for %p -> %p', (typed, recorded, shows) => {
+  expect(showsLastName(typed, recorded)).toBe(shows);
+});
+
 test('refusalForNameForFamilies: the whole name, then the last name, then the format', () => {
   const recorded = 'Rowan Sampleton';
   expect(refusalForNameForFamilies('Rowan Sampleton S.', recorded))
@@ -242,6 +259,10 @@ describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
     ['Ro Muelleton M.', 'Rowan Mu\u0308lleton', LAST],
     ['Ro Mulleton M.', 'Rowan M\u00FClleton', LAST],
     ['Ro M\u00FClleton M.', 'Rowan Muelleton', LAST],
+    // Greek final sigma, typed as the ordinary one and the other way round.
+    ['\u039D\u03AF\u03BA\u03B7 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C3 \u03A3.', '\u039D\u03AF\u03BA\u03B7 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C2', WHOLE],
+    ['\u039D\u03B9 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C2 \u03A3.', '\u039D\u03AF\u03BA\u03B7 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C3', LAST],
+    ['\u039D\u03AF\u03BA\u03B7 \u03A3.', '\u039D\u03AF\u03BA\u03B7 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C2', null],
     ['Jorg Muelleton M.', 'J\u00F6rg M\u00FClleton', WHOLE],
     ['Ro Muellerstrom M.', 'Rowan M\u00FCllerstr\u00F6m', LAST],
     ['Ro Mullerstroem M.', 'Rowan M\u00FCllerstr\u00F6m', LAST],
@@ -255,6 +276,18 @@ describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
     ['\u0110an D.', '\u0110an Dan', null],
     ['S\u00F8ren S.', 'S\u00F8ren Soren', null],
     ['Rowan Lee M.', 'Rowan Lee M\u00FClleton', null],
+    ['Ro Muelleton M.', 'Rowan M\u01D8lleton', LAST],
+    ['Ro Oerleton O.', 'Rowan \u01FErleton', LAST],
+    ['Ro Paakkoeton P.', 'Rowan P\u00E4\u00E4kk\u00F6ton', LAST],
+    ['Ro Maenpaeaeton M.', 'Rowan M\u00E4enp\u00E4\u00E4ton', LAST],
+    ['Ro Boeeton B.', 'Rowan B\u00F8eton', LAST],
+    ['Ro Joe J.', 'Rowan Jo', null],
+    ['S\u00F8ren N.', 'Ng, S\u00F8ren', null],
+    ['\u0110an N.', 'Ng, \u0110an', null],
+    ['S\u00F8ren O.', 'Oe, S\u00F8ren', null],
+    ['\u0110an Tan T.', '\u0110an Tan Tang', null],
+    ['S\u00F8ren Tomas T.', 'S\u00F8ren Tomas Thomas', null],
+    ['Rowan Lee M.', 'Rowan Lee M\u00F8ller 4th', null],
     ['Rowan W.', 'Rowan Wa\u0142teston', null],
     ['Minh \u0110.', 'Minh \u0110\u1EB7mleton', null],
     ['Minh D.', 'Minh \u0110\u1EB7mleton', null],

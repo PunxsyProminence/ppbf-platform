@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, ['organization_admin', 'coach']);
 
-    const input = parseNameForFamiliesInput(await request.json());
+    const input = parseNameForFamiliesInput(await request.json().catch(() => null));
     await assertActorCanAccessAthlete(principal, input.athleteId);
 
     const { confirmedAt } = await withTransaction(async (client) => {

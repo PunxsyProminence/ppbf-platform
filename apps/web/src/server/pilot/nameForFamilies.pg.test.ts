@@ -365,6 +365,14 @@ describe('confirming', () => {
     expect((await familySees('parent')).names).toEqual([typed, typed]);
   });
 
+  test('a body that is not JSON is refused with 400, nothing is stored', async () => {
+    as('coach');
+    const response = await confirmPOST(new NextRequest('http://localhost/x', { method: 'POST', body: '{' }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toBe('Send athlete_id, name, recorded_name and shown_name.');
+    expect(await stored()).toEqual(NONE);
+  });
+
   test('a record with a comma: the last name before it is refused, the first name after it is not', async () => {
     await client.query('update pilot.athletes set full_name = $1 where organization_id = $2 and athlete_id = $3', ['Sampleton, Rowan', ORG, PARTNER]);
     as('coach');
@@ -387,7 +395,21 @@ describe('confirming', () => {
     ['Rowan Sampleton Junior', 'Ro Sampleton S.', LAST, 'Rowan S.'],
     ['Rowan Lee Senior, Jr', 'Rowan Senior S.', WHOLE, 'Rowan S.'],
     ['Mary Ann Senior (Mae, 7)', 'Mary Senior S.', WHOLE, 'Mary S.'],
+    // Fix order 5 (8119725010): one folded form, for each letter NFKD leaves alone.
     ['Rowan Wa\u0142teston', 'Rowan Walteston W.', WHOLE, 'Rowan W.'],
+    ['Rowan Wa\u0142teston', 'Ro Walteston W.', LAST, 'Rowan W.'],
+    ['Rowan \u0141ampleton', 'Rowan Lampleton L.', WHOLE, 'Rowan \u0141.'],
+    ['Rowan J\u00F8rsampleton', 'Rowan Jorsampleton J.', WHOLE, 'Rowan J.'],
+    ['Minh \u0110\u1EB7mleton', 'Minh Damleton D.', WHOLE, 'Minh \u0110.'],
+    ['Rowan Sa\u00DFleton', 'Rowan Sassleton S.', WHOLE, 'Rowan S.'],
+    ['Rowan Y\u0131ldeton', 'Rowan Yildeton Y.', WHOLE, 'Rowan Y.'],
+    ['Rowan \u00C6rleton', 'Rowan Aerleton A.', WHOLE, 'Rowan \u00C6.'],
+    ['Rowan \u0152rleton', 'Rowan Oerleton O.', WHOLE, 'Rowan \u0152.'],
+    ['Rowan \u00DEorleton', 'Rowan Thorleton T.', WHOLE, 'Rowan \u00DE.'],
+    ['Rowan Bor\u0127leton', 'Rowan Borhleton B.', WHOLE, 'Rowan B.'],
+    ['Rowan O\u02BCTesta', "Rowan O'Testa O.", WHOLE, 'Rowan O.'],
+    ['Rowan \u02BBAulaton', 'Rowan Aulaton A.', WHOLE, 'Rowan A.'],
+    ['\u039D\u03AF\u03BA\u03B7 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C2', '\u039D\u03B9 \u03A3\u03B1\u03BC\u03C0\u03BB\u03B5\u03C3 \u03A3.', LAST, '\u039D\u03AF\u03BA\u03B7 \u03A3.'],
     ['Rowan M\u00FClleton', 'Ro Muelleton M.', LAST, 'Rowan M.'],
     ['Rowan Lee Sampleton (Ro, 7)', 'Rowan Sampleton S.', WHOLE, 'Rowan S.'],
   ])('%s: "%s" is refused, "%s"; "%s" is accepted', async (recorded, typed, message, honest) => {
