@@ -192,6 +192,11 @@ async function addSnapshot(client: Client, s: Snap): Promise<string> {
 const supersede = (client: Client, earlier: string, later: string, org = ORG) => client.query(
   'insert into pilot.knowledge_ladder_supersessions (organization_id, superseded_snapshot_id, superseding_snapshot_id) values ($1, $2, $3)', [org, earlier, later],
 );
+/** The intervention began as this snapshot was saved, so its lesson stands on it (the knowledge-ladder-lesson-start migration). */
+const startWith = (client: Client, pattern: string) => client.query(
+  `update pilot.intervention_executions set actual_start = (select created_at from pilot.knowledge_ladder_snapshots where snapshot_id = $3)
+    where organization_id = $1 and execution_id = $2`, [ORG, EXEC, pattern],
+);
 const retire = (client: Client, policyId: string) => client.query(
   "update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_id = $2", [ORG, policyId],
 );
@@ -391,6 +396,7 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
   test('a lesson row never counts while the lesson bar is held, and no label or verdict word leaves the server', async () => {
     const client = await freshDatabase('klr_lesson');
     const pattern = await addSnapshot(client, patternRow());
+    await startWith(client, pattern);
     const abstained = await addSnapshot(client, lessonRow(pattern, { verdicts: ['insufficient_evidence', 'insufficient_evidence', 'effect'] }));
     const replacement = await addSnapshot(client, lessonRow(pattern, { verdicts: ['baseline_unstable', 'effect_supported', 'baseline_already_improving'] }));
     await supersede(client, abstained, replacement);
@@ -403,6 +409,7 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     await lifted.query('alter table pilot.knowledge_ladder_snapshots drop constraint pilot_knowledge_ladder_snapshots_lesson_hold_check');
     const standing = await addSnapshot(lifted, patternRow());
     expect(await inContext(lifted, standing)).toBe(true);
+    await startWith(lifted, standing);
     const labelled = await addSnapshot(lifted, lessonRow(standing, { label: 'likely_worked', verdicts: ['effect_supported', 'effect_supported', 'effect'] }));
     const read = await readKnowledgeLadderStates(asCoach);
     expect(read.items.find((item) => item.snapshot_id === labelled)).toEqual(expect.objectContaining({
