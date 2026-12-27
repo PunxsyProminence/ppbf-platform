@@ -3,7 +3,7 @@
 //
 // What it proves on the full schema: D23 in each direction ("only `established`, under the bar in force and from a current
 // snapshot", OD-2026-12-20-004), with the counted flag equal to the database's own D23 function for every pattern row; another
-// gym's rows never shown, and a deleted athlete's left out; staff only, refused before any read; lesson rows never counting while
+// gym's rows never shown, a deleted athlete's and every replaced row left out (SIA-24); staff only, refused before any read; lesson rows never counting while
 // the lesson bar is held (D5), even with the database hold lifted as item 15 will lift it, and no label or verdict word in what
 // leaves the server; the read neither waits for an open ladder write nor holds one back (no advisory or row lock); every column
 // of both tables registered in FIELD_TIERS. Spins up the disposable local embedded Postgres the other migration suites use. It
@@ -208,6 +208,11 @@ async function stateOf(id: string): Promise<Pick<KnowledgeLadderState, 'counted'
   if (!item) throw new Error(`snapshot ${id} not read`);
   return { counted: item.counted, reasons: item.reasons };
 }
+/** A replaced snapshot is still stored and is not read. */
+async function expectReplaced(client: Client, id: string): Promise<void> {
+  expect((await client.query('select 1 from pilot.knowledge_ladder_snapshots where snapshot_id = $1', [id])).rowCount).toBe(1);
+  expect((await ladder()).map((item) => item.snapshot_id)).not.toContain(id);
+}
 const COUNTS = { counted: true, reasons: [] };
 const notCounted = (...reasons: string[]) => ({ counted: false, reasons });
 
@@ -288,11 +293,11 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     const newer = await addSnapshot(client, patternRow());
     expect([await stateOf(established), await stateOf(newer)]).toEqual([notCounted('NEWER_SNAPSHOT'), COUNTS]);
     await supersede(client, established, newer);
-    expect(await stateOf(established)).toEqual(notCounted('SUPERSEDED', 'NEWER_SNAPSHOT'));
+    await expectReplaced(client, established);
     const replacedByEmerging = await addSnapshot(client, patternRow({ tier: 'emerging' }));
     await supersede(client, newer, replacedByEmerging);
-    expect([await stateOf(newer), await stateOf(replacedByEmerging)])
-      .toEqual([notCounted('SUPERSEDED', 'NEWER_SNAPSHOT'), notCounted('TIER_NOT_ESTABLISHED')]);
+    await expectReplaced(client, newer);
+    expect(await stateOf(replacedByEmerging)).toEqual(notCounted('TIER_NOT_ESTABLISHED'));
     // No calibration bar: nothing counts (tiers.ts), so a tier needs one; a no-tier row without one says both.
     const uncalibrated = await addSnapshot(client, patternRow({ key: OTHER_KEY, ids: [], tier: null, calId: null, calVersion: null }));
     expect(await stateOf(uncalibrated)).toEqual(notCounted('TIER_NOT_ESTABLISHED', 'CALIBRATION_BAR_NOT_IN_FORCE'));
@@ -322,7 +327,7 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     await supersede(client, theirs, theirsLater, OTHER_ORG);
     const ids = async (actor: { organizationId: string; role: PilotRole }) => (await ladder(actor)).map((item) => item.snapshot_id).sort();
     expect(await ids(asCoach)).toEqual([mine, otherAthletes].sort());
-    expect(await ids({ organizationId: OTHER_ORG, role: 'organization_admin' })).toEqual([theirs, theirsLater].sort());
+    expect(await ids({ organizationId: OTHER_ORG, role: 'organization_admin' })).toEqual([theirsLater]);
     // The other gym's supersession and newer snapshot do not reach this gym's row of the same athlete id and key.
     expect(await stateOf(mine)).toEqual(COUNTS);
     // A soft-deleted athlete's rows stay until the purge, but are not read.
@@ -355,6 +360,20 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     expect(at501.items.filter((item) => item.counted).map((item) => item.snapshot_id)).toEqual([written[500]]);
   });
 
+  test('replaced rows do not use up the cap (SIA-24): 501 rows of one subject, 500 of them replaced, read as one, beside an older current row of another', async () => {
+    const client = await freshDatabase('klr_cap_replaced');
+    const oldest = await addSnapshot(client, patternRow({ athlete: OTHER_ATHLETE, ids: [OBS.otherAthlete], tier: 'emerging' }));
+    let latest = await addSnapshot(client, patternRow());
+    for (let i = 0; i < 500; i += 1) {
+      const next = await addSnapshot(client, patternRow());
+      await supersede(client, latest, next);
+      latest = next;
+    }
+    const read = await readKnowledgeLadderStates(asCoach);
+    expect({ ids: read.items.map((item) => item.snapshot_id), truncated: read.truncated }).toEqual({ ids: [latest, oldest], truncated: false });
+    expect(await stateOf(latest)).toEqual(COUNTS);
+  });
+
   test('staff only: every other role is refused before anything is read', async () => {
     const client = await freshDatabase('klr_staff');
     await addSnapshot(client, patternRow());
@@ -375,8 +394,8 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
     const abstained = await addSnapshot(client, lessonRow(pattern, { verdicts: ['insufficient_evidence', 'insufficient_evidence', 'effect'] }));
     const replacement = await addSnapshot(client, lessonRow(pattern, { verdicts: ['baseline_unstable', 'effect_supported', 'baseline_already_improving'] }));
     await supersede(client, abstained, replacement);
-    expect([await stateOf(pattern), await stateOf(abstained), await stateOf(replacement)])
-      .toEqual([COUNTS, notCounted('LESSON_BAR_HELD', 'SUPERSEDED'), notCounted('LESSON_BAR_HELD')]);
+    expect([await stateOf(pattern), await stateOf(replacement)]).toEqual([COUNTS, notCounted('LESSON_BAR_HELD')]);
+    await expectReplaced(client, abstained);
 
     // Item 15's step, in a disposable copy only: the hold comes off, and a labelled lesson with ruling C's effect stands on a
     // pattern that D23 accepts. The reader still does not count it, and says nothing of its label or verdicts.
@@ -415,7 +434,7 @@ describe('SHADOW knowledge ladder reader (build item 16)', () => {
       expect(during.map((item) => item.snapshot_id)).toEqual([committed]);
       expect(during[0].counted).toBe(true);
       await writer.query('commit');
-      expect(await stateOf(committed)).toEqual(notCounted('SUPERSEDED', 'NEWER_SNAPSHOT'));
+      expect((await ladder()).map((item) => item.snapshot_id)).toEqual([open]);
 
       // A reader's transaction held open after reading holds no advisory lock and no row lock, only AccessShareLock on
       // relations; a writer under a 300 ms lock timeout writes a snapshot and a supersession meanwhile.

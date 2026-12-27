@@ -22,7 +22,7 @@ export const runtime = 'nodejs';
 // parent, an athlete or the platform owner; the same athlete check as GET behaviour-patterns, and an athlete the caller may not
 // reach answers exactly as one that does not exist. The gym is the session's, never the request's.
 //
-// The answer says only what was done per behaviour (written, no readings, a later review point already saved) and never
+// The answer says only what was done per behaviour (written, unchanged, no readings, a later review point already saved) and never
 // carries a ladder row: reading the ladder is item 16's, under its FIELD_TIERS entry.
 
 const LADDER_WRITE_ROLES = ['coach', 'organization_admin', 'admin'] as const;

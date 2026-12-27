@@ -730,17 +730,18 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(asAthlete.json).not.toHaveProperty('ladder');
   });
 
-  test('SIA-24 today: a second save with nothing changed writes another snapshot and replaces the first', async () => {
+  // SIA-24, closed by lane ALGO-LADDER-CALLER: an unchanged standing is not saved again, and the read returns current rows only.
+  test('SIA-24: a second save with nothing changed writes nothing, and the read still returns the one snapshot', async () => {
+    const before = await ladderOfMain();
     const again = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await snapshots()).toBe(2);
-    // The read returns both, newest first: the new one counts, the replaced one does not.
-    const [newest, replaced] = await ladderOfMain();
-    expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(replaced).toMatchObject({ tier: 'established', counted: false, reasons: ['SUPERSEDED', 'NEWER_SNAPSHOT'] });
-    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word for each.
-    expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
-    expect(d23WordFor(replaced)).toBeNull();
+    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'unchanged', superseded: 0 }] } });
+    expect(await snapshots()).toBe(1);
+    const items = await ladderOfMain();
+    expect(items).toEqual(before);
+    expect(items).toHaveLength(1);
+    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word.
+    expect(items[0]).toMatchObject({ tier: 'established', counted: true, reasons: [] });
+    expect(d23WordFor(items[0])).toBe('ESTABLISHED_IN_CONTEXT');
   });
 
   test('SIA-21 today (by ruling): one chance a not-yet-calibrated coach taps beside a calibrated coach withholds every tier of that behaviour', async () => {
@@ -820,19 +821,29 @@ describe('track A: classes and taps to a ladder snapshot', () => {
 
   test('SIA-20 fixture, on the ladder: the ladder is saved once more, after those two taps', async () => {
     const saved = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    // A third snapshot of this behaviour replaces the second, whatever tier it carries.
+    // A second snapshot of this behaviour, with the two new reports, replaces the first, whatever tier it carries.
     expect(saved).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await ladderOfMain()).toHaveLength(3);
+    expect(await snapshots()).toBe(2);
+    expect(await ladderOfMain()).toHaveLength(1);
   });
 
   test('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
-    const [newest, ...older] = await ladderOfMain();
+    const [newest, ...others] = await ladderOfMain();
     // Only on the record the two fixture cases made: without the two taps, or without the save, this would check nothing.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
-    expect(older).toHaveLength(2);
+    expect(await snapshots()).toBe(2);
     expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(older.map((state) => state.counted)).toEqual([false, false]);
     expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
+    // The replaced one is not read (SIA-24). It is still stored, and neither the database's D23 function nor the app's own
+    // D23 rule gives it the word.
+    expect(others).toEqual([]);
+    const replaced = await rows<{ tier: 'established'; in_context: boolean; current: boolean }>(
+      `select s.tier, pilot.knowledge_ladder_established_in_context(s.organization_id, s.snapshot_id) as in_context, x.superseded_snapshot_id is null as current
+         from pilot.knowledge_ladder_snapshots s
+         left join pilot.knowledge_ladder_supersessions x on x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id
+        where s.organization_id = $1 and s.snapshot_id::text <> $2`, [ORG, newest.snapshot_id]);
+    expect(replaced).toEqual([{ tier: 'established', in_context: false, current: false }]);
+    expect(establishedInContextFor({ tier: replaced[0].tier, barInForce: true, snapshotCurrent: replaced[0].current })).toBeNull();
     // And only with the tier itself back: a snapshot that is established while the pattern read is not is a stale save.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
   });
