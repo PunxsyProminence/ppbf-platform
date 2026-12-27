@@ -196,6 +196,7 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 - It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
 - It shows that each side's median falls within the other's observed window. It does not show equal spreads of times, or equal conditions inside a session.
 - A wide baseline can pass a narrow time after it only if its own median falls inside that narrow time.
+- The rates above take every reading as its own draw over the hour. A session's readings may sit close together: with all of them inside one 10-minute block, 15% to 22% of unchanged lessons abstain at 5 sessions before and 5 after (the relay's made-up runs, #3013 comment 8122128241).
 - An attempt two coaches disagreed on adds nothing to either rate, but its clock times still count here.
 - Classes that cross noon always abstain, which is the safe direction.
 
