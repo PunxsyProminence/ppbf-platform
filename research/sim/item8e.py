@@ -136,9 +136,11 @@ def main(argv=None) -> None:
     else:
         now = pins()
         doc, confirmation = load_run(args, "exploration", now), None
-        if (args.out / "holdout.json").exists():
-            selection = select(args, doc)
+        selection = select(args, doc)
+        held, confirmed = ((args.out / f"{name}.json").exists() for name in ("holdout", "confirmation"))
+        if held or confirmed or (args.out / "selection.json").exists():
             require_same(args, "selection.json", selection)
+        if held or confirmed:
             confirmation = report_8e.confirm(selection, load_run(args, "holdout", now)["results"])
             require_same(args, "confirmation.json", confirmation)
         report_8e.write_tables(args.out, doc, confirmation)

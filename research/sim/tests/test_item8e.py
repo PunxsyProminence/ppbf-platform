@@ -272,6 +272,8 @@ def test_the_pick_is_the_higher_mean_share_in_part_1():
     assert report_8e.confirm(chosen, records)["result"] == "CONFIRMED"
     assert report_8e.confirm(chosen, records)["ahead"] == pytest.approx(0.025)
     assert report_8e.verdict(report_8e.confirm(chosen, records)) == "likelihood CONFIRMED, ahead by 2.50 points"
+    for ahead, words in ((-0.0312, "behind by 3.12"), (1e-6, "ahead by less than 0.01"), (-1e-6, "behind by less than 0.01"), (0, "ahead by 0.00")):
+        assert report_8e.verdict({"pick": "moments", "result": "X", "ahead": ahead}) == f"moments X, {words} points"
     for moments in (60, 61):  # level, or behind
         assert report_8e.confirm(chosen, [_record(moments=moments, likelihood=60)])["result"] == "FAILED"
 
@@ -354,6 +356,10 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(tiny, tmp_
     for command, message in (("explore", "made once"), ("select", "selection is closed"), ("confirm", "used once")):
         with pytest.raises(SystemExit, match=message):
             tiny(command)
+    (tmp_path / "holdout.json").rename(tmp_path / "away")
+    with pytest.raises(SystemExit, match="holdout.json is missing"):
+        tiny("report")
+    (tmp_path / "away").rename(tmp_path / "holdout.json")
     (tmp_path / "confirmation.json").unlink()
     tiny("confirm")  # an earlier confirm that stopped after the run: the same hold-out file, not a new one
     assert json.loads((tmp_path / "holdout.json").read_text()) == held
@@ -391,8 +397,9 @@ def test_confirm_refuses_a_selection_the_rule_does_not_make(tiny, tmp_path):
     other = {"moments": "likelihood", "likelihood": "moments"}[good["pick"]]
     for change in ({"pick": other}, {"exploration_sha256": "0"}, {"near": {}}):
         (tmp_path / "selection.json").write_text(json.dumps({**good, **change}))
-        with pytest.raises(SystemExit, match="not what the rule gives"):
-            tiny("confirm")
+        for command in ("confirm", "report"):
+            with pytest.raises(SystemExit, match="not what the rule gives"):
+                tiny(command)
     assert not (tmp_path / "holdout.json").exists()
 
 

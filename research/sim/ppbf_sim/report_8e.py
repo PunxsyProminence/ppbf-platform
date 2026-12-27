@@ -61,7 +61,9 @@ def confirm(selection: dict, records: list) -> dict:
 
 
 def verdict(confirmation: dict) -> str:
-    return f"{confirmation['pick']} {confirmation['result']}, ahead by {100 * confirmation['ahead']:.2f} points"
+    points = 100 * confirmation["ahead"]
+    size = f"{abs(points):.2f}" if abs(points) >= 0.01 or not points else "less than 0.01"
+    return f"{confirmation['pick']} {confirmation['result']}, {'behind' if points < 0 else 'ahead'} by {size} points"
 
 
 def _pct(x: float) -> str:
