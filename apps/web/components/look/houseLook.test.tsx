@@ -80,8 +80,9 @@ describe('the way back', () => {
   };
 
   it('is at the foot of a page in the new look, and nowhere in the old one', () => {
-    open('/coach').unmount();
+    const today = open('/coach');
     expect(link()).toBeNull();
+    today.unmount();
     window.localStorage.setItem(LOOK_KEY, 'new');
     open('/coach');
     expect(link()).toHaveAttribute('href', '?look=old');
