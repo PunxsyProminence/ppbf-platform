@@ -38,7 +38,8 @@ jest.mock('./access', () => {
 
 import { NextRequest } from 'next/server';
 
-import { GET, POST } from '../../../app/api/pilot/progression/gaps/start-day/route';
+import { GET as READ } from '../../../app/api/pilot/progression/gap-outcomes/route';
+import { POST } from '../../../app/api/pilot/progression/gaps/start-day/route';
 import { GET as GAPS } from '../../../app/api/pilot/progression/gaps/route';
 import { gymDayIso } from '../../lib/gymTime';
 import { assertActorCanAccessAthlete } from './access';
@@ -123,8 +124,9 @@ async function post(body: Record<string, unknown>) {
   return { status: response.status, body: await response.json() as Record<string, unknown> };
 }
 
+/** The read the gap card makes; its own suite is gapOutcomeResults.pg.test.ts. */
 async function read(athleteId: string) {
-  const response = await GET(new NextRequest(`http://localhost/api/pilot/progression/gaps/start-day?athlete_id=${athleteId}`));
+  const response = await READ(new NextRequest(`http://localhost/api/pilot/progression/gap-outcomes?athlete_id=${athleteId}`));
   expectUncached(response);
   return { status: response.status, body: await response.json() as { items?: Array<Record<string, unknown>> } };
 }
@@ -156,14 +158,6 @@ async function withTrigger(table: string, when: string, sql: string, run: () => 
 /** Attempts inserted in `run` read as 61 seconds old. The guard's trigger sorts first and sets the clock. */
 const withOldAttempts = (run: () => Promise<void>) =>
   withTrigger(ATTEMPTS, 'before insert', `new.created_at := clock_timestamp() - interval '61 seconds';`, run);
-
-async function openAttempt(athleteId: string, gapId: string): Promise<string> {
-  return (await db.query(
-    `insert into ${ATTEMPTS} (request_id, organization_id, athlete_id, gap_id, account_id, day, expected_start_day_version)
-     values ($1, $2, $3, $4, $5, $6, 0) returning attempt_id`,
-    [randomUUID(), ORG, athleteId, gapId, COACH, dayFrom(-5)],
-  )).rows[0].attempt_id;
-}
 
 beforeAll(async () => {
   port = await new Promise<number>((resolve, reject) => {
@@ -227,7 +221,7 @@ beforeEach(() => as(COACH, 'coach'));
 describe('a coach of the gym', () => {
   test('sets, changes and clears the day; each is read back, versioned and audited once', async () => {
     const gap = await fresh();
-    expect((await read(gap.athlete_id)).body.items).toEqual([{
+    expect((await read(gap.athlete_id)).body.items).toMatchObject([{
       gap_id: gap.gap_id, evaluation_day: EVALUATED, start_day: null, start_day_version: 0,
       start_day_changed: false, can_record_start_day: true, change_pending: false,
     }]);
@@ -391,7 +385,7 @@ describe('which day and which gap', () => {
     expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: [] });
   });
 
-  test('a gap that is not a Rule 7 energy gap with a stamped evaluation day is refused by the write itself, and not listed', async () => {
+  test('a gap that is not a Rule 7 energy gap with a stamped evaluation day is refused by the write itself, and not offered by the read', async () => {
     const athlete_id = await addAthlete();
     for (const over of [
       { from: 'deterministic_rule:load_jumped' },
@@ -406,7 +400,10 @@ describe('which day and which gap', () => {
       }
       expect(await stored(gap_id)).toEqual({ ...UNTOUCHED, attempts: ['refused', 'refused'] });
     }
-    expect((await read(athlete_id)).body.items).toEqual([]);
+    // The read lists the rule gaps among these; none of them is offered a start day.
+    const offered = (await read(athlete_id)).body.items!;
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.filter((item) => item.can_record_start_day !== false)).toEqual([]);
   });
 });
 
@@ -510,47 +507,6 @@ describe('settlement', () => {
     as(COACH, 'coach');
     expect(await post({ ...gap, request_id, day: null, expected_start_day_version: 1 })).toMatchObject({ status: 503 });
     expect(await stored(gap.gap_id)).toMatchObject({ day: dayFrom(-5), attempts: ['applied', 'pending'] });
-  });
-
-  test('a read closes overdue attempts, 100 a pass, but not one its writer holds; once let go, the next read does', async () => {
-    const gap = await fresh();
-    let heldId = '';
-    await withOldAttempts(async () => {
-      heldId = await openAttempt(gap.athlete_id, gap.gap_id);
-      for (let n = 0; n < 100; n += 1) await openAttempt(gap.athlete_id, gap.gap_id);
-    });
-    const pendingAfterRead = async () => {
-      const item = (await read(gap.athlete_id)).body.items![0];
-      const left = (await stored(gap.gap_id)).attempts.filter((status: string) => status === 'pending').length;
-      return [item.change_pending, left];
-    };
-    const writer = new Client({ connectionString: connectionStringFor(DATABASE) });
-    await writer.connect();
-    try {
-      await writer.query('begin');
-      await writer.query(`select 1 from ${ATTEMPTS} where attempt_id = $1 for update`, [heldId]);
-      expect(await pendingAfterRead()).toEqual([true, 1]);
-      expect(await pendingAfterRead()).toEqual([true, 1]);
-      await writer.query('rollback');
-      expect(await pendingAfterRead()).toEqual([false, 0]);
-    } finally {
-      await writer.end();
-    }
-
-    const more = await fresh();
-    await withOldAttempts(async () => {
-      for (let n = 0; n < 101; n += 1) await openAttempt(more.athlete_id, more.gap_id);
-    });
-    expect((await read(more.athlete_id)).body.items![0].change_pending).toBe(true);
-    expect((await read(more.athlete_id)).body.items![0].change_pending).toBe(false);
-  });
-
-  test('when the expiry pass fails, the read goes on and the change stays pending', async () => {
-    const gap = await fresh();
-    await withOldAttempts(async () => { await openAttempt(gap.athlete_id, gap.gap_id); });
-    await withTrigger(ATTEMPTS, 'before update', `raise exception 'expiry refused';`, async () => {
-      expect(await read(gap.athlete_id)).toMatchObject({ status: 200, body: { items: [{ change_pending: true, start_day: null }] } });
-    });
   });
 
   test('with no read at all, the writer itself refuses an overdue attempt; the re-send then applies once', async () => {
@@ -663,14 +619,14 @@ describe('an athlete being deleted', () => {
     expect(await stored(gap.gap_id)).toEqual({ ...UNTOUCHED, attempts: [] });
   });
 
-  test('between the access check and the read: no start day is returned', async () => {
+  test('between the access check and the read: the same not-found, and no start day', async () => {
     const gap = await fresh();
     await post(gap);
     jest.mocked(assertActorCanAccessAthlete).mockImplementationOnce(async (actor, athleteId) => {
       await jest.requireActual('./access').assertActorCanAccessAthlete(actor, athleteId);
       await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [athleteId]);
     });
-    expect(await read(gap.athlete_id)).toEqual({ status: 200, body: { items: [], read_by_account_id: COACH } });
+    expect(await read(gap.athlete_id)).toEqual(NOT_FOUND);
   });
 
   test('racing the real soft delete: no deadlock, and the day, its audit row and its attempt agree', async () => {

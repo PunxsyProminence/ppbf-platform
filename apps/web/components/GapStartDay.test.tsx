@@ -17,6 +17,7 @@ type Body = Record<string, unknown>;
 type Reply = { status: number; body: unknown } | 'dropped' | 'hangs' | Promise<{ status: number; body: unknown }>;
 
 const ME = 'acct-made-up-1';
+const FAILED = 'The before and after readings could not be read.';
 const item = (over: Body = {}): Body => ({
   gap_id: 'gap-1', evaluation_day: '2026-12-01', start_day: null, start_day_version: 0,
   start_day_changed: false, can_record_start_day: true, change_pending: false, ...over,
@@ -432,7 +433,7 @@ test('those reads go on after one that failed, stop on a refusal, and stop when 
   reads = [pending, 'dropped', pending, refused(404)];
   await show();
   await pass(3_000);
-  expect(notice()).toBe('The start days could not be read.');
+  expect(notice()).toBe(FAILED);
   await pass(6_000 + 12_000);
   expect(readUrls).toHaveLength(4);
   await pass(120_000);
@@ -611,8 +612,16 @@ test('the read after the answer is tried three times, then the page says it cann
   await pass(6_000);
   expect(readUrls).toHaveLength(4);
   expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
-  await pass(120_000);
+  // After those tries the failed read is owed like any other (design section 3): 3 seconds, then doubling.
+  await pass(2_999);
   expect(readUrls).toHaveLength(4);
+  await pass(1);
+  expect(readUrls).toHaveLength(5);
+  await pass(5_999);
+  expect(readUrls).toHaveLength(5);
+  await pass(1);
+  expect(readUrls).toHaveLength(6);
+  expect(line()).toBe('Couldn’t confirm the change. Reload to check.');
   // The change itself was answered, so only the stored day is left to ask for.
   reads = [items(item({ start_day: '2026-12-05', start_day_version: 1 }))];
   view.rerender(<Card gaps={[{}]} />);
@@ -676,7 +685,7 @@ test('a 404 on the first send is said, and the athlete is read again', async () 
   expect(line()).toBe('This gap could not be found for this athlete, or your access to their work has ended. Nothing changed. Reload to check.');
   expect(readUrls).toHaveLength(2);
   // The athlete is refused too, so no other gap's day is left on screen.
-  expect(notice()).toBe('The start days could not be read.');
+  expect(notice()).toBe(FAILED);
   expect(screen.queryByRole('button')).toBeNull();
 });
 
@@ -1041,7 +1050,9 @@ describe('a change with no answer, after a reload (design section 3)', () => {
       const before = readUrls.length;
       await pass(120_000);
       expect(before).toBeGreaterThan(2);
-      expect(notice()).toBeNull();
+      // The failed read is said, and the day the check read stays on the control, also through the retries.
+      expect(readUrls.length).toBeGreaterThan(before);
+      expect(notice()).toBe(FAILED);
       expect(screen.getAllByRole('status')[0]).toHaveTextContent('Start day: December 2, 2026.');
       expect(field()).toBeEnabled();
     });
@@ -1049,7 +1060,7 @@ describe('a change with no answer, after a reload (design section 3)', () => {
     test('a refusal of the read made after a check does take the days away', async () => {
       await bothHeldAndBack(() => { reads = ['hangs', items(item({ start_day_version: 1 }), item({ gap_id: 'gap-2' })), refused(404)]; });
       await check();
-      expect(notice()).toBe('The start days could not be read.');
+      expect(notice()).toBe(FAILED);
     });
 
     test('after the visit’s own read failed, a check reads once and sends no other gap’s change', async () => {
