@@ -17,7 +17,7 @@ What a reader should know first:
 1. **An order will be rare.** Comparing two options needs at least 20 separate readings on one target (section 4.4). For many athletes the unordered list is all they will ever see. It is useful on its own, and it ships first.
 2. **No target closes the whole loop today** (section 7.1). The one gap the app can judge is about energy, and no drill is matched to energy. Behaviours have drills, but their verdict is on hold. The loop first closes for behaviours, after the lesson path (queue 8 to 12) and after more drills carry a skill code.
 3. **Only ruling C can say an improvement is supported.** Ordering needs something finer: in simulation ruling C finds about 7.9% of real one-SD improvements (`OD:827`). So ordering uses a separate comparison, which never claims that anything worked.
-4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). The pattern tiers, which rest on their own ratified bar, are shown as they are today.
+4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). Pattern tiers rest on their own ratified bar and are not held back.
 5. **Two gaps in today's records block learning about drills.** Nothing records which drill or workout an intervention was (`pilot/interventionExecutions.ts:54-59`), and only 91 of the 768 drills in the seed file have a skill code (`apps/web/seed-data/drill-library/seed_drill_library.csv`).
 
 Three questions go to the owner (section 11.1): using other athletes' records, suggesting nutrition numbers, and letting the app say which work was followed by the larger change. The first build needs none of the answers.
@@ -50,7 +50,7 @@ Three questions go to the owner (section 11.1): using other athletes' records, s
 - **Harder is not better by itself.** The scaling manual in the drill library says: "Harder is only better if the target behavior still appears" (`infra/pilot_slice_postgres_drill_library_v3_migration.sql:49-51`).
 - **Some drill text is unreviewed.** In the seed file, 786 of 2,304 demand-level rows are marked `scaffold_needs_coach_review` and 228 `literature_grounded_draft` (`apps/web/seed-data/drill-library/seed_drill_scale_levels.csv`).
 
-**Approved proposal 021 (Adaptation Engine).** The owner approved the fourteen engine proposals as proposals; thresholds inside them are not ruled (`OD:11960, :11974, :11979`). This design keeps three of 021's boundaries: no fitness-fatigue model, no single "adaptation score" and no comparison between athletes (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:19, :25, :77`). It goes past a fourth: 021 allows only simple arithmetic on stored values and never its own inference that an attempt "improved after intervention X" (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). The comparison in section 4 is an inference. The reason to go further is the owner's request for efficiency. The two reviewers split on whether an AI may decide that, so it is Question 3 and call 9. Nothing before slice 16 needs the answer.
+**Approved proposal 021 (Adaptation Engine).** The owner approved the fourteen engine proposals as proposals; thresholds inside them are not ruled (`OD:11960, :11974, :11979`). This design keeps three of 021's boundaries: no fitness-fatigue model, no single "adaptation score" and no comparison between athletes (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:19, :25, :77`). It goes past a fourth: 021 allows only simple arithmetic on stored values and never its own inference that an attempt "improved after intervention X" (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). The comparison in section 4 is an inference. The reason to go further is the owner's request for efficiency. The two reviewers split on whether an AI may decide that, so it is Question 3 and call 9. Option D does not need the answer.
 
 ### 2.3 Rulings this design rests on
 
@@ -82,7 +82,7 @@ Each kind is shown under its own name. They are never added into one score.
 |---|---|---|---|
 | **Supported improvement** | Ruling C on a gap (`pilot/gapOutcome.ts:214`), later a lesson label | "Both checks met their bar" | What caused it, or that it will last |
 | **Readings before and after** | The same readings, listed | The numbers and dates | Anything more, until section 8 passes |
-| **Behaviour moving the right way** | Tier with stored direction. For `increase`, a tier reached. For `decrease`, a tier lost because the latest chances were misses | "Shows more often" or "shows less often" | Anything, with no direction stored. A tier is also lost when evidence gets old or a coach pair stops counting; neither is improvement |
+| **Behaviour moving the right way** | Tier with stored direction. For `increase`, a tier reached. For `decrease`, a tier lost because the latest chances were misses | The tier and its facts: "Established: shown in 14 of 15 chances", or "No longer established: the latest 2 chances were misses" (invented numbers) | "Better", from two misses alone. Anything, with no direction stored. A tier is also lost when evidence gets old or a coach pair stops counting; neither is improvement |
 | **Holding elsewhere** | A reading in a setting other than the one trained: the report's setting against the execution's `trained_task_context_key` | "Also seen in …" | Anything, when either setting is missing |
 | **Test-day change** | `pilot.assessments` (`pilot/assessmentResults.ts:610`) | "Jump went from X to Y on these dates" | That it is bigger than test error [U7], or came from training rather than growth [U13]. Height is shown beside it |
 | **Load carried with readiness held** | Weekly load and coverage, and wellness declines (`pilot/weeklySessionLoad.ts:243`; `pilot/wellnessTrend.ts:123`) | "Load rose; no decline was flagged in energy or soreness" | That the athlete is fit for more. A slide smaller than the flag's size is missed |
@@ -116,13 +116,15 @@ Exactly one answer is given. The first line that fits wins.
 - no flagged decline in energy or soreness, with enough recent answers to know;
 - no active hold or medical restriction, and, for a minor, no missing limit. Otherwise the facts and the warning are shown without the prompt. This blocks nothing; the app simply does not nudge.
 
-The whole prompt is off until section 8's row for it passes. It is not clearance, and the screen never uses the word "ready". It never suggests raising the contact level.
+The whole prompt is off until section 8's row for it passes. It is not clearance, and the screen never uses the word "ready". It never suggests raising the contact level. It does not read the post-sparring symptom flag; whether it should is for App Overwatch to say, and is not decided here.
 
 ### 3.3 Beside ruling C
 
 **No answer speaks where ruling C is silent.** Ruling C is run on each episode's own readings, the same five and five the change is taken from. That is a new use of the test, so it needs approved values of its own from section 8: the gap bar covers another window and may not be borrowed (`OD:825, :835`). With no such bar, or when ruling C abstains, the answer is "not known", only the readings are shown, and the option cannot be named in section 4.3 (`docs/current/SHADOW_U5_DID_IT_WORK_DESIGN.md`, section 5, sets the same rule for the gap card).
 
 When ruling C says "no improvement shown" and the answer is 4, the line reads: "Readings after were higher, but the checks did not support an improvement."
+
+The screen never says "supported" about an episode. Only a gap's verdict or a lesson label may say that.
 
 A gap's own verdict keeps its place, words and window. It is labelled "the first five check-ins after the start day", so the two are not confused.
 
@@ -135,18 +137,18 @@ An **episode** is one option worked on for one target, with readings on each sid
 | Part | Definition |
 |---|---|
 | A reading | For a behaviour, one session's share of chances shown (`buildSessionRateSeries`, `pilot/patterns/inference/drift.ts:63`). For energy, one gym day's answer |
-| The work | Every delivered session of the option under one decision, each recorded as its own execution with its own start time. The ledger already allows many executions for one decision (`pilot/interventionExecutions.ts:11-14`) |
+| The work | One execution, as the lesson path reads it today: one intervention, one start (`pilot/patterns/fromLedger.ts:11-18`). New: the **day of each delivered session** is stored on it. Today it holds a count and no days |
 | Before | The last 5 readings before the first delivered session |
 | After | The first 5 readings after the **last** delivered session, each within a time limit |
 | Span | From the first "before" reading to the fifth "after" reading |
 | Change | Average after, less average before, in the better direction |
 
-"After" starts at the end so that the count of sessions matches the change it is set against. This differs from the gap verdict, which reads the first five after the start (`pilot/gapOutcome.ts:22-31`). That verdict is unchanged; the two windows are labelled on screen. An execution's end time is not used, because closing it late would move the window.
+"After" starts at the end so that the count of sessions matches the change it is set against. This differs from the gap verdict, which reads the first five after the start (`pilot/gapOutcome.ts:22-31`). That verdict is unchanged; the two windows are labelled on screen. The last stored session day sets the window, not the execution's end time, because closing late would move it.
 
 An episode is usable only if:
 
-1. the option is recorded (new, section 7), every session has a start time, and delivery is recorded as something other than `not_delivered` or `unknown` (`pilot/interventionExecutions.ts:23-26`);
-2. **the low point is not in "before".** Every reading up to the day the coach last asked for options on this target, or accepted this one, is left out, for every option and not only the first. For a rule gap, the readings that raised it are left out too, as `exclude_trigger` does (`pilot/gapOutcome.ts:29-31`). A group picked for low scores tends to improve with no treatment [U5]. Work is never held back for this: if the coach starts sooner, the episode is simply not usable;
+1. the option and its session days are recorded (new, section 7), and delivery is something other than `not_delivered` or `unknown` (`pilot/interventionExecutions.ts:23-26`). A planned session that did not happen has no day and is not counted;
+2. **the low point is not in "before".** Left out is every reading up to the later of two days: the last time the coach asked for options on this target **before this option's first session**, and the day this option was accepted. This holds for every option and not only the first. Asking again later never changes a past episode. For a rule gap, the readings that raised it are left out too, as `exclude_trigger` does (`pilot/gapOutcome.ts:29-31`). A group picked for low scores tends to improve with no treatment [U5]. Work is never held back for this: if the coach starts sooner, the episode is simply not usable;
 3. no reading is used by two episodes;
 4. no other intervention on the same target falls anywhere in its **span**, and the coach's review does not call it `confounded`. The number removed this way is shown;
 5. for coach-observed readings, the same coaches observed before and after, as the approved bar asks (`pilot/learningPolicyApprovedV1.ts:69`).
@@ -157,7 +159,7 @@ An unusable episode is listed with its reason and used for nothing else.
 
 | Shown as | Cost from | Quality |
 |---|---|---|
-| Change per **session** | The count of delivered sessions, one execution each | Best available |
+| Change per **session** | The count of stored session days | Best available |
 | Change per **minute** | Recorded minutes. A drill's planned minutes are labelled "planned" and not used | Often missing. A template step at `conditioned` contact or above may hold no minutes (`infra/pilot_slice_postgres_workout_templates_v2_migration.sql:96-99`), so it reads "not known", not zero |
 | Change per **unit of load** | Session effort x minutes [U1] over the episode's days, only when every week is `logged` or `rest_marked` (`pilot/weeklySessionLoad.ts:158`) | Weakest. It is the load of everything the athlete did, not of the drill. A `logged` week may still miss up to a quarter of its ratings (`pilot/weeklySessionLoad.ts:54-62`), and an episode longer than the read's five weeks needs new code. Staff-only, never a target |
 
@@ -173,13 +175,13 @@ Two options are compared by the **difference between their changes**, with a ran
 - days from first to last session, because growth runs on the calendar and not on sessions;
 - starting level, because a later option starts where the earlier one left off and may have less room to improve.
 
-Episodes of one option in the same band are averaged. Episodes in different bands are never mixed, so an option may stand in two bands. If two bands would name different options, neither is named.
+**One answer for an option.** Its usable episodes in the same band are averaged, all of them, and section 3.2 is applied to that average and its range. If ruling C abstains on any one of them, the option's answer is "not known". Taking only the episodes that speak would pick the lucky ones. Episodes in different bands are never mixed, so an option may stand in two bands. If two bands would name different options, neither is named.
 
 An option with fewer episodes has a wider range. Its value is not pulled toward "no change", because that would favour whatever the coach already uses most, and would make a harmful option tried once look mild.
 
 An option is **named** only when both hold:
 
-- its own answer is 4, "readings after were higher", so a useless option is never named for beating harmful ones;
+- its own answer in that band is 4, "readings after were higher", so a useless option is never named for beating harmful ones;
 - it is separated from **every** other option in its band, and there is at least one.
 
 The screen says which options it was compared with. The rest stay in name order.
@@ -298,7 +300,7 @@ Limits are not shown to families; nobody has decided that (`pilot/athleteMinorLi
 | Accept | `pilot.shadow_recommendations` and `pilot.shadow_decisions`, their columns and audit entries | The functions that create, decide and record each open their own transaction today (`pilot/shadowRecommendations.ts:79, :187`; `pilot/shadowDecisions.ts:58`). Each needs an optional client so the three commit together. The recommendation's text and expected outcome are required; they come from the option's fixed text, which the coach can edit. An optional reason |
 | Plan | `pilot.intervention_protocols`, with `behaviour_key` | Filled from the option, for this athlete only. The coach edits the problem, hypothesis and expected outcome; the table requires all three |
 | Issue the work | With a gap, `assignDrill` (`pilot/progression.ts:435`). With none, `issueCoachCard` (`pilot/coachCards.ts:135`), which needs no gap, so no gap is filed that a family would read. A workout, `issueWorkoutTemplate` (`pilot/workoutTemplates.ts:1060`) | The link from the draft to what was issued. Issuing is its own step after accepting: it can be tried again, and the decision stands if it fails |
-| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level. One execution for each delivered session. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
+| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level; and the day of each delivered session. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
 | Verdict on a gap | `assessGapOutcome` and the v2 bar, inside its ratified scope only (`OD:825`) | None |
 | Verdict on a lesson | The converter, evaluator, holds and labels of queue 8 to 12; the snapshot rule of #3090 | None. While lessons are held, no lesson claim is made |
 | Episode | Computed on read (section 4.1) | The comparison, as a pure module |
@@ -350,10 +352,10 @@ The choice between (c), (d) and (e) is made on the exploration split only, and c
 | 4 | The draft is not worse than (a) beyond a fixed margin at any coach level | It harms a good coach's athletes |
 | 5 | It speaks at least a fixed share of the time where a clear difference and enough readings exist, and is silent in the thin cases | It is almost always silent, or speaks on thin evidence |
 | 6 | Ranges contain the truth as often as they claim, under the generators that break its assumptions too | They are too narrow. Then answers 2 to 5 stay off as well |
-| 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off |
+| 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
 | 8 | A practice-only option is not named first more often than a fixed rate | One case goes over |
 | 9 | No option past a readable limit is ever named; nothing is listed for a minor with one of the four limits missing; no sparring-level option is ordered for a minor with no 7-day number | A single case |
-| 10 | The committed choice does at least as well as the two it was chosen over | It does worse. Nothing is swapped in |
+| 10 | The committed choice is not worse than the two it was chosen over by more than a fixed margin | It is worse by more. Nothing is swapped in |
 
 **If rows 1 to 6 and 8 to 10 do not all pass, the result is "none supportable"**, as in item 8b's rule. Raw facts and the unordered list stay. There is no second hold-out.
 
@@ -381,14 +383,14 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | # | Slice | Depends on (queue number) | Migration |
 |---|---|---|---|
 | 1 | Limits: a pure module and its loader, `limitsStopReason` reused, the two added checks, golden vectors | None | No |
-| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors | None | No |
-| 3 | Simulation: pre-registration, made-up athletes, Python copies of 1 and 2, merged before any run | 1, 2; #3091 (6), #3092 (16) | No |
+| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the ask, accept and session days as inputs; slices 9 and 12 store them | None; better after Question 3 | No |
+| 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6), #3092 (16) | No |
 | 4 | Simulation: runner, rule, hold-out, report, and the decision "is an order worth building?" | 3 | No |
 | 5 | Skill codes for library drills: several PRs, one category each, starting with skills that already have a behaviour name. 677 seeded drills have none, and each code is a judgment, drafted by AI and checked by two reviewers | None | No (seed data) |
 | 6 | Raw facts: a pure module for readings, costs, settings and reasons | #3085 (5) and its PR b | No |
 | 7 | Raw facts, second part: tier moves with direction, test-day changes, load with wellness | 6; #3088 (1) and its nightly caller, for stored tiers | No |
 | 8 | Staff-only read, and "Before and after" on the gap card | 1, 6; #3089 (3); gap read merge (19) | No |
-| 9 | Record which option an execution was, one for each session: columns and writer | #3072 (4, merged); after #3090 (7), which reads the same table | Yes |
+| 9 | Record which option an execution was, and the day of each session: storage and writer | #3072 (4, merged); after #3090 (7), which reads the same table | Yes |
 | 10 | The option picker in the live console and The Work | 9 | No |
 | 11 | Gather options, pure: drills, links, workouts, cue and gym-drill checks | 1; 5 for useful lists | No |
 | 12 | `improvement_drafts`: table, writer, purge and privacy list | 9, 11 | Yes |
@@ -440,14 +442,14 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("nutrition", "AI-written", "targ
 
 **QUESTION FOR Jason: (3) may the app say which work was followed by the larger change for an athlete?**
 
-Official form. You approved engine proposal 021 as a proposal (OD-2026-10-08-009, D21). It limits that engine to simple counts and dates, and says it must never present "attempt improved after intervention X" as its own inference (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). On 2026-12-26 you asked for "efficient improvment in the athlete". Naming the work with the larger change is such an inference, made only after tests and never worded as a cause.
+Official form. You approved engine proposal 021 as a proposal (OD-2026-10-08-009, D21). It limits that engine to simple counts and dates, and says it must never present "attempt improved after intervention X" as its own inference (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). On 2026-12-26 you asked for "efficient improvment in the athlete". Two later rulings let the app say something close: you approved the label "Improved after lesson" for one before-and-after (OD-2026-10-17-027, ruling 2, `OD:10249`), and you chose the two-test rule for "worked" (OD-2026-12-20-001). Neither covers comparing two pieces of work and naming one. That is the open part. The rule would be tested on **made-up athletes only**, and the message would be rare: it needs about 20 readings with a clear gap between the two pieces of work. A coach could still read it as "this caused it".
 
 - **A (recommended): yes, after the simulation passes, for coaches only,** worded as "larger change for this athlete, in similar work". It never says the work caused it.
-- **B: no.** Coaches see the readings, dates and costs and judge for themselves (Option D is then the finished product).
+- **B: no.** Coaches see the readings, dates and costs and judge for themselves (Option D is then the finished product). The "readings after were higher" wording and the next-step prompt stay off too.
 
-Plain English. When a kid tried two drills and got further after one of them, should the app point that out to the coach once the maths has been tested (A), or only show the numbers and let the coach work it out (B)?
+Plain English. When a kid tried two drills and got further after one of them, should the app point that out to the coach once the maths has been tested on made-up athletes (A), or only show the numbers and let the coach work it out (B)? Even with A, it would not come up often.
 
-Nothing waits on this. The order is the last part built. App Overwatch may rule instead that 021 binds only its own engine.
+The raw facts and the plain list do not wait on this. An answer before slices 2 to 4 is best, because a "no" makes them unnecessary. App Overwatch may rule instead that 021 binds only its own engine.
 
 Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "worked", "efficient"), the 021 proposal's own open questions, comment 8107008694.
 
@@ -461,7 +463,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 2 | What is compared | Change, among episodes with similar sessions, days and starting level / change divided by sessions / minutes or load | Agree | Agree |
 | 3 | How a tier is read | Only with a stored direction / assume a fault | Agree | Agree |
 | 4 | "Little change" | Evidence that change is small both ways, off until that size is set / same as "no improvement shown" | Agree | Agree |
-| 5 | Missing limit for a minor | Any of the four missing stops the list and asks / only the limits an option touches | Agree | Agree |
+| 5 | Missing limit for a minor | Any of the four missing stops the list and asks, and the coach confirms heat and supervision on accept / only the limits an option touches | Agree | Agree |
 | 6 | Untried and unmeasured options | In the same list / below it / hidden | Agree | Agree |
 | 7 | Contact | The next-step prompt never raises it. From a gap, options up to the coach's own cap are listed with their level / never list a level above the athlete's current one, which would be a new app-made gate | Agree | Agree |
 | 8 | If the simulation fails | Raw facts only / loosen the rule | Agree | Agree |
