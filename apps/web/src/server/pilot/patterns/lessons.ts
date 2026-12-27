@@ -308,14 +308,25 @@ function seriesObserverBlockers(
 const GYM_NOON = '12:00:00';
 
 /**
+ * TIMING-3 rule (b): each clock time after the lesson is within those before
+ * it, from the earliest to the latest, both included. Takes formatGymClock24's
+ * 24-hour, zero-padded "HH:MM:SS", so text order is time order. `unit` is how
+ * finely two times are told apart: by the minute, the seconds are dropped.
+ */
+function withinBaselineClockTimes(before: readonly string[], after: readonly string[], unit: 'second' | 'minute'): boolean {
+  const cut = (clock: string) => (unit === 'minute' ? clock.slice(0, 'HH:MM'.length) : clock);
+  const inOrder = before.map(cut).sort();
+  const [earliest, latest] = [inOrder[0], inOrder[inOrder.length - 1]];
+  return after.map(cut).every((clock) => clock >= earliest && clock <= latest);
+}
+
+/**
  * The same time of day before and after, or the lesson abstains (TIMING-3, App
  * Overwatch, #3013 comment 8121569981; docs/current/SHADOW_LESSON_BAR_V2.md
  * section 6). By the gym's clock, on every reading in the two series:
  *   (a) all of them are before noon, or none is; and
- *   (b) each one after the lesson is within the clock times of those before it,
- *       from the earliest to the latest, both included.
- * Clock times are compared to the second, the finest formatGymClock24 gives.
- * They are 24-hour and zero-padded, so their text order is their time order.
+ *   (b) each one after the lesson is within the clock times of those before it
+ *       (withinBaselineClockTimes), to the second, the finest formatGymClock24 gives.
  */
 function seriesTimingBlockers(
   before: readonly BehaviourObservation[],
@@ -330,11 +341,8 @@ function seriesTimingBlockers(
   const clocksAfter = clocksOf(after);
   if (!clocksBefore || !clocksAfter) return ['SERIES_TIMING_UNDEFINED'];
 
-  const inOrder = [...clocksBefore].sort();
-  const [earliest, latest] = [inOrder[0], inOrder[inOrder.length - 1]];
   const sameHalfOfDay = new Set([...clocksBefore, ...clocksAfter].map((clock) => clock < GYM_NOON)).size === 1;
-  const withinBaseline = clocksAfter.every((clock) => clock >= earliest && clock <= latest);
-  return sameHalfOfDay && withinBaseline ? [] : ['SERIES_TIMING_DIFFERS'];
+  return sameHalfOfDay && withinBaselineClockTimes(clocksBefore, clocksAfter, 'second') ? [] : ['SERIES_TIMING_DIFFERS'];
 }
 
 function isImprovement(observation: BehaviourObservation): boolean {
