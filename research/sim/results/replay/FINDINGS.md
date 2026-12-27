@@ -44,20 +44,31 @@ load-up, wellness-down card (Rule 7). Only the load card came, on days 37 to 50.
 
 - Rule 7 needs both at once: load at least 2 times the usual week, and energy or soreness worse by at least 1.0 point.
 - Load was at 2 times or more on days 37 to 50 only (`trace.csv`, "load ratio").
-- On those days the average energy fell from 2.9 to 2.0 at most. The trace rounds to one decimal, so this alone does not
-  show that the fall stayed under 1.0.
+- On those days the average energy of the last 7 days was down by about 0.9 at most: from 2.9 to 2.0 on days 45 to 50. Check-in
+  answers are whole numbers, and no 7-day average of them other than exactly 2 prints as 2.0. So the fall was between 0.85
+  and 0.95, under the 1.0 the rule needs.
 - The separate counter works from the raw records, soreness included. On each of those 14 days it also called for the load card
   and not for Rule 7. The trace does not list soreness.
-- Energy kept falling after day 50, but by then the load was no longer high, so there was no card.
+- The recent average stayed at 2.0 until day 56 and fell further from day 57. By then the load was no longer high, so there
+  was no card.
 
-So the rule did what it says, and the story missed by a small margin: a fall of about 0.9, where 1.0 is needed. **No sign of a fault** in the app's rule or in its copy.
-Our reading, from this one gym: when wellness drops late or slowly after a load jump, Rule 7 can stay silent, and the coach
-sees the load card only.
+So the rule did what it says, and the story missed by a small margin. **No sign of a fault** in the app's rule or in its copy.
+
+Our reading, from this one gym: when the average falls by a little less than 1.0 point while load is high, Rule 7 stays
+silent, and the coach sees the load card only. The late drop was not the cause. On day 47 the last 7 days were all after the
+drop and the days before them all before it, and the fall was still about 0.9.
 
 ## The other misses
 
-The run keeps totals for the 200 gyms, not each gym's story. So it does not say why a story missed there, or in how many gyms at
-least one did. On the 120 practice gyms the misses were in FAKE-B1, B2, B3, B4 and once A5, for the reasons listed in
+In the 200 other gyms, 34 stories missed. The run keeps totals for them, not each gym's story, so it does not say in how many gyms
+at least one missed, or which athlete missed for which reason. The totals do say this much:
+
+- **In 21 of the 34, the Rule 7 card never came.** FAKE-B1 to B4 should each get one, so 800 in 200 gyms. 779 came: 55,884 rows
+  have an open gap, and 55,105 of those are the quiet days after the card. No other athlete can have had one: the stories of
+  FAKE-B5 and B6 held in all 200, and the rest have no sessions.
+- **In the other 13** the card came, and another part of the story did not fit.
+
+On the 120 practice gyms the misses were in FAKE-B1, B2, B3, B4 and once A5, for the reasons listed in
 `PREREGISTRATION.md`. Here they are in FAKE-B1 to B4 again, and none in A5.
 
 ## What this does not show
