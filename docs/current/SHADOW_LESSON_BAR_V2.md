@@ -21,9 +21,9 @@ Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/res
 What the two values do, in the cells tested:
 
 - **They rarely credit a lesson that did nothing.** The worst of 864 no-effect cells gave a false "effect" 4.46% of the time (95% upper bound 4.66%; the limit is 5%).
-- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, and 1.1% in the hardest cell. "No effect detected" must never be shown as "the lesson did not work".
+- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, the lags the rule compares. Over every lag it was 29.0%, and 1.1% in the hardest cell. "No effect detected" must never be shown as "the lesson did not work".
 - **They often abstain.** 20.6% of no-effect baselines were called unstable.
-- **They hold only in the range tested.** With a lower start level (0.85) or a steeper trend (0.1), false effects rose to 7.0% and 11.1% (section 4).
+- **They hold only in the range tested:** a lesson that starts within 8 sessions of the tier being reached, judged once at 5 to 10 after points, at 2 coded sessions a week. A lower start level (0.85) took false effects to 7.0%, and a steeper trend (0.1) to 11.1%. Three sessions a week is borderline, so it is not supported (section 4).
 
 ## 2. What a lesson is judged on
 
@@ -61,11 +61,13 @@ Every percentage in this section and the next is in `results/tables.md`, which `
 
 The pre-registered test on the hold-out was a 95% upper bound at or below 5% in every cell: **confirmed**. With no floor and no ceiling, the worst cell was 21.8% in exploration, so the approved v1 numbers are not enough alone.
 
-### The nearest rival
+The pick is the best of those tried. 0.2 was the lowest ceiling in the grid, so a lower one was never tested.
 
-14 of the 240 held. The reviewers should look at one of them, because it costs far fewer abstentions:
+### The closest alternative
 
-| whole record, exploration | 0.96 / 0.2 (picked) | 0.98 / 0.6 |
+14 of the 240 held. Next in power are four almost equal ones, a floor of 0.98 with a ceiling from 0.6 to 0.9. The reviewers should look at them, because they cost far fewer abstentions. This table uses 0.98 / 0.6. The comparison was made after seeing the results. The first three rows are from exploration; the last two are mean power in the sensitivity runs (lags 0 and 5).
+
+| whole record | 0.96 / 0.2 (picked) | 0.98 / 0.6 |
 |---|---|---|
 | worst false-effect rate | 4.32% | 3.34% |
 | power, lags 5 and 8 | 31.9% | 29.4% |
@@ -74,12 +76,20 @@ The pre-registered test on the hold-out was a 95% upper bound at or below 5% in 
 | power if the share falls to 0.7 (sensitivity) | 10.3% | 9.2% |
 
 - **For the pick:** it wins under the rule fixed beforehand, and it alone was tested on the hold-out.
-- **For 0.98 / 0.6:** a wider margin under 5%, fewer abstentions, and more power on a large effect. Its highest false-effect rate was also lower in every sensitivity run with the same coach (at 3 sessions a week 3.42% against 4.95%, at start level 0.85 6.06% against 6.96%). With the 60% coach it was higher (66.0% against 59.5%). Its hold-out numbers (worst 3.47%, power 29.4%) are for information only.
+- **For 0.98 / 0.6:** a wider margin under 5%, fewer abstentions, and more power on a large effect. Its highest false-effect rate was also lower in every sensitivity run with the same coach: 3.42% against 4.95% at 3 sessions a week, 6.06% against 6.96% at start level 0.85, 10.69% against 11.12% at trend 0.1. Counting any look it was 3.52% against 4.67%, and 4.44% against 6.38% at 3 a week. With the 60% coach it was higher (66.0% against 59.5%). Its hold-out numbers (worst 3.47%, power 29.4%) are for information only.
 - **Recommendation: keep 0.96 / 0.2.** Changing it after seeing the results is what the rule was written to prevent. OD-2026-12-23-001 did choose a stricter value than its winner, but because that winner's upper bound passed 5%. This one's does not.
 
 ## 4. Limits of the two values
 
-**Where they break.** Highest false-effect rate in each sensitivity run, one change at a time:
+**A longer delay is a bigger risk.** On the hold-out, the worst false-effect rate climbed with the lag, and was highest at the longest one tested:
+
+| sessions between the tier and the lesson | 0 | 3 | 5 | 8 |
+|---|---|---|---|---|
+| worst false-effect rate | 2.21% | 3.04% | 3.54% | 4.46% |
+
+Eight sessions is about 4 weeks at 2 a week. A longer delay was not tested and could pass 5% (INFERRED from the climb). So a lesson that starts later than that must abstain, or get its own run first.
+
+**Other changes.** Highest false-effect rate in each sensitivity run, one change at a time:
 
 | change | highest rate | its 95% upper bound | cells above 5% |
 |---|---|---|---|
@@ -87,12 +97,12 @@ The pre-registered test on the hold-out was a 95% upper bound at or below 5% in 
 | 5 chances a session | 1.95% | 2.09% | 0 of 96 |
 | half the spread between sessions | 0.57% | 0.65% | 0 of 192 |
 | 1 session a week | 3.72% | 3.91% | 0 of 192 |
-| 3 sessions a week | 4.95% | 5.17% | 0 of 192 |
+| 3 sessions a week | 4.95% | **5.17%** | 0 of 192, but borderline |
 | start level 0.85 | **6.96%** | 7.21% | 5 of 96 |
 | trend 0.1 SD a session | **11.12%** | 11.43% | 14 of 96 |
 
 - A true start level of 0.85 can still reach `established` by luck. Nothing in the app can see an athlete's true level, so this risk stays.
-- At 3 sessions a week no cell passed 5%, but the upper bound did (5.17%), so that pace is not shown to be safe.
+- **3 sessions a week is not supported.** Its upper bound fails the test the hold-out had to pass, and lag 8, where the main cells were worst, was not in that run.
 - These runs cover lags 0 and 5 only. The worst decision cells were at lag 8, so a change could do more harm there than the table shows.
 
 **Judge once.** Counting an effect at any look from 5 to 12 after points, the worst unchanged cell reached 4.67% (95% interval 4.47% to 4.88%). The pre-registered reading is "holds". This document still says to judge at one look, fixed beforehand, for two reasons: no lag-8 cell was in that run, and the same count reached 6.38% (6.15% to 6.63%) at 3 sessions a week.
@@ -108,8 +118,8 @@ The pre-registered test on the hold-out was a 95% upper bound at or below 5% in 
 | 5 after points | 32.9% |
 | 10 after points | 26.4% |
 
-- With no trend already helping, the bar finds about one real halving in five.
-- More chances a session help most. Waiting for more after points did not help.
+- With no trend already helping, the bar finds only about one in five of the lessons that cut the fault share to 0.5.
+- More chances a session help most, but they cost abstentions: at 10 chances 33.4% of no-effect baselines were called unstable, against 7.9% at 2. Waiting for more after points did not help.
 
 **Ties weaken the ceiling.** The engine's trend measure keeps tied pairs in its denominator, which pulls it toward 0. At 2 chances a session the 0.2 ceiling refused 7.9% of no-effect baselines; a measure corrected for ties would have refused 40.6%. At 10 chances it was 32.6% against 45.5%. So with few chances a session the ceiling screens little. The false-effect rates above already include this.
 
@@ -245,10 +255,11 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 ## 9. What later items must build before these values may judge a lesson
 
 1. **The baseline.** Hand the engine every session in the 84 days counted back from the last session before the lesson, and no older one. `pilot/patterns/lessons.ts` applies no window itself. The values were not tested with any other baseline.
-2. **One look, fixed beforehand.** A lesson is judged once, not after every session. Which look is not decided here.
-3. **The coach check** (section 6).
-4. **The mapping and the null state** (section 7).
-5. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
+2. **One look, fixed beforehand, at 5 to 10 after points.** A lesson is judged once, not after every session. Nothing is claimed past 10. Which look is not decided here.
+3. **The range tested.** A lesson that starts more than 8 sessions after the tier was reached abstains until a run covers it. So does an athlete coded 3 or more times a week.
+4. **The coach check** (section 6).
+5. **The mapping and the null state** (section 7).
+6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
 
 Adding the set, ratifying it in the app and lifting the holds stay separate steps (audit items 13, 17, 18 and 19).
 
@@ -262,7 +273,7 @@ Adding the set, ratifying it in the app and lifting the holds stay separate step
 - Fisher, Kelley and Lomas (2003), JABA 36(3), 387-406
 - Parker and Vannest (2009), Behavior Therapy 40(4), doi:10.1016/j.beth.2008.10.006
 
-**Re-running.** The runner refuses if its code changed after the selection, and main has since added files to `research/sim/ppbf_sim/`. So use the study's own commits:
+**Re-running.** The runner refuses if its code changed after the selection, and main has since added files to `research/sim/ppbf_sim/`. So use the study's own commits. A squash merge leaves the later two off main, so first run `git fetch origin pull/3103/head`:
 - **Exploration and selection:** check out `1e21829b` and run `explore` at each lag, then `select`.
 - **Hold-out:** check out `3968f94a` and run `confirm` at each lag, then `judge`.
 - **Sensitivity:** check out `3b3ad09f` and run `sensitivity`, then `read`.
@@ -278,7 +289,7 @@ Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for
 >
 > **The call:** for behaviour lessons, verdict test C uses a NAP floor (`minimumNonoverlap`) of 0.96 and a ceiling on the baseline's |Kendall tau| (`maximumBaselineTrend`) of 0.2, with the approved v1 lesson bar unchanged. The other engine fields are `retentionWindowDays` 1, `minimumRetentionObservations` 1, `minimumTransferContexts` 1 and `acceptedMatchStates` `['match']`.
 >
-> **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, and a lesson is judged at one look fixed beforehand.
+> **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being reached. Tested at 2 coded sessions a week; 3 a week is not supported.
 >
 > **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
 >

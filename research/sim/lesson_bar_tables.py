@@ -129,8 +129,15 @@ def build() -> str:
         rates = {name: report_lesson.rates(results(f"sensitivity_{name}.json")["results"], other).values()
                  for name in run_lesson.SENSITIVITY}
         rows.append((floor, ceiling, *(pct((mean if name.startswith("falls_to") else max)(list(r))) for name, r in rates.items())))
-    out += ["## The pick beside its two nearest rivals (looked at afterwards, not part of the rule)", "",
+    out += ["## The pick beside two other holders (looked at afterwards, not part of the rule)", "",
             "The same baseline. Highest false-effect rate in each change, and mean power in the `falls_to` columns.", "",
+            *table(("floor", "ceiling", *run_lesson.SENSITIVITY), rows)]
+    rows = []
+    for floor, ceiling in ((pick["floor"], pick["ceiling"]), (0.98, 0.6), (0.98, 0.2)):
+        key = f"{run_lesson.FLOORS.index(floor)},{run_lesson.CEILINGS.index(ceiling)}"
+        rows.append((floor, ceiling, *(pct(max(r["tally"][f"{tallies}|looks"].get(key, 0) / r["lessons"] for r in
+                     results(f"sensitivity_{name}.json")["results"] if r["cell"]["lag"] in lags)) for name in run_lesson.SENSITIVITY)))
+    out += ["The same three, counting an effect at any look from 5 to 12 after points: the highest cell in each change.", "",
             *table(("floor", "ceiling", *run_lesson.SENSITIVITY), rows)]
     rivals = [report_lesson.judge(holdout, pick["baseline"], run_lesson.FLOORS.index(f), run_lesson.CEILINGS.index(c))
               for f, c in ((pick["floor"], pick["ceiling"]), (0.98, 0.6), (0.98, 0.2))]

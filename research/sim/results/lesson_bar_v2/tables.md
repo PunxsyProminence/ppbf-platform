@@ -101,7 +101,7 @@ Effect rates over the change's cells, and the 95% bounds of the highest one. `fa
 | coach_change_60 | 192 | 192 | 139 | 3.50% | 59.55% | 59.26% | keep |
 | coach_change_80 | 192 | 192 | 90 | 3.50% | 22.26% | 19.69% | keep |
 
-## The pick beside its two nearest rivals (looked at afterwards, not part of the rule)
+## The pick beside two other holders (looked at afterwards, not part of the rule)
 
 The same baseline. Highest false-effect rate in each change, and mean power in the `falls_to` columns.
 
@@ -110,6 +110,14 @@ The same baseline. Highest false-effect rate in each change, and mean power in t
 | 0.96 | 0.2 | 3.50% | 1.95% | 0.57% | 6.96% | 11.12% | 3.72% | 4.95% | 22.26% | 59.55% | 10.33% | 57.31% |
 | 0.98 | 0.6 | 2.79% | 1.08% | 0.29% | 6.06% | 10.69% | 3.30% | 3.42% | 20.78% | 66.03% | 9.23% | 66.18% |
 | 0.98 | 0.2 | 1.97% | 0.83% | 0.21% | 4.06% | 6.83% | 2.25% | 2.48% | 14.22% | 45.53% | 6.42% | 49.34% |
+
+The same three, counting an effect at any look from 5 to 12 after points: the highest cell in each change.
+
+| floor | ceiling | base | chances_5 | sd_half | level_85 | trend_10 | per_week_1 | per_week_3 | observer_80 | observer_60 | falls_to_70 | falls_to_20 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.96 | 0.2 | 4.67% | 2.50% | 0.69% | 9.59% | 15.90% | 4.85% | 6.38% | 29.93% | 64.24% | 43.66% | 82.00% |
+| 0.98 | 0.6 | 3.52% | 1.38% | 0.35% | 7.89% | 14.97% | 3.91% | 4.44% | 27.47% | 73.96% | 51.70% | 95.66% |
+| 0.98 | 0.2 | 2.48% | 1.07% | 0.25% | 5.29% | 9.56% | 2.69% | 3.23% | 18.82% | 53.23% | 34.50% | 73.68% |
 
 The same three on the hold-out. Only the pick was tested there; the other two rows are for information.
 
