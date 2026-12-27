@@ -989,7 +989,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     });
   };
 
-  test('SIA-23 today (no database): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
+  test('SIA-23 (no database; ruled and built, the database rule has its own suite): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
     // An established fault, then the athlete stops showing it, which is what a lesson that works looks like.
     // One early miss: 29 of 30 shown.
     const readings = thirtyPaired([0]);
@@ -1001,8 +1001,9 @@ describe('track A, the lesson stage: held, and not fed', () => {
     readings.push(...paired(-10, 0, 'counterexample', CONTEXTS[0]));
     expect(standing(-10)).toEqual({ tier: 'established', trailingMisses: 1, established: [] });
     readings.push(...paired(-9, 0, 'counterexample', CONTEXTS[1]));
-    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. D23 counts only
-    // `established`, from the current snapshot, so a snapshot saved from here on gives a lesson nothing to stand on.
+    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. A
+    // lesson keeps the snapshot current when its intervention began (knowledgeLadderLessonStart.pg.test.ts), so a snapshot saved
+    // from here on does not take its pattern away.
     expect(standing(-9)).toEqual({ tier: 'pattern', trailingMisses: 2, established: ['lapsed'] });
   });
 
