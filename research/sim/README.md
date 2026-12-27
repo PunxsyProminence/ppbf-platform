@@ -158,6 +158,13 @@ outcome adapter (`gapOutcome.ts`, D8) picks for Rule 7 on made-up 3-a-week serie
 `apps/web/src/server/pilot/gapOutcome.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alone.
 
+## Golden vectors, sixth file (lesson bar v2)
+
+`golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
+(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
@@ -212,6 +219,13 @@ python -I research/sim/item8b.py report
 
 Seeds, candidates and the decision rule were fixed before any run in
 `results/item8b/PREREGISTRATION_8b.md`. Selected values are proposals; none is ratified here.
+
+## Lesson bar v2: NAP floor and trend ceiling for behaviour lessons
+
+`ppbf_sim/lesson_series.py` makes synthetic lessons as the engine reads them, `ppbf_sim/run_lesson.py` scores every
+candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson_bar.py` the command line (its header
+lists the commands; never CI). The rule, cells and seeds were fixed before any run in
+`results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
 ## Still to come
 
