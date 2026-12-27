@@ -1,13 +1,14 @@
 /**
  * Reads one execution from the intervention ledger into the lesson engine's
  * input shape (build item 11). Organization-scoped and read-only: one select,
- * no writes. The mapping itself is pure and lives
- * in `patterns/fromLedger.ts`; the standing review comes from the existing
+ * no writes. The mapping itself is pure and lives in `patterns/fromLedger.ts`,
+ * and the review's match state in `lessonPolicyConverter.ts`; the standing review comes from the existing
  * reader's selection (`getActiveReview`), joined in the same statement.
  * Nothing calls this yet.
  */
 
 import { queryOne } from './db';
+import { lessonOutcomeFromReview } from './lessonPolicyConverter';
 import {
   isoOrNull,
   ledgerTime,
@@ -15,6 +16,7 @@ import {
   type LedgerExecutionFacts,
   type LedgerLessonInputs,
 } from './patterns/fromLedger';
+import type { LessonOutcomeReview } from './patterns/lessons';
 import type {
   InterventionAdherence,
   InterventionHypothesisResult,
@@ -43,6 +45,11 @@ interface LedgerExecutionRow {
   reviewed_at: Date | string | null;
 }
 
+/** The ledger's inputs, with the standing review also as the engine's outcome; null when there is no review. */
+export interface LessonLedgerInputs extends LedgerLessonInputs {
+  readonly outcome: LessonOutcomeReview | null;
+}
+
 /**
  * Null when the organization holds no such execution. One statement, so the
  * execution and its standing review come from the same snapshot (ChatGPT
@@ -53,7 +60,7 @@ interface LedgerExecutionRow {
 export async function readLessonLedgerInputs(
   organizationId: string,
   executionId: string,
-): Promise<LedgerLessonInputs | null> {
+): Promise<LessonLedgerInputs | null> {
   const row = await queryOne<LedgerExecutionRow>(
     `select e.organization_id, e.execution_id, e.athlete_id, e.decision_id, e.protocol_id,
             p.title as protocol_title, p.behaviour_key as protocol_behaviour_key,
@@ -99,5 +106,6 @@ export async function readLessonLedgerInputs(
       reviewedAt,
     }
     : null;
-  return lessonInputsFromLedger(execution, review);
+  const inputs = lessonInputsFromLedger(execution, review);
+  return Object.freeze({ ...inputs, outcome: inputs.review && lessonOutcomeFromReview(inputs.review) });
 }

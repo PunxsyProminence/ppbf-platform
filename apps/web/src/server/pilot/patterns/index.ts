@@ -98,6 +98,7 @@ export {
   type AthleteLessonEvaluation,
   type AthleteLessonPolicy,
   type EvaluateAthleteLessonInput,
+  type LessonOutcomeReview,
   type LessonReasonCode,
 } from './lessons';
 

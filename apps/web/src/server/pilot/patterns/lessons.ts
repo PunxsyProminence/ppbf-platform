@@ -21,6 +21,7 @@ import { admitObservations, scopeFailure } from './evidence';
 import type {
   BehaviourObservation,
   InterventionAdherence,
+  InterventionMatchState,
   InterventionOutcomeReview,
   LessonExclusion,
   PatternEpistemicState,
@@ -62,6 +63,15 @@ export type LessonReasonCode =
 /** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
 export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEvaluation, 'blockers'> {
   readonly blockers: readonly LessonReasonCode[];
+}
+
+/**
+ * A reviewed outcome as the lesson reads it. The match state is null when the
+ * coach's review supports none yet (SHADOW_LESSON_BAR_V2.md section 7). Widened
+ * here, not in types.ts, for the same reason as LessonReasonCode.
+ */
+export interface LessonOutcomeReview extends Omit<InterventionOutcomeReview, 'matchState'> {
+  readonly matchState: InterventionMatchState | null;
 }
 
 /**
@@ -229,12 +239,12 @@ function admitIntervention(
  * and says so below.
  */
 function admitOutcome(
-  outcome: InterventionOutcomeReview | null,
+  outcome: LessonOutcomeReview | null,
   supplied: PatternIntervention | null,
   intervention: PatternIntervention | null,
   asOfMs: number,
   excluded: LessonExclusion[],
-): InterventionOutcomeReview | null {
+): LessonOutcomeReview | null {
   if (!outcome) return null;
   // First, as for the intervention itself: an outcome of an intervention that
   // had not started by asOf did not exist yet, so nothing else about it --
@@ -391,7 +401,7 @@ export interface EvaluateAthleteLessonInput {
   /** The standing of the pattern this intervention was aimed at. */
   readonly patternState: PatternEpistemicState;
   readonly intervention: PatternIntervention | null;
-  readonly outcome: InterventionOutcomeReview | null;
+  readonly outcome: LessonOutcomeReview | null;
   /** Every observation of this behaviour recorded at or after the intervention. */
   readonly postObservations: readonly BehaviourObservation[];
   readonly policy: AthleteLessonPolicy;
@@ -594,7 +604,11 @@ export function evaluateValidatedAthleteLesson(
     if (!outcome.reviewedByAccountId || !outcome.reviewedAt) {
       blockers.push('OUTCOME_NOT_HUMAN_REVIEWED');
     }
-    if (outcome.matchState === 'confounded') {
+    if (outcome.matchState === null) {
+      // No state is not a pass. It blocks by itself, because the coach's own
+      // answers, read below, are optional and may not be there to block it.
+      blockers.push('OUTCOME_UNRESOLVED');
+    } else if (outcome.matchState === 'confounded') {
       blockers.push('OUTCOME_CONFOUNDED');
     } else if (outcome.matchState === 'miss') {
       blockers.push('OUTCOME_MISS');

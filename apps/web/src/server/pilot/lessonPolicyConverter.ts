@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
-import { assertAthleteLessonPolicy, type AthleteLessonPolicy } from './patterns/lessons';
+import type { LedgerReviewFacts } from './patterns/fromLedger';
+import { assertAthleteLessonPolicy, type AthleteLessonPolicy, type LessonOutcomeReview } from './patterns/lessons';
 import {
   assertDualCriterionRule,
   assertSingleCaseDesignPolicy,
@@ -8,7 +9,7 @@ import {
   type SingleCaseDesignPolicy,
   type RulingCAssessment,
 } from './patterns/inference/singleCase';
-import type { InterventionAdherence, PatternEpistemicState } from './patterns/types';
+import type { InterventionAdherence, InterventionMatchState, PatternEpistemicState } from './patterns/types';
 
 // SHADOW lesson converter (build item 12; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md).
 // Pure: no database, no clock, no caller. It turns a ratified lesson bar into the
@@ -236,6 +237,36 @@ export function lessonLabelText(
     words !== null && adherences.some((given) => given === adherence) ? [words] : []
   ));
   return said.length > 0 ? `${LABEL_WORDS[label]} (${said.join('; ')})` : LABEL_WORDS[label];
+}
+
+/**
+ * d2 (docs/current/SHADOW_LESSON_BAR_V2.md section 7): the match state a coach's
+ * ledger review gives, by the first row of that section's table that fits. Null
+ * means the review supports no state yet, and the engine blocks it.
+ */
+export function matchStateFromReview(
+  { hypothesisResult, performanceResult }: Pick<LedgerReviewFacts, 'hypothesisResult' | 'performanceResult'>,
+): InterventionMatchState | null {
+  if (hypothesisResult === 'confounded') return 'confounded';
+  if (hypothesisResult === 'contradicted' || performanceResult === 'unchanged' || performanceResult === 'declined') return 'miss';
+  if (hypothesisResult === 'unresolved' || hypothesisResult === 'insufficient_evidence' || performanceResult === 'unknown') return null;
+  return hypothesisResult === 'supported' && performanceResult === 'improved' ? 'match' : 'partial';
+}
+
+/**
+ * The ledger review as the engine's outcome. Both raw answers go with the state,
+ * so the engine raises every blocker the review earns, not only the state's.
+ */
+export function lessonOutcomeFromReview(review: LedgerReviewFacts): LessonOutcomeReview {
+  return Object.freeze({
+    outcomeId: review.reviewId,
+    interventionId: review.executionId,
+    matchState: matchStateFromReview(review),
+    reviewedByAccountId: review.reviewedByAccountId,
+    reviewedAt: review.reviewedAt,
+    hypothesisResult: review.hypothesisResult,
+    performanceResult: review.performanceResult,
+  });
 }
 
 /**
