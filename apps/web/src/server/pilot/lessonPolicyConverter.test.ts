@@ -104,7 +104,7 @@ describe('convertLessonBar', () => {
     ['a lower NAP floor', { minimumNonoverlap: 0.95 }], ['a higher NAP floor', { minimumNonoverlap: 0.97 }],
     ['a lower trend ceiling', { maximumBaselineTrend: 0.19 }], ['a higher trend ceiling', { maximumBaselineTrend: 0.21 }],
     ['the gap outcome\'s pair', { maximumBaselineTrend: 0.9 }], ['the plain-series pair', { minimumNonoverlap: 0.88 }],
-    ['the other pair that held', { minimumNonoverlap: 0.98, maximumBaselineTrend: 0.6 }],
+    ['the reviewers\' alternative pair', { minimumNonoverlap: 0.98, maximumBaselineTrend: 0.6 }],
     ['a field nobody approved', { surprise: 1 } as never],
   ])('refuses the v2 set with one change: %s', (_label, change) => {
     expect(convertLessonBar(v2({ engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, ...change } })))

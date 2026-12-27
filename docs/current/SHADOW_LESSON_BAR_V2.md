@@ -1,6 +1,6 @@
 # SHADOW lesson bar v2: two proposed values, two decisions, one frozen set (design only)
 
-**Status: PROPOSED. Nothing is approved, nothing is in force, and no app code changed when it was written.** Later items have since built the checks in section 6. This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. Until a set is approved in code and an organization admin ratifies it, every lesson conversion is refused.
+**Status when written: PROPOSED, nothing approved, nothing in force, no app code changed.** Since then the set has been approved in code (OD-2026-12-27-006, an AI call, not the owner's words), and later items have built the checks in section 6 and the mapping in section 7. No organization admin has ratified it, so it is not in force. This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. Until a set is approved in code and an organization admin ratifies it, every lesson conversion is refused.
 
 Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/results/lesson_bar_v2/`. Lines were read on main at `a8a908f9`. INFERRED and UNVERIFIED are marked. **All data is synthetic.**
 
@@ -13,7 +13,7 @@ Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/res
 | baseline: a condition, not a field | **every session in the 84 days up to the last one before the lesson** | the values were tested with this baseline only |
 | `retentionWindowDays` | 1 | derived from the approved 24 hours |
 | `minimumRetentionObservations` | 1 | derived from the approved labels |
-| `minimumTransferContexts` | 1 | design choice, no source for a number |
+| `minimumTransferContexts` | 1 | derived from P3 (OD-2026-12-27-006); a policy choice, no study gives a number |
 | `acceptedMatchStates` | `['match']` | design choice, no source |
 | `requireSameObserversAndTiming` (d1) | keep `true`, and build a check for it | simulation of a change of coach |
 | match state (d2) | map the coach's ledger review | the tables and code in section 7 |
@@ -135,7 +135,7 @@ The simulation does not set these. The reasoning is in section 3 of `SHADOW_LESS
 |---|---|---|
 | `retentionWindowDays` | 1 | derived: `delayedProbe.minimumHours` 24, and the converter refuses any other value (`pilot/lessonPolicyConverter.ts:136-143`) |
 | `minimumRetentionObservations` | 1 | derived: `likely_worked` and `worked_replicated` each require one delayed probe |
-| `minimumTransferContexts` | 1 | design choice: the smallest the engine accepts. No source gives a number |
+| `minimumTransferContexts` | 1 | derived from P3's default of 2 settings: the trained one plus one more (OD-2026-12-27-006). A policy choice; no study gives a number |
 | `acceptedMatchStates` | `['match']` | design choice, the stricter one: a partly matched outcome never validates a lesson |
 
 ## 6. Decision d1: keep `requireSameObserversAndTiming`
@@ -278,7 +278,7 @@ The table's own check refuses the four marked rows (`intervention_evidence_migra
 
 One entry in `APPROVED_LESSON_POLICY_SETS` (`pilot/lessonPolicyConverter.ts:71`), in the shape of `ApprovedLessonPolicySet` (`:58-61`). The bar is the approved v1 bar, unchanged. **This document does not add it.** Built since, in `pilot/lessonPolicyApprovedV2.ts`, after OD-2026-12-27-006. Nothing is in force until an organization admin ratifies it.
 
-Where each field comes from, as that entry records it: `minimumTransferContexts` 1 is derived from P3's default of 2 settings (the trained one plus one more), not from the engine's own minimum; `retentionWindowDays` and `minimumRetentionObservations` come from the v1 bar; `['match']` is the strictest choice; 0.96 and 0.2 are the pre-registered selection, confirmed once on the hold-out.
+Where each field comes from, as that entry records it: `minimumTransferContexts` 1 is derived from P3's default of 2 settings (the trained one plus one more), a policy choice made by that call and not an explicit 2026-10-18 approval of this field; `retentionWindowDays` and `minimumRetentionObservations` come from the v1 bar; `['match']` is the strictest choice; 0.96 and 0.2 are the pre-registered selection, confirmed once on the hold-out.
 
 ```ts
 {
@@ -305,6 +305,8 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
 
+OD-2026-12-27-006 adds more for the evaluator to build: calibration in the lesson path, a check that the athlete improved in the trained setting before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
+
 Adding the set, ratifying it in the app and lifting the holds stay separate steps (audit items 13, 17, 18 and 19).
 
 ## 10. Reviews, sources and how to re-run
@@ -325,7 +327,7 @@ Adding the set, ratifying it in the app and lifting the holds stay separate step
 
 ## 11. Text for the records PR
 
-Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for whoever records it.
+**Recorded since, in App Overwatch's words, as OD-2026-12-27-006 (the set) and OD-2026-12-27-005 (the timing).** Neither entry states d2, the match state taken from the ledger review. The text as proposed, with square brackets for whoever recorded it:
 
 > ## OD-[date]-[number] -- An AI call, not the owner's words: D2's v2 behaviour-lesson bar, NAP floor 0.96 and |Kendall tau| ceiling 0.2, with the observer field kept and the match state taken from the ledger review
 >
