@@ -321,15 +321,14 @@ function seriesTimingBlockers(
   before: readonly BehaviourObservation[],
   after: readonly BehaviourObservation[],
 ): LessonReasonCode[] {
-  const clocksOf = (readings: readonly BehaviourObservation[]) => (
-    readings.map((reading) => formatGymClock24(reading.observedAt, { seconds: true }))
-  );
-  const readable = (clocks: readonly (string | null)[]): clocks is readonly string[] => (
-    clocks.length > 0 && !clocks.includes(null)
-  );
+  /** Null when there is no reading, or when any one's time cannot be read. */
+  const clocksOf = (readings: readonly BehaviourObservation[]): string[] | null => {
+    const clocks = readings.flatMap((reading) => formatGymClock24(reading.observedAt, { seconds: true }) ?? []);
+    return clocks.length > 0 && clocks.length === readings.length ? clocks : null;
+  };
   const clocksBefore = clocksOf(before);
   const clocksAfter = clocksOf(after);
-  if (!readable(clocksBefore) || !readable(clocksAfter)) return ['SERIES_TIMING_UNDEFINED'];
+  if (!clocksBefore || !clocksAfter) return ['SERIES_TIMING_UNDEFINED'];
 
   const inOrder = [...clocksBefore].sort();
   const [earliest, latest] = [inOrder[0], inOrder[inOrder.length - 1]];
