@@ -286,8 +286,10 @@
   nav.mat-leather > button:not([class*='accent-strong']) { border: 3px solid #17100b; border-radius: 0; background: #fff8e6; color: #17120e; }
   :is([class*=' bg-[rgb(var(--brass-400-rgb)'], button.mat-leather--raised.border-2):not(.cb *) { background: #fff8e6; box-shadow: inset 8px 0 0 #a3211a; border: 3px solid #17100b; border-radius: 0; }
 
+  [class*=' bg-[rgb(var(--brass-400-rgb)'] .ge-pictogram { --brass-200: #ffd98c; --brass-300: #ffd98c; --brass-400: #ffd98c; --brass-500: #ffd98c; color: #ffd98c; }
+
   /* ---------------------------------------------------------------- fields */
-  [data-room][data-room] :is(.input, .select, .textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden']), select, textarea):not(.cb *) {
+  [data-room][data-room] :is(.input, .select, .textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden'], [aria-hidden='true']), select, textarea):not(.cb *) {
     background-color: #fffaec; background-image: none; color: #17120e; border: 3px solid #17100b; border-radius: 0; box-shadow: inset 0 3px 0 rgb(23 16 11 / .12); color-scheme: light; text-shadow: none;
   }
   [data-room][data-room] :is(input, textarea)::placeholder { color: #5c4f3c; opacity: 1; }

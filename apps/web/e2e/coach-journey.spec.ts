@@ -735,10 +735,13 @@ test.describe('Coach journey', () => {
     const rows = await page.evaluate(() =>
       Array.from(document.querySelectorAll('li.catalog-row')).map((li) => {
         const box = li.querySelector('.catalog-row-main')?.getBoundingClientRect();
+        // The title's own lines, not the row's height: a long hint under it is read, not squeezed.
+        const title = li.querySelector('b');
+        const line = title ? parseFloat(getComputedStyle(title).lineHeight) : 1;
         return {
-          label: li.querySelector('b')?.textContent ?? '(unnamed)',
+          label: title?.textContent ?? '(unnamed)',
           width: Math.round(box?.width ?? 0),
-          height: Math.round(box?.height ?? 0),
+          titleLines: Math.round((title?.getBoundingClientRect().height ?? 0) / line),
         };
       }),
     );
@@ -749,7 +752,7 @@ test.describe('Coach journey', () => {
     const collapsed = rows.filter((row) => row.width === 0);
     expect(collapsed, 'catalog rows whose title column has no width').toEqual([]);
 
-    const shredded = rows.filter((row) => row.height > 96);
+    const shredded = rows.filter((row) => row.titleLines < 1 || row.titleLines > 2);
     expect(shredded, 'catalog rows whose title is wrapping down a squeezed column').toEqual([]);
   });
 
@@ -1394,7 +1397,11 @@ test.describe('Coach journey', () => {
       },
     });
 
+    // A coach gets the drill cabinet. This journey is the old library's, which a
+    // device can keep; the cabinet has its turn at the end, on the same drills.
     await page.goto('/coach/drills');
+    await expect(page.getByRole('heading', { level: 1, name: 'Drill cabinet' })).toBeVisible();
+    await page.goto('/coach/drills?look=old');
 
     const showing = page.getByRole('status').filter({ hasText: /^Showing / });
     const viewButtons = page.getByRole('button', { name: /^View drill: / });
@@ -1493,6 +1500,19 @@ test.describe('Coach journey', () => {
     await expect(rope.getByRole('button', { name: 'Promote' })).toBeVisible();
     await expect(rope.getByText('Not ready to adopt')).toHaveCount(0);
     await expect(rope.getByRole('button', { name: /^(Retire|Restore)$/ })).toHaveCount(0);
+
+    /* 7. THE CABINET: nothing laid out until it is asked for, then a card opens
+          in place with the same one action on it. */
+    await page.goto('/coach/drills?look=new');
+    const table = page.getByRole('region', { name: 'On the table' });
+    await expect(page.getByRole('group', { name: 'Drawers' })).toBeVisible();
+    await expect(table.getByRole('listitem')).toHaveCount(0);
+    await page.getByRole('searchbox', { name: 'Find a drill by name' }).fill('SLIP');
+    await expect(table.getByRole('listitem')).toHaveCount(1);
+    await table.getByRole('listitem').getByRole('button').click();
+    const opened = page.getByRole('article', { name: 'Slip line' });
+    await expect(opened.getByRole('button', { name: 'Retire' })).toBeVisible();
+    await expect(opened.getByRole('button', { name: /^(Promote|Restore)$/ })).toHaveCount(0);
 
     // Nothing above was a promotion, and nothing asked for the retired-drill
     // census the lifecycle map replaced.
