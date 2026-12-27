@@ -1,0 +1,160 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import BehaviourSampleWindow from './BehaviourSampleWindow';
+
+// Retiring a behaviour name (SIA-01), from the window panel that lists it. Who may retire one, and when it is
+// refused, is the route's and the writer's to decide (app/api/pilot/coach/behaviour-keys/route.test.ts).
+
+const KEYS = '/api/pilot/coach/behaviour-keys';
+const DROP = { behaviour_key: 'k_drop', label: 'Drops the lead hand', skill_id: 'SK-JAB-01', status: 'active', improvement_direction: 'decrease' };
+const STEP = { behaviour_key: 'k_step', label: 'Steps out after the cross', skill_id: 'SK-CROSS-01', status: 'active', improvement_direction: 'increase' };
+const UNKNOWN = 'It is not known whether the name was retired. Trying again is safe.';
+
+const respond = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body }) as Response;
+let sent: Array<{ method: string; body: unknown; credentials?: string }>;
+let listReads: number;
+
+/** The routes as the screen sees them: a retired name is retired from the next read. */
+function serve(options: {
+  names?: Array<Record<string, unknown>>;
+  save?: () => Response | Promise<Response>;
+  reread?: () => Response | Promise<Response>;
+  open?: () => Response;
+} = {}) {
+  sent = [];
+  listReads = 0;
+  let list = options.names ?? [DROP, STEP];
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === KEYS && init?.method) {
+      const body = JSON.parse(String(init.body)) as { behaviourKey: string };
+      sent.push({ method: init.method, body, credentials: init.credentials });
+      if (options.save) return options.save();
+      list = list.map((name) => (name.behaviour_key === body.behaviourKey ? { ...name, status: 'retired' } : name));
+      return respond({ ok: true, key: list.find((name) => name.behaviour_key === body.behaviourKey) });
+    }
+    if (url === KEYS) {
+      listReads += 1;
+      if (listReads > 1 && options.reread) return options.reread();
+      return respond({ ok: true, keys: list, skillCodes: ['SK-JAB-01'] });
+    }
+    if (init?.method === 'POST' && options.open) return options.open();
+    return respond({ ok: true, windows: [] });
+  }) as unknown as typeof fetch;
+}
+
+const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+const picker = () => screen.getByLabelText('Behaviour');
+const offered = () => Array.from((picker() as HTMLSelectElement).options).map((option) => option.value);
+const pick = (value: string) => act(async () => { fireEvent.change(picker(), { target: { value } }); });
+const retireIt = async () => {
+  await press(/^Retire this name/);
+  await press('Yes, retire it');
+};
+async function showList(runId: string | undefined = 'run-1') {
+  await act(async () => { render(<BehaviourSampleWindow runId={runId} athleteId="ath-1" athleteName="Ada Reyes" />); });
+  await press(/Watch a behaviour|Join on/);
+}
+
+test('asked twice: the question names the name and what stops, and only the yes sends it', async () => {
+  serve();
+  await showList();
+  await press('Retire this name (Drops the lead hand (SK-JAB-01))');
+  expect(screen.getByText('Retire Drops the lead hand (SK-JAB-01) for the whole gym? No new window, tap or report can be filed under it, and filed reports cannot be corrected. Reports already filed are kept. Test plans that name it stay active and can still be started, but get no new reports on it. This cannot be undone. Adding the same words again makes a new name with no reports.')).toBeInTheDocument();
+  await press('Keep it');
+  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test('the question is about one name: picking another puts it away, and picking it back does not bring it', async () => {
+  serve();
+  await showList();
+  await press(/^Retire this name/);
+  await pick('k_step');
+  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+  await pick('k_drop');
+  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+});
+
+test('retired: it leaves the picker, the other name is picked, and the panel says which went', async () => {
+  serve();
+  await showList();
+  await retireIt();
+  expect(sent).toEqual([{ method: 'PATCH', body: { behaviourKey: 'k_drop', status: 'retired' }, credentials: 'include' }]);
+  expect(offered()).toEqual(['k_step']);
+  expect(picker()).toHaveValue('k_step');
+  expect(screen.getByText('Retired: Drops the lead hand')).toBeInTheDocument();
+  expect(listReads).toBe(2);
+});
+
+test('the last name retired: nothing is left to open a window on, and the answer stays on screen', async () => {
+  serve({ names: [DROP] });
+  await showList();
+  await retireIt();
+  expect(screen.getByText('This gym has no active behaviour name yet, so a window cannot be opened.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Retire this name/ })).toBeNull();
+  expect(screen.getByText('Retired: Drops the lead hand')).toBeInTheDocument();
+});
+
+test.each([
+  ['cannot be read', () => Promise.reject(new Error('offline'))],
+  ['is refused', () => respond({}, 500)],
+])('a retire that lands takes the name off the picker even when the list then %s', async (_how, reread) => {
+  serve({ reread });
+  await showList();
+  await retireIt();
+  expect(offered()).toEqual(['k_step']);
+  expect(picker()).toHaveValue('k_step');
+  expect(screen.getByText('Retired: Drops the lead hand')).toBeInTheDocument();
+});
+
+test('a refusal is shown as the server says it, the name stays, and the words do not stand over another name', async () => {
+  serve({ save: () => respond({ ok: false, error: 'A window is open on this behaviour. Close it, or wait for its session to end.' }, 409) });
+  await showList();
+  await retireIt();
+  const words = 'Not retired: A window is open on this behaviour. Close it, or wait for its session to end.';
+  expect(screen.getByText(words)).toBeInTheDocument();
+  expect(offered()).toEqual(['k_drop', 'k_step']);
+  await pick('k_step');
+  expect(screen.queryByText(words)).toBeNull();
+});
+
+test.each([
+  ['a server error', () => respond({}, 500)],
+  ['no answer', () => Promise.reject(new Error('offline'))],
+  ['a success with no name in it', () => respond({ ok: true })],
+  ['a success that leaves it active', () => respond({ ok: true, key: DROP })],
+  ['a success about another name', () => respond({ ok: true, key: { ...STEP, status: 'retired' } })],
+])('after %s it is not known whether it was retired; a read says, and the words go', async (_how, save) => {
+  serve({ save });
+  await showList();
+  await retireIt();
+  expect(screen.getByText(UNKNOWN)).toBeInTheDocument();
+  expect(offered()).toEqual(['k_drop', 'k_step']);
+  await press('Read it again');
+  expect(screen.queryByText(UNKNOWN)).toBeNull();
+});
+
+test('a window refused because the name was retired since the list was read takes it off the picker', async () => {
+  serve({
+    open: () => respond({ ok: false, error: 'That behaviour name is not on the active list.' }, 400),
+    reread: () => respond({ ok: true, keys: [{ ...DROP, status: 'retired' }, STEP], skillCodes: ['SK-JAB-01'] }),
+  });
+  await showList();
+  await press('Open the window');
+  expect(screen.getByText('Not opened: That behaviour name is not on the active list.')).toBeInTheDocument();
+  expect(offered()).toEqual(['k_step']);
+  expect(picker()).toHaveValue('k_step');
+});
+
+test('a coach with no live session of their own is offered no retire, as they are offered no add', async () => {
+  serve();
+  await act(async () => { render(<BehaviourSampleWindow athleteId="ath-1" athleteName="Ada Reyes" />); });
+  await press(/Join on/);
+  expect(screen.queryByRole('button', { name: /^Retire this name/ })).toBeNull();
+});

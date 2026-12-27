@@ -4,6 +4,7 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 
 import BehaviourNameAdd, { type AddedBehaviourName } from '@/components/BehaviourNameAdd';
 import BehaviourNameDirection from '@/components/BehaviourNameDirection';
+import BehaviourNameRetire from '@/components/BehaviourNameRetire';
 import { apiBase } from '@/lib/apiBase';
 
 // A SAMPLED WINDOW on one athlete, from the live session screen (PATTERN-1f; PunxsyProminence/ppbf-platform#2082).
@@ -56,6 +57,8 @@ const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
 /** One row of the gym list: an open window and the athlete's name. */
 type GymRow = WindowRow & { athlete_name: string };
 const BUTTON = 'btn btn--tap';
+// The open route's words for a name that is not active (behaviourSampleWindows.ts).
+const NOT_ACTIVE = 'That behaviour name is not on the active list.';
 // The two tap buttons: twice --tap tall and at least 160px wide (the plan's floor for a tablet).
 const BIG_SIZE = { minHeight: 'calc(var(--tap) * 2)', minWidth: '160px' };
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
@@ -214,6 +217,19 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
     return true;
   };
 
+  // A name just retired leaves the picker at once, whether or not the read that follows lands.
+  const nameRetired = async (retired: AddedBehaviourName) => {
+    setView((now) => (now.state !== 'choose' ? now : {
+      ...now, names: now.names.map((name) => (name.behaviour_key === retired.behaviour_key ? { ...name, ...retired } : name)),
+    }));
+    setForm((now) => (now.behaviourKey !== retired.behaviour_key ? now : {
+      ...now,
+      behaviourKey: view.state === 'choose'
+        ? view.names.find((name) => name.status === 'active' && name.behaviour_key !== retired.behaviour_key)?.behaviour_key ?? '' : '',
+    }));
+    await readNames();
+  };
+
   const readNamesAgain = async (): Promise<boolean> => {
     setBusy(true);
     try {
@@ -292,7 +308,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
         return;
       }
       if (REFUSAL_STATUSES.has(response.status)) {
-        if (live()) setMessage(`Not opened: ${await reasonOf(response)}`);
+        const reason = await reasonOf(response);
+        if (live()) setMessage(`Not opened: ${reason}`);
+        // The name picked was retired since the list was read: read the names, so it leaves the picker.
+        if (live() && reason === NOT_ACTIVE) await readNames();
         setBusy(false);
         return;
       }
@@ -483,6 +502,12 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
                   <p>The list of behaviour names may be out of date.</p>
                   <button type="button" className={`${BUTTON} btn--ghost`} disabled={busy} aria-busy={busy} onClick={() => void readNamesAgain()}>Read it again</button>
                 </div>
+              ) : null}
+              {/* Offered to whoever is offered the add; it stays mounted so its answer outlives the name's place on the picker. */}
+              {runId !== undefined && view.skillCodes.length > 0 ? (
+                <BehaviourNameRetire name={view.names.find((name) => name.behaviour_key === form.behaviourKey && name.status === 'active')}
+                  shownAs={shownName} busy={busy || joining} onBusy={setBusy} onRetired={nameRetired} onListMoved={readNames}
+                  onUncertain={doubtNames} unconfirmed={unconfirmed} />
               ) : null}
               {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} onUncertain={doubtNames} unconfirmed={unconfirmed} /> : null}
             </>
