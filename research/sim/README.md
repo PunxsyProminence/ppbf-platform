@@ -162,7 +162,7 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 ## Golden vectors, sixth file (lesson bar v2)
 
 `golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
-(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+(`evaluatePatternTiers`, from the counting code of `pattern_tiers.py`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
 

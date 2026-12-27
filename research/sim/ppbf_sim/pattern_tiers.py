@@ -355,6 +355,35 @@ def judged_pairs(organization_id, behaviour_key, readings, bar, calibration, as_
     return apply_ongoing_double_coding(assess_pair_calibration(admitted, calibration), admitted, phases, calibration, as_of)
 
 
+# tiers.ts's order of the reasons.
+SHORTFALLS = ("sessions", "coded_chances", "share", "contexts", "span", "observers", "lapsed")
+
+
+def chance_counts(shown, sessions, days) -> dict:
+    """The counts of a tier that need only the chances. lesson_series.py uses them too.
+
+    ``shown``: every counted chance in time order, True where the fault showed. ``sessions``: how many
+    sessions they came from. ``days``: the day numbers they fell on, in any order.
+    """
+    occurrences = shown.count(True)
+    trailing = 0
+    while trailing < len(shown) and not shown[-1 - trailing]:
+        trailing += 1
+    return {"sessions": sessions, "codedChances": len(shown), "occurrences": occurrences,
+            "share": occurrences / len(shown) if shown else None,
+            "spanDays": max(days) - min(days) if days else None, "trailingMisses": trailing}
+
+
+def chance_shortfalls(counts, tier) -> list:
+    """The floors of one tier that those counts miss."""
+    return [word for word, missed in (
+        ("sessions", counts["sessions"] < tier["minimumSessions"]),
+        ("coded_chances", counts["codedChances"] < tier["minimumCodedChances"]),
+        ("share", counts["share"] is None or counts["share"] < tier["minimumShare"]),
+        ("span", counts["spanDays"] is None or counts["spanDays"] < tier["minimumSpanDays"]),
+        ("lapsed", counts["trailingMisses"] >= tier["lapseAfterMisses"])) if missed]
+
+
 def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observations, calibration_readings, bar,
                            calibration, as_of, phases="window", pairs=None) -> dict:
     if math.isnan(_ms(as_of)):
@@ -406,10 +435,6 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
 
     episodes = _coded_chances(collapsed, readings_of)
     occurrences = [e for e in episodes if e["polarity"] == "occurrence"]
-    days = [_gym_day_number(e["observedAt"]) for e in episodes]
-    trailing = 0
-    while trailing < len(episodes) and episodes[-1 - trailing]["polarity"] == "counterexample":
-        trailing += 1
 
     sessions_by_coach: dict = {}
     saw_it = set()
@@ -421,15 +446,11 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
     sessions = {e["sessionId"] for e in episodes}
     double_coded = {e["sessionId"] for e in episodes if len(_observers_of(readings_of[e["observationId"]])) >= 2}
     counts = {
-        "sessions": len(sessions),
-        "codedChances": len(episodes),
-        "occurrences": len(occurrences),
-        "share": len(occurrences) / len(episodes) if episodes else None,
+        **chance_counts([e["polarity"] == "occurrence" for e in episodes], len(sessions),
+                        [_gym_day_number(e["observedAt"]) for e in episodes]),
         "contexts": len({e["taskContextKey"] for e in occurrences}),
-        "spanDays": max(days) - min(days) if days else None,
         "coaches": len(coaches),
         "doubleCodedShare": len(double_coded) / len(sessions) if sessions else None,
-        "trailingMisses": trailing,
     }
 
     def observers_met(rule):
@@ -442,16 +463,10 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
     standings = {}
     for name in TIERS:
         tier = bar["tiers"][name]
-        misses = (
-            ("sessions", counts["sessions"] < tier["minimumSessions"]),
-            ("coded_chances", counts["codedChances"] < tier["minimumCodedChances"]),
-            ("share", counts["share"] is None or counts["share"] < tier["minimumShare"]),
-            ("contexts", counts["contexts"] < tier["minimumContexts"]),
-            ("span", counts["spanDays"] is None or counts["spanDays"] < tier["minimumSpanDays"]),
-            ("observers", not observers_met(tier["observers"])),
-            ("lapsed", trailing >= tier["lapseAfterMisses"]),
-        )
-        shortfalls = [word for word, missed in misses if missed]
+        missed = chance_shortfalls(counts, tier)
+        missed += ["contexts"] if counts["contexts"] < tier["minimumContexts"] else []
+        missed += [] if observers_met(tier["observers"]) else ["observers"]
+        shortfalls = [word for word in SHORTFALLS if word in missed]
         standings[name] = {"met": not shortfalls and not withheld and not held, "shortfalls": shortfalls}
 
     return {
