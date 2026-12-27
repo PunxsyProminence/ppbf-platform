@@ -1023,8 +1023,10 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     note:
       'Which athlete a pose draft is about, with the video, the model run and the behaviour name '
       + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
-      + '(its section 9, Q6). No route or app function reads or writes it yet; the slices that add one name it '
-      + 'here. The denylist entry pilot.behaviour_observations covers it by name, as a substring. The '
+      + '(its section 9, Q6). It is read by behaviourObservations.ts recordDraftTap '
+      + 'and openDraftEpisodes and by the evidence mark in knowledgeLadderWriter.ts; nothing makes a draft '
+      + 'yet, and the slices that add a reader or a writer name it here. The denylist entry '
+      + 'pilot.behaviour_observations covers it by name, as a substring. The '
       + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
   },
   'behaviour_observations_draft_chances.reading': {
