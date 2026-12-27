@@ -152,6 +152,15 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   });
 });
 
+test('SIA-07: one client file names the bars route, and its lesson bar has no "Put in force" until the evaluator is built (#3013 comment 8125884498)', () => {
+  const page = 'app/admin/learning-policies/page.tsx';
+  expect(CLIENT.filter((file) => /api\/pilot\/admin\/learning-policies/.test(code(file)))).toEqual([page]);
+  // The page posts a bar only from its button, and a bar with a reason to wait gets no button (page.test.tsx renders it).
+  expect(code(page).match(/putInForce\(/g)).toHaveLength(2);
+  expect(code(page)).toMatch(/mayRatify && policies && !inForce && !bar\.waits && \(/);
+  expect(code(page)).toMatch(/kind: 'athlete_lesson',(?:(?!kind: ')[\s\S])*\bwaits: '/);
+});
+
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
 // PostgreSQL in gapOutcomeResults.pg.test.ts. What the screen shows is tested in components/GapResults.test.tsx.
 test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
