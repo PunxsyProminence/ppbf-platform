@@ -105,6 +105,16 @@ def load_run(args, split: str) -> dict:
     return doc
 
 
+def process_count(text: str) -> int:
+    if (count := int(text)) < 1:
+        raise argparse.ArgumentTypeError("at least 1 process is needed")
+    return count
+
+
+def process_counts(text: str) -> list:
+    return [process_count(part) for part in text.split(",")]
+
+
 def require_code(code: list, now: dict, head: str) -> None:
     if code != now["code"]:
         raise SystemExit(f"The code or the pre-registration is not that of the earlier step: use the code of {head}.")
@@ -124,9 +134,9 @@ def main(argv=None) -> None:
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
     parser.add_argument("--tiny", action="store_true", help="a few athletes from their own seeds, to try a command")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("benchmark").add_argument("--processes", default="1")
+    sub.add_parser("benchmark").add_argument("--processes", type=process_counts, default="1")
     for name in ("explore", "confirm"):
-        sub.add_parser(name).add_argument("--processes", type=int, default=1)
+        sub.add_parser(name).add_argument("--processes", type=process_count, default=1)
     for name in ("select", "report"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
@@ -137,7 +147,7 @@ def main(argv=None) -> None:
 
     if args.command == "benchmark":
         meta = {"item": "8c", "pins": pins(), "master_seed": SEEDS["benchmark"]}
-        rows = run_c.benchmark([int(n) for n in args.processes.split(",")], 5 if args.tiny else 200,
+        rows = run_c.benchmark(args.processes, 5 if args.tiny else 200,
                                SEEDS["benchmark"], *REPS)
         item8a._write(args.out, "benchmark.json", meta, rows)
         for row in rows:

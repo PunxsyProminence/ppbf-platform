@@ -93,7 +93,8 @@ def test_tally_counts_days_firsts_and_the_rule_of_the_first_prompt():
 
 
 def test_the_scorer_stops_when_it_differs_from_the_twin():
-    for day in ((2.0, True, "load_jumped"), (2.0, False, None), (1.9, False, "load_jumped")):
+    for day in ((2.0, True, "load_jumped"), (2.0, False, None), (1.9, False, "load_jumped"),
+                (2.0, False, "other_rule"), (2.0, False, "load_up_wellness_down")):
         with pytest.raises(AssertionError):
             run_d.add_athlete(run_d.new_tally(1), [day])
 
@@ -279,7 +280,7 @@ def _tally(watched: int, *athletes) -> dict:
     tally = run_d.new_tally(watched)
     for named in athletes:
         days = [named.get(d, (1.0, False)) for d in range(watched)]
-        run_d.add_athlete(tally, [(r, down, None if r is None or r < 2 else "load_up_wellness_down" if down else "load_up")
+        run_d.add_athlete(tally, [(r, down, None if r is None or r < 2 else "load_up_wellness_down" if down else "load_jumped")
                                   for r, down in days])
     return tally
 
@@ -427,6 +428,14 @@ def test_a_trial_never_writes_among_the_real_results(tmp_path):
     for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"], ["--tiny", "--out", str(item8d.SIM), "explore"]):
         with pytest.raises(SystemExit, match="--tiny"):
             item8d.main(argv)
+
+
+@pytest.mark.parametrize("module", [item8d, item8d.item8c])
+@pytest.mark.parametrize("argv", [["explore", "--processes", "0"], ["confirm", "--processes", "-1"], ["benchmark", "--processes", "1,0"]])
+def test_a_process_count_below_one_is_refused(module, argv, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        module.main(["--tiny", "--out", str(tmp_path), *argv])
+    assert "at least 1 process is needed" in capsys.readouterr().err
 
 
 def test_the_pins_need_committed_files_and_hash_the_code(monkeypatch):

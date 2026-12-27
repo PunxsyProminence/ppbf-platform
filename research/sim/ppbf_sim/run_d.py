@@ -87,10 +87,10 @@ def add_athlete(tally: dict, days: list) -> None:
     for k, needed in enumerate(RATIOS):
         load = [d for d, (ratio, _, _) in enumerate(days) if ratio is not None and ratio >= needed]
         both = [d for d in load if days[d][1]]
-        if k == TODAY and [d for d, day in enumerate(days) if day[2]] != load:
-            raise AssertionError("the scorer's load prompts differ from the twin's")
-        if k == TODAY and [d for d, day in enumerate(days) if day[2] == "load_up_wellness_down"] != both:
-            raise AssertionError("the scorer's Rule 7 days differ from the twin's")
+        if k == TODAY:
+            shown = {**dict.fromkeys(load, "load_jumped"), **dict.fromkeys(both, "load_up_wellness_down")}
+            if [day[2] for day in days] != [shown.get(d) for d in range(len(days))]:
+                raise AssertionError("the scorer's Rule 6 or Rule 7 days differ from the twin's")
         tally["load_days"][k] += len(load)
         tally["rule7_days"][k] += len(both)
         if load:
