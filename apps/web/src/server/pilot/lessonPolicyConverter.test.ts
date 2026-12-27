@@ -267,6 +267,18 @@ describe('lessonLabelText: how the lesson was delivered (design section 4)', () 
       expect(lessonLabelText('likely_worked', ['under_delivered', adherence])).toBeNull();
     }
   });
+  it('gives no label text when the list has an empty slot, whether all of it or one place', () => {
+    const sparse = (...given: [number, InterventionAdherence][]) => {
+      const list = new Array<InterventionAdherence>(2);
+      for (const [place, adherence] of given) list[place] = adherence;
+      return list;
+    };
+    expect(lessonLabelText('likely_worked', sparse())).toBeNull();
+    expect(lessonLabelText('likely_worked', sparse([0, 'delivered_as_planned']))).toBeNull();
+    expect(lessonLabelText('likely_worked', sparse([1, 'under_delivered']))).toBeNull();
+    // The same list with both places filled does get text.
+    expect(lessonLabelText('likely_worked', sparse([0, 'delivered_as_planned'], [1, 'delivered_as_planned']))).toBe('Likely worked');
+  });
   it('the engine blocks every lesson that gets no text for its delivery, and none that gets some', () => {
     const lesson = (adherence: InterventionAdherence) => evaluateValidatedAthleteLesson({
       organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', patternState: 'ESTABLISHED_IN_CONTEXT',

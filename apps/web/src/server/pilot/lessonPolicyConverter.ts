@@ -229,7 +229,9 @@ export function lessonLabelText(
   label: LessonLabel,
   adherences: readonly (InterventionAdherence | null | undefined)[],
 ): string | null {
-  if (!Object.hasOwn(LABEL_WORDS, label) || adherences.length === 0 || !adherences.every((adherence) => DELIVERY_WORDS.has(adherence))) return null;
+  // Array.from, because every() skips an empty slot and would let it pass as delivered.
+  const allRecorded = adherences.length > 0 && Array.from(adherences).every((adherence) => DELIVERY_WORDS.has(adherence));
+  if (!Object.hasOwn(LABEL_WORDS, label) || !allRecorded) return null;
   const said = [...DELIVERY_WORDS].flatMap(([adherence, words]) => (
     words !== null && adherences.some((given) => given === adherence) ? [words] : []
   ));
