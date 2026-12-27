@@ -182,6 +182,45 @@ The module's docstring lists what is not copied and what a caller must give it. 
 fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
 tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
+`readings_for_evaluation` in the same module is the read before it: which stored reports count at all
+(`readBehaviourReadingsForEvaluation` in `behaviourObservations.ts`). `golden/report_read.json` holds two
+made-up gyms' steps, answered by the real SQL on the disposable database:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npm run test:migrations:behaviour-sample-windows
+```
+
+As for the daily windows, CI does not run that suite when only the twin or this file changes.
+
+## Golden vectors for the ladder (Track A of the replay)
+
+`ppbf_sim/ladder.py` is what the app saves of a standing and which saved standing counts
+(`knowledgeLadderWriter.ts`, `knowledgeLadderReader.ts`). The database's own rule (D23) states the same
+conditions; its suite is `knowledgeLadder.pg.test.ts`, and this file does not test it apart.
+`golden/ladder.json` holds one made-up gym's steps in order. The real writer and reader produce it on
+the disposable database, so regenerating it needs that suite:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npm run test:migrations:knowledge-ladder-writer
+```
+
+As for the daily windows, CI does not run that suite when only the twin or this file changes.
+Both switches are off in the app by default, and lesson rows are refused, so the twin has none.
+
+## Golden vectors for the gap outcome (Track B of the replay)
+
+`ppbf_sim/gap_outcome.py` is `assessGapOutcome` with the approved v2 bar behind it: which check-ins
+stand before and after a delivery, and what ruling C may say about them. `read_load_waiting` in
+`ppbf_sim/load_jumps.py` is `readLoadWaiting`. `golden/gap_outcome.json` holds the vectors, one case to
+a line, and allows no tolerance. The ratification records in it are fixtures: nothing here ratifies a bar.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/gapOutcomeGolden
+```
+
+Not copied: the gate that refuses anything but plain JSON data, the exact match of the bar's cited sources, and
+the read before it. The caller leaves out check-ins after the review day; the module's docstring has the full list.
+
 ## Golden vectors for the recurrence model (item 8, run (e))
 
 `golden/recurrence.json` holds vectors for `assessRecurrence` (`patterns/inference/recurrence.ts`: the Beta posterior
