@@ -484,12 +484,30 @@ IMPOSSIBLE = {
         _tally(84, {40: (3.0, 3.0)}, {d: (3.0, 3.0) for d in range(40, 50)}), ("ever", range(15, 30), -1),
         ("ever", range(30, 45), -2), ("flag_days", range(30, 45), -11)),
     "either gains more than its two items": (
-        _tally(84, BOTH, {0: (0.8, 0.8)}), *((field, [v for v in ONE_ITEM if run_c.VARIANTS[v][2] == 0.75], -1)
-                                             for field in ("soon", "late", "late_gained"))),
+        _tally(84, ENERGY, SORENESS, {0: (0.8, 0.0)}),
+        *((field, [_at("energy", m, 0.75) for m in (2, 3, 4)], -1) for field in ("late_gained", "late_lost"))),
     "either flags more days than its two items": (_tally(84, {d: (3.0, 3.0) for d in range(9)}),
                                                   ("flag_days", ONE_ITEM, -5)),
-    **{f"a stricter variant has more: {field}": (_tally(84, {d: (3.0, 3.0) for d in range(9)}, {9: (3.0, 3.0)}, {}),
-                                                 (field, [_at("energy", 3, 1.25)], 1)) for field in ("soon", "ever", "flag_days")},
+    **{f"a stricter variant has more: {field}, {what}": (
+        _tally(84, {d: (3.0, 3.0) for d in range(9)}, {9: (3.0, 3.0)}, {}),
+        (field, [v for v in ALL if run_c.VARIANTS[v][0] != "soreness" and run_c.VARIANTS[v][at] == strict], 1))
+       for field in ("soon", "ever", "flag_days") for what, at, strict in (("4+ check-ins", 1, 4), ("2.0 points", 2, 2.0))},
+    "a stricter variant finds an athlete, and a day, that a looser one misses": (
+        _tally(84, {40: (3.0, 0.0)}), *((field, [v for v in ALL if run_c.VARIANTS[v][0] == item and run_c.VARIANTS[v][1] < 4], n)
+                                        for field in ("ever", "flag_days") for item, n in (("energy", -1), ("soreness", 1)))),
+    "a lower minimum reads less, for every item": (STILL, ("unread_days", [0, 3, 6], 20)),
+    "first flagged after day 14, on 75 days": (_tally(84, {83: (3.0, 3.0)}), ("flag_days", ALL, 74)),
+    "first flagged after day 7, on all 84 days": (_tally(84, {13: (3.0, 3.0)}), ("flag_days", ALL, 83)),
+    "a looser variant finds one more on no day more": (
+        _tally(84, {d: (3.0, 3.0) for d in range(20, 30)}, {40: (0.8, 0.8)}),
+        ("flag_days", [v for v in ALL if run_c.VARIANTS[v][2] == 0.75], -1)),
+    "either reads days that neither item does": (_tally(84, {}), ("unread_days", range(3, 9), 84)),
+    **{f"both items share more when stricter: {field}": (
+        _tally(84, one, other), (field, [v for v in ONE_ITEM if run_c.VARIANTS[v][2] == 0.75], less))
+       for field, one, other, less in (
+           ("soon", BOTH, {0: (0.8, 0.8)}, -1),
+           ("ever", {20: (3.0, 3.0)}, {20: (0.8, 0.0), 21: (0.8, 0.0), 30: (0.0, 0.8), 31: (0.0, 0.8)}, -1),
+           ("flag_days", {d: (3.0, 3.0) for d in range(20, 25)}, {d: (0.8, 0.8) for d in range(20, 25)}, -4))},
     "a stricter variant gains more": (STILL, *((field, [_at("energy", 4, 2.0)], 1) for field in ("late_gained", "late_lost"))),
     "a looser variant loses more": (
         STILL, *((field, [_at("either", 2, 0.75), _at("energy", 2, 0.75)], 1) for field in ("late_gained", "late_lost"))),
