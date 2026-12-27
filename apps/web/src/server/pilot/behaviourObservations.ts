@@ -249,7 +249,9 @@ export async function setBehaviourKeyDirection(input: {
   const direction = improvementDirection(input.improvementDirection);
   // Not a key's shape (a NUL would be a database error): no such name.
   if (!BEHAVIOUR_KEY_PATTERN.test(input.behaviourKey)) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
-  if (input.from === undefined) throw new ValidationError('Say what the screen showed before: a direction, or null for none.');
+  if (input.from !== null && !IMPROVEMENT_DIRECTIONS.some((word) => word === input.from)) {
+    throw new ValidationError('Say what the screen showed before: a direction, or null for none.');
+  }
   return withTransaction(async (client) => {
     const found = await client.query<BehaviourKeyRow>(
       `select ${KEY_COLUMNS} from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for no key update`,

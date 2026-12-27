@@ -15,14 +15,16 @@ export type BetterWhen = 'decrease' | 'increase';
 export interface AddedBehaviourName { behaviour_key: string; label: string; status: string; improvement_direction?: BetterWhen | null }
 
 /** Which way is better, asked in one set of words wherever it is asked. Nothing is picked for the coach. */
-export function BetterWhenPicker({ id, value, busy, onPick, about }: {
+export function BetterWhenPicker({ id, value, busy, onPick, about, describedBy }: {
   id: string; value: string; busy: boolean; onPick: (value: string) => void;
   /** The name it is about, for a screen reader: two of these can be on one screen. */
   about: string;
+  /** The id of the words that say what is stored, read out with the picker. */
+  describedBy?: string;
 }) {
   return (
     <div className="flex flex-col"><label htmlFor={id}>Better when it shows<span className="sr-only">{` (${about})`}</span></label>
-      <select id={id} className="select input--kiosk" value={value} disabled={busy} onChange={(event) => onPick(event.target.value)}>
+      <select id={id} className="select input--kiosk" value={value} disabled={busy} aria-describedby={describedBy} onChange={(event) => onPick(event.target.value)}>
         <option value="">Pick one</option>
         <option value="decrease">Less often (a fault)</option>
         <option value="increase">More often (a skill)</option>

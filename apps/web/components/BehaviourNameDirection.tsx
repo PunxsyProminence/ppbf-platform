@@ -10,10 +10,12 @@ import { apiBase } from '@/lib/apiBase';
 // PATCH /api/pilot/coach/behaviour-keys with what this screen showed, so an answer another coach gave since
 // is never overwritten unseen: the route refuses it, and the list is read again.
 
-export default function BehaviourNameDirection({ name, shownAs, busy, onBusy, onSaved, onListMoved }: {
+export default function BehaviourNameDirection({ name, shownAs, unconfirmed, busy, onBusy, onSaved, onListMoved }: {
   name: AddedBehaviourName;
   /** The name as the list shows it: the same words under two skills are two names. */
   shownAs: string;
+  /** The list here is known to be out of date and could not be read again: what it says is not shown as stored. */
+  unconfirmed: boolean;
   busy: boolean;
   onBusy: (busy: boolean) => void;
   onSaved: (name: AddedBehaviourName) => Promise<void>;
@@ -29,6 +31,15 @@ export default function BehaviourNameDirection({ name, shownAs, busy, onBusy, on
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
+
+  const readAgain = async () => {
+    onBusy(true);
+    try {
+      await onListMoved();
+    } finally {
+      onBusy(false);
+    }
+  };
 
   const stored = name.improvement_direction;
   const save = async (event: FormEvent) => {
@@ -65,15 +76,22 @@ export default function BehaviourNameDirection({ name, shownAs, busy, onBusy, on
 
   return (
     <form className="flex flex-wrap items-end gap-[var(--s3)]" aria-label={`Which way is better for ${shownAs}`} onSubmit={(event) => void save(event)}>
-      <p className="basis-full">{stored
-        ? `${shownAs}: better when it shows ${stored === 'decrease' ? 'less often' : 'more often'}.`
-        : `${shownAs}: nobody has said yet whether it is better when it shows less often or more often.`}</p>
-      <BetterWhenPicker id={`${id}-better`} value={better} busy={busy} about={shownAs} onPick={(value) => {
-        setBetter(value);
-        // "Saved." was about the last answer, not this one.
-        setMessage('');
-      }} />
-      <button type="submit" className="btn btn--tap btn--ghost" disabled={busy} aria-busy={busy}>{stored ? 'Change it' : 'Save it'}</button>
+      <p id={`${id}-stored`} className="basis-full">{unconfirmed
+        ? `${shownAs}: what is stored could not be read just now.`
+        : stored ? `${shownAs}: better when it shows ${stored === 'decrease' ? 'less often' : 'more often'}.`
+          : `${shownAs}: nobody has said yet whether it is better when it shows less often or more often.`}</p>
+      {unconfirmed ? (
+        <button type="button" className="btn btn--tap btn--ghost" disabled={busy} aria-busy={busy} onClick={() => void readAgain()}>Read it again</button>
+      ) : (
+        <>
+          <BetterWhenPicker id={`${id}-better`} value={better} busy={busy} about={shownAs} describedBy={`${id}-stored`} onPick={(value) => {
+            setBetter(value);
+            // "Saved." was about the last answer, not this one.
+            setMessage('');
+          }} />
+          <button type="submit" className="btn btn--tap btn--ghost" disabled={busy} aria-busy={busy}>{stored ? 'Change it' : 'Save it'}</button>
+        </>
+      )}
       <p role="status" className="basis-full">{message}</p>
     </form>
   );

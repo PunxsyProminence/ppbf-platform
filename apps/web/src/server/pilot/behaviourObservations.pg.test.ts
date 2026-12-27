@@ -339,7 +339,9 @@ describe('the behaviour-name list', () => {
       setFrom(behaviourKey, (await stored(behaviourKey)) ?? null, improvementDirection, organizationId));
     // A screen that showed none, or the other way, does not overwrite what someone has said since.
     await expect(setFrom(added.behaviour_key, null, 'decrease')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('more often') });
-    await expect(setFrom(added.behaviour_key, undefined, 'decrease')).rejects.toMatchObject({ status: 400 });
+    for (const from of [undefined, '', 'better', 0, ['increase']]) {
+      await expect(setFrom(added.behaviour_key, from, 'decrease')).rejects.toMatchObject({ status: 400 });
+    }
     expect(await stored(added.behaviour_key)).toBe('increase');
     expect((await set(added.behaviour_key, 'decrease')).improvement_direction).toBe('decrease');
     // The same save sent again is already so.
@@ -418,6 +420,29 @@ describe('the behaviour-name list', () => {
     expect(await stored('bk_twin_silent')).toBeNull();
     await twin('bk_twin_less', 'decrease');
     expect((await addTwin()).behaviour_key).toBe('bk_twin_less');
+  });
+
+  test('two coaches adding one new name in opposite ways at once: one name, and the second is told', async () => {
+    const add = (improvementDirection: string, createdByAccountId: string) => writer.createBehaviourKey({
+      organizationId: ORG, label: 'Rolls under the hook', skillId: 'SK-HOOK-01', improvementDirection, createdByAccountId, createdByRole: 'coach',
+    });
+    // The first add is held part-way: it has the name's lock and its row is not committed.
+    await db.query('begin');
+    await db.query(
+      `select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_keys|' || $1 || '|SK-HOOK-01|' || lower('Rolls under the hook'), 0))`, [ORG],
+    );
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, improvement_direction, created_by_account_id)
+       values ($1, 'bk_first_in', 'Rolls under the hook', 'SK-HOOK-01', 'increase', $2)`, [ORG, COACH],
+    );
+    const second = add('decrease', SECOND_COACH).then((value) => ({ value }), (error: unknown) => ({ error }));
+    // Waits for it, or, without the lock, has long since added its own.
+    for (let i = 0; i < 100 && (await db.query('select 1 from pg_locks where not granted')).rows.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await db.query('commit');
+    expect(await second).toMatchObject({ error: { status: 409 } });
+    expect((await writer.listBehaviourKeys(ORG)).filter((row) => row.label === 'Rolls under the hook').map((row) => row.behaviour_key)).toEqual(['bk_first_in']);
   });
 
   test('before the direction migration is applied, the list still reads, with nobody having said', async () => {

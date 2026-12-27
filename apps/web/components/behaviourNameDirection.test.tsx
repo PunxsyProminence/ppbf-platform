@@ -132,6 +132,42 @@ test('an answer another coach gave since is not overwritten: the refusal is show
   expect(screen.getByText('Drops the lead hand: better when it shows more often.')).toBeInTheDocument();
 });
 
+test('when the list cannot be read after a refusal, the old answer is not shown as stored; reading it again shows the new one', async () => {
+  const words = 'Not changed: someone has since said it is better when it shows more often.';
+  serve([UNSAID], () => respond({ ok: false, error: words }, 409));
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== KEYS || init?.method) return answered(input, init);
+    reads += 1;
+    if (reads === 2) return Promise.resolve(respond({}, 500));
+    if (reads === 3) return Promise.reject(new Error('offline'));
+    return Promise.resolve(respond({ ok: true, keys: [{ ...UNSAID, improvement_direction: reads === 1 ? null : 'increase' }], skillCodes: [] }));
+  }) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  const unread = 'Drops the lead hand: what is stored could not be read just now.';
+  expect(screen.getByText(`Not saved: ${words}`)).toBeInTheDocument();
+  expect(screen.getByText(unread)).toBeInTheDocument();
+  expect(screen.queryByText(/nobody has said yet/)).toBeNull();
+  // Nothing can be sent from what is not known.
+  expect(screen.queryByLabelText(/^Better when it shows/)).toBeNull();
+  await press('Read it again');
+  expect(screen.getByText(unread)).toBeInTheDocument();
+  await press('Read it again');
+  expect(screen.getByText('Drops the lead hand: better when it shows more often.')).toBeInTheDocument();
+  expect(picker()).toBeEnabled();
+  expect(reads).toBe(4);
+});
+
+test('the picker is described by what is stored', async () => {
+  serve();
+  await showList();
+  await pick('Behaviour', 'k_step');
+  expect(picker('Steps out after the cross')).toHaveAccessibleDescription('Steps out after the cross: better when it shows more often.');
+});
+
 test('the same words under two skills are told apart', async () => {
   serve([{ ...UNSAID, skill_id: 'SK-JAB-01' }]);
   await showList();

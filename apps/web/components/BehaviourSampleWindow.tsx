@@ -110,6 +110,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
   const [busy, setBusy] = useState(false);
   // A Join read is out: the window it brings replaces the add-a-name form, so no name is saved meanwhile.
   const [joining, setJoining] = useState(false);
+  // A direction stored since this list was read is known of, and the list could not be read again.
+  const [namesMoved, setNamesMoved] = useState(false);
   // The last tap this coach made on this screen: what "Change last tap" flips. Forgotten whenever it
   // is not known which tap is the coach's last (a lost answer, another window, a reload).
   const [lastTap, setLastTap] = useState<Tap | null>(null);
@@ -163,6 +165,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
       }
       const skillCodes = Array.isArray(keysBody.skillCodes) ? (keysBody.skillCodes as string[]) : [];
       const open = (windowsBody.windows as WindowRow[]).filter((row) => row.athlete_id === athleteId);
+      if (seen === generation.current) setNamesMoved(false);
       show(seen, { state: 'choose', names, open, skillCodes });
     } catch {
       show(seen, failed);
@@ -170,7 +173,8 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
   };
 
   // The names are read again and the list changes in place, so nothing else on the screen moves. If that read
-  // fails, the row a save was answered with, when there is one, is put on the list held here.
+  // fails, the row a save was answered with, when there is one, is put on the list held here; with none, what the
+  // list says is no longer shown as stored until a read succeeds.
   const readNames = async (saved?: AddedBehaviourName) => {
     const seen = generation.current;
     let read: BehaviourName[] | null = null;
@@ -185,6 +189,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
     const held = (names: BehaviourName[]) => (!saved ? names : names.some((name) => name.behaviour_key === saved.behaviour_key)
       ? names.map((name) => (name.behaviour_key === saved.behaviour_key ? { ...name, ...saved } : name)) : [...names, saved]);
     setView((now) => (now.state !== 'choose' ? now : { ...now, names: read ?? held(now.names) }));
+    if (read || !saved) setNamesMoved(read === null);
     // The name just saved is the one picked for the next window.
     if (saved) setForm((now) => ({ ...now, behaviourKey: saved.behaviour_key }));
   };
@@ -440,7 +445,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
               )}
               {/* Only for a name the read gave a direction, or a null, for: an answer without the field says nothing. */}
               {runId !== undefined ? view.names.filter((name) => name.behaviour_key === form.behaviourKey && name.improvement_direction !== undefined).map((name) => (
-                <BehaviourNameDirection key={name.behaviour_key} name={name} shownAs={shownName(name)} busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} />
+                <BehaviourNameDirection key={name.behaviour_key} name={name} shownAs={shownName(name)} unconfirmed={namesMoved} busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} />
               )) : null}
               {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} /> : null}
             </>
