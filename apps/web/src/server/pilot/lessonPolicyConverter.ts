@@ -97,7 +97,11 @@ function refuse(reasons: string[], missingFields: string[] = []): LessonBarConve
 }
 
 /** The three objects the engine and test C read, from one bar and its engine fields. */
-function enginePolicies(input: RatifiedLessonBar, bar: AthleteLessonBar, fields: LessonEngineFields) {
+function enginePolicies(
+  input: Pick<RatifiedLessonBar, 'policyVersion' | 'ratifiedByAccountId' | 'ratifiedAt'>,
+  bar: AthleteLessonBar,
+  fields: LessonEngineFields,
+) {
   const verdictPolicy: SingleCaseDesignPolicy = {
     policyVersion: input.policyVersion,
     ratifiedByAccountId: input.ratifiedByAccountId,
@@ -179,21 +183,24 @@ export function convertLessonBarWith(
   }
   if (reasons.length > 0) return refuse(reasons);
 
-  try {
-    const given = enginePolicies(input, bar, fields);
-    assertSingleCaseDesignPolicy(given.verdictPolicy);
-    assertDualCriterionRule(given.dualCriterionRule);
-    assertAthleteLessonPolicy(given.lessonPolicy);
-  } catch (error) {
-    return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
-  }
   // Approval provenance: this exact bar with these exact engine fields must be an approved set.
   const approved = approvedSets.find((set) => (
     isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
   ));
+  let policies: ReturnType<typeof enginePolicies>;
+  try {
+    // Read once, so what is checked is what is returned.
+    const signed = { policyVersion: input.policyVersion, ratifiedByAccountId: input.ratifiedByAccountId, ratifiedAt: input.ratifiedAt };
+    // The numbers are the approved set's, never the caller's object. An unapproved set is still checked, for its reason.
+    policies = enginePolicies(signed, approved?.bar ?? bar, approved?.engineFields ?? fields);
+    assertSingleCaseDesignPolicy(policies.verdictPolicy);
+    assertDualCriterionRule(policies.dualCriterionRule);
+    assertAthleteLessonPolicy(policies.lessonPolicy);
+  } catch (error) {
+    return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
+  }
   if (!approved) return refuse(['ENGINE_FIELDS_NOT_APPROVED']);
-  // Built from the approved set, never from the caller's object, and frozen.
-  const { verdictPolicy, dualCriterionRule, lessonPolicy } = enginePolicies(input, approved.bar, approved.engineFields);
+  const { verdictPolicy, dualCriterionRule, lessonPolicy } = policies;
   return Object.freeze({
     state: 'converted' as const,
     policies: Object.freeze({

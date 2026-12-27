@@ -90,9 +90,21 @@ describe('the production registry', () => {
     expect([...seen]).toEqual(['refused', 'converted']);
   });
 
+  it('who signed it is read once: a value that throws or changes later cannot get past the check', () => {
+    let reads = 0;
+    const input = {
+      ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', ...APPROVED_LESSON_POLICY_V2,
+      get policyVersion() { reads += 1; if (reads > 1) throw new Error('read again'); return '1'; },
+    };
+    expect(convertLessonBar(input).state).toBe('converted');
+    expect(reads).toBe(1);
+  });
+
   it('what it returns is frozen at every depth', () => {
     const conversion = convertLessonBar({
-      policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', ...APPROVED_LESSON_POLICY_V2,
+      policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+      // As read from the database: nothing in it frozen.
+      ...(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2),
     });
     const open = (value: unknown, path: string): string[] => (value && typeof value === 'object' ? [
       ...(Object.isFrozen(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${path}.${key}`)),

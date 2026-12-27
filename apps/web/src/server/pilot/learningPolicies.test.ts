@@ -562,6 +562,8 @@ describe('what the lesson converter is given', () => {
   });
 
   test('a row that is not the approved set, or has no readable time, never converts', () => {
+    const extra = { ...clone(APPROVED_LESSON_POLICY_V2), version: 2 } as unknown as LearningPolicyRow['parameters'];
+    expect(convertLessonBar(lessonBarInForce([row({ parameters: extra })])).state).toBe('refused');
     const other = clone(APPROVED_LESSON_POLICY_V2) as unknown as { engineFields: { minimumNonoverlap: number } };
     other.engineFields.minimumNonoverlap = 0.9;
     expect(convertLessonBar(lessonBarInForce([row({ parameters: other as unknown as LearningPolicyRow['parameters'] })])).state).toBe('refused');

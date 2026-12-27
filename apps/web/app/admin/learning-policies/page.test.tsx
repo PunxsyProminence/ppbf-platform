@@ -294,9 +294,10 @@ describe('the lesson bar', () => {
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
     expect(await within(region).findByText('Not in force')).toBeInTheDocument();
-    expect(within(region).getByText('Nothing in the app reads this bar yet: putting it in force shows no lesson result.')).toBeInTheDocument();
+    expect(within(region).getByText(/^Nothing in the app reads this bar yet: .* wait until the rest of the lesson checks are built/)).toBeInTheDocument();
     expect(within(region).getByText(/Compares 5\+ sessions before a lesson with 5\+ after/)).toBeInTheDocument();
     expect(within(region).getByText(/Check 1: 96%\+ .*at 0\.05.*\(\|tau\| above 0\.2\)/)).toBeInTheDocument();
+    expect(within(region).getByText(/It misses most lessons that worked/)).toBeInTheDocument();
     expect(within(region).getByText(/Two AI reviewers, not the owner, approved the six/)).toBeInTheDocument();
     expect(within(region).getByText('engineFields.minimumNonoverlap: 0.96')).toBeInTheDocument();
     expect(within(region).getByText('bar.effectRule.shiftSd: 0.25')).toBeInTheDocument();
@@ -322,14 +323,16 @@ describe('the lesson bar', () => {
   });
 
   test('the v2 set in force shows its version and offers no second "Put in force"', async () => {
-    stored(APPROVED_LESSON_POLICY_V2);
+    // Keys in another order, as the database returns them.
+    stored({ engineFields: Object.fromEntries(Object.entries(APPROVED_LESSON_POLICY_V2.engineFields).reverse()), bar: APPROVED_LESSON_POLICY_V2.bar });
     render(<LearningBarsPage />);
     const region = await waitFor(() => lessonSection());
     await waitFor(() => expect(within(region).getByText(/In force: version 1/)).toBeInTheDocument());
     expect(within(region).queryByRole('button', { name: /Put in force/ })).toBeNull();
   });
 
-  test.each([['a v1 lesson bar', APPROVED_LESSON_POLICY_V2.bar], ['no parameters', null]])(
+  test.each([['a v1 lesson bar', APPROVED_LESSON_POLICY_V2.bar], ['no parameters', null],
+    ['other engine numbers', { ...APPROVED_LESSON_POLICY_V2, engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, minimumNonoverlap: 0.9 } }]])(
     'a stored row with %s does not read as this bar in force, and the v2 set can still be put in force',
     async (_label, parameters) => {
       stored(parameters);

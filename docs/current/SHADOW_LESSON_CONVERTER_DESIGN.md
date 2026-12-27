@@ -74,7 +74,7 @@ The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under
 - `minimumNonoverlap`, `maximumBaselineTrend` (D2: simulation only).
 - Any change to the engine, the approved v1 file, the ratification route, or `assertApprovedBar`.
 - A value for the three follow-up weeks, regression and recheck: they stay as the v1 bar states them.
-- Calling the converter from the lesson evaluator (not wired; D5 keeps the lesson bar unratified until D2 and the converter exist).
+- Calling the converter from the lesson evaluator (not wired; D5 keeps the lesson bar unratified until D2 and the converter exist. Since built: the save takes the v2 set, and the converter is still not wired).
 
 ## 6. Test plan for the build PR (later)
 

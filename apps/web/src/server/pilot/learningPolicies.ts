@@ -31,7 +31,9 @@ import type { ApprovedLessonPolicySet, RatifiedLessonBar } from './lessonPolicyC
 // ratified; nothing here applies them, and the save refuses any others. The
 // lesson bar is the exception: the save takes only the v2 set, the v1 bar with
 // its engine fields (lessonPolicyApprovedV2.ts, OD-2026-12-27-006), because the
-// v1 bar alone converts to nothing (SIA-07; D5 of OD-2026-12-20-004).
+// v1 bar alone converts to nothing (SIA-07; D5 of OD-2026-12-20-004). App
+// Overwatch opened the save to it (#3013 comment 8122290124); that decision has
+// the ratification itself wait until the evaluator's checks are built.
 //
 // A fourth kind, gap_outcome_verdict (SHADOW U5 step 4): the v2 gap-outcome
 // verdict bar, NAP floor 0.96 and |Kendall tau| ceiling 0.9, for Rule 7 energy
@@ -461,8 +463,8 @@ export function gapOutcomeVerdictInForce(policies: readonly LearningPolicyRow[])
  * The gym's lesson bar in force, as the converter takes it (convertLessonBar,
  * which checks it against the approved sets again), or null: none ratified.
  * Takes this gym's rows (listActiveLearningPolicies). A v1 bar saved before
- * #3009 holds no engine fields; it is passed as it is, and the converter
- * refuses it, naming them. Nothing in the app calls this yet.
+ * #3009 holds no engine fields; the converter refuses it, naming them. A row of
+ * any other shape is passed whole as the bar, which is refused too. Nothing in the app calls this yet.
  */
 export function lessonBarInForce(policies: readonly LearningPolicyRow[]): RatifiedLessonBar | null {
   const row = policies
@@ -470,13 +472,14 @@ export function lessonBarInForce(policies: readonly LearningPolicyRow[]): Ratifi
     .sort((left, right) => right.version - left.version)[0];
   if (!row) return null;
   const stored = row.parameters as Partial<ApprovedLessonPolicySet>;
+  const isSet = isDeepStrictEqual(Object.keys(stored).sort(), ['bar', 'engineFields']);
   const at = new Date(row.ratified_at);
   return {
     policyVersion: String(row.version),
     ratifiedByAccountId: row.ratified_by_account_id,
     ratifiedAt: Number.isNaN(at.getTime()) ? String(row.ratified_at) : at.toISOString(),
-    bar: stored.bar ?? (row.parameters as AthleteLessonBar),
-    engineFields: stored.engineFields ?? null,
+    bar: isSet ? stored.bar as AthleteLessonBar : row.parameters as AthleteLessonBar,
+    engineFields: (isSet && stored.engineFields) || null,
   };
 }
 

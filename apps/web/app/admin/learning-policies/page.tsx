@@ -64,9 +64,16 @@ const calibration = APPROVED_OBSERVER_CALIBRATION_V1;
 const gap = APPROVED_GAP_OUTCOME_VERDICT_V2;
 const { bar: lesson, engineFields: lessonFields } = APPROVED_LESSON_POLICY_V2;
 
-/** Is this row the bar of its kind that the page shows? A v1 lesson bar has no engine fields. */
-const isBarShown = (row: PolicyRow) => row.policy_kind !== 'athlete_lesson'
-  || (!!row.parameters && typeof row.parameters === 'object' && 'engineFields' in row.parameters);
+/** The same JSON whatever order its keys come in: the database keeps its own order. */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return left === right;
+  const keys = Object.keys(left);
+  return Array.isArray(left) === Array.isArray(right) && keys.length === Object.keys(right).length
+    && keys.every((key) => key in right && sameJson((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+}
+
+/** Is this row the bar the page shows? A stored lesson bar may be an older one, which the converter refuses. */
+const isBarShown = (row: PolicyRow) => row.policy_kind !== 'athlete_lesson' || sameJson(row.parameters, APPROVED_LESSON_POLICY_V2);
 
 interface Bar {
   readonly kind: Kind;
@@ -109,7 +116,9 @@ const BARS: readonly Bar[] = [
     parameters: APPROVED_LESSON_POLICY_V2,
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
     lines: [
-      'Nothing in the app reads this bar yet: putting it in force shows no lesson result.',
+      'Nothing in the app reads this bar yet: putting it in force shows no lesson result. The recorded decision has that step '
+        + 'wait until the rest of the lesson checks are built (OD-2026-12-27-006).',
+      'It misses most lessons that worked: in made-up test data it found about 1 in 3. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
         + 'at about the same time of day, once the lesson is logged as delivered.',
       `Check 1: ${pct(lessonFields.minimumNonoverlap)}+ of before/after pairs favor the later session (ties count half), with an exact `
@@ -222,7 +231,7 @@ function LearningBars() {
             Learning Bars
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The numbers the app uses before it calls something a pattern or a coach pair that agrees, as approved,
+            The numbers the app uses before it calls something a pattern, a coach pair that agrees or a lesson that helped, as approved,
             with the sources each rests on. The last bar is for checking a gap&apos;s readings before
             and after. A bar does nothing until it is put in force.
           </p>
