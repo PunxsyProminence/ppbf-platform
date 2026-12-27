@@ -30,7 +30,7 @@ const REFUSALS = [400, 401, 403, 404];
 
 const UNSETTLED = 'Couldn’t confirm the change. Reload to check.';
 const ACCOUNT_CHANGED = 'The signed-in account changed. Reload to check the start day.';
-const PENDING = 'A start-day change is pending confirmation.';
+export const PENDING = 'A start-day change is pending confirmation.';
 const SIGN_IN_ENDED = 'Your sign-in has ended. Sign in again, then reload to check the start day.';
 const ACCESS_ENDED = 'Your account cannot open these start days. Reload to check.';
 const EARLIER_NOT_SAVED = 'An earlier change to this start day was not saved, because the day was changed after it. Check it and save again.';
@@ -70,7 +70,7 @@ interface Reader { id: string; tag: string | null }
 type Answer = { status: number; body: Record<string, unknown> } | null;
 
 /** One request. Null is no answer: a timeout, a dropped connection, or a success this page cannot read. */
-async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
+export async function ask(path: string, init?: RequestInit, signal?: AbortSignal): Promise<Answer> {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = setTimeout(stop, ANSWER_WAIT_MS);
@@ -127,8 +127,12 @@ function refusalWords({ status, body }: { status: number; body: Record<string, u
  * athlete, a gap just confirmed) reads the start days again; an empty one reads nothing.
  */
 export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
-  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number } | null>(null);
+  const [read, setRead] = useState<{ athleteId: string; reader: Reader | null; items: GapStartDay[] | null; visit: number; polling: boolean; number: number } | null>(null);
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
+  // Per gap, the first start-day read known to follow the definite answer to its last change (design section 3, item 2).
+  const [settledBy, setSettledBy] = useState<Record<string, number>>({});
+  /** The number of the last start-day read that landed. */
+  const landed = useRef(0);
   // Set once the session or the access behind the page is known to be gone: nothing is shown, read or sent after it.
   const [ended, setEnded] = useState<string | null>(null);
   const over = useRef(false);
@@ -196,8 +200,17 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
         readerId.current = reader.id;
         if (reader.tag) dropStartDayRecords(reader.tag);
       }
+      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
+      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
+      else if (items === 'refused') pending.current = false;
+      const polling = pending.current;
+      landed.current += 1;
+      const number = landed.current;
+      // Whatever closes a change that is pending in this read, only a later one can follow it.
+      const open = Array.isArray(items) ? items.filter((item) => item.change_pending).map((item) => [item.gap_id, number + 1]) : [];
+      if (open.length > 0) setSettledBy((all) => ({ ...all, ...Object.fromEntries(open) }));
       setRead((shown) => (check === 'done' && items === 'unread' && shown?.athleteId === forAthlete ? shown
-        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current }));
+        : { athleteId: forAthlete, reader, items: Array.isArray(items) ? items : null, visit: visit.current, polling, number }));
       const visitNow = visit.current;
       if (Array.isArray(items)) {
         const finished = items.filter((item) => !item.change_pending && checks.current.has(item.gap_id)).map((item) => item.gap_id);
@@ -225,9 +238,6 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
           }
         }
       }
-      // A failed read says nothing about a pending change, so it is asked again; a refusal ends the asking.
-      if (Array.isArray(items)) pending.current = items.some((item) => item.change_pending);
-      else if (items === 'refused') pending.current = false;
       if (pending.current && document.visibilityState !== 'hidden') {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void readNow(Math.min(wait * 2, PENDING_READ_MS.most)), wait);
@@ -242,6 +252,12 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
 
   const setSave = (gapId: string, state: SaveState) => {
     if (!gone()) setSaves((current) => ({ ...current, [gapId]: state }));
+  };
+  /** The change to this gap has its definite answer, and the last read that landed began after it. */
+  const setSettled = (gapId: string) => {
+    const number = landed.current;
+    // Never lower: that read may itself have found another change pending.
+    setSettledBy((all) => ({ ...all, [gapId]: Math.max(all[gapId] ?? 0, number) }));
   };
 
   /**
@@ -267,6 +283,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     // Without an applied change, the words are about whatever day the read brought back.
     const now = readBack?.find((entry) => entry.gap_id === gapId);
     const version = applied ?? (now && !now.change_pending ? now.start_day_version : undefined);
+    setSettled(gapId);
     setSave(gapId, readBack || away()
       ? { phase: 'done', message, version, visit: away() ? null : visit.current }
       : { phase: 'held', message: UNSETTLED, check: true });
@@ -383,8 +400,11 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     const known = items !== null && !now?.change_pending && visit.current === startedVisit;
     // Only on the visit it began in: after a return the change may have been sent again since.
     const waits = !known && Boolean(now?.change_pending) && visit.current === startedVisit && !running.current.has(gapId);
-    if (known) letGo();
-    else if (waits) checks.current.set(gapId, letGo);
+    if (known) {
+      letGo();
+      setSettled(gapId);
+    }
+    if (waits) checks.current.set(gapId, letGo);
     const next: SaveState = known
       ? { phase: 'done', message: '', version: now?.start_day_version, visit: visit.current }
       : { phase: 'held', message: waits ? PENDING : UNSETTLED, change, reader: maker, check: true };
@@ -429,10 +449,15 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
   return {
     items: current?.items ?? null,
     visit: current?.visit ?? null,
+    /** The read on screen, a new object each time one lands: GapResults.tsx reads after it. `polling`: the next is on its way. */
+    read: current,
+    /** Reads now; a read that fails leaves the days on screen. */
+    readAgain: () => readNow(undefined, 'done'),
     /** One line for the whole section, or null. */
     notice: ended ?? (current?.items === null ? 'The start days could not be read.' : null),
     cannotSave: !canMakeRequestId() ? NO_REQUEST_ID : reader === null ? CANNOT_SAVE : null,
     saves,
+    settledBy,
     save,
     sendAgain,
     checkStored,

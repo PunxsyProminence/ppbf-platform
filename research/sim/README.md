@@ -91,6 +91,34 @@ strict boundary) and none is ratified here. Twin modules: `wellness_trend.py`,
 Left out on purpose: the snapshot's `calculationKey` (a hash of the inputs) and
 `formulaVersion` (read from the registry); identity, not statistics.
 
+## Golden vectors written by the database suites (daily windows)
+
+`ppbf_sim/day_windows.py` turns dated check-ins, sessions, register days and rest marks into
+the rows the readers above take. In the app that step is SQL: `getWellnessWindows`
+(`wellnessTrend.ts`), `getWeeklySessionLoads` and `getWeeklyLoadCoverage`
+(`weeklySessionLoad.ts`). So the real queries write its golden files, on the disposable
+database those suites start:
+
+```sh
+cd apps/web
+PPBF_WRITE_GOLDEN=1 npm run test:migrations:wellness-trend        # golden/wellness_windows.json
+PPBF_WRITE_GOLDEN=1 npm run test:migrations:weekly-session-load   # golden/load_windows.json
+cd ../..
+python3 -m pytest research/sim
+```
+
+The cases sit on both sides of the 7, 28 and 35-day edges, the gym's midnight and both
+clock changes, and cover averages whose last digit plain division gets wrong, skipped answers, unrated and still-open sessions, register days and rest marks.
+Not copied: the organization filter and the `pilot.attendance_reconciled` view, whose answer
+(one status per athlete and day) the twin takes as input. These two files allow no tolerance:
+the twin must equal the SQL to the last bit.
+
+**What CI runs.** On a pull request the database suites run only when it is not a draft and it
+changes a path the classifier counts as a migration path (`isMigrationPath`,
+`scripts/ci-classify-paths.mjs`). `research/sim/` is not one. So a pull request that changes only
+the twin or a golden file gets the Python check against the committed file, not the SQL. Never edit
+these files by hand: regenerate them. The same commands without `PPBF_WRITE_GOLDEN=1` check them.
+
 ## Golden vectors, third file (item 7b, part 2)
 
 `golden/baseline_comparison_body_mass.json` holds vectors for
@@ -129,6 +157,13 @@ outcome adapter (`gapOutcome.ts`, D8) picks for Rule 7 on made-up 3-a-week serie
 `baselines_b`'s `exclude_trigger` variant. Written by
 `apps/web/src/server/pilot/gapOutcome.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alone.
+
+## Golden vectors, sixth file (lesson bar v2)
+
+`golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
+(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
 
 ## Known gaps
 
@@ -184,6 +219,13 @@ python -I research/sim/item8b.py report
 
 Seeds, candidates and the decision rule were fixed before any run in
 `results/item8b/PREREGISTRATION_8b.md`. Selected values are proposals; none is ratified here.
+
+## Lesson bar v2: NAP floor and trend ceiling for behaviour lessons
+
+`ppbf_sim/lesson_series.py` makes synthetic lessons as the engine reads them, `ppbf_sim/run_lesson.py` scores every
+candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson_bar.py` the command line (its header
+lists the commands; never CI). The rule, cells and seeds were fixed before any run in
+`results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
 ## Still to come
 
