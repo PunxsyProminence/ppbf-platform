@@ -16,7 +16,8 @@ Nor is the read before it (gapOutcomeResults.ts), so a caller that replays day b
 - take ``evaluationDay`` from the suggestion's own stamp, or None. It is never worked out from readings.
 
 A reading's day is ``YYYY-MM-DD``, as the app's read gives it. Instants are read too, from 2007 on, with
-seconds and at most three decimals; any other written on a real day is refused, though the app may read it.
+seconds and at most three decimals; any other written on a real day (24:00:00 too) is refused, though
+the app may read it.
 Give a complete ratification: a malformed one can raise, or answer otherwise than the app.
 """
 
@@ -81,7 +82,8 @@ def _gym_day_of(observed_at):
     written = _INSTANT.fullmatch(observed_at)
     if not written or not _is_day(written[1]):
         return None
-    if math.isnan(parse_ms(observed_at)):
+    # 24:00 is refused by name: Python 3.14 reads it and earlier versions do not (js_compat.parse_ms).
+    if "T24" in observed_at or math.isnan(parse_ms(observed_at)):
         raise ValueError(f"observedAt must be a day, or an instant with seconds and at most three decimals: {observed_at!r}")
     return gym_day(observed_at)
 
