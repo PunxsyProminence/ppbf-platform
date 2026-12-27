@@ -52,8 +52,10 @@ describe('failureCode: only a known name or code reaches the public log', () => 
   const found = (text: string, name: RegExp) => [...text.matchAll(name)].map((match) => match[1]);
 
   test('every guard of the ladder, and every refusal of the writer, the sweep and the target check, is known', () => {
+    const migrations = fs.readdirSync(path.resolve(__dirname, '../../../infra/azure')).filter((file) => /knowledge_ladder.*_migration\.sql$/.test(file));
+    expect(migrations.length).toBeGreaterThan(1);
     const names = [
-      ...found(read('../../../infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql'), /raise exception '([A-Z_]+)'/g),
+      ...migrations.flatMap((file) => found(read(`../../../infra/azure/${file}`), /raise exception '([A-Z_]+)'/g)),
       ...['knowledgeLadderWriter', 'knowledgeLadderSweep'].flatMap((file) => found(read(`../src/server/pilot/${file}.ts`), /KnowledgeLadderRefusal\('([A-Z_]+)'\)/g)),
       ...found(read('lib/postgres-write-target.mjs'), /new Error\('([A-Z_]+)'\)/g),
     ];
