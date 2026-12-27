@@ -14,11 +14,12 @@ Parity details that matter:
   agree within the golden file's tolerance, not to the bit. The credible interval and ``beta_quantile`` have a wider
   tolerance, because bisection stops at 1e-12: a last bit can move an end by about that much.
 * Where JavaScript gives Infinity and Python would raise (a division by zero in ``log_gamma``, a too large ``exp``),
-  ``_divide`` and ``_exp`` give Infinity too.
+  ``_divide`` and ``_exp`` give Infinity too. ``exp`` was seen to overflow only at prior masses above 1e17, and no
+  golden case reaches that.
 * A last bit in a log grows with the shape parameters. Against the TypeScript, ``probabilityAboveNullRate`` was once
-  1e-11 off at a prior mass of 10,000, and above about 1e12 one side can answer where the other refuses.
+  1e-11 off at a prior mass of 10,000, and above about 1e14 one side can answer where the other refuses.
 * The continued fraction gives up after 300 steps, as in the app, and the model then raises instead of answering.
-  For Beta(a, a) at 0.5 that starts near a = 183,500.
+  For Beta(a, a) at 0.5 the app refuses no whole a up to 100,000; from 104,265 some, from 200,000 almost all.
 * A prior pseudo-count below about 5.5e-17 makes ``log_gamma`` infinite when it is the whole shape parameter. The
   app then answers with an interval of no width, and so does the twin: such a K must not be read as an answer.
 
