@@ -1722,3 +1722,119 @@ describe('when the athlete goes', () => {
     )).toEqual({ code: '23514', constraint: 'pilot_behaviour_windows_append_only' });
   });
 });
+
+// ── Golden file for the simulation lane (research/sim/ppbf_sim/pattern_tiers.py, readings_for_evaluation) ──
+// Which reports the tier engine's read returns, step by step in made-up gyms, answered here by the real SQL. Regenerate after a
+// deliberate change to the read:  PPBF_WRITE_GOLDEN=1 npm run test:migrations:behaviour-sample-windows
+// then run `python3 -m pytest research/sim` and commit both.
+describe('golden steps for the simulation lane', () => {
+  const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/report_read.json');
+  const GYM = 'fake-gym-read';
+  const NEXT_GYM = 'fake-gym-read-2';
+  const LOW_GUARD = 'fake_low_guard';
+  const SQUARE_FEET = 'fake_square_feet';
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  /** One report; `chance` puts it in a window, else its episode is its own (a revision keeps its report's). */
+  const report = async (n: number, minute: number, o: {
+    gym?: string; athlete?: string; behaviour?: string; coach?: string; window?: number; windowGym?: string; chance?: number; revises?: number; episodeOf?: number;
+  } = {}) => {
+    const gym = o.gym ?? GYM;
+    await db.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, observation_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
+          attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, supersedes_observation_id)
+       values ($1, $2, $3, $4, $5, 'run:fake-run', 'context:session', 'controlled', 'occurrence', 'unresolved', 'uncertain', 'coach_tag', 'moderate', $6, 'coach', $7, $8)`,
+      [gym, id(n), o.athlete ?? 'fake-r1', o.behaviour ?? LOW_GUARD,
+        o.window ? writer.windowEpisodeId(o.windowGym ?? gym, id(o.window), o.chance!) : `ep:${id(o.episodeOf ?? n)}`,
+        o.coach ?? (gym === GYM ? 'fake-read-coach-1' : 'fake-read-coach-3'), `2026-05-04T22:${String(minute).padStart(2, '0')}:00.000Z`,
+        o.revises ? id(o.revises) : null],
+    );
+  };
+  const openWindow = (n: number, chances: number, gym = GYM, behaviour = LOW_GUARD) => db.query(
+    `insert into pilot.behaviour_observations_windows
+       (organization_id, window_id, athlete_id, behaviour_key, run_id, context_kind, context_id, task_constraint, chances, opened_by_account_id, opened_by_role)
+     values ($1, $2, 'fake-r1', $3, 'fake-run', 'context', 'session', 'controlled', $4, $5, 'coach')`,
+    [gym, id(n), behaviour, chances, gym === GYM ? 'fake-read-coach-1' : 'fake-read-coach-3']);
+
+  const STEPS: { id: string; covers: string; change: () => Promise<unknown> }[] = [
+    { id: 'plain', covers: 'oldest first, and by id at one instant; every athlete, one behaviour, one gym', change: async () => {
+      await report(3, 5); await report(2, 5, { athlete: 'fake-r2' }); await report(1, 9); await report(4, 1);
+      await report(5, 2, { behaviour: SQUARE_FEET }); await report(6, 3, { gym: NEXT_GYM });
+    } },
+    { id: 'revised', covers: 'a replaced report is not read, nor the middle of a chain of revisions', change: async () => {
+      await report(7, 5, { revises: 3, episodeOf: 3 }); await report(8, 1, { revises: 4, episodeOf: 4 }); await report(9, 1, { revises: 8, episodeOf: 4 });
+    } },
+    { id: 'open-window', covers: 'no tap of an open window is read, first chance to last, of either coach, revised or not', change: async () => {
+      await openWindow(101, 3);
+      await report(10, 20, { window: 101, chance: 1 }); await report(11, 20, { window: 101, chance: 1, coach: 'fake-read-coach-2' });
+      await report(19, 21, { window: 101, chance: 2 });
+      await report(12, 22, { window: 101, chance: 3 }); await report(13, 22, { window: 101, chance: 3, revises: 12 });
+    } },
+    { id: 'other-windows', covers: 'an open window hides only its own behaviour in its own gym, even from reports the writer would never file in it', change: async () => {
+      await openWindow(102, 2, GYM, SQUARE_FEET); await openWindow(103, 2, NEXT_GYM);
+      await report(14, 30, { window: 102, chance: 2, behaviour: SQUARE_FEET }); await report(15, 31, { window: 103, chance: 1, gym: NEXT_GYM });
+      await report(16, 32); await report(17, 33, { window: 102, chance: 1 }); await report(18, 34, { window: 103, chance: 2, windowGym: NEXT_GYM });
+    } },
+    { id: 'closed-window', covers: 'once closed, its taps are read; the other two stay open', change: () => db.query(
+      'update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [GYM, id(101)]) },
+    { id: 'purged', covers: 'the reports of a purged athlete are not read', change: async () => {
+      await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() where organization_id = $1 and athlete_id = 'fake-r2'`, [GYM]);
+      await db.query(`update pilot.behaviour_observations set athlete_id = $2, deidentified_at = now() where organization_id = $1 and athlete_id = 'fake-r2'`, [GYM, `anon_${id(1)}`]);
+    } },
+  ];
+
+  test('the committed golden file is what the tier engine\'s read returns', async () => {
+    for (const [gym, coaches, athletes] of [[GYM, ['fake-read-coach-1', 'fake-read-coach-2'], ['fake-r1', 'fake-r2']], [NEXT_GYM, ['fake-read-coach-3'], ['fake-r1']]] as const) {
+      await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fake Gym', 'active')`, [gym]);
+      for (const coach of coaches) {
+        await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [coach, gym]);
+        await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [coach, gym]);
+      }
+      await db.query(
+        `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at)
+         values ($1, 'fake-run', null, null, $2, current_date, 'in_progress', now())`, [gym, coaches[0]]);
+      for (const athlete of athletes) {
+        await db.query(
+          `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+           values ($1, $2, $2, '2000-01-01', '75', 'active', 'contact', true, $3, now(), now())`, [gym, athlete, coaches[0]]);
+        await db.query(
+          `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role) values ($1, 'fake-run', $2, $3, 'coach')`,
+          [gym, athlete, coaches[0]]);
+      }
+      for (const key of [LOW_GUARD, SQUARE_FEET]) {
+        await db.query(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Fake behaviour', 'SK-JAB-01', $3)`, [gym, key, coaches[0]]);
+      }
+    }
+    const steps: unknown[] = [];
+    for (const step of STEPS) {
+      await step.change();
+      const reports = (await db.query(
+        `select observation_id, organization_id, behaviour_key, episode_id, observed_at, supersedes_observation_id, deidentified_at is not null as deidentified
+           from pilot.behaviour_observations where organization_id = any($1) order by organization_id, observation_id`, [[GYM, NEXT_GYM]])).rows
+        .map((row) => [row.observation_id, row.organization_id, row.behaviour_key, row.episode_id, row.observed_at.toISOString(), row.supersedes_observation_id, row.deidentified]);
+      const opened = (await db.query(
+        `select organization_id, window_id, behaviour_key, chances, closed_at is not null as closed from pilot.behaviour_observations_windows
+          where organization_id = any($1) order by window_id`, [[GYM, NEXT_GYM]])).rows
+        .map((row) => ({ organization_id: row.organization_id, behaviour_key: row.behaviour_key, closed: row.closed,
+          episode_ids: Array.from({ length: row.chances }, (_, index) => writer.windowEpisodeId(row.organization_id, row.window_id, index + 1)) }));
+      const read = [];
+      for (const [gym, behaviour] of [[GYM, LOW_GUARD], [GYM, SQUARE_FEET], [NEXT_GYM, LOW_GUARD]]) {
+        read.push({ gym, behaviour, ids: (await writer.listBehaviourReadingsForEvaluation(gym, behaviour)).map((row) => row.observation_id) });
+      }
+      steps.push({ id: step.id, covers: step.covers, input: { reports, windows: opened }, expected: read });
+    }
+    const head = {
+      schema: 1,
+      sources: ['apps/web/src/server/pilot/behaviourObservations.ts'],
+      generatedBy: 'apps/web/src/server/pilot/behaviourSampleWindows.pg.test.ts',
+      note: 'Synthetic parity fixtures: made-up reports and windows as they stand after each step, and the ids the real read returns.',
+      reportFields: ['observation_id', 'organization_id', 'behaviour_key', 'episode_id', 'observed_at', 'supersedes_observation_id', 'deidentified'],
+    };
+    const text = `${JSON.stringify(head, null, 1).slice(0, -2)},\n "steps": [\n${steps.map((entry) => `  ${JSON.stringify(entry)}`).join(',\n')}\n ]\n}\n`;
+    const committed = fs.existsSync(GOLDEN_FILE) ? fs.readFileSync(GOLDEN_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
+    // Read before anything is written, and never written in CI, as readersGolden.test.ts does.
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) fs.writeFileSync(GOLDEN_FILE, text);
+    else expect(committed).toBe(text);
+  });
+});

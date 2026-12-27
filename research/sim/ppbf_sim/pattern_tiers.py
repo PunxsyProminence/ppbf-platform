@@ -5,7 +5,8 @@ Source of truth, under apps/web/src/server/pilot/patterns/: ``fromStore.ts``
 (``admitObservations``, ``detectVideoContradiction``, ``summarizeAttribution``), ``episodes.ts``
 (``collapseToEpisodes``), ``inference/reliability.ts`` (``assessPairCalibration``,
 ``applyOngoingDoubleCoding``) and ``tiers.ts`` (``evaluatePatternTiers``); and
-``lastClosedReviewPoint`` of knowledgeLadderWriter.ts. Copied step by step; see single_case.py for
+``lastClosedReviewPoint`` of knowledgeLadderWriter.ts; and ``readBehaviourReadingsForEvaluation`` of
+behaviourObservations.ts, held to the real SQL by behaviourSampleWindows.pg.test.ts. Copied step by step; see single_case.py for
 the twin rules. Readings and results keep the TypeScript's own key names.
 
 Not copied:
@@ -14,10 +15,9 @@ Not copied:
   minimum is refused, never cut. A caller that tries bars of its own must give only bars the app would accept;
 - ``placementReadings``, which only the held lesson path would pass;
 - the fields the tiers never read (task constraint, fatigue context, the source's reference id);
-- the database read before all this (behaviourObservations.ts), which leaves out revised and
-  de-identified reports and taps of a sampled window still open. The caller leaves them out. A
-  revision keeps the time of the report it revises, so ``as_of`` does not hide it: a caller that
-  replays day by day must hold back each revision until the day it was written.
+- when a report was written. ``readings_for_evaluation`` answers for the rows it is given, as they
+  stand. A revision keeps the time of the report it revises, so ``as_of`` does not hide it: a caller
+  that replays day by day must hold back each revision until the day it was written.
 
 Ids: readings at one instant are ordered by id, here by code point and in the app by
 ``localeCompare``. Use uuids, or zero-padded lower-case letters, digits and hyphens. Other ids
@@ -522,8 +522,28 @@ def evaluate_pattern_tiers(organization_id, athlete_id, behaviour_key, observati
     }
 
 
+# ── behaviourObservations.ts ──
+def readings_for_evaluation(reports, windows, organization_id, behaviour_key) -> list:
+    """The stored reports the app reads for one behaviour of one gym, oldest first.
+
+    Left out: a report another one replaces, a de-identified report, and every tap of a sampled window
+    still open. A report has the stored columns and ``deidentified``; a window has ``organization_id``,
+    ``behaviour_key``, ``closed`` and ``episode_ids``, one for each of its chances. Times are written
+    in one form, whole UTC instants to the millisecond, so they sort as text.
+    """
+    gym = [r for r in reports if r["organization_id"] == organization_id]
+    replaced = {r["supersedes_observation_id"] for r in gym}
+    hidden = {episode for w in windows if w["organization_id"] == organization_id and w["behaviour_key"] == behaviour_key
+              and not w["closed"] for episode in w["episode_ids"]}
+    return sorted((r for r in gym if r["behaviour_key"] == behaviour_key and not r["deidentified"]
+                   and r["episode_id"] not in hidden and r["observation_id"] not in replaced),
+                  key=lambda r: (r["observed_at"], r["observation_id"]))
+
+
 # ── fromStore.ts ──
 def observation_from_stored(row) -> dict:
+    if row["polarity"] not in ("occurrence", "counterexample"):  # the database's own check
+        raise ValueError(f"polarity must be occurrence or counterexample: {row['polarity']!r}")
     ms = _ms(row["observed_at"])
     if math.isnan(ms) and row["observed_at"][:4].isdecimal():
         raise ValueError(f"observed_at must be a full ISO instant to the millisecond: {row['observed_at']!r}")
