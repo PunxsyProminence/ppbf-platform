@@ -195,6 +195,8 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 - **Null adds no blocker only when the raw answers raise `OUTCOME_UNRESOLVED`. Otherwise null blocks by itself.** The raw answers are optional in the engine's type, so a null state with no answers would otherwise pass unreviewed. The next item needs a test for that input.
 - **A null state is not a missing review.** The result's `outcomeMatchState` is already null when there is no review at all, so a screen must read the blockers to tell the two apart.
 
+**Built since** (lane ALGO-LESSON-BAR-IN-FORCE): `matchStateFromReview` and `lessonOutcomeFromReview` in `pilot/lessonPolicyConverter.ts`; the null state in `pilot/patterns/lessons.ts` (`LessonOutcomeReview`, not `types.ts`), where null always raises `OUTCOME_UNRESOLVED`, so a null state with no answers blocks too. `readLessonLedgerInputs` returns the mapped outcome. Nothing calls it outside tests yet.
+
 All 30 combinations, with the blockers the engine returned when I ran each one (for "none" I passed `match`, which adds no blocker):
 
 | hypothesis | performance | match state | outcome blockers | |
