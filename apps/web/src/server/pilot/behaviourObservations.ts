@@ -252,20 +252,33 @@ async function exists(client: PoolClient, sql: string, params: unknown[]): Promi
  * is about an athlete a coach marked present on that run
  * (pilot.session_run_athletes, mark not taken back): a report of a child who
  * was not there is not evidence of what they did there.
+ *
+ * WHILE THE CLASS RUNS (SWEEP-RACE-1; Overwatch 8093955153 Q1 A). forWrite is
+ * the report writer's: the run is held (for share) until the report commits,
+ * and an ended run is refused. A settle, the coach's or the idle sweep's,
+ * waits for this report and then sees it, or this report waits for the settle.
+ * LOCK ORDER: the run, the mark, the window, the episode. A caller that only
+ * asks (reportPlaceFor) does not hold the run: opening a window asks about a
+ * second run, and two runs held in no fixed order could deadlock.
  */
 async function sessionFor(
   client: PoolClient,
   organizationId: string,
   session: SessionRef,
   athleteId: string,
+  { forWrite }: { forWrite: boolean },
 ): Promise<{ sessionKey: string; run: { scriptId: string | null } | null }> {
   if ('runId' in session) {
     const runId = plainId(session.runId, 'session run');
-    const run = await client.query<{ script_id: string | null }>(
-      'select script_id from pilot.session_script_runs where organization_id = $1 and run_id = $2',
+    // Held from here in a write: nothing before the commit may call a reader that sweeps idle runs
+    // (sessionScriptRuns.ts closeIdleSessionRuns), which waits for this row on its own connection.
+    const run = await client.query<{ script_id: string | null; run_state: string | null }>(
+      `select script_id, run_state from pilot.session_script_runs
+        where organization_id = $1 and run_id = $2${forWrite ? ' for share' : ''}`,
       [organizationId, runId],
     );
     if (run.rows.length === 0) throw new ValidationError('That session run is not in this gym.');
+    if (forWrite && run.rows[0].run_state !== 'in_progress') throw new ValidationError('That session run has ended.');
     // The mark is held (for share) until this report commits: a mark taken
     // back at the same moment waits, so it cannot pass a report for a child
     // it has just recorded as not there.
@@ -378,7 +391,7 @@ export async function reportPlaceFor(
   client: PoolClient,
   input: { organizationId: string; athleteId: string; session: SessionRef; context: ContextRef },
 ): Promise<{ sessionKey: string; taskContextKey: string }> {
-  const { sessionKey, run } = await sessionFor(client, input.organizationId, input.session, input.athleteId);
+  const { sessionKey, run } = await sessionFor(client, input.organizationId, input.session, input.athleteId, { forWrite: false });
   return { sessionKey, taskContextKey: await contextKeyFor(client, input.organizationId, input.context, run) };
 }
 
@@ -510,7 +523,9 @@ export async function recordBehaviourObservation(
 
   try {
     return await withTransaction(async (client) => {
-      const { sessionKey, run } = await sessionFor(client, input.organizationId, input.session, input.athleteId);
+      // READ COMMITTED, set and not assumed: a report that waited on the run's lock reads it as it now stands.
+      await client.query('set transaction isolation level read committed');
+      const { sessionKey, run } = await sessionFor(client, input.organizationId, input.session, input.athleteId, { forWrite: true });
       const taskContextKey = await contextKeyFor(client, input.organizationId, input.context, run);
       const { episodeId, momentAt } = await episodeFor(client, input);
       // A report of a moment already on record keeps that moment's time, so a

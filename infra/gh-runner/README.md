@@ -144,6 +144,8 @@ Switched to the launch pattern, with the same switch.
 - `seed-reference-data`: the launch waits for `seed-validate`, so a refused target, phrase or package starts no runner, and `seed` waits for both. The file's top level grants no `id-token`, so the launch carries `seed`'s own `permissions:` block. Its route also checks `confirm_target`.
 - `release-one-approval`: the launch waits for `staging`, as `deploy-production.yml`'s waits for `guard`, and `production` waits for both. `staging` stays on GitHub's runner: it needs the three-job split before it can move (App Overwatch, Q2 A on #2562).
 
+**Lane ALGO-LADDER-CALLER, PR 2:** `knowledge-ladder-save`, a nightly sweep written with the launch from the start, a copy of `session-autoclose.yml`'s. The allow-list is baked into the runner image, so with the switch on, the job is refused until the image is rebuilt and rolled.
+
 | Workflow | Job | Launch copied from |
 |---|---|---|
 | `apply-library-rights.yml` | `apply` | `cleanup-audit-test-records.yml` |
@@ -160,6 +162,7 @@ Switched to the launch pattern, with the same switch.
 | `check-database.yml` | `check` | `session-token-cleanup.yml` |
 | `retention-cleanup.yml` | `sweep` | `session-token-cleanup.yml` |
 | `session-autoclose.yml` | `sweep` | `session-token-cleanup.yml` |
+| `knowledge-ladder-save.yml` | `sweep` | `session-autoclose.yml` |
 | `run-checks.yml` | `check` | `session-token-cleanup.yml`, plus `if:` |
 | `seed-reference-data.yml` | `seed` | `cleanup-audit-test-records.yml`, plus `needs: seed-validate` and `permissions:` |
 | `release-one-approval.yml` | `production` | `deploy-production.yml` (`needs: staging`) |

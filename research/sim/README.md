@@ -16,7 +16,8 @@ SHADOW algorithm lane; the plan is section 8 of the lane's consolidated file
 - **Nothing here changes the app.** Simulation results become proposals with
   their numbers and uncertainty; thresholds change only by ratified policy.
 - **Fixture values are not policy.** Policy and rule values in the golden
-  vectors are chosen to hit branches and boundaries. None is a ratified number.
+  vectors are chosen to hit branches and boundaries. None is a ratified number,
+  except the approved bars that a golden suite imports from the app and names as approved.
 
 ## Golden vectors
 
@@ -161,9 +162,79 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 ## Golden vectors, sixth file (lesson bar v2)
 
 `golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
-(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+(`evaluatePatternTiers`, from the counting code of `pattern_tiers.py`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
+
+## Golden vectors for the pattern tiers (Track A of the replay)
+
+`ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
+which readings count, which coach pairs are calibrated, and what each tier still needs
+(`patterns/fromStore.ts`, `evidence.ts`, `episodes.ts`, `inference/reliability.ts`, `tiers.ts`), with
+the review point of `knowledgeLadderWriter.ts`. `golden/pattern_tiers.json` holds the vectors, one
+case to a line, and allows no tolerance. Regenerate, then run the Python tests:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/patterns/patternTiersGolden
+```
+
+The module's docstring lists what is not copied and what a caller must give it. Two rules matter most:
+fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
+tier when two readings share an instant), and times are full ISO instants to the millisecond.
+
+`readings_for_evaluation` in the same module is the read before it: which stored reports count at all
+(`readBehaviourReadingsForEvaluation` in `behaviourObservations.ts`). `golden/report_read.json` holds two
+made-up gyms' steps, answered by the real SQL on the disposable database:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npm run test:migrations:behaviour-sample-windows
+```
+
+As for the daily windows, CI does not run that suite when only the twin or this file changes.
+
+## Golden vectors for the ladder (Track A of the replay)
+
+`ppbf_sim/ladder.py` is what the app saves of a standing and which saved standing counts
+(`knowledgeLadderWriter.ts`, `knowledgeLadderReader.ts`). The database's own rule (D23) states the same
+conditions; its suite is `knowledgeLadder.pg.test.ts`, and this file does not test it apart.
+`golden/ladder.json` holds one made-up gym's steps in order. The real writer and reader produce it on
+the disposable database, so regenerating it needs that suite:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npm run test:migrations:knowledge-ladder-writer
+```
+
+As for the daily windows, CI does not run that suite when only the twin or this file changes.
+Both switches are off in the app by default, and lesson rows are refused, so the twin has none.
+
+## Golden vectors for the gap outcome (Track B of the replay)
+
+`ppbf_sim/gap_outcome.py` is `assessGapOutcome` with the approved v2 bar behind it: which check-ins
+stand before and after a delivery, and what ruling C may say about them. `read_load_waiting` in
+`ppbf_sim/load_jumps.py` is `readLoadWaiting`. `golden/gap_outcome.json` holds the vectors, one case to
+a line, and allows no tolerance. The ratification records in it are fixtures: nothing here ratifies a bar.
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/gapOutcomeGolden
+```
+
+Not copied: the gate that refuses anything but plain JSON data, the exact match of the bar's cited sources, and
+the read before it. The caller leaves out check-ins after the review day; the module's docstring has the full list.
+
+## Golden vectors for the recurrence model (item 8, run (e))
+
+`golden/recurrence.json` holds vectors for `assessRecurrence` (`patterns/inference/recurrence.ts`: the Beta posterior
+with a gym prior, its credible interval and the sequential test), the functions of `beta.ts` under it, and every refusal
+of `assertPatternInferencePolicy` (`policy.ts`). Written by
+`apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. On the golden cases numbers match within
+1e-12, and the interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at 1e-12;
+one case with shapes of 190,000 has 1e-7. That is what was tested, not a general guarantee: a last bit in a log grows
+with the size of the posterior, prior pseudo-counts and trials together. Use the twin up to about 1,000 of the two
+together; `recurrence.py` says what happens beyond. The verdict counts a boundary as reached within `TIE_BAND` (1e-9,
+times the boundary where that is above 1), in the app and in the twin, so an exact tie does not hang on the last bit of
+a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
+library or is retired is open (OD-2026-12-20-004, D1).
 
 ## Known gaps
 
@@ -227,6 +298,46 @@ candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson
 lists the commands; never CI). The rule, cells and seeds were fixed before any run in
 `results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
+The study ran once, in December 2026. `lesson_bar_tables.py` builds `results/lesson_bar_v2/tables.md` from its files, and
+`docs/current/SHADOW_LESSON_BAR_V2.md` says what they mean and which commits to re-run it from: the runner refuses once
+`ppbf_sim/` has changed.
+
+## Item 8c: the wellness flag and its variants
+
+`ppbf_sim/day_series.py` makes check-ins on random days; `ppbf_sim/run_c.py` scores 45 settings of the wellness flag
+at once (today's rule and 44 variants), compared with the twin on every row it reads; `ppbf_sim/report_8c.py` holds the
+pre-registered rule, the check of a result file and the tables. Commands (never CI):
+
+```sh
+python -I research/sim/item8c.py benchmark --processes 1,6,12
+python -I research/sim/item8c.py explore --processes 12
+python -I research/sim/item8c.py select
+python -I research/sim/item8c.py confirm --processes 12   # once, after exploration.json and selection.json are committed
+python -I research/sim/item8c.py report
+```
+
+Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
+proposal; nothing is switched on here.
+
+## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
+
+`ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
+wellness down) and Rule 6; `ppbf_sim/report_8d.py` writes the tables. It describes today's rule and proposes nothing.
+
+```sh
+python -I research/sim/item8d.py benchmark --processes 1,6,12
+python -I research/sim/item8d.py explore --processes 12
+python -I research/sim/item8d.py confirm --processes 12   # once, after exploration.json is committed
+python -I research/sim/item8d.py report
+python -I research/sim/item8d.py ruling-c                 # no simulation: a table from item 8b's committed file
+```
+
+Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
+pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
+make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
 ## Still to come
 
-Later parts of item 8, including Buhlmann k recovery.
+Buhlmann k recovery, the last part of item 8.
