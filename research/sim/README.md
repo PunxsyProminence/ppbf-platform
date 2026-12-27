@@ -354,3 +354,25 @@ exploration and the hold-out, after the pilot it discloses.
 **For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
 command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
 changed. So make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
+## The replay: a made-up gym, day by day
+
+One command runs a made-up gym of 12 scripted athletes for 112 days through the twins of the app's
+joined decision makers, as far as each step goes today: taps to pattern tier to ladder, and check-ins and load to suggestion to
+what the energy check-ins did before and after the work. The lesson step is shown as held.
+
+```sh
+python -I research/sim/replay.py              # the full replay
+python -I research/sim/replay.py --tiny       # a small check in a temporary folder
+python -I research/sim/replay.py benchmark    # how long the full replay would take
+```
+
+It needs Python with `pytest`. It refuses if code here has uncommitted changes, then runs the parity suite. It writes `results/replay/`: `summary.md` (the page to read),
+`trace.csv` (one row per athlete, step and day) and `summary.json`.
+
+- `ppbf_sim/replay_gym.py` makes the records; `replay_run.py` replays them; `replay_report.py` writes the files.
+- `ppbf_sim/replay_check.py` is a plain counter that calls no twin. It says whether the records
+  allowed an answer that day, except where there is nothing to judge (the lesson step, no gap to follow, or a load card kept quiet by an open recovery gap).
+  For the gap outcome it counts readings and does not check the verdict. An answer it does not support, or a silence it cannot explain, is an alarm.
+- Scripts, expectations, seeds and design calls: `results/replay/PREREGISTRATION.md`, committed before the run.
+- From day 15 the replay **assumes** three approved bars are ratified: fault pattern, coach check and gap outcome. The lesson bar stays held. Every page says so.

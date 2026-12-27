@@ -71,6 +71,69 @@ describe('the production registry', () => {
     ]);
     expect(open(APPROVED_LESSON_POLICY_SETS, 'sets')).toEqual([]);
   });
+  // Refused before anything is compared (#3013 comment 8129310674), whichever way the value would have moved.
+  type Loose = Record<string, unknown>;
+  const NOT_PLAIN = { state: 'refused', reasons: ['NOT_PLAIN_DATA'], missingFields: [] };
+  const given = () => ({
+    policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+    ...(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2),
+  });
+  const PLACES: [string, (input: ReturnType<typeof given>) => unknown, string, unknown][] = [
+    ['the version', (input) => input, 'policyVersion', '2'],
+    ['the bar itself', (input) => input, 'bar', {}],
+    ['one of the bar\'s numbers', (input) => input.bar, 'baselinePoints', 6],
+    ['a number deep in the bar', (input) => input.bar.effectRule, 'alpha', 0.1],
+    ['an engine field', (input) => input.engineFields, 'minimumNonoverlap', 0.9],
+  ];
+
+  it.each(PLACES)('refuses a getter for %s without running it: right then wrong, wrong then right, or always right', (_label, at, key, wrong) => {
+    expect(convertLessonBar(given()).state).toBe('converted');
+    for (const first of ['right', 'wrong'] as const) {
+      // The switch comes after n reads, for every n up to past the converter's last read; at 40 it never comes.
+      for (let n = 0; n <= 40; n += 1) {
+        const input = given();
+        const holder = at(input) as Loose;
+        const right = holder[key];
+        let reads = 0;
+        Object.defineProperty(holder, key, { enumerable: true, get: () => { reads += 1; return (reads <= n) === (first === 'right') ? right : wrong; } });
+        expect(convertLessonBar(input)).toEqual(NOT_PLAIN);
+        expect(reads).toBe(0);
+      }
+    }
+  });
+
+  it('refuses a proxy anywhere, one that answers truly too, and any other value that is not plain JSON data', () => {
+    const swap = (change: (input: Loose) => void) => { const input = given() as unknown as Loose; change(input); return input as never; };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const hidden = given();
+    Object.defineProperty(hidden.engineFields, 'minimumNonoverlap', { enumerable: false });
+    for (const input of [
+      new Proxy(given(), {}),
+      swap((all) => { all.bar = new Proxy(all.bar as object, {}); }),
+      swap((all) => { all.engineFields = new Proxy(all.engineFields as object, {}); }),
+      swap((all) => { (all.engineFields as Loose).acceptedMatchStates = new Proxy(['match'], {}); }),
+      proxy as never,
+      hidden,
+      Object.assign(Object.create({ inherited: true }) as object, given()) as never,
+      swap((all) => { all.ratifiedAt = new Date('2026-12-28T09:30:00.000Z'); }),
+      swap((all) => { all.engineFields = undefined; }),
+    ]) expect(convertLessonBar(input)).toEqual(NOT_PLAIN);
+  });
+
+  it('what it returns is frozen at every depth', () => {
+    const conversion = convertLessonBar({
+      policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+      // As read from the database: nothing in it frozen.
+      ...(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2),
+    });
+    const open = (value: unknown, path: string): string[] => (value && typeof value === 'object' ? [
+      ...(Object.isFrozen(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${path}.${key}`)),
+    ] : []);
+    expect(conversion.state).toBe('converted');
+    expect(open(conversion, 'conversion')).toEqual([]);
+  });
+
   it('the public converter ignores any fixture set: it reads the frozen registry', () => {
     approve(ratified());
     expect(convertLessonBarWith(ratified(), fixtureSets).state).toBe('converted');
@@ -114,7 +177,14 @@ describe('convertLessonBar', () => {
       .toEqual({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [] });
   });
 
+  it('refuses the v2 set with another retention window, named by the bar it disagrees with', () => {
+    expect(convertLessonBar(v2({ engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, retentionWindowDays: 2 } })))
+      .toMatchObject({ state: 'refused', reasons: ['RETENTION_WINDOW_DISAGREES_WITH_DELAYED_PROBE'] });
+  });
+
   it('refuses the v2 fields on any other bar', () => {
+    const effectRule = { ...APPROVED_ATHLETE_LESSON_V1.effectRule, shiftSd: 0.2 };
+    expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, effectRule } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
     expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, afterPoints: 6 } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
   });
 
@@ -127,7 +197,8 @@ describe('convertLessonBar', () => {
   });
 
   it('refuses a bar that fails the ratification validator (labels, weeks, method)', () => {
-    const noLabels = { ...APPROVED_ATHLETE_LESSON_V1, labels: undefined } as never;
+    const noLabels = { ...APPROVED_ATHLETE_LESSON_V1 } as never;
+    delete (noLabels as { labels?: unknown }).labels;
     const badWeeks = { ...APPROVED_ATHLETE_LESSON_V1, followUpWeeks: [4, 1] };
     const badMethod = { ...APPROVED_ATHLETE_LESSON_V1, effectRule: { ...APPROVED_ATHLETE_LESSON_V1.effectRule, method: 'x' } } as never;
     const extra = { ...APPROVED_ATHLETE_LESSON_V1, surprise: 1 } as never;
@@ -177,8 +248,10 @@ describe('convertLessonBar', () => {
   });
 
   it('the approved v1 bar alone is refused, naming all six missing fields', () => {
-    for (const engineFields of [undefined, null, {}]) {
-      const result = convert(ratified({ engineFields }));
+    const without: RatifiedLessonBar = { ...ratified() };
+    delete (without as { engineFields?: unknown }).engineFields;
+    for (const input of [without, ratified({ engineFields: null }), ratified({ engineFields: {} })]) {
+      const result = convert(input);
       expect(result).toMatchObject({ state: 'refused' });
       if (result.state !== 'refused') return;
       expect(result.missingFields).toEqual([
