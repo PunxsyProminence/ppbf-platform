@@ -276,7 +276,9 @@ The table's own check refuses the four marked rows (`intervention_evidence_migra
 
 ## 8. The exact set the code would add
 
-One entry in `APPROVED_LESSON_POLICY_SETS` (`pilot/lessonPolicyConverter.ts:71`), in the shape of `ApprovedLessonPolicySet` (`:58-61`). The bar is the approved v1 bar, unchanged. **This document does not add it.**
+One entry in `APPROVED_LESSON_POLICY_SETS` (`pilot/lessonPolicyConverter.ts:71`), in the shape of `ApprovedLessonPolicySet` (`:58-61`). The bar is the approved v1 bar, unchanged. **This document does not add it.** Built since, in `pilot/lessonPolicyApprovedV2.ts`, after OD-2026-12-27-006. Nothing is in force until an organization admin ratifies it.
+
+Where each field comes from, as that entry records it: `minimumTransferContexts` 1 is derived from P3's default of 2 settings (the trained one plus one more), not from the engine's own minimum; `retentionWindowDays` and `minimumRetentionObservations` come from the v1 bar; `['match']` is the strictest choice; 0.96 and 0.2 are the pre-registered selection, confirmed once on the hold-out.
 
 ```ts
 {

@@ -38,6 +38,8 @@ D4(a): suggestion outcomes share test C but not the behaviour-specific transfer 
 
 ## 3. The four fields: proposed values for a v2 bar (none ratified)
 
+Since approved as part of the v2 set (OD-2026-12-27-006), with the values proposed here. That entry derives 3c's 1 from P3, not from the engine's floor.
+
 ### 3a. `retentionWindowDays`: propose 1 (derived, not new)
 
 The approved bar already says a delayed probe comes at least 24 hours after (`delayedProbe.minimumHours: 24`), and the engine measures retention from the lesson's end (`retentionFromMs`, `lessons.ts:287`). 24 hours is 1 day, so the converter sets `retentionWindowDays = minimumHours / 24` when `minimumHours` is a whole multiple of 24, and abstains otherwise. The bar's validator accepts any whole number of hours (at least 1) but the engine's field is days; a 36-hour bar would give 1.5, and rounding either way would change what Jason approved (review lane B). This adds no number.
