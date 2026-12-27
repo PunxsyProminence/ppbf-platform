@@ -1,6 +1,6 @@
 # SHADOW lesson bar v2: two proposed values, two decisions, one frozen set (design only)
 
-**Status: PROPOSED. Nothing is approved, nothing is in force, and no app code changed.** This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. Until a set is approved in code and an organization admin ratifies it, every lesson conversion is refused.
+**Status: PROPOSED. Nothing is approved, nothing is in force, and no app code changed when it was written.** Later items have since built the checks in section 6. This is item 13 of the build order in `SHADOW_INTEGRATION_AUDIT_2026-12-24.md`, with the calls items 15 and 16 wait for. D2 (`OWNER_DECISIONS.md:943`) lets the lesson bar's NAP floor and baseline-trend ceiling come only from a simulation of the combined verdict, reviewed independently. Until a set is approved in code and an organization admin ratifies it, every lesson conversion is refused.
 
 Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/results/lesson_bar_v2/`. Lines were read on main at `a8a908f9`. INFERRED and UNVERIFIED are marked. **All data is synthetic.**
 
@@ -166,7 +166,47 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 **Limits.**
 - The runs compare one recording standard before with another after. They did not test mixed groups of coaches, so they support keeping the field, not this exact rule. A looser rule needs its own run first.
 - The check misses the same coaches doing different shares of the sessions.
-- No source I read defines "timing", so that half cannot be checked today. This document does not invent a rule for it.
+- "Timing" had no definition when this was written. It has one now, below.
+
+**The same timing (TIMING-4).** App Overwatch's answer on #3013 (comment 8122053666, replacing part of 8121569981), an AI call two reviewers agreed on under OD-2026-12-20-003. It is built in `pilot/patterns/lessons.ts` (`seriesTimingBlockers`). "The same timing" means the same time of day:
+- **What it compares:** every reading that makes up the two series, by the gym's clock time of its `observedAt`, to the second.
+- **(a) Same half of the day:** all the readings, before and after, are before 12:00, or all are at or after it.
+- **(b2) Medians:** the median clock time of the readings after the lesson falls within the clock times of those before it, from the earliest to the latest, both included, and the median of those before falls within those after. For an even count the median is the mean of the two middle times, not rounded.
+- **If either fails,** the lesson abstains with `SERIES_TIMING_DIFFERS`. If a side has no reading, or a time cannot be read, it abstains with `SERIES_TIMING_UNDEFINED`.
+
+**What informed it:** What Works Clearinghouse (2022), handbook 5.0, p. 108, Standard 4, as ChatGPT quoted it in 8121569981: "In terms of timing, the major concern is whether the data collection takes place at a different time of day between conditions". This lane could not open the handbook, so the wording and the page are UNVERIFIED here. How often an athlete is coded each week is not timing; that stays with section 9, point 3.
+
+**How often it is wrong,** from App Overwatch's comment (two runs of 200,000 made-up lessons each, clock times uniform over a one-hour class). This lane's own run of the first table agrees to within 0.2 points:
+
+| readings before / after | lessons with unchanged timing that abstain |
+|---|---|
+| 5 / 5 | 28.5% |
+| 10 / 10 | 3.2% |
+| 15 / 15 | 0.4% |
+| 24 / 5 | 9.1% |
+| 24 / 10 | 0.8% |
+
+| real shift, 15 readings on each side | passes wrongly |
+|---|---|
+| start of class before, end of class after | 0% |
+| minutes 0 to 40 before, 30 to 60 after | 0.06% to 0.08% |
+| a shift that half overlaps | about 13%, the accepted limit |
+
+**Limits of the timing rule:**
+- It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
+- It shows that each side's median falls within the other's observed window. It does not show equal spreads of times, or equal conditions inside a session.
+- A wide baseline can pass a narrow time after it only if its own median falls inside that narrow time.
+- The rates above take every reading as its own draw over the hour, but a session's readings may sit close together. At the bar's minimum of 5 sessions a side, 15% to 22% of unchanged lessons abstain when each session's readings are bunched, against 3% or less when they are spread over the class (table below); with one reading a session it is the 28.5% above. App Overwatch accepted this as a limit in the safe direction (#3013 comment 8122290124).
+- An attempt two coaches disagreed on adds nothing to either rate, but its clock times still count here.
+- Classes that cross noon always abstain, which is the safe direction.
+
+Share of unchanged lessons that abstain when a session has several readings (the relay's made-up runs, #3013 comment 8122128241, section 2):
+
+| sessions before / after | 2 to 10 readings a session, inside one 10-minute block | 2 to 10 readings a session, spread over the class |
+|---|---|---|
+| 5 / 5 | 15% to 22% | 3% at 2 a session, under 0.1% at 4 or more |
+| 24 / 5 | 4% to 6% | under 0.5% |
+| 24 / 10 | 0.15% to 0.4% | at most 10 in 200,000 |
 
 ## 7. Decision d2: the match state comes from the coach's ledger review
 
@@ -259,7 +299,7 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 1. **The baseline.** Hand the engine every session in the 84 days counted back from the last session before the lesson, and no older one. `pilot/patterns/lessons.ts` applies no window itself. The values were not tested with any other baseline.
 2. **One look, fixed beforehand, at 5 to 10 after points.** A lesson is judged once, not after every session. Nothing is claimed past 10. Which look is not decided here.
 3. **The range tested.** A lesson that starts more than 8 sessions after the tier was first reached abstains until a run covers it. So does an athlete coded 3 or more times a week.
-4. **The coach check** (section 6).
+4. **The coach and timing check** (section 6).
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
 
@@ -269,7 +309,7 @@ Adding the set, ratifying it in the app and lifting the holds stay separate step
 
 **Reviews.** The code and the pre-registration were reviewed before any run by two Claude reviewers with fresh context, then by App Overwatch's Claude reviewer and ChatGPT (#3091, comments 8107106338 and 8107190649, both SHIP). The same two fresh-context reviewers then recomputed the results from the raw tallies, redrew five full cells to identical counts, and checked the citations and both decisions; after fixes both said SHIP. App Overwatch's and ChatGPT's reviews are on the pull request that adds this document (#3103). The calls are not final until those reviewers agree.
 
-**Published sources: none opened by me, so nothing here rests on them.** This container's network refuses `ies.ed.gov` and `pmc.ncbi.nlm.nih.gov`. What each says about phase length, baseline trend, NAP or a change of observers is UNVERIFIED here:
+**Published sources: none opened by me, so nothing here rests on them, except that the timing rule in section 6 was informed by one, as quoted to this lane.** This container's network refuses `ies.ed.gov` and `pmc.ncbi.nlm.nih.gov`. What each says about phase length, baseline trend, NAP, timing or a change of observers is UNVERIFIED here:
 - What Works Clearinghouse (2022), Procedures and Standards Handbook 5.0, chapter VI
 - Kratochwill et al. (2010), Single-case designs technical documentation
 - Fisher, Kelley and Lomas (2003), JABA 36(3), 387-406
@@ -293,13 +333,13 @@ Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for
 >
 > **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being first reached. Tested at 2 coded sessions a week; 3 or more a week is not supported. Outside these conditions the lesson abstains.
 >
-> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
+> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "The same timing" is TIMING-4, the same time of day (section 6 of the design). **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
 >
 > **Evidence:** `docs/current/SHADOW_LESSON_BAR_V2.md` and `research/sim/results/lesson_bar_v2/`. Pre-registered in #3091 before any run; hold-out run once and confirmed: worst no-effect cell 4.46%, 95% upper bound 4.66%, power 32.0% at lags 5 and 8. Synthetic data. The values fail with a true start level of 0.85 (7.0%) or a trend of 0.1 SD a session (11.1%).
 >
 > **Options recorded:** 0.98 / 0.6 also held, with 29.4% power and 2.4% of baselines unstable instead of 20.7%. d1: drop the field, or keep it unchecked. d2: a decision's outcome.
 >
-> **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, the meaning of "timing", which look a lesson is judged at, or use of these values for anything but behaviour lessons.
+> **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, which look a lesson is judged at, or use of these values for anything but behaviour lessons.
 >
 > **Status:** recorded [date] by PR.
 >
