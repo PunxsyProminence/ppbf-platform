@@ -16,7 +16,8 @@ SHADOW algorithm lane; the plan is section 8 of the lane's consolidated file
 - **Nothing here changes the app.** Simulation results become proposals with
   their numbers and uncertainty; thresholds change only by ratified policy.
 - **Fixture values are not policy.** Policy and rule values in the golden
-  vectors are chosen to hit branches and boundaries. None is a ratified number.
+  vectors are chosen to hit branches and boundaries. None is a ratified number,
+  except the approved bars that a golden suite imports from the app and names as approved.
 
 ## Golden vectors
 
@@ -161,9 +162,25 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 ## Golden vectors, sixth file (lesson bar v2)
 
 `golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
-(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+(`evaluatePatternTiers`, from the counting code of `pattern_tiers.py`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
+
+## Golden vectors for the pattern tiers (Track A of the replay)
+
+`ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
+which readings count, which coach pairs are calibrated, and what each tier still needs
+(`patterns/fromStore.ts`, `evidence.ts`, `episodes.ts`, `inference/reliability.ts`, `tiers.ts`), with
+the review point of `knowledgeLadderWriter.ts`. `golden/pattern_tiers.json` holds the vectors, one
+case to a line, and allows no tolerance. Regenerate, then run the Python tests:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/patterns/patternTiersGolden
+```
+
+The module's docstring lists what is not copied and what a caller must give it. Two rules matter most:
+fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
+tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
 ## Known gaps
 
