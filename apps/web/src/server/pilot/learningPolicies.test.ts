@@ -470,6 +470,10 @@ describe('the lesson bar: only the approved v2 set can be put in force', () => {
     ratifiedByAccountId: 'account-fixture', ratifiedByRole: 'organization_admin',
   });
   type Loose = { bar: Record<string, unknown>; engineFields: Record<string, unknown> };
+  let getterRuns = 0;
+  const flip = (holder: Record<string, unknown>, key: string, first: unknown, later: unknown) => {
+    Object.defineProperty(holder, key, { enumerable: true, get: () => { getterRuns += 1; return getterRuns === 1 ? first : later; } });
+  };
   const lessonSet = () => clone(APPROVED_LESSON_POLICY_V2) as unknown as Loose;
   const sources = () => clone(APPROVED_LESSON_POLICY_V2_CITATIONS) as { source: string; note?: string }[];
   const changed = (change: (set: Loose) => void) => {
@@ -479,6 +483,7 @@ describe('the lesson bar: only the approved v2 set can be put in force', () => {
   };
 
   beforeEach(() => {
+    getterRuns = 0;
     mockTransaction.mockReset();
     mockQuery.mockReset();
   });
@@ -517,6 +522,22 @@ describe('the lesson bar: only the approved v2 set can be put in force', () => {
       status: 400,
       message: 'Only the approved v2 lesson bar and its cited sources can be put in force (OD-2026-12-27-006).',
     });
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  // The approved values, but not as plain data (#3013 comment 8129310674).
+  test.each<[string, () => unknown, () => unknown]>([
+    ['a getter that is right first and wrong later', () => changed((set) => { flip(set.engineFields, 'minimumNonoverlap', 0.96, 0.5); }), sources],
+    ['a getter that is wrong first and right later', () => changed((set) => { flip(set.engineFields, 'minimumNonoverlap', 0.5, 0.96); }), sources],
+    ['a getter that is always right', () => changed((set) => { flip(set.bar, 'baselinePoints', 5, 5); }), sources],
+    ['a proxy of the whole set', () => new Proxy(lessonSet(), {}), sources],
+    ['a proxy of the bar', () => changed((set) => { set.bar = new Proxy(set.bar, {}); }), sources],
+    ['a getter in a source', lessonSet, () => { const list = sources(); flip(list[0] as never, 'source', list[0].source, list[0].source); return list; }],
+    ['a proxy of the sources', lessonSet, () => new Proxy(sources(), {})],
+  ])('%s is a 400 before the database is reached', async (_label, parameters, citations) => {
+    await expect(ratifyAs('athlete_lesson', parameters(), citations())).rejects.toMatchObject({ status: 400 });
+    expect(getterRuns).toBe(0);
     expect(mockTransaction).not.toHaveBeenCalled();
     expect(mockQuery).not.toHaveBeenCalled();
   });
@@ -582,5 +603,7 @@ describe('what the lesson converter is given', () => {
     expect(convertLessonBar(lessonBarInForce([row({ parameters: other as unknown as LearningPolicyRow['parameters'] })])).state).toBe('refused');
     expect(convertLessonBar(lessonBarInForce([row({ parameters: {} as LearningPolicyRow['parameters'] })])).state).toBe('refused');
     expect(convertLessonBar(lessonBarInForce([row({ ratified_at: 'not a time' })])).state).toBe('refused');
+    const proxied = new Proxy(clone(APPROVED_LESSON_POLICY_V2), {}) as unknown as LearningPolicyRow['parameters'];
+    expect(convertLessonBar(lessonBarInForce([row({ parameters: proxied })]))).toMatchObject({ reasons: ['NOT_PLAIN_DATA'] });
   });
 });

@@ -288,6 +288,11 @@ function jsonCopy(value: unknown): unknown {
   }
 }
 
+/** True when the JSON gate above takes this value: plain data all through, with no getter and no proxy. The lesson bar's save and converter ask it first. */
+export function isPlainJsonData(value: unknown): boolean {
+  return jsonCopy(value) !== NOT_JSON;
+}
+
 /** Equal JSON data: the same own keys and values at every depth, an array only where one is expected. */
 function sameData(given: unknown, expected: unknown): boolean {
   if (expected === null || typeof expected !== 'object') return Object.is(given, expected);

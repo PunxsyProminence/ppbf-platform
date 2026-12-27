@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isPlainJsonData } from './gapOutcomeVerdictPolicy';
 import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import type { LedgerReviewFacts } from './patterns/fromLedger';
@@ -148,7 +149,10 @@ export function convertLessonBarWith(
   input: RatifiedLessonBar | null | undefined,
   approvedSets: readonly ApprovedLessonPolicySet[],
 ): LessonBarConversion {
-  if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
+  if (input === null || input === undefined) return refuse(['NO_RATIFIED_BAR']);
+  // Before anything is read: no getter and no proxy, so a value checked below is the value used (#3013 comment 8129310674).
+  if (!isPlainJsonData(input)) return refuse(['NOT_PLAIN_DATA']);
+  if (typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
     return refuse(['NO_RATIFIED_BAR']);
   }
   const { bar } = input;

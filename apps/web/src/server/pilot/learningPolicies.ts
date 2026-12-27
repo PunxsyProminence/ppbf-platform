@@ -3,6 +3,7 @@ import { query, withTransaction } from './db';
 import { ConflictError, ValidationError } from './errors';
 import {
   assertApprovedGapOutcomeVerdictBar,
+  isPlainJsonData,
   type GapOutcomeVerdictBar,
   type RatifiedGapOutcomeVerdictBar,
 } from './gapOutcomeVerdictPolicy';
@@ -384,7 +385,8 @@ const APPROVED_BARS: Record<Exclude<PolicyKind, 'athlete_lesson'>, { parameters:
  * energy, 1-5, exclude_trigger, 5 and 5, is part of the bar). It is judged on
  * what was sent, not on a barFor or citationsFrom copy, and what is stored is
  * the approved set itself, never the caller's object. The lesson bar is judged
- * and stored the same way: only the v2 set, the bar with its engine fields.
+ * and stored the same way: only the v2 set, the bar with its engine fields, as
+ * plain data (the same JSON gate).
  */
 export function assertApprovedBar(
   kind: RatifiableKind,
@@ -396,7 +398,9 @@ export function assertApprovedBar(
     return { parameters: approved.bar, citations: [...approved.citations] };
   }
   if (kind === 'athlete_lesson') {
-    if (!isDeepStrictEqual(parameters, APPROVED_LESSON_POLICY_V2) || !isDeepStrictEqual(citations, APPROVED_LESSON_POLICY_V2_CITATIONS)) {
+    // Plain data first, so nothing compared below can read differently later (#3013 comment 8129310674).
+    if (!isPlainJsonData(parameters) || !isPlainJsonData(citations)
+      || !isDeepStrictEqual(parameters, APPROVED_LESSON_POLICY_V2) || !isDeepStrictEqual(citations, APPROVED_LESSON_POLICY_V2_CITATIONS)) {
       throw new ValidationError('Only the approved v2 lesson bar and its cited sources can be put in force (OD-2026-12-27-006).');
     }
     return { parameters: APPROVED_LESSON_POLICY_V2, citations: [...APPROVED_LESSON_POLICY_V2_CITATIONS] };
@@ -472,7 +476,7 @@ export function lessonBarInForce(policies: readonly LearningPolicyRow[]): Ratifi
     .sort((left, right) => right.version - left.version)[0];
   if (!row) return null;
   const stored = row.parameters as Partial<ApprovedLessonPolicySet>;
-  const isSet = isDeepStrictEqual(Object.keys(stored).sort(), ['bar', 'engineFields']);
+  const isSet = isPlainJsonData(stored) && isDeepStrictEqual(Object.keys(stored).sort(), ['bar', 'engineFields']);
   const at = new Date(row.ratified_at);
   return {
     policyVersion: String(row.version),

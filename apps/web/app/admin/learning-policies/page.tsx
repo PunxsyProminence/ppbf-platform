@@ -27,7 +27,7 @@ import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
 // The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
-// #3009 is not it, so it does not show as in force here. It is shown without
+// #3009 is not it, so it does not show as saved here. It is shown without
 // "Put in force": that waits for the lesson evaluator (OD-2026-12-27-006;
 // App Overwatch, #3013 comment 8125884498).
 
@@ -88,6 +88,9 @@ interface Bar {
   readonly waits?: string;
 }
 
+/** Said of a bar that `waits`, saved or not. A saved one is not called in force: nothing uses it (#3013 comment 8129310674). */
+const UNREAD_BAR = 'Nothing in the app reads this bar until the lesson evaluator is built.';
+
 const BARS: readonly Bar[] = [
   {
     kind: 'pattern_formation',
@@ -119,9 +122,9 @@ const BARS: readonly Bar[] = [
     title: 'Lesson results',
     parameters: APPROVED_LESSON_POLICY_V2,
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
-    waits: 'Nothing in the app reads this bar yet. It waits for the lesson evaluator, which is not built, before an admin can put it in force.',
+    waits: 'It waits for the evaluator before an admin can put it in force.',
     lines: [
-      'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, lowers it further. "No effect found" never means the lesson failed.',
+      'It misses most lessons that worked: in made-up test data it found about 1 in 3, and the same-time-of-day rule, not in that test, can only lower it. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
         + 'at about the same time of day, once the lesson is logged as delivered.',
       `Check 1: ${pct(lessonFields.minimumNonoverlap)}+ of before/after pairs favor the later session (ties count half), with an exact `
@@ -263,11 +266,11 @@ function LearningBars() {
               {(policies || inForce) && (
                 <p className="t-body mt-[var(--s2)]">
                   {inForce
-                    ? `In force: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
+                    ? `${bar.waits ? 'Saved' : 'In force'}: version ${inForce.version}, since ${formatGymDateTime(inForce.ratified_at) ?? inForce.ratified_at}`
                     : 'Not in force'}
                 </p>
               )}
-              {bar.waits && !inForce && <p className="t-body mt-[var(--s2)]">{bar.waits}</p>}
+              {bar.waits && <p className="t-body mt-[var(--s2)]">{UNREAD_BAR}{!inForce && ` ${bar.waits}`}</p>}
               <ul className="t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>

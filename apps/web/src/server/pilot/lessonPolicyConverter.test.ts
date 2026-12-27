@@ -71,49 +71,54 @@ describe('the production registry', () => {
     ]);
     expect(open(APPROVED_LESSON_POLICY_SETS, 'sets')).toEqual([]);
   });
-  it('what it returns is built from the approved set: a value that changes between reads is refused or has no effect', () => {
-    const seen = new Set<string>();
-    // The floor reads 0.96 the first n times and 0.5 after that, for every n up to past the converter's last read.
-    for (let honest = 0; honest <= 20; honest += 1) {
-      let reads = 0;
-      const engineFields = { ...APPROVED_LESSON_POLICY_V2.engineFields };
-      Object.defineProperty(engineFields, 'minimumNonoverlap', {
-        enumerable: true, get: () => { reads += 1; return reads <= honest ? 0.96 : 0.5; },
-      });
-      const conversion = convertLessonBar({
-        policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
-        bar: APPROVED_LESSON_POLICY_V2.bar, engineFields,
-      });
-      seen.add(conversion.state);
-      if (conversion.state === 'converted') expect(conversion.policies.behaviourLesson.verdictPolicy.minimumNonoverlap).toBe(0.96);
+  // Refused before anything is compared (#3013 comment 8129310674), whichever way the value would have moved.
+  type Loose = Record<string, unknown>;
+  const NOT_PLAIN = { state: 'refused', reasons: ['NOT_PLAIN_DATA'], missingFields: [] };
+  const given = () => ({
+    policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+    ...(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2),
+  });
+  const PLACES: [string, (input: ReturnType<typeof given>) => unknown, string, unknown][] = [
+    ['the version', (input) => input, 'policyVersion', '2'],
+    ['the bar itself', (input) => input, 'bar', {}],
+    ['one of the bar\'s numbers', (input) => input.bar, 'baselinePoints', 6],
+    ['a number deep in the bar', (input) => input.bar.effectRule, 'alpha', 0.1],
+    ['an engine field', (input) => input.engineFields, 'minimumNonoverlap', 0.9],
+  ];
+
+  it.each(PLACES)('refuses a getter for %s without running it: right then wrong, wrong then right, or always right', (_label, at, key, wrong) => {
+    expect(convertLessonBar(given()).state).toBe('converted');
+    for (const first of ['right', 'wrong'] as const) {
+      // The switch comes after n reads, for every n up to past the converter's last read; at 40 it never comes.
+      for (let n = 0; n <= 40; n += 1) {
+        const input = given();
+        const holder = at(input) as Loose;
+        const right = holder[key];
+        let reads = 0;
+        Object.defineProperty(holder, key, { enumerable: true, get: () => { reads += 1; return (reads <= n) === (first === 'right') ? right : wrong; } });
+        expect(convertLessonBar(input)).toEqual(NOT_PLAIN);
+        expect(reads).toBe(0);
+      }
     }
-    expect([...seen]).toEqual(['refused', 'converted']);
   });
 
-  it('the bar\'s own numbers come from the approved set too, not from a bar that changes between reads', () => {
-    const seen = new Set<string>();
-    for (let honest = 0; honest <= 30; honest += 1) {
-      let reads = 0;
-      const bar = { ...APPROVED_LESSON_POLICY_V2.bar };
-      Object.defineProperty(bar, 'baselinePoints', { enumerable: true, get: () => { reads += 1; return reads <= honest ? 5 : 4; } });
-      const conversion = convertLessonBar({
-        policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
-        bar, engineFields: APPROVED_LESSON_POLICY_V2.engineFields,
-      });
-      seen.add(conversion.state);
-      if (conversion.state === 'converted') expect(conversion.policies.behaviourLesson.verdictPolicy.minimumBaselineObservations).toBe(5);
-    }
-    expect([...seen]).toEqual(['refused', 'converted']);
-  });
-
-  it('who signed it is read once: a value that throws or changes later cannot get past the check', () => {
-    let reads = 0;
-    const input = {
-      ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', ...APPROVED_LESSON_POLICY_V2,
-      get policyVersion() { reads += 1; if (reads > 1) throw new Error('read again'); return '1'; },
-    };
-    expect(convertLessonBar(input).state).toBe('converted');
-    expect(reads).toBe(1);
+  it('refuses a proxy anywhere, one that answers truly too, and any other value that is not plain JSON data', () => {
+    const swap = (change: (input: Loose) => void) => { const input = given() as unknown as Loose; change(input); return input as never; };
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const hidden = given();
+    Object.defineProperty(hidden.engineFields, 'minimumNonoverlap', { enumerable: false });
+    for (const input of [
+      new Proxy(given(), {}),
+      swap((all) => { all.bar = new Proxy(all.bar as object, {}); }),
+      swap((all) => { all.engineFields = new Proxy(all.engineFields as object, {}); }),
+      swap((all) => { (all.engineFields as Loose).acceptedMatchStates = new Proxy(['match'], {}); }),
+      proxy as never,
+      hidden,
+      Object.assign(Object.create({ inherited: true }) as object, given()) as never,
+      swap((all) => { all.ratifiedAt = new Date('2026-12-28T09:30:00.000Z'); }),
+      swap((all) => { all.engineFields = undefined; }),
+    ]) expect(convertLessonBar(input)).toEqual(NOT_PLAIN);
   });
 
   it('what it returns is frozen at every depth', () => {
@@ -192,7 +197,8 @@ describe('convertLessonBar', () => {
   });
 
   it('refuses a bar that fails the ratification validator (labels, weeks, method)', () => {
-    const noLabels = { ...APPROVED_ATHLETE_LESSON_V1, labels: undefined } as never;
+    const { labels: _labels, ...rest } = APPROVED_ATHLETE_LESSON_V1;
+    const noLabels = rest as never;
     const badWeeks = { ...APPROVED_ATHLETE_LESSON_V1, followUpWeeks: [4, 1] };
     const badMethod = { ...APPROVED_ATHLETE_LESSON_V1, effectRule: { ...APPROVED_ATHLETE_LESSON_V1.effectRule, method: 'x' } } as never;
     const extra = { ...APPROVED_ATHLETE_LESSON_V1, surprise: 1 } as never;
@@ -242,8 +248,9 @@ describe('convertLessonBar', () => {
   });
 
   it('the approved v1 bar alone is refused, naming all six missing fields', () => {
-    for (const engineFields of [undefined, null, {}]) {
-      const result = convert(ratified({ engineFields }));
+    const { engineFields: _left, ...without } = ratified();
+    for (const input of [without, ratified({ engineFields: null }), ratified({ engineFields: {} })]) {
+      const result = convert(input);
       expect(result).toMatchObject({ state: 'refused' });
       if (result.state !== 'refused') return;
       expect(result.missingFields).toEqual([
