@@ -1,5 +1,6 @@
 """Item 8e: the made-up gyms, the two estimators of K, the scorer, the choice, the tables and the command line."""
 
+import argparse
 import itertools
 import json
 import math
@@ -100,6 +101,14 @@ def test_the_likelihood_search_finds_the_top():
     assert compared > 15
 
 
+def test_the_likelihoods_k_is_exact_not_only_near():
+    """All with 2 chances: the best mean is the share, and P(1 hit) = 2 m (1 - m) K / (K + 1) fits the counts exactly."""
+    for none, one, both in ((30, 40, 30), (35, 45, 20), (2510, 4990, 2500)):
+        n, share = none + one + both, (one / 2 + both) / (none + one + both)
+        x = one / n / (2 * share * (1 - share))
+        assert run_e.likelihood([2] * n, [0] * none + [1] * one + [2] * both) == pytest.approx(x / (1 - x), rel=2e-3)
+
+
 def test_both_estimators_come_close_in_a_big_gym():
     for k in (2, 10):
         _, n, hits = run_e.gym(random.Random(3), {**CELL, "athletes": 20000, "chances": "mixed", "k": k, "rate": 0.2})
@@ -179,6 +188,20 @@ def test_errors_in_an_uneven_gym(monkeypatch):
     assert tally["error_true"] == round(2e9 * ((2.5 / 7 - 0.4) ** 2 + (3.5 / 13 - 0.2) ** 2))  # (5 * 0.3 + hits) / (5 + n)
 
 
+def test_each_k_has_its_own_coverage_and_error():
+    """Two athletes with 2 and 8 chances and 1 and 2 hits, so the gym's share is 0.3; K 5, so K / 4 is 1.25 and K x 4 is 20."""
+    truth = [0.12, 0.5]
+    tally, errors = run_e.new_tally(), dict.fromkeys(("own", "gym", *run_e.ARMS), 0.0)
+    run_e.add_gym(tally, errors, CELL, truth, [2, 8], [1, 2])
+    seen = set()
+    for arm, k in (("true", 5), ("quarter", 1.25), ("four_times", 20)):
+        spans = [recurrence.beta_credible_interval(k * 0.3 + h, k * 0.7 + n - h, 0.9) for n, h in ((2, 1), (8, 2))]
+        assert tally[f"held_{arm}"] == sum(s["lower"] <= p <= s["upper"] for s, p in zip(spans, truth)), arm
+        assert errors[arm] == pytest.approx(sum(((k * 0.3 + h) / (k + n) - p) ** 2 for (n, h), p in zip(((2, 1), (8, 2)), truth)))
+        seen.add(tally[f"held_{arm}"])
+    assert seen == {0, 1, 2}
+
+
 def test_a_gym_with_only_hits_or_misses_is_counted_and_not_scored():
     for hits in ([0, 0], [4, 4]):
         tally, errors = run_e.new_tally(), {}
@@ -202,6 +225,11 @@ def test_five_athletes_of_each_chunks_first_gym_meet_the_twin(monkeypatch):
     monkeypatch.setattr(run_e, "check_against_the_twin", lambda *a: asked.append(a))
     run_e.run_chunk((CELL, 1, "test", 0, 3))
     assert len(asked) == 5 * len(run_e.ARMS)
+    gyms = iter([([0.1] * 6, [4] * 6, [0] * 6), ([0.1] * 6, [4] * 6, [1] * 6), ([0.1] * 6, [4] * 6, [2] * 6)])
+    monkeypatch.setattr(run_e, "gym", lambda rng, cell: next(gyms))
+    asked.clear()
+    run_e.run_chunk((CELL, 1, "test", 0, 3))  # the first gym has only misses, so the second is checked
+    assert len(asked) == 5 * len(run_e.ARMS) and {a[4] for a in asked} == {1}
 
 
 def test_the_full_run_is_the_pre_registered_one():
@@ -220,6 +248,7 @@ def test_the_full_run_is_the_pre_registered_one():
         assert {t[1:3] for t in tasks} == {(item8e.SEEDS[split], split)}
         keys |= {(json.dumps(t[0], sort_keys=True), *t[1:4]) for t in tasks}
     assert len(keys) == 1080 * 20
+    assert all(not set(run_e.TINY_GRID[f]) & set(run_e.GRID[f]) for f in ("athletes", "ks", "rates"))  # trials show no real cell
     assert {c["shape"] for c in run_e.cells(item8e.plan("holdout", False)["grid"])} == {"beta"}
 
 
@@ -242,6 +271,7 @@ def test_the_pick_is_the_higher_mean_share_in_part_1():
     assert report_8e.select([_record(moments=50, likelihood=50)])["pick"] == "moments"
     assert report_8e.confirm(chosen, records)["result"] == "CONFIRMED"
     assert report_8e.confirm(chosen, records)["ahead"] == pytest.approx(0.025)
+    assert report_8e.verdict(report_8e.confirm(chosen, records)) == "likelihood CONFIRMED, ahead by 2.50 points"
     for moments in (60, 61):  # level, or behind
         assert report_8e.confirm(chosen, [_record(moments=moments, likelihood=60)])["result"] == "FAILED"
 
@@ -259,20 +289,29 @@ def test_the_tables_put_each_number_under_its_own_heading(tmp_path):
     assert all(report_8e.adds_up(r["tally"], r["cell"]["athletes"]) for r in records)
     report_8e.write_tables(tmp_path, doc, report_8e.confirm(report_8e.select(records), report_8e.pick(records, shape="beta")))
     text = (tmp_path / "tables.md").read_text(encoding="utf-8")
-    assert "Picked on part 1: **moments**" in text and "Hold-out: **CONFIRMED**, near in 71.5 (moments), 30.0 (likelihood)." in text
+    assert "Picked on part 1: **moments**" in text and "Hold-out: **moments CONFIRMED, ahead by 41.50 points**; near in 71.5 (moments), 30.0 (likelihood)." in text
     beta, two = report_8e.SHAPES.values()
     assert f"| {beta} | likelihood | 30.0 | 0.0 | 60.0 | 10.0 | 30.0 | 7.0 | 0.0 |" in text
     assert f"| {two} | moments | 53.0 | 0.0 | 37.0 | 10.0 | 10.0 | 0.0 | 0.0 |" in text
     part = text.split(f"## Near the true K: moments, {beta}")[1].split("## ")[0]
     assert "| athletes | chances each | K 2 | K 20 | mean | recoverable |" in part
     assert "| 10 | 5 | 40.0 | 60.0 | 53.0 | no |" in part and "| 20 | 5 | 90.0 | 90.0 | 90.0 | yes |" in part
+    part = text.split(f"## Near the true K: moments, {two}")[1].split("## ")[0]
+    assert "ecoverable" not in part and "| 10 | 5 | 40.0 | 60.0 | 53.0 |\n" in part
     errors, held = (text.split(f"{h}: {two}")[1].split("## ")[0] for h in ("rates are off", "holds the true rate"))
-    assert "|  | own share only | gym's rate only | moments | likelihood | true K | true K / 4 | true K x 4 |" in errors
+    assert "|  | own share only | gym's share only | moments | likelihood | true K | true K / 4 | true K x 4 |" in errors
     for name in ("10 athletes, 5 chances", "K 20", "all"):
         assert f"| {name} | 1.0 | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | 7.0 |" in errors
         assert f"| {name} | 90.0 | 80.0 | 70.0 | 60.0 | 50.0 |" in held
     report_8e.write_tables(tmp_path, doc)
     assert "Hold-out" not in (tmp_path / "tables.md").read_text(encoding="utf-8")
+
+
+def test_the_mean_error_is_taken_before_the_root(tmp_path):
+    grid = {"shapes": ["beta"], "athletes": [10], "chances": [5], "ks": [2], "rates": [0.2, 0.5]}
+    records = [_record(k=2, rate=rate, error_own=900 * e) for rate, e in ((0.2, 10**7), (0.5, 7 * 10**7))]
+    report_8e.write_tables(tmp_path, {"results": records, "grid": grid, "pins": {"head": "abc"}})
+    assert "| all | 20.0 |" in (tmp_path / "tables.md").read_text(encoding="utf-8")  # root of the mean of 0.01 and 0.07
 
 
 @pytest.mark.parametrize("change", [
@@ -306,6 +345,12 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(tiny, tmp_
     assert (held["split"], len(held["results"])) == ("tiny-holdout", 8)
     assert selection["pick"] == confirmation["pick"] and confirmation["result"] in ("CONFIRMED", "FAILED")
     assert "Hold-out: **" in (tmp_path / "tables.md").read_text()
+    for name, wrong in (("selection", {"pick": "x"}), ("selection", {"exploration_sha256": "0"}), ("confirmation", {"ahead": 1})):
+        kept = (tmp_path / f"{name}.json").read_text()
+        (tmp_path / f"{name}.json").write_text(json.dumps({**json.loads(kept), **wrong}))
+        with pytest.raises(SystemExit, match=f"{name}.json is not what the rule gives"):
+            tiny("report")
+        (tmp_path / f"{name}.json").write_text(kept)
     for command, message in (("explore", "made once"), ("select", "selection is closed"), ("confirm", "used once")):
         with pytest.raises(SystemExit, match=message):
             tiny(command)
@@ -346,9 +391,28 @@ def test_confirm_refuses_a_selection_the_rule_does_not_make(tiny, tmp_path):
     other = {"moments": "likelihood", "likelihood": "moments"}[good["pick"]]
     for change in ({"pick": other}, {"exploration_sha256": "0"}, {"near": {}}):
         (tmp_path / "selection.json").write_text(json.dumps({**good, **change}))
-        with pytest.raises(SystemExit, match="not what the rule picks"):
+        with pytest.raises(SystemExit, match="not what the rule gives"):
             tiny("confirm")
     assert not (tmp_path / "holdout.json").exists()
+
+
+def test_every_step_pins_the_code(tmp_path, monkeypatch):
+    asked = []
+    monkeypatch.setattr(item8e, "pins", lambda: asked.append(1) or {"head": "test", "code": ["same"]})
+    for command, most in (("explore", 1), ("select", 1), ("confirm", 2), ("report", 1)):
+        item8e.main(["--tiny", "--out", str(tmp_path), command])
+        assert len(asked) == most, command
+        asked.clear()
+
+
+@pytest.mark.parametrize("command", ["select", "report"])
+def test_a_full_step_needs_the_committed_exploration(command, monkeypatch, tmp_path):
+    def refuse(path):
+        raise SystemExit(f"asked for {path}")
+    monkeypatch.setattr(item8e, "OUT", tmp_path)
+    monkeypatch.setattr(item8e.item8c, "require_committed", refuse)
+    with pytest.raises(SystemExit, match="asked for research/sim/results/item8e/exploration.json"):
+        item8e.main([command])
 
 
 def test_a_full_confirm_needs_the_committed_files(monkeypatch, tmp_path):
@@ -378,16 +442,28 @@ def test_a_run_and_a_benchmark_pin_the_code_and_use_the_processes_asked_for(monk
         assert json.loads((tmp_path / f"{name}.json").read_text())["pins"]["head"] == "pinned"
 
 
+def test_a_full_run_uses_its_own_splits_seed(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(item8e, "OUT", tmp_path)
+    monkeypatch.setattr(item8e, "pins", lambda: {})
+    monkeypatch.setattr(run_e, "run_tasks", lambda tasks, processes: seen.append((len(tasks), tasks[0][1:3])) or [])
+    for split in ("exploration", "holdout"):
+        item8e.run(split, argparse.Namespace(out=tmp_path, tiny=False, processes=1))
+    assert seen == [(14400, (2026122721, "exploration")), (7200, (2026122722, "holdout"))]
+
+
 def test_the_benchmark_projects_the_whole_of_explore(monkeypatch):
-    clock = [0.0]
+    clock, cells = [0.0], []
 
     def fake(tasks, processes):
         assert len(tasks) == processes == 2 and {t[4] for t in tasks} == {10}
+        cells.append(tasks[0][0])
         clock[0] += 3.0
     monkeypatch.setattr(run_e, "run_tasks", fake)
     monkeypatch.setattr(run_e.time, "perf_counter", lambda: clock[0])
     # 20 gyms in 3 s on 2 processes; 720 cells of 1,000 gyms.
     assert run_e.benchmark([2], 1, 1000, 10) == [{"processes": 2, "projected_minutes": 720 * 1000 * 3 / 20 / 60}]
+    assert cells == [c for c in run_e.cells() if c["k"] == 5 and c["rate"] == 0.5] and len(cells) == 40
 
 
 def test_a_trial_never_writes_among_the_real_results(tmp_path):

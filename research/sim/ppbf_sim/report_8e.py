@@ -9,7 +9,7 @@ from .run_e import ARMS, ESTIMATORS, FACTOR, HIGHEST, LOWEST, new_tally
 
 RECOVERABLE = 0.9
 SHAPES = {"beta": "true rates from a Beta (part 1)", "two_kinds": "two kinds of athlete (part 2)"}
-NAMES = {"own": "own share only", "gym": "gym's rate only", "true": "true K", "moments": "moments", "likelihood": "likelihood",
+NAMES = {"own": "own share only", "gym": "gym's share only", "true": "true K", "moments": "moments", "likelihood": "likelihood",
          "quarter": "true K / 4", "four_times": "true K x 4"}
 
 
@@ -39,21 +39,29 @@ def mean(records: list, what) -> float:
     return sum(map(what, records)) / len(records)
 
 
-def shares(records: list) -> dict:
-    return {e: mean(pick(records, shape="beta"), lambda r: near(r, e)) for e in ESTIMATORS}
+def counts(records: list) -> tuple:
+    """Over part 1's cells: gyms with a K near the true one, by estimator, and all gyms. Every cell has as many gyms, so
+    these whole numbers give the mean share with no rounding."""
+    part = [r["tally"] for r in pick(records, shape="beta")]
+    return {e: sum(t[f"near_{e}"] for t in part) for e in ESTIMATORS}, sum(t["gyms"] for t in part)
 
 
 def select(records: list) -> dict:
     """The estimator with the higher mean share near the true K over part 1's cells; an exact tie goes to the moments."""
-    found = shares(records)
-    return {"pick": max(ESTIMATORS, key=found.get), "near": found}
+    found, gyms = counts(records)
+    return {"pick": max(ESTIMATORS, key=found.get), "near": {e: n / gyms for e, n in found.items()}}
 
 
 def confirm(selection: dict, records: list) -> dict:
-    found = shares(records)
+    found, gyms = counts(records)
     chosen = selection["pick"]
     ahead = found[chosen] - max(found[e] for e in ESTIMATORS if e != chosen)
-    return {"pick": chosen, "result": "CONFIRMED" if ahead > 0 else "FAILED", "near": found, "ahead": ahead}
+    return {"pick": chosen, "result": "CONFIRMED" if ahead > 0 else "FAILED",
+            "near": {e: n / gyms for e, n in found.items()}, "ahead": ahead / gyms}
+
+
+def verdict(confirmation: dict) -> str:
+    return f"{confirmation['pick']} {confirmation['result']}, ahead by {100 * confirmation['ahead']:.2f} points"
 
 
 def _pct(x: float) -> str:
@@ -75,10 +83,11 @@ def write_tables(out: Path, doc: dict, confirmation: dict | None = None) -> None
              f"Run at `{doc['pins']['head']}`. Percent. Every cell weighs the same. Synthetic data; nothing here is an app threshold.",
              f"\"Near\" is within a factor of {FACTOR} of the true K. Picked on part 1: **{chosen['pick']}**.", ""]
     if confirmation:
-        lines += [f"Hold-out: **{confirmation['result']}**, near in "
+        lines += [f"Hold-out: **{verdict(confirmation)}**; near in "
                   + ", ".join(f"{_pct(confirmation['near'][e])} ({e})" for e in ESTIMATORS) + ".", ""]
     lines += ["## What comes out", "", "\"No K\" is a gym with only hits or only misses, or no spread found between athletes. \"Far too high\"",
-              f"(above {HIGHEST:g}) and \"far too low\" (below {LOWEST:g}) are part of \"over\" and \"under\", and so is a K of no spread.", ""]
+              f"(above {HIGHEST:g}) and \"far too low\" (below {LOWEST:g}) are part of \"over\" and \"under\", and so is a K of no spread.",
+              f"For the rates and intervals below, those are scored at {HIGHEST:g} or {LOWEST:g}, the nearer end.", ""]
     rows = []
     for shape in grid["shapes"]:
         for e in ESTIMATORS:
@@ -89,15 +98,17 @@ def write_tables(out: Path, doc: dict, confirmation: dict | None = None) -> None
                      "far too high", "far too low"], rows)
     for shape in grid["shapes"]:
         for e in ESTIMATORS:
+            label = shape == "beta"  # the rule calls a size recoverable on part 1 only
             lines += [f"## Near the true K: {e}, {SHAPES[shape]}", "",
-                      f"The lowest of the gym rates. \"Recoverable\": {_pct(RECOVERABLE)} or more at every K and rate.", ""]
+                      "Each K column is the lowest share over the gym rates; the mean is over all Ks and rates."
+                      + (f" \"Recoverable\" with this estimator: {_pct(RECOVERABLE)} or more, before rounding, in every K column." if label else ""), ""]
             rows = []
             for athletes, chances in sizes:
                 group = pick(records, shape=shape, athletes=athletes, chances=chances)
                 worst = [min(near(r, e) for r in pick(group, k=k)) for k in grid["ks"]]
                 rows.append([athletes, chances, *map(_pct, worst), _pct(mean(group, lambda r: near(r, e))),
-                             "yes" if min(worst) >= RECOVERABLE else "no"])
-            lines += _table(["athletes", "chances each", *(f"K {k}" for k in grid["ks"]), "mean", "recoverable"], rows)
+                             *(["yes" if min(worst) >= RECOVERABLE else "no"] if label else [])])
+            lines += _table(["athletes", "chances each", *(f"K {k}" for k in grid["ks"]), "mean", *(["recoverable"] if label else [])], rows)
     scored = [r for r in records if r["tally"]["athletes"]]
     for shape in grid["shapes"]:
         part = pick(scored, shape=shape)
@@ -109,7 +120,8 @@ def write_tables(out: Path, doc: dict, confirmation: dict | None = None) -> None
         arms = ("own", "gym", *ARMS)
         lines += _table(["", *(NAMES[a] for a in arms)],
                         [[name, *(_pct(math.sqrt(mean(group, lambda r, a=a: _error(r, a)))) for a in arms)] for name, group in by])
-        lines += [f"## How often the app's 90% credible interval holds the true rate: {SHAPES[shape]}", ""]
+        lines += [f"## How often the app's 90% credible interval holds the true rate: {SHAPES[shape]}", "",
+                  "Gyms with only hits or misses are left out.", ""]
         lines += _table(["", *(NAMES[a] for a in ARMS)],
                         [[name, *(_pct(mean(group, lambda r, a=a: r["tally"][f"held_{a}"] / r["tally"]["athletes"])) for a in ARMS)]
                          for name, group in by])

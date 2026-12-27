@@ -77,6 +77,16 @@ def load_run(args, split: str, now: dict) -> dict:
     return doc
 
 
+def select(args, doc: dict) -> dict:
+    return {**report_8e.select(doc["results"]), "exploration_sha256": item8c.digest(args)}
+
+
+def require_same(args, name: str, made: dict) -> None:
+    have = item8c.load(args, name)
+    if {key: have.get(key) for key in made} != made:
+        raise SystemExit(f"{name} is not what the rule gives from the result files.")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
@@ -93,6 +103,9 @@ def main(argv=None) -> None:
     if args.tiny and SIM in (args.out.resolve(), *args.out.resolve().parents):
         raise SystemExit("--tiny must write outside research/sim, where the real results are.")
 
+    if args.command in ("select", "confirm", "report") and not args.tiny:
+        for name in ("exploration.json", *(["selection.json"] if args.command == "confirm" else [])):
+            item8c.require_committed(f"research/sim/results/item8e/{name}")
     if args.command == "benchmark":
         meta = {"item": "8e", "pins": pins(), "master_seed": SEEDS["benchmark"]}
         rows = run_e.benchmark(args.processes, SEEDS["benchmark"], GYMS, 2 if args.tiny else CHUNK)
@@ -105,31 +118,29 @@ def main(argv=None) -> None:
         if (args.out / "holdout.json").exists():
             raise SystemExit("holdout.json exists: the selection is closed.")
         now = pins()
-        selection = {"head": now["head"], **report_8e.select(load_run(args, "exploration", now)["results"]),
-                     "exploration_sha256": item8c.digest(args)}
+        selection = {"head": now["head"], **select(args, load_run(args, "exploration", now))}
         item8c.write(args, "selection.json", selection)
         print(selection["pick"])
     elif args.command == "confirm":
-        selection = item8c.load(args, "selection.json")
-        if not args.tiny:
-            for name in ("exploration.json", "selection.json"):
-                item8c.require_committed(f"research/sim/results/item8e/{name}")
+        item8c.load(args, "selection.json")
         if (args.out / "confirmation.json").exists():
             raise SystemExit("confirmation.json exists: the hold-out is used once.")
         now = pins()
-        rule = {**report_8e.select(load_run(args, "exploration", now)["results"]), "exploration_sha256": item8c.digest(args)}
-        if {key: selection.get(key) for key in rule} != rule:
-            raise SystemExit("selection.json is not what the rule picks from exploration.json.")
+        selection = select(args, load_run(args, "exploration", now))
+        require_same(args, "selection.json", selection)
         if not (args.out / "holdout.json").exists():  # there already if an earlier confirm stopped after the run
             run("holdout", args)
         result = report_8e.confirm(selection, load_run(args, "holdout", now)["results"])
-        item8c.write(args, "confirmation.json", result)
-        print(result["result"], result["pick"])
+        item8c.write(args, "confirmation.json", {"head": now["head"], **result})
+        print(report_8e.verdict(result))
     else:
         now = pins()
         doc, confirmation = load_run(args, "exploration", now), None
         if (args.out / "holdout.json").exists():
-            confirmation = report_8e.confirm(report_8e.select(doc["results"]), load_run(args, "holdout", now)["results"])
+            selection = select(args, doc)
+            require_same(args, "selection.json", selection)
+            confirmation = report_8e.confirm(selection, load_run(args, "holdout", now)["results"])
+            require_same(args, "confirmation.json", confirmation)
         report_8e.write_tables(args.out, doc, confirmation)
 
 

@@ -20,14 +20,14 @@ from . import recurrence, run_a, run_c, synth
 
 GRID = {"shapes": ["beta", "two_kinds"], "athletes": [10, 20, 40, 80], "chances": [5, 8, 12, 20, "mixed"],
         "ks": [1, 2, 5, 10, 20, 50], "rates": [0.2, 0.5, 0.8]}
-TINY_GRID = {"shapes": ["beta", "two_kinds"], "athletes": [10, 20], "chances": [5, "mixed"], "ks": [2, 20], "rates": [0.5]}
+TINY_GRID = {"shapes": ["beta", "two_kinds"], "athletes": [6, 15], "chances": [6, "mixed"], "ks": [3, 30], "rates": [0.4]}  # no real cell
 MIXED = (2, 4, 8, 16, 30)  # chances of the 1st, 2nd, ... athlete, over and over: 12 on average
 LOWEST, HIGHEST = 0.1, 500.0  # the Ks an athlete is scored with; an estimate outside is moved to the nearer end
 MASS = 0.9  # of the credible interval
 FACTOR = 2  # "near" the true K: within this factor of it
 ESTIMATORS = ("moments", "likelihood")
 ARMS = (*ESTIMATORS, "true", "quarter", "four_times")  # which K the athletes are scored with
-CHECKED = 5  # athletes of each chunk's first gym, compared with the twin
+CHECKED = 5  # athletes of each chunk's first gym that is scored, compared with the twin
 STEPS = 24  # of the likelihood's grid over K, from 1,000 down to 0.05
 _THETAS = (0.0, *(1 / (1000 * (0.05 / 1000) ** (i / (STEPS - 1))) for i in range(STEPS)))
 _GOLDEN = (math.sqrt(5) - 1) / 2
@@ -162,7 +162,8 @@ def score(k: float, rate: float, p: float, n: int, hits: int) -> tuple:
     """(the app's posterior mean, whether its credible interval holds the true rate ``p``) for one athlete.
 
     The interval holds ``p`` when the posterior mass below ``p`` is between its two tails; that takes one incomplete
-    beta where finding both ends takes about 80.
+    beta where finding both ends takes about 80. The app finds the ends to 1e-12 only, so the two can differ for true
+    rates that close to 0 or 1.
     """
     a, b = k * rate + hits, k * (1 - rate) + (n - hits)
     tail = (1 - MASS) / 2
@@ -231,8 +232,8 @@ def run_chunk(task):
     cell, master_seed, split, chunk, gyms = task
     rng = random.Random(synth.derive_seed(master_seed, split, run_a.cell_key("k", cell), chunk))
     tally, errors = new_tally(), dict.fromkeys(("own", "gym", *ARMS), 0.0)
-    for i in range(gyms):
-        add_gym(tally, errors, cell, *gym(rng, cell), CHECKED if i == 0 else 0)
+    for _ in range(gyms):
+        add_gym(tally, errors, cell, *gym(rng, cell), 0 if tally["athletes"] else CHECKED)
     tally.update({f"error_{name}": round(total * 1e9) for name, total in errors.items()})
     return cell, tally
 
