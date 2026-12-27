@@ -1,6 +1,7 @@
 """The replay itself, on development seeds only: never the two registered ones."""
 
 import csv
+import hashlib
 import json
 import re
 import sys
@@ -28,7 +29,7 @@ def test_one_row_per_day_athlete_and_stage():
     assert len(ROWS) == len({(r["day"], r["athlete"], r["stage"]) for r in ROWS}) == 112 * 12 * 5
     assert all(tuple(r) == replay_run.COLUMNS for r in ROWS)
     assert {r["check"] for r in ROWS} <= set(replay_run.CHECKS)
-    assert {r["state"] for r in ROWS} == {"answers", "flags", "waits", "abstains", "quiet", "held"}
+    assert {r["state"] for r in ROWS} == {"answers", "flags", "waits", "abstains", "quiet", "held", "not judged"}
 
 
 @pytest.mark.parametrize("seed", [SEED, 2, 1019])
@@ -43,7 +44,7 @@ def test_each_script_shows_what_was_written_down_on_the_development_seed():
 
 def test_the_replay_shows_what_the_work_item_asks_for():
     tiers = [r["answer"] for r in rows_of("FAKE-A1", "tier")]
-    assert tiers[:14] == ["none"] * 14 and tiers.index("pattern") < tiers.index("established")
+    assert tiers[:14] == [replay_run.NO_BAR_YET] * 14 and tiers.index("pattern") < tiers.index("established")
     cards = [r["answer"] for r in rows_of("FAKE-B4", "suggestion")]
     assert cards.index("load_jumped") < cards.index("load_up_wellness_down")
     assert any(x.startswith("disputed") for r in rows_of("FAKE-A3", "tier") for x in r["reasons"])
@@ -97,7 +98,7 @@ def test_the_counts_are_the_rows():
     tally = replay_run.count(ROWS)
     assert sum(n for key, n in tally.items() if key.startswith("check|")) == len(ROWS)
     assert tally["reason|tier|no_pattern_bar_in_force"] == 14 * 12
-    assert not [key for key in tally if key.endswith(("|gap already open", "|no gap", "|LESSON_BAR_HELD"))]
+    assert not [key for key in tally if key.endswith(("|recovery gap already open", "|no gap", "|LESSON_BAR_HELD"))]
     assert "changed|lesson" not in tally
 
 
@@ -203,7 +204,8 @@ def test_the_page_uses_no_raw_code_and_claims_no_cause():
     assert "it helped" not in page and "no pattern (coaches disagree on a chance" in told
     judged = sum(r["check"] not in (replay_run.BY_DESIGN, replay_run.NOT_JUDGED) for r in ROWS)
     judged += sum(n for key, n in many.items() if key.startswith("check|") and key.split("|")[2] not in (replay_run.BY_DESIGN, replay_run.NOT_JUDGED))
-    assert f"judged {judged} of the {4 * len(ROWS)} rows" in page
+    assert f"(`ppbf_sim/replay_check.py`) judged {judged} of the {4 * len(ROWS)} rows. The rest it did not judge: the lesson step is off, the athlete has no gap to follow, or a recovery gap is open." in page
+    assert {r["check"] for r in ROWS if r["stage"] == "suggestion" and r["state"] == "quiet" and r["reasons"]} == {replay_run.NOT_JUDGED}
 
 
 def test_the_board_shows_a_waiting_card_until_the_ratings_are_in():
@@ -228,7 +230,12 @@ def test_the_command_writes_a_labelled_page_a_summary_and_a_trace(monkeypatch, t
         trace = list(csv.DictReader(f))
     assert len(trace) == 42 * 3 * 5
     assert (trace[0]["previous_answer"], trace[0]["changed"], trace[0]["reasons"]) == ("none yet", "no", "no_pattern_bar_in_force")
-    assert {(int(r["day"]) >= 15, r["bars"]) for r in trace} == {(False, "none in force"), (True, "assumed ratified")}
+    held, checks, gap = "lesson bar held, not in force", "pattern and coach-check bars", "gap-outcome bar"
+    assert {(int(r["day"]) >= 15, r["stage"], r["bars"]) for r in trace} == {
+        *((late, stage, f"{bar} {'assumed ratified' if late else 'not in force'}") for late in (False, True)
+          for stage, bar in (("tier", checks), ("ladder", checks), ("gap outcome", gap))),
+        *((late, stage, words) for late in (False, True) for stage, words in (("lesson", held), ("suggestion", "uses no bar")))}
+    assert "three approved bars: fault pattern, coach check and gap outcome. The lesson bar stays held." in replay_report.LABEL
     shown = replay_run.count(replay_run.replay(replay_gym.make_gym(replay.CHECK_SEED, *list(replay.TINY.values())[:2])))
     assert summary["shown_gym"] == shown != summary["other_gyms"]
     assert not replay.OUT.exists()
@@ -298,10 +305,22 @@ def test_a_silence_is_explained_by_the_reasons_of_most_days():
     assert replay_report.REASON_WORDS["held"] in silence and replay_report.REASON_WORDS["no calibrated coach pair"] in silence
 
 
+def test_no_bar_in_force_is_not_told_as_no_pattern():
+    text = page(ROWS)
+    for athlete in replay_gym.ATHLETES:
+        for stage in ("tier", "ladder"):
+            told = {r["answer"] for r in rows_of(athlete, stage)[:14]}, {r["answer"] for r in rows_of(athlete, stage)[14:]}
+            assert told[0] == {"not judged: no bar in force"} and not told[0] & told[1]
+        line = replay_report._story(rows_of(athlete, "tier"), "tier")
+        assert line.startswith("- Fault pattern: day 1 not judged: no bar in force, then day 15 ") and "no bar in force" not in line.split("day 15 ")[1]
+        assert line in text or not athlete.startswith(("FAKE-A", "FAKE-N"))
+    assert replay_report._story(rows_of("FAKE-N1", "tier"), "tier").startswith("- Fault pattern: day 1 not judged: no bar in force, then day 15 no pattern (")
+
+
 def test_the_page_word_for_word_where_a_swap_would_mislead():
     words, text = replay_report.REASON_WORDS, page(ROWS, {**replay_run.count(ROWS), "check|tier|enough on file": 98765})
     assert "earlier" in words["TOO_FEW_BASELINE_POINTS"] and "after the start day" in words["TOO_FEW_AFTER_POINTS"]
-    assert "soreness, not energy" in words["TARGET_MEASURE_NOT_IN_TRIGGER"] and "While a gap is open the app must stay quiet" in text
+    assert "soreness, not energy" in words["TARGET_MEASURE_NOT_IN_TRIGGER"] and "An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say." in text
     assert "- ladder: the nightly save and the card on the knowledge page are built, each behind a switch that is off by default.\n" in text
     assert "- lesson: held: a lesson bar is approved in code, but it is not in force and nothing in the app judges a lesson yet (SIA-04, SIA-22 in `docs/current/" in text
     assert " A missing \"waiting on data\" card would not count as an alarm either. " in text
@@ -342,7 +361,7 @@ def test_the_evidence_of_some_rows_by_hand():
         return next(r for r in rows_of(athlete, stage) if r["day"] == day)
 
     first = row(1, "FAKE-A1", "tier")
-    assert (first["date"], first["state"], first["reasons"], first["bars"]) == ("2027-01-04", "abstains", ["no_pattern_bar_in_force"], "none in force")
+    assert (first["date"], first["state"], first["reasons"], first["bars"]) == ("2027-01-04", "not judged", ["no_pattern_bar_in_force"], "pattern and coach-check bars not in force")
     empty, saved = row(36, "FAKE-N1", "ladder"), row(36, "FAKE-A1", "ladder")
     assert (empty["reasons"], empty["evidence"]) == (["no snapshot"], "snapshot none; no_readings")
     assert re.fullmatch(r"snapshot \d+; (written|unchanged)", saved["evidence"])
@@ -352,7 +371,7 @@ def test_the_evidence_of_some_rows_by_hand():
     assert row(36, "FAKE-B5", "suggestion")["evidence"].startswith(f"load ratio {now * 4 / usual:.2f}; ") and now * 4 % usual
     few = row(36, "FAKE-A2", "tier")  # two chances on each of two Mondays, 14 days apart, coach 1 only
     assert few["evidence"].startswith("sessions 2; chances 4; ") and "; days 14; coaches 1; " in few["evidence"]
-    assert (few["reasons"], few["joined_in_app"], few["bars"]) == (["sessions", "coded_chances"], "yes", "assumed ratified")
+    assert (few["reasons"], few["joined_in_app"], few["bars"]) == (["sessions", "coded_chances"], "yes", "pattern and coach-check bars assumed ratified")
     assert row(36, "FAKE-A3", "tier")["reasons"][0] == "disputed 5"  # Fridays: days 5, 12, 19, 26 and 33
     assert row(36, "FAKE-A3", "lesson")["evidence"] == "sessions 5; last session 1 of 2 readings show the fault"
     for day in (54, 71):  # by hand from the taps: before and after FAKE-A4's fault stops
@@ -380,6 +399,25 @@ def test_the_trace_keeps_every_reason_of_a_row(tmp_path):
 def test_the_count_does_not_depend_on_the_number_of_processes():
     small = (3, 2, ("FAKE-A1", "FAKE-B1"), 20)
     assert replay.many_gyms(*small, 1) == replay.many_gyms(*small, 2)
+
+
+def test_each_gym_has_the_seed_the_preregistration_gives_it():
+    small = ("FAKE-A1", "FAKE-B1"), 45
+    for number in (0, 7):
+        seed = int.from_bytes(hashlib.sha256(f"3|gym|{number}".encode()).digest()[:8], "big")
+        assert replay_run.gym_counts((3, number, *small)) == replay_run.count(replay_run.replay(replay_gym.make_gym(seed, *small)))
+
+
+def test_the_full_command_shows_one_seed_and_counts_the_other(monkeypatch):
+    asked = []  # every step is a stand-in, so no registered gym is made here
+    monkeypatch.setattr(replay, "pins", lambda: PINS)
+    monkeypatch.setattr(replay_gym, "make_gym", lambda *a: asked.append(("shown", *a)))
+    monkeypatch.setattr(replay_run, "replay", lambda gym: [])
+    monkeypatch.setattr(replay, "many_gyms", lambda *a: asked.append(("counted", *a)) or {})
+    monkeypatch.setattr(replay_report, "write_results", lambda out, meta, *a: asked.append((out, meta["seeds"], meta["gyms"])) or "")
+    replay.main(["--processes", "1"])
+    whole = (replay_gym.ATHLETES, 112)
+    assert asked == [("shown", 2026122630, *whole), ("counted", 2026122631, 200, *whole, 1), (replay.OUT, [2026122630, 2026122631], 200)]
 
 
 def test_the_registered_seeds_are_the_ones_written_down():

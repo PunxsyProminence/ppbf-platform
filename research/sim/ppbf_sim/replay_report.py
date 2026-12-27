@@ -11,8 +11,8 @@ from pathlib import Path
 from . import replay_gym, replay_run
 
 LABEL = (f"Made-up gym, made-up records. From day {replay_gym.BARS_FROM_DAY} the replay ASSUMES that an admin has ratified "
-         "the approved bars. It says nothing about any real gym or athlete.")
-TIER_WORDS = {"none": "no pattern", "emerging": "emerging pattern", "pattern": "pattern", "established": "established pattern"}
+         "three approved bars: fault pattern, coach check and gap outcome. The lesson bar stays held. It says nothing about any real gym or athlete.")
+TIER_WORDS = {replay_run.NO_BAR_YET: replay_run.NO_BAR_YET, "none": "no pattern", "emerging": "emerging pattern", "pattern": "pattern", "established": "established pattern"}
 CARD_WORDS = {"none": "no card", "waiting on data": "card waiting on data, cannot be confirmed", "load_jumped": "card: load jumped", "load_up_wellness_down": "card: load up, wellness down"}
 # The words of the coach's gap card (GapResults.tsx): no outcome says that the work worked or failed.
 OUTCOME_WORDS = {"none": "nothing to follow", "unassessed": "not assessed",
@@ -83,7 +83,7 @@ def summary_page(meta, rows, many) -> str:
         f"- Was it ever silent when the rules called for an answer? **{'No' if not unexplained else f'YES, on {unexplained} rows'}.**", "",
         f"One row is one athlete, one step and one day, in the gym shown here and in {meta['gyms']} more. A separate counter that does "
         f"not use the copies of the app's code (`ppbf_sim/replay_check.py`) judged {judged} of the {sum(checks.values())} rows. The rest "
-        "had nothing to judge: the lesson step is off, or the athlete has no gap to follow. While a gap is open the app must stay quiet, so silence there is correct without counting.", "",
+        "it did not judge: the lesson step is off, the athlete has no gap to follow, or a recovery gap is open. An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say.", "",
         "**What it does not check:** in the before-and-after step it only counts the check-ins, 5 on each side. It does not check "
         "that the verdict on them, or the silence of the two checks, is right. A missing \"waiting on data\" card would not count as an alarm either. And a verdict never says why readings changed: no answer here says that the work worked or failed.", "",
         "A fault pattern is worked out at the end of a day; a coach can first see it the next morning.", "",

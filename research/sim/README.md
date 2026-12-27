@@ -372,7 +372,7 @@ It needs Python with `pytest`. It refuses if code here has uncommitted changes, 
 
 - `ppbf_sim/replay_gym.py` makes the records; `replay_run.py` replays them; `replay_report.py` writes the files.
 - `ppbf_sim/replay_check.py` is a plain counter that calls no twin. It says whether the records
-  allowed an answer that day, except where there is nothing to judge (the lesson step, or no gap to follow).
+  allowed an answer that day, except where there is nothing to judge (the lesson step, no gap to follow, or a load card kept quiet by an open recovery gap).
   For the gap outcome it counts readings and does not check the verdict. An answer it does not support, or a silence it cannot explain, is an alarm.
 - Scripts, expectations, seeds and design calls: `results/replay/PREREGISTRATION.md`, committed before the run.
-- From day 15 the replay **assumes** the approved bars are ratified. Every page says so.
+- From day 15 the replay **assumes** three approved bars are ratified: fault pattern, coach check and gap outcome. The lesson bar stays held. Every page says so.

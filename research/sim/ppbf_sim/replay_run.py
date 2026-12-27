@@ -2,8 +2,8 @@
 
 Each row is one athlete, stage and day, judged at the end of that gym day on the records made up to
 then; a coach can first see that day's tier the next morning. ``check`` comes from the plain counter
-(replay_check.py). Two kinds of row it does not judge say so: the held lesson step, and an athlete with
-no gap to follow. For the gap outcome it counts readings; it does not judge the verdict, or ruling C's silence.
+(replay_check.py). Three kinds of row it does not judge say so: the held lesson step, an athlete with
+no gap to follow, and the load cards while a recovery gap is open. For the gap outcome it counts readings; it does not judge the verdict, or ruling C's silence.
 """
 
 from __future__ import annotations
@@ -35,6 +35,10 @@ STAGES = {
     "gap outcome": ("B", "yes", "gapOutcome.ts assessGapOutcome"),
     "lesson": ("A", "no: SIA-04, SIA-22", "patterns/lessons.ts evaluateValidatedAthleteLesson; patterns/inference/drift.ts buildSessionRateSeries"),
 }
+# The bar behind each step's rows. The suggestion rules read none: their floors are in the app's code.
+PATTERN_BARS, LESSON_BAR = "pattern and coach-check bars", "lesson bar held, not in force"
+STAGE_BARS = {"tier": PATTERN_BARS, "ladder": PATTERN_BARS, "gap outcome": "gap-outcome bar"}
+NO_BAR_YET = "not judged: no bar in force"  # an answer of its own, apart from a judged "none"
 ENOUGH, CORRECT, NOTHING, RULING_C = "enough on file", "correct silence", "no card called for", "ruling C"
 BY_DESIGN, NOT_JUDGED = "off by design", "not judged"
 THIN, UNEXPLAINED = "THIN EVIDENCE", "UNEXPLAINED SILENCE"
@@ -73,8 +77,8 @@ def _tier_check(answer, counted) -> str:
 def _track_a(taps, athlete, day, state, observations, pairs, counted) -> list:
     """The tier and ladder rows of one athlete and day."""
     if day < replay_gym.BARS_FROM_DAY:
-        return [("tier", "abstains", "none", ["no_pattern_bar_in_force"], "", _silence(counted["why"])),
-                ("ladder", "abstains", "not counted", ["no_pattern_bar_in_force"], "", _silence(counted["why"]))]
+        return [("tier", "not judged", NO_BAR_YET, ["no_pattern_bar_in_force"], "", _silence(counted["why"])),
+                ("ladder", "not judged", NO_BAR_YET, ["no_pattern_bar_in_force"], "", _silence(counted["why"]))]
     as_of, policies = review_point(day), _policies()
     own = [o for o in observations if o["athleteId"] == athlete]
     evaluation = evaluate_pattern_tiers(replay_gym.GYM, athlete, replay_gym.BEHAVIOUR, own, observations,
@@ -136,7 +140,7 @@ def _track_b(gym, athlete, day, state) -> list:
     if cards:
         row_state, check = "flags", ENOUGH if answer == called_for and gap is None else THIN
     elif gap:
-        row_state, reasons, check = "quiet", ["gap already open"], CORRECT
+        row_state, reasons, check = "quiet", ["recovery gap already open"], NOT_JUDGED
     elif jumps:
         row_state, check = "quiet", UNEXPLAINED if called_for or counted["why"] else NOTHING
     elif waiting:  # blockedLoadCards: the board shows a card that cannot be confirmed
@@ -170,6 +174,12 @@ def _track_b(gym, athlete, day, state) -> list:
                     f"confirmed day {gap['confirmed']}; work from day {gap['starts']}; before {result['baseline']}; after {result['after']}", check)]
 
 
+def _bars(stage, in_force) -> str:
+    if stage == "lesson":
+        return LESSON_BAR
+    return f"{STAGE_BARS[stage]} {'assumed ratified' if in_force else 'not in force'}" if stage in STAGE_BARS else "uses no bar"
+
+
 def replay(gym) -> list:
     """Every row of one gym, in the order of day, athlete and stage."""
     state = {"ladder": [], "gaps": {}}
@@ -196,7 +206,7 @@ def replay(gym) -> list:
                 rows.append(dict(zip(COLUMNS, (
                     day, replay_gym.day_date(day), athlete, track, stage, row_state, answer, reasons, evidence, before,
                     before not in ("none yet", answer), check, joined, code,
-                    "assumed ratified" if bars else "none in force"), strict=True)))
+                    _bars(stage, bars is not None)), strict=True)))
     return rows
 
 
@@ -223,7 +233,7 @@ def expectations(rows) -> dict:
         return {r["answer"] for r in of[a, "gap outcome"]}
 
     def silent(a):
-        return ({r["state"] for r in of[a, "tier"] + of[a, "ladder"] + of[a, "suggestion"]} == {"abstains"}
+        return ({r["state"] for r in of[a, "tier"] + of[a, "ladder"] + of[a, "suggestion"]} <= {"abstains", "not judged"}
                 and outcomes(a) == {"none"})
 
     tests = {
@@ -260,7 +270,7 @@ def count(rows) -> dict:
         tally[f"state|{r['stage']}|{r['state']}"] += 1
         if r["changed"]:
             tally[f"changed|{r['stage']}"] += 1
-        if r["state"] in ("abstains", "waits"):
+        if r["state"] in ("abstains", "not judged", "waits"):
             for reason in r["reasons"]:
                 word = reason.split(":")[0].rstrip("0123456789 ")
                 tally[f"reason|{r['stage']}|{word}"] += 1

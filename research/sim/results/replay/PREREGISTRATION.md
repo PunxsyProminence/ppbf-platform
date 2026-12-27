@@ -1,7 +1,7 @@
 # Replay of a made-up gym: written down before the run
 
 Work item 8095334049, GO 8097482539 (issue 3013). Committed before any run on the registered seeds.
-**Made-up gym, made-up records. From day 15 the replay assumes that an admin has ratified the approved bars.**
+**Made-up gym, made-up records. From day 15 the replay assumes that an admin has ratified three approved bars: fault pattern, coach check and gap outcome. The lesson bar stays held.**
 
 ## Fixed before the run
 
@@ -51,11 +51,11 @@ uses none of the copies of the app's code. Each row gets one word:
 | Check | Meaning |
 |---|---|
 | enough on file | an answer or a card, and the counter agrees |
-| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar, a gap already open, or a card raised on soreness and not energy |
+| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar, or a card raised on soreness and not energy |
 | ruling C | the gap outcome has its 5 readings on each side, and the statistical rule itself gives no verdict |
 | no card called for | load can be compared, and it did not jump |
 | off by design | not judged: the lesson step, where the app allows no answer. The trace shows the fault rate a session beside it |
-| not judged | no gap to follow |
+| not judged | no gap to follow; or a recovery gap is open, which keeps the two load cards (Rules 6 and 7) quiet whatever the records say |
 | THIN EVIDENCE | an answer the counter does not support. **Must be 0** |
 | UNEXPLAINED SILENCE | no answer, a lower tier or no card, and the counter finds nothing missing; or the two disagree on whether load can be compared. **Must be 0** |
 
@@ -88,6 +88,15 @@ checks were 0. Three things changed during that:
 - the expectation for FAKE-A3 first asked for disputes on the last day. It now asks for them on some day, because no dispute
   is listed while the coaches' own check has lapsed;
 - after two reviews, the expectation for FAKE-B6 names the waiting card the app's board shows. It first said "never a card".
+
+**Changed in this file on 2026-12-27,** after it was first merged (#3111) and before any registered run. All in #3114. No
+script, expectation, seed or bar changed:
+- how misses are reported: no pass mark, the page gives the counts, and only the two alarms must be 0;
+- "correct silence" also names a card raised on soreness, and "UNEXPLAINED SILENCE" a disagreement on whether load can be
+  compared. The code already did both;
+- a load card kept quiet by an open recovery gap is now "not judged". It was "correct silence", though the counter never judged it;
+- the three bars assumed ratified are named, apart from the lesson bar, which stays held;
+- under Run: 200 gyms is final and is the floor, and how each gym's seed is made. It first let the benchmark lower the 200.
 
 23 of the 120 gyms missed at least one expectation:
 
