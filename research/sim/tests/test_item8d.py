@@ -298,7 +298,8 @@ IMPOSSIBLE = {
     "fewer days with a prompt than athletes": (_tally(84, SIX, SIX), ("load_days", FOUR, -1)),
     "a prompt on a silent day": (_tally(84, {**NEVER, 0: (3.0, False), 1: (3.0, False)}), ("load_days", FOUR, 1)),
     "more prompts than days since the first": (_tally(84, {80: (3.0, False)}), ("load_days", FOUR, 4)),
-    "fewer days of Rule 7 than athletes": (_tally(84, SEVEN, SEVEN), ("rule7_days", FOUR, -1)),
+    "fewer days of Rule 7 than athletes": (
+        _tally(84, *[{5: (3.0, True), 6: (3.0, False)}] * 2), ("rule7_days", FOUR, -1)),
     "Rule 7 on more days than wellness was down": (_tally(84, SEVEN, {}), ("down_days", None, -1)),
     "more Rule 7 than days since the first": (
         _tally(84, {0: (3.0, False), **{d: (3.0, False) for d in range(1, 9)}, 83: (3.0, True), 1: (1.0, True), 2: (1.0, True)}),
@@ -308,9 +309,9 @@ IMPOSSIBLE = {
     "the first Rule 7 before the first prompt": (
         _tally(84, {5: (3.0, False), 20: (3.0, True)}), *_first("rule7", (20, -1), (4, 1))),
     "Rule 7 was the first prompt on a day without a first prompt": (
-        _tally(84, SEVEN, {6: (3.0, False), 7: (3.0, True)}), *_first("is7", (5, -1), (7, 1))),
+        _tally(84, SEVEN, {0: (3.0, False), 7: (3.0, True)}), *_first("is7", (5, -1), (7, 1))),
     "Rule 7 was the first prompt on a day without a first Rule 7": (
-        _tally(84, SEVEN, {6: (3.0, False), 7: (3.0, True)}), *_first("is7", (5, -1), (6, 1))),
+        _tally(84, SEVEN, {0: (3.0, False)}, {6: (3.0, False)}), *_first("is7", (5, -1), (6, 1))),
     "turned is not the difference": (MIXED, ("turned", FOUR, 1)),
     "fewer saw Rule 6 than began with it": (MIXED, ("rule6", FOUR, -1)),
     "more saw Rule 6 than had a prompt": (_tally(84, {d: (3.0, False) for d in range(9)}), ("rule6", FOUR, 1)),
@@ -325,6 +326,14 @@ IMPOSSIBLE = {
     "a higher ratio shows more athletes Rule 6": (
         _tally(84, {5: (3.0, True), 6: (3.0, True), 7: (3.0, False), 8: (3.0, False)}, {5: (3.0, True), 6: (3.0, True)}),
         ("rule6", [3], 1)),
+    "a first Rule 7 with the first prompt, but not counted as it": (
+        _tally(84, {5: (3.0, True), 6: (3.0, False)}), *_first("is7", (5, -1)), ("turned", FOUR, 1)),
+    "never read, but not counted as such": (_tally(84, NEVER, {}), ("silent_days", None, 84)),
+    "Rule 6 on more days than its athletes have": (
+        _tally(14, {d: (3.0, False) for d in range(14)}, {0: (3.0, True), 1: (3.0, False)}), ("rule6", FOUR, -1)),
+    "a lower ratio is reached sooner on no day more": (_tally(84, SIX), ("first_load_0", [5], -1), ("first_load_0", [4], 1)),
+    "a lower ratio reaches Rule 7 sooner on no day more": (
+        _tally(84, {5: (3.0, False), 20: (3.0, True)}), ("first_rule7_0", [20], -1), ("first_rule7_0", [19], 1)),
     "a lower ratio finds one more on no day more": (
         _tally(84, {d: (3.0, False) for d in range(5, 9)}, {30: (1.6, False)}), ("load_days", [0], -1)),
 }

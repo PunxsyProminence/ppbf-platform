@@ -27,14 +27,14 @@ def adds_up(tally: dict) -> bool:
     """False for counts that break one of these facts, each true of all that ``run_d.add_athlete`` and ``merge`` write:
 
     - every count is a whole number, never negative, and there is one for each ratio or watched day;
-    - an athlete never read is silent on every day and has no prompt; a day has a load prompt only if it is read, and
-      Rule 7 is a load prompt on a day of worse wellness;
+    - an athlete never read is silent on every day and has no prompt, and any other is read on some day;
+    - a day has a load prompt only if it is read, and Rule 7 is a load prompt on a day of worse wellness;
     - an athlete has no prompt before the first one, so at most one a day from then on;
     - the first Rule 7 comes no earlier than the first load prompt. On the same day it is the first load prompt;
       otherwise the athlete saw Rule 6 and then turned;
-    - an athlete saw Rule 6 if some load prompt was not a Rule 7;
-    - a higher ratio is reached on no day that a lower one is not, and each athlete whom only the lower one finds has a
-      day of their own.
+    - an athlete saw Rule 6 if some load prompt was not a Rule 7, and only such an athlete has those days;
+    - a higher ratio is reached on no day that a lower one is not, and each athlete whom the lower one finds
+      first, or alone, has a day of their own there.
 
     A wrong tally can still pass, for one when two cells have their counts swapped: only a second run shows that.
     """
@@ -44,7 +44,7 @@ def adds_up(tally: dict) -> bool:
     if any(type(n) is not int or n < 0 for value in tally.values() for n in (value if isinstance(value, list) else [value])):
         return False
     days, silent, never, down = (tally[f] for f in ("days", "silent_days", "never_read", "down_days"))
-    if never * watched > silent:
+    if never * watched > silent or silent + tally["athletes"] - never > days:
         return False
     before = None  # the counts of the next lower ratio
     for k in range(len(RATIOS)):
@@ -52,18 +52,21 @@ def adds_up(tally: dict) -> bool:
         load, rule7, is7 = (sum(f) for f in first.values())
         load_days, rule7_days, rule6 = tally["load_days"][k], tally["rule7_days"][k], tally["rule6"][k]
         most = {what: sum(n * (watched - d) for d, n in enumerate(first[what])) for what in ("load", "rule7")}
-        by_day = {what: list(itertools.accumulate(first[what])) for what in ("load", "rule7")}
+        by_day = {what: list(itertools.accumulate(first[what])) for what in first}
+        began_with_6 = [a - b for a, b in zip(by_day["load"], by_day["is7"])]
+        turned = [a - b for a, b in zip(by_day["rule7"], by_day["is7"])]
         if not (load <= tally["athletes"] - never and load_days <= min(days - silent, most["load"])
                 and rule7 <= rule7_days <= min(down, most["rule7"]) and load_days + down - rule7_days <= days
-                and all(a <= b for a, b in zip(by_day["rule7"], by_day["load"]))
+                and all(a <= b for a, b in zip(turned, [0, *began_with_6]))
                 and all(a <= min(b, c) for a, b, c in zip(first["is7"], first["load"], first["rule7"]))
-                and tally["turned"][k] == rule7 - is7 and load - is7 <= rule6 <= min(load, load_days - rule7_days)):
+                and tally["turned"][k] == rule7 - is7
+                and load - is7 <= rule6 <= min(load, load_days - rule7_days) and load_days - rule7_days <= rule6 * watched):
             return False
-        now = {"load": (by_day["load"], load, load_days), "rule7": (by_day["rule7"], rule7, rule7_days),
-               "rule6": ([], rule6, load_days - rule7_days)}
-        for what, (by, athletes, prompts) in now.items() if before else ():
-            low_by, low_athletes, low_prompts = before[what]
-            if any(a > b for a, b in zip(by, low_by)) or not 0 <= low_athletes - athletes <= low_prompts - prompts:
+        now = {"load": (by_day["load"], load_days), "rule7": (by_day["rule7"], rule7_days),
+               "rule6": ([rule6], load_days - rule7_days)}
+        for what, (athletes, prompts) in now.items() if before else ():
+            low_athletes, low_prompts = before[what]
+            if not all(0 <= low - high <= low_prompts - prompts for low, high in zip(low_athletes, athletes)):
                 return False
         before = now
     return True

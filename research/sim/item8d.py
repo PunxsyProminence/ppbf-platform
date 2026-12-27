@@ -1,7 +1,7 @@
 """Item 8d command line: Rule 7 (run (c) of the simulation plan), and run (d)'s table from committed data.
 
     python -I research/sim/item8d.py benchmark --processes 1,6,12
-    python -I research/sim/item8d.py explore --processes 12
+    python -I research/sim/item8d.py explore --processes 12   (then commit exploration.json)
     python -I research/sim/item8d.py confirm --processes 12   (once: the five worst unchanged cells again)
     python -I research/sim/item8d.py report
     python -I research/sim/item8d.py ruling-c                  (no simulation)
