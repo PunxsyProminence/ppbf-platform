@@ -244,6 +244,41 @@ candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson
 lists the commands; never CI). The rule, cells and seeds were fixed before any run in
 `results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
+## Item 8c: the wellness flag and its variants
+
+`ppbf_sim/day_series.py` makes check-ins on random days; `ppbf_sim/run_c.py` scores 45 settings of the wellness flag
+at once (today's rule and 44 variants), compared with the twin on every row it reads; `ppbf_sim/report_8c.py` holds the
+pre-registered rule, the check of a result file and the tables. Commands (never CI):
+
+```sh
+python -I research/sim/item8c.py benchmark --processes 1,6,12
+python -I research/sim/item8c.py explore --processes 12
+python -I research/sim/item8c.py select
+python -I research/sim/item8c.py confirm --processes 12   # once, after exploration.json and selection.json are committed
+python -I research/sim/item8c.py report
+```
+
+Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
+proposal; nothing is switched on here.
+
+## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
+
+`ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
+wellness down) and Rule 6; `ppbf_sim/report_8d.py` writes the tables. It describes today's rule and proposes nothing.
+
+```sh
+python -I research/sim/item8d.py benchmark --processes 1,6,12
+python -I research/sim/item8d.py explore --processes 12
+python -I research/sim/item8d.py confirm --processes 12   # once, after exploration.json is committed
+python -I research/sim/item8d.py report
+python -I research/sim/item8d.py ruling-c                 # no simulation: a table from item 8b's committed file
+```
+
+Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, and a later step refuses when it has changed. So
+make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
 ## Still to come
 
-Later parts of item 8, including Buhlmann k recovery.
+Buhlmann k recovery, the last part of item 8.
