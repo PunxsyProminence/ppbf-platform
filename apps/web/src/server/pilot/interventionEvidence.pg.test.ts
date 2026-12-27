@@ -89,6 +89,13 @@ const LAYERED_MIGRATIONS = [
   // several mentions of pilot.assessment_protocols are all comments and column
   // COMMENT text, so it pulls in no further migration.
   'pilot_slice_postgres_readiness_provenance_migration.sql',
+  // What the review reads to say what a record is (25B-F5): the effective
+  // attempt view, protocol names and dates, corrected observations, activity.
+  'pilot_slice_postgres_training_attempt_reviews_migration.sql',
+  'pilot_slice_postgres_assessment_protocols_migration.sql',
+  'pilot_slice_postgres_film_study_coach_reported_migration.sql',
+  'pilot_slice_postgres_film_study_revisions_migration.sql',
+  'pilot_slice_postgres_activity_log_migration.sql',
 ];
 
 const ORG_ID = 'org-evidence';
@@ -447,9 +454,9 @@ describe('intervention evidence migration', () => {
         `insert into pilot.shadow_film_study_proposals
            (proposal_id, organization_id, athlete_id, video_session_id, observation_text,
             evidence_id, model_deployment, frames_analyzed, review_state,
-            reviewed_by_account_id, reviewed_by_role, reviewed_at)
+            reviewed_by_account_id, reviewed_by_role, reviewed_at, origin)
          values (gen_random_uuid(), $1, $2, 'vs-adm', 'guard drops in round 3', 'ev-adm',
-                 'vision-test', 30, 'accepted', $3, 'coach', now())
+                 'vision-test', 30, 'accepted', $3, 'coach', now(), 'model_proposed')
          returning proposal_id::text as proposal_id`,
         [ORG_ID, ATHLETE_ID, COACH_ID],
       );
@@ -1070,6 +1077,198 @@ describe('through the routes: revise, unlink and correct, and what the next read
       const allowed = await tryEachCorrection({ ...current, linkId: 'link-guard-2' });
 
       expect(allowed.map((response) => response.status)).toEqual([200, 200, 200]);
+    });
+  });
+  // The evidence picker (25B-F5), through the real route, the real access gate
+  // and real rows. Its own executions, so the cases above are untouched.
+  describe('the evidence picker lists one athlete\'s records and nobody else\'s', () => {
+    interface Eligible { source_kind: string; source_id: string; recorded_on: string; description: string; source_admissible: boolean }
+    const PICK_ID = 'ath-evidence-pick';
+    const PICK_GONE_ID = 'ath-evidence-pick-gone';
+    const ask = (executionId: string) => reviewRoute.GET(get(`${REVIEW}?eligible_for=${executionId}`));
+    async function records(executionId: string): Promise<{ records: Eligible[]; more: string[] }> {
+      const response = await ask(executionId);
+      expect(response.status).toBe(200);
+      return (await response.json()) as { records: Eligible[]; more: string[] };
+    }
+
+    /** One of every kind for an athlete, each saying whose it is where words are stored. */
+    async function seedAthlete(org: string, athleteId: string, tag: string, recorder: string) {
+      await db.query(
+        `insert into pilot.training_attempts (organization_id, attempt_id, athlete_id, recorded_by_account_id,
+           context_type, metric_kind, direction, achieved_value, note, attempted_at)
+         values ($1, $2, $3, $4, 'session', 'reps', 'at_least', 7, 'SECRET note', '2026-08-01T16:00:00Z')`,
+        [org, `pick-att-${tag}`, athleteId, recorder],
+      );
+      await db.query(
+        `insert into pilot.readiness (organization_id, readiness_id, athlete_id, score, category, measured_at, method)
+         values ($1, gen_random_uuid(), $2, 6, $3, '2026-08-02T16:00:00Z', 'staff_entered_intake')`,
+        [org, athleteId, `cat-${tag}`],
+      );
+      await db.query(
+        `insert into pilot.assessments (organization_id, assessment_id, athlete_id, assessment_type, result,
+           administered_on, due_on, conditions_note)
+         values ($1, gen_random_uuid(), $2, $3, '{"value": 2.1, "unit": "s", "side": "left"}', '2026-08-03', null, 'SECRET note'),
+                ($1, gen_random_uuid(), $2, $4, '{}', null, '2026-09-01', '')`,
+        [org, athleteId, `test_${tag}`, `never_done_${tag}`],
+      );
+      await db.query(
+        `insert into pilot.shadow_film_study_proposals
+           (proposal_id, organization_id, athlete_id, video_session_id, observation_text, corrected_observation_text,
+            evidence_id, model_deployment, frames_analyzed, review_state, reviewed_by_account_id, reviewed_by_role,
+            reviewed_at, review_notes, origin, created_at)
+         select gen_random_uuid(), $1, $2, 'vs', $3 || ' ' || s, case when s = 'accepted' then $3 || ' as corrected' end,
+                'ev', 'vision-test', 30, s, case when s = 'pending_review' then null else $4 end,
+                case when s = 'pending_review' then null else 'coach' end,
+                case when s = 'pending_review' then null else now() end, 'SECRET note', 'model_proposed', '2026-08-04T16:00:00Z'
+         from unnest(array['accepted', 'rejected', 'pending_review']) as s`,
+        [org, athleteId, `film ${tag}`, recorder],
+      );
+      await db.query(
+        `insert into pilot.activity_log (organization_id, activity_id, person_account_id, athlete_id, activity_domain,
+           activity_type, occurred_on, duration_minutes, what_was_worked_on, capture_method, recorded_by_role,
+           recorded_by_account_id, notes, started_at)
+         values ($1, $2, $3, $4, 'boxing_training', $5, '2026-08-05', 45, 'SECRET words', 'coach_override', 'coach', $3, 'SECRET note', clock_timestamp()),
+                ($1, $2 || '-school', $3, $4, 'schoolwork', 'tutoring', '2026-08-06', 30, 'SECRET words', 'coach_override', 'coach', $3, '', clock_timestamp())`,
+        [org, `pick-act-${tag}`, recorder, athleteId, `session_${tag}`],
+      );
+    }
+
+    beforeAll(async () => {
+      await db.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+           emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at)
+         values ($1, $2, 'Pick Athlete', '2012-01-01', '100', 'active', 'contact', true, $4, now(), now(), null),
+                ($1, $3, 'Pick Gone', '2012-01-01', '100', 'active', 'contact', true, $4, now(), now(), now()),
+                ($5, $2, 'Same Id Elsewhere', '2012-01-01', '100', 'active', 'contact', true, $6, now(), now(), null)`,
+        [ORG_ID, PICK_ID, PICK_GONE_ID, COACH_ID, OTHER_ORG_ID, OTHER_ADMIN_ID],
+      );
+      for (const [executionId, athleteId] of [['pick-x', PICK_ID], ['pick-gone-x', PICK_GONE_ID]]) {
+        await db.query(
+          `insert into pilot.intervention_executions (organization_id, execution_id, lineage_id, version, athlete_id,
+             protocol_id, protocol_version, recorded_by_account_id, status)
+           values ($1, $2, $2, 1, $3, 'proto-1', 1, $4, 'completed')`,
+          [ORG_ID, executionId, athleteId, COACH_ID],
+        );
+      }
+      await seedAthlete(ORG_ID, PICK_ID, 'mine', COACH_ID);
+      await seedAthlete(ORG_ID, TEAMMATE_ID, 'teammate', COACH_ID);
+      await seedAthlete(ORG_ID, PICK_GONE_ID, 'gone', COACH_ID);
+      // The other gym has an athlete with the SAME id.
+      await seedAthlete(OTHER_ORG_ID, PICK_ID, 'elsewhere', OTHER_ADMIN_ID);
+    });
+
+    test('one record of each kind, in words: only this athlete\'s, only accepted film, only boxing activity, no note', async () => {
+      signInAs(COACH_ID, ORG_ID);
+      const before = await ledger();
+      const answer = await records('pick-x');
+      expect(answer.more).toEqual([]);
+      expect(answer.records.map((r) => [r.source_kind, r.description, r.recorded_on.slice(0, 10), r.source_admissible])).toEqual([
+        ['training_attempt', '7 reps, session', '2026-08-01', true],
+        ['readiness', 'score 6 (cat-mine)', '2026-08-02', false],
+        ['assessment', 'test mine: 2.1 s, left', '2026-08-03', true],
+        ['film_study', 'film mine as corrected', '2026-08-04', true],
+        ['activity_log', 'session mine', '2026-08-05', true],
+      ]);
+      const body = JSON.stringify(answer);
+      expect(body).not.toMatch(/SECRET|teammate|gone|elsewhere|never_done|tutoring/);
+      expect(body).not.toContain(COACH_ID);
+      expect(await ledger()).toBe(before);
+    });
+
+    test('every offered record links, and the review then says what each is', async () => {
+      signInAs(COACH_ID, ORG_ID);
+      const offered = (await records('pick-x')).records;
+      for (const record of offered) {
+        expect((await reviewRoute.POST(send('POST', REVIEW, {
+          action: 'link_evidence', execution_id: 'pick-x', evidence_role: 'context',
+          source_kind: record.source_kind, source_id: record.source_id,
+        }))).status).toBe(200);
+      }
+      // A link whose record is a teammate's (written past the gate) is never described.
+      await insertLink(db, 'pick-cross', { execution_id: 'pick-x', source_id: 'pick-att-teammate' });
+      const chain = await chainFor('pick-x') as unknown as {
+        evidence: Array<{ link_id: string; source_id: string; source_record: { description: string } | null }>;
+      };
+      const described = new Map(chain.evidence.map((link) => [link.source_id, link.source_record?.description ?? null]));
+      for (const record of offered) expect(described.get(record.source_id)).toBe(record.description);
+      expect(described.get('pick-att-teammate')).toBeNull();
+
+      // Accepted no longer: the words go, the row stays.
+      const film = offered.find((r) => r.source_kind === 'film_study')!;
+      await db.query(`update pilot.shadow_film_study_proposals set review_state = 'rejected' where proposal_id::text = $1`, [film.source_id]);
+      const after = await chainFor('pick-x') as unknown as typeof chain;
+      expect(after.evidence.find((link) => link.source_id === film.source_id)?.source_record?.description)
+        .toBe('observation not accepted');
+    });
+
+    test('a linked row is matched on its gym too, and one that is not boxing is neither described nor dated', async () => {
+      signInAs(COACH_ID, ORG_ID);
+      // Written past the gate: the other gym's athlete has the same id.
+      await insertLink(db, 'pick-org', { execution_id: 'pick-x', source_id: 'pick-att-elsewhere' });
+      await insertLink(db, 'pick-school', { execution_id: 'pick-x', source_kind: 'activity_log', source_id: 'pick-act-mine-school' });
+      const chain = await chainFor('pick-x') as unknown as { evidence: Array<{ link_id: string; source_record: unknown }> };
+      const record = (linkId: string) => chain.evidence.find((link) => link.link_id === linkId)?.source_record;
+      expect(record('pick-org')).toBeNull();
+      expect(record('pick-school')).toEqual({ recorded_on: null, description: 'not a boxing training record' });
+    });
+
+    test('a test is named by its protocol, newest first; an entered one says its day is unknown; a pending one is not offered', async () => {
+      await db.query(
+        `insert into pilot.assessment_protocols (organization_id, protocol_id, name, measure_kind, quality_measured, protocol_summary)
+         values ($1, 'pick-proto', 'Shuttle by name', 'physical_test', 'q', 's'), ($2, 'pick-proto', 'WRONG GYM', 'physical_test', 'q', 's')`,
+        [ORG_ID, OTHER_ORG_ID],
+      );
+      await db.query(
+        `insert into pilot.assessments (organization_id, assessment_id, athlete_id, assessment_type, result,
+           protocol_id, protocol_version, administration_kind, administered_on, created_at)
+         values ($1, gen_random_uuid(), $2, 'physical_test', '{"level": 5, "shuttle": 3}', 'pick-proto', 1, 'ad_hoc', '2026-08-20', '2026-08-20T16:00:00Z'),
+                ($1, gen_random_uuid(), $2, 'intake_assessment', '{}', null, null, null, null, '2026-08-01T16:00:00Z'),
+                ($1, gen_random_uuid(), $2, 'pending_by_hours', '{}', null, null, 'scheduled_training_hours', null, '2026-08-21T16:00:00Z')`,
+        [ORG_ID, PICK_ID],
+      );
+      signInAs(COACH_ID, ORG_ID);
+      expect((await records('pick-x')).records.filter((r) => r.source_kind === 'assessment').map((r) => r.description)).toEqual([
+        'Shuttle by name: level 5, shuttle 3',
+        'test mine: 2.1 s, left',
+        'intake assessment, test day not recorded, entered',
+      ]);
+    });
+
+    test('another gym\'s coach gets a hidden 404, a deleted athlete is refused, and neither answer carries a record', async () => {
+      signInAs(FOREIGN_COACH_ID, OTHER_ORG_ID);
+      const foreign = await ask('pick-x');
+      expect(foreign.status).toBe(404);
+      expect(await foreign.json()).not.toHaveProperty('records');
+      signInAs(COACH_ID, ORG_ID);
+      const gone = await ask('pick-gone-x');
+      expect(gone.status).toBe(403);
+      expect(await gone.json()).not.toHaveProperty('records');
+    });
+
+    test('a kind with more than 50 is cut to the newest 50 and says so; a reviewed attempt says how', async () => {
+      await db.query(
+        `insert into pilot.training_attempts (organization_id, attempt_id, athlete_id, recorded_by_account_id,
+           context_type, metric_kind, direction, achieved_value, attempted_at)
+         select $1, 'pick-many-' || n, $2, $3, 'session', 'reps', 'at_least', n, '2026-08-10T16:00:00Z'::timestamptz + n * interval '1 minute'
+         from generate_series(1, 51) n`,
+        [ORG_ID, PICK_ID, COACH_ID],
+      );
+      await db.query(
+        `insert into pilot.training_attempt_reviews (organization_id, review_id, attempt_id, review_state,
+           corrected_achieved_value, corrected_target_value, corrected_made, reason, reviewed_by_account_id)
+         values ($1, 'pick-rev-1', 'pick-many-51', 'corrected', 40, 38, true, 'miscounted the set', $2),
+                ($1, 'pick-rev-2', 'pick-many-50', 'disputed', null, null, null, 'not this athlete at all', $2)`,
+        [ORG_ID, COACH_ID],
+      );
+      signInAs(COACH_ID, ORG_ID);
+      const answer = await records('pick-x');
+      const attempts = answer.records.filter((r) => r.source_kind === 'training_attempt');
+      expect(answer.more).toEqual(['training_attempt']);
+      expect(attempts).toHaveLength(50);
+      expect(attempts.slice(0, 3).map((r) => r.description)).toEqual([
+        '51 reps, session, corrected to 40 reps (target 38 or more)', '50 reps, session, disputed on review', '49 reps, session',
+      ]);
     });
   });
   // INTERVENTION COMPARISON (CAP-G-016, lane ICOMP-1). The comparison panel
