@@ -5,8 +5,8 @@
 // section 3's). Staff only. It shows the stored day and nothing about how the work went.
 //
 // Correctness is the server's: it settles every send, so a late one is stopped or reads as pending.
-// Here a change only holds its gap's control until it has a definite answer and a read made after it. One still
-// open when the page is reloaded, or left and opened again, is sent again (src/lib/gapStartDayRecords.ts).
+// Here a change holds only its gap's control, and that gap's result on the card, until it has a definite answer and
+// a read made after it. One still open when the page is reloaded, or left and opened again, is sent again (src/lib/gapStartDayRecords.ts).
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
@@ -440,6 +440,7 @@ export function useGapStartDays(athleteId: string, gaps: readonly unknown[]) {
     }
     selected.current = athleteId;
     if (athleteId && gaps.length > 0) readAgain();
+    else due.current = null; // With no gap there is nothing to read, also after a return to the tab.
     return () => {
       clearTimeout(timer.current);
       newest.current?.controller.abort();

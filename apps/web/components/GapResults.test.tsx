@@ -107,6 +107,10 @@ function Page({ athleteId = 'ath-1', gaps = GAPS }: { athleteId?: string; gaps?:
   );
 }
 
+const visibility = async (state: string) => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+};
 const pass = (ms = 0) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 /** The card's section, or null when it says nothing at all (its status line is there from the start, empty). */
 const section = (id = 'gap-1') => {
@@ -618,6 +622,11 @@ describe('a start-day change', () => {
     await pass(60_000);
     expect(notice()).toBe(FAILED);
     expect(control().field).toBeEnabled();
+    // Back to a hidden tab: the read made then keeps the day too.
+    await visibility('hidden');
+    await visibility('visible');
+    await pass(3_000);
+    expect(control().field).toBeEnabled();
   });
 
   test('a pending item is never shown as a result: the line on a gap with no control, the heading alone beside one', async () => {
@@ -647,16 +656,23 @@ describe('a start-day change', () => {
     reads = [items(withheld())];
     await show();
     await pass(3_000);
-    const visible = async (state: string) => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
-      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    };
-    await visible('hidden');
+    await visibility('hidden');
     await pass(60_000);
     expect(count('read')).toBe(2);
-    await visible('visible');
+    await visibility('visible');
     await pass(3_000);
     expect(count('read')).toBe(3);
+  });
+
+  test('a failed read is not made again once the athlete has no gap listed, also after a return to the tab', async () => {
+    reads = [fails(500)];
+    const view = await show();
+    view.rerender(<Page gaps={[]} />);
+    await pass();
+    await visibility('hidden');
+    await visibility('visible');
+    await pass(120_000);
+    expect(count('read')).toBe(1);
   });
 
   test('a failed read while a change is pending is made again on one schedule, never closer than 30 seconds in the end', async () => {
