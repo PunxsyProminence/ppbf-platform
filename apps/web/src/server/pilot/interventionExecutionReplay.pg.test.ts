@@ -59,6 +59,14 @@ jest.mock('./db', () => {
       await hold(text);
       return actual.queryOne(text, params);
     },
+    // A start writes inside a transaction (SWEEP-RACE-1): the gate sees its statements too.
+    withTransaction: <T>(fn: (client: unknown) => Promise<T>): Promise<T> =>
+      actual.withTransaction((client: { query: (text: string, params?: unknown[]) => Promise<unknown> }) => fn({
+        query: async (text: string, params?: unknown[]) => {
+          await hold(text);
+          return client.query(text, params);
+        },
+      })),
   };
 });
 

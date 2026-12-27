@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
-import { isCalendarDay, readGapStartDays, recordGapStartDay } from '@/src/server/pilot/gapStartDay';
+import { isCalendarDay, recordGapStartDay } from '@/src/server/pilot/gapStartDay';
 import { hiddenNotFound, isUuid, jsonError, nullIfAccessRefused, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import { refuseSaveMadeByAnotherAccount, SAVE_MADE_BY_FIELD } from '@/src/server/pilot/queuedSaveAccount';
 
@@ -11,9 +11,8 @@ export const runtime = 'nodejs';
 /*
   /api/pilot/progression/gaps/start-day -- the first day a gap's work was done (SHADOW U5 design 7.3).
 
-  POST sets, changes or clears it. GET is what the control on the gap's card reads: the start-day
-  fields only, for the gaps that can take one. No reading, outcome or verdict is on this route.
-  GET also names the account that read (the caller's own), so the page saves as the account whose read it shows.
+  POST sets, changes or clears it. There is no read here: the gap's card reads the day with the
+  rest of what it shows, from progression/gap-outcomes.
 
   WHO: staff of the athlete's gym. The organization is the session's, never the body's. An athlete or
   gap in another gym, one that is not there and one that was deleted all answer the same hidden not-found.
@@ -22,7 +21,7 @@ export const runtime = 'nodejs';
 const ROUTE = 'progression/gaps/start-day';
 const MAX_VERSION = 2_147_483_646;
 
-/** Never cached, refusals included: a possibly minor athlete's record, and the caller's account id, on a shared tablet. */
+/** Never cached, refusals included: a possibly minor athlete's record on a shared tablet. */
 function uncached(response: NextResponse): NextResponse {
   response.headers.set('Cache-Control', 'private, no-store');
   return response;
@@ -33,22 +32,6 @@ function requiredId(value: unknown, field: string): string {
     throw new ValidationError(`${field} is required.`);
   }
   return value;
-}
-
-export async function GET(request: NextRequest) {
-  try {
-    const principal = await requirePrincipal(request);
-    requireRole(principal, ['coach', 'admin', 'organization_admin']);
-    const athleteId = requiredId(request.nextUrl.searchParams.get('athlete_id'), 'athlete_id');
-
-    const items = await nullIfAccessRefused(ROUTE, async () => {
-      await assertActorCanAccessAthlete(principal, athleteId);
-      return readGapStartDays(principal.organizationId, athleteId);
-    });
-    return uncached(items ? NextResponse.json({ items, read_by_account_id: principal.accountId }) : hiddenNotFound());
-  } catch (error) {
-    return uncached(jsonError(error));
-  }
 }
 
 export async function POST(request: NextRequest) {

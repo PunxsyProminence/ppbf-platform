@@ -19,8 +19,8 @@ import { query, queryOne, readOnClient, sanitizedSqlState, withTransaction } fro
 import { assessGapOutcome, type GapOutcome, type GapOutcomeReading } from './gapOutcome';
 import { gapOutcomeVerdictInForce, listActiveLearningPolicies } from './learningPolicies';
 import { binomialUpperTail } from './patterns/inference/singleCase';
+import { startDayEvaluationDay } from './gapStartDay';
 import { getAthleteGapDetectionSources, type GapDetectionSource } from './progression';
-import { ruleFromDetectedFrom } from './progressionSuggestions';
 
 export interface GapOutcomeChecks {
   /** Mann-Whitney + NAP. */
@@ -114,13 +114,6 @@ function evaluationDayOf(source: GapDetectionSource): string | null {
   return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day ? day : null;
 }
 
-/** 7.3 "Eligibility": a Rule 7 gap, raised on energy, with a server-stamped evaluation day. */
-function canRecordStartDay(source: GapDetectionSource, evaluationDay: string | null): boolean {
-  return ruleFromDetectedFrom(source.detected_from) === 'load_up_wellness_down'
-    && typeof source.detection_data?.energy_recent_avg === 'number'
-    && evaluationDay !== null;
-}
-
 /**
  * Closes up to 100 of this athlete's attempts still pending after 60 seconds, in
  * its own transaction (7.3). One a writer holds is skipped. A failure leaves the
@@ -210,7 +203,8 @@ export async function readGapOutcomes(organizationId: string, athleteId: string)
           start_day: pending ? null : stored.start_day,
           start_day_version: stored.start_day_version,
           start_day_changed: stored.start_day_changed,
-          can_record_start_day: canRecordStartDay(source, evaluationDay),
+          // The write's own eligibility test (7.3), so what is offered is what is accepted.
+          can_record_start_day: startDayEvaluationDay(source) !== null,
           change_pending: pending,
           checks: pending ? null : checksOf(result),
         }];

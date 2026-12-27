@@ -1138,7 +1138,15 @@ describe('taps (PATTERN-1d-2; Q2 A, Q3 A, Q8 A)', () => {
     const mismatch = 'That window is about another athlete, behaviour, session, drill or task.';
     await expect(direct(windowId, 4, { athleteId: LEAVING })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { behaviourKey: OTHER_KEY })).rejects.toThrow(mismatch);
-    await expect(direct(windowId, 4, { session: { runId: OTHER_RUN } })).rejects.toThrow(mismatch);
+    // Another live unplanned run the athlete is at: it differs from the window's by the run alone.
+    await liveRunMarked('run-bsw-elsewhere', COACH_D);
+    try {
+      await expect(direct(windowId, 4, { session: { runId: 'run-bsw-elsewhere' } })).rejects.toThrow(mismatch);
+    } finally {
+      await runs.finishSessionScriptRun(ORG, COACH_D, 'run-bsw-elsewhere', { runState: 'completed' });
+    }
+    // An ended run is refused before the window is read (SWEEP-RACE-1).
+    await expect(direct(windowId, 4, { session: { runId: OTHER_RUN } })).rejects.toThrow('That session run has ended.');
     await expect(direct(windowId, 4, { session: { runId: PLANNED_RUN }, context: { blockId: 'blk-bsw-1' } })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { context: { attemptContext: 'open_floor' } })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { taskConstraint: 'live' })).rejects.toThrow(mismatch);
@@ -1393,7 +1401,8 @@ describe('a settling run closes its windows; the tier engine reads no open windo
     expect((await closedAtOf(closedFirst))?.toISOString()).toBe(firstClose?.toISOString());
     expect(await closedAtOf(elsewhere)).toBeNull();
     expect(await otherGymWindowOpen()).toBe(true);
-    await expect(tap(windowId, 2, COACH_A, 'occurrence')).rejects.toThrow('That window is closed.');
+    // Told the session has ended, not only that the window is closed (SWEEP-RACE-1).
+    await expect(tap(windowId, 2, COACH_A, 'occurrence')).rejects.toThrow('That session run has ended.');
     expect((await writer.listBehaviourObservations(ORG, ATHLETE, 500)).map((row) => row.episode_id))
       .toContain(writer.windowEpisodeId(ORG, windowId, 1));
     await close(elsewhere);

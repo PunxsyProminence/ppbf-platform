@@ -6,6 +6,7 @@ import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
+  describeLinkedSources,
   evidenceRoleError,
   getActiveReview,
   getDecisionTexts,
@@ -13,6 +14,7 @@ import {
   hypothesisResultError,
   learningSignalError,
   linkEvidence,
+  listEligibleEvidence,
   listEvidence,
   listRetiredReviews,
   performanceResultError,
@@ -57,6 +59,19 @@ export async function GET(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...REVIEW_ROLES]);
 
+    // The evidence picker (25B-F5): the records one execution's athlete has that
+    // may be linked to it. The athlete is the STORED execution's, never one the
+    // caller names, and is checked by the same gate as every read below. An
+    // execution outside the organization is a hidden not-found, as on the POST.
+    const eligibleFor = request.nextUrl.searchParams.get('eligible_for');
+    if (eligibleFor !== null) {
+      if (!eligibleFor.trim()) throw new ValidationError('Missing eligible_for.');
+      const target = await getExecution(principal.organizationId, eligibleFor.trim());
+      if (!target) return hiddenNotFound();
+      await assertActorCanAccessAthlete(principal, target.athlete_id);
+      return NextResponse.json(await listEligibleEvidence(principal.organizationId, target.athlete_id));
+    }
+
     const athleteId = request.nextUrl.searchParams.get('athlete_id')?.trim() || undefined;
     if (athleteId) await assertActorCanAccessAthlete(principal, athleteId);
 
@@ -78,7 +93,21 @@ export async function GET(request: NextRequest) {
       // retired when the record was reopened (issue #1481).
       review_history: await listRetiredReviews(principal.organizationId, execution.execution_id),
     })));
-    return NextResponse.json({ items });
+    // What each linked record is, so the screen never has to print its id.
+    const recordOf = await describeLinkedSources(
+      principal.organizationId,
+      items.flatMap(({ execution, evidence }) =>
+        evidence.map((link) => ({ ...link, athlete_id: execution.athlete_id }))),
+    );
+    return NextResponse.json({
+      items: items.map((item) => ({
+        ...item,
+        evidence: item.evidence.map((link) => ({
+          ...link,
+          source_record: recordOf({ ...link, athlete_id: item.execution.athlete_id }),
+        })),
+      })),
+    });
   } catch (error) {
     return jsonError(error);
   }
