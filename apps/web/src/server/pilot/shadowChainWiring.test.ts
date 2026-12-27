@@ -288,7 +288,7 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const under = (folder: string) => SERVER.filter((file) => file.startsWith(`${folder}/`));
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
-  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyConverter.ts',
+  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
     'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {

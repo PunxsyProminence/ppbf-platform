@@ -1,6 +1,6 @@
 # SHADOW lesson converter: how the approved lesson bar drives the lesson engine (design only)
 
-**Status: DESIGN, since built in `apps/web/src/server/pilot/lessonPolicyConverter.ts`; no number ratified. Where the two differ, the code is stricter and says so in its header.** Build item 12 of the SHADOW algorithm queue (OD-2026-12-20-004, calls D4(b) and D26's converter). It proposes how a ratified lesson bar becomes the policies the engine reads, and proposes values, each with its source or an honest "no source", for the four engine fields no approved number covers. Under D2, verdict test C (`assessRulingC`) abstains until a v2 policy is approved and ratified, and ratification goes through the authenticated organization-admin route; this document performs neither. An AI call under OD-2026-12-20-003, to be checked by both review lanes and listed for Jason's end-of-build review.
+**Status: DESIGN, since built in `apps/web/src/server/pilot/lessonPolicyConverter.ts`; no number ratified. The six fields' values are since approved in code (OD-2026-12-27-006, an AI call) and not in force. Where the two differ, the code is stricter and says so in its header.** Build item 12 of the SHADOW algorithm queue (OD-2026-12-20-004, calls D4(b) and D26's converter). It proposes how a ratified lesson bar becomes the policies the engine reads, and proposes values, each with its source or an honest "no source", for the four engine fields no approved number covers. Under D2, verdict test C (`assessRulingC`) abstains until a v2 policy is approved and ratified, and ratification goes through the authenticated organization-admin route; this document performs neither. An AI call under OD-2026-12-20-003, to be checked by both review lanes and listed for Jason's end-of-build review.
 
 Claim labels: OBSERVED (read in the file at origin/main `8d17c86a`, 2026-12-21), REPORTED (from a document I read but did not re-derive), INFERRED, UNVERIFIED.
 
@@ -37,6 +37,8 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields. As built, this converter serves the behaviour-lesson path only; suggestion (gap) outcomes get their own approved, separately scoped verdict policy from `gapOutcomeVerdictPolicy.ts` (OD-2026-12-23-001), and neither path supplies the other's values.
 
 ## 3. The four fields: proposed values for a v2 bar (none ratified)
+
+Since approved as part of the v2 set (OD-2026-12-27-006), with the values proposed here. That entry derives 3c's 1 from P3, not from the engine's floor.
 
 ### 3a. `retentionWindowDays`: propose 1 (derived, not new)
 

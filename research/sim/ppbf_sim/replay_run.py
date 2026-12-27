@@ -33,7 +33,7 @@ STAGES = {
     "ladder": ("A", "no: switched off", "knowledgeLadderWriter.ts attemptSubject; knowledgeLadderReader.ts stateOf"),
     "suggestion": ("B", "yes", "progressionSuggestions.ts deriveSuggestions; suggestionBoard.ts blockedLoadCards"),
     "gap outcome": ("B", "yes", "gapOutcome.ts assessGapOutcome"),
-    "lesson": ("A", "no: SIA-04, SIA-22", "lessonPolicyConverter.ts APPROVED_LESSON_POLICY_SETS; patterns/inference/drift.ts buildSessionRateSeries"),
+    "lesson": ("A", "no: SIA-04, SIA-22", "patterns/lessons.ts evaluateValidatedAthleteLesson; patterns/inference/drift.ts buildSessionRateSeries"),
 }
 ENOUGH, CORRECT, NOTHING, RULING_C = "enough on file", "correct silence", "no card called for", "ruling C"
 BY_DESIGN, NOT_JUDGED = "off by design", "not judged"

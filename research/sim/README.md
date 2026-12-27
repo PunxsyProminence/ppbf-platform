@@ -334,9 +334,26 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
 
-**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
-pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
-make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+## Item 8e: can a gym's own records tell K?
+
+`ppbf_sim/run_e.py` makes gyms with a known K, the weight of the gym prior in the recurrence model ("Buhlmann k"), and
+sees how well two estimators find it from the counts, and what a wrong K costs. `ppbf_sim/report_8e.py` holds the rule
+that picks one and writes the tables.
+
+```sh
+python -I research/sim/item8e.py benchmark --processes 1,6,12
+python -I research/sim/item8e.py explore --processes 12
+python -I research/sim/item8e.py select                    # after exploration.json is committed
+python -I research/sim/item8e.py confirm --processes 12   # once, after selection.json is committed too
+python -I research/sim/item8e.py report
+```
+
+Seeds, cells, the rule and the policies it covers are in `results/item8e/PREREGISTRATION.md`, finalised before the full
+exploration and the hold-out, after the pilot it discloses.
+
+**For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
+command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
+changed. So make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
 
 ## The replay: a made-up gym, day by day
 
@@ -359,7 +376,3 @@ It needs Python with `pytest`. It refuses if code here has uncommitted changes, 
   For the gap outcome it counts readings and does not check the verdict. An answer it does not support, or a silence it cannot explain, is an alarm.
 - Scripts, expectations, seeds and design calls: `results/replay/PREREGISTRATION.md`, committed before the run.
 - From day 15 the replay **assumes** the approved bars are ratified. Every page says so.
-
-## Still to come
-
-Buhlmann k recovery, the last part of item 8.

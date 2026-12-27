@@ -33,7 +33,7 @@ REASON_WORDS = {"sessions": "too few sessions", "coded_chances": "too few chance
                 "CDC_BASELINE_ALREADY_IMPROVING": "the earlier readings were already improving",
                 "Ratings for this week": "sessions this week have no rating", "Ratings for the usual week": "earlier sessions have no rating"}
 SWITCHED_OFF = {"ladder": "the nightly save and the card on the knowledge page are built, each behind a switch that is off by default",
-                "lesson": "held: no lesson bar is approved"}
+                "lesson": "held: a lesson bar is approved in code, but it is not in force and nothing in the app judges a lesson yet"}
 STAGE_WORDS = {"tier": ("Fault pattern", TIER_WORDS), "suggestion": ("Suggestion", CARD_WORDS), "gap outcome": ("Before and after the work", OUTCOME_WORDS)}
 
 

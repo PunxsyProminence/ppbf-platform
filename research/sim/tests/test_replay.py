@@ -191,6 +191,8 @@ def test_every_code_path_and_audit_code_is_real():
             assert not re.search(rf"Closes {sia}\..*Since decided and built", audit)  # the audit's own word that it is settled
     closed = (app / "shadowChainWiring.test.ts").read_text(encoding="utf-8")  # main's own list of what has been joined since the audit
     assert not [sia for _, joined, _ in replay_run.STAGES.values() for sia in re.findall(r"SIA-\d+", joined) if f"describe('{sia}: " in closed or f"test('{sia}: " in closed]
+    # "nothing in the app judges a lesson yet": only the engine's own two files name it
+    assert re.search(r"needle: 'evaluateValidatedAthleteLesson',\s*today: \['src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts'\],", closed)
 
 
 def test_the_page_uses_no_raw_code_and_claims_no_cause():
@@ -301,7 +303,7 @@ def test_the_page_word_for_word_where_a_swap_would_mislead():
     assert "earlier" in words["TOO_FEW_BASELINE_POINTS"] and "after the start day" in words["TOO_FEW_AFTER_POINTS"]
     assert "soreness, not energy" in words["TARGET_MEASURE_NOT_IN_TRIGGER"] and "While a gap is open the app must stay quiet" in text
     assert "- ladder: the nightly save and the card on the knowledge page are built, each behind a switch that is off by default.\n" in text
-    assert "- lesson: held: no lesson bar is approved (SIA-04, SIA-22 in `docs/current/" in text
+    assert "- lesson: held: a lesson bar is approved in code, but it is not in force and nothing in the app judges a lesson yet (SIA-04, SIA-22 in `docs/current/" in text
     assert " A missing \"waiting on data\" card would not count as an alarm either. " in text
     assert "\nA fault pattern is worked out at the end of a day; a coach can first see it the next morning.\n" in text
     assert "disagree" in words["disputed"] and "has not passed" in words["held"]
