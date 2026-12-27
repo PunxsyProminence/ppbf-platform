@@ -377,13 +377,17 @@ describe('confirming', () => {
     expect((await familySees('parent')).names).toEqual(['Rowan S.', 'Rowan S.']);
   });
 
-  // Fix order 8109383194: a last "Senior" or "Junior" is a suffix or the last name.
+  // Fix orders 8109383194 and 8111368868: a last "Senior" or "Junior" is a suffix or the
+  // last name, and a comma beside a suffix or inside brackets does not split the record.
   test.each([
     ['Mary Ann Senior', 'Mary Senior S.', WHOLE, 'Mary S.'],
     ['Rowan Lee Senior', 'Rowan Senior S.', WHOLE, 'Rowan S.'],
     ['Rowan Lee Junior', 'Rowan Junior S.', WHOLE, 'Rowan J.'],
     ['Rowan Lee Senior', 'Ro Senior S.', LAST, 'Rowan S.'],
     ['Rowan Sampleton Junior', 'Ro Sampleton S.', LAST, 'Rowan S.'],
+    ['Rowan Lee Senior, Jr', 'Rowan Senior S.', WHOLE, 'Rowan S.'],
+    ['Mary Ann Senior (Mae, 7)', 'Mary Senior S.', WHOLE, 'Mary S.'],
+    ['Rowan Lee Sampleton (Ro, 7)', 'Rowan Sampleton S.', WHOLE, 'Rowan S.'],
   ])('%s: "%s" is refused, "%s"; "%s" is accepted', async (recorded, typed, message, honest) => {
     await client.query('update pilot.athletes set full_name = $1 where organization_id = $2 and athlete_id = $3', [recorded, ORG, PARTNER]);
     as('coach');

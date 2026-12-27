@@ -21,12 +21,21 @@ const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
  */
 const withoutLongSuffix = (words: string[]) => (
   words.length > 2 && /^(junior|senior)$/.test(allWords(words[words.length - 1]).join('')) ? words.slice(0, -1) : words);
+const withoutBrackets = (name: string) => name.replace(/\([^)]*\)/g, ' ');
 /** A recorded name's own words: nothing in brackets, no "Jr", "III" or word with a digit. */
-const comparedWords = (name: string) => allWords(name.replace(/\([^)]*\)/g, ' '))
+const comparedWords = (name: string) => allWords(withoutBrackets(name))
   .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word));
 
 /** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
+
+/**
+ * The record without its brackets, read twice: round brackets that close, and
+ * any bracket, closed or not. Both are refused on, so a bracket never hides a name.
+ */
+const recordTexts = (fullName: string) => [
+  ...new Set([withoutBrackets(fullName), fullName.replace(/[([{][^)\]}]*(?:[)\]}]|$)/g, ' ')]),
+];
 
 /**
  * True when the typed name gives away the recorded one: the recorded first and
@@ -46,13 +55,17 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * "Mary S.". "Sampleton Kay, Junior" is read as first name Sampleton.
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
-  const words = comparedWords(fullName);
   const said = allWords(typed).join('');
-  const reversed = /[,@]/.test(fullName);
-  return [withoutLongSuffix(words), words].some((recorded) => holdsWholeName(said, recorded, reversed));
+  return recordTexts(fullName).some((text) => {
+    const words = comparedWords(text);
+    const orders = /[,@]/.test(text) ? [true, false] : [false];
+    return [withoutLongSuffix(words), words].some(
+      (recorded) => orders.some((reversed) => holdsWholeName(said, recorded, reversed)),
+    );
+  });
 }
 
-/** givesWholeRecordedName for one reading of the record; `said` is the typed words joined. */
+/** givesWholeRecordedName for one reading of the record; `said` is the typed words joined, `reversed` that the first two words are the names. */
 function holdsWholeName(said: string, recorded: string[], reversed: boolean): boolean {
   if (recorded.length === 0) return false;
   const [first, last] = [recorded[0], recorded[reversed ? 1 : recorded.length - 1]];
@@ -91,10 +104,43 @@ export function isFirstNameAndInitial(typed: string): boolean {
 const comparedForms = (word: string) => [word, ...word.split(/[-\u2010-\u2015/]/)]
   .map((part) => allWords(part).join('')).filter((form) => form && !isInitial(form));
 
+interface Reading {
+  firstName?: string;
+  lastName: string[];
+}
+
+/**
+ * Every way a record (its brackets out) may be read. A typed word is refused when
+ * it is the last name in any of them, so a new record shape belongs here.
+ */
+function readings(text: string): Reading[] {
+  const wordsOf = (part: string) => part.split(/[\s,]+/)
+    .filter((word) => !word.includes('@') && comparedWords(word).length > 0);
+  const [beforeComma, ...rest] = text.replace(/^[\s,]+/, '').split(',');
+  const before = wordsOf(beforeComma);
+  const after = wordsOf(rest.join(' '));
+  const found: Reading[] = [];
+  // An email cannot say which of its first two words is the last name.
+  if (text.includes('@')) found.push({ lastName: comparedWords(text).slice(0, 2) });
+
+  // "Sampleton, Rowan". Not when only a suffix follows: "Rowan Sampleton, Junior".
+  const own = withoutLongSuffix([...before, ...after]);
+  if (after.length > 0 && own.length > before.length) {
+    found.push({ firstName: after[0], lastName: before });
+    return found;
+  }
+  // "Rowan Lee Senior", with a last "Junior" or "Senior" as the last name and as a suffix.
+  for (const words of [before, withoutLongSuffix(before)]) {
+    if (words.length > 1) found.push({ firstName: words[0], lastName: words.slice(-1) });
+  }
+  return found;
+}
+
 /**
  * True when a typed word is the recorded last name, or a hyphen part of it
  * (fix order 8107247297): "Ro Sampleton S." for "Rowan Sampleton". The last name
- * is the last recorded word, or every word before a comma ("Sampleton, Rowan").
+ * is the last recorded word, or every word before a comma ("Sampleton, Rowan"),
+ * in any reading of the record.
  * An email cannot say which of its first two words it is, so both count. A last
  * name that is also the first name ("Mohamed Mohamed") may be typed as one.
  *
@@ -103,28 +149,10 @@ const comparedForms = (word: string) => [word, ...word.split(/[-\u2010-\u2015/]/
  * "Sampleton R." is not caught.
  */
 export function showsLastName(typed: string, fullName: string): boolean {
-  const isOwnWord = (word: string) => comparedWords(word).length > 0;
-  const wordsOf = (text: string) => text.replace(/\([^)]*\)/g, ' ').split(/[\s,]+/).filter(isOwnWord);
-  const [beforeComma, ...rest] = fullName.split(',');
-  const before = wordsOf(beforeComma);
-  const all = [...before, ...wordsOf(rest.join(' '))];
-  const own = withoutLongSuffix(all);
-  const after = own.slice(before.length);
-  let lastName: string[];
-  let firstName: string | undefined;
-  if (fullName.includes('@')) {
-    lastName = comparedWords(fullName).slice(0, 2);
-  } else if (after.length > 0) {
-    lastName = before;
-    [firstName] = after;
-  } else {
-    lastName = own.slice(1).slice(-1);
-    [firstName] = own;
-  }
-  // The dropped "Junior" or "Senior" may be the last name itself, but not after a comma.
-  if (!fullName.includes(',')) lastName = [...lastName, ...all.slice(own.length)];
-  const allowed = new Set(firstName ? comparedForms(firstName) : []);
-  const refused = new Set(lastName.flatMap(comparedForms).filter((form) => !allowed.has(form)));
+  const refused = new Set(recordTexts(fullName).flatMap(readings).flatMap(({ firstName, lastName }) => {
+    const allowed = new Set(firstName ? comparedForms(firstName) : []);
+    return lastName.flatMap(comparedForms).filter((form) => !allowed.has(form));
+  }));
   return typed.split(/\s+/).flatMap(comparedForms).some((form) => refused.has(form));
 }
 
