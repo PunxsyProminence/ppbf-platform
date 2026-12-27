@@ -111,42 +111,51 @@ interface Reading {
   lastName: string[];
 }
 
-/** A plain word of a record: a name, one with hyphens or slashes, an initial, "Jr." or "2nd". */
-const PLAIN_WORD = /^(?:\p{L}(?:[\p{L}\p{M}'\u2019\u200C\u200D]*[\p{L}\p{M}])?(?:[-\u2010-\u2015/](?=\p{L})|$|\.$))+$|^\d+(?:st|nd|rd|th)$/iu;
+/** A plain word of a record: a name, one with hyphens or slashes, an initial or "Jr.". */
+const PLAIN_WORD = /^(?:\p{L}(?:[\p{L}\p{M}'\u2019\u200C\u200D]*[\p{L}\p{M}])?(?:[-\u2010-\u2015/](?=\p{L})|$|\.$))+$/u;
+
+/** The words of part of a record that hold a name: not an email, a number or a suffix. */
+const nameWords = (part: string, separator = /[\s,]+/) => part.split(/[\s,]+/)
+  .filter((word) => !word.includes('@'))
+  .flatMap((word) => word.split(separator))
+  .filter((word) => comparedWords(word).length > 0);
 
 /** The names on each side of a comma. `after` is empty when only a suffix follows: "Rowan Sampleton, Junior". */
-function namesBeforeAndAfterComma(text: string): { before: string[]; after: string[]; beforeText: string } {
-  const wordsOf = (part: string) => part.split(/[\s,]+/)
-    .filter((word) => !word.includes('@') && comparedWords(word).length > 0);
-  const [beforeText, ...rest] = text.replace(/^[\s,]+/, '').split(',');
-  const before = wordsOf(beforeText);
-  const after = wordsOf(rest.join(' '));
+function namesBeforeAndAfterComma(text: string): { before: string[]; after: string[] } {
+  const parts = text.split(',');
+  // "7, Rowan Sampleton": what comes before the first name word is no name.
+  while (parts.length > 1 && nameWords(parts[0]).length === 0) parts.shift();
+  const before = nameWords(parts[0]);
+  const after = nameWords(parts.slice(1).join(' '));
   const onlySuffix = withoutLongSuffix([...before, ...after]).length <= before.length;
-  return { before, after: onlySuffix ? [] : after, beforeText };
+  return { before, after: onlySuffix ? [] : after };
+}
+
+/** True when every word is a plain one; "2nd" is, as the last word. An email is read on its own. */
+function isPlainRecord(text: string): boolean {
+  const words = text.split(/[\s,]+/).filter((word) => word && !word.includes('@'));
+  return words.every((word, at) => PLAIN_WORD.test(word)
+    || (at === words.length - 1 && /^\d+(?:st|nd|rd|th)$/i.test(word)));
 }
 
 /**
  * The ways a record (its brackets out) may be read. A typed word is refused when
  * it is a last name in any of them. A record that is not all plain words (a
  * quote, a number, a loose dash, "J.Sampleton") could end anywhere, so every
- * word after its first counts as a last name, middle names too.
+ * word but the first name counts as a last name, middle names too.
  */
 function readings(text: string): Reading[] {
-  const { before, after, beforeText } = namesBeforeAndAfterComma(text);
-  const everyWord = beforeText.split(/[^\p{L}\p{M}'\u2019\u200C\u200D\u2010-\u2015-]+/u)
-    .filter((word) => comparedWords(word).length > 0);
+  const { before, after } = namesBeforeAndAfterComma(text);
+  const anyWord = isPlainRecord(text) ? []
+    : nameWords(text, /[^\p{L}\p{M}'\u2019\u200C\u200D\u2010-\u2015-]+/u);
   // "Sampleton, Rowan"
-  if (after.length > 0) return [{ firstName: after[0], lastName: [...before, ...everyWord] }];
+  if (after.length > 0) return [{ firstName: after[0], lastName: [...before, ...anyWord] }];
   // "Rowan Lee Senior", with a last "Junior" or "Senior" as the last name and as a suffix.
   const found = [before, withoutLongSuffix(before)]
     .filter((words) => words.length > 1)
     .map((words): Reading => ({ firstName: words[0], lastName: words.slice(-1) }));
-  if (!beforeText.split(/\s+/).filter(Boolean).every((word) => PLAIN_WORD.test(word))) {
-    found.push({ firstName: everyWord[0], lastName: everyWord.slice(1) });
-  }
-  return found;
+  return [...found, { firstName: anyWord[0], lastName: anyWord.slice(1) }];
 }
-
 
 /**
  * True when a typed word is the recorded last name, or a hyphen part of it
