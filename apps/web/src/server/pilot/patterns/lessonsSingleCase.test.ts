@@ -167,7 +167,7 @@ describe('single-case design inside the lesson gate', () => {
     expect(result.singleCase).toBeNull();
   });
 
-  test('a steady baseline supports the effect and only the undefined timing blocks', () => {
+  test('a steady baseline supports the effect, and the lesson is eligible', () => {
     const result = evaluate(steadyBaseline);
     const ruling = result.singleCase as RulingCAssessment;
     const scd = ruling.singleCase;
@@ -177,9 +177,8 @@ describe('single-case design inside the lesson gate', () => {
     expect(scd.verdict).toBe('effect_supported');
     expect(scd.nonoverlap.nap).toBe(1);
     expect(scd.exactP).toBeCloseTo(1 / 252, 12);
-    // Nothing else is wrong: "timing" has no definition yet, so no lesson passes (its own suite below).
-    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
-    expect(result.eligible).toBe(false);
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
   });
 
   test('an already-improving baseline blocks the same lesson', () => {
@@ -658,14 +657,13 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
   });
   const ruling = (result: ReturnType<typeof run>) => result.singleCase as RulingCAssessment;
 
-  test('both tests agree on an effect: both results kept, and only the undefined timing blocks', () => {
+  test('both tests agree on an effect: both results kept, and the lesson is eligible', () => {
     const result = run();
     expect(ruling(result).verdict).toBe('effect_supported');
     expect(ruling(result).singleCase.verdict).toBe('effect_supported');
     expect(ruling(result).dualCriterion.verdict).toBe('effect');
-    // Nothing else is wrong: "timing" has no definition yet, so no lesson passes (its own suite below).
-    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
-    expect(result.eligible).toBe(false);
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
   });
 
   test('only Mann-Whitney + NAP passes: no effect is claimed, both results and the split are kept', () => {
@@ -818,15 +816,105 @@ describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, 
     expect(result.blockers.filter((code) => code.startsWith('SERIES_OBSERVER'))).toEqual([]);
   });
 
-  test('"timing" has no definition, so a lesson with nothing else wrong still abstains', () => {
+  test('the same coach at the same time of day, with nothing else wrong: the lesson is eligible', () => {
     const result = compare(steadyBaseline, postObservations);
-    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
-    expect(result.eligible).toBe(false);
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
   });
 
   test('the check adds a blocker and changes nothing else', () => {
     const same = compare(steadyBaseline, postObservations);
     const changed = compare(steadyBaseline, pair(postObservations));
-    expect(changed).toEqual({ ...same, blockers: ['SERIES_OBSERVERS_DIFFER', ...same.blockers] });
+    expect(changed).toEqual({ ...same, eligible: false, blockers: ['SERIES_OBSERVERS_DIFFER'] });
+  });
+});
+
+describe('the same time of day before and after (TIMING-3; SHADOW_LESSON_BAR_V2.md section 6)', () => {
+  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[], startedAt = STARTED_AT) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  /** The readings at these gym clock times, in turn, each on its own day. The gym is four hours behind UTC in May and June. */
+  const at = (readings: readonly BehaviourObservation[], ...clocks: string[]) => readings.map((reading, index) => {
+    const [hour, ...rest] = clocks[index % clocks.length].split(':');
+    return { ...reading, observedAt: `${reading.observedAt.slice(0, 10)}T${String(Number(hour) + 4).padStart(2, '0')}:${rest.join(':')}Z` };
+  });
+  const before = (...clocks: string[]) => at(steadyBaseline, ...clocks);
+  const after = (...clocks: string[]) => at(postObservations, ...clocks);
+  const DIFFERS = ['SERIES_TIMING_DIFFERS'];
+
+  test('inside the baseline\'s clock times, both ends included, the lesson is eligible', () => {
+    const result = compare(before('18:00:00', '18:55:00'), after('18:00:00', '18:55:00', '18:30:00'));
+    expect(result.blockers).toEqual([]);
+    expect(result.eligible).toBe(true);
+  });
+
+  test.each([
+    ['one second before the earliest', '17:59:59'],
+    ['one second after the latest', '18:55:01'],
+  ])('a single reading %s blocks', (_label, clock) => {
+    expect(compare(before('18:00:00', '18:55:00'), after('18:30:00', '18:30:00', clock)).blockers).toEqual(DIFFERS);
+  });
+
+  test('the same half of the day is not enough: 12:15 before and 20:00 after differ', () => {
+    expect(compare(before('12:15:00'), after('20:00:00')).blockers).toEqual(DIFFERS);
+  });
+
+  test('the start of class before and the end of it after differ', () => {
+    expect(compare(before('18:00:00', '18:10:00'), after('18:50:00')).blockers).toEqual(DIFFERS);
+  });
+
+  test('a morning and evening mix blocks, even with every later reading inside the baseline\'s clock times', () => {
+    expect(compare(before('09:00:00', '19:00:00'), after('18:00:00')).blockers).toEqual(DIFFERS);
+    expect(compare(before('09:00:00', '19:00:00'), after('09:30:00', '18:00:00')).blockers).toEqual(DIFFERS);
+  });
+
+  test('noon belongs to the afternoon', () => {
+    expect(compare(before('12:00:00', '13:00:00'), after('12:30:00')).blockers).toEqual([]);
+    expect(compare(before('11:59:59', '13:00:00'), after('12:30:00')).blockers).toEqual(DIFFERS);
+    expect(compare(before('11:00:00', '11:59:59'), after('11:30:00')).blockers).toEqual([]);
+  });
+
+  test('every reading counts, not only the first of its session', () => {
+    // All four readings of a baseline session share one session id; the last alone sets the latest clock time.
+    const spread = before('18:00:00', '18:10:00', '18:20:00', '18:50:00');
+    expect(compare(spread, after('18:50:00')).blockers).toEqual([]);
+    // And one late reading in an otherwise matching session after the lesson blocks.
+    const late = { ...after('18:30:00')[0], observationId: 'post-late', observedAt: '2026-06-18T22:51:00.000Z' };
+    expect(compare(spread, [...after('18:30:00'), late]).blockers).toEqual(DIFFERS);
+  });
+
+  test('the clock is the gym\'s, not UTC: 18:00 in winter time and 18:00 in summer time are the same time of day', () => {
+    // 87 days earlier: the baseline is in February, the lesson on 6 March, and the clocks change on 8 March 2026.
+    const DAYS_EARLIER = 87 * 86_400_000;
+    const moved = (readings: readonly BehaviourObservation[], utcHour: number) => readings.map((reading) => {
+      const day = new Date(Date.parse(reading.observedAt) - DAYS_EARLIER).toISOString().slice(0, 10);
+      return { ...reading, observedAt: `${day}T${utcHour}:00:00.000Z` };
+    });
+    const startedAt = new Date(Date.parse(STARTED_AT) - DAYS_EARLIER).toISOString();
+    expect(compare(moved(steadyBaseline, 23), moved(postObservations, 22), startedAt).blockers).toEqual([]);
+    // The same hour in UTC is an hour apart at the gym.
+    expect(compare(moved(steadyBaseline, 22), moved(postObservations, 22), startedAt).blockers).toEqual(DIFFERS);
+  });
+
+  test('a side with no reading cannot be compared, and says so instead of differing', () => {
+    for (const result of [compare(steadyBaseline, []), compare([], postObservations)]) {
+      expect(result.blockers.filter((code) => code.startsWith('SERIES_TIMING'))).toEqual(['SERIES_TIMING_UNDEFINED']);
+    }
+  });
+
+  test('a reading left out of both series is not compared', () => {
+    // One session with readings on both sides of the start (D25), at another time of day.
+    const early = observation('early', 'session-split', '2026-05-31T23:00:00.000Z', 'occurrence');
+    const late = observation('late', 'session-split', '2026-06-01T01:00:00.000Z', 'counterexample');
+    const result = compare([...steadyBaseline, early], [...postObservations, late]);
+    expect(result.excluded.map(({ id }) => id).sort()).toEqual(['early', 'late']);
+    expect(result.blockers.filter((code) => code.startsWith('SERIES_TIMING'))).toEqual([]);
+  });
+
+  test('the check adds a blocker and leaves the comparison itself alone', () => {
+    const same = compare(steadyBaseline, postObservations);
+    expect(compare(steadyBaseline, after('07:00:00'))).toMatchObject({ singleCase: same.singleCase, transfer: same.transfer, blockers: DIFFERS });
   });
 });

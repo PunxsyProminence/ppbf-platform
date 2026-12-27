@@ -15,6 +15,7 @@
  * which is exactly what makes them worth requiring.
  */
 
+import { formatGymClock24 } from '../../../lib/gymTime';
 import { deterministicKey } from '../formulas/identity';
 import { collapseToEpisodes, episodeKeyOf } from './episodes';
 import { admitObservations, scopeFailure } from './evidence';
@@ -43,7 +44,7 @@ import {
 const MILLISECONDS_PER_DAY = 86_400_000;
 
 /**
- * Why a lesson is blocked: the ladder's shared codes, and three that only the
+ * Why a lesson is blocked: the ladder's shared codes, and four that only the
  * lesson's two series raise (the approved bar's `requireSameObserversAndTiming`,
  * W6; docs/current/SHADOW_LESSON_BAR_V2.md section 6). They are named here, not
  * in types.ts, because the ladder writer hashes all of types.ts into the pattern
@@ -56,7 +57,9 @@ export type LessonReasonCode =
   | 'SERIES_OBSERVERS_DIFFER'
   /** A reading in either series names no coach, so nobody can say it was the same one. */
   | 'SERIES_OBSERVER_UNRECORDED'
-  /** The bar also asks for the same timing, and nothing defines that yet, so it cannot be shown to be met. */
+  /** The readings before and after the lesson were not made at the same time of day (seriesTimingBlockers). */
+  | 'SERIES_TIMING_DIFFERS'
+  /** A side has no reading, or a reading has no readable time, so the time of day cannot be compared. */
   | 'SERIES_TIMING_UNDEFINED';
 
 /** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
@@ -299,6 +302,40 @@ function seriesObserverBlockers(
     blockers.push('SERIES_OBSERVERS_DIFFER');
   }
   return blockers;
+}
+
+/** Noon at the gym, in formatGymClock24's form. */
+const GYM_NOON = '12:00:00';
+
+/**
+ * The same time of day before and after, or the lesson abstains (TIMING-3, App
+ * Overwatch, #3013 comment 8121569981; docs/current/SHADOW_LESSON_BAR_V2.md
+ * section 6). By the gym's clock, on every reading in the two series:
+ *   (a) all of them are before noon, or none is; and
+ *   (b) each one after the lesson is within the clock times of those before it,
+ *       from the earliest to the latest, both included.
+ * Clock times are compared to the second, the finest formatGymClock24 gives.
+ * They are 24-hour and zero-padded, so their text order is their time order.
+ */
+function seriesTimingBlockers(
+  before: readonly BehaviourObservation[],
+  after: readonly BehaviourObservation[],
+): LessonReasonCode[] {
+  const clocksOf = (readings: readonly BehaviourObservation[]) => (
+    readings.map((reading) => formatGymClock24(reading.observedAt, { seconds: true }))
+  );
+  const readable = (clocks: readonly (string | null)[]): clocks is readonly string[] => (
+    clocks.length > 0 && !clocks.includes(null)
+  );
+  const clocksBefore = clocksOf(before);
+  const clocksAfter = clocksOf(after);
+  if (!readable(clocksBefore) || !readable(clocksAfter)) return ['SERIES_TIMING_UNDEFINED'];
+
+  const inOrder = [...clocksBefore].sort();
+  const [earliest, latest] = [inOrder[0], inOrder[inOrder.length - 1]];
+  const sameHalfOfDay = new Set([...clocksBefore, ...clocksAfter].map((clock) => clock < GYM_NOON)).size === 1;
+  const withinBaseline = clocksAfter.every((clock) => clock >= earliest && clock <= latest);
+  return sameHalfOfDay && withinBaseline ? [] : ['SERIES_TIMING_DIFFERS'];
 }
 
 function isImprovement(observation: BehaviourObservation): boolean {
@@ -736,13 +773,7 @@ export function evaluateValidatedAthleteLesson(
         const after = oneSide(postAdmission.admitted);
         // Checked on every comparison (without one the lesson is already
         // blocked); the converter refuses a bar that waives it.
-        blockers.push(...seriesObserverBlockers(before, after));
-        // The other half of the same bar field. Until an approved rule says
-        // what "the same timing" means, no lesson can be shown to meet it (App
-        // Overwatch, #3013 comment 8116659548), so every comparison abstains.
-        // The item that defines it restores the eligible-lesson assertions in
-        // lessonsSingleCase.test.ts.
-        blockers.push('SERIES_TIMING_UNDEFINED');
+        blockers.push(...seriesObserverBlockers(before, after), ...seriesTimingBlockers(before, after));
         const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
         const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
         // Ruling C (OD-2026-12-20-001): the lesson's single-case result is

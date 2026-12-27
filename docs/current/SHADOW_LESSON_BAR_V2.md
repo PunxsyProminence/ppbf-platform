@@ -166,7 +166,22 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 **Limits.**
 - The runs compare one recording standard before with another after. They did not test mixed groups of coaches, so they support keeping the field, not this exact rule. A looser rule needs its own run first.
 - The check misses the same coaches doing different shares of the sessions.
-- No source I read defines "timing", so that half cannot be checked today. This document does not invent a rule for it.
+- "Timing" had no definition when this was written. It has one now, below.
+
+**The same timing (TIMING-3).** App Overwatch's answer on #3013 (comment 8121569981), an AI call two reviewers agreed on under OD-2026-12-20-003. It is built in `pilot/patterns/lessons.ts` (`seriesTimingBlockers`). "The same timing" means the same time of day:
+- **What it compares:** every reading that makes up the two series, by the gym's clock time of its `observedAt`, to the second.
+- **(a) Same half of the day:** all the readings, before and after, are before 12:00, or all are at or after it.
+- **(b) Containment:** each reading after the lesson falls within the clock times of the readings before it, from the earliest to the latest, both included.
+- **If either fails,** the lesson abstains with `SERIES_TIMING_DIFFERS`. If a side has no reading, or a time cannot be read, it abstains with `SERIES_TIMING_UNDEFINED`.
+
+**Source, as quoted to this lane in that comment (this lane could not open it):** What Works Clearinghouse (2022), handbook 5.0, p. 108, Standard 4: "In terms of timing, the major concern is whether the data collection takes place at a different time of day between conditions". How often an athlete is coded each week is not timing; that stays with section 9, point 3.
+
+**Limits of the timing rule:**
+- It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
+- Containment shows the later readings are consistent with the baseline's observed window. It does not show equal spreads of times, or equal conditions inside a session.
+- A wide baseline passes a narrow time after it: 13:00 to 21:00 before, and every reading at 20:30 after.
+- Classes that cross noon always abstain, which is the safe direction.
+- It also turns away lessons whose timing did not change, because a reading after the lesson can fall just outside the baseline's clock times by chance. If the clock times on both sides are interchangeable and all different, about 32% abstain with 24 sessions before and 5 after, and 75% to 78% with 5 and 5 (the relay's arithmetic, #3013 comment 8121786952; made-up data).
 
 ## 7. Decision d2: the match state comes from the coach's ledger review
 
@@ -291,13 +306,13 @@ Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for
 >
 > **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being first reached. Tested at 2 coded sessions a week; 3 or more a week is not supported. Outside these conditions the lesson abstains.
 >
-> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
+> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "The same timing" is TIMING-3, the same time of day (section 6 of the design). **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
 >
 > **Evidence:** `docs/current/SHADOW_LESSON_BAR_V2.md` and `research/sim/results/lesson_bar_v2/`. Pre-registered in #3091 before any run; hold-out run once and confirmed: worst no-effect cell 4.46%, 95% upper bound 4.66%, power 32.0% at lags 5 and 8. Synthetic data. The values fail with a true start level of 0.85 (7.0%) or a trend of 0.1 SD a session (11.1%).
 >
 > **Options recorded:** 0.98 / 0.6 also held, with 29.4% power and 2.4% of baselines unstable instead of 20.7%. d1: drop the field, or keep it unchecked. d2: a decision's outcome.
 >
-> **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, the meaning of "timing", which look a lesson is judged at, or use of these values for anything but behaviour lessons.
+> **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, which look a lesson is judged at, or use of these values for anything but behaviour lessons.
 >
 > **Status:** recorded [date] by PR.
 >
