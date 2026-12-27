@@ -27,7 +27,9 @@ import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
 // The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
-// #3009 is not it, so it does not show as in force here.
+// #3009 is not it, so it does not show as in force here. It is shown without
+// "Put in force": that waits for the lesson evaluator (OD-2026-12-27-006;
+// App Overwatch, #3013 comment 8125884498).
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -82,6 +84,8 @@ interface Bar {
   /** The approved sources, sent with the bar exactly as approved. */
   readonly citations: readonly { readonly source: string; readonly note?: string }[];
   readonly lines: readonly string[];
+  /** Why this bar cannot be put in force from here yet. Set, it is shown and there is no button. */
+  readonly waits?: string;
 }
 
 const BARS: readonly Bar[] = [
@@ -115,9 +119,8 @@ const BARS: readonly Bar[] = [
     title: 'Lesson results',
     parameters: APPROVED_LESSON_POLICY_V2,
     citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+    waits: 'Nothing in the app reads this bar yet. It waits for the lesson evaluator, which is not built, before an admin can put it in force.',
     lines: [
-      'Nothing in the app reads this bar yet: putting it in force shows no lesson result. The recorded decision has that step '
-        + 'wait until the rest of the lesson checks are built (OD-2026-12-27-006).',
       'It misses most lessons that worked: in made-up test data it found about 1 in 3. "No effect found" never means the lesson failed.',
       `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
         + 'at about the same time of day, once the lesson is logged as delivered.',
@@ -264,6 +267,7 @@ function LearningBars() {
                     : 'Not in force'}
                 </p>
               )}
+              {bar.waits && <p className="t-body mt-[var(--s2)]">{bar.waits}</p>}
               <ul className="t-body mt-[var(--s3)] list-disc pl-[var(--s5)] text-[color:var(--bone-300)]">
                 {bar.lines.map((line) => <li key={line}>{line}</li>)}
               </ul>
@@ -282,7 +286,7 @@ function LearningBars() {
                   </li>
                 ))}
               </ul>
-              {mayRatify && policies && !inForce && (
+              {mayRatify && policies && !inForce && !bar.waits && (
                 <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
                   {confirming === bar.kind ? (
                     <>
