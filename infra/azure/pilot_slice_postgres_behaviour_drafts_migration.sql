@@ -362,6 +362,12 @@ returns trigger
 language plpgsql
 as $behaviour_drafts_follow_athlete$
 begin
+  -- Any other level could miss a draft made since the delete's transaction began,
+  -- and leave it naming the athlete with no row for the purge to find it by.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'BEHAVIOUR_DRAFT_ATHLETE_DELETE_NEEDS_READ_COMMITTED'
+      using errcode = '23514', constraint = 'pilot_behaviour_drafts_follow_read_committed';
+  end if;
   delete from pilot.behaviour_observations_drafts
    where organization_id = old.organization_id and athlete_id = old.athlete_id;
   return old;

@@ -735,6 +735,29 @@ describe('when the athlete goes', () => {
     }
   });
 
+  test.each(['repeatable read', 'serializable'])('a delete under %s, which could miss a draft just made, is refused', async (level) => {
+    const id = `ath-bd-${level.slice(0, 6)}`;
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+                                   active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Fixture Athlete', '1996-04-03', 'fixture', 'active', 'Fixture', true, $3, now(), now())`, [ORG, id, COACH_A],
+    );
+    await insertVideo(videoOf(id), ORG, id);
+    const other = await connect();
+    try {
+      await other.query(`begin isolation level ${level}`);
+      await other.query('select 1 from pilot.organizations');
+      const draft = await makeDraft({ athlete_id: id });
+      const remove = 'delete from pilot.athletes where athlete_id = $1';
+      expect(await refusal(other.query(remove, [id]))).toEqual(refused('pilot_behaviour_drafts_follow_read_committed'));
+      await other.query('rollback');
+      await other.query(remove, [id]);
+      expect(await readDraft(draft)).toBeUndefined();
+    } finally {
+      await other.end();
+    }
+  });
+
   test('the purge, with a draft and two coaches\' reports in place, keeps them under one token and clears the video id and both hashes', async () => {
     const [open, closed] = [await makeDraft({ athlete_id: PURGED }), await makeDraft({ athlete_id: PURGED })];
     for (const observer of [COACH_A, COACH_B]) {
