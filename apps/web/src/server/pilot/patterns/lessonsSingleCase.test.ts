@@ -15,6 +15,10 @@
 
 import { evaluateValidatedAthleteLesson, type AthleteLessonPolicy } from './lessons';
 import type { DualCriterionRule, RulingCAssessment, SingleCaseDesignPolicy } from './inference/singleCase';
+import { lessonBarInForce, type LearningPolicyRow } from '../learningPolicies';
+import { APPROVED_ATHLETE_LESSON_V1 } from '../learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2 } from '../lessonPolicyApprovedV2';
+import { convertLessonBar } from '../lessonPolicyConverter';
 import type {
   BehaviourObservation,
   InterventionOutcomeReview,
@@ -963,5 +967,60 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
   test('the check adds a blocker and leaves the comparison itself alone', () => {
     const same = compare(steadyBaseline, postObservations);
     expect(compare(steadyBaseline, after('07:00:00'))).toMatchObject({ singleCase: same.singleCase, transfer: same.transfer, blockers: DIFFERS });
+  });
+});
+
+// The whole of Bar v2 in one chain: a stored row, the converter, the engine (#3013, item 8119765726). Made-up readings.
+describe('a lesson under the approved v2 bar, read from its stored row', () => {
+  const stored = (parameters: unknown): LearningPolicyRow => ({
+    policy_id: 'policy-1', policy_kind: 'athlete_lesson', version: 1, parameters: JSON.parse(JSON.stringify(parameters)), citations: [],
+    ratified_by_account_id: 'account-owner-1', ratified_by_role: 'organization_admin', ratified_at: '2026-01-01T00:00:00.000Z',
+    status: 'active', supersedes_policy_id: null,
+  });
+  type Input = Parameters<typeof evaluateValidatedAthleteLesson>[0];
+  const judge = (change: Partial<Input> = {}) => {
+    const conversion = convertLessonBar(lessonBarInForce([stored(APPROVED_LESSON_POLICY_V2)]));
+    if (conversion.state !== 'converted') throw new Error(conversion.reasons.join(', '));
+    const { lessonPolicy, verdictPolicy, dualCriterionRule } = conversion.policies.behaviourLesson;
+    return evaluateValidatedAthleteLesson({
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+      intervention, outcome, preObservations: steadyBaseline, postObservations, asOf: AS_OF, improvementDirection: 'decrease',
+      policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, dualCriterionRule,
+      ...change,
+    });
+  };
+  const evening = (readings: readonly BehaviourObservation[]) => readings.map((reading) => ({
+    ...reading, observedAt: reading.observedAt.replace('T10:', 'T22:'),
+  }));
+
+  test('a lesson that meets all of it, timing included, passes', () => {
+    expect(judge()).toMatchObject({ eligible: true, blockers: [] });
+  });
+
+  test.each<[string, Partial<Input>, string[]]>([
+    ['recorded at another time of day after the lesson', { postObservations: evening(postObservations) }, ['SERIES_TIMING_DIFFERS']],
+    ['recorded by another coach after it', { postObservations: postObservations.map((reading) => ({ ...reading, observerAccountId: 'coach-b' })) }, ['SERIES_OBSERVERS_DIFFER']],
+    ['already improving before it', { preObservations: improvingBaseline }, ['SCD_BASELINE_UNSTABLE']],
+    ['four sessions after it', { postObservations: postObservations.slice(1) }, ['SCD_PHASE_TOO_SHORT']],
+    ['a partial match', { outcome: { ...outcome, matchState: 'partial' } }, ['OUTCOME_MISS']],
+    ['no review', { outcome: null }, ['OUTCOME_NOT_HUMAN_REVIEWED']],
+    ['no recorded delivery', { intervention: { ...intervention, adherence: null } as unknown as PatternIntervention }, ['INTERVENTION_DELIVERY_UNRECORDED']],
+    ['a pattern that is not established', { patternState: 'CONTINUE_OBSERVING' }, ['PATTERN_NOT_ESTABLISHED']],
+    ['shown in the trained setting only', { postObservations: postObservations.map((reading) => ({ ...reading, taskContextKey: 'task-mitts' })) }, ['NO_TRANSFER_EVIDENCE']],
+  ])('%s: abstains, and says why', (_label, change, blockers) => {
+    const result = judge(change);
+    expect(result.eligible).toBe(false);
+    expect(result.blockers).toEqual(blockers);
+  });
+
+  // The engine takes no missing policy, so here the converter's refusal is the reason.
+  test.each<[string, LearningPolicyRow[], string]>([
+    ['no bar in force', [], 'NO_RATIFIED_BAR'],
+    ['a superseded bar', [{ ...stored(APPROVED_LESSON_POLICY_V2), status: 'superseded' }], 'NO_RATIFIED_BAR'],
+    ['a v1 bar on its own', [stored(APPROVED_ATHLETE_LESSON_V1)], 'ENGINE_FIELDS_MISSING'],
+  ])('%s: there is nothing to judge a lesson by, and the converter says why', (_label, rows, reason) => {
+    const conversion = convertLessonBar(lessonBarInForce(rows));
+    expect(conversion.state).toBe('refused');
+    expect(conversion.state === 'refused' && conversion.reasons[0]).toContain(reason);
   });
 });
