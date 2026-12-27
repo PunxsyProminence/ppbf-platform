@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 
-import { type AddedBehaviourName, BetterWhenPicker } from '@/components/BehaviourNameAdd';
+import { type AddedBehaviourName, BetterWhenPicker, storedRow } from '@/components/BehaviourNameAdd';
 import { apiBase } from '@/lib/apiBase';
 
 // WHICH WAY IS BETTER, for the name picked in the sampled window's list (SIA-22). It says what is stored,
@@ -52,7 +52,8 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
         body: JSON.stringify({ behaviourKey: name.behaviour_key, from: stored ?? null, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
-      const answered = response.ok && body?.key ? body.key : null;
+      const row = response.ok ? storedRow(body?.key) : null;
+      const answered = row?.behaviour_key === name.behaviour_key ? row : null;
       const refused = response.status >= 400 && response.status < 500;
       if (!answered && !refused) onUncertain();
       if (!alive.current) {

@@ -14,6 +14,14 @@ import { apiBase } from '@/lib/apiBase';
 export type BetterWhen = 'decrease' | 'increase';
 export interface AddedBehaviourName { behaviour_key: string; label: string; status: string; improvement_direction?: BetterWhen | null }
 
+/** A save's answer counts as what is stored only when it says which name and which way. */
+export function storedRow(key: Partial<AddedBehaviourName> | null | undefined): AddedBehaviourName | null {
+  return typeof key?.behaviour_key === 'string' && (key.improvement_direction === 'decrease' || key.improvement_direction === 'increase')
+    ? key as AddedBehaviourName : null;
+}
+
+const UNKNOWN = 'It is not known whether the name was added. Saving it again will not add it twice.';
+
 /** Which way is better, asked in one set of words wherever it is asked. Nothing is picked for the coach. */
 export function BetterWhenPicker({ id, value, busy, onPick, about, describedBy }: {
   id: string; value: string; busy: boolean; onPick: (value: string) => void;
@@ -33,7 +41,7 @@ export function BetterWhenPicker({ id, value, busy, onPick, about, describedBy }
   );
 }
 
-export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, onListMoved, onUncertain }: {
+export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, onListMoved, onUncertain, unconfirmed }: {
   skillCodes: string[];
   // The panel's own busy flag: while a name is saving, no window is opened or joined on the old list
   // and nothing typed or picked can be replaced by the answer.
@@ -44,6 +52,8 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
   onListMoved: () => Promise<unknown>;
   /** It is not known what was stored, and a read now could still miss it: the list is not to be trusted. */
   onUncertain: () => void;
+  /** The list is not to be trusted; once it is read again, it says whether the name was added. */
+  unconfirmed: boolean;
 }) {
   const [shown, setShown] = useState(false);
   const [label, setLabel] = useState('');
@@ -62,18 +72,17 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
     event.preventDefault();
     onBusy(true);
     setMessage('Saving…');
-    const unknown = 'It is not known whether the name was added. Saving it again will not add it twice.';
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/behaviour-keys`, {
         method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ label, skillId, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
-      const answered = response.ok && body?.key ? body.key : null;
+      const answered = response.ok ? storedRow(body?.key) : null;
       const refused = response.status >= 400 && response.status < 500;
       if (!answered && !refused) onUncertain();
       if (!alive.current) {
-        if (answered) await onListMoved();
+        if (answered || (refused && response.status !== 400)) await onListMoved();
         return;
       }
       if (answered) {
@@ -86,11 +95,11 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
         setMessage(`Not added: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
         if (response.status !== 400) await onListMoved();
       } else {
-        setMessage(unknown);
+        setMessage(UNKNOWN);
       }
     } catch {
       onUncertain();
-      setMessage(unknown);
+      setMessage(UNKNOWN);
     } finally {
       // Released even when this form has gone: the flag belongs to the panel.
       onBusy(false);
@@ -120,7 +129,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
           <button type="submit" className="btn btn--tap" disabled={busy} aria-busy={busy}>Save the name</button>
         </form>
       ) : null}
-      <p role="status">{message}</p>
+      <p role="status">{message === UNKNOWN && !unconfirmed ? '' : message}</p>
     </div>
   );
 }

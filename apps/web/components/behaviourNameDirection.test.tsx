@@ -97,6 +97,8 @@ test.each([
   ['a server error', () => respond({}, 500)],
   ['no answer', () => Promise.reject(new Error('offline'))],
   ['a success with no name in it', () => respond({ ok: true })],
+  ['a success that does not say which way', () => respond({ ok: true, key: { behaviour_key: 'k_drop', label: 'x', status: 'active' } })],
+  ['a success about another name', () => respond({ ok: true, key: SKILL })],
 ])('after %s it is not known what is stored: nothing is shown as stored or can be saved until a read succeeds', async (_how, save) => {
   serve(undefined, save);
   await showList();

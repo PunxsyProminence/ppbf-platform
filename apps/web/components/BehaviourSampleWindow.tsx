@@ -207,6 +207,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
     if (read === null || seen !== generation.current || mine !== asked.current) return false;
     const names = read;
     setView((now) => (now.state !== 'choose' ? now : { ...now, names }));
+    // The pick is kept while it is still an active name; otherwise it is the one the picker falls back to showing.
+    setForm((now) => (names.some((name) => name.behaviour_key === now.behaviourKey && name.status === 'active') ? now
+      : { ...now, behaviourKey: names.find((name) => name.status === 'active')?.behaviour_key ?? '' }));
     setUnconfirmed(false);
     return true;
   };
@@ -481,7 +484,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
                   <button type="button" className={`${BUTTON} btn--ghost`} disabled={busy} aria-busy={busy} onClick={() => void readNamesAgain()}>Read it again</button>
                 </div>
               ) : null}
-              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} onUncertain={doubtNames} /> : null}
+              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} onUncertain={doubtNames} unconfirmed={unconfirmed} /> : null}
             </>
           ) : null}
 

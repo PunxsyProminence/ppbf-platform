@@ -175,6 +175,50 @@ test('an add whose answer is lost may have said something about a name already h
   expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
   await press('Read it again');
   expect(screen.getByText(new RegExp(`^${OLD.label}: nobody has said yet`))).toBeInTheDocument();
+  // The list now says whether the name was added.
+  expect(screen.queryByText(/It is not known whether the name was added/)).toBeNull();
+});
+
+test.each([[401], [403], [409]])('an add refused with %i after the panel was hidden and opened again makes that list be read again', async (status) => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads > 2) return new Promise<Response>(() => {});
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill(OLD.label, 'SK-JAB-01');
+  await press('Save the name');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  expect(screen.getByText(new RegExp(`^${OLD.label}: nobody has said yet`))).toBeInTheDocument();
+  await act(async () => answer(respond({ ok: false, error: 'No.' }, status)));
+  expect(reads).toBe(3);
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+});
+
+test('a picked name that comes back retired is no longer the one picked', async () => {
+  serve({ names: [OLD, { ...NEW, behaviour_key: 'k_two', label: 'Leans in' }], save: () => Promise.reject(new Error('offline')) });
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== KEYS || init?.method) return answered(input, init);
+    reads += 1;
+    return reads === 1 ? answered(input, init)
+      : Promise.resolve(respond({ ok: true, keys: [{ ...OLD, status: 'retired' }, { ...NEW, behaviour_key: 'k_two', label: 'Leans in' }], skillCodes: [] }));
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill('Another', 'SK-JAB-01');
+  await press('Save the name');
+  await press('Read it again');
+  expect(screen.getByText('Leans in: better when it shows less often.')).toBeInTheDocument();
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_two' });
 });
 
 test('an add refused over an empty list that then cannot be read offers to read it again', async () => {
@@ -195,6 +239,9 @@ test('an add refused over an empty list that then cannot be read offers to read 
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
   await press('Read it again');
   expect(behaviourNames()).toEqual([NEW.label]);
+  // The name the picker shows is the one a window is opened on.
+  await press('Open the window');
+  expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
   expect(screen.queryByText('The list of behaviour names may be out of date.')).toBeNull();
 });
 
