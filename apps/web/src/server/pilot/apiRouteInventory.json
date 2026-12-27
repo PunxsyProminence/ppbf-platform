@@ -18642,6 +18642,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/behaviour-double-read/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/behaviour-double-read",
+    "gate": "requirePrincipal + requireRole(DOUBLE_READ_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-PAIR-SHARE-WARN (#3005). The caller's own coach pairs against the ongoing double-coding share, as of the last closed gym day. Staff only. Returns behaviour labels, a colleague's staff name, two session counts and a state; no athlete, account id, tap or verdict.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-keys/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-keys",
