@@ -269,7 +269,9 @@ function admitOutcome(
  * The same coaches before and after, or the lesson abstains. Read from the
  * readings that make up the two series, BEFORE one attempt's readings are
  * merged, so both coaches of a double-coded attempt count, even where they
- * disagreed. A film or model reading names no coach.
+ * disagreed. A film or model reading names no coach, whatever id it carries,
+ * as in lessonCalibration.ts. A side with no readings has no coaches, so it
+ * differs from one that has some.
  *
  * FOR THE ITEM THAT APPLIES lessonCalibration.ts's VERDICTS: pass the readings
  * left in the two series after the verdicts, so a coach whose readings do not
@@ -281,7 +283,8 @@ function seriesObserverBlockers(
 ): LessonReasonCode[] {
   const blockers: LessonReasonCode[] = [];
   const named = (reading: BehaviourObservation): boolean => (
-    typeof reading.observerAccountId === 'string' && reading.observerAccountId.trim().length > 0
+    reading.interpretation === 'human_observed'
+    && typeof reading.observerAccountId === 'string' && reading.observerAccountId.trim().length > 0
   );
   if (![...before, ...after].every(named)) blockers.push('SERIES_OBSERVER_UNRECORDED');
   const coachesOf = (readings: readonly BehaviourObservation[]) => (
@@ -731,12 +734,14 @@ export function evaluateValidatedAthleteLesson(
         });
         const before = oneSide(preAdmission.admitted);
         const after = oneSide(postAdmission.admitted);
-        // Always checked, as a recorded delivery is: the converter refuses a
-        // bar that waives it (lessonPolicyConverter.ts).
+        // Checked on every comparison (without one the lesson is already
+        // blocked); the converter refuses a bar that waives it.
         blockers.push(...seriesObserverBlockers(before, after));
         // The other half of the same bar field. Until an approved rule says
         // what "the same timing" means, no lesson can be shown to meet it (App
         // Overwatch, #3013 comment 8116659548), so every comparison abstains.
+        // The item that defines it restores the eligible-lesson assertions in
+        // lessonsSingleCase.test.ts.
         blockers.push('SERIES_TIMING_UNDEFINED');
         const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
         const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);

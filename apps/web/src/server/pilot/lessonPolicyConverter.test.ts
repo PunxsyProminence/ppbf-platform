@@ -249,7 +249,7 @@ describe('lessonLabelText: how the lesson was delivered (design section 4)', () 
   it('says nothing extra when every lesson was delivered as planned', () => {
     expect(lessonLabelText('improved_after', ['delivered_as_planned'])).toBe('Improved after lesson');
     expect(lessonLabelText('likely_worked', ['delivered_as_planned', 'delivered_as_planned'])).toBe('Likely worked');
-    expect(lessonLabelText('worked_replicated', ['delivered_as_planned'])).toBe('Worked, replicated');
+    expect(lessonLabelText('worked_replicated', ['delivered_as_planned', 'delivered_as_planned', 'delivered_as_planned'])).toBe('Worked, replicated');
   });
   it('says so when any lesson behind the label was not, each kind once and in one order', () => {
     expect(lessonLabelText('improved_after', ['under_delivered'])).toBe('Improved after lesson (a lesson was under-delivered)');
@@ -260,13 +260,14 @@ describe('lessonLabelText: how the lesson was delivered (design section 4)', () 
   });
   it('gives no label text when a delivery was not recorded, or there is no lesson', () => {
     expect(lessonLabelText('likely_worked', [])).toBeNull();
+    expect(lessonLabelText('no_such_label' as never, ['under_delivered'])).toBeNull();
     const unrecorded: readonly (InterventionAdherence | null | undefined)[] = ['not_delivered', 'unknown', null, undefined, 'Delivered as planned' as never];
     for (const adherence of unrecorded) {
       expect(lessonLabelText('likely_worked', [adherence])).toBeNull();
       expect(lessonLabelText('likely_worked', ['under_delivered', adherence])).toBeNull();
     }
   });
-  it('is words only: the engine answers alike for all three deliveries, and blocks every lesson that gets no text', () => {
+  it('the engine blocks every lesson that gets no text for its delivery, and none that gets some', () => {
     const lesson = (adherence: InterventionAdherence) => evaluateValidatedAthleteLesson({
       organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', patternState: 'ESTABLISHED_IN_CONTEXT',
       intervention: {
@@ -279,10 +280,10 @@ describe('lessonLabelText: how the lesson was delivered (design section 4)', () 
         retentionWindowDays: 1, minimumRetentionObservations: 1, requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
       },
     });
-    const planned = lesson('delivered_as_planned');
-    expect(lesson('delivered_with_deviations')).toEqual(planned);
-    expect(lesson('under_delivered')).toEqual(planned);
-    expect(planned.blockers.filter((code) => code.startsWith('INTERVENTION_'))).toEqual([]);
+    // That the verdict is the same for all three is held on a whole lesson, in patterns/lessonsSingleCase.test.ts.
+    for (const adherence of ['delivered_as_planned', 'delivered_with_deviations', 'under_delivered'] as const) {
+      expect(lesson(adherence).blockers.filter((code) => code.startsWith('INTERVENTION_'))).toEqual([]);
+    }
     expect(lesson('not_delivered').blockers).toContain('INTERVENTION_NOT_DELIVERED');
     expect(lesson('unknown').blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
   });

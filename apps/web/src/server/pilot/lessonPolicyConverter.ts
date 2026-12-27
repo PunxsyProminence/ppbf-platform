@@ -219,8 +219,9 @@ const DELIVERY_WORDS: ReadonlyMap<unknown, string | null> = new Map<Intervention
  * no change to any verdict. Nothing shows it yet.
  *
  * `adherences` holds one entry for each lesson behind the label, as the ledger
- * recorded it, because the stronger labels rest on several. Null when there is
- * none, or when any of them is not a recorded delivery ("not_delivered",
+ * recorded it, because the stronger labels rest on several. The caller must pass
+ * all of them: the count is not checked here. Null for no label it knows, for no
+ * lesson, or when any of them is not a recorded delivery ("not_delivered",
  * "unknown", absent, or no ledger word): the engine blocks such a lesson, so no
  * label may rest on it.
  */
@@ -228,7 +229,7 @@ export function lessonLabelText(
   label: LessonLabel,
   adherences: readonly (InterventionAdherence | null | undefined)[],
 ): string | null {
-  if (adherences.length === 0 || !adherences.every((adherence) => DELIVERY_WORDS.has(adherence))) return null;
+  if (!Object.hasOwn(LABEL_WORDS, label) || adherences.length === 0 || !adherences.every((adherence) => DELIVERY_WORDS.has(adherence))) return null;
   const said = [...DELIVERY_WORDS].flatMap(([adherence, words]) => (
     words !== null && adherences.some((given) => given === adherence) ? [words] : []
   ));

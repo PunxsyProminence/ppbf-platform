@@ -167,7 +167,7 @@ describe('single-case design inside the lesson gate', () => {
     expect(result.singleCase).toBeNull();
   });
 
-  test('a steady baseline supports the effect and the lesson still validates', () => {
+  test('a steady baseline supports the effect and only the undefined timing blocks', () => {
     const result = evaluate(steadyBaseline);
     const ruling = result.singleCase as RulingCAssessment;
     const scd = ruling.singleCase;
@@ -658,7 +658,7 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
   });
   const ruling = (result: ReturnType<typeof run>) => result.singleCase as RulingCAssessment;
 
-  test('both tests agree on an effect: the lesson stands, both results kept', () => {
+  test('both tests agree on an effect: both results kept, and only the undefined timing blocks', () => {
     const result = run();
     expect(ruling(result).verdict).toBe('effect_supported');
     expect(ruling(result).singleCase.verdict).toBe('effect_supported');
@@ -729,6 +729,18 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
   });
 });
 
+test('how a recorded lesson was delivered changes no verdict: all three words give one result', () => {
+  const delivered = (adherence: PatternIntervention['adherence']) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: { ...intervention, adherence }, outcome, preObservations: steadyBaseline, postObservations, policy, asOf: AS_OF,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  const planned = delivered('delivered_as_planned');
+  expect((planned.singleCase as RulingCAssessment).verdict).toBe('effect_supported');
+  expect(delivered('delivered_with_deviations')).toEqual(planned);
+  expect(delivered('under_delivered')).toEqual(planned);
+});
+
 describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, decision d1)', () => {
   const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[]) => evaluateValidatedAthleteLesson({
     organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
@@ -783,6 +795,18 @@ describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, 
     const seen = { ...steadyBaseline[0], opportunityKey: 'rep-1' };
     const film = secondReading(seen, { observerAccountId: null, interpretation: 'ai_proposed', source: { type: 'computer_vision', quality: 'high', referenceId: 'film' } });
     expect(seriesBlockers([seen, ...steadyBaseline.slice(1), film], postObservations)).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+  });
+
+  test('a film or model reading is no coach, even when it carries an account id', () => {
+    const machine: Edit = { interpretation: 'ai_proposed', source: { type: 'computer_vision', quality: 'high', referenceId: 'film' } };
+    const read = (readings: readonly BehaviourObservation[]) => readings.map((reading) => ({ ...reading, ...machine }));
+    expect(seriesBlockers(read(steadyBaseline), read(postObservations))).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+  });
+
+  test('both blockers are raised when both hold, and a side nobody recorded is not the same coaches', () => {
+    const nobody = postObservations.map((reading) => ({ ...reading, observerAccountId: null }));
+    expect(seriesBlockers(steadyBaseline, nobody)).toEqual(['SERIES_OBSERVER_UNRECORDED', 'SERIES_OBSERVERS_DIFFER']);
+    expect(seriesBlockers(steadyBaseline, [])).toEqual(['SERIES_OBSERVERS_DIFFER']);
   });
 
   test('a coach whose only readings are in neither series is not compared', () => {
