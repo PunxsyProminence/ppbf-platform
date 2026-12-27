@@ -106,7 +106,6 @@ describe('showsLastName', () => {
     ['Mary Ann S.', 'Mary Ann Senior', true],
     ['Ro Senior S.', 'Rowan Lee Senior', true],
     ['Ro Junior S.', 'Rowan Lee Junior', true],
-    ['Ro Junior S.', 'Sampleton, Rowan Junior', true],
     // As a last name of its own it is no suffix.
     ['Ro Senior S.', 'Rowan Senior', true],
     ['Ro Senior S.', 'Senior, Rowan', true],
@@ -128,6 +127,9 @@ describe('showsLastName', () => {
     ['Rowan J.', 'Rowan Junior', false],
     ['Junior S.', 'Junior Sampleton', false],
     ['Junior S.', 'Sampleton, Junior', false],
+    // After a comma it is a first or middle name.
+    ['Rowan Junior S.', 'Sampleton, Rowan Junior', false],
+    ['Junior D.', 'De La Cruz, Junior', false],
     ['Mary Ann S.', 'Mary Ann Smith', false],
     ['Ann S.', 'Mary Ann Smith', false],
     ['Rowan Lee S.', 'Rowan Lee Sampleton', false],

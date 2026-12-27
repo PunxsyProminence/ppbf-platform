@@ -121,8 +121,8 @@ export function showsLastName(typed: string, fullName: string): boolean {
     lastName = own.slice(1).slice(-1);
     [firstName] = own;
   }
-  // The dropped "Junior" or "Senior" may be the last name itself.
-  lastName = [...lastName, ...all.slice(own.length)];
+  // The dropped "Junior" or "Senior" may be the last name itself, but not after a comma.
+  if (!fullName.includes(',')) lastName = [...lastName, ...all.slice(own.length)];
   const allowed = new Set(firstName ? comparedForms(firstName) : []);
   const refused = new Set(lastName.flatMap(comparedForms).filter((form) => !allowed.has(form)));
   return typed.split(/\s+/).flatMap(comparedForms).some((form) => refused.has(form));
