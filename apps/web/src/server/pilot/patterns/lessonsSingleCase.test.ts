@@ -830,9 +830,9 @@ describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, 
 });
 
 describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.md section 6)', () => {
-  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[], startedAt = STARTED_AT) => evaluateValidatedAthleteLesson({
+  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[], startedAt = STARTED_AT, asOf = AS_OF) => evaluateValidatedAthleteLesson({
     organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
-    intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
+    intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf,
     singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
   });
   /** The readings at these gym clock times, in turn, each on the day it had. The gym is four hours behind UTC in May and June. */
@@ -850,8 +850,10 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
       const nextDay = new Date(Date.parse(`${steadyBaseline[index].observedAt.slice(0, 10)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
       expect(reading.observedAt).toBe(`${nextDay}T01:00:00.000Z`);
     });
-    expect(compare(late, after('21:00:00'))).toMatchObject({ eligible: true, blockers: [] });
-    expect(compare(late, after('19:00:00')).blockers).toEqual(DIFFERS);
+    // The last reading, 21:00 on June 30, is after AS_OF (midnight UTC), so this is judged a day later.
+    const asOf = '2026-07-02T00:00:00.000Z';
+    expect(compare(late, after('21:00:00'), STARTED_AT, asOf)).toMatchObject({ eligible: true, blockers: [] });
+    expect(compare(late, after('19:00:00'), STARTED_AT, asOf).blockers).toEqual(DIFFERS);
   });
 
   test('the same class time on both sides: the lesson is eligible, though one reading is outside the baseline\'s times', () => {
