@@ -1451,7 +1451,7 @@ describe('readLessonLedgerInputs against real rows', () => {
   test('an execution with no review: the intervention is built from the ledger, the review is null, no gaps', async () => {
     await reading('ledger_input_none', async () => {
       const result = await readLessonLedgerInputs(ORG_ID, 'exec-1');
-      expect(result).toMatchObject({ gaps: [], review: null });
+      expect(result).toMatchObject({ gaps: [], review: null, outcome: null });
       expect(result?.intervention).toMatchObject({
         interventionId: 'exec-1',
         organizationId: ORG_ID,
@@ -1479,6 +1479,11 @@ describe('readLessonLedgerInputs against real rows', () => {
         reviewedByAccountId: ADMIN_ID,
       });
       expect(Date.parse(result?.review?.reviewedAt ?? '')).not.toBeNaN();
+      // The same review as the lesson engine's outcome, with its match state (d2).
+      expect(result?.outcome).toEqual({
+        outcomeId: 'rev-now', interventionId: 'exec-1', matchState: 'match', reviewedByAccountId: ADMIN_ID,
+        reviewedAt: result?.review?.reviewedAt, hypothesisResult: 'supported', performanceResult: 'improved',
+      });
     });
   });
 
@@ -1500,7 +1505,7 @@ describe('readLessonLedgerInputs against real rows', () => {
         [ORG_ID, ATHLETE_ID, ADMIN_ID],
       );
       const result = await readLessonLedgerInputs(ORG_ID, 'exec-old');
-      expect(result).toMatchObject({ intervention: null, gaps: ['EXECUTION_SUPERSEDED'], review: null });
+      expect(result).toMatchObject({ intervention: null, gaps: ['EXECUTION_SUPERSEDED'], review: null, outcome: null });
     });
   });
 
@@ -1524,6 +1529,7 @@ describe('readLessonLedgerInputs against real rows', () => {
       );
       const elsewhere = await readLessonLedgerInputs(OTHER_ORG_ID, 'exec-1');
       expect(elsewhere?.review).toBeNull();
+      expect(elsewhere?.outcome).toBeNull();
       expect(elsewhere?.intervention).toBeNull();
       expect((await readLessonLedgerInputs(ORG_ID, 'exec-1'))?.review?.organizationId).toBe(ORG_ID);
     });

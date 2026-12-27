@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { APPROVED_ATHLETE_LESSON_V1 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import {
   APPROVED_LESSON_POLICY_SETS,
   convertLessonBar,
@@ -8,16 +9,18 @@ import {
   establishedInContextFor,
   isEffectRuleRegression,
   lessonLabelText,
+  lessonOutcomeFromReview,
+  matchStateFromReview,
   type LessonEngineFields,
   type RatifiedLessonBar,
 } from './lessonPolicyConverter';
-import { assertAthleteLessonPolicy, evaluateValidatedAthleteLesson } from './patterns/lessons';
+import type { LedgerReviewFacts } from './patterns/fromLedger';
+import { assertAthleteLessonPolicy, evaluateValidatedAthleteLesson, type LessonOutcomeReview } from './patterns/lessons';
 import { assessRulingC, type RulingCAssessment } from './patterns/inference/singleCase';
 import type { InterventionAdherence } from './patterns/types';
 
-// TEST FIXTURE ONLY. The first four values are the design's section 3 PROPOSALS
-// (not ratified, D2); the last two have no proposal at all (D2: simulation only)
-// and are arbitrary placeholders. None of this is in force anywhere.
+// TEST FIXTURE ONLY: the last two values are arbitrary and differ from the
+// approved set's, so the real registry refuses this one.
 const PROPOSED_FIXTURE: LessonEngineFields = {
   minimumTransferContexts: 1,
   retentionWindowDays: 1,
@@ -36,7 +39,7 @@ const ratified = (over: Partial<RatifiedLessonBar> = {}): RatifiedLessonBar => (
   ...over,
 });
 
-// TEST-ONLY: stands in for an owner-approved set, passed to convertLessonBarWith.
+// TEST-ONLY: stands in for an approved set, passed to convertLessonBarWith.
 // The shared production registry is never touched.
 let fixtureSets: { bar: RatifiedLessonBar['bar']; engineFields: LessonEngineFields }[] = [];
 const approve = (r: RatifiedLessonBar): RatifiedLessonBar => {
@@ -50,8 +53,23 @@ describe('the production registry', () => {
   it('is frozen: pushing into it throws and changes nothing', () => {
     expect(Object.isFrozen(APPROVED_LESSON_POLICY_SETS)).toBe(true);
     expect(() => (APPROVED_LESSON_POLICY_SETS as unknown as unknown[]).push({ bar: ratified().bar, engineFields: PROPOSED_FIXTURE })).toThrow(TypeError);
-    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
+    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(1);
     expect(convertLessonBar(ratified())).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
+  });
+  it('holds one set, the v2 one, to the value (OD-2026-12-27-006), with the approved v1 bar unchanged', () => {
+    expect(APPROVED_LESSON_POLICY_SETS).toEqual([{
+      bar: APPROVED_ATHLETE_LESSON_V1,
+      engineFields: {
+        minimumTransferContexts: 1, retentionWindowDays: 1, minimumRetentionObservations: 1,
+        acceptedMatchStates: ['match'], minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2,
+      },
+    }]);
+  });
+  it('is frozen at every depth', () => {
+    const open = (value: unknown, path: string): string[] => (value === null || typeof value !== 'object' ? [] : [
+      ...(Object.isFrozen(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${path}.${key}`)),
+    ]);
+    expect(open(APPROVED_LESSON_POLICY_SETS, 'sets')).toEqual([]);
   });
   it('the public converter ignores any fixture set: it reads the frozen registry', () => {
     approve(ratified());
@@ -61,11 +79,43 @@ describe('the production registry', () => {
 });
 
 describe('convertLessonBar', () => {
-  it('the real approved registry is empty, so nothing converts in production', () => {
-    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
-    expect(convertLessonBar(ratified())).toEqual({
-      state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [],
-    });
+  const v2 = (over: Partial<RatifiedLessonBar> = {}) => ratified({ ...APPROVED_LESSON_POLICY_V2, ...over });
+
+  it('converts the v2 set, stored as JSON with its keys in another order or not, and hands its values to the engine', () => {
+    const reordered = (value: unknown): unknown => (Array.isArray(value) || value === null || typeof value !== 'object'
+      ? value : Object.fromEntries(Object.entries(value).reverse().map(([key, inner]) => [key, reordered(inner)])));
+    const stored = reordered(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2))) as typeof APPROVED_LESSON_POLICY_V2;
+    expect(JSON.stringify(stored)).not.toBe(JSON.stringify(APPROVED_LESSON_POLICY_V2));
+    for (const given of [v2(), v2(stored)]) {
+      const result = convertLessonBar(given);
+      if (result.state !== 'converted') throw new Error(JSON.stringify(result));
+      expect(result.policies.behaviourLesson).toMatchObject({
+        use: 'behaviour_lesson',
+        verdictPolicy: {
+          minimumBaselineObservations: 5, minimumTreatmentObservations: 5, minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2, significanceLevel: 0.05,
+        },
+        lessonPolicy: {
+          minimumTransferContexts: 1, retentionWindowDays: 1, minimumRetentionObservations: 1, requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
+        },
+      });
+    }
+  });
+
+  it.each<[string, Partial<LessonEngineFields>]>([
+    ['more settings', { minimumTransferContexts: 2 }], ['more retention checks', { minimumRetentionObservations: 2 }],
+    ['a partial match too', { acceptedMatchStates: ['match', 'partial'] }],
+    ['a lower NAP floor', { minimumNonoverlap: 0.95 }], ['a higher NAP floor', { minimumNonoverlap: 0.97 }],
+    ['a lower trend ceiling', { maximumBaselineTrend: 0.19 }], ['a higher trend ceiling', { maximumBaselineTrend: 0.21 }],
+    ['the gap outcome\'s pair', { maximumBaselineTrend: 0.9 }], ['the plain-series pair', { minimumNonoverlap: 0.88 }],
+    ['the reviewers\' alternative pair', { minimumNonoverlap: 0.98, maximumBaselineTrend: 0.6 }],
+    ['a field nobody approved', { surprise: 1 } as never],
+  ])('refuses the v2 set with one change: %s', (_label, change) => {
+    expect(convertLessonBar(v2({ engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, ...change } })))
+      .toEqual({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [] });
+  });
+
+  it('refuses the v2 fields on any other bar', () => {
+    expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, afterPoints: 6 } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
   });
 
   it('refuses a v1 bar with other engine-valid fields, and any change to an approved set', () => {
@@ -114,13 +164,6 @@ describe('convertLessonBar', () => {
     if (result.state !== 'converted') throw new Error('expected conversion');
     expect(Object.keys(result.policies).sort()).toEqual(['behaviourLesson', 'labels']);
     expect(result.policies.behaviourLesson.use).toBe('behaviour_lesson');
-  });
-
-  it('neither the v2 gap-outcome pair 0.96/0.9 nor the plain-series 0.88/0.2 is an approved lesson set', () => {
-    for (const [minimumNonoverlap, maximumBaselineTrend] of [[0.96, 0.9], [0.88, 0.2]]) {
-      const engineFields = { ...PROPOSED_FIXTURE, minimumNonoverlap, maximumBaselineTrend };
-      expect(convertLessonBar(ratified({ engineFields }))).toMatchObject({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
-    }
   });
 
   it('the converted policies drive test C', () => {
@@ -192,11 +235,6 @@ describe('convertLessonBar', () => {
     });
     it('a stronger label that drops the probe is refused by the bar\'s own validator', () => {
       expect(withProbe(true, false)).toMatchObject({ state: 'refused', reasons: [expect.stringContaining('BAR_INVALID: labels.worked_replicated.delayedProbe')] });
-    });
-    it('the set SHADOW_LESSON_BAR_V2.md section 8 proposes would pass every check, and is still not approved', () => {
-      const engineFields = { ...PROPOSED_FIXTURE, minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2 };
-      expect(convert(approve(ratified({ engineFields }))).state).toBe('converted');
-      expect(convertLessonBar(ratified({ engineFields }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
     });
   });
 
@@ -298,6 +336,87 @@ describe('lessonLabelText: how the lesson was delivered (design section 4)', () 
     }
     expect(lesson('not_delivered').blockers).toContain('INTERVENTION_NOT_DELIVERED');
     expect(lesson('unknown').blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
+  });
+});
+
+describe('the match state from the ledger review (d2, SHADOW_LESSON_BAR_V2.md section 7)', () => {
+  const review: LedgerReviewFacts = {
+    organizationId: 'org-1', reviewId: 'r-1', executionId: 'i-1', hypothesisResult: 'supported', performanceResult: 'improved',
+    reviewedByAccountId: 'coach-a', reviewedAt: '2026-01-20T00:00:00.000Z',
+  };
+  const [M, U] = ['OUTCOME_MISS', 'OUTCOME_UNRESOLVED'];
+  const C = 'OUTCOME_CONFOUNDED';
+  // Section 7's table of 30, row for row: the state, then every outcome blocker the engine returns.
+  const TABLE: readonly [LedgerReviewFacts['hypothesisResult'], LedgerReviewFacts['performanceResult'], LessonOutcomeReview['matchState'], string[]][] = [
+    ['supported', 'improved', 'match', []],
+    ['supported', 'unchanged', 'miss', [M]],
+    ['supported', 'declined', 'miss', [M]],
+    ['supported', 'mixed', 'partial', [M]],
+    ['supported', 'unknown', null, [U]],
+    ['partially_supported', 'improved', 'partial', [M]],
+    ['partially_supported', 'unchanged', 'miss', [M]],
+    ['partially_supported', 'declined', 'miss', [M]],
+    ['partially_supported', 'mixed', 'partial', [M]],
+    ['partially_supported', 'unknown', null, [U]],
+    ['contradicted', 'improved', 'miss', [M]],
+    ['contradicted', 'unchanged', 'miss', [M]],
+    ['contradicted', 'declined', 'miss', [M]],
+    ['contradicted', 'mixed', 'miss', [M]],
+    ['contradicted', 'unknown', 'miss', [M, U]],
+    ['unresolved', 'improved', null, [U]],
+    ['unresolved', 'unchanged', 'miss', [M, U]],
+    ['unresolved', 'declined', 'miss', [M, U]],
+    ['unresolved', 'mixed', null, [U]],
+    ['unresolved', 'unknown', null, [U]],
+    ['confounded', 'improved', 'confounded', [C]],
+    ['confounded', 'unchanged', 'confounded', [C, M]],
+    ['confounded', 'declined', 'confounded', [C, M]],
+    ['confounded', 'mixed', 'confounded', [C]],
+    ['confounded', 'unknown', 'confounded', [C, U]],
+    ['insufficient_evidence', 'improved', null, [U]],
+    ['insufficient_evidence', 'unchanged', 'miss', [M, U]],
+    ['insufficient_evidence', 'declined', 'miss', [M, U]],
+    ['insufficient_evidence', 'mixed', null, [U]],
+    ['insufficient_evidence', 'unknown', null, [U]],
+  ];
+  const lessonWith = (outcome: LessonOutcomeReview | null) => evaluateValidatedAthleteLesson({
+    organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: {
+      interventionId: 'i-1', organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', decisionId: 'd-1',
+      startedAt: '2026-01-01T00:00:00.000Z', trainedTaskContextKey: 'task-1', description: 'made up', adherence: 'delivered_as_planned',
+    },
+    outcome, postObservations: [], asOf: '2026-02-01T00:00:00.000Z',
+    policy: {
+      policyVersion: 'made-up', ratifiedByAccountId: 'made-up', ratifiedAt: '2026-01-01T00:00:00.000Z', minimumTransferContexts: 1,
+      retentionWindowDays: 1, minimumRetentionObservations: 1, requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
+    },
+  });
+  const outcomeBlockers = (outcome: LessonOutcomeReview | null) => lessonWith(outcome).blockers.filter((code) => code.startsWith('OUTCOME_')).sort();
+
+  it('lists each of the 30 combinations once', () => {
+    expect(new Set(TABLE.map(([hypothesis, performance]) => `${hypothesis}/${performance}`)).size).toBe(30);
+  });
+  it.each(TABLE)('%s with %s gives %s, and the engine raises %j', (hypothesisResult, performanceResult, state, blockers) => {
+    expect(matchStateFromReview({ hypothesisResult, performanceResult })).toBe(state);
+    const outcome = lessonOutcomeFromReview({ ...review, hypothesisResult, performanceResult });
+    expect(outcome.matchState).toBe(state);
+    expect(outcomeBlockers(outcome)).toEqual([...blockers].sort());
+  });
+  it('carries the review as the coach wrote it, both answers included', () => {
+    expect(lessonOutcomeFromReview(review)).toEqual({
+      outcomeId: 'r-1', interventionId: 'i-1', matchState: 'match', reviewedByAccountId: 'coach-a', reviewedAt: '2026-01-20T00:00:00.000Z',
+      hypothesisResult: 'supported', performanceResult: 'improved',
+    });
+  });
+  it('a null state blocks by itself, whatever answers come with it or none', () => {
+    const { hypothesisResult, performanceResult, ...bare } = lessonOutcomeFromReview(review);
+    expect(outcomeBlockers({ ...bare, matchState: null })).toEqual([U]);
+    expect(outcomeBlockers({ ...bare, matchState: null, hypothesisResult, performanceResult })).toEqual([U]);
+    // A state left out altogether, which the type forbids, blocks the same way.
+    expect(outcomeBlockers({ ...bare, matchState: undefined } as never)).toEqual([U]);
+    // Not a missing review: that has its own blocker, and the state is null in both.
+    expect(outcomeBlockers(null)).toEqual(['OUTCOME_NOT_HUMAN_REVIEWED']);
+    expect(lessonWith({ ...bare, matchState: null }).outcomeMatchState).toBeNull();
   });
 });
 

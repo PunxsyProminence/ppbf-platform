@@ -162,7 +162,7 @@ export function assessLessonCalibration(input: AssessLessonCalibrationInput): Le
   return Object.freeze({
     verdicts,
     held: Object.freeze(held),
-    calibrationBarInForce: input.calibration !== null,
+    calibrationBarInForce: Boolean(input.calibration),
     pairCalibrations: Object.freeze([...pairs.values()]),
   });
 }

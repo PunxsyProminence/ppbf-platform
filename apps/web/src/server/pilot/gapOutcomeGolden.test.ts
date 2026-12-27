@@ -91,6 +91,7 @@ const CASES: GoldenCase[] = [
   gap('no-detection-data', 'no evidence stored', { detectionData: null }),
   gap('evidence-whole', 'an average that is a whole number', { detectionData: { energy_recent_avg: 2 } }),
   gap('evidence-as-text', 'evidence that is no number', { detectionData: { energy_recent_avg: '2' } }),
+  gap('evidence-true', 'evidence that is true, not a number', { detectionData: { energy_recent_avg: true } }),
   gap('no-evaluation-day', 'evaluation day unknown', { evaluationDay: null }),
   gap('neither-day', 'with no evaluation day the app holds no delivery day either: the first is the reason', { evaluationDay: null, deliveredDay: null }),
   gap('neither-day-nor-energy', 'fired on soreness, with neither day: the missing energy is the reason', { evaluationDay: null, deliveredDay: null, detectionData: { soreness_recent_avg: 4.2 } }),
@@ -103,6 +104,8 @@ const CASES: GoldenCase[] = [
   gap('reading-undated', 'an answered reading with no readable day', { readings: [...series(LOW, HIGH), on('sometime', 3)] }),
   gap('reading-unreal-day', 'an instant on a day that does not exist', { readings: [...series(LOW, HIGH), on('2026-02-30T12:00:00Z', 3)] }),
   gap('unanswered-undated', 'an unanswered reading is no point, dated or not', { readings: [...series(LOW, HIGH), on('sometime', null)] }),
+  gap('unanswered-same-day', 'an unanswered check-in beside an answered one is not two on a day', { readings: [...series(LOW, HIGH), on('2026-03-21', null)] }),
+  gap('answered-zero', 'an answer of 0 is off the scale, not a missing answer', { readings: [...series(LOW, HIGH), on('2026-03-20', 0)] }),
   gap('any-order', 'readings in any order', { readings: series([3, 1, 2, 1, 1], [2, 4, 5, 4, 3]).reverse() }),
   gap('firing-side-edges', 'March 10 to 16 is the firing side; March 17 stays in', {
     readings: [...series(LOW, HIGH), on('2026-03-10', 5), on(EVALUATED, 5), on('2026-03-17', 3)] }),
@@ -116,6 +119,7 @@ const CASES: GoldenCase[] = [
   gap('two-on-the-cut', 'two on the first baseline day, one of them cut off by the five', { readings: [...series(LOW, HIGH), on('2026-03-01', 1)] }),
   gap('two-outside', 'two on a day outside both phases', { readings: [...series(LOW, HIGH), on('2026-03-12', 1), on('2026-03-12', 5), on('2026-04-01', 1), on('2026-04-01', 5)] }),
   gap('value-off-scale', 'a value off the scale inside a phase', { readings: series([2, 1, 6, 1, 2], HIGH) }),
+  gap('value-text', 'a value that is text inside a phase', { readings: [...series(LOW, HIGH), on('2026-03-20', '3' as unknown as number)] }),
   gap('value-part', 'part of a point inside a phase', { readings: series(LOW, [4, 4.5, 4, 5, 4]) }),
   gap('value-off-scale-outside', 'a value off the scale outside the phases', { readings: [...series(LOW, HIGH), on('2026-04-01', 9)] }),
   gap('five-latest-and-first', 'the last five before and the first five after', {
