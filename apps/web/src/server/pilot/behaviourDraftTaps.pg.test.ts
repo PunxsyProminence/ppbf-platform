@@ -459,6 +459,45 @@ describe('a tap is left out of every read until its draft is closed', () => {
   });
 });
 
+test('hidden taps take no place in the reports list: its limit counts what is shown', async () => {
+  const shown = (await reports.listBehaviourObservations(ORG, ATHLETE)).map((row) => row.observation_id);
+  expect(shown.length).toBeGreaterThan(1);
+  // Newer than every report shown.
+  const day = dayAgo(2);
+  const draft = await makeDraft({ filmed_on: day }, { recordedAt: `${day}T22:00:00Z` });
+  await tap(draft, 1);
+  await tap(draft, 2);
+  expect((await reports.listBehaviourObservations(ORG, ATHLETE, 1)).map((row) => row.observation_id)).toEqual(shown.slice(0, 1));
+  await setDraft(draft, 'closed_at');
+  expect((await reports.listBehaviourObservations(ORG, ATHLETE, 1))[0].observation_id).not.toBe(shown[0]);
+});
+
+test.each<[string, () => Promise<unknown[]>]>([
+  ['the reports list', () => reports.listBehaviourObservations(ORG, LONE)],
+  ['the evidence read', () => reports.listBehaviourReadingsForEvaluation(ORG, KEY)],
+])('one snapshot: a draft made and tapped between what %s hides and what it reads stays hidden', async (_name, read) => {
+  const before = (await read()).length;
+  const query = Client.prototype.query as (...args: unknown[]) => Promise<unknown>;
+  let made: string | null = null;
+  const spy = jest.spyOn(Client.prototype, 'query').mockImplementation(async function between(this: Client, ...args: unknown[]) {
+    const answer = await query.apply(this, args);
+    if (made === null && String(args[0]).includes('select distinct o.episode_id')) {
+      made = '';
+      made = await makeDraft({ athlete_id: LONE });
+      await tap(made);
+    }
+    return answer;
+  } as never);
+  try {
+    expect(await read()).toHaveLength(before);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await tapsOf(made!)).toHaveLength(1);
+  await setDraft(made!, 'closed_at');
+  expect(await read()).toHaveLength(before + 1);
+});
+
 // Last: it takes the drafts' storage away, as a database that has not had #3100's migration yet.
 test('without the drafts\' tables and columns, an ordinary report is filed, listed, evaluated and saved as before', async () => {
   const key = 'bk_fixture_dt_plain';

@@ -651,7 +651,7 @@ describe('with both bars in force', () => {
     );
     let drafts = 0;
     /** An open pose draft of the athlete with one chance, on synthetic film of 20 June. */
-    const openDraft = async () => {
+    const openDraft = async (behaviourKey = KEY) => {
       drafts += 1;
       const video = `video-lw-${drafts}`;
       await db.query(
@@ -666,7 +666,7 @@ describe('with both bars in force', () => {
            task_context_key, task_constraint, created_by_account_id)
          values ($1, $2, $3, $4, lpad($5, 64, '0'), 'fixture-rule-1', 'fixture-model', repeat('b', 64), 'fp32', 'fixture runtime', 'truth', '{}',
            'boxing-ontology-0.5', repeat('c', 64), 'generator', true, '2026-06-20', 'context:film_study', 'controlled', $6) returning draft_id`,
-        [ORG, ATHLETE, KEY, video, String(drafts), OFFICE],
+        [ORG, ATHLETE, behaviourKey, video, String(drafts), OFFICE],
       );
       await db.query(
         `insert into pilot.behaviour_observations_draft_chances (organization_id, draft_id, chance, start_ms, middle_ms, end_ms, reading)
@@ -1016,6 +1016,7 @@ describe('with both bars in force', () => {
       // Pose drafts in each state the mark tells apart; the tests above left closed ones.
       const [openDraftId, stoppedId] = [await openDraft(), await openDraft()];
       await setDraft(stoppedId, 'stopped_at');
+      await openDraft(OTHER_KEY); // another behaviour's, which this mark must not read
       try {
         const reports = (await db.query<{ id: string; observer: string | null }>(
           `select o.observation_id::text as id, o.observer_account_id as observer from pilot.behaviour_observations o

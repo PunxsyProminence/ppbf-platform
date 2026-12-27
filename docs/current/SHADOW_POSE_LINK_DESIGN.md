@@ -207,7 +207,7 @@ No single setting or claim opens it. Slice 10's PR opens them for daily use. Pha
 
 **Closing.** A coach can always close an open draft. Closing checks consent and the video again, in its own transaction, before any tap is released; if either fails, the draft is stopped instead. If fewer than two coaches have read it, Close asks first: a clip closed early can never be read by a pair.
 
-**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made stay hidden while it is not closed. **Closing a stopped draft releases them**, and a test pins "stopped, then closed": by App Overwatch's answer to Q5, reports coaches already made stay (issue #3005, comments 8102187206 and 8107043469).
+**Stopping.** A draft stops when consent no longer covers the video or the video is gone. It takes no more taps, and those already made stay hidden while it is not closed. **Closing a stopped draft releases them**, without the check in "Closing", which it would never pass, and a test pins "stopped, then closed": by App Overwatch's answer to Q5, reports coaches already made stay (issue #3005, comments 8102187206 and 8107043469).
 
 **A tap** goes through `recordBehaviourObservation`, which gains one input beside `windowChance`: a draft and a chance.
 

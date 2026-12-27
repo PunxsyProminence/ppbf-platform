@@ -35,7 +35,7 @@
 //      report write can never share them.
 //   4. FRESH OR NOTHING (#2987 reviews F1, F1-A to F1-C). If the mark under the lock or the one before COMMIT differs from the
 //      read's (a report, a revision, a teammate's calibration report, a de-identification, an observer gone, a sampled window
-//      opened or closed, a bar ratified or retired), or a current snapshot was saved after step 1's clock (another writer read
+//      opened or closed, a pose draft made, stopped or closed, a bar ratified or retired), or a current snapshot was saved after step 1's clock (another writer read
 //      later evidence), the attempt is rolled back and the whole of it runs again. So an older read never replaces a newer one
 //      that was saved.
 //   5. Also again on 40P01 (a deadlock, e.g. with the retention purge's name scrub), 55P03 (the lock timeout), an admitted
@@ -47,7 +47,7 @@
 // evaluation was computed from (EVIDENCE_MARK is an exact comparison, not a sample). That is all it claims.
 //   - It is NOT a reproducible record of every gym-wide input. It stores the subject's admitted reports, both bars by id and
 //     version, the cutoff and the engine version; it does not store the calibration inputs (the teammates' reports that
-//     calibrated the coaches) or the open-window exclusions, and later revisions and de-identifications change that set. A
+//     calibrated the coaches) or the open-window and pose-draft exclusions, and later revisions and de-identifications change that set. A
 //     snapshot cannot be rebuilt from the database later, from created_at or anything else.
 //   - Evidence committed after that final read, or by a transaction that began earlier but committed later, is evaluated by
 //     the next run. created_at and ladder_sequence order snapshots; they do not say which evidence a snapshot saw (a report's
@@ -321,7 +321,8 @@ interface Subject { readonly organizationId: string; readonly athleteId: string;
 //   set-null, the purge's de-identification (which takes the report out of this set) and the note scrub (the engine reads
 //   no note); a direct delete is refused (:196-199). The pg test pins this: every other column the read returns is refused.
 //   (Hashing every column instead measured 69.7 ms against 25.7 ms at 20,068 reports.) observed_at never changes, so the
-//   cutoff holds a report in or out for good, and today's taps (after the review point) move nothing.
+//   cutoff holds a report in or out for good, and a report of today (after the review point) moves nothing. A pose draft's tap
+//   carries its film's time, so it can move this part while its draft still hides it: another read, and the same standing.
 //   WINDOWS: the behaviour's sampled windows, as openWindowEpisodes reads them: window_id, chances and whether it is still
 //   open, in window_id order (behaviour_sample_windows migration:28-32).
 //   BARS: the gym's pattern and calibration bars in force, by kind, id and version, or none (learningPolicies.ts
@@ -348,7 +349,7 @@ export const EVIDENCE_MARK = (windows: boolean, drafts: boolean) => `select ${RE
 // The database clock before the read's snapshot, in ISO 8601 UTC to the microsecond (a JS Date would drop the microseconds; ISO
 // reads back the same under any DateStyle).
 const READ_CLOCK = `select to_char(clock_timestamp() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as read_at`;
-// Whether the windows and the drafts tables are applied: the first statement of the read, so it takes the read's snapshot.
+// Whether the windows and the drafts tables are applied: the first statement of the read.
 const TAP_TABLES = `select to_regclass('pilot.behaviour_observations_windows') is not null as windows,
          to_regclass('pilot.behaviour_observations_drafts') is not null as drafts`;
 
