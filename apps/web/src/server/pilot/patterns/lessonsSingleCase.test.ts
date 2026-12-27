@@ -177,8 +177,9 @@ describe('single-case design inside the lesson gate', () => {
     expect(scd.verdict).toBe('effect_supported');
     expect(scd.nonoverlap.nap).toBe(1);
     expect(scd.exactP).toBeCloseTo(1 / 252, 12);
-    expect(result.blockers).toEqual([]);
-    expect(result.eligible).toBe(true);
+    // Nothing else is wrong: "timing" has no definition yet, so no lesson passes (its own suite below).
+    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
+    expect(result.eligible).toBe(false);
   });
 
   test('an already-improving baseline blocks the same lesson', () => {
@@ -662,8 +663,9 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
     expect(ruling(result).verdict).toBe('effect_supported');
     expect(ruling(result).singleCase.verdict).toBe('effect_supported');
     expect(ruling(result).dualCriterion.verdict).toBe('effect');
-    expect(result.blockers).toEqual([]);
-    expect(result.eligible).toBe(true);
+    // Nothing else is wrong: "timing" has no definition yet, so no lesson passes (its own suite below).
+    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
+    expect(result.eligible).toBe(false);
   });
 
   test('only Mann-Whitney + NAP passes: no effect is claimed, both results and the split are kept', () => {
@@ -724,5 +726,83 @@ describe('ruling C decides the lesson single-case check (OD-2026-12-20-001)', ()
 
   test('a rule that cannot mean anything is refused, not half-applied', () => {
     expect(() => run({ dualCriterionRule: { ...cdcRule, alpha: 0 } })).toThrow(/CDC_RULE_INVALID/);
+  });
+});
+
+describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, decision d1)', () => {
+  const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[]) => evaluateValidatedAthleteLesson({
+    organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
+    singleCaseDesignPolicy: scdPolicy, dualCriterionRule: cdcRule, improvementDirection: 'decrease',
+  });
+  type Edit = Partial<BehaviourObservation>;
+  const by = (observerAccountId: string | null): Edit => ({ observerAccountId });
+  /** The readings with the edit applied to the one at `index`. */
+  const edited = (readings: readonly BehaviourObservation[], index: number, edit: Edit) => (
+    readings.map((reading, at) => (at === index ? { ...reading, ...edit } : reading))
+  );
+  /** The same attempt read twice: the second reading, by someone else. */
+  const secondReading = (reading: BehaviourObservation, edit: Edit): BehaviourObservation => ({
+    ...reading, observationId: `${reading.observationId}-second`, ...edit,
+  });
+  const seriesBlockers = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[]) => (
+    compare(pre, post).blockers.filter((code) => code.startsWith('SERIES_OBSERVER'))
+  );
+  const pair = (readings: readonly BehaviourObservation[]) => edited(readings, 1, by('coach-b'));
+
+  test('one coach throughout, or the same two on both sides, raises nothing', () => {
+    expect(seriesBlockers(steadyBaseline, postObservations)).toEqual([]);
+    expect(seriesBlockers(pair(steadyBaseline), pair(postObservations))).toEqual([]);
+  });
+
+  test('a coach on one side only blocks, whichever side it is', () => {
+    expect(seriesBlockers(pair(steadyBaseline), postObservations)).toEqual(['SERIES_OBSERVERS_DIFFER']);
+    expect(seriesBlockers(steadyBaseline, pair(postObservations))).toEqual(['SERIES_OBSERVERS_DIFFER']);
+    // The same number of coaches is not the same coaches.
+    expect(seriesBlockers(pair(steadyBaseline), edited(postObservations, 1, by('coach-c')))).toEqual(['SERIES_OBSERVERS_DIFFER']);
+  });
+
+  test('both coaches of one attempt count, whether they agree or not', () => {
+    // Coach B only ever codes an attempt coach A coded too. Merged first, a
+    // shared attempt keeps coach A's name alone, or drops out when they disagree.
+    const doubled = (readings: readonly BehaviourObservation[], polarity: BehaviourObservation['polarity']) => {
+      const first = { ...readings[0], opportunityKey: 'rep-1' };
+      return [first, ...readings.slice(1), secondReading(first, { observerAccountId: 'coach-b', polarity })];
+    };
+    for (const polarity of ['occurrence', 'counterexample'] as const) {
+      expect(seriesBlockers(doubled(steadyBaseline, polarity), postObservations)).toEqual(['SERIES_OBSERVERS_DIFFER']);
+      expect(seriesBlockers(doubled(steadyBaseline, polarity), pair(postObservations))).toEqual([]);
+    }
+  });
+
+  test('a reading that names no coach blocks, on either side, even beside a coach on the same attempt', () => {
+    for (const nobody of [null, '', '  ']) {
+      expect(seriesBlockers(edited(steadyBaseline, 1, by(nobody)), postObservations)).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+      expect(seriesBlockers(steadyBaseline, edited(postObservations, 1, by(nobody)))).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+    }
+    const seen = { ...steadyBaseline[0], opportunityKey: 'rep-1' };
+    const film = secondReading(seen, { observerAccountId: null, interpretation: 'ai_proposed', source: { type: 'computer_vision', quality: 'high', referenceId: 'film' } });
+    expect(seriesBlockers([seen, ...steadyBaseline.slice(1), film], postObservations)).toEqual(['SERIES_OBSERVER_UNRECORDED']);
+  });
+
+  test('a coach whose only readings are in neither series is not compared', () => {
+    // One session with readings on both sides of the start: D25 leaves it out of both.
+    const early = { ...observation('early', 'session-split', '2026-05-31T23:00:00.000Z', 'occurrence'), ...by('coach-b') };
+    const late = observation('late', 'session-split', '2026-06-01T01:00:00.000Z', 'counterexample');
+    const result = compare([...steadyBaseline, early], [...postObservations, late]);
+    expect(result.excluded.map(({ id }) => id).sort()).toEqual(['early', 'late']);
+    expect(result.blockers.filter((code) => code.startsWith('SERIES_OBSERVER'))).toEqual([]);
+  });
+
+  test('"timing" has no definition, so a lesson with nothing else wrong still abstains', () => {
+    const result = compare(steadyBaseline, postObservations);
+    expect(result.blockers).toEqual(['SERIES_TIMING_UNDEFINED']);
+    expect(result.eligible).toBe(false);
+  });
+
+  test('the check adds a blocker and changes nothing else', () => {
+    const same = compare(steadyBaseline, postObservations);
+    const changed = compare(steadyBaseline, pair(postObservations));
+    expect(changed).toEqual({ ...same, blockers: ['SERIES_OBSERVERS_DIFFER', ...same.blockers] });
   });
 });

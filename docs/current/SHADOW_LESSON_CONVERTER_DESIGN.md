@@ -27,12 +27,12 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 | `verdictPolicy.minimumBaselineObservations`, `.minimumTreatmentObservations`, `.significanceLevel` | `baselinePoints`, `afterPoints`, `effectRule.alpha` | D2: reuse 5, 5, 0.05 |
 | `verdictPolicy.minimumNonoverlap`, `.maximumBaselineTrend` | none | **no approved number.** D2: only from a simulation of the combined verdict (ties, autocorrelation, unequal phases, baseline trend; 5- and 6-or-more-point phases), reviewed independently, in a v2 bar. Not proposed here. |
 | `lessonPolicy.retentionWindowDays` | `delayedProbe.minimumHours / 24` (only when a whole multiple of 24; else abstain) | see 3a |
-| `lessonPolicy.minimumRetentionObservations` | `labels.likely_worked.delayedProbe` | see 3b |
+| `lessonPolicy.minimumRetentionObservations` | `labels.likely_worked.delayedProbe` | see 3b. Built: a stated count is refused when that flag is false (`RETENTION_COUNT_DISAGREES_WITH_DELAYED_PROBE`) |
 | `lessonPolicy.minimumTransferContexts` | none | see 3c |
 | `lessonPolicy.acceptedMatchStates` | none | see 3d |
 | delivery | `requireDeliveryRecorded` | the engine already requires it always; the converter keeps the three adherence words apart (section 4) |
 | labels, follow-ups, regression, recheck | `labels`, `followUpWeeks`, `regressionAfterConsecutive`, `regressionWhenEffectRuleFails`, `recheckAfterAbsenceDays` | not engine inputs; consumed by the knowledge-ladder step (D3) that names `improved_after`, `likely_worked`, `worked_replicated` (INFERRED: `lessons.ts` has no demonstration count) |
-| `requireSameObserversAndTiming` | the flag | no consumer found (UNVERIFIED); a v2 converter must either feed a check or the bar should drop the field |
+| `requireSameObserversAndTiming` | the flag | Built, on decision d1 (`SHADOW_LESSON_BAR_V2.md` section 6): the engine always checks that the same coaches recorded before and after, and the converter refuses a bar that waives it. "Timing" has no definition, so every lesson abstains (`SERIES_TIMING_UNDEFINED`) until one is approved or the word is dropped from the bar |
 
 D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields. As built, this converter serves the behaviour-lesson path only; suggestion (gap) outcomes get their own approved, separately scoped verdict policy from `gapOutcomeVerdictPolicy.ts` (OD-2026-12-23-001), and neither path supplies the other's values.
 
@@ -65,7 +65,7 @@ The states are `match`, `partial`, `miss`, `confounded` (`patterns/types.ts:535`
 
 ## 4. Delivery words (the converter's own job)
 
-The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under_delivered` all as "delivered". The converter keeps them apart for display: the label text for a lesson built on `under_delivered` or `delivered_with_deviations` says how it was delivered, with no new threshold and no change to the verdict. (`requireDeliveryRecorded: false` in a v2 bar would still not let an unrecorded delivery through the engine; the converter refuses a bar that sets it false until the engine is changed on purpose.)
+The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under_delivered` all as "delivered". The converter keeps them apart for display: the label text for a lesson built on `under_delivered` or `delivered_with_deviations` says how it was delivered, with no new threshold and no change to the verdict (built: `lessonLabelText`, which no screen shows yet). (`requireDeliveryRecorded: false` in a v2 bar would still not let an unrecorded delivery through the engine; the converter refuses a bar that sets it false until the engine is changed on purpose.)
 
 ## 5. What is not proposed here
 

@@ -8,7 +8,7 @@ import {
   type SingleCaseDesignPolicy,
   type RulingCAssessment,
 } from './patterns/inference/singleCase';
-import type { PatternEpistemicState } from './patterns/types';
+import type { InterventionAdherence, PatternEpistemicState } from './patterns/types';
 
 // SHADOW lesson converter (build item 12; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md).
 // Pure: no database, no clock, no caller. It turns a ratified lesson bar into the
@@ -22,7 +22,8 @@ import type { PatternEpistemicState } from './patterns/types';
 // Stricter reading, flagged in the PR: the design derives two fields from v1
 // (retention window from delayedProbe.minimumHours, retention count from
 // labels.likely_worked.delayedProbe). Here every engine field must be stated
-// explicitly; the derivation is kept only as a consistency check.
+// explicitly; the derivation is kept only as a consistency check: the window
+// against delayedProbe.minimumHours, and the count against likely_worked's flag.
 //
 // SCOPE (OD-2026-12-23-001): D4(a) is read as "suggestion outcomes share
 // verdict test C, not its numbers". What this converts applies to behaviour
@@ -134,6 +135,13 @@ export function convertLessonBarWith(
 
   // The engine requires a recorded delivery unconditionally; a bar that waives it cannot be honoured.
   if (bar.requireDeliveryRecorded !== true) reasons.push('DELIVERY_RECORD_CANNOT_BE_WAIVED');
+  // So is the check that the same coaches recorded before and after (lessons.ts).
+  if (bar.requireSameObserversAndTiming !== true) reasons.push('SAME_OBSERVERS_CANNOT_BE_WAIVED');
+  // A retention count rests on likely_worked's delayed probe (design 3b). barFor
+  // has already refused a stronger label that drops the probe a weaker one needs,
+  // so this flag speaks for worked_replicated too. How large the count may be is
+  // the approved set's to say; the engine refuses one that is too small.
+  if (bar.labels.likely_worked.delayedProbe !== true) reasons.push('RETENTION_COUNT_DISAGREES_WITH_DELAYED_PROBE');
   const minimumHours = bar.delayedProbe?.minimumHours;
   if (!Number.isInteger(minimumHours) || (minimumHours as number) % HOURS_PER_DAY !== 0) {
     reasons.push('PROBE_HOURS_NOT_WHOLE_DAYS');
@@ -189,6 +197,42 @@ export function convertLessonBarWith(
       labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
     }),
   });
+}
+
+/** The labels' words, as the owner picked them (OWNER_DECISIONS.md, question "Lesson result"). */
+const LABEL_WORDS: Readonly<Record<LessonLabel, string>> = {
+  improved_after: 'Improved after lesson',
+  likely_worked: 'Likely worked',
+  worked_replicated: 'Worked, replicated',
+};
+
+/** What a label adds for each way a lesson can have been delivered; null adds nothing. */
+const DELIVERY_WORDS: ReadonlyMap<unknown, string | null> = new Map<InterventionAdherence, string | null>([
+  ['delivered_as_planned', null],
+  ['under_delivered', 'a lesson was under-delivered'],
+  ['delivered_with_deviations', 'a lesson was delivered with deviations'],
+]);
+
+/**
+ * A lesson label in words, saying so when a lesson behind it was under-delivered
+ * or delivered with deviations (design section 4). Words only: no threshold, and
+ * no change to any verdict. Nothing shows it yet.
+ *
+ * `adherences` holds one entry for each lesson behind the label, as the ledger
+ * recorded it, because the stronger labels rest on several. Null when there is
+ * none, or when any of them is not a recorded delivery ("not_delivered",
+ * "unknown", absent, or no ledger word): the engine blocks such a lesson, so no
+ * label may rest on it.
+ */
+export function lessonLabelText(
+  label: LessonLabel,
+  adherences: readonly (InterventionAdherence | null | undefined)[],
+): string | null {
+  if (adherences.length === 0 || !adherences.every((adherence) => DELIVERY_WORDS.has(adherence))) return null;
+  const said = [...DELIVERY_WORDS].flatMap(([adherence, words]) => (
+    words !== null && adherences.some((given) => given === adherence) ? [words] : []
+  ));
+  return said.length > 0 ? `${LABEL_WORDS[label]} (${said.join('; ')})` : LABEL_WORDS[label];
 }
 
 /**

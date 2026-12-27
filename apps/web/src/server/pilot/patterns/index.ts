@@ -94,8 +94,10 @@ export {
   evaluateValidatedAthleteLesson,
   summarizeRetentionEvidence,
   summarizeTransferEvidence,
+  type AthleteLessonEvaluation,
   type AthleteLessonPolicy,
   type EvaluateAthleteLessonInput,
+  type LessonReasonCode,
 } from './lessons';
 
 export {
