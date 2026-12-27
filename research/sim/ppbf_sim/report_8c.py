@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from .run_a import wilson
-from .run_c import CUTS, SETTINGS, TODAY, VARIANTS
+from .run_c import CUTS, LATE_DAYS, SETTINGS, SOON_DAYS, TODAY, VARIANTS, new_tally
 
 SAME_ITEMS = "one item only; which one is not determined, as both items are simulated alike"
 
@@ -17,14 +17,52 @@ def name(variant) -> str:
 
 
 def adds_up(tally: dict) -> bool:
-    """The counts are ones a run can write: a list too short, a count too high or a wrong difference is not."""
-    fields = [tally[f] for f in ("soon", "late", "ever", "flag_days", "late_gained", "late_lost")]
-    if any(len(f) != len(VARIANTS) for f in fields) or len(tally["unread_days"]) != len(SETTINGS):
+    """False for counts that break one of these facts, each true of all that ``run_c.add_athlete`` and ``merge`` write:
+
+    - every count is a whole number, never negative, and there is one for each variant or setting;
+    - an athlete flagged within 7 days is so within 14, and one flagged within 14 days is flagged at all. A changed
+      athlete is read for ``LATE_DAYS`` days only (``run_c.run_chunk``), so there "at all" is "within 14 days";
+    - gained and lost are the athletes that only the variant, or only today's rule, finds within 14 days. So today's
+      rule gains and loses none against itself;
+    - a day without a reading has no flag, and an athlete has at most one flag a day, none before the first;
+    - what a stricter variant flags, a looser one flags (``narrower``), and each athlete whom only the looser one finds
+      has a day of their own;
+    - "either" flags, and can read, what one item or the other does; what both do shrinks as a variant gets stricter.
+
+    A wrong tally can still pass, for one when two cells have their counts swapped: only a second run shows that.
+    """
+    blank = new_tally(tally["watched"])
+    if tally.keys() != blank.keys() or any(isinstance(b, list) and len(tally[key]) != len(b) for key, b in blank.items()):
         return False
-    today = tally["late"][VARIANTS.index(TODAY)]
-    return all(0 <= soon <= late <= ever <= tally["athletes"] and ever <= flag_days <= tally["days"] and min(gained, lost) >= 0
-               and gained - lost == late - today for soon, late, ever, flag_days, gained, lost in zip(*fields)
-               ) and all(0 <= unread <= tally["days"] for unread in tally["unread_days"])
+    if any(type(n) is not int or n < 0 for value in tally.values() for n in (value if isinstance(value, list) else [value])):
+        return False
+    soon, late, ever, days, gained, lost = (tally[f] for f in ("soon", "late", "ever", "flag_days", "late_gained", "late_lost"))
+    watched, today = tally["watched"], late[VARIANTS.index(TODAY)]
+    readable = [tally["days"] - tally["unread_days"][v // len(CUTS)] for v in range(len(VARIANTS))]
+    shared = {}  # by variant of "either": what both items flag
+    for v, variant in enumerate(VARIANTS):
+        possible = soon[v] * watched + (late[v] - soon[v]) * (watched - SOON_DAYS) + (ever[v] - late[v]) * (watched - LATE_DAYS)
+        if not (soon[v] <= late[v] <= ever[v] <= tally["athletes"] and (ever[v] == late[v] or watched > LATE_DAYS)
+                and gained[v] - lost[v] == late[v] - today and gained[v] <= late[v] and lost[v] <= today
+                and (variant != TODAY or gained[v] == lost[v] == 0) and ever[v] <= days[v] <= min(readable[v], possible)):
+            return False
+        for w, looser in enumerate(VARIANTS):
+            if narrower(variant, looser) and not (
+                    soon[v] <= soon[w] and gained[v] <= gained[w] and lost[v] >= lost[w] and readable[v] <= readable[w]
+                    and 0 <= ever[w] - ever[v] <= days[w] - days[v]):
+                return False
+        if variant[0] == "either":
+            energy, soreness = (VARIANTS.index((item, *variant[1:])) for item in ("energy", "soreness"))
+            shared[variant] = [f[energy] + f[soreness] - f[v] for f in (soon, late, ever, days)]
+            if gained[v] > gained[energy] + gained[soreness] or readable[v] > readable[energy] + readable[soreness]:
+                return False
+    return all(min(both) >= 0 and all(a <= b for looser in shared if narrower(variant, looser)
+                                      for a, b in zip(both, shared[looser])) for variant, both in shared.items())
+
+
+def narrower(variant: tuple, looser: tuple) -> bool:
+    """Whether ``variant`` can flag only where ``looser`` does: no other item, no fewer check-ins, no lower cut."""
+    return looser[0] in ("either", variant[0]) and variant[1] >= looser[1] and variant[2] >= looser[2]
 
 
 def rates(records: list) -> list:

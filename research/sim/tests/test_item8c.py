@@ -1,5 +1,6 @@
 """Item 8c: random check-in days, the variant scorer, the selection rule and the command line, on tiny grids."""
 
+import hashlib
 import json
 import random
 import sys
@@ -273,7 +274,10 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     assert (tmp_path / "tables.md").read_text().count("(today)") == 2
     with pytest.raises(SystemExit, match="made once"):
         item8c.main([*tiny, "explore"])
-    chosen = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test"}
+    made_from = json.loads((tmp_path / "selection.json").read_text())["exploration_sha256"]
+    assert made_from == hashlib.sha256((tmp_path / "exploration.json").read_bytes()).hexdigest()
+    chosen = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test",
+              "exploration_sha256": made_from}
     (tmp_path / "selection.json").write_text(json.dumps({**chosen, "result": "nothing proposed"}))
     with pytest.raises(SystemExit, match="no hold-out"):
         item8c.main([*tiny, "confirm"])
@@ -334,7 +338,8 @@ def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypat
            "another cell": [one, other], "an extra cell": [one, two, other], "another kind": [one, {**two, "kind": "rule7"}],
            "too few athletes": [tally(one, athletes=one["tally"]["athletes"] - 1), two], "too few days": [tally(one, days=7), two],
            "another watch": [one, tally(two, watched=15)], "nothing": []}
-    selection = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test"}
+    selection = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None, "code": ["same"], "head": "test",
+                 "exploration_sha256": item8c.digest(item8c.argparse.Namespace(out=tmp_path))}
     (tmp_path / "selection.json").write_text(json.dumps(selection))
     for results in bad.values():
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": results}))
@@ -343,6 +348,8 @@ def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypat
                 item8c.main([*tiny, command])
     # The hold-out file is held to the same.
     (tmp_path / "exploration.json").write_text(json.dumps(doc))
+    selection["exploration_sha256"] = item8c.digest(item8c.argparse.Namespace(out=tmp_path))
+    (tmp_path / "selection.json").write_text(json.dumps(selection))
     monkeypatch.setattr(report_8c, "select", lambda records: selection)
     (tmp_path / "holdout.json").write_text(json.dumps({**doc, "split": "tiny-holdout", "results": [one]}))
     with pytest.raises(SystemExit, match="holdout.json does not hold the pre-registered cells"):
@@ -380,7 +387,9 @@ def test_confirm_needs_the_whole_selection_the_rule_makes(monkeypatch, tmp_path)
     item8c.main([*tiny, "explore"])
     rule = {"result": "nothing proposed", "pick": None, "note": None, "beats_today": []}
     monkeypatch.setattr(report_8c, "select", lambda records: rule)
-    (tmp_path / "selection.json").write_text(json.dumps({**rule, "result": "proposed", "code": ["same"], "head": "test"}))
+    (tmp_path / "selection.json").write_text(json.dumps(
+        {**rule, "result": "proposed", "code": ["same"], "head": "test",
+         "exploration_sha256": item8c.digest(item8c.argparse.Namespace(out=tmp_path))}))
     with pytest.raises(SystemExit, match="not what the rule picks"):
         item8c.main([*tiny, "confirm"])
     assert not (tmp_path / "holdout.json").exists()
@@ -398,14 +407,134 @@ def test_the_full_plan_passes_its_own_cell_check():
         item8c.require_cells(*check)
 
 
-def test_a_full_confirm_needs_the_committed_selection(monkeypatch, tmp_path):
-    asked = []
+@pytest.mark.parametrize("missing", ["exploration.json", "selection.json"])
+def test_a_full_confirm_needs_both_committed_files(monkeypatch, tmp_path, missing):
+    def refuse(path):
+        if path.endswith(missing):
+            raise SystemExit(f"asked for {path}")
     monkeypatch.setattr(item8c, "OUT", tmp_path)
-    monkeypatch.setattr(item8c, "require_committed", asked.append)
+    monkeypatch.setattr(item8c, "require_committed", refuse)
     (tmp_path / "selection.json").write_text(json.dumps({"result": "nothing proposed"}))
-    with pytest.raises(SystemExit, match="no hold-out"):
+    with pytest.raises(SystemExit, match=f"asked for research/sim/results/item8c/{missing}"):
         item8c.main(["confirm"])
-    assert asked == ["research/sim/results/item8c/selection.json"]
+
+
+def test_confirm_refuses_an_exploration_file_changed_after_the_selection(monkeypatch, tmp_path):
+    monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
+    chosen = {"result": "proposed", "pick": list(run_c.VARIANTS[7]), "note": None}
+    monkeypatch.setattr(report_8c, "select", lambda records: chosen)  # the same pick, whatever the file says
+    tiny = ["--tiny", "--out", str(tmp_path)]
+    item8c.main([*tiny, "explore"])
+    item8c.main([*tiny, "select"])
+    text = (tmp_path / "exploration.json").read_text()
+    doc = json.loads(text)
+    doc["results"][0]["tally"]["unread_days"] = [0] * 9  # still counts a run can write
+    (tmp_path / "exploration.json").write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match="not the file that selection.json was made from"):
+        item8c.main([*tiny, "confirm"])
+    assert not (tmp_path / "holdout.json").exists()
+    (tmp_path / "exploration.json").write_bytes(text.replace("\n", "\r\n").encode())  # a Windows checkout
+    item8c.main([*tiny, "confirm"])
+
+
+def _tally(watched: int, *athletes) -> dict:
+    """What ``add_athlete`` writes. An athlete is {day: (energy, soreness) worsening}; None is a day without a reading."""
+    tally = run_c.new_tally(watched)
+    for flags in athletes:
+        days = [flags.get(d, (0.0, 0.0)) for d in range(watched)]
+        run_c.add_athlete(tally, [[None] * 9 if d is None else [x for x in (max(d), *d) for _ in range(3)] for d in days])
+    return tally
+
+
+BOTH, ENERGY, SORENESS, SILENT = {0: (3.0, 3.0)}, {0: (3.0, 0.0)}, {0: (0.0, 3.0)}, {d: None for d in range(84)}
+ALL, ONE_ITEM = range(45), range(15, 45)  # all variants, and those that read one item
+STILL = _tally(84, BOTH, ENERGY, SORENESS, {9: (3.0, 3.0)}, {40: (3.0, 3.0)}, SILENT, {})
+MOVED = _tally(14, BOTH, ENERGY, SORENESS, {})
+ONE_FLAG, EVERY_FLAG = _tally(84, BOTH, {}), _tally(84, {d: (3.0, 3.0) for d in range(84)})
+
+
+def _at(items, minimum, cut):
+    return run_c.VARIANTS.index((items, minimum, cut))
+
+
+# Each case: a tally a run writes, and (field, variants, what is added). The first three are those of ChatGPT's review
+# of fa6e85ef (comment 8107139919 on pull request 3093).
+IMPOSSIBLE = {
+    "today's rule gains and loses against itself": (STILL, ("late_gained", ALL, 1), ("late_lost", ALL, 1)),
+    "a changed athlete found after the 14 days": (MOVED, ("ever", ALL, 1), ("flag_days", ALL, 1)),
+    "half a day without a reading": (STILL, ("unread_days", range(9), 0.5)),
+    "a whole number written as a fraction": (STILL, ("flag_days", ALL, 0.0)),
+    "more found in 7 days than in 14": (STILL, ("soon", ALL, 2)),
+    "more found in 14 days than in 84": (STILL, ("late", ALL, 2)),
+    "more found than athletes": (STILL, ("ever", ALL, 3), ("flag_days", ALL, 3)),
+    "gained and lost do not give the difference": (STILL, ("late_lost", [_at("energy", 4, 2.0)], 1)),
+    "more gained than found": (ONE_FLAG, ("late", [_at("energy", 4, 2.0)], -1), ("soon", [_at("energy", 4, 2.0)], -1),
+                               ("late_gained", [_at("energy", 4, 2.0)], 1), ("late_lost", [_at("energy", 4, 2.0)], 2)),
+    "more gained than today's rule left": (EVERY_FLAG, ("late_gained", [v for v in ALL if v != TODAY], 1),
+                                           ("late_lost", [v for v in ALL if v != TODAY], 1)),
+    "a flag on a day without a reading": (STILL, ("unread_days", range(9), STILL["days"] - 84 - 4)),
+    "more than one flag a day": (ONE_FLAG, ("flag_days", ALL, 84)),
+    "fewer flagged days than athletes": (STILL, ("flag_days", ALL, -1)),
+    "a lower minimum reads less": (STILL, ("unread_days", [0], 1)),
+    "one item reads what either does not": (STILL, ("unread_days", [0, 1, 2], 1)),
+    "either finds more than its two items, in 7 days": (ONE_FLAG, ("soon", ONE_ITEM, -1)),
+    "either finds more than its two items, in 14 days": (
+        _tally(84, {9: (3.0, 3.0)}), ("late", ONE_ITEM, -1), ("late_lost", ONE_ITEM, 1)),
+    "either finds more than its two items, at all": (
+        _tally(84, {40: (3.0, 3.0)}, {d: (3.0, 3.0) for d in range(40, 50)}), ("ever", range(15, 30), -1),
+        ("ever", range(30, 45), -2), ("flag_days", range(30, 45), -11)),
+    "either gains more than its two items": (
+        _tally(84, ENERGY, SORENESS, {0: (0.8, 0.0)}),
+        *((field, [_at("energy", m, 0.75) for m in (2, 3, 4)], -1) for field in ("late_gained", "late_lost"))),
+    "either flags more days than its two items": (_tally(84, {d: (3.0, 3.0) for d in range(9)}),
+                                                  ("flag_days", ONE_ITEM, -5)),
+    **{f"a stricter variant has more: {field}, {what}": (
+        _tally(84, {d: (3.0, 3.0) for d in range(9)}, {9: (3.0, 3.0)}, {}),
+        (field, [v for v in ALL if run_c.VARIANTS[v][0] != "soreness" and run_c.VARIANTS[v][at] == strict], 1))
+       for field in ("soon", "ever", "flag_days") for what, at, strict in (("4+ check-ins", 1, 4), ("2.0 points", 2, 2.0))},
+    "a stricter variant finds an athlete, and a day, that a looser one misses": (
+        _tally(84, {40: (3.0, 0.0)}), *((field, [v for v in ALL if run_c.VARIANTS[v][0] == item and run_c.VARIANTS[v][1] < 4], n)
+                                        for field in ("ever", "flag_days") for item, n in (("energy", -1), ("soreness", 1)))),
+    "a lower minimum reads less, for every item": (STILL, ("unread_days", [0, 3, 6], 20)),
+    "first flagged after day 14, on 75 days": (_tally(84, {83: (3.0, 3.0)}), ("flag_days", ALL, 74)),
+    "first flagged after day 7, on all 84 days": (_tally(84, {13: (3.0, 3.0)}), ("flag_days", ALL, 83)),
+    "a looser variant finds one more on no day more": (
+        _tally(84, {d: (3.0, 3.0) for d in range(20, 30)}, {40: (0.8, 0.8)}),
+        ("flag_days", [v for v in ALL if run_c.VARIANTS[v][2] == 0.75], -1)),
+    "either reads days that neither item does": (_tally(84, {}), ("unread_days", range(3, 9), 84)),
+    **{f"both items share more when stricter: {field}": (
+        _tally(84, one, other), (field, [v for v in ONE_ITEM if run_c.VARIANTS[v][2] == 0.75], less))
+       for field, one, other, less in (
+           ("soon", BOTH, {0: (0.8, 0.8)}, -1),
+           ("ever", {20: (3.0, 3.0)}, {20: (0.8, 0.0), 21: (0.8, 0.0), 30: (0.0, 0.8), 31: (0.0, 0.8)}, -1),
+           ("flag_days", {d: (3.0, 3.0) for d in range(20, 25)}, {d: (0.8, 0.8) for d in range(20, 25)}, -4))},
+    "a stricter variant gains more": (STILL, *((field, [_at("energy", 4, 2.0)], 1) for field in ("late_gained", "late_lost"))),
+    "a looser variant loses more": (
+        STILL, *((field, [_at("either", 2, 0.75), _at("energy", 2, 0.75)], 1) for field in ("late_gained", "late_lost"))),
+}
+
+
+@pytest.mark.parametrize("case", IMPOSSIBLE)
+def test_a_tally_no_run_can_write_is_refused(case):
+    good, *changes = IMPOSSIBLE[case]
+    assert report_8c.adds_up(good)
+    bad = json.loads(json.dumps(good))
+    for field, where, more in changes:
+        for v in where:
+            bad[field][v] += more
+    assert not report_8c.adds_up(bad)
+
+
+def test_a_count_must_be_a_whole_number_and_have_its_field():
+    for change in ({"athletes": 7.0}, {"days": float(STILL["days"])}, {"other": 1}, {"unread_days": [False] * 9},
+                   {"late": STILL["late"][:-1]}, {"unread_days": [*STILL["unread_days"], 0]}):
+        assert not report_8c.adds_up({**STILL, **change})
+    assert not report_8c.adds_up({key: value for key, value in STILL.items() if key != "soon"})
+
+
+def test_every_count_a_run_writes_is_accepted():
+    for n, cell in enumerate(run_c.cells()):
+        assert report_8c.adds_up(run_c.run_chunk(("wellness", cell, 1, "test", 0, 1 + n % 3))[2]), cell
 
 
 def test_tiny_and_full_runs_never_share_a_folder(tmp_path):
