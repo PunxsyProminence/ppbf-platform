@@ -7,8 +7,8 @@
     python -I research/sim/item8c.py report
 
 Seeds, cells and the rule are in results/item8c/PREREGISTRATION.md, committed before any run. Every command
-but ``report`` refuses on uncommitted code or a failing parity suite. Run explore, select and confirm on the
-same commit's code: select and confirm refuse otherwise. Never run by CI. ``--tiny --out <folder>`` before a
+refuses on uncommitted code or a failing parity suite. Run explore, select, confirm and report on the same
+code: the last three refuse otherwise. Never run by CI. ``--tiny --out <folder>`` before a
 command tries it on a few made-up athletes from seeds of their own, never the real run's.
 """
 
@@ -105,6 +105,16 @@ def load_run(args, split: str) -> dict:
     return doc
 
 
+def process_count(text: str) -> int:
+    if (count := int(text)) < 1:
+        raise argparse.ArgumentTypeError("at least 1 process is needed")
+    return count
+
+
+def process_counts(text: str) -> list:
+    return [process_count(part) for part in text.split(",")]
+
+
 def require_code(code: list, now: dict, head: str) -> None:
     if code != now["code"]:
         raise SystemExit(f"The code or the pre-registration is not that of the earlier step: use the code of {head}.")
@@ -124,9 +134,9 @@ def main(argv=None) -> None:
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
     parser.add_argument("--tiny", action="store_true", help="a few athletes from their own seeds, to try a command")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("benchmark").add_argument("--processes", default="1")
+    sub.add_parser("benchmark").add_argument("--processes", type=process_counts, default="1")
     for name in ("explore", "confirm"):
-        sub.add_parser(name).add_argument("--processes", type=int, default=1)
+        sub.add_parser(name).add_argument("--processes", type=process_count, default=1)
     for name in ("select", "report"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
@@ -137,7 +147,7 @@ def main(argv=None) -> None:
 
     if args.command == "benchmark":
         meta = {"item": "8c", "pins": pins(), "master_seed": SEEDS["benchmark"]}
-        rows = run_c.benchmark([int(n) for n in args.processes.split(",")], 5 if args.tiny else 200,
+        rows = run_c.benchmark(args.processes, 5 if args.tiny else 200,
                                SEEDS["benchmark"], *REPS)
         item8a._write(args.out, "benchmark.json", meta, rows)
         for row in rows:
@@ -177,7 +187,9 @@ def main(argv=None) -> None:
         write(args, "confirmation.json", result)
         print(result["result"], result["pick"])
     else:
-        report_8c.write_tables(args.out, load_run(args, "exploration"))
+        doc = load_run(args, "exploration")
+        require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
+        report_8c.write_tables(args.out, doc)
 
 
 if __name__ == "__main__":

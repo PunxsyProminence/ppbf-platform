@@ -1,0 +1,35 @@
+{
+ "head": "8346fd6d1ab84b0818dd537b01621525b048718c",
+ "holdout_heads": {
+  "holdout_lag0.json": "3968f94ad42a5fc105f230abd8c369ea3fc6fc36",
+  "holdout_lag3.json": "321d8a68a19632af995682bf2115002189feeff7",
+  "holdout_lag5.json": "2389225ee20bf9fa71776c63f18100e16cae9a79",
+  "holdout_lag8.json": "f25d99e5b7c61c39957339e6c1e536bf82e6791a"
+ },
+ "baseline": "record",
+ "floor": 0.96,
+ "ceiling": 0.2,
+ "null_cells": 864,
+ "worst_rate": 0.04455,
+ "worst_cell": {
+  "sd": 1.0,
+  "per_week": 2,
+  "observer": 1,
+  "chances": 10,
+  "level": 0.9,
+  "phi": 0.6,
+  "trend": 0.05,
+  "lag": 8,
+  "effect": 0.0,
+  "after": 5
+ },
+ "worst_upper_95": 0.04661594756748068,
+ "worst_upper_adjusted": 0.04869867449894166,
+ "holds": true,
+ "power": 0.32012500000000005,
+ "power_all_lags": 0.28953657407407407,
+ "power_min": 0.0108,
+ "power_max": 0.6748,
+ "unstable_mean": 0.20636684027777777,
+ "confirmed": true
+}

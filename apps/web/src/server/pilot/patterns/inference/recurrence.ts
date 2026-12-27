@@ -79,6 +79,24 @@ export interface RecurrenceAssessment {
 }
 
 /**
+ * Reaching a boundary is enough (Wald's inclusive rule), and round policy
+ * numbers can put the evidence exactly on one. A logarithm is rounded, and not
+ * the same way in every runtime, so an exact tie can come out just short of its
+ * boundary. Within this distance the boundary counts as reached.
+ *
+ * WHY 1e-9. It is far above rounding (at most 3.4e-14 at the exact ties of a
+ * grid of 6,156 policies and every count up to 60 trials) and far below the
+ * closest result on that grid that is not a tie (1.4e-6 from its boundary).
+ * Only error rates that sum to within about 1e-9 of 1 put no evidence at all
+ * inside it; such a policy tests nothing.
+ */
+const TIE_BAND = 1e-9;
+
+function tieBand(boundary: number): number {
+  return TIE_BAND * Math.max(1, Math.abs(boundary));
+}
+
+/**
  * Counts opportunities from a candidate's admitted observations.
  *
  * Deliberately takes counts rather than observations so the statistics stay
@@ -128,9 +146,9 @@ export function assessRecurrence(
   let verdict: SequentialVerdict;
   if (trials === 0) {
     verdict = 'continue_observing';
-  } else if (logLikelihoodRatio >= upperBoundary) {
+  } else if (logLikelihoodRatio >= upperBoundary - tieBand(upperBoundary)) {
     verdict = 'promote';
-  } else if (logLikelihoodRatio <= lowerBoundary) {
+  } else if (logLikelihoodRatio <= lowerBoundary + tieBand(lowerBoundary)) {
     verdict = 'reject';
   } else {
     verdict = 'continue_observing';

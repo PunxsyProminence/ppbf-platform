@@ -6,9 +6,9 @@
     python -I research/sim/item8d.py report
     python -I research/sim/item8d.py ruling-c                  (no simulation)
 
-Seeds, cells and measures are in results/item8d/PREREGISTRATION.md, committed before any run. The first three
-commands refuse on uncommitted code or a failing parity suite; confirm also needs explore's code. Never run by
-CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes, never the real run's.
+Seeds, cells and measures are in results/item8d/PREREGISTRATION.md, committed before any run. The first four
+commands refuse on uncommitted code or a failing parity suite; confirm and report also need explore's code.
+Never run by CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes, never the real run's.
 """
 
 from __future__ import annotations
@@ -80,9 +80,9 @@ def main(argv=None) -> None:
     parser.add_argument("--out", type=Path, default=OUT, help="folder for the files (before the command)")
     parser.add_argument("--tiny", action="store_true", help="a few athletes, never the real run's, to try a command")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("benchmark").add_argument("--processes", default="1")
+    sub.add_parser("benchmark").add_argument("--processes", type=item8c.process_counts, default="1")
     for name in ("explore", "confirm"):
-        sub.add_parser(name).add_argument("--processes", type=int, default=1)
+        sub.add_parser(name).add_argument("--processes", type=item8c.process_count, default=1)
     for name in ("report", "ruling-c"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
@@ -94,7 +94,7 @@ def main(argv=None) -> None:
     every = run_d.cells(plan("exploration", args.tiny)["grid"])
     if args.command == "benchmark":
         meta = {"item": "8d", "pins": pins(), "master_seed": SEEDS["benchmark"]}
-        rows = run_d.benchmark([int(n) for n in args.processes.split(",")], 2 if args.tiny else 400, SEEDS["benchmark"], *REPS)
+        rows = run_d.benchmark(args.processes, 2 if args.tiny else 400, SEEDS["benchmark"], *REPS)
         item8a._write(args.out, "benchmark.json", meta, rows)
         for row in rows:
             print(f"{row['processes']} processes: the full grid would take about {row['projected_minutes']} minutes")
@@ -108,6 +108,7 @@ def main(argv=None) -> None:
         run("holdout", args, report_8d.worst_unchanged(doc["results"]))
     elif args.command == "report":
         doc, holdout = load_run(args, "exploration", every), None
+        item8c.require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
         if (args.out / "holdout.json").exists():
             holdout = load_run(args, "holdout", report_8d.worst_unchanged(doc["results"]))
             item8c.require_code(holdout["pins"]["code"], doc["pins"], doc["pins"]["head"])

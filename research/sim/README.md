@@ -221,6 +221,21 @@ cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/gapOutcomeGolden
 Not copied: the gate that refuses anything but plain JSON data, the exact match of the bar's cited sources, and
 the read before it. The caller leaves out check-ins after the review day; the module's docstring has the full list.
 
+## Golden vectors for the recurrence model (item 8, run (e))
+
+`golden/recurrence.json` holds vectors for `assessRecurrence` (`patterns/inference/recurrence.ts`: the Beta posterior
+with a gym prior, its credible interval and the sequential test), the functions of `beta.ts` under it, and every refusal
+of `assertPatternInferencePolicy` (`policy.ts`). Written by
+`apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
+src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. On the golden cases numbers match within
+1e-12, and the interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at 1e-12;
+one case with shapes of 190,000 has 1e-7. That is what was tested, not a general guarantee: a last bit in a log grows
+with the size of the posterior, prior pseudo-counts and trials together. Use the twin up to about 1,000 of the two
+together; `recurrence.py` says what happens beyond. The verdict counts a boundary as reached within `TIE_BAND` (1e-9,
+times the boundary where that is above 1), in the app and in the twin, so an exact tie does not hang on the last bit of
+a log. In the app only tests pass an inference policy today, so nothing live uses this model; whether it becomes a
+library or is retired is open (OD-2026-12-20-004, D1).
+
 ## Known gaps
 
 - The Python suite runs in CI's `static` job (`python -m pytest research/sim`); run it locally with any twin change.
@@ -283,6 +298,10 @@ candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson
 lists the commands; never CI). The rule, cells and seeds were fixed before any run in
 `results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
+The study ran once, in December 2026. `lesson_bar_tables.py` builds `results/lesson_bar_v2/tables.md` from its files, and
+`docs/current/SHADOW_LESSON_BAR_V2.md` says what they mean and which commits to re-run it from: the runner refuses once
+`ppbf_sim/` has changed.
+
 ## Item 8c: the wellness flag and its variants
 
 `ppbf_sim/day_series.py` makes check-ins on random days; `ppbf_sim/run_c.py` scores 45 settings of the wellness flag
@@ -315,7 +334,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
 
-**For both:** each result pins a hash of the whole `ppbf_sim/` folder, and a later step refuses when it has changed. So
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
+pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
 make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
 
 ## Still to come

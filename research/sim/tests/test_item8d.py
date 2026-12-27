@@ -69,6 +69,10 @@ def test_a_day_goes_through_the_apps_rules():
     assert run_d.read_day(_checks(3), one_unrated, 41) == (None, True, None)  # 2 of 3 rated is not a logged week
     four = [{**r, "rpe": None} if r["date"] in (day_series.day_name(9), day_series.day_name(16)) else r
             for r in _sessions(cv=0.0, sessions=4)]
+    today_unrated = [{**r, "rpe": None} if r["date"] == day_series.day_name(39) else r for r in steady]
+    assert run_d.read_day(_checks(3), today_unrated, 39) == (None, False, None)  # silent from today, not from tomorrow
+    first_unrated = [{**r, "rpe": None} if r["date"] == day_series.day_name(2) else r for r in steady]
+    assert run_d.read_day(_checks(3), first_unrated, 36)[0] is None  # and still silent on the last day it counts
     assert run_d.read_day(_checks(3), four, 41) == (4 / 3.5, True, None)  # 3 of 4 is, and the ratio reads high
 
 
@@ -91,7 +95,8 @@ def test_tally_counts_days_firsts_and_the_rule_of_the_first_prompt():
 
 
 def test_the_scorer_stops_when_it_differs_from_the_twin():
-    for day in ((2.0, True, "load_jumped"), (2.0, False, None), (1.9, False, "load_jumped")):
+    for day in ((2.0, True, "load_jumped"), (2.0, False, None), (1.9, False, "load_jumped"),
+                (2.0, False, "other_rule"), (2.0, False, "load_up_wellness_down")):
         with pytest.raises(AssertionError):
             run_d.add_athlete(run_d.new_tally(1), [day])
 
@@ -164,10 +169,10 @@ def _made_up():
     """Every cell of a small grid, each factor adding its own amount, so a wrong group or column shows."""
     records = []
     for sessions, missing, cv, phi, (jump, worse) in itertools.product(
-            (3, 4), (0.0, 0.1), (0.3, 0.5), (0.0, 0.6), ((1.0, 0.0), (1.0, 1.5), (2.0, 0.0), (2.0, 1.5))):
-        n = 10 + (sessions == 4) + 2 * (missing > 0) + 4 * (cv > 0.3) + 8 * (phi > 0) + 16 * (worse > 0) + 8 * (jump > 1)
+            (3, 4), (0.0, 0.1), (0.3, 0.5), (0.0, 0.6), ((1.0, 0.0), (1.0, 1.5), (1.5, 0.0), (1.5, 1.5), (2.0, 0.0), (2.0, 1.5))):
+        n = 10 + (sessions == 4) + 2 * (missing > 0) + 4 * (cv > 0.3) + 8 * (phi > 0) + 16 * (worse > 0) + int(8 * (jump - 1))
         r = _record(_cell(jump, worse, phi, missing, sessions, cv), load=[(6, n), (13, 2), (27, 4)],
-                    rule7=[(6, n - 5), (7, 1), (14, 2)], is7=[(6, 5)], load_days=[0, 0, 42 * n, 0],
+                    rule7=[(6, n - 5), (7, 1), (14, 2)], is7=[(6, 5), (27, 1)], load_days=[0, 0, 42 * n, 0],
                     rule7_days=[0, 0, 84 * n, 0], rule6=[0, 0, n + 1, 0],
                     down_days=84 * (n + 2), silent_days=84 * (n + 3), never_read=n + 4, turned=[0, 0, 3, 0])
         if not r["cell"]["effect"]:
@@ -186,11 +191,11 @@ def test_the_tables_put_each_number_under_its_own_heading(tmp_path):
     assert """
 | sessions a week | ratings missing | load spread (CV) | any load prompt | Rule 6 | Rule 7 | days with Rule 7 | days wellness is down | days the load reader is silent | never read | load prompt, of the days read | Rule 6 first, then Rule 7 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 3 | 0.0 | 0.3 | 26.0 | 15.0 | 12.0 | 14.0 | 16.0 | 17.0 | 18.0 | 8.4 (13944) | 16.7 (36) |
-| 3 | 0.0 | 0.5 | 30.0 | 19.0 | 16.0 | 18.0 | 20.0 | 21.0 | 22.0 | 11.4 (13272) | 13.6 (44) |
-| 3 | 10.0 | 0.3 | 28.0 | 17.0 | 14.0 | 16.0 | 18.0 | 19.0 | 20.0 | 9.9 (13608) | 15.0 (40) |
-| 3 | 10.0 | 0.5 | 32.0 | 21.0 | 18.0 | 20.0 | 22.0 | 23.0 | 24.0 | 13.0 (12936) | 12.5 (48) |
-| 4 | 0.0 | 0.3 | 27.0 | 16.0 | 13.0 | 15.0 | 17.0 | 18.0 | 19.0 | 9.1 (13776) | 15.8 (38) |
+| 3 | 0.0 | 0.3 | 26.0 | 15.0 | 12.0 | 14.0 | 16.0 | 17.0 | 18.0 | 8.4 (13944) | 17.6 (34) |
+| 3 | 0.0 | 0.5 | 30.0 | 19.0 | 16.0 | 18.0 | 20.0 | 21.0 | 22.0 | 11.4 (13272) | 14.3 (42) |
+| 3 | 10.0 | 0.3 | 28.0 | 17.0 | 14.0 | 16.0 | 18.0 | 19.0 | 20.0 | 9.9 (13608) | 15.8 (38) |
+| 3 | 10.0 | 0.5 | 32.0 | 21.0 | 18.0 | 20.0 | 22.0 | 23.0 | 24.0 | 13.0 (12936) | 13.0 (46) |
+| 4 | 0.0 | 0.3 | 27.0 | 16.0 | 13.0 | 15.0 | 17.0 | 18.0 | 19.0 | 9.1 (13776) | 16.7 (36) |
 """ in text
     assert """
 | phi | any load prompt | Rule 7 |
@@ -202,11 +207,13 @@ def test_the_tables_put_each_number_under_its_own_heading(tmp_path):
     assert """
 | sessions a week | ratings missing | load x | wellness worse by | load prompt in 7 days | in 14 | in 28 | Rule 7 in 7 days | in 14 | in 28 | first is Rule 7 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3 | 0.0 | 1.0 | 0.0 | 16.0 | 18.0 | 22.0 | 11.0 | 12.0 | 14.0 | 22.7 (88) |
-| 3 | 0.0 | 1.0 | 1.5 | 32.0 | 34.0 | 38.0 | 27.0 | 28.0 | 30.0 | 13.2 (152) |
-| 3 | 0.0 | 2.0 | 0.0 | 24.0 | 26.0 | 30.0 | 19.0 | 20.0 | 22.0 | 16.7 (120) |
-| 3 | 0.0 | 2.0 | 1.5 | 40.0 | 42.0 | 46.0 | 35.0 | 36.0 | 38.0 | 10.9 (184) |
-| 3 | 10.0 | 1.0 | 0.0 | 18.0 | 20.0 | 24.0 | 13.0 | 14.0 | 16.0 | 20.8 (96) |
+| 3 | 0.0 | 1.0 | 0.0 | 16.0 | 18.0 | 22.0 | 11.0 | 12.0 | 14.0 | 27.3 (88) |
+| 3 | 0.0 | 1.0 | 1.5 | 32.0 | 34.0 | 38.0 | 27.0 | 28.0 | 30.0 | 15.8 (152) |
+| 3 | 0.0 | 1.5 | 0.0 | 20.0 | 22.0 | 26.0 | 15.0 | 16.0 | 18.0 | 23.1 (104) |
+| 3 | 0.0 | 1.5 | 1.5 | 36.0 | 38.0 | 42.0 | 31.0 | 32.0 | 34.0 | 14.3 (168) |
+| 3 | 0.0 | 2.0 | 0.0 | 24.0 | 26.0 | 30.0 | 19.0 | 20.0 | 22.0 | 20.0 (120) |
+| 3 | 0.0 | 2.0 | 1.5 | 40.0 | 42.0 | 46.0 | 35.0 | 36.0 | 38.0 | 13.0 (184) |
+| 3 | 10.0 | 1.0 | 0.0 | 18.0 | 20.0 | 24.0 | 13.0 | 14.0 | 16.0 | 25.0 (96) |
 """ in text
     assert """
 | ratio | unchanged: any load prompt, 12 weeks | unchanged: Rule 7, 12 weeks | unchanged: Rule 7 in 14 days | load 2x or more and wellness worse: Rule 7 in 14 days |
@@ -245,11 +252,16 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
     for command in ("explore", "confirm"):
         with pytest.raises(SystemExit, match="made once"):
             item8d.main([*tiny, command])
+    (tmp_path / "tables.md").unlink()
     for change, message in (({"master_seed": 1}, "master_seed"), ({"pins": {"head": "abc", "code": ["other"]}}, "of abc")):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, **change}))
-        with pytest.raises(SystemExit, match=message):
-            item8d.main([*tiny, "confirm"])
+        for command in ("confirm", "report"):
+            with pytest.raises(SystemExit, match=message):
+                item8d.main([*tiny, command])
     (tmp_path / "holdout.json").unlink()
+    with pytest.raises(SystemExit, match="of abc"):  # without a hold-out file too
+        item8d.main([*tiny, "report"])
+    assert not (tmp_path / "tables.md").exists()
     for rows in (doc["results"][1:], doc["results"] + doc["results"][-1:],
                  [{**r, "tally": {**r["tally"], "watched": 84, "days": 84 * r["tally"]["athletes"]}} for r in doc["results"]], [{**r, "tally": {**r["tally"], "athletes": 40}} for r in doc["results"]]):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, "results": rows}))
@@ -270,7 +282,7 @@ def _tally(watched: int, *athletes) -> dict:
     tally = run_d.new_tally(watched)
     for named in athletes:
         days = [named.get(d, (1.0, False)) for d in range(watched)]
-        run_d.add_athlete(tally, [(r, down, None if r is None or r < 2 else "load_up_wellness_down" if down else "load_up")
+        run_d.add_athlete(tally, [(r, down, None if r is None or r < 2 else "load_up_wellness_down" if down else "load_jumped")
                                   for r, down in days])
     return tally
 
@@ -418,6 +430,14 @@ def test_a_trial_never_writes_among_the_real_results(tmp_path):
     for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"], ["--tiny", "--out", str(item8d.SIM), "explore"]):
         with pytest.raises(SystemExit, match="--tiny"):
             item8d.main(argv)
+
+
+@pytest.mark.parametrize("module", [item8d, item8d.item8c])
+@pytest.mark.parametrize("argv", [["explore", "--processes", "0"], ["confirm", "--processes", "-1"], ["benchmark", "--processes", "1,0"]])
+def test_a_process_count_below_one_is_refused(module, argv, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        module.main(["--tiny", "--out", str(tmp_path), *argv])
+    assert "at least 1 process is needed" in capsys.readouterr().err
 
 
 def test_the_pins_need_committed_files_and_hash_the_code(monkeypatch):

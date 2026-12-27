@@ -310,7 +310,7 @@ def test_every_command_runs_on_a_tiny_grid(monkeypatch, tmp_path):
     assert json.loads((tmp_path / "confirmation.json").read_text()) == verdict
 
 
-def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
+def test_select_and_report_refuse_other_code_or_another_run(monkeypatch, tmp_path):
     monkeypatch.setattr(item8c, "pins", lambda: {"head": "test", "code": ["same"]})
     tiny = ["--tiny", "--out", str(tmp_path)]
     with pytest.raises(SystemExit, match="make it first"):
@@ -320,8 +320,10 @@ def test_select_refuses_other_code_or_another_run(monkeypatch, tmp_path):
     for change, message in (({"master_seed": 1}, "master_seed"), ({"split": "holdout"}, "split"),
                             ({"pins": {"head": "abc", "code": ["other"]}}, "use the code of abc")):
         (tmp_path / "exploration.json").write_text(json.dumps({**doc, **change}))
-        with pytest.raises(SystemExit, match=message):
-            item8c.main([*tiny, "select"])
+        for command in ("select", "report"):
+            with pytest.raises(SystemExit, match=message):
+                item8c.main([*tiny, command])
+    assert not (tmp_path / "tables.md").exists()
 
 
 def test_a_result_file_must_hold_every_cell_once_with_all_its_athletes(monkeypatch, tmp_path):

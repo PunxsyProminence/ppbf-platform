@@ -111,6 +111,12 @@ const SCHEMA_FILES = [
   'pilot_slice_postgres_training_attempts_migration.sql',
   'pilot_slice_postgres_film_study_proposals_migration.sql',
   'pilot_slice_postgres_readiness_provenance_migration.sql',
+  // What the review GET reads to say what a linked record is (25B-F5).
+  'pilot_slice_postgres_training_attempt_reviews_migration.sql',
+  'pilot_slice_postgres_assessment_protocols_migration.sql',
+  'pilot_slice_postgres_film_study_coach_reported_migration.sql',
+  'pilot_slice_postgres_film_study_revisions_migration.sql',
+  'pilot_slice_postgres_activity_log_migration.sql',
   'pilot_slice_postgres_intervention_evidence_migration.sql',
   // pilot.athletes.deleted_at, which the real athlete-access check reads.
   'pilot_slice_postgres_data_retention_deletion_migration.sql',

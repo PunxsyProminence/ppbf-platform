@@ -382,6 +382,7 @@ def test_the_commands_from_exploration_to_the_readings(monkeypatch, tmp_path):
                   [{**cells[0], "lessons": 39999}] + cells[1:], changed(**{"record|5": {"0,9": 39999}}),
                   changed(**{"last_5|ties": {"tied,9,9": 40001}}), changed(effect, **{"last_5|10": {"0,9": 40000}}),
                   changed(**{"record|11": {"0,9": 40000}}),
+                  [{**r, "cell": {**r["cell"], "effect": "0.5"}} if i == effect else r for i, r in enumerate(cells)],
                   [{**cells[0], "tally": {k: v for k, v in cells[0]["tally"].items() if k != "last_5|8"}}] + cells[1:]):
         (tmp_path / "exploration_lag8.json").write_text(json.dumps({**whole, "results": wrong}))
         with pytest.raises(SystemExit, match="exploration_lag8.json does not hold its pre-registered cells"):
