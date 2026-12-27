@@ -1717,9 +1717,6 @@ export default function CoachProgressionIntelligencePage() {
                 ) : gaps.length === 0 ? (
                   <p className="t-body text-[color:var(--bone-300)]">No gaps identified yet.</p>
                 ) : (<>
-                  {startDays.notice ? (
-                    <p role="status" data-surface="kiosk" className="t-body text-[color:var(--bone-300)]">{startDays.notice}</p>
-                  ) : null}
                   {gaps.map((gap) => (
                     <div key={gap.gap_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                       <div className="flex items-start justify-between gap-[var(--s3)]">

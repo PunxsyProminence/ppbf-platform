@@ -127,6 +127,22 @@ test('no answer may be cached: 200, 400, 401, 403, 404 and 500', async () => {
   quiet.forEach((spy) => spy.mockRestore());
 });
 
+test('the answer names the account that read: the caller’s own, and no other', async () => {
+  stored([]);
+  expect((await (await get()).json()).read_by_account_id).toBe('acct-1');
+});
+
+test.each([['2026-10-10', true], ['0000-10-10', false]])('an evaluation day of %s: can_record_start_day is %s, as the write judges it', async (evaluatedOn, can) => {
+  stored([]);
+  const rows = mockQuery.getMockImplementation()!;
+  mockQuery.mockImplementation(async (sql: string) => {
+    const found = await rows(sql);
+    return found.map((row: Record<string, unknown>) => ('detection_data' in row
+      ? { ...row, detection_data: { energy_recent_avg: 2.5, evaluated_on: evaluatedOn } } : row));
+  });
+  expect((await (await get()).json()).items).toMatchObject([{ gap_id: 'gap-1', evaluation_day: evaluatedOn, can_record_start_day: can }]);
+});
+
 test('the figures a check needs: to the half pair, and to the whole point', () => {
   expect(pairsNeeded(0.96, 25)).toBe(24);
   expect(pairsNeeded(0.961, 25)).toBe(24.5);
