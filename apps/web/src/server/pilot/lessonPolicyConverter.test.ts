@@ -197,8 +197,8 @@ describe('convertLessonBar', () => {
   });
 
   it('refuses a bar that fails the ratification validator (labels, weeks, method)', () => {
-    const { labels: _labels, ...rest } = APPROVED_ATHLETE_LESSON_V1;
-    const noLabels = rest as never;
+    const noLabels = { ...APPROVED_ATHLETE_LESSON_V1 } as never;
+    delete (noLabels as { labels?: unknown }).labels;
     const badWeeks = { ...APPROVED_ATHLETE_LESSON_V1, followUpWeeks: [4, 1] };
     const badMethod = { ...APPROVED_ATHLETE_LESSON_V1, effectRule: { ...APPROVED_ATHLETE_LESSON_V1.effectRule, method: 'x' } } as never;
     const extra = { ...APPROVED_ATHLETE_LESSON_V1, surprise: 1 } as never;
@@ -248,7 +248,8 @@ describe('convertLessonBar', () => {
   });
 
   it('the approved v1 bar alone is refused, naming all six missing fields', () => {
-    const { engineFields: _left, ...without } = ratified();
+    const without: RatifiedLessonBar = { ...ratified() };
+    delete (without as { engineFields?: unknown }).engineFields;
     for (const input of [without, ratified({ engineFields: null }), ratified({ engineFields: {} })]) {
       const result = convert(input);
       expect(result).toMatchObject({ state: 'refused' });
