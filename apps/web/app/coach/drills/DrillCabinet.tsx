@@ -167,8 +167,8 @@ export default function DrillCabinet({
                 </p>
               )}
               {opened}
-              {/* Always here, so a screen reader hears the count change. */}
-              <p role="status" className="sr-only">{laying && !openId ? `${table}: ${cards(laidOut.length)} of ${drills.length}` : ''}</p>
+              {/* Always here, so a screen reader hears the count change. No count when there is no library to count. */}
+              <p role="status" className="sr-only">{laying && !openId && drills.length > 0 ? `${table}: ${cards(laidOut.length)} of ${drills.length}` : ''}</p>
               {drills.length > 0 && (
                 <div hidden={Boolean(openId)}>
                   {!laying ? (

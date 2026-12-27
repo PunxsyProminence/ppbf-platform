@@ -286,6 +286,8 @@ it('puts focus on the page heading when Back has no cabinet to go to', async () 
   await waitFor(() => expect(screen.getByRole('button', { name: 'Back to the reference library' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Back to the reference library' }));
   await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Drill cabinet' })).toHaveFocus());
+  // A library nobody could read is not a library with nothing in it.
+  expect(status()).toBeEmptyDOMElement();
 });
 
 it('keeps everything else on the page: writing a card, the gym\'s drills, what to score, the way home and the way back', async () => {

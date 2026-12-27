@@ -1888,6 +1888,10 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
 
   if (look === 'new') {
     const besideDrawers = FILTERS.filter((spec) => spec.key !== 'category');
+    // A cue typed for Restore, while Restore is still what the drill offers: using
+    // the cabinet would put the drill back and lose it.
+    const standing = lifecycle[openReferenceId]?.state;
+    const cueTyped = restoreCues.trim() !== '' && (standing === 'retired' || standing === 'newer_version_retired');
     return (
       <DrillCabinet
         drills={referenceDrills}
@@ -1901,8 +1905,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
         onClear={clearFilters}
         filterFields={filterFields(besideDrawers)}
         openId={openReferenceId}
-        // A typed cue is kept too: using the cabinet would put the drill it is for back.
-        shut={leavingLocked || restoreCues.trim() !== ''}
+        shut={leavingLocked || cueTyped}
         onOpen={(id) => void openReferenceDrill(id, `view-reference-${id}`)}
         tableRef={referenceSectionRef}
         news={libraryNews}
