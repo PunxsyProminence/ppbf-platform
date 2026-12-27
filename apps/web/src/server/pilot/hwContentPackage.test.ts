@@ -207,7 +207,9 @@ describe('lane HW: the six PPBF home sessions', () => {
     expect(rows(CUES).filter((row) => row.drill_id === SHADOW).map((row) => row.cue_text)).toEqual(['Picture an opponent walking at you: punch, then step off the line.']);
     const labels = json((drills.get(SHADOW) as Row).field_labels);
     // Lane R7 (OD-2026-11-29-002; App Overwatch's answer A on #2298): its R7-marked exit_condition / correction_path entries sit beside the cue label.
-    expect(Object.keys(labels).filter((field) => !((field === 'exit_condition' || field === 'correction_path') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane R7, 2026-11-30')))).toEqual(['cues']);
+    expect(Object.keys(labels).filter((field) => !((field === 'exit_condition' || field === 'correction_path') && String(labels[field]?.draft ?? '').startsWith('AI draft, lane R7, 2026-11-30'))
+      // Lane CONTENT-FIX-1 rewrote its purpose, setup and levels; the lane HW cue is unchanged.
+      && !(field !== 'cues' && String(labels[field]?.draft ?? '').startsWith('AI draft, lane CONTENT-FIX-1, 2026-12-27')))).toEqual(['cues']);
     expect(labels.cues.draft).toBe(MARKER);
   });
 
