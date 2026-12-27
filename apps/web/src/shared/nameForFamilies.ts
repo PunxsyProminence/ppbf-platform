@@ -37,8 +37,12 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * A guard against a slip, not a proof; showsLastName adds to it. Neither catches
  * the first word of a last name written as two ("Rowan Sampleton Kay", "Rowan De
  * La Cruz"), names joined up ("RoSampleton S."), an email whose first two words
- * are not the two names, the last name "Senior" or "Junior" after two other
- * names, a last word that is one letter ("Malcolm X", "Rowan Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
+ * are not the two names, a last word that is one letter ("Malcolm X", "Rowan
+ * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
+ *
+ * "Senior" or "Junior" after two other names is always read as a suffix. So the
+ * last name in "Mary Ann Senior" is not caught and "Mary Ann S." is refused, and
+ * "Sampleton Kay, Junior" is read as first name Sampleton.
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const recorded = comparedWords(fullName);
