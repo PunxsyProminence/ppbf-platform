@@ -189,7 +189,7 @@ with a gym prior, its credible interval and the sequential test), the functions 
 refusal of `assertPatternInferencePolicy` (`policy.ts`). Written by
 `apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. Numbers match within 1e-12, and the
-interval within 1e-11, because the app finds its ends by bisection that stops at 1e-12. Use the twin for priors of up
+interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at 1e-12. Use the twin for priors of up
 to about 1,000 pseudo-counts: a last bit in a log grows with the prior, and `recurrence.py` says what happens beyond. In the app only tests
 pass an inference policy today, so nothing live uses this model; whether it becomes a library or is retired is open
 (OD-2026-12-20-004, D1).
@@ -288,7 +288,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
 
-**For both:** each result pins a hash of the whole `ppbf_sim/` folder, and a later step refuses when it has changed. So
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own command file and its
+pre-registration (item 8d also `item8c.py`), and a later step refuses when one has changed. So
 make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
 
 ## Still to come
