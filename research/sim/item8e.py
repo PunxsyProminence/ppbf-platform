@@ -6,7 +6,7 @@
     python -I research/sim/item8e.py confirm --processes 12   (once: part 1's cells on the hold-out seed)
     python -I research/sim/item8e.py report
 
-Seeds, cells and the rule are in results/item8e/PREREGISTRATION.md, committed before any run. Every command
+Seeds, cells and the rule are in results/item8e/PREREGISTRATION.md, finalised before the exploration. Every command
 refuses on uncommitted code or a failing parity suite, and the last three also need explore's code.
 Never run by CI. ``--tiny --out <folder>`` before a command tries it on a few made-up gyms, never the real run's.
 """

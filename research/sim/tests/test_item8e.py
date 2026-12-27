@@ -147,7 +147,7 @@ def test_an_interval_holds_a_rate_only_if_the_apps_interval_does():
     assert ends["lower"] > 1e-14 and 0.05 < recurrence.regularized_incomplete_beta(a, b, 1e-14) < 0.95
     assert run_e.score(0.1, 0.1, 1e-14, 5, 0)[1] is False
     for k, rate, n, hits in itertools.product((0.1, 1, 20, 500), (1 / 1600, 0.2, 0.8), (2, 8, 30), (0, 1, 2)):
-        ends = recurrence.beta_credible_interval(k * rate + hits, k * (1 - rate) + n - hits, 0.9)
+        ends = recurrence.beta_credible_interval(k * rate + hits, k * (1 - rate) + (n - hits), 0.9)  # added up as the scorer does
         for end in (ends["lower"], ends["upper"]):
             for p in (0, 1, end, end - 1e-15, end + 1e-15, end - 1e-12, end + 1e-12, end * (1 - 1e-9), end * (1 + 1e-9), 1e-300, 1 - 1e-15):
                 if 0 <= p <= 1:
@@ -224,7 +224,7 @@ def test_each_k_has_its_own_coverage_and_error():
     run_e.add_gym(tally, errors, CELL, truth, [2, 8], [1, 2])
     seen = set()
     for arm, k in (("true", 5), ("quarter", 1.25), ("four_times", 20)):
-        spans = [recurrence.beta_credible_interval(k * 0.3 + h, k * 0.7 + n - h, 0.9) for n, h in ((2, 1), (8, 2))]
+        spans = [recurrence.beta_credible_interval(k * 0.3 + h, k * (1 - 0.3) + (n - h), 0.9) for n, h in ((2, 1), (8, 2))]
         assert tally[f"held_{arm}"] == sum(s["lower"] <= p <= s["upper"] for s, p in zip(spans, truth)), arm
         assert errors[arm] == pytest.approx(sum(((k * 0.3 + h) / (k + n) - p) ** 2 for (n, h), p in zip(((2, 1), (8, 2)), truth)))
         seen.add(tally[f"held_{arm}"])
