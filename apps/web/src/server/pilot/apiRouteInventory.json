@@ -18715,7 +18715,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it; the caller sends what it was shown (`from`) and a stored value that has moved since is refused (409). Writes an audit row of the old and new value on the same transaction. The label is not in the audit row.",
+    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it; the caller sends what it was shown (`from`) and a stored value that has moved since is refused (409). Writes an audit row of the old and new value on the same transaction. The label is not in the audit row. With status 'retired' instead (SIA-01) it retires the name, active to retired only: refused (409) while a window on a running session is open on it, and a name already retired is answered unchanged. Idle sessions of the gym are settled first. A retired name takes no direction (409).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

@@ -142,6 +142,14 @@ export async function openBehaviourWindow(input: {
       await reportPlaceFor(client, {
         organizationId: input.organizationId, athleteId: input.athleteId, session: { runId: input.runId }, context: input.context,
       });
+      // The name's row, held for share until the window commits: a retire
+      // waits for this open and then sees its window, or this open waits and finds the name retired. The
+      // table's guard reads the status without a lock, and a join never reaches it.
+      const name = await client.query<{ status: string }>(
+        'select status from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for share',
+        [input.organizationId, input.behaviourKey],
+      );
+      if (name.rows[0]?.status !== 'active') throw new ValidationError(REFUSALS.pilot_behaviour_windows_active_key);
       // Its own statement after the lock, under READ COMMITTED (set above): it sees a
       // window the other open committed while this one waited. Found, the caller joins it.
       const lookUp = async (): Promise<BehaviourWindowRow | undefined> => (await client.query<BehaviourWindowRow>(

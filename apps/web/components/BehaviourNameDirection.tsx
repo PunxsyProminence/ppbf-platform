@@ -10,7 +10,10 @@ import { apiBase } from '@/lib/apiBase';
 // PATCH /api/pilot/coach/behaviour-keys with what this screen showed, so an answer another coach gave since
 // is never overwritten unseen: the route refuses it, and the list is read again.
 
-export default function BehaviourNameDirection({ name, shownAs, unconfirmed, busy, onBusy, onSaved, onListMoved, onUncertain, onReadAgain }: {
+// The route's words for a retired name (behaviourObservations.ts setBehaviourKeyDirection).
+const RETIRED = 'That behaviour name is retired.';
+
+export default function BehaviourNameDirection({ name, shownAs, unconfirmed, busy, onBusy, onSaved, onListMoved, onUncertain, onReadAgain, onRetiredElsewhere }: {
   name: AddedBehaviourName;
   /** The name as the list shows it: the same words under two skills are two names. */
   shownAs: string;
@@ -25,6 +28,8 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
   onUncertain: () => void;
   /** The coach asks for the list again; answers whether it was read. */
   onReadAgain: () => Promise<boolean>;
+  /** The save was refused because the name is retired: these words outlive this control. */
+  onRetiredElsewhere: (words: string) => void;
 }) {
   const [better, setBetter] = useState('');
   const [message, setMessage] = useState('');
@@ -65,7 +70,14 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
         setBetter('');
         setMessage('Saved.');
       } else if (refused) {
-        setMessage(`Not saved: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
+        const words = `Not saved: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`;
+        // A retired name leaves the picker on the next read, and this control with it: the panel says it instead.
+        if (body?.error === RETIRED) {
+          setMessage('');
+          onRetiredElsewhere(words);
+        } else {
+          setMessage(words);
+        }
         if (response.status !== 400) await onListMoved();
       } else {
         setMessage(unknown);
