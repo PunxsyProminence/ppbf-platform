@@ -2,31 +2,24 @@
  * @jest-environment jsdom
  */
 
-import * as React from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
+import { hydrateRoot } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
 
-import { LOOK_FOR_EVERYBODY } from './roomLook';
+import { LOOK_FOR_EVERYBODY, useRoomLook } from './roomLook';
 
-type Module = typeof import('./roomLook');
-
-/** The switch as a page that has just loaded sees it: nothing carried over in memory. */
-function freshPage(address: string) {
-  window.history.replaceState(null, '', address);
-  let loaded: Module | undefined;
-  jest.isolateModules(() => {
-    // The same React as the renderer, so the hook runs in it.
-    jest.doMock('react', () => React);
-    loaded = jest.requireActual<Module>('./roomLook');
-  });
-  const { useRoomLook } = loaded!;
-  function Room() {
-    const [look, setLook] = useRoomLook('drills');
-    return <button type="button" onClick={() => setLook('old')}>{look}</button>;
-  }
-  return render(<Room />);
+function Room() {
+  return <p>{useRoomLook('drills')}</p>;
 }
-const shown = () => screen.getByRole('button').textContent;
+/** The page as it loads at an address, or as it is reloaded where the last one left off. */
+function load(address = window.location.pathname + window.location.search) {
+  window.history.replaceState(null, '', address);
+  document.body.innerHTML = '';
+  render(<Room />);
+  return screen.getByRole('paragraph').textContent;
+}
+const address = () => window.location.pathname + window.location.search;
 
 beforeEach(() => window.localStorage.clear());
 afterEach(() => {
@@ -35,55 +28,65 @@ afterEach(() => {
 });
 
 it('shows everybody the old look', () => {
-  // Turning the drill library over for everybody is this one word, and it is Jason's to say.
+  // Turning the drill library over for everybody is this word, and it is Jason's to say.
   expect(LOOK_FOR_EVERYBODY.drills).toBe('old');
-  freshPage('/coach/drills');
-  expect(shown()).toBe('old');
+  expect(load('/coach/drills')).toBe('old');
 });
 
 it('shows the new look on a device that asked for it, and keeps it there', () => {
-  const first = freshPage('/coach/drills?look=new');
-  expect(shown()).toBe('new');
-  first.unmount();
-  freshPage('/coach/drills');
-  expect(shown()).toBe('new');
+  expect(load('/coach/drills?look=new')).toBe('new');
+  expect(load('/coach/drills')).toBe('new');
 });
 
-it('goes back to the old look from the address or from the button, and stays back', () => {
-  freshPage('/coach/drills?look=new').unmount();
-  freshPage('/coach/drills?look=old').unmount();
-  const second = freshPage('/coach/drills');
-  expect(shown()).toBe('old');
-  second.unmount();
+it('goes back when asked, and a reload does not bring the new look back', () => {
+  load('/coach/drills?look=new');
+  expect(load('/coach/drills?look=old')).toBe('old');
+  expect(load()).toBe('old');
+  expect(load('/coach/drills')).toBe('old');
+});
 
-  const third = freshPage('/coach/drills?look=new');
-  fireEvent.click(screen.getByRole('button'));
-  expect(shown()).toBe('old');
-  third.unmount();
-  freshPage('/coach/drills');
-  expect(shown()).toBe('old');
+it('takes only the look out of the address, so a copied link switches nobody else', () => {
+  load('/coach/drills?drill_id=d-7&look=new#card');
+  expect(address()).toBe('/coach/drills?drill_id=d-7');
+  expect(window.location.hash).toBe('#card');
 });
 
 it('ignores a look it does not have, in the address and in storage', () => {
   window.localStorage.setItem('ppbf.look.drills', 'shiny');
-  freshPage('/coach/drills?look=../../etc');
-  expect(shown()).toBe('old');
+  expect(load('/coach/drills?look=../../etc')).toBe('old');
 });
 
-it('still switches when the device blocks storage', () => {
+it('works from the address alone when the device blocks storage, a reload included', () => {
   jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
   jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
-  freshPage('/coach/drills?look=new');
-  expect(shown()).toBe('new');
-  fireEvent.click(screen.getByRole('button'));
-  expect(shown()).toBe('old');
+  expect(load('/coach/drills?look=new')).toBe('new');
+  expect(load()).toBe('new');
+  expect(load('/coach/drills?look=old')).toBe('old');
 });
 
-it('follows a change made in another tab on this device', () => {
-  freshPage('/coach/drills');
+it('never changes a page that is open, whatever another tab chooses', () => {
+  window.history.replaceState(null, '', '/coach/drills');
+  const page = render(<Room />);
   act(() => {
     window.localStorage.setItem('ppbf.look.drills', 'new');
     window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.look.drills' }));
   });
-  expect(shown()).toBe('new');
+  page.rerender(<Room />);
+  expect(screen.getByRole('paragraph')).toHaveTextContent('old');
+});
+
+it('takes the server\'s page over without a mismatch, then wears its own look', async () => {
+  const complaints = jest.spyOn(console, 'error').mockImplementation(() => {});
+  window.history.replaceState(null, '', '/coach/drills?look=new');
+  const box = document.createElement('div');
+  document.body.append(box);
+  box.innerHTML = '<p>old</p>';
+  const mismatch = jest.fn();
+  const root = await act(async () => hydrateRoot(box, <Room />, { onRecoverableError: mismatch }));
+  expect(box).toHaveTextContent('new');
+  expect(mismatch).not.toHaveBeenCalled();
+  expect(complaints).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  // What the server sends, whatever it is asked.
+  expect(renderToString(<Room />)).toBe('<p>old</p>');
 });
