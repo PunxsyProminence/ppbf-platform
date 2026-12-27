@@ -13533,36 +13533,6 @@
     }
   },
   {
-    "id": "app/api/pilot/progression/gaps/start-day/route.ts#GET",
-    "method": "GET",
-    "path": "/api/pilot/progression/gaps/start-day",
-    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
-    "rolesAdmitted": [
-      "coach",
-      "organization_admin",
-      "admin"
-    ],
-    "athleteData": true,
-    "writes": true,
-    "coachReachRule": "applied",
-    "missingGate": false,
-    "looksWrong": "",
-    "confidence": "high",
-    "notes": "The coach-recorded start day of an athlete's gaps, for the staff control (SHADOW U5 design 7.3). Role gate, then reach check on athlete_id; a refused reach returns 404. Org taken from session. Its only write closes that athlete's overdue save attempts.",
-    "mechanical": {
-      "sessionGates": [
-        "requirePrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole",
-        "assertActorCanAccessAthlete"
-      ],
-      "roleLiterals": [
-        "admin,coach,organization_admin"
-      ]
-    }
-  },
-  {
     "id": "app/api/pilot/progression/gaps/start-day/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/gaps/start-day",

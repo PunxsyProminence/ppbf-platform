@@ -16,7 +16,8 @@ SHADOW algorithm lane; the plan is section 8 of the lane's consolidated file
 - **Nothing here changes the app.** Simulation results become proposals with
   their numbers and uncertainty; thresholds change only by ratified policy.
 - **Fixture values are not policy.** Policy and rule values in the golden
-  vectors are chosen to hit branches and boundaries. None is a ratified number.
+  vectors are chosen to hit branches and boundaries. None is a ratified number,
+  except the approved bars that a golden suite imports from the app and names as approved.
 
 ## Golden vectors
 
@@ -161,9 +162,25 @@ src/server/pilot/gapOutcome`). Delivery-day exclusion (D25) is the adapter's alo
 ## Golden vectors, sixth file (lesson bar v2)
 
 `golden/lesson_series.json` holds one rate a session (`buildSessionRateSeries`), the counts behind `established`
-(`evaluatePatternTiers`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
+(`evaluatePatternTiers`, from the counting code of `pattern_tiers.py`; contexts and observers are not modelled), and whole lesson-engine runs judged by ruling C.
 Written by `apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/lessonSeriesGolden`). It also carries the approved bars, which the Python constants must match.
+
+## Golden vectors for the pattern tiers (Track A of the replay)
+
+`ppbf_sim/pattern_tiers.py` is the step from stored taps to emerging, pattern, established or none:
+which readings count, which coach pairs are calibrated, and what each tier still needs
+(`patterns/fromStore.ts`, `evidence.ts`, `episodes.ts`, `inference/reliability.ts`, `tiers.ts`), with
+the review point of `knowledgeLadderWriter.ts`. `golden/pattern_tiers.json` holds the vectors, one
+case to a line, and allows no tolerance. Regenerate, then run the Python tests:
+
+```sh
+cd apps/web && PPBF_WRITE_GOLDEN=1 npx jest src/server/pilot/patterns/patternTiersGolden
+```
+
+The module's docstring lists what is not copied and what a caller must give it. Two rules matter most:
+fake ids are uuids, or zero-padded lower-case letters, digits and hyphens (any other id can change a
+tier when two readings share an instant), and times are full ISO instants to the millisecond.
 
 ## Known gaps
 
@@ -227,6 +244,41 @@ candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson
 lists the commands; never CI). The rule, cells and seeds were fixed before any run in
 `results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
+## Item 8c: the wellness flag and its variants
+
+`ppbf_sim/day_series.py` makes check-ins on random days; `ppbf_sim/run_c.py` scores 45 settings of the wellness flag
+at once (today's rule and 44 variants), compared with the twin on every row it reads; `ppbf_sim/report_8c.py` holds the
+pre-registered rule, the check of a result file and the tables. Commands (never CI):
+
+```sh
+python -I research/sim/item8c.py benchmark --processes 1,6,12
+python -I research/sim/item8c.py explore --processes 12
+python -I research/sim/item8c.py select
+python -I research/sim/item8c.py confirm --processes 12   # once, after exploration.json and selection.json are committed
+python -I research/sim/item8c.py report
+```
+
+Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
+proposal; nothing is switched on here.
+
+## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
+
+`ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
+wellness down) and Rule 6; `ppbf_sim/report_8d.py` writes the tables. It describes today's rule and proposes nothing.
+
+```sh
+python -I research/sim/item8d.py benchmark --processes 1,6,12
+python -I research/sim/item8d.py explore --processes 12
+python -I research/sim/item8d.py confirm --processes 12   # once, after exploration.json is committed
+python -I research/sim/item8d.py report
+python -I research/sim/item8d.py ruling-c                 # no simulation: a table from item 8b's committed file
+```
+
+Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+**For both:** each result pins a hash of the whole `ppbf_sim/` folder, and a later step refuses when it has changed. So
+make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
 ## Still to come
 
-Later parts of item 8, including Buhlmann k recovery.
+Buhlmann k recovery, the last part of item 8.

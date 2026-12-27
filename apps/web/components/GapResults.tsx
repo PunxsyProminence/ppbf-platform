@@ -5,122 +5,45 @@
 // Staff only. The words are the design's; nothing here says that work helped, or judges a reading itself.
 //
 // Correctness is the server's. Here a result is only held back: while a start-day change is unanswered or
-// pending, after a failed read, and when it is about an older start day than the one on the control.
+// pending, and after a failed read. It is drawn from the same read as the start-day control (GapStartDay.tsx).
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 
-import { ask, PENDING, type useGapStartDays } from '@/components/GapStartDay';
+import { PENDING, type useGapStartDays } from '@/components/GapStartDay';
 import type { GapOutcomeReason } from '@/src/server/pilot/gapOutcome';
 import type { GapOutcomeChecks, GapOutcomeItem } from '@/src/server/pilot/gapOutcomeResults';
 
-const ROUTE = '/api/pilot/progression/gap-outcomes';
-/** While a change is pending, or after a failed read: again after 3 seconds, doubling to 30. */
-const READ_AGAIN_MS = { first: 3_000, most: 30_000 };
 const READING = 'Reading...';
 const NOT_ASSESSED = 'Not assessed.';
 
 type StartDays = ReturnType<typeof useGapStartDays>;
 /** What a card shows: a result, or a line in its place ('' where the start-day control already says why). */
 type Shown = { item: GapOutcomeItem | null; line: string };
-/** `after` is the start-day read this one followed. */
-type Read = { visit: number; after: StartDays['read']; items: GapOutcomeItem[] | null; refused: boolean };
-
-/** What the page may show of one item, given the start day and the save its control shows. */
-function shownOf(item: GapOutcomeItem, read: Read, startDays: StartDays): Shown {
-  const stored = startDays.items?.find((entry) => entry.gap_id === item.gap_id);
-  const save = startDays.saves[item.gap_id];
-  if (save?.phase === 'sending' || save?.phase === 'held' || stored?.change_pending) return { item: null, line: '' };
-  // After a definite answer, only a result read after it: the day, and so its version, may be the same as before.
-  if ((read.after?.number ?? 0) < (startDays.settledBy[item.gap_id] ?? 0)) return { item: null, line: READING };
-  // A gap the start days were read without has no day on a control: only days that could not be read make its result wait.
-  const newest = read.after === startDays.read || (!stored && startDays.items !== null);
-  if (item.change_pending) return { item: null, line: newest ? PENDING : READING };
-  // A result from before the last start-day read stands only while it is about the very day on the control.
-  const current = stored ? item.start_day_version === stored.start_day_version : newest && item.start_day_version >= (save?.version ?? 0);
-  return current ? { item, line: '' } : { item: null, line: READING };
-}
 
 /**
- * Results are read after each start-day read: that is the read that knows who is signed in. Only while a save is out
- * are they read again alone; the save itself checks who is signed in before it is sent again.
+ * What the page may show of one item, given the save its control shows. A save stays 'sending' until a read made
+ * after its definite answer has landed, so no result from before the answer comes back (design section 3).
  */
+function shownOf(item: GapOutcomeItem, startDays: StartDays): Shown {
+  const save = startDays.saves[item.gap_id];
+  if (save?.phase === 'sending' || save?.phase === 'held') return { item: null, line: '' };
+  if (item.change_pending) return { item: null, line: item.can_record_start_day ? '' : PENDING };
+  return { item, line: '' };
+}
+
+/** The cards' half of the one read `useGapStartDays` makes. */
 export function useGapResults(athleteId: string, gaps: readonly unknown[], startDays: StartDays) {
-  const [read, setRead] = useState<Read | null>(null);
-  const [due, setDue] = useState(0);
-  const wait = useRef(READ_AGAIN_MS.first);
-  // Null until the start days have been read, and again once the session or the access behind them has ended.
-  const { visit, read: after } = startDays;
-
-  useEffect(() => {
-    wait.current = READ_AGAIN_MS.first;
-  }, [visit]);
-
-  // One read at a time: the next one, another athlete and leaving the page each end the one still out.
-  useEffect(() => {
-    if (visit === null) return undefined;
-    const controller = new AbortController();
-    void (async () => {
-      const answer = await ask(`${ROUTE}?athlete_id=${encodeURIComponent(athleteId)}`, undefined, controller.signal);
-      if (controller.signal.aborted) return;
-      setRead({
-        visit,
-        after,
-        items: answer?.status === 200 && Array.isArray(answer.body.items) ? (answer.body.items as GapOutcomeItem[]) : null,
-        refused: answer !== null && [401, 403, 404].includes(answer.status),
-      });
-    })();
-    return () => controller.abort();
-  }, [athleteId, visit, after, due]);
-
-  const current = visit !== null && read?.visit === visit ? read : null;
-
-  /** Whether this read has to be made again: it failed, or a card is waiting for a change or a newer day. */
-  const unfinished = useEffectEvent((): boolean => {
-    if (!current) return false;
-    if (current.items === null) return !current.refused;
-    return current.items.some((item) => shownOf(item, current, startDays).line !== '');
-  });
-  const readAgain = useEffectEvent(async () => {
-    // A save reads the days itself: until it has its answer, only the results are read.
-    if (!Object.values(startDays.saves).some((save) => save.phase === 'sending')) await startDays.readAgain();
-    setDue((count) => count + 1);
-  });
-  const daysPending = startDays.read?.polling ?? false;
-  useEffect(() => {
-    // Not while a newer read is on its way, or the start days are being read again for a pending change: each brings one here.
-    if (read?.after !== after || daysPending) return undefined;
-    if (!unfinished()) {
-      wait.current = READ_AGAIN_MS.first;
-      return undefined;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      clearTimeout(timer);
-      if (document.visibilityState === 'hidden') return;
-      timer = setTimeout(() => void readAgain(), wait.current);
-      wait.current = Math.min(wait.current * 2, READ_AGAIN_MS.most);
-    };
-    const onVisibility = () => {
-      wait.current = READ_AGAIN_MS.first;
-      schedule();
-    };
-    schedule();
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [read, after, daysPending]);
-
-  // The start days are read first, and only for an athlete with gaps. Once that has ended, its own notice says why.
-  const reading = visit === null ? athleteId !== '' && gaps.length > 0 && startDays.notice === null : !current;
+  const { read, notice } = startDays;
+  // Only an athlete with gaps is read. Once the session or the access has ended, the notice says so instead.
+  const reading = read === null && athleteId !== '' && gaps.length > 0 && notice === null;
   return {
     /** One line for the whole section, or ''. */
-    notice: reading ? READING : current && current.items === null ? 'The before and after readings could not be read.' : '',
+    notice: reading ? READING : notice ?? '',
     /** Null: this gap has no section (a coach filed it by hand, or nothing is read). */
     shown(gapId: string): Shown | null {
-      const item = current?.items?.find((entry) => entry.gap_id === gapId);
-      return current && item ? shownOf(item, current, startDays) : null;
+      if (!read || read.unread) return null;
+      const item = read.items?.find((entry) => entry.gap_id === gapId);
+      return item ? shownOf(item, startDays) : null;
     },
   };
 }
