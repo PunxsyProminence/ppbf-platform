@@ -576,5 +576,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // behaviour-key-direction adds a column to pilot.behaviour_keys and replaces its
     // guard function, both from learning-loop; its SQL refuses to run without the table.
     expect(at('behaviour-key-direction')).toBeGreaterThan(at('learning-loop'));
+    // behaviour-drafts adds two columns to pilot.behaviour_observations (learning-loop), and its
+    // SQL refuses to run without it; its guard reads tables and columns these others add.
+    for (const prerequisite of ['learning-loop', 'video-sessions', 'capture-sessions', 'drill-library-v3', 'session-scripts', 'data-retention-deletion']) {
+      expect(at(prerequisite)).toBeGreaterThan(-1);
+      expect(at('behaviour-drafts')).toBeGreaterThan(at(prerequisite));
+    }
   });
 });

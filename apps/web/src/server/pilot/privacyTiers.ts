@@ -1017,6 +1017,24 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + '(PATTERN-1e). The window routes are staff only and check the athlete. The public-surface denylist entry '
       + 'pilot.behaviour_observations covers it (the wall tests match it as a substring). The purge de-identifies it with the reports.',
   },
+  'behaviour_observations_drafts.athlete_id': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'Which athlete a pose draft is about, with the video, the model run and the behaviour name '
+      + '(ALGO-POSE-SLICE-2, SHADOW_POSE_LINK_DESIGN.md 5.3). Staff only: no athlete or parent sees a draft '
+      + '(its section 9, Q6). No route or app function reads or writes it yet; the slices that add one name it '
+      + 'here. The denylist entry pilot.behaviour_observations covers it by name, as a substring. The '
+      + 'purge gives it the token of the person\'s reports and clears the video id and the clip and run file hashes.',
+  },
+  'behaviour_observations_draft_chances.reading': {
+    tier: 'organization',
+    enforcedBy: ['wallDisplayPrivacy.test.ts', 'wallOfNamesPrivacy.test.ts'],
+    note:
+      'The pose model\'s reading of one chance in a draft: shown, not shown or cannot tell. Staff only, as the '
+      + 'draft it belongs to, and never counted as a coach\'s report. No coach may be shown it while the draft is '
+      + 'open (design 5.5); the routes that will hold to that are not built. It names no athlete.',
+  },
   'session_run_athletes.athlete_id': {
     tier: 'organization',
     enforcedBy: [
