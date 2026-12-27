@@ -1,0 +1,249 @@
+# ─────────────────────────────────────────────────────────────────────────
+# Nightly save of the SHADOW knowledge ladder, for every gym (SIA-02; PLAN and
+# GO: issue 3013, comments 8095257526 and 8095379965).
+#
+# WHAT IT DOES (apps/web/src/server/pilot/knowledgeLadderSweep.ts)
+#   * saves each athlete's standing on each behaviour at the end of the last gym
+#     day, where it changed since the last save. An unchanged one writes nothing;
+#   * writes only the two ladder tables, both append-only. No report, athlete or
+#     bar is touched;
+#   * prints one JSON line of counts, the elapsed time and machine codes. This
+#     log is public and the athletes are minors: no id and no error text.
+#
+# OFF UNTIL THE APP'S OWN SWITCH IS ON. PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is
+# read from the target Container App, so the job and the app's save route are on
+# or off together. Off, the run connects to no database and ends green, APPLY
+# included. Before it is turned on, `pilot:apply-knowledge-ladder` must have been
+# applied to that database.
+#
+# THE SCHEDULED RUN SAVES, on production only. A workflow_dispatch is a dry run
+# unless APPLY is typed: it evaluates everything and saves nothing.
+#
+# A PUBLIC REPOSITORY'S SCHEDULES STOP after 60 days without repository activity
+# (GitHub's rule); the run list then simply ends. A missed night is not filled in
+# later: the next run saves the standing as it is then.
+#
+# WHY THIS DECLARES NO `environment:`: as session-autoclose.yml, which this file
+# is a copy of -- a scheduled run against a protected environment waits for a
+# human.
+# ─────────────────────────────────────────────────────────────────────────
+
+name: knowledge-ladder-save
+
+on:
+  schedule:
+    # 06:50 UTC daily: 02:50 or 01:50 in New York, so the gym day has ended in
+    # both seasons. After session-autoclose (06:30) and before backup (07:10).
+    - cron: '50 6 * * *'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which environment's ladder to save
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      apply:
+        description: Type APPLY to save. Anything else is a dry run that only reports counts.
+        required: true
+        default: DRY_RUN
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: knowledge-ladder-save-${{ inputs.target || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    needs: launch
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ inputs.target || 'production' }}
+      # RESOURCE_GROUP is resolved per target below (see retention-cleanup.yml
+      # for why a job-level staging literal was wrong for production).
+      CONTAINER_APP_NAME: ${{ (inputs.target || 'production') == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}
+
+    steps:
+      - name: Resolve Target Resource Group
+        env:
+          PRODUCTION_RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            if [ -z "$PRODUCTION_RESOURCE_GROUP" ]; then
+              echo "::error::secrets.AZURE_PRODUCTION_RESOURCE_GROUP is empty or unset. Refusing to fall back to the staging resource group for a production operation."
+              exit 1
+            fi
+            echo "RESOURCE_GROUP=$PRODUCTION_RESOURCE_GROUP" >> "$GITHUB_ENV"
+          else
+            echo "RESOURCE_GROUP=rg-ppbf-enterprise-staging" >> "$GITHUB_ENV"
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # As backfill-chunk-embeddings.yml reads its settings: from the app itself.
+      # Only a plain value of exactly `true` is on. A setting held as a secret
+      # cannot be read here, so the run fails instead of guessing.
+      - name: Read The Switch From The Target App
+        id: switch
+        run: |
+          set -euo pipefail
+          ENTRIES="$(az containerapp show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[0].env[?name=='PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER']" \
+            -o json)"
+          ON="$(ENTRIES="$ENTRIES" node -e '
+            let entries;
+            try { entries = JSON.parse(process.env.ENTRIES || "null") ?? []; } catch { process.exit(2); }
+            if (!Array.isArray(entries) || entries.some((entry) => entry.secretRef)) process.exit(2);
+            process.stdout.write(String(entries.length === 1 && entries[0].value === "true"));
+          ')" || { echo "::error::Could not read PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER as a plain setting of $CONTAINER_APP_NAME."; exit 1; }
+          echo "on=$ON" >> "$GITHUB_OUTPUT"
+          echo "PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is on: $ON"
+
+      # Fetched from the target-NAMED Container App, so the fetch itself is the
+      # strong target guard; the expected host/database are derived from the
+      # same string and re-checked by the script (see retention-cleanup.yml).
+      - name: Resolve Database Connection
+        if: steps.switch.outputs.on == 'true'
+        env:
+          OVERRIDE_HOST: ${{ vars.PPBF_EXPECTED_POSTGRES_HOSTNAME }}
+          OVERRIDE_DB: ${{ vars.PPBF_EXPECTED_POSTGRES_DATABASE }}
+        run: |
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+          DERIVED="$(CONN="$CONN" node -e '
+            const u = new URL(process.env.CONN);
+            const host = u.hostname.toLowerCase();
+            const db = decodeURIComponent(u.pathname.replace(/^\/+/, ""));
+            if (!host || !db) { process.exit(2); }
+            process.stdout.write(host + "\n" + db);
+          ')"
+          HOST="$(printf '%s' "$DERIVED" | sed -n 1p)"
+          DB="$(printf '%s' "$DERIVED" | sed -n 2p)"
+          test -n "$HOST"
+          test -n "$DB"
+
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=${OVERRIDE_HOST:-$HOST}" >> "$GITHUB_ENV"
+          echo "PPBF_EXPECTED_POSTGRES_DATABASE=${OVERRIDE_DB:-$DB}" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        if: steps.switch.outputs.on == 'true'
+        uses: ./.github/actions/db-preflight
+
+      # A scheduled run has no inputs, and it saves. A dispatch saves only when a
+      # person typed APPLY. With the switch off the script says so and stops.
+      - name: Save The Knowledge Ladder
+        env:
+          PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: ${{ steps.switch.outputs.on }}
+          PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: ${{ github.event_name == 'schedule' || inputs.apply == 'APPLY' }}
+        # `shell: bash` for pipefail, so a failed save is not hidden by `tee`.
+        shell: bash
+        run: |
+          npm --silent --prefix apps/web run pilot:save-knowledge-ladder 2>&1 | tee ladder-result.json
+
+      - name: Record What Ran
+        if: always()
+        env:
+          SWITCH_ON: ${{ steps.switch.outputs.on }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply == 'APPLY' }}
+        run: |
+          {
+            echo "### Knowledge ladder save -- \`$TARGET\`"
+            echo ''
+            if [ "$SWITCH_ON" != "true" ]; then
+              echo '- mode: the switch is off or was not read (nothing evaluated, nothing saved)'
+            elif [ "$APPLY" = "true" ]; then
+              echo '- mode: **APPLY** (changed standings are saved)'
+            else
+              echo '- mode: dry run (counts only, nothing saved)'
+            fi
+            echo "- outcome: \`${{ job.status }}\`"
+            echo ''
+            echo '```json'
+            [ -s ladder-result.json ] && cat ladder-result.json || echo '{"event":"knowledge_ladder.save.no-output"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      # session-token-cleanup.yml's launch (lane RUNNER-1, PR b3), itself a scheduled
+      # sweep: a scheduled run's ref is the default branch, so the route passes
+      # when the switch is on.
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "sweep runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "sweep runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', or this run is not from main)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send `sweep` to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"

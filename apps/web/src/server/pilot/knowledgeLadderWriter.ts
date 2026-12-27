@@ -13,9 +13,10 @@
 // finishes after a later one answered `unchanged` cannot see that the later one checked, and may save its own standing if that
 // differs. It carries its true cutoff, and the next run replaces it.
 //
-// OFF BY DEFAULT: nothing is written unless PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is exactly 'true'. STAFF ONLY AND THIS GYM'S
-// ONLY: its one caller is POST /api/pilot/coach/knowledge-ladder, which checks the role and the athlete and passes the
-// session's organization; this module trusts that caller for both.
+// OFF BY DEFAULT: nothing is written unless PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER is exactly 'true'. TWO CALLERS, and this module
+// trusts both for the gym and the athlete: POST /api/pilot/coach/knowledge-ladder, staff only, which checks the role and the
+// athlete and passes the session's organization; and the nightly job (knowledgeLadderSweep.ts, SIA-02), which no request
+// reaches and which takes each gym's athletes from the database.
 //
 // THE REVIEW POINT (OD-2026-11-21-004 LL-Q2 A): the end of the last gym day that has ended, as GET behaviour-patterns reads it.
 //
@@ -23,7 +24,9 @@
 //   1. The database clock, on a pooled connection of its own.
 //   2. THE READ, in one REPEATABLE READ READ ONLY transaction, so all of it is one snapshot: the evidence mark
 //      (EVIDENCE_MARK), the gym's bars in force and its reports of this behaviour, through the same read and engine as GET
-//      behaviour-patterns. A report inserted and deleted again between the mark and the read cannot slip in.
+//      behaviour-patterns. A report inserted and deleted again between the mark and the read cannot slip in. It names no
+//      athlete, so the nightly job gives several athletes of one gym and behaviour one read, with its clock and mark
+//      (SharedGymRead). Step 3 checks that mark for each of them as if the read were its own, and a retry always reads again.
 //   3. BEGIN ISOLATION LEVEL READ COMMITTED (named, so a different database default cannot change it); a lock timeout; the
 //      subject lock first (pilot.knowledge_ladder_lock, the guards' own); the evidence mark again; the subject's current
 //      pattern snapshots; then, unless the standing is unchanged, the snapshot; one supersession per current snapshot; the
@@ -263,17 +266,22 @@ function sameStanding(current: StoredStanding, row: StoredStanding): boolean {
   return text(current) === text(row);
 }
 
-export type LadderWriteOutcome = 'written' | 'unchanged' | 'no_readings' | 'later_review_point_stands' | 'busy';
+/** `would_write` is a dry run's `written`. */
+export type LadderWriteOutcome = 'written' | 'would_write' | 'unchanged' | 'no_readings' | 'later_review_point_stands' | 'busy';
 export interface LadderWrite {
   readonly behaviourKey: string;
   readonly outcome: LadderWriteOutcome;
-  /** How many current snapshots this one replaced. */
+  /** How many current snapshots this one replaced (or, in a dry run, would replace). */
   readonly superseded: number;
 }
 
 export interface LadderWriterOptions {
   readonly env?: Record<string, string | undefined>;
   readonly lockTimeoutMs?: number;
+  /** Evaluate and check as usual, in a READ ONLY transaction, and answer `would_write` where a snapshot would be saved. */
+  readonly dryRun?: boolean;
+  /** One holder for the calls of one run: the first try of a subject uses the read in it when it is of the same gym, behaviour and cutoff. */
+  readonly shared?: SharedGymRead;
   /** For tests: inside the read's snapshot, after the evidence mark, before the bars and the reports are read. */
   readonly afterFirstMark?: (attempt: number) => Promise<void> | void;
   /** For tests: after the evidence read, before the ladder transaction begins. */
@@ -285,6 +293,17 @@ export interface LadderWriterOptions {
   /** For tests: after a try that will be tried again, with the reason. */
   readonly onRetry?: (attempt: number, reason: string) => Promise<void> | void;
 }
+
+/** Steps 1 and 2 for one gym, behaviour and cutoff. */
+interface GymRead {
+  readonly key: string;
+  readonly readAt: string;
+  readonly markSql: string;
+  readonly mark: string;
+  readonly activePolicies: Awaited<ReturnType<typeof listActiveLearningPolicies>>;
+  readonly gymReadings: Awaited<ReturnType<typeof readBehaviourReadingsForEvaluation>>;
+}
+export interface SharedGymRead { read: GymRead | null }
 
 interface Subject { readonly organizationId: string; readonly athleteId: string; readonly behaviourKey: string; readonly asOf: string }
 
@@ -363,25 +382,32 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
 export const PATTERN_ENGINE_VERSION = 'tiers@3';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
-async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
-  // asOf is a millisecond; a stored report time can carry microseconds the engine's read drops. The cutoff runs to the end of
-  // asOf's millisecond, so every report the engine admitted is at or before it, as the guard checks.
-  const cutoff = new Date(subject.asOf).toISOString().replace(/Z$/, '999Z');
+async function readGym(subject: Subject, cutoff: string, key: string, attempt: number, options: LadderWriterOptions): Promise<GymRead> {
   const [{ read_at: readAt }] = await query<{ read_at: string }>(READ_CLOCK);
-  const markParams = [subject.organizationId, subject.behaviourKey, cutoff];
-  const read = await withTransaction(async (client) => {
+  return withTransaction(async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
     const [{ windows }] = (await client.query<{ windows: boolean }>(WINDOWS_TABLE)).rows;
     const markSql = EVIDENCE_MARK(windows);
-    const [{ mark }] = (await client.query<{ mark: string }>(markSql, markParams)).rows;
+    const [{ mark }] = (await client.query<{ mark: string }>(markSql, [subject.organizationId, subject.behaviourKey, cutoff])).rows;
     await options.afterFirstMark?.(attempt);
     const activePolicies = await readOnClient(client, () => listActiveLearningPolicies(subject.organizationId));
     const gymReadings = standingBars(activePolicies).notEvaluated === null
       ? await readBehaviourReadingsForEvaluation(client, subject.organizationId, subject.behaviourKey)
       : [];
-    return { markSql, mark, activePolicies, gymReadings };
+    return { key, readAt, markSql, mark, activePolicies, gymReadings };
   });
-  const { markSql, mark, activePolicies, gymReadings } = read;
+}
+
+async function attemptSubject(subject: Subject, attempt: number, options: LadderWriterOptions): Promise<LadderWrite | { notEvaluated: NotEvaluatedReason }> {
+  // asOf is a millisecond; a stored report time can carry microseconds the engine's read drops. The cutoff runs to the end of
+  // asOf's millisecond, so every report the engine admitted is at or before it, as the guard checks.
+  const cutoff = new Date(subject.asOf).toISOString().replace(/Z$/, '999Z');
+  const markParams = [subject.organizationId, subject.behaviourKey, cutoff];
+  const key = JSON.stringify(markParams);
+  const held = attempt === 1 ? options.shared?.read : null;
+  const read = held?.key === key ? held : await readGym(subject, cutoff, key, attempt, options);
+  if (options.shared) options.shared.read = read;
+  const { readAt, markSql, mark, activePolicies, gymReadings } = read;
   const standing = evaluateStoredPatternStanding({ ...subject, activePolicies, gymReadings });
   if (!standing.evaluation || !standing.bars.pattern) return { notEvaluated: standing.notEvaluated ?? 'no_pattern_bar_in_force' };
   // The reports the engine admitted (tiers.ts admits these: this athlete's, of this behaviour, at asOf; fromStore.ts).
@@ -411,7 +437,7 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
   await options.beforeTransaction?.(attempt);
 
   return withPoolClient(async (client) => {
-    await client.query('begin isolation level read committed');
+    await client.query(`begin isolation level read committed${options.dryRun ? ' read only' : ''}`);
     try {
       await client.query(`set local lock_timeout = '${lockTimeoutMs}ms'`);
       await client.query('select pilot.knowledge_ladder_lock($1, $2, $3)', [subject.organizationId, subject.athleteId, subject.behaviourKey]);
@@ -430,6 +456,8 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
         write = { behaviourKey: subject.behaviourKey, outcome: 'no_readings', superseded: 0 };
       } else if (current.length === 1 && sameStanding(current[0], row)) {
         write = { behaviourKey: subject.behaviourKey, outcome: 'unchanged', superseded: 0 };
+      } else if (options.dryRun) {
+        write = { behaviourKey: subject.behaviourKey, outcome: 'would_write', superseded: current.length };
       } else {
         await options.beforeInsert?.(attempt);
         const snapshotId = await insertLadderSnapshot(client, row);

@@ -1,0 +1,92 @@
+// The guards of scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it: a real tsx child process. No case reaches a
+// database; the connection string names a port nothing listens on. What the script saves is knowledgeLadderSweep.pg.test.ts's.
+
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const SCRIPT = path.resolve(__dirname, 'pilot-save-knowledge-ladder.ts');
+const TSX_CLI = path.resolve(__dirname, '../../../node_modules/tsx/dist/cli.mjs');
+const LOOPBACK = 'postgres://user:secret@localhost:1/some_db';
+const ON = { PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'true', PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: 'true' };
+const TARGET = { PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost', PPBF_EXPECTED_POSTGRES_DATABASE: 'some_db' };
+
+function run(env: Record<string, string>) {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [TSX_CLI, SCRIPT], {
+    encoding: 'utf8',
+    // Only what node needs, plus the case's own variables, so nothing from this shell can satisfy a guard.
+    env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', PPBF_POSTGRES_DISABLE_SSL: 'true', ...env },
+    timeout: 60_000,
+  });
+  return { status, stdout: stdout.trim(), stderr: stderr.trim() };
+}
+const line = (event: string, reason?: string) => JSON.stringify({ event: `knowledge_ladder.save.${event}`, reason });
+
+jest.setTimeout(90_000);
+
+test.each([undefined, '', 'false', 'TRUE', '1', ' true'])('switch %p: off, green, and nothing else is looked at, APPLY and a connection string included', (value) => {
+  const env: Record<string, string> = { ...ON, AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK };
+  delete env.PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER;
+  if (value !== undefined) env.PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER = value;
+  expect(run(env)).toEqual({ status: 0, stdout: line('off'), stderr: '' });
+});
+
+test.each([
+  ['no declared target', { AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK }, 'refused', 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME'],
+  ['no connection string', TARGET, 'refused', 'INVALID_POSTGRES_CONNECTION_STRING'],
+  ['another host', { ...TARGET, AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK, PPBF_EXPECTED_POSTGRES_HOSTNAME: 'ppbf-pg-staging.example' }, 'refused', 'POSTGRES_TARGET_MISMATCH'],
+  ['a database that does not answer', { ...TARGET, AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK }, 'failed', 'ECONNREFUSED'],
+] as Array<[string, Record<string, string>, string, string]>)('%s: red, one line, a code and no connection string', (_name, env, event, reason) => {
+  expect(run({ ...ON, ...env })).toEqual({ status: 1, stdout: '', stderr: line(event, reason) });
+});
+
+// The workflow's own step, run under bash with a stand-in `az` that answers what a Container App would.
+describe('knowledge-ladder-save.yml reads the switch from the target app', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/knowledge-ladder-save.yml'), 'utf8');
+  const [, step] = workflow.split('      - name: Read The Switch From The Target App\n');
+  const script = step.split('        run: |\n')[1].split(/\n(?! {10}|$)/m)[0].replace(/^ {10}/gm, '');
+  const setting = (entry: Record<string, string>) => JSON.stringify([{ name: 'PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER', ...entry }]);
+
+  function read(answer: string, exit = 0) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ppbf-ladder-switch-'));
+    try {
+      fs.writeFileSync(path.join(folder, 'az'), `#!/bin/sh\nprintf '%s' "$ANSWER"\nexit ${exit}\n`, { mode: 0o755 });
+      const output = path.join(folder, 'output');
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', script], {
+        encoding: 'utf8',
+        env: {
+          NODE_ENV: 'test', PATH: `${folder}:${path.dirname(process.execPath)}:${process.env.PATH ?? ''}`, ANSWER: answer, GITHUB_OUTPUT: output,
+          CONTAINER_APP_NAME: 'app-fixture', RESOURCE_GROUP: 'rg-fixture',
+        },
+      });
+      return { status: result.status, output: fs.existsSync(output) ? fs.readFileSync(output, 'utf8').trim() : '' };
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  test.each([
+    ['exactly true', setting({ value: 'true' }), 'on=true'],
+    ['false', setting({ value: 'false' }), 'on=false'],
+    ['another case', setting({ value: 'True' }), 'on=false'],
+    ['no value', setting({}), 'on=false'],
+    ['not set', '[]', 'on=false'],
+    ['no settings at all', 'null', 'on=false'],
+  ])('%s', (_name, answer, output) => {
+    expect(read(answer)).toEqual({ status: 0, output });
+  });
+
+  test('a setting held as a secret, an answer that is not JSON, or a failed query: red, never a guess', () => {
+    expect(read(setting({ secretRef: 'a-secret' }))).toEqual({ status: 1, output: '' });
+    expect(read('not json')).toEqual({ status: 1, output: '' });
+    expect(read(setting({ value: 'true' }), 3).status).not.toBe(0);
+    expect(read(setting({ value: 'true' }), 3).output).toBe('');
+  });
+
+  test('switch off: no step that reaches the database runs', () => {
+    for (const name of ['Resolve Database Connection', 'Check The Database Is Reachable From This Runner']) {
+      expect(workflow).toContain(`      - name: ${name}\n        if: steps.switch.outputs.on == 'true'\n`);
+    }
+  });
+});
