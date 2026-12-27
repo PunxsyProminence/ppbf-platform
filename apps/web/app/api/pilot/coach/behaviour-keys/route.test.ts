@@ -149,6 +149,21 @@ test.each([
   expect([answer.status, (await answer.json()).error]).toEqual([status, refusal.message]);
 });
 
+test('a name already retired is answered as it stands: 200, and nothing is written', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockRetire.mockImplementation(jest.requireActual('@/src/server/pilot/behaviourObservations').retireBehaviourKey);
+  const statements: string[] = [];
+  mockTransaction.mockImplementation((work: (client: unknown) => unknown) => work({
+    query: async (sql: string) => {
+      statements.push(sql);
+      return { rows: [{ behaviour_key: 'k_one', status: 'retired' }] };
+    },
+  }));
+  const answer = await retireRequest({});
+  expect([answer.status, await answer.json()]).toEqual([200, { ok: true, key: { behaviour_key: 'k_one', status: 'retired' } }]);
+  expect(statements.filter((sql) => /^\s*(update|insert)/i.test(sql))).toEqual([]);
+});
+
 test('a direction is not set on a retired name: 409, and nothing is written', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({}));
   mockSet.mockImplementation(jest.requireActual('@/src/server/pilot/behaviourObservations').setBehaviourKeyDirection);

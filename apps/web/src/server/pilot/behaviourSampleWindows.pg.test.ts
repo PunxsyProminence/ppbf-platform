@@ -690,7 +690,7 @@ describe('retiring a name against its windows (SIA-01)', () => {
     expect(await state(key)).toEqual({ status: 'active', open: 1 });
     await closeOpenWindowsOf(ATHLETE, key);
     expect(await retire(key)).toMatchObject({ status: 'retired' });
-    await expect(joinOrOpen({ behaviourKey: key })).rejects.toThrow('not on the active list');
+    await expect(joinOrOpen({ behaviourKey: key })).rejects.toThrow('That behaviour name is not on the active list.');
   });
 
   test('a window left open on a session that has ended does not hold the name', async () => {
@@ -749,7 +749,7 @@ describe('retiring a name against its windows (SIA-01)', () => {
     }
     expect(queued).toEqual([true, true]);
     await retiring;
-    await expect(opening).rejects.toThrow('not on the active list');
+    await expect(opening).rejects.toThrow('That behaviour name is not on the active list.');
     expect(await state(key)).toEqual({ status: 'retired', open: 0 });
   });
 });

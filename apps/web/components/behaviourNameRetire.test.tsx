@@ -158,3 +158,52 @@ test('a coach with no live session of their own is offered no retire, as they ar
   await press(/Join on/);
   expect(screen.queryByRole('button', { name: /^Retire this name/ })).toBeNull();
 });
+
+test('while it is saving, no window is opened on the old list; a confirm left open waits on another save', async () => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  await showList();
+  await retireIt();
+  expect(screen.getByRole('button', { name: 'Open the window' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Retire this name/ })).toBeDisabled();
+  await act(async () => { answer(respond({ ok: false, error: 'No.' }, 400)); });
+  expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
+
+  await press(/^Retire this name/);
+  await press('Add a behaviour name');
+  await act(async () => { fireEvent.submit(screen.getByRole('form', { name: 'Add a behaviour name' })); });
+  expect(screen.getByRole('button', { name: 'Yes, retire it' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Keep it' })).toBeDisabled();
+});
+
+test.each([[401], [403], [404], [409]])('a %i refusal reads the list again', async (status) => {
+  serve({ save: () => respond({ ok: false, error: 'No.' }, status) });
+  await showList();
+  await retireIt();
+  expect(listReads).toBe(2);
+});
+
+test('the panel hidden while a retire is out: its answer is dropped, and an open list is read again', async () => {
+  let answer: (response: Response) => void = () => {};
+  serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });
+  await showList();
+  await retireIt();
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  const before = listReads;
+  await act(async () => { answer(respond({ ok: true, key: { ...DROP, status: 'retired' } })); });
+  expect(listReads).toBe(before + 1);
+  expect(screen.queryByText('Retired: Drops the lead hand')).toBeNull();
+});
+
+test('a direction saved on a name retired meanwhile: the panel says so after the name has left the picker', async () => {
+  serve({
+    save: () => respond({ ok: false, error: 'That behaviour name is retired.' }, 409),
+    reread: () => respond({ ok: true, keys: [{ ...DROP, status: 'retired' }, STEP], skillCodes: ['SK-JAB-01'] }),
+  });
+  await showList();
+  await act(async () => { fireEvent.change(screen.getByLabelText(/^Better when it shows \(Drops/), { target: { value: 'increase' } }); });
+  await press('Change it');
+  expect(offered()).toEqual(['k_step']);
+  expect(screen.getByText('Not saved: That behaviour name is retired.')).toBeInTheDocument();
+});

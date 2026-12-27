@@ -496,7 +496,7 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
               {/* Only for a name the read gave a direction, or a null, for: an answer without the field says nothing. */}
               {asksDirection ? (
                 <BehaviourNameDirection key={asksDirection.behaviour_key} name={asksDirection} shownAs={shownName(asksDirection)} unconfirmed={unconfirmed}
-                  busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} onUncertain={doubtNames} onReadAgain={readNamesAgain} />
+                  busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} onUncertain={doubtNames} onReadAgain={readNamesAgain} onRetiredElsewhere={setMessage} />
               ) : runId !== undefined && unconfirmed ? (
                 <div className="space-y-[var(--s2)]">
                   <p>The list of behaviour names may be out of date.</p>

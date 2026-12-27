@@ -142,7 +142,7 @@ export async function openBehaviourWindow(input: {
       await reportPlaceFor(client, {
         organizationId: input.organizationId, athleteId: input.athleteId, session: { runId: input.runId }, context: input.context,
       });
-      // The name's row, held for share until the window commits (the last lock taken here): a retire
+      // The name's row, held for share until the window commits: a retire
       // waits for this open and then sees its window, or this open waits and finds the name retired. The
       // table's guard reads the status without a lock, and a join never reaches it.
       const name = await client.query<{ status: string }>(
