@@ -112,9 +112,13 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
           <p id={warningId}>{`Retire ${shownAs(name)} for the whole gym? No new window, tap or report can be filed under it, and filed reports cannot be corrected. Reports already filed are kept. Test plans that name it stay active and can still be started, but get no new reports on it. This cannot be undone. Adding the same words again makes a new name with no reports.`}</p>
           <div className="flex flex-wrap gap-[var(--s4)]">
             <button type="button" className="btn btn--tap" disabled={busy} aria-busy={busy} aria-describedby={warningId}
-              onClick={() => void retire(name.behaviour_key, shownAs(name))}>Yes, retire it</button>
+              onClick={() => void retire(name.behaviour_key, shownAs(name))}>
+              Yes, retire it<span className="sr-only">{` (${shownAs(name)})`}</span>
+            </button>
             <button ref={keepButton} type="button" className="btn btn--tap btn--ghost" disabled={busy} aria-describedby={warningId}
-              onClick={() => { focusNext.current = 'trigger'; setAsking(''); }}>Keep it</button>
+              onClick={() => { focusNext.current = 'trigger'; setAsking(''); }}>
+              Keep it<span className="sr-only">{` (${shownAs(name)})`}</span>
+            </button>
           </div>
         </div>
       ) : null}

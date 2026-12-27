@@ -54,7 +54,7 @@ const offered = () => Array.from((picker() as HTMLSelectElement).options).map((o
 const pick = (value: string) => act(async () => { fireEvent.change(picker(), { target: { value } }); });
 const retireIt = async () => {
   await press(/^Retire this name/);
-  await press('Yes, retire it');
+  await press(/^Yes, retire it/);
 };
 async function showList(runId: string | undefined = 'run-1') {
   await act(async () => { render(<BehaviourSampleWindow runId={runId} athleteId="ath-1" athleteName="Ada Reyes" />); });
@@ -66,8 +66,8 @@ test('asked twice: the question names the name and what stops, and only the yes 
   await showList();
   await press('Retire this name (Drops the lead hand (SK-JAB-01))');
   expect(screen.getByText('Retire Drops the lead hand (SK-JAB-01) for the whole gym? No new window, tap or report can be filed under it, and filed reports cannot be corrected. Reports already filed are kept. Test plans that name it stay active and can still be started, but get no new reports on it. This cannot be undone. Adding the same words again makes a new name with no reports.')).toBeInTheDocument();
-  await press('Keep it');
-  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+  await press(/^Keep it/);
+  expect(screen.queryByRole('button', { name: /^Yes, retire it/ })).toBeNull();
   expect(sent).toEqual([]);
 });
 
@@ -76,9 +76,9 @@ test('the question is about one name: picking another puts it away, and picking 
   await showList();
   await press(/^Retire this name/);
   await pick('k_step');
-  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Yes, retire it/ })).toBeNull();
   await pick('k_drop');
-  expect(screen.queryByRole('button', { name: 'Yes, retire it' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Yes, retire it/ })).toBeNull();
 });
 
 test('retired: it leaves the picker, the other name is picked, and the panel says which went', async () => {
@@ -146,11 +146,12 @@ test('the keyboard keeps its place: asked, focus is on Keep it with the warning 
   await showList();
   await press(/^Retire this name/);
   const warning = screen.getByText(/^Retire Drops the lead hand/);
-  expect(document.activeElement).toBe(button('Keep it'));
-  for (const described of [button('Keep it'), button('Yes, retire it'), screen.getByRole('group', { name: 'Retire this name' })]) {
+  expect(document.activeElement).toBe(button('Keep it (Drops the lead hand (SK-JAB-01))'));
+  expect(button('Yes, retire it (Drops the lead hand (SK-JAB-01))')).toBeInTheDocument();
+  for (const described of [button(/^Keep it/), button(/^Yes, retire it/), screen.getByRole('group', { name: 'Retire this name' })]) {
     expect(described).toHaveAccessibleDescription(warning.textContent!);
   }
-  await press('Keep it');
+  await press(/^Keep it/);
   expect(document.activeElement).toBe(button(/^Retire this name/));
 });
 
@@ -226,8 +227,8 @@ test('while it is saving, no window is opened on the old list; a confirm left op
   await press(/^Retire this name/);
   await press('Add a behaviour name');
   await act(async () => { fireEvent.submit(screen.getByRole('form', { name: 'Add a behaviour name' })); });
-  expect(screen.getByRole('button', { name: 'Yes, retire it' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Keep it' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Yes, retire it/ })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Keep it/ })).toBeDisabled();
 });
 
 test.each([[401], [403], [404], [409]])('a %i refusal reads the list again', async (status) => {
