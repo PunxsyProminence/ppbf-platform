@@ -391,12 +391,13 @@ describe('the migration and its runner', () => {
   });
 
   // Waiting for one table while holding another would block sign-ins, or deadlock with an athlete's delete.
-  test.each(['pilot.behaviour_observations', 'pilot.accounts', 'pilot.athletes', 'pilot.organizations', 'pilot.behaviour_keys'])(
+  const readerBlocks = ['pilot.behaviour_observations', 'pilot.behaviour_observations_drafts', 'pilot.behaviour_observations_draft_chances'];
+  test.each([...readerBlocks, 'pilot.accounts', 'pilot.athletes', 'pilot.organizations', 'pilot.behaviour_keys'])(
     'a busy %s is not waited for: tried again, then refused with nothing applied', async (table) => {
       const holder = await connect();
       try {
         await holder.query('begin');
-        await holder.query(`lock table ${table} in ${table === 'pilot.behaviour_observations' ? 'access share' : 'row exclusive'} mode`);
+        await holder.query(`lock table ${table} in ${readerBlocks.includes(table) ? 'access share' : 'row exclusive'} mode`);
         const started = Date.now();
         const error = await runner.applyMigrationWithRetry(db, migrationSql, { attempts: 2, delayMs: () => 1 }).then(() => null, (e: Error) => e);
         expect(error?.message).toMatch(/^BEHAVIOUR_DRAFTS_LOCK_BUSY: a lock was still held after 2 attempts; nothing was applied/);
@@ -812,7 +813,7 @@ describe('when the athlete goes', () => {
     expect((await refusal(tap(open, { athlete_id: token }))).code).toBe('23514');
   });
 
-  test('one clip drafted for two athletes: after one is purged, their draft shares nothing that says which clip it was', async () => {
+  test('one clip drafted for two athletes: after one is purged, their draft row shares only the listed columns', async () => {
     const [gone, stays] = ['ath-bd-pair-a', 'ath-bd-pair-b'];
     for (const athlete of [gone, stays]) {
       await db.query(

@@ -15,7 +15,7 @@
 -- reaches drafts); behaviour_observations.draft_id (outside the purge, an
 -- athlete's drafts go before their reports, and a key would refuse the delete).
 --
--- LOCKS, all taken first and none waited for: writes to organizations, accounts,
+-- LOCKS, taken before anything else and none waited for: writes to organizations, accounts,
 -- athletes and behaviour_keys (keys and a trigger), and everything on
 -- behaviour_observations (two nullable columns, no rewrite). If one is busy this
 -- fails at once with nothing applied, and the runner tries again; waiting for one
@@ -99,6 +99,9 @@ create table if not exists pilot.behaviour_observations_drafts (
     check (deidentified_at is null or athlete_id ~ '^anon_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 );
 
+-- On a re-run, the same rule for the two tables this file makes.
+lock table pilot.behaviour_observations_drafts in access exclusive mode nowait;
+
 -- A second draft of one clip would count the same punches twice.
 create unique index if not exists idx_behaviour_drafts_one_per_clip
   on pilot.behaviour_observations_drafts(organization_id, athlete_id, behaviour_key, clip_sha256)
@@ -120,6 +123,8 @@ create table if not exists pilot.behaviour_observations_draft_chances (
     check (start_ms >= 0 and middle_ms >= start_ms and end_ms >= middle_ms),
   constraint pilot_behaviour_draft_chances_reading_check check (reading in ('shown', 'not_shown', 'cannot_tell'))
 );
+
+lock table pilot.behaviour_observations_draft_chances in access exclusive mode nowait;
 
 -- Both null on a report made without a draft, both set on one made from a draft. No back-fill.
 alter table pilot.behaviour_observations add column if not exists draft_id uuid null;
