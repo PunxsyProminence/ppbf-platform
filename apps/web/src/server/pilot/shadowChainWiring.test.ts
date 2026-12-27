@@ -12,8 +12,9 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the knowledge page's ladder, SIA-03, #2993;
- * the colleague's Join list, SIA-18, #3067; and what the intervention ledger records, SIA-05 and SIA-19, #3072).
+ * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the nightly save of the knowledge ladder, SIA-02,
+ * #3097; the knowledge page's ladder, SIA-03, #2993; the colleague's Join list, SIA-18, #3067; and what the intervention
+ * ledger records, SIA-05 and SIA-19, #3072).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
@@ -191,19 +192,22 @@ describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () =
   });
 });
 
-describe('SIA-02: nothing calls the ladder writer', () => {
-  const route = '/api/pilot/coach/knowledge-ladder';
-  const viaRoute = () => naming([...CLIENT, ...sources(['scripts']), ...ROOT_FILES], route);
-  // Its one server caller is its own route; a job that called the writer directly would be a second.
-  const ownFiles = ['app/api/pilot/coach/knowledge-ladder/route.ts', 'src/server/pilot/knowledgeLadderWriter.ts'];
+// SIA-02, closed by #3097: a nightly job calls the writer. This case replaced the pair that looked for a
+// caller. It is still a scan; what the job saves is tested in knowledgeLadderSweep.pg.test.ts.
+describe('SIA-02: the nightly job calls the ladder writer', () => {
+  const sweep = 'src/server/pilot/knowledgeLadderSweep.ts';
+  const script = 'scripts/pilot-save-knowledge-ladder.ts';
 
-  test('SIA-02 today: no screen, script or root file names the writer\'s route, and only the route and the writer name the writer', () => {
-    expect(viaRoute()).toEqual([]);
-    expect(naming(SERVER, 'writePatternSnapshots')).toEqual(ownFiles);
-  });
-
-  test.failing('SIA-02: a screen or script names the writer\'s route, or a server job calls the writer', () => {
-    expect(viaRoute().length + calling(SERVER, 'writePatternSnapshots').filter((file) => !ownFiles.includes(file)).length).toBeGreaterThan(0);
+  test('SIA-02: the sweep and the route are the writer\'s two callers, the script is the sweep\'s, and a scheduled workflow runs the script', () => {
+    expect(calling(SERVER, 'writePatternSnapshots')).toEqual([
+      'app/api/pilot/coach/knowledge-ladder/route.ts', sweep, 'src/server/pilot/knowledgeLadderWriter.ts',
+    ]);
+    expect(calling(SERVER, 'runKnowledgeLadderSweep')).toEqual([script, sweep]);
+    const scripts = (JSON.parse(fs.readFileSync(path.join(WEB_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+    expect(scripts['pilot:save-knowledge-ladder']).toBe(`tsx ${script}`);
+    const workflow = fs.readFileSync(path.join(WEB_ROOT, '../../.github/workflows/knowledge-ladder-save.yml'), 'utf8');
+    expect(workflow).toMatch(/^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: '50 6 \* \* \*'$/m);
+    expect(workflow).toMatch(/^ {10}npm .*run pilot:save-knowledge-ladder /m);
   });
 });
 

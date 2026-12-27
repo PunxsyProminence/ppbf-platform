@@ -408,7 +408,7 @@ async function pairOf(behaviourKey: string) {
   return { pairedJudgments: pair.pairedJudgments, calibrated: pair.calibrated, recent: { pairedJudgments: pair.recent.pairedJudgments, observedAgreement: pair.recent.observedAgreement, kappa: pair.recent.kappa } };
 }
 
-// No screen, script or job sends this request (SIA-02): the test is the ladder writer's only caller.
+// No screen sends this request. The nightly job calls the same writer directly (SIA-02, knowledgeLadderSweep.pg.test.ts).
 const saveLadder = () => call('coach-a', postKnowledgeLadder, '/api/pilot/coach/knowledge-ladder', { athleteId: ATHLETE, behaviourKey: behaviour.main });
 const readProjection = (who: Who = 'coach-a') => call(who, postKnowledgeProjection, '/api/pilot/shadow/knowledge-projection', { limit: 10 });
 const snapshots = () => count('select count(*)::int as n from pilot.knowledge_ladder_snapshots where organization_id = $1', [ORG]);
