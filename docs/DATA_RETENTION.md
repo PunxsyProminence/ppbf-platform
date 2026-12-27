@@ -374,6 +374,11 @@ cleanup gives a window the same token as the child's reports, and the trigger
 `pilot_behaviour_observations_windows_follow_athlete` deletes any window still naming the athlete
 when the athlete row goes. A window holds no free text: its drill or block is an id of the gym's
 own, its context one of a fixed list, and its times are the database's.
+Pose drafts (`pilot.behaviour_observations_drafts`, ALGO-POSE-SLICE-2) take the same token, and the
+cleanup clears the draft's video id with it, because the audit log keeps rows that hold a video id
+beside the athlete's id. The clip's hash and the draft's chances stay; they name nobody. The trigger
+`pilot_behaviour_observations_drafts_follow_athlete` deletes any draft still naming the athlete, with
+its chances, when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,

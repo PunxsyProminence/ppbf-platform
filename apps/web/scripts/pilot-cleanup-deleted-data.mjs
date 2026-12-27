@@ -327,7 +327,7 @@ function emptyShadowCounts() {
     shadowFlaggedConversations: 0, shadowFlaggedMessagesDeleted: 0,
     shadowGymMessagesScrubbed: 0, shadowGymTitlesScrubbed: 0, shadowGymFeedbackScrubbed: 0,
     shadowGymFlagNotesScrubbed: 0, shadowGymResearchScrubbed: 0, shadowGymReviewSummariesScrubbed: 0,
-    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, shadowGymBehaviourNotesScrubbed: 0,
+    shadowEventsDeleted: 0, behaviourObservations: 0, behaviourObservationsWindows: 0, behaviourObservationsDrafts: 0, shadowGymBehaviourNotesScrubbed: 0,
     shadowGymBehaviourLabelsScrubbed: 0, shadowGymPainNotesScrubbed: 0, shadowTelemetryDeleted: 0,
     shadowGymPartnerNotesScrubbed: 0, shadowGymVoidReasonsScrubbed: 0,
     shadowGymSegmentNotesScrubbed: 0, shadowGymIncidentNotesScrubbed: 0,
@@ -1444,6 +1444,22 @@ async function deidentifyBehaviourObservationsWindows(client, tables, athlete, t
   return result.rowCount ?? 0;
 }
 
+/* THE CHILD'S POSE DRAFTS (pilot.behaviour_observations_drafts, ALGO-POSE-SLICE-2)
+   take the same token as their reports and windows. The video id goes too: the
+   audit log keeps rows that hold a video id beside the athlete's id, which would
+   name the person again. The chances name nobody and stay. Runs before the
+   athlete row goes, whose follow trigger deletes any draft still naming the child. */
+async function deidentifyBehaviourObservationsDrafts(client, tables, athlete, token) {
+  if (!tables.behaviourObservationsDrafts) return 0;
+  const result = await client.query(
+    `update pilot.behaviour_observations_drafts
+        set athlete_id = $3, video_session_id = null, deidentified_at = now()
+      where organization_id = $1 and athlete_id = $2`,
+    [athlete.organization_id, athlete.athlete_id, token],
+  );
+  return result.rowCount ?? 0;
+}
+
 /* The learning-loop tables admit a name scrub only as exactly what the purge's
    pattern makes of the text (their guards read pilot.name_scrub_pattern), so
    the pattern is set for the transaction around the scrub and cleared after:
@@ -1715,6 +1731,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const token = anonymousToken();
       const behaviourHere = await deidentifyBehaviourObservations(client, tables, athlete, token, knownNames);
       const windowsHere = await deidentifyBehaviourObservationsWindows(client, tables, athlete, token);
+      const draftsHere = await deidentifyBehaviourObservationsDrafts(client, tables, athlete, token);
       const removed = await client.query(
         'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
         key,
@@ -1738,6 +1755,7 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
       const shadowHere = emptyShadowCounts();
       shadowHere.behaviourObservations = behaviourHere;
       shadowHere.behaviourObservationsWindows = windowsHere;
+      shadowHere.behaviourObservationsDrafts = draftsHere;
       if (removed.rows.length > 0) {
         for (const login of linked.rows) {
           /* A retired athlete login keeps only what refusing its sign-in needs:
@@ -2353,6 +2371,7 @@ function shadowCountsFor(shadow, prefix, suffix) {
     [`${prefix}shadow_telemetry_events${suffix}`]: shadow.shadowTelemetryDeleted,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservations,
     [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_windows${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsWindows,
+    [`${prefix.replace('delete_', 'deidentify_')}behaviour_observations_drafts${suffix.replace('_deleted', '_deidentified')}`]: shadow.behaviourObservationsDrafts,
   };
 }
 
@@ -2453,6 +2472,7 @@ async function main() {
                          and column_name = 'deidentified_at') as "deidentifyKeys",
               to_regclass('pilot.behaviour_observations') is not null as "behaviourObservations",
               to_regclass('pilot.behaviour_observations_windows') is not null as "behaviourObservationsWindows",
+              to_regclass('pilot.behaviour_observations_drafts') is not null as "behaviourObservationsDrafts",
               exists (select 1 from information_schema.columns
                        where table_schema = 'pilot' and table_name = 'shadow_near_misses'
                          and column_name = 'athlete_note') as "painReportNotes",
