@@ -1,6 +1,6 @@
 # SHADOW lesson converter: how the approved lesson bar drives the lesson engine (design only)
 
-**Status: DESIGN. No code, no number ratified.** Build item 12 of the SHADOW algorithm queue (OD-2026-12-20-004, calls D4(b) and D26's converter). It proposes how a ratified lesson bar becomes the policies the engine reads, and proposes values, each with its source or an honest "no source", for the four engine fields no approved number covers. Under D2, verdict test C (`assessRulingC`) abstains until a v2 policy is approved and ratified, and ratification goes through the authenticated organization-admin route; this document performs neither. An AI call under OD-2026-12-20-003, to be checked by both review lanes and listed for Jason's end-of-build review.
+**Status: DESIGN, since built in `apps/web/src/server/pilot/lessonPolicyConverter.ts`; no number ratified. Where the two differ, the code is stricter and says so in its header.** Build item 12 of the SHADOW algorithm queue (OD-2026-12-20-004, calls D4(b) and D26's converter). It proposes how a ratified lesson bar becomes the policies the engine reads, and proposes values, each with its source or an honest "no source", for the four engine fields no approved number covers. Under D2, verdict test C (`assessRulingC`) abstains until a v2 policy is approved and ratified, and ratification goes through the authenticated organization-admin route; this document performs neither. An AI call under OD-2026-12-20-003, to be checked by both review lanes and listed for Jason's end-of-build review.
 
 Claim labels: OBSERVED (read in the file at origin/main `8d17c86a`, 2026-12-21), REPORTED (from a document I read but did not re-derive), INFERRED, UNVERIFIED.
 
@@ -27,12 +27,12 @@ One pure function, `convertLessonBar(ratified) -> { verdictPolicy, dualCriterion
 | `verdictPolicy.minimumBaselineObservations`, `.minimumTreatmentObservations`, `.significanceLevel` | `baselinePoints`, `afterPoints`, `effectRule.alpha` | D2: reuse 5, 5, 0.05 |
 | `verdictPolicy.minimumNonoverlap`, `.maximumBaselineTrend` | none | **no approved number.** D2: only from a simulation of the combined verdict (ties, autocorrelation, unequal phases, baseline trend; 5- and 6-or-more-point phases), reviewed independently, in a v2 bar. Not proposed here. |
 | `lessonPolicy.retentionWindowDays` | `delayedProbe.minimumHours / 24` (only when a whole multiple of 24; else abstain) | see 3a |
-| `lessonPolicy.minimumRetentionObservations` | `labels.likely_worked.delayedProbe` | see 3b |
+| `lessonPolicy.minimumRetentionObservations` | `labels.likely_worked.delayedProbe` | see 3b. Built: a stated count is refused when that flag is false (`RETENTION_COUNT_DISAGREES_WITH_DELAYED_PROBE`) |
 | `lessonPolicy.minimumTransferContexts` | none | see 3c |
 | `lessonPolicy.acceptedMatchStates` | none | see 3d |
 | delivery | `requireDeliveryRecorded` | the engine already requires it always; the converter keeps the three adherence words apart (section 4) |
 | labels, follow-ups, regression, recheck | `labels`, `followUpWeeks`, `regressionAfterConsecutive`, `regressionWhenEffectRuleFails`, `recheckAfterAbsenceDays` | not engine inputs; consumed by the knowledge-ladder step (D3) that names `improved_after`, `likely_worked`, `worked_replicated` (INFERRED: `lessons.ts` has no demonstration count) |
-| `requireSameObserversAndTiming` | the flag | no consumer found (UNVERIFIED); a v2 converter must either feed a check or the bar should drop the field |
+| `requireSameObserversAndTiming` | the flag | Built, on decision d1 (`SHADOW_LESSON_BAR_V2.md` section 6): whenever the engine compares before with after it checks that the same coaches recorded both, and the converter refuses a bar that waives it. "Timing" has no definition, so every compared lesson abstains (`SERIES_TIMING_UNDEFINED`) until one is approved, or the word is dropped from the bar, and the engine is changed to match |
 
 D4(a): suggestion outcomes share test C but not the behaviour-specific transfer and retention fields. As built, this converter serves the behaviour-lesson path only; suggestion (gap) outcomes get their own approved, separately scoped verdict policy from `gapOutcomeVerdictPolicy.ts` (OD-2026-12-23-001), and neither path supplies the other's values.
 
@@ -65,7 +65,7 @@ The states are `match`, `partial`, `miss`, `confounded` (`patterns/types.ts:535`
 
 ## 4. Delivery words (the converter's own job)
 
-The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under_delivered` all as "delivered". The converter keeps them apart for display: the label text for a lesson built on `under_delivered` or `delivered_with_deviations` says how it was delivered, with no new threshold and no change to the verdict. (`requireDeliveryRecorded: false` in a v2 bar would still not let an unrecorded delivery through the engine; the converter refuses a bar that sets it false until the engine is changed on purpose.)
+The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under_delivered` all as "delivered". The converter keeps them apart for display: the label text for a lesson built on `under_delivered` or `delivered_with_deviations` says how it was delivered, with no new threshold and no change to the verdict (built: `lessonLabelText`, which no screen shows yet). (`requireDeliveryRecorded: false` in a v2 bar would still not let an unrecorded delivery through the engine; the converter refuses a bar that sets it false until the engine is changed on purpose.)
 
 ## 5. What is not proposed here
 

@@ -43,6 +43,28 @@ import {
 const MILLISECONDS_PER_DAY = 86_400_000;
 
 /**
+ * Why a lesson is blocked: the ladder's shared codes, and three that only the
+ * lesson's two series raise (the approved bar's `requireSameObserversAndTiming`,
+ * W6; docs/current/SHADOW_LESSON_BAR_V2.md section 6). They are named here, not
+ * in types.ts, because the ladder writer hashes all of types.ts into the pattern
+ * engine's saved version (knowledgeLadderWriter.ts PATTERN_ENGINE_FINGERPRINTS),
+ * and a lesson's blocker does not change how a pattern is judged.
+ */
+export type LessonReasonCode =
+  | PatternReasonCode
+  /** The coaches who recorded before the lesson are not exactly those who recorded after it. */
+  | 'SERIES_OBSERVERS_DIFFER'
+  /** A reading in either series names no coach, so nobody can say it was the same one. */
+  | 'SERIES_OBSERVER_UNRECORDED'
+  /** The bar also asks for the same timing, and nothing defines that yet, so it cannot be shown to be met. */
+  | 'SERIES_TIMING_UNDEFINED';
+
+/** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
+export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEvaluation, 'blockers'> {
+  readonly blockers: readonly LessonReasonCode[];
+}
+
+/**
  * The intervention ledger's words for a delivery that happened
  * (pilot.intervention_executions.adherence; types.ts InterventionAdherence).
  * Anything else -- "not_delivered", "unknown", absent, or not a ledger word at
@@ -243,6 +265,42 @@ function admitOutcome(
   return outcome;
 }
 
+/**
+ * The same coaches before and after, or the lesson abstains. Read from the
+ * readings that make up the two series, BEFORE one attempt's readings are
+ * merged, so both coaches of a double-coded attempt count, even where they
+ * disagreed. A film or model reading names no coach, whatever id it carries,
+ * as in lessonCalibration.ts. A side with no readings has no coaches, so it
+ * differs from one that has some.
+ *
+ * FOR THE ITEM THAT APPLIES lessonCalibration.ts's VERDICTS: pass the readings
+ * left in the two series after the verdicts, so a coach whose readings do not
+ * count is not in the set.
+ */
+function seriesObserverBlockers(
+  before: readonly BehaviourObservation[],
+  after: readonly BehaviourObservation[],
+): LessonReasonCode[] {
+  const blockers: LessonReasonCode[] = [];
+  const named = (reading: BehaviourObservation): boolean => (
+    reading.interpretation === 'human_observed'
+    && typeof reading.observerAccountId === 'string' && reading.observerAccountId.trim().length > 0
+  );
+  if (![...before, ...after].every(named)) blockers.push('SERIES_OBSERVER_UNRECORDED');
+  const coachesOf = (readings: readonly BehaviourObservation[]) => (
+    new Set(readings.filter(named).map((reading) => reading.observerAccountId))
+  );
+  const coachesBefore = coachesOf(before);
+  const coachesAfter = coachesOf(after);
+  if (
+    [...coachesBefore].some((coach) => !coachesAfter.has(coach))
+    || [...coachesAfter].some((coach) => !coachesBefore.has(coach))
+  ) {
+    blockers.push('SERIES_OBSERVERS_DIFFER');
+  }
+  return blockers;
+}
+
 function isImprovement(observation: BehaviourObservation): boolean {
   // Improvement is an actively-recorded counterexample: a coach noting the
   // athlete did the right thing where the pattern predicted they would not.
@@ -368,7 +426,7 @@ export interface EvaluateAthleteLessonInput {
 
 export function evaluateValidatedAthleteLesson(
   input: EvaluateAthleteLessonInput,
-): ValidatedAthleteLessonEvaluation {
+): AthleteLessonEvaluation {
   assertAthleteLessonPolicy(input.policy);
 
   const { policy } = input;
@@ -376,7 +434,7 @@ export function evaluateValidatedAthleteLesson(
   if (typeof asOf !== 'string' || !Number.isFinite(Date.parse(asOf))) {
     throw new TypeError('evaluateValidatedAthleteLesson requires a valid asOf timestamp.');
   }
-  const blockers: PatternReasonCode[] = [];
+  const blockers: LessonReasonCode[] = [];
   const warnings: PatternReasonCode[] = [];
 
   const emptyTransfer: TransferEvidenceSummary = Object.freeze({
@@ -676,6 +734,15 @@ export function evaluateValidatedAthleteLesson(
         });
         const before = oneSide(preAdmission.admitted);
         const after = oneSide(postAdmission.admitted);
+        // Checked on every comparison (without one the lesson is already
+        // blocked); the converter refuses a bar that waives it.
+        blockers.push(...seriesObserverBlockers(before, after));
+        // The other half of the same bar field. Until an approved rule says
+        // what "the same timing" means, no lesson can be shown to meet it (App
+        // Overwatch, #3013 comment 8116659548), so every comparison abstains.
+        // The item that defines it restores the eligible-lesson assertions in
+        // lessonsSingleCase.test.ts.
+        blockers.push('SERIES_TIMING_UNDEFINED');
         const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
         const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
         // Ruling C (OD-2026-12-20-001): the lesson's single-case result is
@@ -739,7 +806,7 @@ export function evaluateValidatedAthleteLesson(
  * the two stages together.
  */
 export function assertLessonIsNotMethodology(
-  lesson: ValidatedAthleteLessonEvaluation,
+  lesson: AthleteLessonEvaluation,
 ): never {
   throw new Error(
     `Validated athlete lesson ${lesson.lessonKey} is scoped to athlete ${lesson.athleteId} and cannot be `
