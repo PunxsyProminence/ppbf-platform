@@ -81,6 +81,11 @@ def test_a_between_variance_of_exactly_0_gives_no_k():
     assert run_e.variances([5, 5, 5], [1, 0, 0])[1] == 0 and run_e.moments([5, 5, 5], [1, 0, 0]) == math.inf
 
 
+def test_one_athlete_is_refused():
+    with pytest.raises(ValueError, match="two athletes or more"):
+        run_e.moments([4], [2])
+
+
 def test_no_spread_gives_no_k():
     assert run_e.variances([4, 4], [2, 2])[1] < 0
     assert run_e.moments([4, 4], [2, 2]) == run_e.likelihood([4, 4], [2, 2]) == math.inf
@@ -134,6 +139,19 @@ def test_the_scorer_is_the_apps_answer_over_the_whole_domain():
                     run_e.check_against_the_twin(k, rate, p, n, hits)
     mean, held = run_e.score(4, 0.25, 0.4, 6, 3)
     assert mean == 0.4 and held and not run_e.score(4, 0.25, 0.95, 6, 3)[1] and not run_e.score(4, 0.25, 0.01, 6, 3)[1]
+
+
+def test_an_interval_holds_a_rate_only_if_the_apps_interval_does():
+    a, b = 0.1 * 0.1, 0.1 * 0.9 + 5  # the case of review 8124552427 on #3110: K 0.1, gym rate 0.1, 0 hits of 5
+    ends = recurrence.beta_credible_interval(a, b, 0.9)
+    assert ends["lower"] > 1e-14 and 0.05 < recurrence.regularized_incomplete_beta(a, b, 1e-14) < 0.95
+    assert run_e.score(0.1, 0.1, 1e-14, 5, 0)[1] is False
+    for k, rate, n, hits in itertools.product((0.1, 1, 20, 500), (1 / 1600, 0.2, 0.8), (2, 8, 30), (0, 1, 2)):
+        ends = recurrence.beta_credible_interval(k * rate + hits, k * (1 - rate) + n - hits, 0.9)
+        for end in (ends["lower"], ends["upper"]):
+            for p in (0, 1, end, end - 1e-15, end + 1e-15, end - 1e-12, end + 1e-12, end * (1 - 1e-9), end * (1 + 1e-9), 1e-300, 1 - 1e-15):
+                if 0 <= p <= 1:
+                    assert run_e.score(k, rate, p, n, hits)[1] == (ends["lower"] <= p <= ends["upper"]), (k, rate, n, hits, p)
 
 
 def test_the_check_stops_when_the_scorer_differs(monkeypatch):
@@ -455,7 +473,7 @@ def test_a_run_and_a_benchmark_pin_the_code_and_use_the_processes_asked_for(monk
     monkeypatch.setattr(run_e, "benchmark", lambda *args: asked.append(args) or [])
     for command in (["explore", "--processes", "3"], ["benchmark", "--processes", "1,6"]):
         item8e.main(["--tiny", "--out", str(tmp_path), *command])
-    assert asked == ["pins", 3, "pins", ([1, 6], 2026122720, 2000, 2)]
+    assert asked == ["pins", 3, "pins", ([1, 6], 2026122723, 20, 10, run_e.TINY_GRID)]
     for name in ("exploration", "benchmark"):
         assert json.loads((tmp_path / f"{name}.json").read_text())["pins"]["head"] == "pinned"
 
@@ -482,6 +500,9 @@ def test_the_benchmark_projects_the_whole_of_explore(monkeypatch):
     # 20 gyms in 3 s on 2 processes; 720 cells of 1,000 gyms.
     assert run_e.benchmark([2], 1, 1000, 10) == [{"processes": 2, "projected_minutes": 720 * 1000 * 3 / 20 / 60}]
     assert cells == [c for c in run_e.cells() if c["k"] == 5 and c["rate"] == 0.5] and len(cells) == 40
+    cells.clear()
+    run_e.benchmark([2], 1, 1000, 10, run_e.TINY_GRID)
+    assert len(cells) == 8 and not any(c in run_e.cells() for c in cells)
 
 
 def test_a_trial_never_writes_among_the_real_results(tmp_path):

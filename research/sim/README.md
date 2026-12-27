@@ -348,7 +348,8 @@ python -I research/sim/item8e.py confirm --processes 12   # once, after selectio
 python -I research/sim/item8e.py report
 ```
 
-Seeds, cells, the rule and the policies it covers were fixed before any run in `results/item8e/PREREGISTRATION.md`.
+Seeds, cells, the rule and the policies it covers are in `results/item8e/PREREGISTRATION.md`, settled before the
+exploration and the hold-out. It also says what an early trial run showed.
 
 **For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
 command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has

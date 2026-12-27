@@ -1,4 +1,4 @@
-# Item 8e pre-registration: can a gym's own records tell K? (to be merged before any run)
+# Item 8e pre-registration: can a gym's own records tell K? (to be merged before the exploration)
 
 Synthetic data only. This run may name the better of two ways to estimate K. It **switches nothing on** and sets no
 app threshold. It is run (e) of the simulation plan, "Buhlmann k recovery".
@@ -68,13 +68,13 @@ look alike, K is infinite, and the full weight is on the gym's rate (scored here
 
 **Name and sources.** The R package actuar 3.3-7 has this estimator under two names, "Bühlmann-Gisler" and "Ohlsson".
 They differ in models with more levels; in a model with one level, as here, "these estimators are equivalent"
-(`man/cm.Rd:189-190`), and `R/cm.R:133-134` turns both into the same "unbiased" one. Its formulas are at
-`R/bstraub.R:53` (within) and `:102-108` (between), and at `:75-84` a between of 0 or less gives no weight to the
-athlete's own record, as here (`vignettes/credibility.Rnw:242-252`). App Overwatch's review 8124540037 on #3110 opened
-these files and got the same numbers on 3,000 random gyms, except that rounding could turn a between of exactly 0 into
-a huge K; the code now uses exact fractions. This lane has not opened them. The papers, as the package lists them
-(comment 8097402462 on issue 3013), opened by nobody here: Bühlmann, "Experience rating and credibility", 1969, ASTIN
-Bulletin 5, 157-165; Bühlmann and Straub, 1970, Bulletin of the Swiss Association of Actuaries 70, 111-133.
+(`man/cm.Rd:189-190`, `vignettes/credibility.Rnw:242-252`), and `R/cm.R:133-134` turns both into the same "unbiased"
+one. Its formulas are at `R/bstraub.R:53` (within) and `:102-108` (between), and at `:75-84` a between of 0 or less
+gives no weight to the athlete's own record, as here. App Overwatch's review 8124540037 on #3110 opened these files
+and got the same numbers on 3,000 random gyms, except that rounding could turn a between of exactly 0 into a huge K;
+the code now uses exact fractions. This lane has not opened them. The papers, as the package lists them (comment
+8097402462 on issue 3013), opened by nobody here: Bühlmann, "Experience rating and credibility", 1969, ASTIN Bulletin
+5, 157-165; Bühlmann and Straub, 1970, Bulletin of the Swiss Association of Actuaries 70, 111-133.
 
 ## Measures
 
@@ -115,15 +115,15 @@ it holds every cell of its run once and no other, with all its gyms and counts t
   accurate.
 - **Below a pseudo-count of about 0.002 the app's interval has no width** for an athlete with no hits, or with no
   misses, because the app looks for its ends to 1e-12 only. That is a corner of this domain, reached with a very small
-  K and a gym rate near 0 or 1, and such an interval must not be read as an answer. The scorer does not use the ends:
-  it asks whether the mass below the true rate is between 5% and 95%, which can differ from the app's ends only for
-  true rates within about 1e-9 of 0 or 1.
+  K and a gym rate near 0 or 1, and such an interval must not be read as an answer. It is scored as the app gives it,
+  so there it holds almost no true rate and counts as a miss.
 - **The sequential test is fixed**: null rate 0.2, alternative 0.6, false promotion 0.05, missed pattern 0.2. The tie
   band is proven for the policies of #3107's grid, not for any decimal (review 8121227199, F-04). This run reads no
   verdict; and a test shows for this one policy, over every count up to 30 chances, that none is within 0.001 of a
   boundary, so the band changes no answer here.
-- The scorer uses the app's formulas directly and is compared with the twin on 5 athletes of the first scored gym in
-  every 100 gyms.
+- An interval is counted as holding the true rate only if the app's own interval does. The scorer decides that from
+  the posterior mass below the true rate, and works out the interval itself when the true rate is close to an end. It
+  is compared with the twin on 5 athletes of the first scored gym in every 100 gyms.
 
 A result says nothing about policies outside this.
 
@@ -164,8 +164,13 @@ Each needs two AI reviewers to agree. Their answers are in the pull request that
 
 ## Changed since the approved plan (comment 8097215045 on issue 3013)
 
-Before any run: the rule reads part 1 only, and the hold-out runs only that part; an exact tie goes to `moments`;
-"recoverable" is asked at every K and rate, not on average, and per estimator; gyms with only hits or misses count
-against both estimators and are left out of errors and coverage; the athletes' own share and the gym's share stand
-beside the errors; trials have their own seed, 2026122723; estimates are held to 0.1-500 for scoring; and the policy
-domain above was added after #3107's review.
+All settled before the exploration and the hold-out: the rule reads part 1 only, and the hold-out runs only that part;
+an exact tie goes to `moments`; "recoverable" is asked at every K and rate, not on average; gyms with only hits or
+misses count against both estimators and are left out of errors and coverage; the athletes' own share and the gym's
+share stand beside the errors; trials have their own seed, 2026122723; estimates are held to 0.1-500 for scoring; and
+the policy domain above was added after #3107's review.
+
+These were in the first committed version (`33a2a88c`), before the trial run described at the top. Since that run,
+reviews have led to these changes in what is computed: trials use other cells; "recoverable" is judged for each
+estimator; the moment estimates are exact fractions; and an interval is scored by the app's own ends. None of them
+came from the trial's numbers.

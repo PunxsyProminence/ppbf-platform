@@ -90,6 +90,8 @@ def variances(n: list, hits: list) -> tuple:
     between = (sum n_i (X_i - X)^2 - (athletes - 1) within) / (N - sum n_i^2 / N), which can come out negative.
     Whole numbers, so a between of exactly 0 is 0 and not a rounding error above it. Needs two athletes or more.
     """
+    if len(n) < 2:
+        raise ValueError("The moment estimates need two athletes or more.")
     total, common = sum(n), math.lcm(*n)
     free = total - len(n)
     inside = sum(h * (m - h) * (common // m) for m, h in zip(n, hits))
@@ -163,15 +165,19 @@ def likelihood(n: list, hits: list) -> float:
 
 
 def score(k: float, rate: float, p: float, n: int, hits: int) -> tuple:
-    """(the app's posterior mean, whether its credible interval holds the true rate ``p``) for one athlete.
+    """(the app's posterior mean, whether the app's credible interval holds the true rate ``p``) for one athlete.
 
     The interval holds ``p`` when the posterior mass below ``p`` is between its two tails; that takes one incomplete
-    beta where finding both ends takes about 80. The app finds the ends to 1e-12 only, so the two can differ for true
-    rates that close to 0 or 1.
+    beta where finding both ends takes about 80. The app finds its ends to 1e-12, so close to an end, which near a rate
+    of 0 or 1 can be a wide range of mass, the interval itself is asked.
     """
     a, b = k * rate + hits, k * (1 - rate) + (n - hits)
     tail = (1 - MASS) / 2
-    return a / (a + b), tail <= recurrence.regularized_incomplete_beta(a, b, p) <= 1 - tail
+    below = recurrence.regularized_incomplete_beta(a, b, p)
+    if min(p, 1 - p) * min(abs(below - tail), abs(below - (1 - tail))) < 1e-10:
+        ends = recurrence.beta_credible_interval(a, b, MASS)
+        return a / (a + b), ends["lower"] <= p <= ends["upper"]
+    return a / (a + b), tail < below < 1 - tail
 
 
 def policy(k: float, rate: float) -> dict:
@@ -188,7 +194,7 @@ def check_against_the_twin(k: float, rate: float, p: float, n: int, hits: int) -
     twin = recurrence.assess_recurrence({"trials": n, "occurrences": hits}, policy(k, rate))
     low, high = twin["credibleInterval"]["lower"], twin["credibleInterval"]["upper"]
     mean, held = score(k, rate, p, n, hits)
-    if abs(mean - twin["posteriorMean"]) > 1e-12 or (held != (low <= p <= high) and min(abs(p - low), abs(p - high)) > 1e-9):
+    if abs(mean - twin["posteriorMean"]) > 1e-12 or held != (low <= p <= high):
         raise AssertionError(f"the scorer differs from the twin at K {k}, rate {rate}, {hits} of {n}")
 
 
@@ -259,15 +265,16 @@ def run_tasks(tasks: list, processes: int) -> list:
     return [results[key] for key in sorted(results)]
 
 
-def benchmark(process_counts: list, master_seed: int, gyms: int, chunk: int) -> list:
+def benchmark(process_counts: list, master_seed: int, gyms: int, chunk: int, grid: dict = GRID) -> list:
     """The projected minutes of ``explore`` (``confirm`` runs half as many cells) at each process count. No rate is reported."""
     rows = []
-    sample = [c for c in cells() if (c["k"], c["rate"]) == (5, 0.5)]  # each stands for the 18 cells of its shape and size
+    middle = [grid[f][(len(grid[f]) - 1) // 2] for f in ("ks", "rates")]  # K 5, rate 0.5: each cell stands for 18
+    sample = [c for c in cells(grid) if [c["k"], c["rate"]] == middle]
     for processes in process_counts:
         seconds = 0.0
         for cell in sample:
             started = time.perf_counter()
             run_tasks([(cell, master_seed, "benchmark", i, chunk) for i in range(processes)], processes)
-            seconds += (time.perf_counter() - started) / (processes * chunk) * gyms * len(cells()) / len(sample)
+            seconds += (time.perf_counter() - started) / (processes * chunk) * gyms * len(cells(grid)) / len(sample)
         rows.append({"processes": processes, "projected_minutes": round(seconds / 60, 1)})
     return rows

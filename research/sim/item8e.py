@@ -107,11 +107,12 @@ def main(argv=None) -> None:
         for name in ("exploration.json", *(["selection.json"] if args.command == "confirm" else [])):
             item8c.require_committed(f"research/sim/results/item8e/{name}")
     if args.command == "benchmark":
-        meta = {"item": "8e", "pins": pins(), "master_seed": SEEDS["benchmark"]}
-        rows = run_e.benchmark(args.processes, SEEDS["benchmark"], GYMS, 2 if args.tiny else CHUNK)
+        p = plan("benchmark", args.tiny)
+        meta = {"item": "8e", "pins": pins(), "master_seed": p["master_seed"]}
+        rows = run_e.benchmark(args.processes, p["master_seed"], p["gyms"], p["chunk_gyms"], p["grid"])
         item8a._write(args.out, "benchmark.json", meta, rows)
         for row in rows:
-            print(f"{row['processes']} processes: the full grid would take about {row['projected_minutes']} minutes")
+            print(f"{row['processes']} processes: explore would take about {row['projected_minutes']} minutes")
     elif args.command == "explore":
         run("exploration", args)
     elif args.command == "select":
