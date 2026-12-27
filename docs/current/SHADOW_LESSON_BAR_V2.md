@@ -194,7 +194,7 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 
 **Limits of the timing rule:**
 - It is INFERRED, an AI call listed for the owner's end-of-build review. It is a PPBF decision informed by that standard, not a test the standard prescribes.
-- It shows the two sides are centred in each other's observed window. It does not show equal spreads of times, or equal conditions inside a session.
+- It shows that each side's median falls within the other's observed window. It does not show equal spreads of times, or equal conditions inside a session.
 - A wide baseline can pass a narrow time after it only if its own median falls inside that narrow time.
 - An attempt two coaches disagreed on adds nothing to either rate, but its clock times still count here.
 - Classes that cross noon always abstain, which is the safe direction.
