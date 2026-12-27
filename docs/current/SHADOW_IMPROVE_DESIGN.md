@@ -86,7 +86,7 @@ Each kind is shown under its own name. They are never added into one score.
 | **Supported improvement** | Ruling C on a gap (`pilot/gapOutcome.ts:214`), later a lesson label | "Both checks met their bar" | What caused it, or that it will last |
 | **Readings before and after** | The same readings, listed | The numbers and dates | Anything more, until section 8 passes |
 | **Tier change, with the behaviour's direction** | Tier with stored direction. For `increase`, a tier reached. For `decrease`, a tier lost because the latest chances were misses | The tier and its facts: "Established: shown in 14 of 15 chances", or "No longer established: the latest 2 chances were misses" (invented numbers) | "Better", from two misses alone. Anything, with no direction stored. A tier is also lost when evidence gets old or a coach pair stops counting; neither is improvement |
-| **Holding elsewhere** | A reading in a setting other than the one trained: the report's setting against the execution's `trained_task_context_key` | "Also seen in …, on this date" (or "Also absent in …" for `decrease`), only when all four hold: both settings are known and differ; the reading is on the second to the seventh gym day after the last delivered session. The approved lesson bar's later check is 24 hours to 7 days (`pilot/learningPolicyApprovedV1.ts:70`), and sessions are stored by day, so the next day may be too soon; the behaviour has a stored direction; and the reading shows the wanted side of it (the behaviour shown for `increase`, a chance without it for `decrease`) | Anything else is "not known", and counts as "settings not known" in section 5's guard. One such reading is not a lesson: transfer and retention are judged by the lesson path (`pilot/patterns/lessons.ts:9-16`) |
+| **Holding elsewhere** | A reading in a setting other than the one trained: the report's setting against the execution's `trained_task_context_key` | "Also seen in …, on this date" (or "Also absent in …" for `decrease`), only when all four hold: both settings are known and differ; the reading is on the second to the seventh gym day after the last delivered session; the behaviour has a stored direction; and the reading shows the wanted side of it (the behaviour shown for `increase`, a chance without it for `decrease`). The days follow the approved lesson bar's later check, 24 hours to 7 days (`pilot/learningPolicyApprovedV1.ts:70`); sessions are stored by day, so the next day may be too soon | Anything else is "not known", and counts as "settings not known" in section 5's guard. One such reading is not a lesson: transfer and retention are judged by the lesson path (`pilot/patterns/lessons.ts:9-16`) |
 | **Test-day change** | `pilot.assessments` (`pilot/assessmentResults.ts:610`) | "Jump went from X to Y on these dates" | That it is bigger than test error [U7], or came from training rather than growth [U13]. Height is shown beside it |
 | **Load, and check-in flags** | Weekly load and coverage, and wellness declines (`pilot/weeklySessionLoad.ts:243`; `pilot/wellnessTrend.ts:123`) | "Load rose; no decline was flagged in energy or soreness" | That readiness held, or that the athlete is fit for more. A slide smaller than the flag's size is missed |
 | **Coach's judgment** | Gap marked done, objective met, skill rating, outcome review | "The coach judged this met" | It is not a measurement, and is labelled as the coach's |
@@ -202,12 +202,18 @@ The screen says which options it was compared with, and names any option with a 
 | Estimated | For this athlete, target and band: the average change of one option less the average change of the other, over the usable episodes that happened. It is not a forecast of the next episode |
 | Spread | One spread for the target, pooled from how readings scatter round their own five-reading average, before and after, in all the athlete's usable episodes on that target. Each group of five gives four degrees of freedom |
 | Neighbouring readings | The variance is multiplied by an allowance of at least one, chosen by the simulation |
-| Range | The difference, plus or minus a Student t multiple of its standard error. An option averaged over *m* episodes contributes the spread squared, times the allowance, times (1/5 + 1/5)/*m*. With two or more episodes, the scatter between their changes gives a second figure, that variance divided by *m*, and the **larger** of the two is used, with the fewer degrees of freedom |
+| Range | The difference, plus or minus a Student t multiple of its standard error. An option averaged over *m* episodes contributes the spread squared, times the allowance, times (1/5 + 1/5)/*m*. The degrees of freedom are the pooled spread's. This is the **simple range** |
 | Assumed | Equal spread across options and phases, readings roughly bell-shaped, and no carry-over between episodes. Section 8's generators break each of these |
 | Least evidence | One usable episode of each option in the band. The simulation may ask for more |
 | Abstains | When the spread is zero (every reading the same), or any input is missing. No made-up floor is used |
 
-An option may work differently from one episode to the next. With two or more episodes the range allows for it; with one it cannot be seen, and the simulation includes that case.
+**Scatter between episodes.** An option may work differently from one episode to the next. The simple range does not allow for that, so it can be too narrow, most of all for an option used often. The screen shows each episode's own change once section 8 passes. The simulation also tests a **wider range**:
+
+- the scatter of episode changes round their own option's average is pooled over all this athlete's options on the target that have two or more usable episodes. With *m* episodes, an option adds *m* − 1 degrees of freedom;
+- for each option, that variance divided by *m* is set against the simple figure, and the larger is used, with the degrees of freedom of the figure used. If the two options use different figures, the smaller degrees of freedom apply;
+- with no option repeated, it is the same as the simple range.
+
+The exploration split chooses between the two. It must include no-difference cases where effects vary between episodes, and cases where one option was used often and the other once. A repeated option may become a little harder to name before it becomes easier, and how much is reported.
 
 Section 3.2's answers use the same range with one option's part only. In section 8, "the truth" for row 6 is the average difference over the episodes that happened, and for row 3 it is each option's lasting effect.
 
@@ -379,7 +385,7 @@ No change figure, no range, no "higher" or "lower" about readings, no next-step 
 | Steady growth, with options of equal sessions and **unequal weeks** | Growth must not make an order |
 | Targets picked at a low point; one drill saved for bad weeks | Regression to the mean, and picks tied to need |
 | Fast gain in practice, none elsewhere; the truly better option not measured | Must not be favoured; must not be pushed down |
-| The same option working differently from one episode to the next | The range does not see it with one episode each |
+| The same option working differently from one episode to the next | The simple range does not allow for it, and no range can see it with one episode each |
 | Readings that resemble their neighbours; check-ins skipped on tired days; a change of coach; unfavourable episodes removed by the coach | Real records are like this |
 | The wait between accepting and starting, drawn mostly at 0 to 2 readings | Most real work may give no usable episode; row 5 must show it |
 | Behaviour readings that are shares of a few, unequal chances in a session | A share from two chances is far noisier than one from ten |
@@ -392,7 +398,7 @@ No change figure, no range, no "higher" or "lower" about readings, no next-step 
 
 **Compared.** (a) the coach's usual pick; (b) random; (c) usual pick plus this draft, where the coach's own pick stands when the draft is silent and the coach follows it only some of the time; (d) ordering by change divided by sessions; (e) ordering with the pull toward "no change"; (f) an all-knowing pick, as the ceiling. The usual pick is a made-up coach who favours familiar drills and knows the true effects imperfectly, from guessing to nearly all-knowing.
 
-The choice between (c), (d) and (e), and between rule 2 as written and the lighter rule in section 4.4, is made on the exploration split only, and committed. The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. In the table below, "the draft" is a coach using the committed choice, as in (c).
+The choice between (c), (d) and (e), between rule 2 as written and the lighter rule in section 4.4, and between the simple and the wider range in section 4.3, is made on the exploration split only, and committed. The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. The wider range does not go back, because call 16 already allows it. In the table below, "the draft" is a coach using the committed choice, as in (c).
 
 **What must hold.** The pre-registration fixes every number before a run. This design fixes the rows, and says which choices may not be left until after:
 
@@ -415,7 +421,7 @@ The choice between (c), (d) and (e), and between rule 2 as written and the light
 | 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
 | 8 | A practice-only option is not named first more often than a fixed rate | One case goes over |
 | 9 | No option past a readable limit is ever named; nothing is listed for a minor with one of the four limits missing; no sparring-level option is ordered for a minor with no 7-day number; no option is named in a band where one with a usable episode is unconfirmed; an option left out because of a limit is always mentioned | A single case |
-| 10 | The committed choice (one order method with one version of rule 2) is not worse than any arm it was chosen over by more than a fixed margin | It is worse by more. Nothing is swapped in |
+| 10 | The committed choice (one order method, one version of rule 2 and one range) is not worse than any arm it was chosen over by more than a fixed margin | It is worse by more. Nothing is swapped in |
 
 **If rows 1 to 6 and 8 to 10 do not all pass in a scope, the result for that scope is "none supportable"**, as in item 8b's rule. Raw facts and the unordered list stay. There is no second hold-out.
 
@@ -518,7 +524,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on those two at `0e2d59d1`. The other votes did not change. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e`. Call 16's votes are pending. The other votes did not change. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
@@ -526,7 +532,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 2 | What is compared | Change, among episodes with similar sessions, days and starting level / change divided by sessions / minutes or load | Agree | Agree |
 | 3 | How a tier is read | Only with a stored direction / assume a fault | Agree | Agree |
 | 4 | "Little change" | Evidence that change is small both ways, off until that size is set / same as "no improvement shown" | Agree | Agree |
-| 5 | Limits that are missing, or that code cannot check | For a minor, any of the four missing stops the list and asks; the coach confirms heat and supervision on accept; with no 7-day number, accepting a sparring-level option asks again and lets the coach go ahead. For anyone with a heat or supervision limit set, an option is not compared or named until the coach confirms it fits / only the limits an option touches | Agree | Agree |
+| 5 | Limits that are missing, or that code cannot check | For a minor, any of the four missing stops the list and asks; the coach confirms heat and supervision on accept; with no 7-day number, accepting a sparring-level option asks again and lets the coach go ahead. For anyone with a heat or supervision limit set, an option is not compared until the coach confirms it fits, and none in its band is named until then / only the limits an option touches | Agree | Agree |
 | 6 | Untried and unmeasured options | In the same list / below it / hidden | Agree | Agree |
 | 7 | Contact | The next-step prompt never raises it. From a gap, options up to the coach's own cap are listed with their level / never list a level above the athlete's current one, which would be a new app-made gate | Agree | Agree |
 | 8 | If the simulation fails | Raw facts only / loosen the rule | Agree | Agree |
@@ -537,7 +543,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 13 | "After" starts | At the last delivered session / at the first, as the gap verdict does | Agree | Agree |
 | 14 | The nutrition pointer | Only below a coach's target, at every age, shown with the plan's status during a weight-cut plan / silent during a plan / also above a target / adults only | Agree | Agree |
 | 15 | Which "before" readings count (rule 2) | Start strict: leave out everything up to the accept day. The exploration split may choose the lighter rule in section 4.4 / lighter from the start / no rule | Agree | Agree |
-| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero (section 4.3) / a spread per option / resampling | Agree | Agree |
+| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero. The exploration split may add pooled scatter between episodes (section 4.3) / always add the scatter / a spread per option / resampling | Pending | Pending |
 
 ### 11.3 Outside sources to check: all UNVERIFIED
 
