@@ -1,0 +1,299 @@
+/* THE NEW LOOK, for every page at once: an old boxing gym. Block, plank and brick
+   for walls; card stock, tape and ink for everything that hangs on them.
+
+   NOTHING HERE APPLIES UNTIL A DEVICE ASKS FOR IT. Every rule sits under
+   :root[data-look='new'], which only houseLookScript.ts sets, and only on screen:
+   paper that comes out of a printer is not repainted.
+
+   HOW IT WORKS. The pages draw with the design system's shared parts (.btn,
+   .mat-leather, .t-body ...) and with its colour names (--bone-300, --hide-950
+   ...). So this sheet does two things: it says what those names mean on a wall and
+   what they mean on paper, and it redraws the parts. No page is edited. The
+   look is written three times over so it outranks the old per-room scopes
+   (.ge-board .btn--ghost:hover) without !important, and five times for the bars
+   so they outrank the pages. A name written twice ([data-room][data-room]) is the
+   same trick, inside this sheet.
+
+   THE ROOM (components/look/roomOf.ts) picks the wall, the stock and the
+   lettering, so the clinic does not look like the back office.
+
+   COLOUR IS NEVER THE ONLY SIGN OF A STATE, here as in the old look: the glyphs
+   and words are the page's and stay. --locked is not touched. */
+
+@font-face {
+  /* Anton, Copyright 2020 The Anton Project Authors, SIL Open Font License 1.1. The Latin letters only. */
+  font-family: 'House Head';
+  src: url('./fonts/anton-latin.woff2') format('woff2');
+  font-display: swap;
+}
+
+@media screen {
+/* THE WALLS AND THE APP'S OWN BARS: every page but the ones that draw themselves
+   to the edge ('plain' in roomOf.ts: the gym's TV and the print sheets). */
+:root[data-look='new'][data-look='new'][data-look='new'][data-look='new'][data-look='new']:not(:has([data-room='plain'])) {
+  color-scheme: dark;
+  --head: 'House Head', Impact, 'Arial Narrow', sans-serif;
+  --slab: 'Alfa Slab One', Rockwell, serif;
+  --typed: 'Special Elite', 'Courier Prime', Courier, monospace;
+  --marker: 'Caveat', 'Segoe Print', cursive;
+  --t-xs: 14.5px; --t-sm: 16.5px;
+  background: #1a130d;
+
+  /* ---------------------------------------------------------------- walls */
+  body { background: #1a130d; color: #fff4d9; }
+  body::before { content: none; }
+  [data-room] {
+    --wall: url('/class-board/wood-wall.webp'); --dim: .37; --stock: url('/look/bone.webp'); --stock-color: #ece2c6;
+    --title: var(--head); --title-ink: #fff4d9; --edge: #a3211a; --paper-mark: #7a1510; --paper-soft: #3b3126;
+    --mess: url('/look/ring.webp') calc(100% + 54px) 18px / 220px no-repeat;
+  }
+  [data-room]::before {
+    content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(rgb(18 12 7 / var(--dim)), rgb(18 12 7 / calc(var(--dim) + .12))), var(--wall) center / cover, #1a130d;
+  }
+  /* Where people fight, it is blood. Everywhere else it is coffee. */
+  [data-room]:is([data-room='street'], [data-room='corner'], [data-room='locker'], [data-room='floor'], [data-room='cabinet'], [data-room='away'], [data-room='teach'], [data-room='plans']) { --mess: url('/look/blood.webp') 100% 8px / 260px no-repeat; }
+  /* A phone's words run the full width, so the mark goes small and into the corner. */
+  @media (max-width: 767px) {
+    [data-room] { --mess: url('/look/ring.webp') calc(100% + 62px) -44px / 150px no-repeat; }
+    [data-room]:is([data-room='street'], [data-room='corner'], [data-room='locker'], [data-room='floor'], [data-room='cabinet'], [data-room='away'], [data-room='teach'], [data-room='plans']) { --mess: url('/look/blood.webp') calc(100% + 26px) -16px / 130px no-repeat; }
+  }
+  [data-room='street'] { --wall: url('/look/wall-brick.webp'); --dim: .29; --title: var(--slab); --title-ink: #ffd98c; }
+  [data-room='corner'] { --wall: url('/look/wall-block.webp'); --dim: .37; }
+  [data-room='locker'] { --wall: url('/look/wall-steelwall.webp'); --dim: .42; --edge: #2e5f63; }
+  [data-room='floor'] { --wall: url('/class-board/wood-wall.webp'); --dim: .29; }
+  [data-room='plans'] { --wall: url('/look/wall-cork.webp'); --dim: .49; --stock: url('/look/white.webp'); --stock-color: #f3eee0; }
+  [data-room='book'] { --wall: url('/look/wall-canvas.webp'); --dim: .45; --edge: #1f3d5c; }
+  [data-room='shelf'] { --wall: url('/look/wall-walnut.webp'); --dim: .27; --title: var(--slab); --title-ink: #ffd98c; }
+  [data-room='cabinet'] { --wall: url('/class-board/wood-wall.webp'); --dim: .24; }
+  [data-room='office'] { --wall: url('/look/wall-green.webp'); --dim: .24; --stock: url('/look/news.webp'); --stock-color: #e2d7be; --title: var(--slab); --edge: #17100b; }
+  [data-room='goodwork'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-curtain.webp'); --dim: .33; --stock: url('/look/manila.webp'); --stock-color: #dec48e; --title: var(--slab); --title-ink: #ffd98c; }
+  [data-room='clinic'] { --wall: url('/look/wall-clinic.webp'); --dim: .47; --stock: url('/look/white.webp'); --stock-color: #f3eee0; --edge: #2f6b4a; }
+  [data-room='film'] { --wall: url('/look/wall-blinds.webp'); --dim: .37; --title: var(--slab); --title-ink: #ffd98c; --edge: #17100b; }
+  [data-room='frontdesk'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-walnut.webp'); --dim: .37; --stock: url('/look/manila.webp'); --stock-color: #dec48e; --title: var(--head); --edge: #6b3a12; }
+  [data-room='backoffice'] { --wall: url('/look/wall-green.webp'); --dim: .37; --stock: url('/look/ledger.webp'); --stock-color: #cbdabe; --title: var(--typed); --edge: #2f5a3c; }
+  [data-room='safety'] { --wall: url('/look/wall-tile.webp'); --dim: .47; --stock: url('/look/white.webp'); --stock-color: #f3eee0; --edge: #8a4a00; }
+  [data-room='setup'] { --wall: url('/look/wall-peg.webp'); --dim: .37; --edge: #6b3a12; }
+  [data-room='workshop'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-peg.webp'); --dim: .37; --stock: url('/look/kraft.webp'); --stock-color: #c49e6a; --title: var(--head); --edge: #17100b; }
+  [data-room='board'] { --wall: url('/look/wall-walnut.webp'); --dim: .24; --title: var(--slab); --title-ink: #ffd98c; --edge: #5a1410; }
+  [data-room='files'] { --wall: url('/look/wall-files.webp'); --dim: .37; --title: var(--typed); --edge: #3a4a34; }
+  [data-room='night'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-blinds.webp'); --dim: .49; --stock: url('/look/manila.webp'); --stock-color: #dec48e; --title: var(--typed); --title-ink: #ffd98c; --edge: #17100b; }
+  [data-room='teach'] { --wall: url('/look/wall-matblue.webp'); --dim: .49; --stock: url('/look/white.webp'); --stock-color: #f3eee0; --edge: #1f3d5c; }
+  [data-room='family'] { --wall: url('/look/wall-fridge.webp'); --dim: .49; --stock: url('/look/white.webp'); --stock-color: #f3eee0; }
+  [data-room='away'] { --wall: url('/look/wall-matred.webp'); --dim: .37; --title: var(--slab); --title-ink: #ffd98c; }
+  [data-room='vault'] { --paper-mark: #4f0c08; --paper-soft: #2a2117; --wall: url('/look/wall-dark.webp'); --dim: .37; --stock: url('/look/kraft.webp'); --stock-color: #c49e6a; --edge: #17100b; }
+
+  /* ------------------------------------------------------- the app's own bars */
+  [data-session-bar] {
+    --bone-100: #fff4d9; --bone-200: #fff4d9; --bone-400: #eadbb8; --brass-700: #6b4a30;
+    background: linear-gradient(rgb(15 10 6 / .55), rgb(15 10 6 / .75)), url('/look/wall-block.webp') center / 900px; border: 0; border-bottom: 6px solid #a3211a; box-shadow: 0 8px 20px rgb(0 0 0 / .7);
+  }
+  [data-session-bar]::before, [data-session-bar]::after { content: none; }
+  [data-session-bar] :is(a, button):not(.job-bar *) { background: #22160e; border: 2px solid #eadbb8; border-radius: 0; color: #fff4d9; font-family: var(--head); font-weight: 400; letter-spacing: .04em; box-shadow: none; }
+  [data-session-bar] :is(a, button):not(.job-bar *):hover { background: #fff4d9; color: #17120e; text-decoration: none; }
+  .job-bar--rail { border-top: 0; }
+  .job-bar--rail .job-bar__tag { background: url('/look/tape.webp') center / 100% 100% no-repeat; border: 0; border-radius: 0; box-shadow: none; color: #17120e; font-family: var(--marker); font-weight: 700; font-size: 24px; letter-spacing: 0; text-transform: none; text-shadow: none; filter: none; padding-inline: 20px; }
+  .job-bar--rail .job-bar__tag::before, .job-bar--rail .job-bar__tag::after { content: none; }
+  .job-bar--rail .job-bar__tag:is(.is-active, [aria-current]) { text-decoration: underline; text-decoration-color: #a3211a; text-decoration-thickness: 4px; text-underline-offset: 4px; }
+  .job-bar--rail .job-bar__tag:hover { filter: brightness(1.08); }
+  .job-bar__sheet { background: var(--stock, url('/look/bone.webp')) 0 0 / 512px, #ece2c6; border: 4px solid #17100b; border-radius: 0; }
+  .job-bar__sheet-head { color: #7a1510; font-family: var(--head); font-size: var(--t-md); letter-spacing: .02em; }
+  .job-bar__link { color: #17120e; border-radius: 0; }
+  .job-bar__link:is(:hover, .is-current) { background: #17100b; color: #fff4d9; }
+  .job-bar--phone { background: #17100b; border-top: 5px solid #a3211a; }
+  .job-bar__cell { color: #fff4d9; }
+  .job-bar__cell.is-active { color: #ffd98c; box-shadow: inset 0 5px 0 #ffd98c; }
+
+  /* The way back, at the foot of every page. */
+  .house-look-back { position: relative; display: flex; justify-content: center; padding: 34px 16px 40px; }
+  .house-look-back a { display: inline-grid; align-content: center; min-height: var(--tap); padding: 8px 22px; background: #fff8e6; border: 3px solid #17100b; color: #17120e; font: 400 20px/1.15 var(--head); text-decoration: none; text-transform: uppercase; }
+  .house-look-back a:hover { background: #ffffff; }
+  /* Clear of the phone's fixed bar. */
+  @media (max-width: 767px) { .house-look-back { padding-bottom: calc(var(--tap) + 44px + env(safe-area-inset-bottom, 0px)); } }
+
+  /* Keyboard focus: yellow inside black, on any ground. */
+  [data-room] :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 4px solid #ffd23f; outline-offset: 2px; box-shadow: 0 0 0 8px #17100b; }
+}
+
+/* THE PAGES. A page rebuilt in the new look says so on its own <main data-look="new">
+   and is left alone here: it has its own sheet (the drill cabinet). */
+:root[data-look='new'][data-look='new'][data-look='new']:not(:has([data-room='plain'], main[data-look='new'])) {
+  /* A page's own ground gives way to the wall. */
+  :is(main, .room, .on-canvas, .on-plaster, .ppbf, [class*='room--'], [class^='ge-'], [class*=' ge-']):not(.mat-leather, .mat-leather--raised, .mat-paper, .ge-enamel, .ge-pictogram) {
+    background: none; color: #fff4d9; box-shadow: none; border-color: transparent;
+  }
+  :is(.room, [class^='ge-'], [class*=' ge-'])::before,
+  :is(.room, [class^='ge-'], [class*=' ge-'])::after,
+  .on-canvas::before, .on-canvas::after { content: none; }
+  :is(.ge-family, .ge-family .mat-paper) { outline-width: 0; }
+
+  /* ------------------------------------------- what the colour names mean */
+  /* On a wall. */
+  [data-room][data-room] {
+    --ink: #fff4d9; --ink-soft: #f0e2c0; --line: rgb(255 244 217 / .34); --mark: #ffd98c;
+    --bone-100: #fff4d9; --bone-200: #fff4d9; --bone-300: #f4e7c8; --bone-400: #eadbb8; --bone-500: #ddcba4; --bone-600: #cdb98f; --bone-700: #b8a47a;
+    --brass-200: #ffe3a6; --brass-300: #ffd98c; --brass-400: #ffd98c; --brass-500: #f0c266; --brass-600: #f0c266; --brass-700: #e0b050; --brass-800: #ffd98c; --brass-900: #ffe3a6;
+    --brass-400-rgb: 255 244 217; --brass-300-rgb: 255 244 217; --brass-800-rgb: 255 244 217;
+    --hide-950: #17100b; --hide-900: #22170f; --hide-800: #2e1f14; --hide-700: #4a3321; --hide-600: #6b4a30; --hide-500: #8a6442;
+    --restricted-ink: #ffcf9e; --cleared-ink: #bff0c8; --monitor-ink: #c2e6fa; --accent-quiet: #ffd98c; --accent: #ffe3a6;
+    color: #fff4d9;
+  }
+  /* On paper. */
+  [data-room][data-room] :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .job-bar__sheet, .plaque, .frame-in, .pickconfirm, .coach-floor-focus__panel, .athlete-corner__panel, .btn--ghost, .btn--secondary, .btn--lever, .gym-wall, :not(main):is(.mat-cork, .clipping, .commands-sheet, .fightcard, .tactical-panel, .paper-ticket, .ledger-tape, .gym-locker-tile, [class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan'], [class*=' bg-[var(--paper)]'], [class*=' bg-[var(--paper-2)]'], .ge-scripts > div > header, .ge-scripts article, .ge-scripts ol[aria-label^='Session blocks'] > li)) {
+    --ink: #17120e; --ink-soft: var(--paper-soft); --line: rgb(23 16 11 / .42); --mark: var(--paper-mark);
+    --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c14; --bone-400: var(--paper-soft); --bone-500: #4a3e30; --bone-600: #4a3e30; --bone-700: #574937;
+    --brass-200: #5a100c; --brass-300: var(--paper-mark); --brass-400: #7a1510; --brass-500: #7a1510; --brass-600: #7a1510; --brass-700: #6b1a12; --brass-800: #5a100c; --brass-900: #3d0a08;
+    --brass-400-rgb: 23 16 11; --brass-300-rgb: 23 16 11; --brass-800-rgb: 23 16 11;
+    --hide-950: #fbf6e8; --hide-900: #f6efdc; --hide-800: #efe5cc; --hide-700: #cdbd97; --hide-600: #9c8a66; --hide-500: #7a6a4c;
+    --rust-900: #f1dcc6; --rust-700: #d9b08c; --rust-500: #8a3a1c; --slate-board: #1c2420;
+    --restricted-ink: #6b2a04; --cleared-ink: #1c5230; --monitor-ink: #174a68; --accent-quiet: #7a1510; --accent: #a3211a; --accent-strong: #a3211a; --accent-ink: #fff4d9;
+    --canvas-tan: #ece2c6; --canvas-tan-light: #f6efdc; --paper: #f6efdc; --paper-2: #e6dabe;
+    color: #17120e;
+  }
+  /* Names of dark leather, used as ink on the old light grounds: they are the ink of whatever they stand on now. */
+  :is([class*='text-[color:var(--hide'], [class*='text-[var(--hide'], [class*='text-[var(--black'], [class*='text-[var(--gray-dark']) { --hide-950: var(--ink); --hide-900: var(--ink); --hide-800: var(--ink); --hide-700: var(--ink-soft); --hide-600: var(--ink-soft); --black: var(--ink); --gray-dark: var(--ink-soft); }
+  /* What was a brass plate is black with pale letters, and a brass plate that is pressed is stamped red. */
+  :is([class^='bg-[var(--brass'], [class*=' bg-[var(--brass'], [class^='bg-[color:var(--brass'], [class*=' bg-[color:var(--brass'], .mat-brass, .mat-brass--dark, .mat-brass--patina):not(.cb *, .cb) {
+    --ink: #fff8e6; --ink-soft: #fff4d9; --mark: #ffd98c; --hide-950: #fff8e6; --hide-900: #fff8e6; --hide-800: #fff4d9; --bone-100: #fff8e6; --bone-200: #fff8e6; --bone-300: #fff4d9; --card-ink: #fff8e6;
+    background: #17100b; border-color: #17100b; border-radius: 0; box-shadow: none; color: #fff8e6; text-shadow: none;
+  }
+  :is(button, a):is([class^='bg-[var(--brass'], [class*=' bg-[var(--brass'], [class^='bg-[color:var(--brass'], [class*=' bg-[color:var(--brass'], .mat-brass, .mat-brass--dark):not(.cb *) { background: #a3211a; border: 3px solid #17100b; }
+  :is([class^='bg-[var(--accent'], [class*=' bg-[var(--accent'], .stamp-button, .brass-scoreboard, .brass-plate):not(.cb *) { --ink: #fff8e6; --ink-soft: #fff4d9; --mark: #ffd98c; }
+  .brass-scoreboard, .brass-plate { background: #17100b; color: #fff8e6; }
+  .stamp-button { color: #fff8e6; border-color: #17100b; border-radius: 0; text-shadow: none; }
+  .ge-scheduler .t-data { background: none; border: 0; box-shadow: none; padding-inline: 0; }
+  /* A darkened box on paper is a ruled box. */
+  :is(.mat-leather, .mat-leather--raised, .mat-paper, .pap, .tile, .frame-in) :is([class*='bg-[rgba(0,0,0'], [class*='bg-[color:rgba(0,0,0'], [class*='bg-black/']):not(.btn, .badge, video, .mat-slate, [data-session-bar] *) { background: rgb(255 253 244 / .55); border: 2px solid #17100b; border-radius: 0; box-shadow: none; }
+
+  /* ------------------------------------------------------------- lettering */
+  [data-room][data-room] :is(.t-command, .t-display, .t-painted, .t-gothic, h1, h2, h3):not(.cb *, .chalkboard *, .mat-slate *) {
+    color: var(--ink); font-family: var(--head); font-weight: 400; letter-spacing: .01em; line-height: 1.12; text-transform: uppercase; text-shadow: none; background: none; -webkit-text-fill-color: currentColor;
+  }
+  [data-room][data-room] h1:not(.cb *) { font-family: var(--title); font-size: clamp(34px, 4.6vw, 60px); line-height: 1.04; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
+  [data-room][data-room] :is(.t-body, .t-label, .t-data, .t-typed, .stat-val, .stat-note, dd, li, p):not(.cb *, .mat-slate *, .chalkboard *, .badge, .stamp, .btn) { color: var(--ink); }
+  [data-room][data-room] :is(.t-muted, .stat-label, .empty-msg, .alert-body):not(.cb *, .mat-slate *) { color: var(--ink-soft); }
+  [data-room][data-room] :is(.t-eyebrow, .t-label, legend, th):not(.cb *, .mat-slate *) { font-family: var(--font-body); font-weight: 800; letter-spacing: .02em; text-transform: none; }
+  [data-room][data-room] .t-eyebrow:not(.cb *) { color: var(--mark); }
+  [data-room][data-room] .t-data:not(.cb *) { font-family: var(--font-body); font-weight: 600; letter-spacing: 0; }
+  /* On the bare wall a word carries its own shade. */
+  [data-room][data-room] :is(main, .room) { text-shadow: 0 1px 2px #120c07, 0 0 9px #120c07; }
+  :is(.mat-leather, .mat-leather--raised, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .btn, .btn--lever, .badge, .stamp, .plaque, .input, .select, .textarea, .job-bar__sheet, .frame-in) { text-shadow: none; }
+  [data-room][data-room] a:not(.btn, .badge, .job-bar *, .cb *, [data-session-bar] *, .house-look-back *) { color: var(--mark); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+  /* The rows of links to a page's neighbours: big enough to read, and to hit with a thumb. */
+  ul:has(> li > .tap-link) { font-size: 18px; font-family: var(--font-body); letter-spacing: 0; text-transform: none; }
+  .tap-link:not([data-surface='kiosk'] *) { display: inline-block; padding-block: 8px; }
+
+  /* ----------------------------------------------------------------- paper */
+  [data-room][data-room] :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap, .note-torn, .frame-in) {
+    background: var(--stock) 0 0 / 512px, var(--stock-color); background-blend-mode: normal; color: #17120e; border: 0; border-top: 5px solid var(--edge); border-radius: 0; filter: none;
+    box-shadow: inset 0 0 34px rgb(120 84 40 / .26), 0 3px 0 #b9ab85, 0 12px 22px rgb(0 0 0 / .6);
+  }
+  [data-room][data-room] :is(.mat-leather, .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap)::before,
+  [data-room][data-room] :is(.mat-leather, .mat-leather--raised, .mat-leather--worn, .mat-paper, .mat-wood, .pap)::after { content: none; }
+  /* The papers older pages name for themselves. */
+  [data-room][data-room] :not(main, .btn, .badge):is(.mat-cork, .clipping, .commands-sheet, .fightcard, .tactical-panel, .paper-ticket, .ledger-tape, .gym-locker-tile, [class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan'], [class*=' bg-[var(--paper)]'], [class*=' bg-[var(--paper-2)]'], .ge-scripts > div > header, .ge-scripts article, .ge-scripts ol[aria-label^='Session blocks'] > li) {
+    background: var(--stock) 0 0 / 512px, var(--stock-color); border-color: #17100b; border-radius: 0; box-shadow: none; outline: 0; color: #17120e; text-shadow: none;
+  }
+  [data-room][data-room] :is(a, button):is([class^='bg-[var(--canvas-tan'], [class*=' bg-[var(--canvas-tan']):not(.btn) { background: #fff8e6; }
+  .gym-locker-tile__label { color: var(--mark); }
+  /* Paper on paper is a ruled box, not another sheet. */
+  :is(.mat-leather:not([data-session-bar]), .mat-leather--raised, .mat-paper, .pap) :is(.mat-leather, .mat-leather--raised, .mat-leather--worn, .mat-paper, .pap, .tile, .stat, .frame-in) {
+    background: rgb(255 253 244 / .5); border: 2px solid #17100b; border-radius: 0; box-shadow: none;
+  }
+  :is(.tile, .stat) { background: var(--stock) 0 0 / 512px, var(--stock-color); border: 0; border-bottom: 5px solid var(--edge); border-radius: 0; box-shadow: 0 8px 16px rgb(0 0 0 / .5); }
+  :is(.tile, .stat)::before, :is(.tile, .stat)::after { content: none; }
+  .stat-val { font-family: var(--head); font-weight: 400; }
+  :is(.rivet, .lamp:not([class*='lamp--'])) { display: none; }
+  .frame { background: none; border: 0; box-shadow: none; padding: 0; }
+  :is(.ge-board, .ge-file, .ge-family, .ge-frontoffice, .ge-clinic) > div { background: none; border: 0; border-image: none; box-shadow: none; }
+  :is(.ge-board, .ge-file, .ge-family, .ge-frontoffice, .ge-clinic) > div::before, :is(.ge-board, .ge-file, .ge-family, .ge-frontoffice, .ge-clinic) > div::after { content: none; }
+  /* The coach's and the athlete's strips. */
+  :is(.coach-floor-focus__panel, .athlete-corner__panel) { background: var(--stock) 0 0 / 512px, var(--stock-color); border: 0; border-top: 5px solid var(--edge); border-radius: 0; box-shadow: 0 12px 22px rgb(0 0 0 / .6); color: #17120e; text-shadow: none; }
+  :is(.coach-floor-focus__panel, .athlete-corner, .athlete-corner__panel)::before, :is(.coach-floor-focus__panel, .athlete-corner)::after { content: none; }
+  .athlete-corner { background: none; border: 0; box-shadow: none; }
+  :is(.coach-floor-focus__panel-title, .coach-floor-focus__label, .athlete-corner__label) { color: #17120e; font-family: var(--head); font-weight: 400; }
+  .athlete-corner__title { color: #fff4d9; font-family: var(--head); font-weight: 400; }
+  .athlete-corner__panel--pain { border-top-width: 12px; }
+  .plate { background: #17100b; border: 3px solid #eadbb8; border-radius: 0; box-shadow: none; }
+  .plate::before, .plate::after { content: none; }
+  .plate-initials { color: #fff4d9; font-family: var(--head); font-weight: 400; text-shadow: none; }
+  .cb, .cb-board, .chalkboard, .mat-slate, .gauge { text-shadow: none; }
+  .rope { filter: none; }
+  :is(.photo-slot-title, .photo-slot-note) { color: var(--ink); }
+  hr, .rule { border-color: var(--line); }
+
+  /* What a sheet has picked up, a different thing on every few. */
+  :is(main, .room) :is(section, article, form, div).mat-leather--raised:nth-of-type(4n + 2):not(.mat-leather *) { background: var(--mess), var(--stock) 0 0 / 512px, var(--stock-color); }
+  :is(main, .room) :is(section, article, form, div).mat-leather:nth-of-type(4n + 3):not([data-session-bar], .mat-leather *) { background: url('/look/corner.webp') 0 0 / 58px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
+  :is(main, .room) :is(section, article, form, div).mat-leather:nth-of-type(5n + 1):not([data-session-bar], .mat-leather *) { background: var(--mess), url('/look/dirt.webp') 0 100% / 900px 74px repeat-x, var(--stock) 0 0 / 512px, var(--stock-color); }
+
+  :is(main, .room) :is(section, article, form, div).mat-leather--raised:nth-of-type(6n + 5):not(.mat-leather *) { background: url('/look/duct.webp') calc(100% - 34px) -19px / 150px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
+
+  /* --------------------------------------------------------------- buttons */
+  [data-room][data-room] .btn:not(.cb *) {
+    background: #a3211a; background-image: none; border: 3px solid #17100b; border-radius: 0; box-shadow: 0 5px 0 #17100b; color: #fff8e6; filter: none; text-shadow: none;
+    font-family: var(--head); font-weight: 400; font-size: 20px; letter-spacing: .02em; line-height: 1.15; text-transform: uppercase; text-decoration: none; padding-block: 7px;
+  }
+  [data-room][data-room] .btn:not(.cb *)::before, [data-room][data-room] .btn:not(.cb *)::after { content: none; }
+  [data-room][data-room] :is(.btn--ghost, .btn--secondary, .btn--lever):not(.cb *) { background: #fff8e6; color: #17120e; }
+  [data-room][data-room] .btn:not(:disabled, [aria-disabled='true'], .cb *):hover { filter: brightness(1.08); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
+  [data-room][data-room] .btn:not(:disabled, .cb *):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
+  [data-room][data-room] .btn:is(:disabled, [aria-disabled='true']):not(.cb *) { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
+  .btn[aria-pressed='true'], .btn[aria-current], .btn[aria-selected='true'] { background: #17100b; color: #ffd98c; }
+
+  .btn--danger:not(:disabled) { background: #17100b; border-color: #a3211a; color: #fff8e6; }
+  .btn--lever { background: #fff8e6; background-image: none; border: 2px solid #17100b; border-radius: 0; box-shadow: 0 3px 0 #17100b; color: #17120e; filter: none; font-family: var(--head); font-weight: 400; font-size: 17px; letter-spacing: .02em; text-shadow: none; }
+  .btn--lever::before { content: none; }
+  .btn--lever:hover { background: #ffffff; color: #17120e; border-color: #17100b; }
+  .btn--lever:disabled { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
+  [data-room][data-room] td .btn { font-size: 17px; box-shadow: 0 3px 0 #17100b; }
+
+  /* Choices and tab strips: labels, and the one that is on is stamped red. */
+  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):not(.btn, .cb *, .cb-tag, .job-bar *) {
+    background: #fff8e6; background-image: none; border: 3px solid #17100b; border-radius: 0; box-shadow: none; color: #17120e; filter: none; text-shadow: none; font-weight: 700;
+    --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c14; --bone-400: #3b3126; --ink: #17120e; --ink-soft: #3b3126;
+  }
+  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):is([aria-pressed='true'], [aria-selected='true'], [aria-current]):not(.btn, .cb *, .cb-tag, .job-bar *) {
+    background: #a3211a; color: #fff8e6; --bone-100: #fff8e6; --bone-200: #fff8e6; --bone-300: #fff4d9; --bone-400: #fff4d9; --ink: #fff8e6; --ink-soft: #fff4d9; --hide-950: #fff8e6; --hide-900: #fff8e6;
+  }
+
+  /* The one that is picked, on pages that say so by their classes alone: red with pale letters, or a red bar down the side of a row. */
+  :is(button, a)[class*='bg-[var(--accent-strong)]']:not(.btn, .cb *) { background: #a3211a; color: #fff8e6; border: 3px solid #17100b; border-radius: 0; box-shadow: none; text-shadow: none; --accent-ink: #fff8e6; }
+  nav.mat-leather > button:not([class*='accent-strong']) { border: 3px solid #17100b; border-radius: 0; background: #fff8e6; color: #17120e; }
+  :is([class*=' bg-[rgb(var(--brass-400-rgb)'], button.mat-leather--raised.border-2):not(.cb *) { background: #fff8e6; box-shadow: inset 8px 0 0 #a3211a; border: 3px solid #17100b; border-radius: 0; }
+
+  /* ---------------------------------------------------------------- fields */
+  [data-room][data-room] :is(.input, .select, .textarea, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden']), select, textarea):not(.cb *) {
+    background-color: #fffaec; background-image: none; color: #17120e; border: 3px solid #17100b; border-radius: 0; box-shadow: inset 0 3px 0 rgb(23 16 11 / .12); color-scheme: light; text-shadow: none;
+  }
+  [data-room][data-room] :is(input, textarea)::placeholder { color: #5c4f3c; opacity: 1; }
+  [data-room][data-room] :is(.input, .select, .textarea):disabled { background: #ddd2b6; border-style: dashed; }
+  option { background: #fffaec; color: #17120e; }
+  :is(input[type='checkbox'], input[type='radio']) { accent-color: #a3211a; color-scheme: light; }
+
+  /* ------------------------------------------------------- stamps and tags */
+  :is(.badge, .stamp, .plaque):not(.cb *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
+  :is(.badge, .stamp, .plaque):not(.cb *)::before { background: none; }
+  .badge--restricted:not(.cb *) { background: #ffe2bf; color: #6b2a04; }
+  .badge--cleared:not(.cb *), .stamp--green:not(.cb *) { background: #dcefd9; color: #1c5230; }
+  .badge--monitor:not(.cb *) { background: #d5e8f2; color: #174a68; }
+  .badge--filed:not(.cb *) { background: #e9e1cd; color: #3b3126; }
+  .plaque *, .badge *, .stamp * { color: inherit; }
+
+  /* ---------------------------------------------------- notices and blanks */
+  .alert { background: #fbf6e8; border: 3px solid #17100b; border-left: 12px solid #6b2a04; border-radius: 0; box-shadow: 0 6px 14px rgb(0 0 0 / .5); }
+  .alert--success { border-left-color: #1c5230; }
+  .alert--info { border-left-color: #174a68; }
+  .alert :is(.alert-title, .alert-msg, .alert-icon) { color: #17120e; }
+  .alert--warning .alert-icon { color: #6b2a04; }
+  .empty { background: rgb(255 253 244 / .5); border: 3px dashed #574937; border-radius: 0; box-shadow: none; }
+  :is(main, .room) .empty:not(.mat-leather *, .mat-leather--raised *, .mat-paper *) { background: var(--stock) 0 0 / 512px, var(--stock-color); }
+  .empty-title { color: #17120e; font-family: var(--head); font-weight: 400; }
+  .empty-glyph { filter: none; opacity: .7; }
+
+  /* --------------------------------------------------------- lists, tables */
+  [data-room][data-room] :is(td, th) { color: var(--ink); border-color: var(--line); }
+  [data-room][data-room] summary { color: var(--ink); }
+}
+}

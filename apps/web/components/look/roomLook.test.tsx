@@ -66,7 +66,7 @@ it('leaves the address alone until Next has taken over the history, or Back woul
 });
 
 it('ignores a look it does not have, in the address and in storage', () => {
-  window.localStorage.setItem('ppbf.look.drills', 'shiny');
+  window.localStorage.setItem('ppbf.look', 'shiny');
   expect(load('/coach/drills?look=../../etc')).toBe('old');
 });
 
@@ -82,8 +82,8 @@ it('never changes a page that is open, whatever another tab chooses', () => {
   window.history.replaceState(null, '', '/coach/drills');
   const page = render(<Room />);
   act(() => {
-    window.localStorage.setItem('ppbf.look.drills', 'new');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.look.drills' }));
+    window.localStorage.setItem('ppbf.look', 'new');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'ppbf.look' }));
   });
   page.rerender(<Room />);
   expect(screen.getByRole('paragraph')).toHaveTextContent('old');

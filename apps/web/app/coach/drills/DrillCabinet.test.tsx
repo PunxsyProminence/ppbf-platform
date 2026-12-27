@@ -82,7 +82,7 @@ function gym({ library = LIBRARY as object[] | null, readable = Infinity, refuse
 const asked = (server: jest.Mock) => server.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${String(url)} ${init?.body ?? ''}`.trim());
 
 async function openTheRoom(look: 'old' | 'new' = 'new') {
-  window.localStorage.setItem('ppbf.look.drills', look);
+  window.localStorage.setItem('ppbf.look', look);
   render(<CoachDrillLibraryPage />);
   await waitFor(() => expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument());
 }
