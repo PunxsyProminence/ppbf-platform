@@ -2,7 +2,7 @@
 
     python -I research/sim/item8c.py benchmark --processes 1,6,12
     python -I research/sim/item8c.py explore --processes 12
-    python -I research/sim/item8c.py select       (then commit selection.json)
+    python -I research/sim/item8c.py select       (then commit exploration.json and selection.json)
     python -I research/sim/item8c.py confirm --processes 12   (once, and only if something was proposed)
     python -I research/sim/item8c.py report
 
@@ -15,6 +15,7 @@ command tries it on a few made-up athletes from seeds of their own, never the re
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -109,6 +110,11 @@ def require_code(code: list, now: dict, head: str) -> None:
         raise SystemExit(f"The code or the pre-registration is not that of the earlier step: use the code of {head}.")
 
 
+def digest(args) -> str:
+    """The sha256 of exploration.json, read as text so that a checkout with Windows line ends gives the same."""
+    return hashlib.sha256((args.out / "exploration.json").read_text(encoding="utf-8").encode()).hexdigest()
+
+
 def write(args, name: str, content: dict) -> None:
     (args.out / name).write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8", newline="\n")
 
@@ -143,13 +149,15 @@ def main(argv=None) -> None:
             raise SystemExit("holdout.json exists: the selection is closed.")
         now, doc = pins(), load_run(args, "exploration")
         require_code(doc["pins"]["code"], now, doc["pins"]["head"])
-        selection = {"head": now["head"], "code": now["code"], **report_8c.select(doc["results"])}
+        selection = {"head": now["head"], "code": now["code"], "exploration_sha256": digest(args),
+                     **report_8c.select(doc["results"])}
         write(args, "selection.json", selection)
         print(selection["result"], selection["pick"] or "")
     elif args.command == "confirm":
         selection = load(args, "selection.json")
         if not args.tiny:
-            require_committed(f"{WHERE}/selection.json")
+            for name in ("exploration.json", "selection.json"):
+                require_committed(f"{WHERE}/{name}")
         if selection["result"] != "proposed":
             raise SystemExit("Nothing was proposed: there is no hold-out run.")
         if (args.out / "confirmation.json").exists():
@@ -157,6 +165,8 @@ def main(argv=None) -> None:
         now = pins()
         require_code(selection["code"], now, selection["head"])
         rule = report_8c.select(load_run(args, "exploration")["results"])
+        if selection.get("exploration_sha256") != digest(args):
+            raise SystemExit("exploration.json is not the file that selection.json was made from.")
         if any(selection.get(key) != value for key, value in rule.items()):
             raise SystemExit("selection.json is not what the rule picks from exploration.json.")
         if not (args.out / "holdout.json").exists():  # there already if an earlier confirm stopped after the run
