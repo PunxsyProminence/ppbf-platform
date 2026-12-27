@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 from . import run_b
 from .run_a import wilson
-from .run_d import RATIOS, TODAY
+from .run_d import RATIOS, TODAY, new_tally
 
 HOLDOUT_CELLS = 5
 RULING_C = (0.96, 0.9)  # NAP floor and |Kendall tau| ceiling, OD-2026-12-23-001
@@ -22,26 +23,49 @@ def within(tally: dict, what: str, days: int, k: int = TODAY) -> float:
     return sum(tally[f"first_{what}_{k}"][:days]) / tally["athletes"]
 
 
-def adds_up(t: dict) -> bool:
-    """False for counts no run can write: a list too short, a count too high, a wrong order. Not every such file is found."""
-    n, days, read = t["athletes"], t["days"], t["days"] - t["silent_days"]
-    if any(len(t[f]) != len(RATIOS) for f in ("load_days", "rule7_days", "rule6", "turned")):
+def adds_up(tally: dict) -> bool:
+    """False for counts that break one of these facts, each true of all that ``run_d.add_athlete`` and ``merge`` write:
+
+    - every count is a whole number, never negative, and there is one for each ratio or watched day;
+    - an athlete never read is silent on every day and has no prompt; a day has a load prompt only if it is read, and
+      Rule 7 is a load prompt on a day of worse wellness;
+    - an athlete has no prompt before the first one, so at most one a day from then on;
+    - the first Rule 7 comes no earlier than the first load prompt. On the same day it is the first load prompt;
+      otherwise the athlete saw Rule 6 and then turned;
+    - an athlete saw Rule 6 if some load prompt was not a Rule 7;
+    - a higher ratio is reached on no day that a lower one is not, and each athlete whom only the lower one finds has a
+      day of their own.
+
+    A wrong tally can still pass, for one when two cells have their counts swapped: only a second run shows that.
+    """
+    watched, blank = tally["watched"], new_tally(tally["watched"])
+    if tally.keys() != blank.keys() or any(isinstance(b, list) and len(tally[key]) != len(b) for key, b in blank.items()):
         return False
-    if not (0 <= t["never_read"] <= n and t["never_read"] * t["watched"] <= t["silent_days"]
-            and 0 <= t["down_days"] <= days):
+    if any(type(n) is not int or n < 0 for value in tally.values() for n in (value if isinstance(value, list) else [value])):
         return False
+    days, silent, never, down = (tally[f] for f in ("days", "silent_days", "never_read", "down_days"))
+    if never * watched > silent:
+        return False
+    before = None  # the counts of the next lower ratio
     for k in range(len(RATIOS)):
-        first = [t[f"first_{what}_{k}"] for what in ("load", "rule7", "is7")]
-        if any(len(f) != t["watched"] or min(f) < 0 for f in first):
+        first = {what: tally[f"first_{what}_{k}"] for what in ("load", "rule7", "is7")}
+        load, rule7, is7 = (sum(f) for f in first.values())
+        load_days, rule7_days, rule6 = tally["load_days"][k], tally["rule7_days"][k], tally["rule6"][k]
+        most = {what: sum(n * (watched - d) for d, n in enumerate(first[what])) for what in ("load", "rule7")}
+        by_day = {what: list(itertools.accumulate(first[what])) for what in ("load", "rule7")}
+        if not (load <= tally["athletes"] - never and load_days <= min(days - silent, most["load"])
+                and rule7 <= rule7_days <= min(down, most["rule7"]) and load_days + down - rule7_days <= days
+                and all(a <= b for a, b in zip(by_day["rule7"], by_day["load"]))
+                and all(a <= min(b, c) for a, b, c in zip(first["is7"], first["load"], first["rule7"]))
+                and tally["turned"][k] == rule7 - is7 and load - is7 <= rule6 <= min(load, load_days - rule7_days)):
             return False
-        load, rule7, is7 = map(sum, first)
-        if not (is7 <= rule7 <= load <= n - t["never_read"] and t["load_days"][k] <= read
-                and rule7 <= t["rule7_days"][k] <= min(t["down_days"], t["load_days"][k])
-                and t["turned"][k] == rule7 - is7 and load - rule7 <= t["rule6"][k] <= load
-                and load <= t["load_days"][k] and all(a <= b for a, b in zip(first[2], first[0]))):
-            return False
-        if k and not (t["load_days"][k] <= t["load_days"][k - 1] and t["rule7_days"][k] <= t["rule7_days"][k - 1]):
-            return False  # a higher ratio is reached on no more days
+        now = {"load": (by_day["load"], load, load_days), "rule7": (by_day["rule7"], rule7, rule7_days),
+               "rule6": ([], rule6, load_days - rule7_days)}
+        for what, (by, athletes, prompts) in now.items() if before else ():
+            low_by, low_athletes, low_prompts = before[what]
+            if any(a > b for a, b in zip(by, low_by)) or not 0 <= low_athletes - athletes <= low_prompts - prompts:
+                return False
+        before = now
     return True
 
 

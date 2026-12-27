@@ -265,26 +265,99 @@ def test_every_command_runs_on_a_tiny_grid_and_refuses_what_it_should(monkeypatc
             item8d.main([*tiny, "report"])
 
 
-def test_counts_that_no_run_can_write_are_refused(monkeypatch, tmp_path):
-    cell = {"sessions": 4, "load_cv": 0.5, "missing": 0.1, "phi": 0.3, "jump": 2.5, "worse": 1.0, "effect": 1.0}
-    good = run_d.run_chunk(("rule7", cell, 1, "test", 0, 60))[2]
-    assert report_8d.adds_up(good) and good["turned"][2] and sum(good["first_is7_2"])
+def _tally(watched: int, *athletes) -> dict:
+    """What ``add_athlete`` writes. An athlete is {day: (load ratio or None, wellness down)}; other days are read and quiet."""
+    tally = run_d.new_tally(watched)
+    for named in athletes:
+        days = [named.get(d, (1.0, False)) for d in range(watched)]
+        run_d.add_athlete(tally, [(r, down, None if r is None or r < 2 else "load_up_wellness_down" if down else "load_up")
+                                  for r, down in days])
+    return tally
 
-    def put(field, value, at=2):
-        return {**good, field: [value if i == at else x for i, x in enumerate(good[field])]}
-    n, days = good["athletes"], good["days"]
-    read = days - good["silent_days"]
-    loads, sevens = sum(good["first_load_2"]), sum(good["first_rule7_2"])
-    bad = [{**good, "never_read": n + 1}, {**good, "never_read": -1}, {**good, "down_days": days + 1}, {**good, "down_days": -1},
-           {**good, "silent_days": days + 1}, {**good, "silent_days": -1}, {**good, "turned": good["turned"][:3]},
-           {**good, "first_load_1": good["first_load_1"][:-1]}, put("first_load_2", n + 1, 9), put("first_rule7_2", -1, 0),
-           put("first_is7_2", n, 20), put("load_days", read + 1, 0), put("load_days", loads - 1, 3), put("rule7_days", sevens - 1),
-           put("rule7_days", good["load_days"][2] + 1), put("turned", good["turned"][2] + 1), put("rule6", loads + 1),
-           put("rule6", loads - sevens - 1), put("load_days", good["load_days"][1] + 1), put("rule7_days", good["rule7_days"][1] + 1)]
-    bad += [{**good, "down_days": good["rule7_days"][0] - 1},
-            {**good, "never_read": 1, "silent_days": good["watched"] - 1}]
-    assert max(sum(good[f"first_load_{k}"]) for k in range(4)) < n
-    assert [i for i, tally in enumerate(bad) if report_8d.adds_up(tally)] == []
+
+FOUR = range(4)
+SEVEN, SIX, NEVER = {5: (3.0, True)}, {5: (3.0, False)}, {d: (None, False) for d in range(84)}
+MIXED = _tally(84, SEVEN, SIX, {5: (3.0, False), 20: (3.0, True)}, NEVER, {})
+
+
+def _first(what, *moves):
+    """The same change at every ratio: (day, how many more athletes had their first one then)."""
+    return [(f"first_{what}_{k}", [d], n) for k in FOUR for d, n in moves]
+
+
+# Each case: a tally a run writes, and (field, places, what is added); no places for a field that is one number.
+IMPOSSIBLE = {
+    "half a silent day": (MIXED, ("silent_days", None, 0.5)),
+    "a whole number written as a fraction": (MIXED, ("load_days", FOUR, 0.0)),
+    "less than none": (MIXED, ("never_read", None, -2)),
+    "never read, but not silent on every day": (MIXED, ("silent_days", None, -1)),
+    "more silent days than days": (_tally(84, NEVER), ("silent_days", None, 1)),
+    "more days down than days": (_tally(84, {}), ("down_days", None, 85)),
+    "a prompt for an athlete never read": (
+        _tally(84, NEVER, {5: (3.0, True), 6: (3.0, True)}), *_first("load", (5, 1)), ("rule6", FOUR, 1), ("rule7_days", FOUR, -1)),
+    "fewer days with a prompt than athletes": (_tally(84, SIX, SIX), ("load_days", FOUR, -1)),
+    "a prompt on a silent day": (_tally(84, {**NEVER, 0: (3.0, False), 1: (3.0, False)}), ("load_days", FOUR, 1)),
+    "more prompts than days since the first": (_tally(84, {80: (3.0, False)}), ("load_days", FOUR, 4)),
+    "fewer days of Rule 7 than athletes": (_tally(84, SEVEN, SEVEN), ("rule7_days", FOUR, -1)),
+    "Rule 7 on more days than wellness was down": (_tally(84, SEVEN, {}), ("down_days", None, -1)),
+    "more Rule 7 than days since the first": (
+        _tally(84, {0: (3.0, False), **{d: (3.0, False) for d in range(1, 9)}, 83: (3.0, True), 1: (1.0, True), 2: (1.0, True)}),
+        ("rule7_days", FOUR, 1)),
+    "prompts and days down that need more days than there are": (
+        _tally(14, {d: (3.0, d > 0) for d in range(14)}), ("rule7_days", FOUR, -1)),
+    "the first Rule 7 before the first prompt": (
+        _tally(84, {5: (3.0, False), 20: (3.0, True)}), *_first("rule7", (20, -1), (4, 1))),
+    "Rule 7 was the first prompt on a day without a first prompt": (
+        _tally(84, SEVEN, {6: (3.0, False), 7: (3.0, True)}), *_first("is7", (5, -1), (7, 1))),
+    "Rule 7 was the first prompt on a day without a first Rule 7": (
+        _tally(84, SEVEN, {6: (3.0, False), 7: (3.0, True)}), *_first("is7", (5, -1), (6, 1))),
+    "turned is not the difference": (MIXED, ("turned", FOUR, 1)),
+    "fewer saw Rule 6 than began with it": (MIXED, ("rule6", FOUR, -1)),
+    "more saw Rule 6 than had a prompt": (_tally(84, {d: (3.0, False) for d in range(9)}), ("rule6", FOUR, 1)),
+    "Rule 6 without a day of its own": (_tally(84, SEVEN), ("rule6", FOUR, 1)),
+    "a higher ratio is reached sooner": (
+        _tally(84, SIX), ("first_load_3", [5], -1), ("first_load_3", [4], 1)),
+    "a higher ratio reaches Rule 7 sooner": (
+        _tally(84, {5: (3.0, False), 20: (3.0, True)}), ("first_rule7_3", [20], -1), ("first_rule7_3", [19], 1)),
+    "a higher ratio on more days": (_tally(84, SIX), ("load_days", [3], 1)),
+    "a higher ratio has more Rule 7 days": (
+        _tally(84, {5: (3.0, True), 6: (3.0, False), 7: (3.0, False), 8: (1.0, True)}), ("rule7_days", [3], 1)),
+    "a higher ratio shows more athletes Rule 6": (
+        _tally(84, {5: (3.0, True), 6: (3.0, True), 7: (3.0, False), 8: (3.0, False)}, {5: (3.0, True), 6: (3.0, True)}),
+        ("rule6", [3], 1)),
+    "a lower ratio finds one more on no day more": (
+        _tally(84, {d: (3.0, False) for d in range(5, 9)}, {30: (1.6, False)}), ("load_days", [0], -1)),
+}
+
+
+@pytest.mark.parametrize("case", IMPOSSIBLE)
+def test_a_tally_no_run_can_write_is_refused(case):
+    good, *changes = IMPOSSIBLE[case]
+    assert report_8d.adds_up(good)
+    bad = json.loads(json.dumps(good))
+    for field, where, more in changes:
+        if where is None:
+            bad[field] += more
+        for at in where or ():
+            bad[field][at] += more
+    assert not report_8d.adds_up(bad)
+
+
+def test_a_count_must_be_a_whole_number_and_have_its_field():
+    for change in ({"athletes": 5.0}, {"other": 1}, {"turned": MIXED["turned"][:3]},
+                   {"first_load_1": MIXED["first_load_1"][:-1]}):
+        assert not report_8d.adds_up({**MIXED, **change})
+    quiet = _tally(84, {})
+    assert report_8d.adds_up(quiet) and not report_8d.adds_up({**quiet, "turned": [False] * 4})
+    assert not report_8d.adds_up({key: value for key, value in MIXED.items() if key != "turned"})
+
+
+def test_every_count_a_run_writes_is_accepted():
+    for n, cell in enumerate(run_d.cells()[::7]):
+        assert report_8d.adds_up(run_d.run_chunk(("rule7", cell, 1, "test", 0, 1 + n % 3))[2]), cell
+
+
+def test_confirm_and_report_refuse_counts_that_do_not_add_up(monkeypatch, tmp_path):
     monkeypatch.setattr(item8d, "pins", lambda: {"head": "test", "code": ["same"]})
     tiny = ["--tiny", "--out", str(tmp_path)]
     item8d.main([*tiny, "explore"])
