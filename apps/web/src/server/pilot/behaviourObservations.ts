@@ -113,8 +113,10 @@ export interface BehaviourObservationRow {
 
 export async function listBehaviourKeys(organizationId: string): Promise<BehaviourKeyRow[]> {
   return query<BehaviourKeyRow>(
-    `select ${KEY_COLUMNS}
-       from pilot.behaviour_keys
+    // Read through the row's JSON, so a database that has not had the direction migration yet still gives the
+    // list, with nobody having said: the tap screen, the pattern read and the ladder save all start here.
+    `select behaviour_key, label, skill_id, status, to_jsonb(k) ->> 'improvement_direction' as improvement_direction, created_at
+       from pilot.behaviour_keys k
       where organization_id = $1
       order by status, label`,
     [organizationId],
@@ -165,11 +167,12 @@ export async function createBehaviourKey(input: {
         `select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_keys|' || $1 || '|' || $2 || '|' || lower($3), 0))`,
         [input.organizationId, input.skillId, label],
       );
-      // The purge can leave two names alike: the one that already agrees comes first.
+      // The purge can leave two names alike: one that already agrees comes first, then one that disagrees, so a
+      // name is never told one thing beside its twin that says the other.
       const existing = await client.query<BehaviourKeyRow>(
         `select ${KEY_COLUMNS} from pilot.behaviour_keys
           where organization_id = $1 and skill_id = $2 and status = 'active' and lower(btrim(label)) = lower($3)
-          order by case when improvement_direction = $4 then 0 when improvement_direction is null then 1 else 2 end, created_at
+          order by case when improvement_direction = $4 then 0 when improvement_direction is null then 2 else 1 end, created_at
           limit 1
           for no key update`,
         [input.organizationId, input.skillId, label, direction],
@@ -244,6 +247,8 @@ export async function setBehaviourKeyDirection(input: {
   role: PilotRole;
 }): Promise<BehaviourKeyRow> {
   const direction = improvementDirection(input.improvementDirection);
+  // Not a key's shape (a NUL would be a database error): no such name.
+  if (!BEHAVIOUR_KEY_PATTERN.test(input.behaviourKey)) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
   if (input.from === undefined) throw new ValidationError('Say what the screen showed before: a direction, or null for none.');
   return withTransaction(async (client) => {
     const found = await client.query<BehaviourKeyRow>(

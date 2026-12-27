@@ -187,7 +187,8 @@ describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () =
   });
 
   test('SIA-01 today: a behaviour name is changed only by the purge\'s label scrub and the direction writer (SIA-22), so nothing retires one', () => {
-    const setting = (file: string) => [...code(file).matchAll(/update\s+pilot\.behaviour_keys\s+set\s+(\w+)/gi)].map((match) => match[1]);
+    const setting = (file: string) => [...code(file).matchAll(/update\s+pilot\.behaviour_keys\s+set\s+([\s\S]*?)\s+where\b/gi)]
+      .flatMap((match) => [...match[1].matchAll(/(\w+)\s*=/g)].map((column) => column[1]));
     expect(SERVER.filter((file) => /update\s+pilot\.behaviour_keys\b/i.test(code(file))).map((file) => [file, setting(file)])).toEqual([
       ['scripts/pilot-cleanup-deleted-data.mjs', ['label']], ['src/server/pilot/behaviourObservations.ts', ['improvement_direction']],
     ]);

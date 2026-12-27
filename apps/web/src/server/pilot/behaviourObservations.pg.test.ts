@@ -347,7 +347,7 @@ describe('the behaviour-name list', () => {
     });
     expect(await audits(added.behaviour_key)).toEqual([change('increase', 'decrease')]);
     await expect(set(added.behaviour_key, null)).rejects.toMatchObject({ status: 400 });
-    await expect(set('bk_not_here', 'decrease')).rejects.toMatchObject({ status: 404 });
+    for (const key of ['bk_not_here', 'bk_\u0000', '']) await expect(setFrom(key, null, 'decrease')).rejects.toMatchObject({ status: 404 });
     await expect(set(added.behaviour_key, 'increase', OTHER_ORG)).rejects.toMatchObject({ status: 404 });
     expect(await stored(added.behaviour_key)).toBe('decrease');
 
@@ -357,6 +357,29 @@ describe('the behaviour-name list', () => {
     await db.query('alter table pilot.audit_events drop constraint fixture_no_key_audit');
     expect(await stored(added.behaviour_key)).toBe('decrease');
     expect(await audits(added.behaviour_key)).toHaveLength(1);
+
+    // One transaction wrote both: an audit row on its own connection would carry another transaction's id.
+    const written = async (table: string, where: string) => (await db.query(`select xmin::text as tx from pilot.${table} where ${where} = $1`, [added.behaviour_key])).rows;
+    expect(await written('audit_events', 'entity_id')).toEqual(await written('behaviour_keys', 'behaviour_key'));
+
+    // A change someone else has not committed yet is waited for, so the answer and the record are about what it left.
+    const during = async (change: string, act: () => Promise<unknown>) => {
+      await db.query('begin');
+      await db.query('update pilot.behaviour_keys set improvement_direction = $2 where behaviour_key = $1', [added.behaviour_key, change]);
+      const settled = act().then((value) => ({ value }), (error: unknown) => ({ error }));
+      for (let i = 0; i < 200; i += 1) {
+        // From this open transaction pg_locks is still read live.
+        if ((await db.query('select 1 from pg_locks where not granted')).rows.length > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await db.query('commit');
+      return settled;
+    };
+    expect(await during('increase', () => add('decrease'))).toMatchObject({ error: { status: 409 } });
+    await set(added.behaviour_key, 'decrease');
+    const recorded = (await audits(added.behaviour_key)).length;
+    expect(await during('increase', () => setFrom(added.behaviour_key, 'increase', 'decrease'))).toMatchObject({ value: { improvement_direction: 'decrease' } });
+    expect((await audits(added.behaviour_key)).slice(recorded)).toEqual([change('increase', 'decrease')]);
 
     // While a direction is being changed, a report that only refers to the name does not wait for it.
     await db.query('begin');
@@ -376,6 +399,35 @@ describe('the behaviour-name list', () => {
     });
     expect(again).toMatchObject({ behaviour_key: 'bk_from_before', improvement_direction: 'increase' });
     expect(await audits('bk_from_before')).toEqual([change(null, 'increase')]);
+
+    // The purge can leave names alike. One that agrees is given back; with none, one that disagrees is refused
+    // rather than its silent twin being told the opposite.
+    const twin = (key: string, direction: string | null) => db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, improvement_direction, created_by_account_id)
+       values ($1, $2, '[name] leans in', 'SK-CROSS-01', $3, $4)`, [ORG, key, direction, COACH],
+    );
+    const addTwin = () => writer.createBehaviourKey({
+      organizationId: ORG, label: '[name] leans in', skillId: 'SK-CROSS-01', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
+    });
+    await twin('bk_twin_silent', null);
+    await twin('bk_twin_more', 'increase');
+    await expect(addTwin()).rejects.toMatchObject({ status: 409 });
+    expect(await stored('bk_twin_silent')).toBeNull();
+    await twin('bk_twin_less', 'decrease');
+    expect((await addTwin()).behaviour_key).toBe('bk_twin_less');
+  });
+
+  test('before the direction migration is applied, the list still reads, with nobody having said', async () => {
+    await db.query('begin');
+    await db.query('alter table pilot.behaviour_keys rename column improvement_direction to not_there_yet');
+    await db.query('commit');
+    try {
+      const rows = await writer.listBehaviourKeys(ORG);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.improvement_direction === null)).toBe(true);
+    } finally {
+      await db.query('alter table pilot.behaviour_keys rename column not_there_yet to improvement_direction');
+    }
   });
 });
 
