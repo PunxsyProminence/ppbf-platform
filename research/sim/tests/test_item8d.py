@@ -71,6 +71,8 @@ def test_a_day_goes_through_the_apps_rules():
             for r in _sessions(cv=0.0, sessions=4)]
     today_unrated = [{**r, "rpe": None} if r["date"] == day_series.day_name(39) else r for r in steady]
     assert run_d.read_day(_checks(3), today_unrated, 39) == (None, False, None)  # silent from today, not from tomorrow
+    first_unrated = [{**r, "rpe": None} if r["date"] == day_series.day_name(2) else r for r in steady]
+    assert run_d.read_day(_checks(3), first_unrated, 36)[0] is None  # and still silent on the last day it counts
     assert run_d.read_day(_checks(3), four, 41) == (4 / 3.5, True, None)  # 3 of 4 is, and the ratio reads high
 
 

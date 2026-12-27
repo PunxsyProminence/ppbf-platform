@@ -6,9 +6,9 @@
     python -I research/sim/item8d.py report
     python -I research/sim/item8d.py ruling-c                  (no simulation)
 
-Seeds, cells and measures are in results/item8d/PREREGISTRATION.md, committed before any run. The first three
-commands refuse on uncommitted code or a failing parity suite; confirm also needs explore's code. Never run by
-CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes, never the real run's.
+Seeds, cells and measures are in results/item8d/PREREGISTRATION.md, committed before any run. The first four
+commands refuse on uncommitted code or a failing parity suite; confirm and report also need explore's code.
+Never run by CI. ``--tiny --out <folder>`` before a command tries it on a few made-up athletes, never the real run's.
 """
 
 from __future__ import annotations

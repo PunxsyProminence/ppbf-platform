@@ -7,8 +7,8 @@
     python -I research/sim/item8c.py report
 
 Seeds, cells and the rule are in results/item8c/PREREGISTRATION.md, committed before any run. Every command
-but ``report`` refuses on uncommitted code or a failing parity suite. Run explore, select and confirm on the
-same commit's code: select and confirm refuse otherwise. Never run by CI. ``--tiny --out <folder>`` before a
+refuses on uncommitted code or a failing parity suite. Run explore, select, confirm and report on the same
+code: the last three refuse otherwise. Never run by CI. ``--tiny --out <folder>`` before a
 command tries it on a few made-up athletes from seeds of their own, never the real run's.
 """
 
