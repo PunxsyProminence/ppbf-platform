@@ -355,13 +355,15 @@ Limits are not shown to families; nobody has decided that (`pilot/athleteMinorLi
 
 1. the draft row, `FOR UPDATE` (accept), or the acceptance row (issue). Closing a draft checks no limit, so it takes this lock only;
 2. the library drills, then the template, `FOR SHARE`, as the workout issue does today (`pilot/workoutTemplates.ts:958-998`);
-3. the gym's drills, in id order: `FOR NO KEY UPDATE` where the issue may bring the drill up to its newer version (`pilot/workoutTemplates.ts:1149-1151`), otherwise `FOR SHARE`;
+3. the gym's drills, in id order: `FOR UPDATE` on every version of the drill where the issue may bring it up to its newer version, because that update takes the same lock itself (`pilot/workoutTemplates.ts:1149-1151`; `pilot/drillVersioning.ts:418-429`), otherwise `FOR SHARE`;
 4. the athlete's row, `FOR UPDATE`. Limits are added as new rows and never edited (`pilot/athleteContactCaps.ts:195-198`), so locking the old ones would not stop a new one. A new contact cap, limit, medical restriction or sparring entry refers to the athlete's row (`infra/pilot_slice_postgres_athlete_contact_caps_migration.sql:60`, `infra/pilot_slice_postgres_athlete_minor_limits_migration.sql:83`, `infra/pilot_slice_postgres_medical_restrictions_migration.sql:95`, `infra/pilot_slice_postgres_sparring_exposure_and_load_migration.sql:92`), so the database makes it wait for this lock. The athlete comes after the drills because today's workout issue reaches the athlete last, when it inserts the assignments;
 5. the athlete's medical restriction rows, `FOR SHARE`, because a release date edits a row in place (`pilot/medicalRestrictions.ts:363`).
 
+Which drills to lock comes from a plan made before the locks, so the plan is checked again after them. If it changed, nothing is written and the coach is told to try again.
+
 Nothing slow happens while the locks are held: no person is waited for and no language model is called. A short lock timeout is set, as `pilot/gapStartDay.ts:74` does. If the database still ends one side, for a timeout or a deadlock, nothing is written and the coach is told to try again; the same request key makes that safe. `pilot/drillEasierLinks.ts:81` already answers a deadlock with a message of its own.
 
-INFERRED from how PostgreSQL's row locks and foreign keys work; the tests in slices 13 and 14 prove it, each with two connections: a cap, a limit, a restriction and a drill version changed between the check and the write; accept against accept; accept against close; issue against issue, for one athlete and for two athletes with the same drill; and issue against today's workout issue and against the deletion purge.
+INFERRED from how PostgreSQL's row locks and foreign keys work; the tests in slices 13 and 14 prove it, each with two connections: a cap, a limit, a restriction and a drill version changed between the check and the write; accept against accept; accept against close; issue against issue, for one athlete and for two athletes with the same drill; and issue against today's workout issue and against the deletion purge, where the test also shows that a purge the database cancelled completes when it is run again.
 
 **Who may read and write the new records.** This covers `improvement_drafts` and its later rows, the option and session fields on an execution, and the confirmations.
 
