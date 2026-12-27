@@ -59,7 +59,7 @@
  *     decision routes would write; and two drill assignments (SIA-13), written past the app's assign route because that
  *     route needs a library drill this fixture does not have;
  *   - the database's time zone, in the SIA-13 cases only, set through the app's own connection string;
- *   - one made-up lesson policy, marked where it is built: no lesson policy is approved (SIA-04), and the lesson engine
+ *   - one made-up lesson policy, marked where it is built: no lesson policy is in force (SIA-04), and the lesson engine
  *     cannot be called without one;
  *   - the three cases marked "no database" (SIA-22, SIA-23, SIA-27): they run the engines on readings made up in this
  *     file, and SIA-22 on a made-up intervention and outcome as well.
@@ -855,7 +855,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
   let setting: string;
   const startedAt = middayAtGym(dayFromToday(-8));
   const EXECUTIONS = '/api/pilot/coach/intervention-executions';
-  // No lesson policy is approved (SIA-04), and the engine cannot be called without one. These numbers are made up for
+  // No lesson policy is in force (SIA-04), and the engine cannot be called without one. These numbers are made up for
   // this file, to reach the engine's own checks; nothing here says what an approved policy should hold.
   const MADE_UP_POLICY: AthleteLessonPolicy = {
     policyVersion: 'made-up-for-this-test', ratifiedByAccountId: OFFICE, ratifiedAt: middayAtGym(dayFromToday(-40)),
@@ -923,7 +923,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     });
     expect(lessonFrom(intervention).blockers).not.toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
     expect(lessonFrom({ ...intervention, decisionId: null }).blockers).toContain('INTERVENTION_NOT_HUMAN_AUTHORIZED');
-    // Still no lesson: nobody has reviewed an outcome in the engine's words here (SIA-06), and the stage is held (SIA-04).
+    // Still no lesson: this call passes no reviewed outcome, and the stage is held (SIA-04).
     expect(lessonFrom(intervention).eligible).toBe(false);
   });
 
@@ -1025,18 +1025,18 @@ describe('track A, the lesson stage: held, and not fed', () => {
     expect(standing()).toMatchObject({ tier: null, calibrated: false, kappa: 1, ongoing: 'share_missed' });
   });
 
-  // The approved v1 lesson bar as a ratification would hand it to the converter. Built here, not read from the table:
-  // the app no longer stores a lesson bar (SIA-07, below).
-  test('SIA-04 today: no lesson policy set is approved, so the approved lesson bar converts to nothing', () => {
-    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(0);
-    // Handed to the converter, the approved bar is refused: the engine's fields are missing.
-    expect(convertLessonBar({
-      policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString(), bar: APPROVED_ATHLETE_LESSON_V1,
-    })).toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
+  // Lesson bars as a ratification would hand them to the converter. Built here, not read from the table:
+  // the app does not store a lesson bar (SIA-07, below).
+  const asRatified = () => ({ policyVersion: '1', ratifiedByAccountId: OFFICE, ratifiedAt: new Date().toISOString() });
+
+  test('SIA-04: one lesson policy set is approved (OD-2026-12-27-006), and it converts', () => {
+    expect(APPROVED_LESSON_POLICY_SETS).toHaveLength(1);
+    expect(convertLessonBar({ ...asRatified(), ...APPROVED_LESSON_POLICY_SETS[0] }).state).toBe('converted');
   });
 
-  test.failing('SIA-04: at least one lesson policy set is approved', () => {
-    expect(APPROVED_LESSON_POLICY_SETS.length).toBeGreaterThan(0);
+  test('SIA-04: the approved v1 lesson bar alone still converts to nothing, because the engine\'s fields are missing', () => {
+    expect(convertLessonBar({ ...asRatified(), bar: APPROVED_ATHLETE_LESSON_V1 }))
+      .toMatchObject({ state: 'refused', missingFields: expect.arrayContaining(['minimumTransferContexts', 'minimumNonoverlap']) });
   });
 
   // SIA-07, closed on main by #3009. D5: "the lesson bar waits for D2 and the converter". App Overwatch ruled on PR #3002

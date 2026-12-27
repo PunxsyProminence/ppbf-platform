@@ -258,12 +258,73 @@ export async function setBehaviourKeyDirection(input: {
       [input.organizationId, input.behaviourKey],
     );
     if (!found.rows[0]) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
+    // A retired name takes no new reports; a screen still holding it is told, and nothing changes.
+    if (found.rows[0].status === 'retired') throw new ConflictError('That behaviour name is retired.');
     const stored = found.rows[0].improvement_direction;
     // Already the answer asked for: a retried save, or two staff agreeing. Any other difference is news to the caller.
     if (stored && stored !== direction && stored !== input.from) {
       throw new ConflictError(`Not changed: someone has since said it is better when it shows ${DIRECTION_WORDS[stored]}.`);
     }
     return writeDirection(client, found.rows[0], { ...input, direction });
+  });
+}
+
+/**
+ * Takes a name off the list new reports are filed under: active to retired, and nothing else moves
+ * (SIA-01). Reports already filed keep its key, and nothing brings it back. Refused while a window on
+ * a running session is open on it, since every tap in that window would then be refused. A name
+ * already retired is answered as it stands, so a retried save is safe. The label stays out of the
+ * audit row, as with the direction above.
+ */
+export async function retireBehaviourKey(input: {
+  organizationId: string;
+  behaviourKey: string;
+  accountId: string;
+  role: PilotRole;
+}): Promise<BehaviourKeyRow> {
+  if (!BEHAVIOUR_KEY_PATTERN.test(input.behaviourKey)) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
+  return withTransaction(async (client) => {
+    // READ COMMITTED, set and not assumed: the window check below must see one committed while the lock waited.
+    await client.query('set transaction isolation level read committed');
+    // The name's row first. A window being opened holds it for share (openBehaviourWindow), so this
+    // waits and then sees that window; a report only refers to the key and does not wait.
+    const found = await client.query<BehaviourKeyRow>(
+      `select ${KEY_COLUMNS} from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for no key update`,
+      [input.organizationId, input.behaviourKey],
+    );
+    if (!found.rows[0]) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
+    if (found.rows[0].status === 'retired') return found.rows[0];
+    const table = await client.query<{ present: boolean }>(
+      `select to_regclass('pilot.behaviour_observations_windows') is not null as present`,
+    );
+    if (table.rows[0]?.present) {
+      const open = await client.query(
+        `select 1 from pilot.behaviour_observations_windows w
+           join pilot.session_script_runs r on r.organization_id = w.organization_id and r.run_id = w.run_id
+          where w.organization_id = $1 and w.behaviour_key = $2 and w.closed_at is null and r.run_state = 'in_progress'
+          limit 1`,
+        [input.organizationId, input.behaviourKey],
+      );
+      if (open.rows.length > 0) {
+        throw new ConflictError('A window is open on this behaviour. Close it, or wait for its session to end.');
+      }
+    }
+    const updated = await client.query<BehaviourKeyRow>(
+      `update pilot.behaviour_keys set status = 'retired'
+        where organization_id = $1 and behaviour_key = $2
+        returning ${KEY_COLUMNS}`,
+      [input.organizationId, input.behaviourKey],
+    );
+    await writePilotAuditEvent({
+      event_type: 'update',
+      actor_account_id: input.accountId,
+      actor_role: input.role,
+      organization_id: input.organizationId,
+      entity_type: 'behaviour_key',
+      entity_id: input.behaviourKey,
+      details: { status: { from: 'active', to: 'retired' } },
+    }, client);
+    return updated.rows[0];
   });
 }
 

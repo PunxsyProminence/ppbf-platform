@@ -12,7 +12,7 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the nightly save of the knowledge ladder, SIA-02,
+ * or screen (so far the controls that add and retire a behaviour name, SIA-01; the nightly save of the knowledge ladder, SIA-02,
  * #3097; the knowledge page's ladder, SIA-03, #2993; the colleague's Join list, SIA-18, #3067; and what the intervention
  * ledger records, SIA-05 and SIA-19, #3072).
  *
@@ -165,7 +165,7 @@ test('SIA-11: one client file calls the results route, and only the staff gap pa
   expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
-describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
+describe('SIA-01: a screen adds a behaviour name, and a screen retires one', () => {
   /**
    * Whether a file's code makes a POST request to the behaviour-names route: the path (written out, or held in a
    * constant, as the window panel holds its windows route), then `method: 'POST'` inside the same call.
@@ -187,11 +187,16 @@ describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () =
     expect(CLIENT.filter((file) => code(file).includes('<BehaviourNameAdd'))).toEqual(['components/BehaviourSampleWindow.tsx']);
   });
 
-  test('SIA-01 today: a behaviour name is changed only by the purge\'s label scrub and the direction writer (SIA-22), so nothing retires one', () => {
+  // The retire. This case replaced the one that pinned that nothing retires a name. Still a scan: the writer's
+  // behaviour is tested against PostgreSQL in behaviourObservations.pg.test.ts and behaviourSampleWindows.pg.test.ts.
+  test('one control sends the retire, the window panel mounts it, and one writer sets the status (SIA-01)', () => {
+    const retires = (file: string) => code(file).includes('/api/pilot/coach/behaviour-keys') && /status:\s*['"`]retired['"`]/.test(code(file));
+    expect(CLIENT.filter(retires)).toEqual(['components/BehaviourNameRetire.tsx']);
+    expect(CLIENT.filter((file) => code(file).includes('<BehaviourNameRetire'))).toEqual(['components/BehaviourSampleWindow.tsx']);
     const setting = (file: string) => [...code(file).matchAll(/update\s+pilot\.behaviour_keys\s+set\s+([\s\S]*?)\s+where\b/gi)]
       .flatMap((match) => [...match[1].matchAll(/(\w+)\s*=/g)].map((column) => column[1]));
     expect(SERVER.filter((file) => /update\s+pilot\.behaviour_keys\b/i.test(code(file))).map((file) => [file, setting(file)])).toEqual([
-      ['scripts/pilot-cleanup-deleted-data.mjs', ['label']], ['src/server/pilot/behaviourObservations.ts', ['improvement_direction']],
+      ['scripts/pilot-cleanup-deleted-data.mjs', ['label']], ['src/server/pilot/behaviourObservations.ts', ['improvement_direction', 'status']],
     ]);
   });
 });
@@ -288,7 +293,7 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const under = (folder: string) => SERVER.filter((file) => file.startsWith(`${folder}/`));
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
-  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyConverter.ts',
+  const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
     'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {
