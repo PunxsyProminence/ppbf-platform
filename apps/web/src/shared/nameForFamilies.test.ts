@@ -242,7 +242,19 @@ describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
     ['Ro Muelleton M.', 'Rowan Mu\u0308lleton', LAST],
     ['Ro Mulleton M.', 'Rowan M\u00FClleton', LAST],
     ['Ro M\u00FClleton M.', 'Rowan Muelleton', LAST],
-    ['Jorg Muelleton M.', 'J\u00F6rg M\u00FClleton', LAST],
+    ['Jorg Muelleton M.', 'J\u00F6rg M\u00FClleton', WHOLE],
+    ['Ro Muellerstrom M.', 'Rowan M\u00FCllerstr\u00F6m', LAST],
+    ['Ro Mullerstroem M.', 'Rowan M\u00FCllerstr\u00F6m', LAST],
+    ['Ro Djamleton D.', 'Minh \u0110\u1EB7mleton', LAST],
+    // An initial, a name that differs from the other by an accent, and names with no such letter.
+    ['Rowan \u00D6.', 'Rowan \u00D6.', null],
+    ['Minh \u0110.', 'Minh \u0110.', null],
+    ['Rowan \u00C6.', 'Rowan \u00C6.', null],
+    ['Lea \u00D6.', 'Lea "Bo" \u00D6. \u00D6berton', null],
+    ['Rowan \u00D8.', 'Rowan \u00D8e', null],
+    ['\u0110an D.', '\u0110an Dan', null],
+    ['S\u00F8ren S.', 'S\u00F8ren Soren', null],
+    ['Rowan Lee M.', 'Rowan Lee M\u00FClleton', null],
     ['Rowan W.', 'Rowan Wa\u0142teston', null],
     ['Minh \u0110.', 'Minh \u0110\u1EB7mleton', null],
     ['Minh D.', 'Minh \u0110\u1EB7mleton', null],
@@ -251,6 +263,20 @@ describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
     ['J\u00F8rn J.', 'J\u00F8rn J\u00F8rn', null],
   ])('%p for %p -> %p', (typed, recorded, refusal) => {
     expect(refusalForNameForFamilies(typed, recorded)).toBe(refusal);
+  });
+
+  test.each(Object.entries({
+    '\u0142': ['l'], '\u00F8': ['o', 'oe'], '\u0111': ['d', 'dj'], '\u00F0': ['d', 'dh'], '\u0131': ['i'], '\u00DF': ['ss', 's'],
+    '\u00E6': ['ae', 'a'], '\u0153': ['oe', 'o'], '\u00FE': ['th', 't'], '\u0127': ['h'], '\u0167': ['t'], '\u014B': ['n', 'ng'],
+    '\u0138': ['k'], '\u0259': ['a'], '\u025B': ['e'], '\u0254': ['o'], '\u0253': ['b'], '\u0257': ['d'], '\u0256': ['d'],
+    '\u0199': ['k'], '\u01B4': ['y'], '\u00E4': ['a', 'ae'], '\u00F6': ['o', 'oe'], '\u00FC': ['u', 'ue'], '\u00E5': ['a', 'aa'],
+    '\u0151': ['o', 'oe'], '\u0171': ['u', 'ue'], '\u02B9': ["'", ''], '\u02BB': ["'", ''], '\u02BC': ["'", ''], '\u02BF': ["'", ''],
+  }))('%s in the last name, typed as %p', (letter, typedAs) => {
+    for (const plain of typedAs) {
+      expect(refusalForNameForFamilies(`Ro Kim${plain}reton K.`, `Rowan Kim${letter}reton`)).toBe(LAST);
+      expect(refusalForNameForFamilies(`Ro Kim${letter}reton K.`, `Rowan Kim${plain}reton`)).toBe(LAST);
+    }
+    expect(refusalForNameForFamilies('Rowan K.', `Rowan Kim${letter}reton`)).toBeNull();
   });
 });
 
