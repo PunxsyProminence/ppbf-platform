@@ -84,3 +84,22 @@ def test_the_golden_file_is_strict_and_reaches_every_answer():
     kept = [s["expected"]["newest"]["evaluation"] for s in STEPS if s["expected"]["newest"]]
     for name in (*twin.ID_LISTS, "unverifiedObservationIds"):
         assert any(evaluation[name] for evaluation in kept), name
+
+
+def test_a_saved_snapshot_does_not_change_with_what_it_was_made_from():
+    ids, bars = ["r1"], {"pattern": {"policyId": "p", "version": 1}, "calibration": None}
+    listed = {"attempts": 0, "observationIds": []}
+    evaluation = {"tier": None, "standings": {t: {"met": False, "shortfalls": ["sessions"]} for t in ("emerging", "pattern", "established")},
+                  "withheld": [], "singleObserver": True, "unverifiedObservationIds": ["r1"],
+                  "disputed": listed, "uncountedDissent": listed, "heldForRulingConflict": listed}
+    standing = {"athleteId": "fake-a1", "behaviourKey": "fake_low_guard", "asOf": "2026-05-02T03:59:59.999Z", "bars": bars,
+                "notEvaluated": None, "evaluation": evaluation}
+    ladder: list = []
+    twin.save_standing(ladder, standing, ids)
+    saved = json.dumps(ladder)
+    ids.clear()
+    bars["pattern"]["version"] = 2
+    listed["observationIds"].append("r2")
+    evaluation["unverifiedObservationIds"].clear()
+    evaluation["standings"]["emerging"]["shortfalls"].clear()
+    assert json.dumps(ladder) == saved

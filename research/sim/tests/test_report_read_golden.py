@@ -39,3 +39,14 @@ def test_a_word_the_database_refuses_is_refused():
     """Counted, it would be a chance not shown in both; only the twin would also count it towards a lapse."""
     with pytest.raises(ValueError, match="polarity must be occurrence or counterexample: 'other'"):
         observation_from_stored({"polarity": "other", "observed_at": "2026-05-22T22:00:00.000Z"})
+
+
+def test_a_replaced_report_is_left_out_whichever_behaviour_replaced_it():
+    """The table refuses such a pair (an episode has one behaviour), so no golden step can hold it. The app's
+    query looks for the replacement in the gym alone (``readBehaviourReadingsForEvaluation``), and so must the copy."""
+    first = {"observation_id": "r1", "organization_id": "g", "behaviour_key": "a", "episode_id": "e1", "deidentified": False,
+             "observed_at": "2026-05-22T22:00:00.000Z", "supersedes_observation_id": None}
+    second = {**first, "observation_id": "r2", "behaviour_key": "b", "supersedes_observation_id": "r1"}
+    assert [r["observation_id"] for r in readings_for_evaluation([first], [], "g", "a")] == ["r1"]
+    assert readings_for_evaluation([first, second], [], "g", "a") == []
+    assert len(readings_for_evaluation([first, {**second, "organization_id": "h"}], [], "g", "a")) == 1
