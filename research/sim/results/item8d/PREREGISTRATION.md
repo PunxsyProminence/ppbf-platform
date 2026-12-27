@@ -74,7 +74,7 @@ on:
 
 A result file is read only if it holds every cell of its run once and no other, with all its athletes and days.
 
-**Hold-out, once.** The five unchanged cells where most athletes saw Rule 7 in 12 weeks are run again on the
+**Hold-out, once.** `exploration.json` is committed first. The five unchanged cells where most athletes saw Rule 7 in 12 weeks are run again on the
 hold-out seed. The worst of many cells looks worse than it is, so for those five the hold-out figure is the one
 to quote. There is no pass or fail.
 

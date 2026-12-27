@@ -322,6 +322,16 @@ def test_the_benchmark_weighs_unchanged_and_changed_cells_as_the_full_grid_does(
     assert len(ran) == 12
 
 
+def test_a_full_confirm_needs_the_committed_exploration(monkeypatch, tmp_path):
+    def refuse(path):
+        raise SystemExit(f"asked for {path}")
+    monkeypatch.setattr(item8d, "OUT", tmp_path)
+    monkeypatch.setattr(item8d.item8c, "require_committed", refuse)
+    with pytest.raises(SystemExit, match="asked for research/sim/results/item8d/exploration.json"):
+        item8d.main(["confirm"])
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_trial_never_writes_among_the_real_results(tmp_path):
     for argv in (["--tiny", "explore"], ["--out", str(tmp_path), "explore"], ["--tiny", "--out", str(item8d.SIM), "explore"]):
         with pytest.raises(SystemExit, match="--tiny"):

@@ -101,6 +101,8 @@ def main(argv=None) -> None:
     elif args.command == "explore":
         run("exploration", args, every)
     elif args.command == "confirm":
+        if not args.tiny:
+            item8c.require_committed("research/sim/results/item8d/exploration.json")
         doc = load_run(args, "exploration", every)
         item8c.require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
         run("holdout", args, report_8d.worst_unchanged(doc["results"]))
