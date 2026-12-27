@@ -15,9 +15,13 @@ export type BetterWhen = 'decrease' | 'increase';
 export interface AddedBehaviourName { behaviour_key: string; label: string; status: string; improvement_direction?: BetterWhen | null }
 
 /** Which way is better, asked in one set of words wherever it is asked. Nothing is picked for the coach. */
-export function BetterWhenPicker({ id, value, busy, onPick }: { id: string; value: string; busy: boolean; onPick: (value: string) => void }) {
+export function BetterWhenPicker({ id, value, busy, onPick, about }: {
+  id: string; value: string; busy: boolean; onPick: (value: string) => void;
+  /** The name it is about, for a screen reader: two of these can be on one screen. */
+  about: string;
+}) {
   return (
-    <div className="flex flex-col"><label htmlFor={id}>Better when it shows</label>
+    <div className="flex flex-col"><label htmlFor={id}>Better when it shows<span className="sr-only">{` (${about})`}</span></label>
       <select id={id} className="select input--kiosk" value={value} disabled={busy} onChange={(event) => onPick(event.target.value)}>
         <option value="">Pick one</option>
         <option value="decrease">Less often (a fault)</option>
@@ -27,13 +31,15 @@ export function BetterWhenPicker({ id, value, busy, onPick }: { id: string; valu
   );
 }
 
-export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: {
+export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, onListMoved }: {
   skillCodes: string[];
   // The panel's own busy flag: while a name is saving, no window is opened or joined on the old list
   // and nothing typed or picked can be replaced by the answer.
   busy: boolean;
   onBusy: (busy: boolean) => void;
   onAdded: (name: AddedBehaviourName) => Promise<void>;
+  /** The name is already there, the other way round: the list held here may not show it yet. */
+  onListMoved: () => Promise<void>;
 }) {
   const [shown, setShown] = useState(false);
   const [label, setLabel] = useState('');
@@ -67,6 +73,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
         // "Saved", not "Added": the writer may answer with the name that was already there.
         setMessage(`Saved: ${body.key.label}`);
       } else if (response.status >= 400 && response.status < 500) {
+        if (response.status === 409) await onListMoved();
         setMessage(`Not added: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
       } else {
         setMessage(unknown);
@@ -86,7 +93,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
         Add a behaviour name
       </button>
       {shown ? (
-        <form id={`${id}-add`} className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void save(event)}>
+        <form id={`${id}-add`} aria-label="Add a behaviour name" className="flex flex-wrap items-end gap-[var(--s3)]" onSubmit={(event) => void save(event)}>
           <div className="flex flex-col"><label htmlFor={`${id}-label`}>New behaviour name</label>
             <input id={`${id}-label`} className="input input--kiosk" type="text" value={label} readOnly={busy}
               onChange={(event) => setLabel(event.target.value)} />
@@ -98,7 +105,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
               {skillCodes.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
           </div>
-          <BetterWhenPicker id={`${id}-better`} value={better} busy={busy} onPick={setBetter} />
+          <BetterWhenPicker id={`${id}-better`} value={better} busy={busy} onPick={setBetter} about="the new name" />
           <button type="submit" className="btn btn--tap" disabled={busy} aria-busy={busy}>Save the name</button>
         </form>
       ) : null}

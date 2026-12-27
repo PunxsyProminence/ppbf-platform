@@ -82,10 +82,10 @@ test('staff say which way is better for a name of their own gym, as themselves',
   mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-3', role: 'organization_admin' }));
   mockSet.mockResolvedValue({ behaviour_key: 'k_one', improvement_direction: 'decrease' });
   // A gym the caller sends is ignored.
-  const answer = await PATCH(postRequest({ behaviourKey: 'k_one', improvementDirection: 'decrease', organizationId: 'org-2' }, 'PATCH'));
+  const answer = await PATCH(postRequest({ behaviourKey: 'k_one', from: null, improvementDirection: 'decrease', organizationId: 'org-2' }, 'PATCH'));
   expect([answer.status, await answer.json()]).toEqual([200, { ok: true, key: { behaviour_key: 'k_one', improvement_direction: 'decrease' } }]);
   expect(mockSet).toHaveBeenCalledWith({
-    organizationId: 'org-1', behaviourKey: 'k_one', improvementDirection: 'decrease', accountId: 'acct-3', role: 'organization_admin',
+    organizationId: 'org-1', behaviourKey: 'k_one', from: null, improvementDirection: 'decrease', accountId: 'acct-3', role: 'organization_admin',
   });
   for (const body of [{ improvementDirection: 'decrease' }, null, []]) expect((await PATCH(postRequest(body, 'PATCH'))).status).toBe(400);
   expect(mockSet).toHaveBeenCalledTimes(1);

@@ -328,10 +328,19 @@ describe('the behaviour-name list', () => {
     expect(await stored(added.behaviour_key)).toBe('increase');
     expect(await audits(added.behaviour_key)).toEqual([]);
 
-    const set = (behaviourKey: string, improvementDirection: unknown, organizationId = ORG) => writer.setBehaviourKeyDirection({
-      organizationId, behaviourKey, improvementDirection, accountId: SECOND_COACH, role: 'coach',
+    const setFrom = (behaviourKey: string, from: unknown, improvementDirection: unknown, organizationId = ORG) => writer.setBehaviourKeyDirection({
+      organizationId, behaviourKey, from, improvementDirection, accountId: SECOND_COACH, role: 'coach',
     });
+    /** As a screen that shows what is stored now sends it. */
+    const set = async (behaviourKey: string, improvementDirection: unknown, organizationId = ORG) => (
+      setFrom(behaviourKey, (await stored(behaviourKey)) ?? null, improvementDirection, organizationId));
+    // A screen that showed none, or the other way, does not overwrite what someone has said since.
+    await expect(setFrom(added.behaviour_key, null, 'decrease')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('more often') });
+    await expect(setFrom(added.behaviour_key, undefined, 'decrease')).rejects.toMatchObject({ status: 400 });
+    expect(await stored(added.behaviour_key)).toBe('increase');
     expect((await set(added.behaviour_key, 'decrease')).improvement_direction).toBe('decrease');
+    // The same save sent again is already so.
+    expect((await setFrom(added.behaviour_key, 'increase', 'decrease')).improvement_direction).toBe('decrease');
     await set(added.behaviour_key, 'decrease');
     const change = (from: string | null, to: string) => ({
       actor_account_id: SECOND_COACH, actor_role: 'coach', event_type: 'update', details: { improvement_direction: { from, to } },

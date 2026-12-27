@@ -18715,7 +18715,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it, with an audit row of the old and new value on the same transaction. The label is not in the audit row.",
+    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it; the caller sends what it was shown (`from`) and a stored value that has moved since is refused (409). Writes an audit row of the old and new value on the same transaction. The label is not in the audit row.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

@@ -169,10 +169,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
     }
   };
 
-  // A name just added: the list is read again and the new name is the one picked for the next window.
-  // The list changes in place, so nothing else on the screen moves; if that read fails, the row the
-  // server answered the save with is put on the list held here.
-  const nameAdded = async (added: AddedBehaviourName) => {
+  // The names are read again and the list changes in place, so nothing else on the screen moves. If that read
+  // fails, the row a save was answered with, when there is one, is put on the list held here.
+  const readNames = async (saved?: AddedBehaviourName) => {
     const seen = generation.current;
     let read: BehaviourName[] | null = null;
     try {
@@ -183,10 +182,11 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
       // Unread: the saved row below stands in.
     }
     if (seen !== generation.current) return;
-    setView((now) => (now.state !== 'choose' ? now : {
-      ...now, names: read ?? [...now.names.filter((name) => name.behaviour_key !== added.behaviour_key), added],
-    }));
-    setForm((now) => ({ ...now, behaviourKey: added.behaviour_key }));
+    const held = (names: BehaviourName[]) => (!saved ? names : names.some((name) => name.behaviour_key === saved.behaviour_key)
+      ? names.map((name) => (name.behaviour_key === saved.behaviour_key ? { ...name, ...saved } : name)) : [...names, saved]);
+    setView((now) => (now.state !== 'choose' ? now : { ...now, names: read ?? held(now.names) }));
+    // The name just saved is the one picked for the next window.
+    if (saved) setForm((now) => ({ ...now, behaviourKey: saved.behaviour_key }));
   };
 
   // keepNext: the coach is mid-window, so they keep their place (moved on past any tap of theirs the
@@ -440,9 +440,9 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
               )}
               {/* Only for a name the read gave a direction, or a null, for: an answer without the field says nothing. */}
               {runId !== undefined ? view.names.filter((name) => name.behaviour_key === form.behaviourKey && name.improvement_direction !== undefined).map((name) => (
-                <BehaviourNameDirection key={name.behaviour_key} name={name} busy={busy || joining} onBusy={setBusy} onSaved={nameAdded} />
+                <BehaviourNameDirection key={name.behaviour_key} name={name} shownAs={shownName(name)} busy={busy || joining} onBusy={setBusy} onSaved={readNames} onListMoved={readNames} />
               )) : null}
-              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
+              {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={readNames} onListMoved={readNames} /> : null}
             </>
           ) : null}
 

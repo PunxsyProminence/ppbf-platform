@@ -230,21 +230,32 @@ async function writeDirection(
   return updated.rows[0];
 }
 
-/** Says, or corrects, which way is better for a name already on the gym's list. It is never cleared. */
+/**
+ * Says, or corrects, which way is better for a name already on the gym's list.
+ * It is never cleared. `from` is what the caller was shown: if someone has said
+ * otherwise since, nothing is changed and the caller is told (409).
+ */
 export async function setBehaviourKeyDirection(input: {
   organizationId: string;
   behaviourKey: string;
+  from: unknown;
   improvementDirection: unknown;
   accountId: string;
   role: PilotRole;
 }): Promise<BehaviourKeyRow> {
   const direction = improvementDirection(input.improvementDirection);
+  if (input.from === undefined) throw new ValidationError('Say what the screen showed before: a direction, or null for none.');
   return withTransaction(async (client) => {
     const found = await client.query<BehaviourKeyRow>(
       `select ${KEY_COLUMNS} from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for no key update`,
       [input.organizationId, input.behaviourKey],
     );
     if (!found.rows[0]) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
+    const stored = found.rows[0].improvement_direction;
+    // Already the answer asked for: a retried save, or two staff agreeing. Any other difference is news to the caller.
+    if (stored && stored !== direction && stored !== input.from) {
+      throw new ConflictError(`Not changed: someone has since said it is better when it shows ${DIRECTION_WORDS[stored]}.`);
+    }
     return writeDirection(client, found.rows[0], { ...input, direction });
   });
 }

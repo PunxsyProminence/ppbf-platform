@@ -30,12 +30,14 @@ function serve(names: Array<Record<string, unknown>> = [UNSAID, SKILL], save?: (
       list = list.map((name) => (name.behaviour_key === body.behaviourKey ? { ...name, improvement_direction: body.improvementDirection } : name));
       return respond({ ok: true, key: list.find((name) => name.behaviour_key === body.behaviourKey) });
     }
-    if (url === KEYS) return respond({ ok: true, keys: list, skillCodes: [] });
+    if (url === KEYS) return respond({ ok: true, keys: list, skillCodes: ['SK-JAB-01'] });
     return respond({ ok: true, windows: [] });
   }) as unknown as typeof fetch;
 }
 
 const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+const picker = (name = 'Drops the lead hand') => screen.getByLabelText(`Better when it shows (${name})`);
+const say = (value: string, name?: string) => act(async () => { fireEvent.change(picker(name), { target: { value } }); });
 const pick = (label: string, value: string) => act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
 async function showList(runId: string | undefined = 'run-1') {
   await act(async () => { render(<BehaviourSampleWindow runId={runId} athleteId="ath-1" athleteName="Ada Reyes" />); });
@@ -46,26 +48,30 @@ test('a name nobody has spoken for says so; a coach says it, and the panel then 
   serve();
   await showList();
   expect(screen.getByText(/^Drops the lead hand: nobody has said yet/)).toBeInTheDocument();
-  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
-  await pick('Better when it shows', 'decrease');
+  expect(picker()).toHaveValue('');
+  await say('decrease');
   await press('Save it');
-  expect(sent).toEqual([{ method: 'PATCH', body: { behaviourKey: 'k_drop', improvementDirection: 'decrease' }, credentials: 'include' }]);
+  expect(sent).toEqual([{ method: 'PATCH', body: { behaviourKey: 'k_drop', from: null, improvementDirection: 'decrease' }, credentials: 'include' }]);
   expect(screen.getByText('Drops the lead hand: better when it shows less often.')).toBeInTheDocument();
   expect(screen.getByText('Saved.')).toBeInTheDocument();
+  expect(picker()).toHaveValue('');
+  // A new pick is not saved yet, so the last save's word goes.
+  await say('increase');
+  expect(screen.queryByText('Saved.')).toBeNull();
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
 });
 
 test('it follows the name picked, and a stored direction can be changed', async () => {
   serve();
   await showList();
-  await pick('Better when it shows', 'decrease');
+  await say('decrease');
   await pick('Behaviour', 'k_step');
   expect(screen.getByText('Steps out after the cross: better when it shows more often.')).toBeInTheDocument();
   // What was picked for the other name is not carried onto this one.
-  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
-  await pick('Better when it shows', 'decrease');
+  expect(picker('Steps out after the cross')).toHaveValue('');
+  await say('decrease', 'Steps out after the cross');
   await press('Change it');
-  expect(sent.map((call) => call.body)).toEqual([{ behaviourKey: 'k_step', improvementDirection: 'decrease' }]);
+  expect(sent.map((call) => call.body)).toEqual([{ behaviourKey: 'k_step', from: 'increase', improvementDirection: 'decrease' }]);
   expect(screen.getByText('Steps out after the cross: better when it shows less often.')).toBeInTheDocument();
 });
 
@@ -99,8 +105,85 @@ test('it is not offered to a coach who only joins, or for a name whose direction
   serve();
   await act(async () => { render(<BehaviourSampleWindow athleteId="ath-1" athleteName="Ada Reyes" />); });
   await press(/^Join on/);
-  expect(screen.queryByLabelText('Better when it shows')).toBeNull();
+  expect(screen.queryByLabelText(/^Better when it shows/)).toBeNull();
   serve([{ behaviour_key: 'k_drop', label: 'Drops the lead hand', status: 'active' }]);
   await showList();
-  expect(screen.queryByLabelText('Better when it shows')).toBeNull();
+  expect(screen.queryByLabelText(/^Better when it shows/)).toBeNull();
+});
+
+test('the words mean what is stored: less often is decrease, more often is increase', async () => {
+  serve();
+  await showList();
+  const options = Array.from((picker() as HTMLSelectElement).options).map((option) => [option.value, option.textContent]);
+  expect(options).toEqual([['', 'Pick one'], ['decrease', 'Less often (a fault)'], ['increase', 'More often (a skill)']]);
+});
+
+test('an answer another coach gave since is not overwritten: the refusal is shown and the list says what they said', async () => {
+  const words = 'Not changed: someone has since said it is better when it shows more often.';
+  let stored: string | null = null;
+  serve([UNSAID], () => { stored = 'increase'; return respond({ ok: false, error: words }, 409); });
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input) === KEYS && !init?.method
+    ? Promise.resolve(respond({ ok: true, keys: [{ ...UNSAID, improvement_direction: stored }], skillCodes: [] })) : answered(input, init))) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  expect(screen.getByText(`Not saved: ${words}`)).toBeInTheDocument();
+  expect(screen.getByText('Drops the lead hand: better when it shows more often.')).toBeInTheDocument();
+});
+
+test('the same words under two skills are told apart', async () => {
+  serve([{ ...UNSAID, skill_id: 'SK-JAB-01' }]);
+  await showList();
+  expect(screen.getByText(/^Drops the lead hand \(SK-JAB-01\): nobody has said yet/)).toBeInTheDocument();
+});
+
+test('a save that lands after the panel was hidden and opened again shows on it, and moves no pick', async () => {
+  let land: () => void = () => {};
+  serve([UNSAID, SKILL], () => new Promise<Response>((resolve) => { land = () => resolve(respond({ ok: true, key: { ...UNSAID, improvement_direction: 'decrease' } })); }));
+  const answered = global.fetch;
+  let names = [UNSAID, SKILL] as Array<Record<string, unknown>>;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input) === KEYS && !init?.method
+    ? Promise.resolve(respond({ ok: true, keys: names, skillCodes: [] })) : answered(input, init))) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  await pick('Behaviour', 'k_step');
+  names = [{ ...UNSAID, improvement_direction: 'decrease' }, SKILL];
+  await act(async () => land());
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_step');
+  await pick('Behaviour', 'k_drop');
+  expect(screen.getByText('Drops the lead hand: better when it shows less often.')).toBeInTheDocument();
+});
+
+test('when the read after a save fails, the saved name stays where it was on the list', async () => {
+  serve();
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads > 1) return Promise.resolve(respond({}, 500));
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  expect(screen.getByText('Drops the lead hand: better when it shows less often.')).toBeInTheDocument();
+  expect(Array.from((screen.getByLabelText('Behaviour') as HTMLSelectElement).options).map((option) => option.value)).toEqual(['k_drop', 'k_step']);
+});
+
+test('no direction is saved while a join is out', async () => {
+  const row = { window_id: 'w', athlete_id: 'ath-1', behaviour_key: 'k_step', context_kind: 'context', context_id: 'session', task_constraint: 'controlled', chances: 10, closed_at: null };
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    if (String(input) === KEYS) return Promise.resolve(respond({ ok: true, keys: [UNSAID, SKILL], skillCodes: [] }));
+    if (String(input).endsWith('?open=gym')) return Promise.resolve(respond({ ok: true, windows: [row] }));
+    return new Promise<Response>(() => {});
+  }) as unknown as typeof fetch;
+  await showList();
+  await press(/^Join:/);
+  expect(screen.getByRole('button', { name: 'Save it' })).toBeDisabled();
 });

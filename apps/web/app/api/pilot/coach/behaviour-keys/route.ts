@@ -69,6 +69,7 @@ export async function PATCH(request: NextRequest) {
     const key = await setBehaviourKeyDirection({
       organizationId: principal.organizationId,
       behaviourKey: body.behaviourKey,
+      from: body.from,
       improvementDirection: body.improvementDirection,
       accountId: principal.accountId,
       role: principal.role,

@@ -14,8 +14,8 @@ import BehaviourSampleWindow from './BehaviourSampleWindow';
 
 const KEYS = '/api/pilot/coach/behaviour-keys';
 const WINDOWS = '/api/pilot/coach/behaviour-windows';
-const OLD = { behaviour_key: 'k_drop', label: 'Drops the lead hand after the jab', status: 'active' };
-const NEW = { behaviour_key: 'k_new', label: 'Steps out after the cross', status: 'active' };
+const OLD = { behaviour_key: 'k_drop', label: 'Drops the lead hand after the jab', status: 'active', improvement_direction: null };
+const NEW = { behaviour_key: 'k_new', label: 'Steps out after the cross', status: 'active', improvement_direction: 'decrease' };
 const ROW = {
   window_id: 'win-1', athlete_id: 'ath-1', behaviour_key: 'k_new', context_kind: 'context', context_id: 'session',
   task_constraint: 'controlled', chances: 10, closed_at: null,
@@ -66,7 +66,7 @@ async function fill(label: string, skill: string, better = 'decrease') {
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: label } });
     fireEvent.change(screen.getByLabelText('Skill'), { target: { value: skill } });
-    fireEvent.change(screen.getByLabelText('Better when it shows'), { target: { value: better } });
+    fireEvent.change(screen.getByLabelText('Better when it shows (the new name)'), { target: { value: better } });
   });
 }
 
@@ -84,7 +84,7 @@ test('with no active name yet, a coach adds one and can open a window and tap it
   expect(posts()[0].credentials).toBe('include');
   expect(screen.getByText('Saved: Steps out after the cross')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
-  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toHaveValue('');
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
   await press('Open the window');
   expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
@@ -126,7 +126,7 @@ test('no skill and no better way is picked for the coach; the server\'s refusal 
   await showList();
   await press('Add a behaviour name');
   expect(screen.getByLabelText('Skill')).toHaveValue('');
-  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toHaveValue('');
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: 'Drops it' } });
   });
@@ -135,6 +135,22 @@ test('no skill and no better way is picked for the coach; the server\'s refusal 
   expect(screen.getByText(`Not added: ${reason}`)).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('Drops it');
   expect(behaviourNames()).toEqual([OLD.label]);
+});
+
+test('a name another coach added the other way round is refused, put on the list, and what was typed is kept', async () => {
+  const words = 'That name is already on the list as better when it shows less often. Pick it in the list to change that.';
+  let names: unknown[] = [OLD];
+  serve({ save: () => { names = [OLD, NEW]; return respond({ ok: false, error: words }, 409); } });
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input) === KEYS && !init?.method
+    ? Promise.resolve(respond({ ok: true, keys: names, skillCodes: ['SK-JAB-01'] })) : answered(input, init))) as unknown as typeof fetch;
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01', 'increase');
+  await press('Save the name');
+  expect(screen.getByText(`Not added: ${words}`)).toBeInTheDocument();
+  expect(behaviourNames()).toEqual([OLD.label, NEW.label]);
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
 });
 
 test.each([
@@ -163,7 +179,7 @@ test('while the save is out: no second save, no window opened on the old list, n
   expect(screen.getByLabelText('Behaviour')).toBeDisabled();
   expect(screen.getByLabelText('New behaviour name')).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Skill')).toBeDisabled();
-  expect(screen.getByLabelText('Better when it shows')).toBeDisabled();
+  expect(screen.getByLabelText('Better when it shows (the new name)')).toBeDisabled();
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
   expect(screen.getByLabelText('Behaviour')).toBeEnabled();
