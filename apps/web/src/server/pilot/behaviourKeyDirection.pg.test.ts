@@ -289,6 +289,9 @@ describe('what the migration adds', () => {
         `improvement_direction = 'decrease', status = 'retired'`,
         `improvement_direction = 'decrease', created_by_account_id = null`,
         `improvement_direction = null, status = 'retired'`,
+        `improvement_direction = 'decrease', created_at = created_at - interval '1 day'`,
+        `improvement_direction = 'decrease', behaviour_key = 'another_key'`,
+        `improvement_direction = 'decrease', organization_id = 'org-elsewhere'`,
       ]) expect([set, await refusal(change(client, set))]).toEqual([set, FIXED]);
       expect(await refusal(change(client, `improvement_direction = 'sideways'`))).toEqual(CHECK_REFUSAL);
       expect(await directionOf(client)).toBe('increase');

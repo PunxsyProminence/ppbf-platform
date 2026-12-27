@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { behaviourSkillCodes, createBehaviourKey, listBehaviourKeys } from '@/src/server/pilot/behaviourObservations';
+import { behaviourSkillCodes, createBehaviourKey, listBehaviourKeys, setBehaviourKeyDirection } from '@/src/server/pilot/behaviourObservations';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -14,9 +14,16 @@ export const runtime = 'nodejs';
 // the purge scrubs a purged person's name out of it. A name is never re-worded
 // or deleted once made (the table's own guard): a coach retires it and adds a
 // new one. GET also gives the skill codes a new name may sit under (LL-W8b),
-// so a coach picks one rather than typing it.
+// so a coach picks one rather than typing it. Whoever adds a name says which way
+// is better, and PATCH says or corrects it on a name already there (SIA-22).
 
 const BEHAVIOUR_KEY_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+
+/** A body of null, a number or a list is not a request: read as empty, and refused by what is missing. */
+async function bodyOf(request: NextRequest): Promise<Record<string, unknown>> {
+  const parsed: unknown = await request.json().catch(() => null);
+  return (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -33,9 +40,7 @@ export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...BEHAVIOUR_KEY_ROLES]);
-    // A body of null, a number or a list is not a request: read as empty, refused below.
-    const parsed: unknown = await request.json().catch(() => null);
-    const body = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>;
+    const body = await bodyOf(request);
     if (typeof body.label !== 'string' || typeof body.skillId !== 'string') {
       return NextResponse.json({ ok: false, error: 'label and skillId are required.' }, { status: 400 });
     }
@@ -43,9 +48,33 @@ export async function POST(request: NextRequest) {
       organizationId: principal.organizationId,
       label: body.label,
       skillId: body.skillId,
+      improvementDirection: body.improvementDirection,
       createdByAccountId: principal.accountId,
+      createdByRole: principal.role,
     });
     return NextResponse.json({ ok: true, key }, { status: 201 });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const principal = await requirePrincipal(request);
+    requireRole(principal, [...BEHAVIOUR_KEY_ROLES]);
+    const body = await bodyOf(request);
+    if (typeof body.behaviourKey !== 'string') {
+      return NextResponse.json({ ok: false, error: 'behaviourKey is required.' }, { status: 400 });
+    }
+    const key = await setBehaviourKeyDirection({
+      organizationId: principal.organizationId,
+      behaviourKey: body.behaviourKey,
+      from: body.from,
+      improvementDirection: body.improvementDirection,
+      accountId: principal.accountId,
+      role: principal.role,
+    });
+    return NextResponse.json({ ok: true, key });
   } catch (error) {
     return jsonError(error);
   }
