@@ -71,6 +71,48 @@ describe('the production registry', () => {
     ]);
     expect(open(APPROVED_LESSON_POLICY_SETS, 'sets')).toEqual([]);
   });
+  it('what it returns is built from the approved set: a value that changes between reads is refused or has no effect', () => {
+    const seen = new Set<string>();
+    // The floor reads 0.96 the first n times and 0.5 after that, for every n up to past the converter's last read.
+    for (let honest = 0; honest <= 20; honest += 1) {
+      let reads = 0;
+      const engineFields = { ...APPROVED_LESSON_POLICY_V2.engineFields };
+      Object.defineProperty(engineFields, 'minimumNonoverlap', {
+        enumerable: true, get: () => { reads += 1; return reads <= honest ? 0.96 : 0.5; },
+      });
+      const conversion = convertLessonBar({
+        policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+        bar: APPROVED_LESSON_POLICY_V2.bar, engineFields,
+      });
+      seen.add(conversion.state);
+      if (conversion.state === 'converted') expect(conversion.policies.behaviourLesson.verdictPolicy.minimumNonoverlap).toBe(0.96);
+    }
+    expect([...seen]).toEqual(['refused', 'converted']);
+  });
+
+  it('who signed it is read once: a value that throws or changes later cannot get past the check', () => {
+    let reads = 0;
+    const input = {
+      ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', ...APPROVED_LESSON_POLICY_V2,
+      get policyVersion() { reads += 1; if (reads > 1) throw new Error('read again'); return '1'; },
+    };
+    expect(convertLessonBar(input).state).toBe('converted');
+    expect(reads).toBe(1);
+  });
+
+  it('what it returns is frozen at every depth', () => {
+    const conversion = convertLessonBar({
+      policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+      // As read from the database: nothing in it frozen.
+      ...(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2),
+    });
+    const open = (value: unknown, path: string): string[] => (value && typeof value === 'object' ? [
+      ...(Object.isFrozen(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${path}.${key}`)),
+    ] : []);
+    expect(conversion.state).toBe('converted');
+    expect(open(conversion, 'conversion')).toEqual([]);
+  });
+
   it('the public converter ignores any fixture set: it reads the frozen registry', () => {
     approve(ratified());
     expect(convertLessonBarWith(ratified(), fixtureSets).state).toBe('converted');
@@ -114,7 +156,14 @@ describe('convertLessonBar', () => {
       .toEqual({ state: 'refused', reasons: ['ENGINE_FIELDS_NOT_APPROVED'], missingFields: [] });
   });
 
+  it('refuses the v2 set with another retention window, named by the bar it disagrees with', () => {
+    expect(convertLessonBar(v2({ engineFields: { ...APPROVED_LESSON_POLICY_V2.engineFields, retentionWindowDays: 2 } })))
+      .toMatchObject({ state: 'refused', reasons: ['RETENTION_WINDOW_DISAGREES_WITH_DELAYED_PROBE'] });
+  });
+
   it('refuses the v2 fields on any other bar', () => {
+    const effectRule = { ...APPROVED_ATHLETE_LESSON_V1.effectRule, shiftSd: 0.2 };
+    expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, effectRule } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
     expect(convertLessonBar(v2({ bar: { ...APPROVED_ATHLETE_LESSON_V1, afterPoints: 6 } }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
   });
 
