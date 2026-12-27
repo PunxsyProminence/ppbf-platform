@@ -35,28 +35,30 @@ afterEach(() => {
 });
 
 describe('who gets it', () => {
-  it('is nobody, until somebody asks', () => {
-    // Turning the whole app over for everybody is this word, and it is Jason's to say.
-    expect(LOOK_FOR_EVERYBODY.house).toBe('old');
-    expect(firstPaint('/coach')).toBeNull();
+  it('is everybody, before the first paint', () => {
+    // What everybody sees is Jason's to say, and he said it on 2026-12-27.
+    expect(LOOK_FOR_EVERYBODY.house).toBe('new');
+    expect(firstPaint('/coach')).toBe('new');
   });
 
-  it('is a device that asked, before the first paint, and that device from then on', () => {
-    expect(firstPaint('/coach?look=new')).toBe('new');
-    window.localStorage.setItem(LOOK_KEY, 'new');
-    expect(firstPaint('/admin/people')).toBe('new');
-    expect(firstPaint('/admin/people?look=old')).toBeNull();
+  it('is not a device that chose the old one, until it chooses again', () => {
+    expect(firstPaint('/coach?look=old')).toBeNull();
+    window.localStorage.setItem(LOOK_KEY, 'old');
+    expect(firstPaint('/admin/people')).toBeNull();
+    expect(firstPaint('/admin/people?look=new')).toBe('new');
   });
 
-  it('is not somebody whose address or storage holds something else', () => {
+  it('is not changed by an address or a storage that holds something else', () => {
     window.localStorage.setItem(LOOK_KEY, '"><script>');
+    expect(firstPaint('/coach?look=shiny')).toBe('new');
+    window.localStorage.setItem(LOOK_KEY, 'old');
     expect(firstPaint('/coach?look=shiny')).toBeNull();
   });
 
   it('still answers the address when the device blocks storage', () => {
     jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
-    expect(firstPaint('/coach?look=new')).toBe('new');
-    expect(firstPaint('/coach')).toBeNull();
+    expect(firstPaint('/coach?look=old')).toBeNull();
+    expect(firstPaint('/coach')).toBe('new');
   });
 
   it('builds its script on the server out of real words', () => {
@@ -80,16 +82,17 @@ describe('the way back', () => {
   };
 
   it('is at the foot of a page in the new look, and nowhere in the old one', () => {
-    const today = open('/coach');
-    expect(link()).toBeNull();
-    today.unmount();
-    window.localStorage.setItem(LOOK_KEY, 'new');
-    open('/coach');
+    const page = open('/coach');
     expect(link()).toHaveAttribute('href', '?look=old');
+    // Not on a printed page: it once took a sheet of paper of its own.
+    expect(link()?.parentElement).toHaveClass('print:hidden');
+    page.unmount();
+    window.localStorage.setItem(LOOK_KEY, 'old');
+    open('/coach');
+    expect(link()).toBeNull();
   });
 
   it.each(['/wall', '/print', '/coach/drills'])('is not added to %s, which draws itself', (page) => {
-    window.localStorage.setItem(LOOK_KEY, 'new');
     open(page);
     expect(link()).toBeNull();
   });
@@ -101,9 +104,10 @@ describe('which room a page stands in', () => {
     .map((file) => `/${path.dirname(file).split(path.sep).join('/')}`.replace(/^\/\.$/, '/'));
 
   it('is the front of the building only for pages anybody may open, so a new page is given a room on purpose', () => {
+    // The two /guardian pages only send the reader on to the parent hub, and nothing may name that address (app/guardian/page.test.tsx).
     expect(pages.length).toBeGreaterThan(150);
     expect(pages.filter((page) => roomOf(page) === 'street').sort()).toEqual([
-      '/', '/activate', '/auth/link', '/change-pin', '/donate', '/help', '/login', '/notices', '/privacy', '/public', '/refund-policy',
+      '/', '/activate', '/auth/link', '/change-pin', '/donate', '/guardian', '/guardian/dashboard', '/help', '/login', '/notices', '/privacy', '/public', '/refund-policy',
       '/store', '/store/[organizationId]',
     ]);
   });

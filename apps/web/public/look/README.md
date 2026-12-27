@@ -1,8 +1,8 @@
 # New-look pictures
 
 Walls, papers and marks for the new look of every page
-(`apps/web/app/house-look.css`). Nothing here loads unless a device asks for that
-look (`?look=new`).
+(`apps/web/app/house-look.css`). Nothing here loads on a device that keeps the old
+look.
 
 **No photograph is in any of them**, of the gym or of anyone. They were drawn for
 this app by code: papers, tape, dirt, blood, coffee and torn corners from seamless

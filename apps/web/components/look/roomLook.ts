@@ -5,14 +5,13 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isLook, LOOK_FOR_EVERYBODY, LOOK_KEY, type LookRoom, type RoomLook } from './looks';
 
 /**
- * Which look a room wears: the one it has today, or the new one beside it.
+ * Which look a room wears: the new one, or the old one beside it.
  *
- * THE OLD LOOK IS WHAT EVERYBODY SEES. A room's new look shows only on a device
- * where someone asked for it, by opening the room with `?look=new` in the
- * address. That device then keeps it until someone asks for the old one back
- * with `?look=old` (the room's "Use the old page" link). Nothing else about the
- * room changes: the same page, the same reads, the same role gate, the same
- * actions. Turning a room over for everybody is LOOK_FOR_EVERYBODY.
+ * WHAT EVERYBODY SEES IS LOOK_FOR_EVERYBODY. A device where someone chose the
+ * other one, with "Use the old look" at the foot of a page or `?look=old` in the
+ * address, keeps that until someone opens a page with `?look=new`. Nothing else
+ * about the room changes: the same page, the same reads, the same role gate, the
+ * same actions.
  *
  * A LOOK IS CHOSEN WHEN THE PAGE LOADS AND NEVER CHANGES UNDER SOMEBODY. The two
  * looks draw the same forms and refusals in different places, so switching a

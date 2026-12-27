@@ -7,11 +7,12 @@
 export type RoomLook = 'old' | 'new';
 
 /**
- * What has a new look, and the look each wears for somebody who never asked:
+ * What has a new look, and the look each wears for somebody who never chose:
  * `house` is every page's walls, paper and lettering, the rest are rooms rebuilt
- * on top of that. A device asks once, for all of them.
+ * on top of that. A device chooses once, for all of them, so these move together.
+ * New for everybody since 2026-12-27 (Jason: "turn the new look on when done").
  */
-export const LOOK_FOR_EVERYBODY = { house: 'old', drills: 'old' } as const satisfies Record<string, RoomLook>;
+export const LOOK_FOR_EVERYBODY = { house: 'new', drills: 'new' } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
 export const LOOK_KEY = 'ppbf.look';

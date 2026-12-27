@@ -233,7 +233,7 @@ export default function DrillCabinet({
             <div className={styles.below}>{gymDrills}</div>
             <div className={styles.below}>{whatToScore}</div>
             {/* A link, not a switch: the page loads again in the old look, like leaving it any other way. */}
-            <a className={styles.plain} href="?look=old">Use the old page</a>
+            <a className={styles.plain} href="?look=old">Use the old look</a>
           </div>
         </div>
       </div>

@@ -94,9 +94,13 @@ const search = () => screen.getByRole('searchbox', { name: 'Find a drill by name
 
 beforeEach(() => { window.localStorage.clear(); window.history.replaceState(null, '', '/coach/drills'); });
 
-it('is not what a coach sees until they ask for it', async () => {
+it('is what a coach sees, and the old page is what they see once they have gone back to it', async () => {
   gym();
   window.localStorage.clear();
+  const page = render(<CoachDrillLibraryPage />);
+  expect(await screen.findByRole('heading', { level: 1, name: 'Drill cabinet' })).toBeInTheDocument();
+  page.unmount();
+  window.localStorage.setItem('ppbf.look', 'old');
   render(<CoachDrillLibraryPage />);
   expect(await screen.findByRole('button', { name: 'View drill: Pivot out' })).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 1, name: 'Drill Library' })).toBeInTheDocument();
@@ -348,7 +352,7 @@ it('keeps everything else on the page: writing a card, the gym\'s drills, what t
   expect(await screen.findByRole('region', { name: 'What to score' })).toHaveTextContent('The KPI lists could not be loaded.');
   expect(screen.getByRole('link', { name: /^Back to/ })).toBeInTheDocument();
   // The switch reads it when that page loads (roomLook.test.tsx).
-  expect(screen.getByRole('link', { name: 'Use the old page' })).toHaveAttribute('href', '?look=old');
+  expect(screen.getByRole('link', { name: 'Use the old look' })).toHaveAttribute('href', '?look=old');
 });
 
 it('names and orders drawers without losing one', () => {
