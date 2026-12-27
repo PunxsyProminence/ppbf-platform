@@ -635,3 +635,50 @@ describe('a report after class (SWEEP-RACE-1; Overwatch 8093955153 Q1 A)', () =>
       .resolves.toEqual(expect.objectContaining({ session_key: 'day:2026-10-18' }));
   });
 });
+
+// Last: it files a report of its own, which the lists above count.
+describe('retiring a behaviour name (SIA-01)', () => {
+  test('retiring a name moves its status and nothing else, once, audited without the label; reports keep their key', async () => {
+    const add = () => writer.createBehaviourKey({
+      organizationId: ORG, label: 'Crosses the feet', skillId: 'SK-GUARD-01', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
+    });
+    const { behaviour_key: key } = await add();
+    const row = async () => (await db.query(`select to_jsonb(k) as row from pilot.behaviour_keys k where organization_id = $1 and behaviour_key = $2`, [ORG, key])).rows[0].row;
+    const audits = async () => (await db.query(
+      `select actor_account_id, actor_role, event_type, details from pilot.audit_events
+        where organization_id = $1 and entity_type = 'behaviour_key' and entity_id = $2`, [ORG, key],
+    )).rows;
+    const retire = (behaviourKey = key, organizationId = ORG) => writer.retireBehaviourKey({ organizationId, behaviourKey, accountId: SECOND_COACH, role: 'coach' });
+    const filed = await writer.recordBehaviourObservation({ ...base, behaviourKey: key });
+    const before = await row();
+
+    await expect(retire(key, OTHER_ORG)).rejects.toMatchObject({ status: 404 });
+    for (const unknown of ['bk_not_here', 'bk_\u0000', '']) await expect(retire(unknown)).rejects.toMatchObject({ status: 404 });
+    expect(await row()).toEqual(before);
+
+    // The change and its record land together: with the audit row refused, the name stays active.
+    await db.query(`alter table pilot.audit_events add constraint fixture_no_key_audit check (entity_type <> 'behaviour_key') not valid`);
+    await expect(retire()).rejects.toMatchObject({ constraint: 'fixture_no_key_audit' });
+    await db.query('alter table pilot.audit_events drop constraint fixture_no_key_audit');
+    expect(await row()).toEqual(before);
+
+    expect(await retire()).toMatchObject({ behaviour_key: key, status: 'retired' });
+    expect(await row()).toEqual({ ...before, status: 'retired' });
+    expect(await retire()).toMatchObject({ behaviour_key: key, status: 'retired' });
+    expect(await audits()).toEqual([{
+      actor_account_id: SECOND_COACH, actor_role: 'coach', event_type: 'update', details: { status: { from: 'active', to: 'retired' } },
+    }]);
+
+    expect((await db.query('select behaviour_key from pilot.behaviour_observations where observation_id = $1', [filed.observation_id])).rows)
+      .toEqual([{ behaviour_key: key }]);
+    await expect(writer.recordBehaviourObservation({ ...base, behaviourKey: key })).rejects.toThrow('not on the active list');
+    await expect(writer.setBehaviourKeyDirection({
+      organizationId: ORG, behaviourKey: key, from: 'decrease', improvementDirection: 'increase', accountId: COACH, role: 'coach',
+    })).rejects.toMatchObject({ status: 409, message: 'That behaviour name is retired.' });
+    expect((await row()).improvement_direction).toBe('decrease');
+    // The same words again are a new name: the retired one is not brought back.
+    const again = await add();
+    expect(again.behaviour_key).not.toBe(key);
+    expect((await row()).status).toBe('retired');
+  });
+});

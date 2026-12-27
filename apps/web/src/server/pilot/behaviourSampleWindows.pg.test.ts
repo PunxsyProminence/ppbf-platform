@@ -603,7 +603,7 @@ describe('opening a window (PATTERN-1d-2; Q5 A, Q7 A)', () => {
 
   test('a settle behind an open in flight waits for it, then closes the new window', async () => {
     await liveRunMarked('run-bsw-open-first', COACH_C);
-    // Pause the open once it holds the run: hold the behaviour name its window insert checks.
+    // Pause the open once it holds the run: hold the behaviour name it reads for share.
     const holder = await holding(
       'select 1 from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for update', [ORG, KEY],
     );
@@ -662,6 +662,98 @@ describe('opening a window (PATTERN-1d-2; Q5 A, Q7 A)', () => {
   });
 });
 
+describe('retiring a name against its windows (SIA-01)', () => {
+  let made = 0;
+  /** A name of its own, so no other test's window is on it. */
+  async function freshName(): Promise<string> {
+    made += 1;
+    const key = `bk_fixture_bsw_retire_${made}`;
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, $2, 'Fixture name to retire', 'SK-JAB-01', $3)`,
+      [ORG, key, COACH_A],
+    );
+    return key;
+  }
+  const retire = (behaviourKey: string) => writer.retireBehaviourKey({ organizationId: ORG, behaviourKey, accountId: COACH_B, role: 'coach' });
+  const state = async (key: string) => (await db.query<{ status: string; open: number }>(
+    `select k.status, (select count(*)::int from pilot.behaviour_observations_windows w
+                        where w.organization_id = k.organization_id and w.behaviour_key = k.behaviour_key and w.closed_at is null) as open
+       from pilot.behaviour_keys k where k.organization_id = $1 and k.behaviour_key = $2`,
+    [ORG, key],
+  )).rows[0];
+
+  test('refused while a window on a running session is open on it, and allowed once that window is closed', async () => {
+    const key = await freshName();
+    await joinOrOpen({ behaviourKey: key });
+    await expect(retire(key)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('A window is open') });
+    expect(await state(key)).toEqual({ status: 'active', open: 1 });
+    await closeOpenWindowsOf(ATHLETE, key);
+    expect(await retire(key)).toMatchObject({ status: 'retired' });
+    await expect(joinOrOpen({ behaviourKey: key })).rejects.toThrow('That behaviour name is not on the active list.');
+  });
+
+  test('a window left open on a session that has ended does not hold the name', async () => {
+    const key = await freshName();
+    await db.query(
+      `insert into pilot.behaviour_observations_windows
+         (organization_id, athlete_id, behaviour_key, run_id, context_kind, context_id, task_constraint,
+          opened_by_account_id, opened_by_role)
+       values ($1, $2, $3, $4, 'context', 'session', 'controlled', $5, 'coach')`,
+      [ORG, ATHLETE, key, OTHER_RUN, COACH_A],
+    );
+    expect(await retire(key)).toMatchObject({ status: 'retired' });
+  });
+
+  test('a retire behind an open in flight waits for it, sees the window, and is refused', async () => {
+    const key = await freshName();
+    // Pause the open at its insert, the name's row already held: writes to the window table wait, reads do not.
+    const holder = await holding('lock table pilot.behaviour_observations_windows in share mode', []);
+    const opening = joinOrOpen({ behaviourKey: key });
+    opening.catch(() => undefined);
+    let retiring: Promise<unknown> = Promise.resolve();
+    const queued: boolean[] = [];
+    try {
+      queued.push(await waiters(1));
+      retiring = retire(key);
+      retiring.catch(() => undefined);
+      queued.push(await waiters(2));
+    } finally {
+      await holder.query('commit');
+      await holder.end();
+    }
+    expect(queued).toEqual([true, true]);
+    await opening;
+    await expect(retiring).rejects.toMatchObject({ status: 409 });
+    expect(await state(key)).toEqual({ status: 'active', open: 1 });
+    await closeOpenWindowsOf(ATHLETE, key);
+  });
+
+  test('an open behind a retire in flight waits for it, and is then refused: no window on a retired name', async () => {
+    const key = await freshName();
+    // Pause the retire with the name already set and not committed: at its audit row, which an open never
+    // writes, so nothing but the name's row can hold the open back.
+    const holder = await holding('lock table pilot.audit_events in share mode', []);
+    const retiring = retire(key);
+    retiring.catch(() => undefined);
+    let opening: Promise<unknown> = Promise.resolve();
+    const queued: boolean[] = [];
+    try {
+      queued.push(await waiters(1));
+      opening = joinOrOpen({ behaviourKey: key });
+      opening.catch(() => undefined);
+      queued.push(await waiters(2));
+    } finally {
+      await holder.query('commit');
+      await holder.end();
+    }
+    expect(queued).toEqual([true, true]);
+    await retiring;
+    await expect(opening).rejects.toThrow('That behaviour name is not on the active list.');
+    expect(await state(key)).toEqual({ status: 'retired', open: 0 });
+  });
+});
+
 describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Overwatch 7088669068, 7090923249 A)', () => {
   const openCount = async () => (await db.query<{ n: number }>(
     `select count(*)::int as n from pilot.behaviour_observations_windows
@@ -672,7 +764,7 @@ describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Over
   /** Fires two opens at once, both paused at the window insert until both are queued; their windows. */
   async function twoAtOnce(first: Partial<OpenInput>, second: Partial<OpenInput>) {
     await closeOpenWindowsOf();
-    // Hold the behaviour name the window insert checks: an open that gets as far as inserting waits there.
+    // Hold the behaviour name each open reads for share before it inserts: an open that gets that far waits there.
     const holder = await holding(
       'select 1 from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for update', [ORG, KEY],
     );
@@ -680,7 +772,7 @@ describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Over
     for (const opening of opens) opening.catch(() => undefined);
     let queued = false;
     try {
-      // One waits at the insert, the other behind it on the athlete-and-behaviour lock.
+      // One waits at the name, the other behind it on the athlete-and-behaviour lock.
       queued = await waiters(2);
     } finally {
       await holder.query('commit');
