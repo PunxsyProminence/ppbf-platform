@@ -2392,7 +2392,8 @@ async function main() {
     // expired) by the time its row is locked, and then it is not counted. Only
     // this second count goes into `would_delete_*`, the applied run's output
     // and the audit row.
-    await client.query('begin');
+    // Named, so another database default cannot change it: deleting an athlete needs it (behaviour-drafts migration).
+    await client.query('begin isolation level read committed');
 
     /* A GUARDIAN WITH A FLAGGED SHADOW CHAT IS HELD TO TWO YEARS. Jason
        2026-10-07 (Q7): "2 years after deletion (Recommended)" -- a

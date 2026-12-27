@@ -447,12 +447,11 @@ describe('the runner on a reports table larger than was timed', () => {
 
   test('with no estimate yet, the rows are counted, one past the limit at most', async () => {
     await db.query('begin');
-    await insertRow('behaviour_observations', reportRow());
-    await insertRow('behaviour_observations', reportRow());
+    for (let i = 0; i < 3; i += 1) await insertRow('behaviour_observations', reportRow());
     await db.query('commit');
     await setEstimate(-1);
     const { rows } = await db.query<{ n: number }>('select count(*)::int as n from pilot.behaviour_observations');
-    expect(rows[0].n).toBeGreaterThanOrEqual(2);
+    expect(rows[0].n).toBeGreaterThanOrEqual(3);
     const over = await attempt(1);
     expect(over.applied).toBe(false);
     expect(over.error?.message).toMatch(/^BEHAVIOUR_DRAFTS_TABLE_TOO_LARGE: more than 1 behaviour reports/);
@@ -909,7 +908,15 @@ describe('when the athlete goes', () => {
     ];
     expect((await shared()).sort()).toEqual([...common, 'clip_sha256', 'run_file_sha256'].sort());
     await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() - interval '3 years' where athlete_id = $1`, [gone]);
-    expect(await runCleanup(true)).toEqual(expect.objectContaining({ behaviour_observations_drafts_deidentified: 1 }));
+    // Under a stricter database default too: the cleanup names its own level.
+    await db.query(`alter database ${DB_NAME} set default_transaction_isolation = 'repeatable read'`);
+    try {
+      expect(await runCleanup(true)).toEqual(expect.objectContaining({
+        event: 'retention.cleanup.completed', behaviour_observations_drafts_deidentified: 1,
+      }));
+    } finally {
+      await db.query(`alter database ${DB_NAME} reset default_transaction_isolation`);
+    }
     expect((await shared()).sort()).toEqual([...common].sort());
     expect(await readDraft(b)).toEqual(expect.objectContaining({ athlete_id: stays, ...same }));
   });

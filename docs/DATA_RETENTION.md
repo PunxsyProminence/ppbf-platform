@@ -377,12 +377,15 @@ own, its context one of a fixed list, and its times are the database's.
 Pose drafts (`pilot.behaviour_observations_drafts`, ALGO-POSE-SLICE-2) take the same token, and the
 cleanup clears the draft's video id with it, because the audit log keeps rows that hold a video id
 beside the athlete's id, and the clip's and run file's hashes, which another athlete's draft of the
-same clip also holds. What a purged draft keeps: the filmed day, its own times, the maker, context,
-task and model fields; its chances with their exact times and readings; and `observed_at` on the
-reports. Those times still match another athlete's draft of the same clip, so slice 10 (real footage)
-must clear or coarsen them first. The trigger
-`pilot_behaviour_observations_drafts_follow_athlete` deletes any draft still naming the athlete, with
-its chances, when the athlete row goes.
+same clip also holds. A purged draft keeps everything else: the gym, behaviour, rule and model
+fields, the run's settings, the filmed day, its own times, the maker, the context and the task; its
+chances with their exact times and readings; and on the reports `observed_at` and their other
+times, the session day, the observer, the behaviour, context, task and attempt, and the draft and
+chance numbers. The chance times and `observed_at` still match another athlete's draft and reports
+from the same clip, which can lead back to the person through the audit log, so slice 10 (real
+footage) must clear or coarsen what links them first. The trigger
+`pilot_behaviour_observations_drafts_follow_athlete` deletes any draft still naming the athlete,
+with its chances, when the athlete row goes.
 
 **Marked deleted -- no screen shows them after the deletion:**
 - Videos: the video lists (coach and admin), any read of one video (publishing, clipping,
