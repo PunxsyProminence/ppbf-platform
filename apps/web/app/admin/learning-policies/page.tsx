@@ -16,6 +16,7 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from '@/src/server/pilot/learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from '@/src/server/pilot/lessonPolicyApprovedV2';
 
 // PATTERN-1c (PunxsyProminence/ppbf-platform#2082): the learning bars the gym
 // owner approved (OD-2026-10-17-027), with the sources each one rests on, and
@@ -25,8 +26,8 @@ import {
 // the approved bar can be put in force, so the page sends it as approved.
 // SHADOW U5 step 4 adds the gap-outcome verdict bar (OD-2026-12-23-001), put in
 // force here by the organization admin (D5 of OD-2026-12-20-004).
-// SIA-07: the lesson bar is not offered; it waits for D2 and the converter (D5),
-// and the save refuses it (learningPolicies.ts HELD_KINDS).
+// The lesson bar is the v2 set (OD-2026-12-27-006). A v1 lesson bar saved before
+// #3009 is not it, so it does not show as in force here.
 
 type Kind = 'pattern_formation' | 'athlete_lesson' | 'observer_calibration' | 'gap_outcome_verdict';
 
@@ -35,6 +36,7 @@ interface PolicyRow {
   readonly version: number;
   readonly status: 'active' | 'superseded';
   readonly ratified_at: string;
+  readonly parameters?: unknown;
 }
 
 const pct = (share: number) => `${Math.round(share * 100)}%`;
@@ -60,6 +62,11 @@ function everyNumber(value: unknown, path = ''): string[] {
 }
 const calibration = APPROVED_OBSERVER_CALIBRATION_V1;
 const gap = APPROVED_GAP_OUTCOME_VERDICT_V2;
+const { bar: lesson, engineFields: lessonFields } = APPROVED_LESSON_POLICY_V2;
+
+/** Is this row the bar of its kind that the page shows? A v1 lesson bar has no engine fields. */
+const isBarShown = (row: PolicyRow) => row.policy_kind !== 'athlete_lesson'
+  || (!!row.parameters && typeof row.parameters === 'object' && 'engineFields' in row.parameters);
 
 interface Bar {
   readonly kind: Kind;
@@ -94,6 +101,25 @@ const BARS: readonly Bar[] = [
       `${pct(calibration.ongoingDoubleCodedShare)}+ of sessions double-coded in every phase.`,
       'Until a pair is calibrated, its notes are shown as unverified and count toward nothing; '
         + 'a pair that falls below the bar, its notes stop counting.',
+    ],
+  },
+  {
+    kind: 'athlete_lesson',
+    title: 'Lesson results',
+    parameters: APPROVED_LESSON_POLICY_V2,
+    citations: APPROVED_LESSON_POLICY_V2_CITATIONS,
+    lines: [
+      'Nothing in the app reads this bar yet: putting it in force shows no lesson result.',
+      `Compares ${lesson.baselinePoints}+ sessions before a lesson with ${lesson.afterPoints}+ after, recorded by the same coaches `
+        + 'at about the same time of day, once the lesson is logged as delivered.',
+      `Check 1: ${pct(lessonFields.minimumNonoverlap)}+ of before/after pairs favor the later session (ties count half), with an exact `
+        + `chance test at ${lesson.effectRule.alpha}; not judged if the earlier sessions already trend (|tau| above ${lessonFields.maximumBaselineTrend}).`,
+      `Check 2: the conservative dual criterion (a ${lesson.effectRule.shiftSd} SD margin, alpha ${lesson.effectRule.alpha}, a step over the `
+        + `first ${lesson.effectRule.immediacyFirstPoints} later sessions); not judged if the earlier sessions were already improving `
+        + `(above ${lesson.baselineTrendScreenMaxNap}).`,
+      `Both checks must agree. The change must also show in ${lessonFields.minimumTransferContexts}+ setting the lesson did not train, and `
+        + `${lessonFields.minimumRetentionObservations}+ time at least ${lessonFields.retentionWindowDays} day later, and a coach's review must match it.`,
+      'The owner approved the v1 numbers (listed under "bar" below). Two AI reviewers, not the owner, approved the six under "engineFields" (OD-2026-12-27-006).',
     ],
   },
   {
@@ -196,12 +222,9 @@ function LearningBars() {
             Learning Bars
           </h1>
           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The numbers the app uses before it calls something a pattern or a coach pair that agrees, as the owner
-            approved them, with the sources each rests on. The last bar is for checking a gap&apos;s readings before
+            The numbers the app uses before it calls something a pattern or a coach pair that agrees, as approved,
+            with the sources each rests on. The last bar is for checking a gap&apos;s readings before
             and after. A bar does nothing until it is put in force.
-          </p>
-          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-            The lesson results bar is not offered yet: it waits for its final numbers (D2) and the converter.
           </p>
           {!policies && !readError && <p className="t-body mt-[var(--s3)]">Reading the bars…</p>}
           {!mayRatify && !session.loading && (
@@ -220,7 +243,7 @@ function LearningBars() {
 
         {BARS.map((bar) => {
           const inForce = saved[bar.kind]
-            ?? policies?.find((row) => row.policy_kind === bar.kind && row.status === 'active') ?? null;
+            ?? policies?.find((row) => row.policy_kind === bar.kind && row.status === 'active' && isBarShown(row)) ?? null;
           const headingId = `bar-${bar.kind}`;
           return (
             <section key={bar.kind} aria-labelledby={headingId} className="mt-[var(--s5)] border border-[var(--hide-700)] bg-[var(--hide-900)] p-[var(--s4)]">

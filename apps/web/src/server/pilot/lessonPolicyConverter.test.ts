@@ -71,6 +71,36 @@ describe('the production registry', () => {
     ]);
     expect(open(APPROVED_LESSON_POLICY_SETS, 'sets')).toEqual([]);
   });
+  it('what it returns is built from the approved set: a value that changes between reads is refused or has no effect', () => {
+    const seen = new Set<string>();
+    // The floor reads 0.96 the first n times and 0.5 after that, for every n up to past the converter's last read.
+    for (let honest = 0; honest <= 20; honest += 1) {
+      let reads = 0;
+      const engineFields = { ...APPROVED_LESSON_POLICY_V2.engineFields };
+      Object.defineProperty(engineFields, 'minimumNonoverlap', {
+        enumerable: true, get: () => { reads += 1; return reads <= honest ? 0.96 : 0.5; },
+      });
+      const conversion = convertLessonBar({
+        policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z',
+        bar: APPROVED_LESSON_POLICY_V2.bar, engineFields,
+      });
+      seen.add(conversion.state);
+      if (conversion.state === 'converted') expect(conversion.policies.behaviourLesson.verdictPolicy.minimumNonoverlap).toBe(0.96);
+    }
+    expect([...seen]).toEqual(['refused', 'converted']);
+  });
+
+  it('what it returns is frozen at every depth', () => {
+    const conversion = convertLessonBar({
+      policyVersion: '1', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', ...APPROVED_LESSON_POLICY_V2,
+    });
+    const open = (value: unknown, path: string): string[] => (value && typeof value === 'object' ? [
+      ...(Object.isFrozen(value) ? [] : [path]), ...Object.entries(value).flatMap(([key, inner]) => open(inner, `${path}.${key}`)),
+    ] : []);
+    expect(conversion.state).toBe('converted');
+    expect(open(conversion, 'conversion')).toEqual([]);
+  });
+
   it('the public converter ignores any fixture set: it reads the frozen registry', () => {
     approve(ratified());
     expect(convertLessonBarWith(ratified(), fixtureSets).state).toBe('converted');

@@ -12,7 +12,7 @@ import {
   barFor,
   citationsFrom,
   gapOutcomeVerdictInForce,
-  HELD_KINDS,
+  lessonBarInForce,
   POLICY_KINDS,
   RATIFIABLE_KINDS,
   ratifyLearningPolicy,
@@ -24,6 +24,8 @@ import {
   APPROVED_OBSERVER_CALIBRATION_V1,
   APPROVED_PATTERN_FORMATION_V1,
 } from './learningPolicyApprovedV1';
+import { APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS } from './lessonPolicyApprovedV2';
+import { convertLessonBar } from './lessonPolicyConverter';
 
 // No database here: the save's transaction is a mock, so a test can see whether it was reached.
 jest.mock('./db', () => ({ ...jest.requireActual('./db'), query: jest.fn(), withTransaction: jest.fn() }));
@@ -207,10 +209,10 @@ describe('a bar is exactly its kind\'s shape', () => {
   });
 });
 
-describe('only the approved v1 bar and sources can be put in force (OD-2026-10-18-003)', () => {
+describe('only the approved bar and sources can be put in force (OD-2026-10-18-003)', () => {
   test('the approved bar and sources of each kind pass, as a client would send them', () => {
     expect(() => assertApprovedBar('pattern_formation', clone(APPROVED_PATTERN_FORMATION_V1), citationsFrom(clone(APPROVED_CITATIONS_V1.pattern_formation)))).not.toThrow();
-    expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), citationsFrom(clone(APPROVED_CITATIONS_V1.athlete_lesson)))).not.toThrow();
+    expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_LESSON_POLICY_V2), clone(APPROVED_LESSON_POLICY_V2_CITATIONS))).not.toThrow();
     expect(() => assertApprovedBar('observer_calibration', clone(APPROVED_OBSERVER_CALIBRATION_V1), citationsFrom(clone(APPROVED_CITATIONS_V1.observer_calibration)))).not.toThrow();
   });
 
@@ -220,8 +222,8 @@ describe('only the approved v1 bar and sources can be put in force (OD-2026-10-1
     expect(barFor('pattern_formation', looser)).toEqual(looser);
     expect(() => assertApprovedBar('pattern_formation', looser, citationsFrom(APPROVED_CITATIONS_V1.pattern_formation)))
       .toThrow('Only the approved numbers');
-    expect(() => assertApprovedBar('athlete_lesson', APPROVED_PATTERN_FORMATION_V1, citationsFrom(APPROVED_CITATIONS_V1.athlete_lesson)))
-      .toThrow('Only the approved numbers');
+    expect(() => assertApprovedBar('athlete_lesson', APPROVED_PATTERN_FORMATION_V1, APPROVED_LESSON_POLICY_V2_CITATIONS))
+      .toThrow('Only the approved v2 lesson bar and its cited sources');
   });
 
   test("other sources, fewer sources, or another kind's sources are refused", () => {
@@ -363,9 +365,9 @@ describe('the gap-outcome verdict kind: the exact approved v2 bar and its source
 
   test('the gap bar is not any v1 kind\'s bar, and no v1 bar is the gap bar', () => {
     expect(() => barFor('athlete_lesson', gapBar())).toThrow('parameters must be exactly');
-    expect(() => assertApprovedBar('athlete_lesson', gapBar(), citationsFrom(gapSources()))).toThrow('Only the approved numbers');
-    expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), citationsFrom(gapSources())))
-      .toThrow('Only the approved cited sources');
+    expect(() => assertApprovedBar('athlete_lesson', gapBar(), gapSources())).toThrow('Only the approved v2 lesson bar and its cited sources');
+    expect(() => assertApprovedBar('athlete_lesson', clone(APPROVED_LESSON_POLICY_V2), gapSources()))
+      .toThrow('Only the approved v2 lesson bar and its cited sources');
     expect(() => assertApprovedBar(GAP, clone(APPROVED_ATHLETE_LESSON_V1), clone(APPROVED_CITATIONS_V1.athlete_lesson)))
       .toThrow(NOT_APPROVED_GAP);
   });
@@ -445,46 +447,125 @@ describe('what the gap-outcome reader is given', () => {
   });
 });
 
-// SIA-07 (App Overwatch, #3002 comment 8036829339: "refuse it"). D5 of
-// OD-2026-12-20-004: "the lesson bar waits for D2 and the converter".
-describe('the lesson bar is held until D2 and the converter exist (SIA-07)', () => {
+// The lesson bar: the save takes the approved v2 set (OD-2026-12-27-006) and nothing else, so a bar in force always
+// converts (SIA-07; D5 of OD-2026-12-20-004).
+describe('the lesson bar: only the approved v2 set can be put in force', () => {
   const mockTransaction = withTransaction as jest.Mock;
   const mockQuery = query as jest.Mock;
   const ratifyAs = (kind: string, parameters: unknown, citations: unknown) => ratifyLearningPolicy({
     organizationId: 'org-fixture', kind, parameters, citations,
     ratifiedByAccountId: 'account-fixture', ratifiedByRole: 'organization_admin',
   });
+  type Loose = { bar: Record<string, unknown>; engineFields: Record<string, unknown> };
+  const lessonSet = () => clone(APPROVED_LESSON_POLICY_V2) as unknown as Loose;
+  const sources = () => clone(APPROVED_LESSON_POLICY_V2_CITATIONS) as { source: string; note?: string }[];
+  const changed = (change: (set: Loose) => void) => {
+    const set = lessonSet();
+    change(set);
+    return set;
+  };
 
   beforeEach(() => {
     mockTransaction.mockReset();
     mockQuery.mockReset();
   });
 
-  test('the approved v1 lesson bar, exactly as approved, is refused as a 409 before the save is reached', async () => {
-    expect(HELD_KINDS).toEqual(['athlete_lesson']);
-    await expect(ratifyAs('athlete_lesson', clone(APPROVED_ATHLETE_LESSON_V1), clone(APPROVED_CITATIONS_V1.athlete_lesson)))
-      .rejects.toMatchObject({
-        status: 409,
-        code: 'LESSON_BAR_HELD',
-        message: 'The lesson bar cannot be put in force yet: it waits for D2 and the converter (D5 of OD-2026-12-20-004).',
-      });
-    // Held whatever is sent with it: the hold comes before the shape and approved-bar checks.
-    await expect(ratifyAs('athlete_lesson', {}, [])).rejects.toMatchObject({ status: 409, code: 'LESSON_BAR_HELD' });
+  test('its sources pass the save\'s own source rules unchanged, and end with the v1 bar\'s', () => {
+    expect(citationsFrom(APPROVED_LESSON_POLICY_V2_CITATIONS)).toEqual(APPROVED_LESSON_POLICY_V2_CITATIONS);
+    expect(APPROVED_LESSON_POLICY_V2_CITATIONS.slice(2)).toEqual(APPROVED_CITATIONS_V1.athlete_lesson);
+    expect(APPROVED_LESSON_POLICY_V2_CITATIONS[0].source).toContain('OD-2026-12-27-006');
+  });
+
+  test('what is stored is the approved set itself, never the caller\'s object', () => {
+    const stored = assertApprovedBar('athlete_lesson', lessonSet(), sources());
+    expect(stored.parameters).toBe(APPROVED_LESSON_POLICY_V2);
+    expect(stored.citations).toEqual(APPROVED_LESSON_POLICY_V2_CITATIONS);
+  });
+
+  test.each<[string, () => unknown, () => unknown]>([
+    ['the v1 bar alone, with its own sources', () => clone(APPROVED_ATHLETE_LESSON_V1), () => clone(APPROVED_CITATIONS_V1.athlete_lesson)],
+    ['the v1 bar alone, with the v2 sources', () => clone(APPROVED_ATHLETE_LESSON_V1), sources],
+    ['the v2 set with the v1 sources', lessonSet, () => clone(APPROVED_CITATIONS_V1.athlete_lesson)],
+    ['no engine fields', () => ({ bar: lessonSet().bar }), sources],
+    ['one engine field missing', () => changed((set) => { delete set.engineFields.minimumNonoverlap; }), sources],
+    ['a looser overlap floor', () => changed((set) => { set.engineFields.minimumNonoverlap = 0.95; }), sources],
+    ['a stricter overlap floor', () => changed((set) => { set.engineFields.minimumNonoverlap = 0.97; }), sources],
+    ['the gap bar\'s trend ceiling', () => changed((set) => { set.engineFields.maximumBaselineTrend = 0.9; }), sources],
+    ['another match state', () => changed((set) => { set.engineFields.acceptedMatchStates = ['match', 'partial']; }), sources],
+    ['a changed v1 number', () => changed((set) => { set.bar.baselinePoints = 4; }), sources],
+    ['an extra key', () => ({ ...lessonSet(), version: 2 }), sources],
+    ['a number as text', () => changed((set) => { set.engineFields.retentionWindowDays = '1'; }), sources],
+    ['a source missing', lessonSet, () => sources().slice(1)],
+    ['a source padded with spaces', lessonSet, () => sources().map((item, index) => (index ? item : { ...item, source: ` ${item.source} ` }))],
+    ['no sources', lessonSet, () => []],
+    ['nothing at all', () => undefined, () => undefined],
+  ])('%s is a 400 before the database is reached', async (_label, parameters, citations) => {
+    await expect(ratifyAs('athlete_lesson', parameters(), citations())).rejects.toMatchObject({
+      status: 400,
+      message: 'Only the approved v2 lesson bar and its cited sources can be put in force (OD-2026-12-27-006).',
+    });
     expect(mockTransaction).not.toHaveBeenCalled();
     expect(mockQuery).not.toHaveBeenCalled();
   });
 
-  test('only the lesson bar is held: the pattern, calibration and gap-outcome bars still reach the save; an unknown kind is still a 400', async () => {
+  test('each kind\'s approved bar reaches the save; an unknown kind is still a 400', async () => {
     mockTransaction.mockResolvedValue({ policy_id: 'policy-fixture' });
     const cases: [string, unknown, unknown][] = [
       ['pattern_formation', APPROVED_PATTERN_FORMATION_V1, APPROVED_CITATIONS_V1.pattern_formation],
+      ['athlete_lesson', APPROVED_LESSON_POLICY_V2, APPROVED_LESSON_POLICY_V2_CITATIONS],
       ['observer_calibration', APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_CITATIONS_V1.observer_calibration],
       [GAP, APPROVED_GAP_OUTCOME_VERDICT_V2, APPROVED_GAP_OUTCOME_VERDICT_V2_CITATIONS],
     ];
     for (const [kind, parameters, citations] of cases) {
       await expect(ratifyAs(kind, clone(parameters), clone(citations))).resolves.toEqual({ policy_id: 'policy-fixture' });
     }
-    expect(mockTransaction).toHaveBeenCalledTimes(3);
+    expect(mockTransaction).toHaveBeenCalledTimes(4);
     await expect(ratifyAs('lesson', {}, [])).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('what the lesson converter is given', () => {
+  const row = (over: Partial<LearningPolicyRow> = {}): LearningPolicyRow => ({
+    policy_id: 'policy-lesson-2',
+    policy_kind: 'athlete_lesson',
+    version: 2,
+    parameters: clone(APPROVED_LESSON_POLICY_V2),
+    citations: clone(APPROVED_LESSON_POLICY_V2_CITATIONS) as LearningPolicyRow['citations'],
+    ratified_by_account_id: 'account-fixture',
+    ratified_by_role: 'organization_admin',
+    ratified_at: new Date('2026-12-28T09:30:00Z') as unknown as string,
+    status: 'active',
+    supersedes_policy_id: null,
+    ...over,
+  });
+
+  test('none ratified, or none in force, is null, and the converter refuses that', () => {
+    expect(lessonBarInForce([])).toBeNull();
+    expect(lessonBarInForce([row({ status: 'superseded' }), row({ policy_kind: 'pattern_formation' })])).toBeNull();
+    expect(convertLessonBar(lessonBarInForce([])).state).toBe('refused');
+  });
+
+  test('the row in force converts, under its own version, ratifier and time', () => {
+    const conversion = convertLessonBar(lessonBarInForce([row({ version: 1, status: 'superseded' }), row()]));
+    if (conversion.state !== 'converted') throw new Error('expected the bar to convert');
+    expect(conversion.policies.behaviourLesson.lessonPolicy).toMatchObject({
+      policyVersion: '2', ratifiedByAccountId: 'account-fixture', ratifiedAt: '2026-12-28T09:30:00.000Z', minimumTransferContexts: 1,
+    });
+    expect(conversion.policies.behaviourLesson.verdictPolicy).toMatchObject({ minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2 });
+  });
+
+  test('a v1 bar stored on its own is refused, naming every engine field it lacks', () => {
+    const conversion = convertLessonBar(lessonBarInForce([row({ parameters: clone(APPROVED_ATHLETE_LESSON_V1) })]));
+    expect(conversion).toMatchObject({ state: 'refused' });
+    expect([...(conversion as { missingFields: readonly string[] }).missingFields].sort())
+      .toEqual(Object.keys(APPROVED_LESSON_POLICY_V2.engineFields).sort());
+  });
+
+  test('a row that is not the approved set, or has no readable time, never converts', () => {
+    const other = clone(APPROVED_LESSON_POLICY_V2) as unknown as { engineFields: { minimumNonoverlap: number } };
+    other.engineFields.minimumNonoverlap = 0.9;
+    expect(convertLessonBar(lessonBarInForce([row({ parameters: other as unknown as LearningPolicyRow['parameters'] })])).state).toBe('refused');
+    expect(convertLessonBar(lessonBarInForce([row({ parameters: {} as LearningPolicyRow['parameters'] })])).state).toBe('refused');
+    expect(convertLessonBar(lessonBarInForce([row({ ratified_at: 'not a time' })])).state).toBe('refused');
   });
 });

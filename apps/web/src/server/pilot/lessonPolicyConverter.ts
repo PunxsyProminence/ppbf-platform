@@ -96,6 +96,39 @@ function refuse(reasons: string[], missingFields: string[] = []): LessonBarConve
   return Object.freeze({ state: 'refused' as const, reasons: Object.freeze(reasons), missingFields: Object.freeze(missingFields) });
 }
 
+/** The three objects the engine and test C read, from one bar and its engine fields. */
+function enginePolicies(input: RatifiedLessonBar, bar: AthleteLessonBar, fields: LessonEngineFields) {
+  const verdictPolicy: SingleCaseDesignPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumBaselineObservations: bar.baselinePoints,
+    minimumTreatmentObservations: bar.afterPoints,
+    minimumNonoverlap: fields.minimumNonoverlap,
+    maximumBaselineTrend: fields.maximumBaselineTrend,
+    significanceLevel: bar.effectRule?.alpha,
+  };
+  const dualCriterionRule: DualCriterionRule = {
+    baselinePoints: bar.baselinePoints,
+    afterPoints: bar.afterPoints,
+    shiftSd: bar.effectRule?.shiftSd,
+    alpha: bar.effectRule?.alpha,
+    immediacyFirstPoints: bar.effectRule?.immediacyFirstPoints,
+    baselineTrendScreenMaxNap: bar.baselineTrendScreenMaxNap,
+  };
+  const lessonPolicy: AthleteLessonPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumTransferContexts: fields.minimumTransferContexts,
+    retentionWindowDays: fields.retentionWindowDays,
+    minimumRetentionObservations: fields.minimumRetentionObservations,
+    requireHumanReviewedOutcome: true,
+    acceptedMatchStates: fields.acceptedMatchStates,
+  };
+  return { verdictPolicy, dualCriterionRule, lessonPolicy };
+}
+
 /** Never throws: anything unusable is a refusal, so callers abstain. Reads only the frozen approved registry. */
 export function convertLessonBar(input: RatifiedLessonBar | null | undefined): LessonBarConversion {
   return convertLessonBarWith(input, APPROVED_LESSON_POLICY_SETS);
@@ -146,51 +179,31 @@ export function convertLessonBarWith(
   }
   if (reasons.length > 0) return refuse(reasons);
 
-  const verdictPolicy: SingleCaseDesignPolicy = {
-    policyVersion: input.policyVersion,
-    ratifiedByAccountId: input.ratifiedByAccountId,
-    ratifiedAt: input.ratifiedAt,
-    minimumBaselineObservations: bar.baselinePoints,
-    minimumTreatmentObservations: bar.afterPoints,
-    minimumNonoverlap: fields.minimumNonoverlap,
-    maximumBaselineTrend: fields.maximumBaselineTrend,
-    significanceLevel: bar.effectRule?.alpha,
-  };
-  const dualCriterionRule: DualCriterionRule = {
-    baselinePoints: bar.baselinePoints,
-    afterPoints: bar.afterPoints,
-    shiftSd: bar.effectRule?.shiftSd,
-    alpha: bar.effectRule?.alpha,
-    immediacyFirstPoints: bar.effectRule?.immediacyFirstPoints,
-    baselineTrendScreenMaxNap: bar.baselineTrendScreenMaxNap,
-  };
-  const lessonPolicy: AthleteLessonPolicy = {
-    policyVersion: input.policyVersion,
-    ratifiedByAccountId: input.ratifiedByAccountId,
-    ratifiedAt: input.ratifiedAt,
-    minimumTransferContexts: fields.minimumTransferContexts,
-    retentionWindowDays: fields.retentionWindowDays,
-    minimumRetentionObservations: fields.minimumRetentionObservations,
-    requireHumanReviewedOutcome: true,
-    acceptedMatchStates: fields.acceptedMatchStates,
-  };
   try {
-    assertSingleCaseDesignPolicy(verdictPolicy);
-    assertDualCriterionRule(dualCriterionRule);
-    assertAthleteLessonPolicy(lessonPolicy);
+    const given = enginePolicies(input, bar, fields);
+    assertSingleCaseDesignPolicy(given.verdictPolicy);
+    assertDualCriterionRule(given.dualCriterionRule);
+    assertAthleteLessonPolicy(given.lessonPolicy);
   } catch (error) {
     return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
   }
   // Approval provenance: this exact bar with these exact engine fields must be an approved set.
-  const approved = approvedSets.some((set) => (
+  const approved = approvedSets.find((set) => (
     isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
   ));
   if (!approved) return refuse(['ENGINE_FIELDS_NOT_APPROVED']);
+  // Built from the approved set, never from the caller's object, and frozen.
+  const { verdictPolicy, dualCriterionRule, lessonPolicy } = enginePolicies(input, approved.bar, approved.engineFields);
   return Object.freeze({
     state: 'converted' as const,
     policies: Object.freeze({
-      behaviourLesson: Object.freeze({ use: 'behaviour_lesson' as const, verdictPolicy, dualCriterionRule, lessonPolicy }),
-      labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
+      behaviourLesson: Object.freeze({
+        use: 'behaviour_lesson' as const,
+        verdictPolicy: Object.freeze(verdictPolicy),
+        dualCriterionRule: Object.freeze(dualCriterionRule),
+        lessonPolicy: Object.freeze(lessonPolicy),
+      }),
+      labels: approved.bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
     }),
   });
 }
