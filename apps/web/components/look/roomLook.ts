@@ -43,22 +43,25 @@ function lookHere(room: LookRoom): RoomLook {
   return LOOK_FOR_EVERYBODY[room];
 }
 
-/**
- * Keeps what the address asked for, then takes it out of the address, so that a
- * reload does not ask again and a copied link does not switch somebody else's
- * device. If the device cannot keep it, it stays in the address and still works.
- */
-function keepWhatWasAsked(room: LookRoom): void {
+/** Keeps what the address asked for. False when it asked for nothing, or this device cannot keep it. */
+function keepWhatWasAsked(room: LookRoom): boolean {
   const asked = askedInAddress();
-  if (!asked) return;
+  if (!asked) return false;
   try {
     window.localStorage.setItem(KEY + room, asked);
+    return true;
   } catch {
-    return;
+    return false;
   }
+}
+
+/**
+ * Takes the request out of the address, so that a reload does not ask again and
+ * a copied link does not switch somebody else's device.
+ */
+function forgetTheRequest(): void {
   const address = new URL(window.location.href);
   address.searchParams.delete('look');
-  // null, not the current state: Next then learns the new address, and does not put the old one back.
   window.history.replaceState(null, '', address);
 }
 
@@ -70,6 +73,13 @@ export function useRoomLook(room: LookRoom): RoomLook {
   // The server cannot know what a device asked for, so its page wears everybody's
   // look, and the browser takes that page over before it draws its own.
   const inBrowser = useSyncExternalStore(never, () => true, () => false);
-  useEffect(() => keepWhatWasAsked(room), [room]);
+  useEffect(() => {
+    if (!keepWhatWasAsked(room)) return undefined;
+    // Not in this turn: on a first load Next has not taken over the history yet
+    // (its effect runs after this one), and a write before it does leaves the
+    // browser's Back button dead. A write after it goes through Next's router.
+    const later = window.setTimeout(forgetTheRequest, 0);
+    return () => window.clearTimeout(later);
+  }, [room]);
   return inBrowser ? look : LOOK_FOR_EVERYBODY[room];
 }
