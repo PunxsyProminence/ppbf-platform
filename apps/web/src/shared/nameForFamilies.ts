@@ -81,10 +81,10 @@ const recordText = (fullName: string) => {
  * A guard against a slip, not a proof; showsLastName adds to it. Neither catches
  * the first word of a last name written as two ("Rowan Sampleton Kay", "Rowan De
  * La Cruz"), so neither a last name before a note in plain words ("Rowan Sampleton
- * trial"); names joined up ("RoSampleton S."); an email that joins them; a last word that is one letter ("Malcolm X", "Rowan Sampleton
- * V"); a letter from another script typed as the Latin one it looks like, or
- * a rarer spelling (\u0259 as "e"); or a first name written before a comma ("Rowan,
- * Sampleton").
+ * trial"); names joined up ("RoSampleton S."), also in an email; a last word that
+ * is one letter ("Malcolm X", "Rowan Sampleton V"); a letter from another script
+ * typed as the Latin one it looks like, or a rarer spelling (\u0259 as "e"); or a
+ * first name written before a comma ("Rowan, Sampleton").
  *
  * "Senior" or "Junior" after two other names is refused on both readings, so
  * "Mary Ann S." for "Mary Ann Senior" is refused as well: staff can confirm
@@ -196,10 +196,10 @@ function readings(text: string): Reading[] {
 }
 
 /**
- * True when a typed word is the recorded last name, or a hyphen part of it
- * (fix order 8107247297): "Ro Sampleton S." for "Rowan Sampleton". The last name
- * is the last recorded word, or every word before a comma ("Sampleton, Rowan"),
- * in any reading of the record.
+ * True when a typed word is the recorded last name, or a part of it at a
+ * hyphen, slash or apostrophe (fix order 8107247297): "Ro Sampleton S." for
+ * "Rowan Sampleton". The last name is the last recorded word, or every word
+ * before a comma ("Sampleton, Rowan"), in any reading of the record.
  * An email cannot say which of its words it is, so all of them count. A last
  * name that is also the first name ("Mohamed Mohamed") may be typed as one.
  *
@@ -210,8 +210,9 @@ function readings(text: string): Reading[] {
 export function showsLastName(typed: string, fullName: string): boolean {
   const all = readings(recordText(fullName));
   // An email cannot say which word is the last name: "rowan.lee.sampleton2015@example.test".
-  if (fullName.includes('@')) {
-    all.push({ lastName: [...comparedWords(fullName).slice(0, 2), ...fullName.split('@')[0].split(/[^\p{L}\p{M}]+/u)] });
+  const emails = fullName.split(/[\s,]+/).filter((word) => word.includes('@'));
+  if (emails.length > 0) {
+    all.push({ lastName: [...comparedWords(fullName).slice(0, 2), ...emails.flatMap((email) => email.split('@')[0].split(/[^\p{L}\p{M}]+/u))] });
   }
   const refused = new Set(all.flatMap(({ firstName, lastName }) => {
     const allowed = new Set(firstName ? comparedForms(firstName) : []);

@@ -209,7 +209,9 @@ describe('showsLastName', () => {
 test.each([
   ['Ro Sampleton S.', 'rowan.sampleton2015@example.test', true],
   ['Ro Sampleton S.', 'rowan.lee.sampleton@example.test', true],
+  ['Rowan S.', 'Sampleton Kay, Rowan rs@example.test', false],
   ['Rowan Testa O.', "Rowan O'Testa", true],
+  ['Rowan Testa O.', 'Rowan O\u02BCTesta', true],
   ['Rowan Angelo D.', 'Rowan D\u2019Angelo', true],
   ["Ro'Sampleton S.", 'Rowan Sampleton', true],
   ['Rowan O.', "Rowan O'Testa", false],
@@ -280,6 +282,7 @@ describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
     ['Ro Oerleton O.', 'Rowan \u01FErleton', LAST],
     ['Ro Paakkoeton P.', 'Rowan P\u00E4\u00E4kk\u00F6ton', LAST],
     ['Ro Maenpaeaeton M.', 'Rowan M\u00E4enp\u00E4\u00E4ton', LAST],
+    ['Ro Boe B.', 'Rowan B\u00F8', LAST],
     ['Ro Boeeton B.', 'Rowan B\u00F8eton', LAST],
     ['Ro Joe J.', 'Rowan Jo', null],
     ['S\u00F8ren N.', 'Ng, S\u00F8ren', null],
