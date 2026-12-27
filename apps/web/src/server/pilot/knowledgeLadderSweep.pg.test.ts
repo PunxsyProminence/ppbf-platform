@@ -3,7 +3,7 @@
 //
 // Spins up the disposable local embedded Postgres the other suites use. It NEVER connects to production or staging.
 
-import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import os from 'node:os';
@@ -252,6 +252,9 @@ describe('the nightly save, for every gym', () => {
       expect((await run(false)).evaluations).toBe(4);
       // Two behaviours in one gym and one in the other: three reads for four pairs.
       expect(sent.mock.calls.filter(([text]) => String(text).includes('repeatable read'))).toHaveLength(3);
+      // A dry run cannot write: the database itself holds each of its ladder transactions to reading.
+      const begins = sent.mock.calls.map(([text]) => String(text)).filter((text) => text.startsWith('begin isolation'));
+      expect(begins).toEqual(Array(4).fill('begin isolation level read committed read only'));
     } finally {
       sent.mockRestore();
     }
@@ -320,20 +323,50 @@ describe('the nightly save, for every gym', () => {
       await db.query('drop function pilot.test_refuse()');
     }
     // A bar that cannot be read is a fault, not "no bar": that gym fails and the other is still answered.
-    await db.query("set session_replication_role = 'replica'");
-    await db.query("update pilot.learning_policies set parameters = '{}'::jsonb where organization_id = $1 and policy_kind = 'pattern_formation'", [ORG]);
-    expect(await run(true, day)).toMatchObject({ gyms_without_a_bar: 0, evaluations: 1, outcomes: { ...NONE, unchanged: 1 }, failed: 1, failures: { PATTERN_BAR_UNREADABLE: 1 } });
-    await db.query('update pilot.learning_policies set parameters = $2 where organization_id = $1 and policy_kind = \'pattern_formation\'', [ORG, APPROVED_PATTERN_FORMATION_V1]);
-    await db.query("set session_replication_role = 'origin'");
+    for (const [kind, approved, code] of [
+      ['pattern_formation', APPROVED_PATTERN_FORMATION_V1, 'PATTERN_BAR_UNREADABLE'],
+      ['observer_calibration', APPROVED_OBSERVER_CALIBRATION_V1, 'CALIBRATION_BAR_UNREADABLE'],
+    ] as const) {
+      const store = async (parameters: unknown) => {
+        await db.query("set session_replication_role = 'replica'");
+        await db.query('update pilot.learning_policies set parameters = $2 where organization_id = $1 and policy_kind = $3', [ORG, parameters, kind]);
+        await db.query("set session_replication_role = 'origin'");
+      };
+      await store({});
+      expect(await run(true, day)).toMatchObject({ gyms_without_a_bar: 0, evaluations: 1, outcomes: { ...NONE, unchanged: 1 }, failed: 1, failures: { [code]: 1 } });
+      await store(approved);
+    }
+    // A gym whose own list of athletes cannot be read: counted once, and the gym after it is still answered.
+    const send = Client.prototype.query as (...args: unknown[]) => unknown;
+    const broken = jest.spyOn(Client.prototype, 'query').mockImplementation(function (this: Client, ...args: unknown[]) {
+      return String(args[0]).startsWith('select p.behaviour_key') && (args[1] as string[])[0] === ORG
+        ? Promise.reject(Object.assign(new Error('some database text'), { code: '53100' })) : send.apply(this, args);
+    } as never);
+    try {
+      expect(await run(true, day)).toMatchObject({ gyms: 4, evaluations: 1, outcomes: { ...NONE, unchanged: 1 }, failed: 1, failures: { 53100: 1 } });
+    } finally {
+      broken.mockRestore();
+    }
     expect(await run(true, day)).toMatchObject({ outcomes: { ...NONE, written: 1, unchanged: 3 }, failed: 0 });
   });
 
-  test('a deleted athlete is left out, with a current snapshot or without', async () => {
-    await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [TEAMMATE]);
+  test('a failure is named by the guard that refused, else by the SQLSTATE, never by other text', () => {
+    const named = (message: string, code?: string) => sweep.failureCode(Object.assign(new Error(message), { code }));
+    expect(named('KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM', '23514')).toBe('KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM');
+    expect(named(`new row for ${ATHLETE} violates a check`, '23514')).toBe('23514');
+    expect([named('some text'), named('some text', 'a lower code'), sweep.failureCode(null)]).toEqual(['UNKNOWN', 'UNKNOWN', 'UNKNOWN']);
+  });
+
+  test('a deleted athlete is left out, with a current snapshot or without, and though another gym has the same id', async () => {
+    await db.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Fixture Athlete', '2012-04-03', 'youth-60', 'active', 'Guardian', true, $3, now(), now())`, [OTHER_ORG, TEAMMATE, OTHER_GYM_COACH],
+    );
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $2 and athlete_id = $1', [TEAMMATE, ORG]);
     try {
       expect(await run(true, { now: new Date('2026-07-04T06:50:00.000Z') })).toMatchObject({ evaluations: 3, outcomes: { ...NONE, unchanged: 3 }, failed: 0 });
     } finally {
-      await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [TEAMMATE]);
+      await db.query('update pilot.athletes set deleted_at = null where organization_id = $2 and athlete_id = $1', [TEAMMATE, ORG]);
     }
   });
 });
@@ -360,6 +393,9 @@ describe('one read for the athletes of a gym and behaviour (SharedGymRead)', () 
     expect((await save(TEAMMATE, KEY, { shared, onRetry: (_, reason) => { reasons.push(reason); } })).writes[0].outcome).toBe('written');
     expect(reasons).toEqual(['evidence_moved']);
     expect(await count('select count(*)::int as n from pilot.knowledge_ladder_snapshots where athlete_id = $1 and $2::uuid = any(admitted_observation_ids)', [TEAMMATE, added])).toBe(1);
+    // The retry's read is the shared one now: the next athlete does not retry for the same report.
+    await save(ATHLETE, KEY, { shared, onRetry: (_, reason) => { reasons.push(reason); } });
+    expect(reasons).toEqual(['evidence_moved']);
   });
 
   test('a snapshot another writer saved after the shared read is not replaced unread', async () => {
@@ -376,24 +412,29 @@ describe('one read for the athletes of a gym and behaviour (SharedGymRead)', () 
 });
 
 describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', () => {
-  const script = (env: Record<string, string>) => {
+  const script = async (env: Record<string, string>) => {
     const target = { AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(TEST_DB_NAME), PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost', PPBF_EXPECTED_POSTGRES_DATABASE: TEST_DB_NAME };
-    const result = spawnSync(process.execPath, [path.resolve(__dirname, '../../../../../node_modules/tsx/dist/cli.mjs'), path.resolve(__dirname, '../../../scripts/pilot-save-knowledge-ladder.ts')], {
-      encoding: 'utf8', timeout: 60_000,
+    const child = spawn(process.execPath, [path.resolve(__dirname, '../../../../../node_modules/tsx/dist/cli.mjs'), path.resolve(__dirname, '../../../scripts/pilot-save-knowledge-ladder.ts')], {
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: { NODE_ENV: 'test', PATH: process.env.PATH ?? '', SYSTEMROOT: process.env.SYSTEMROOT ?? '', PPBF_POSTGRES_DISABLE_SSL: 'true', ...target, ...env },
     });
-    return { status: result.status, stderr: result.stderr, lines: result.stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) };
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+    child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+    const status = await new Promise<number | null>((resolve) => { child.once('close', resolve); });
+    return { status, stderr, lines: stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>) };
   };
 
   test('on: a dry run by default, APPLY saves, one line each; off: nothing is saved with APPLY set', async () => {
     await report({ athleteId: ATHLETE, coach: COACH_A, day: '2026-06-07' });
     const before = await snapshots();
     const apply = { PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: 'true' };
-    expect(script(apply)).toEqual({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.off' }] });
-    expect(script(ON)).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, failed: 0 }] });
+    expect(await script(apply)).toEqual({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.off' }] });
+    expect(await script(ON)).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, failed: 0 }] });
     expect(await snapshots()).toBe(before);
     // The real clock: every tier window has moved on, so more than the one new report may have changed.
-    const applied = script({ ...ON, ...apply });
+    const applied = await script({ ...ON, ...apply });
     expect(applied).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.applied', mode: 'applied', evaluations: 4, failed: 0 }] });
     const { written } = applied.lines[0].outcomes as { written: number };
     expect(written).toBeGreaterThan(0);
@@ -403,11 +444,63 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
   test('a failure turns the run red, as a code', async () => {
     await db.query('alter table pilot.organizations rename to organizations_away');
     try {
-      const result = script(ON);
+      const result = await script(ON);
       expect(result.status).toBe(1);
       expect(result.stderr.trim()).toBe(JSON.stringify({ event: 'knowledge_ladder.save.failed', reason: '42P01' }));
     } finally {
       await db.query('alter table pilot.organizations_away rename to organizations');
+    }
+  });
+
+  /** Runs the script while `held` is locked, and cuts the script's connection once it waits in a statement like `waiting`. */
+  async function cutWhileWaiting(held: string, params: unknown[], waiting: string, env: Record<string, string>, cut: (pid: number) => Promise<unknown> | unknown) {
+    const holder = await connect();
+    try {
+      await holder.query('begin');
+      await holder.query(held, params);
+      const running = script({ ...ON, ...env });
+      let pid: number | undefined;
+      for (let attempt = 0; attempt < 800 && pid === undefined; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        pid = (await db.query<{ pid: number }>(
+          "select pid from pg_stat_activity where wait_event_type = 'Lock' and query like $1 and pid <> pg_backend_pid()", [waiting],
+        )).rows[0]?.pid;
+      }
+      expect(pid).toEqual(expect.any(Number));
+      await cut(pid!);
+      return await running;
+    } finally {
+      await holder.query('rollback');
+      await holder.end();
+    }
+  }
+
+  test('a connection lost while a pair is worked on: that pair is counted, the rest are answered, and the run is red', async () => {
+    const result = await cutWhileWaiting('select pilot.knowledge_ladder_lock($1, $2, $3)', [ORG, ATHLETE, KEY], '%knowledge_ladder_lock%', {},
+      (pid) => db.query('select pg_terminate_backend($1)', [pid]));
+    expect(result).toMatchObject({ status: 1, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', evaluations: 3, failed: 1, failures: { '57P01': 1 } }] });
+  });
+
+  test('a connection that drops during the list of gyms: red, one line, a code and no error text', async () => {
+    // Through a proxy, so the socket can drop with no word from the server first: the case only the script's own handler sees.
+    const sockets: net.Socket[] = [];
+    const proxy = net.createServer((near) => {
+      const far = net.connect(PG_PORT, 'localhost');
+      for (const socket of [near, far]) socket.on('error', () => {});
+      sockets.push(near, far);
+      near.pipe(far);
+      far.pipe(near);
+    });
+    await new Promise<void>((resolve) => { proxy.listen(0, 'localhost', resolve); });
+    try {
+      const through = connectionStringFor(TEST_DB_NAME).replace(`:${PG_PORT}/`, `:${(proxy.address() as net.AddressInfo).port}/`);
+      expect(await cutWhileWaiting('lock table pilot.organizations in access exclusive mode', [], '%from pilot.organizations order by%',
+        { AZURE_POSTGRES_CONNECTION_STRING: through }, () => { for (const socket of sockets) socket.destroy(); })).toEqual({
+        status: 1, lines: [], stderr: `${JSON.stringify({ event: 'knowledge_ladder.save.failed', reason: 'CONNECTION_LOST_OR_UNCAUGHT' })}\n`,
+      });
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      proxy.close();
     }
   });
 });

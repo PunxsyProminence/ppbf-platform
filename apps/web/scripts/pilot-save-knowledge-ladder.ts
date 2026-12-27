@@ -8,7 +8,8 @@
  *                 string (scripts/lib/postgres-write-target.mjs).
  *   DRY RUN       Default. Evaluates everything and saves nothing. PPBF_KNOWLEDGE_LADDER_SAVE_APPLY=true saves.
  *   ONE LINE OUT  One JSON line of counts and machine codes. The log is public and the athletes are minors, so no id and no
- *                 error text, the connection string least of all.
+ *                 error text, the connection string least of all. db.ts may add its own line, a fixed sentence and a code,
+ *                 when an idle connection drops.
  *
  * Usage: npm run pilot:save-knowledge-ladder
  */
@@ -50,6 +51,13 @@ async function main(): Promise<void> {
     await closePool();
   }
 }
+
+// A connection lost during a plain query() is an 'error' event that nothing hears (the writer hears its own; db.ts listens on
+// idle connections only). Without this, node would print the error itself. The run ends here; what it had saved stays saved.
+process.on('uncaughtException', () => {
+  emit({ event: 'knowledge_ladder.save.failed', reason: 'CONNECTION_LOST_OR_UNCAUGHT' }, process.stderr);
+  process.exit(1);
+});
 
 main().catch(() => {
   emit({ event: 'knowledge_ladder.save.failed', reason: 'UNKNOWN' }, process.stderr);

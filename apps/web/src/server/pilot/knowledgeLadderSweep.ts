@@ -11,7 +11,8 @@
 // A missed night is not filled in later: the next run saves the standing as it is then.
 //
 // ONE WRITER CALL PER ATHLETE AND BEHAVIOUR. One pair's error is counted and the rest go on; a call that names several
-// behaviours would lose the others' outcomes when one is busy. The pairs run behaviour by behaviour, so the athletes of one
+// behaviours would lose the others' outcomes when one is busy. A connection lost while the writer works on a pair fails that
+// pair; one lost during this module's own reads or the writer's clock read can end the run, and the script says so and fails. The pairs run behaviour by behaviour, so the athletes of one
 // gym and behaviour share one read of its reports (SharedGymRead, knowledgeLadderWriter.ts).
 //
 // THE SUMMARY IS COUNTS AND FIXED CODES ONLY. It is printed in a public log and the athletes are minors: no gym, athlete,
@@ -24,11 +25,11 @@ import {
   type LadderWriteOutcome, type SharedGymRead,
 } from './knowledgeLadderWriter';
 
-// $1 gym, $2 the review point. "Current" is the writer's own meaning: a pattern snapshot that no supersession names.
+// $1 gym, $2 the review point, to the end of its millisecond as the writer reads it. "Current" is the writer's own meaning: a pattern snapshot that no supersession names.
 const PAIRS = `select p.behaviour_key, p.athlete_id
     from (select o.behaviour_key, o.athlete_id
             from pilot.behaviour_observations o
-           where o.organization_id = $1 and o.observed_at <= $2::timestamptz and o.deidentified_at is null
+           where o.organization_id = $1 and o.observed_at < $2::timestamptz + interval '1 millisecond' and o.deidentified_at is null
           union
           select s.behaviour_key, s.athlete_id
             from pilot.knowledge_ladder_snapshots s
@@ -54,11 +55,12 @@ export interface KnowledgeLadderSweepSummary {
   readonly elapsed_ms: number;
 }
 
-/** An error as a machine code: its own `code` or message when that is one (SQLSTATE, ECONNREFUSED, a refusal's name), else UNKNOWN. */
+/** An error as a machine code: its whole message when that is a refusal's fixed name (the ladder's guards all share one SQLSTATE), else its `code` (SQLSTATE, ECONNREFUSED), else UNKNOWN. */
 export function failureCode(error: unknown): string {
   const inner = (error as { errors?: unknown[] } | null)?.errors?.[0];
   for (const from of [error, inner] as Array<{ code?: unknown; message?: unknown } | null | undefined>) {
-    for (const text of [from?.code, from?.message]) if (typeof text === 'string' && /^[A-Z0-9_]{3,64}$/.test(text)) return text;
+    if (typeof from?.message === 'string' && /^[A-Z]+(_[A-Z0-9]+)+$/.test(from.message)) return from.message;
+    if (typeof from?.code === 'string' && /^[A-Z0-9_]{3,64}$/.test(from.code)) return from.code;
   }
   return 'UNKNOWN';
 }

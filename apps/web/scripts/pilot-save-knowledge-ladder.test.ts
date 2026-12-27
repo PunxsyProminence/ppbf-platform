@@ -84,6 +84,23 @@ describe('knowledge-ladder-save.yml reads the switch from the target app', () =>
     expect(read(setting({ value: 'true' }), 3).output).toBe('');
   });
 
+  test('what decides a save: the nightly run saves, a dispatch only when a person typed APPLY, and only with the app\'s switch', () => {
+    const apply = "${{ github.event_name == 'schedule' || inputs.apply == 'APPLY' }}";
+    expect(workflow.split('PPBF_KNOWLEDGE_LADDER_SAVE_APPLY:')).toHaveLength(2);
+    expect(workflow).toContain(`          PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: ${apply}\n`);
+    expect(workflow).toContain(`          APPLY: ${apply}\n`);
+    expect(workflow.split('PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: ')).toHaveLength(2);
+    expect(workflow).toContain('          PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: ${{ steps.switch.outputs.on }}\n');
+    expect(workflow).toMatch(/apply:\n(?:.*\n){1,3}\s+default: DRY_RUN\n/);
+    expect(workflow).not.toMatch(/^\s+environment:/m);
+  });
+
+  test('a failed save fails the job (pipefail), and the connection string is masked before it is used', () => {
+    expect(workflow).toMatch(/shell: bash\n\s+run: \|\n\s+npm --silent --prefix apps\/web run pilot:save-knowledge-ladder 2>&1 \| tee ladder-result\.json\n/);
+    expect(workflow.indexOf('echo "::add-mask::$CONN"')).toBeGreaterThan(0);
+    expect(workflow.indexOf('echo "::add-mask::$CONN"')).toBeLessThan(workflow.indexOf('AZURE_POSTGRES_CONNECTION_STRING=$CONN'));
+  });
+
   test('switch off: no step that reaches the database runs', () => {
     for (const name of ['Resolve Database Connection', 'Check The Database Is Reachable From This Runner']) {
       expect(workflow).toContain(`      - name: ${name}\n        if: steps.switch.outputs.on == 'true'\n`);

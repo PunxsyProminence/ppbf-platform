@@ -16,8 +16,14 @@
 # included. Before it is turned on, `pilot:apply-knowledge-ladder` must have been
 # applied to that database.
 #
+# THE RUNNER COMES FIRST. While PPBF_AZURE_DB_RUNNER is on, `launch` starts an
+# Azure runner even on a night the switch is off, and the runner refuses this
+# job until its image is rebuilt with the new allow-list line
+# (infra/gh-runner/README.md).
+#
 # THE SCHEDULED RUN SAVES, on production only. A workflow_dispatch is a dry run
-# unless APPLY is typed: it evaluates everything and saves nothing.
+# unless APPLY is typed (in any letter case: GitHub's == ignores it): it
+# evaluates everything and saves nothing.
 #
 # A PUBLIC REPOSITORY'S SCHEDULES STOP after 60 days without repository activity
 # (GitHub's rule); the run list then simply ends. A missed night is not filled in
@@ -46,7 +52,7 @@ on:
           - staging
           - production
       apply:
-        description: Type APPLY to save. Anything else is a dry run that only reports counts.
+        description: Type APPLY (any letter case) to save. Anything else is a dry run that only reports counts.
         required: true
         default: DRY_RUN
         type: string
@@ -163,7 +169,7 @@ jobs:
         uses: ./.github/actions/db-preflight
 
       # A scheduled run has no inputs, and it saves. A dispatch saves only when a
-      # person typed APPLY. With the switch off the script says so and stops.
+      # person typed APPLY, in any letter case. With the switch off the script says so and stops.
       - name: Save The Knowledge Ladder
         env:
           PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: ${{ steps.switch.outputs.on }}
@@ -185,7 +191,7 @@ jobs:
             if [ "$SWITCH_ON" != "true" ]; then
               echo '- mode: the switch is off or was not read (nothing evaluated, nothing saved)'
             elif [ "$APPLY" = "true" ]; then
-              echo '- mode: **APPLY** (changed standings are saved)'
+              echo '- mode: **APPLY** (saves changed standings; the outcome and counts are below)'
             else
               echo '- mode: dry run (counts only, nothing saved)'
             fi

@@ -382,9 +382,25 @@ export const PATTERN_ENGINE_FINGERPRINTS: Readonly<Record<string, string>> = Obj
 export const PATTERN_ENGINE_VERSION = 'tiers@3';
 export const PATTERN_ALGORITHM_VERSION = `${PATTERN_ENGINE_VERSION}+${PATTERN_ENGINE_FINGERPRINTS[PATTERN_ENGINE_VERSION].slice(0, 12)}`;
 
+// A connection lost while it is borrowed is an 'error' event on the client, and unheard that ends the process (gapStartDay.ts
+// settledTransaction). Heard here, the statement fails instead, so the nightly job loses one athlete and behaviour, not the run.
+async function hearing<T>(borrow: typeof withPoolClient, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const heard = () => {};
+  let held: PoolClient | null = null;
+  try {
+    return await borrow(async (client) => {
+      held = client;
+      client.on('error', heard);
+      return fn(client);
+    });
+  } finally {
+    (held as PoolClient | null)?.off('error', heard);
+  }
+}
+
 async function readGym(subject: Subject, cutoff: string, key: string, attempt: number, options: LadderWriterOptions): Promise<GymRead> {
   const [{ read_at: readAt }] = await query<{ read_at: string }>(READ_CLOCK);
-  return withTransaction(async (client) => {
+  return hearing(withTransaction, async (client) => {
     await client.query('set transaction isolation level repeatable read, read only');
     const [{ windows }] = (await client.query<{ windows: boolean }>(WINDOWS_TABLE)).rows;
     const markSql = EVIDENCE_MARK(windows);
@@ -436,7 +452,7 @@ async function attemptSubject(subject: Subject, attempt: number, options: Ladder
   if (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs < 1) throw new KnowledgeLadderRefusal('KNOWLEDGE_LADDER_LOCK_TIMEOUT_INVALID');
   await options.beforeTransaction?.(attempt);
 
-  return withPoolClient(async (client) => {
+  return hearing(withPoolClient, async (client) => {
     await client.query(`begin isolation level read committed${options.dryRun ? ' read only' : ''}`);
     try {
       await client.query(`set local lock_timeout = '${lockTimeoutMs}ms'`);
