@@ -145,6 +145,8 @@ An **episode** is one option worked on for one target, with readings on each sid
 
 "After" starts at the end so that the count of sessions matches the change it is set against. This differs from the gap verdict, which reads the first five after the start (`pilot/gapOutcome.ts:22-31`). That verdict is unchanged; the two windows are labelled on screen. The last stored session day sets the window, not the execution's end time, because closing late would move it.
 
+A reading on any stored session day is in neither "before" nor "after", because a day cannot say which came first. The gap verdict treats its start day the same way (`pilot/gapOutcome.ts:27-28`).
+
 An episode is usable only if:
 
 1. the option and its session days are recorded (new, section 7), and delivery is something other than `not_delivered` or `unknown` (`pilot/interventionExecutions.ts:23-26`). A planned session that did not happen has no day and is not counted;
@@ -300,7 +302,7 @@ Limits are not shown to families; nobody has decided that (`pilot/athleteMinorLi
 | Accept | `pilot.shadow_recommendations` and `pilot.shadow_decisions`, their columns and audit entries | The functions that create, decide and record each open their own transaction today (`pilot/shadowRecommendations.ts:79, :187`; `pilot/shadowDecisions.ts:58`). Each needs an optional client so the three commit together. The recommendation's text and expected outcome are required; they come from the option's fixed text, which the coach can edit. An optional reason |
 | Plan | `pilot.intervention_protocols`, with `behaviour_key` | Filled from the option, for this athlete only. The coach edits the problem, hypothesis and expected outcome; the table requires all three |
 | Issue the work | With a gap, `assignDrill` (`pilot/progression.ts:435`). With none, `issueCoachCard` (`pilot/coachCards.ts:135`), which needs no gap, so no gap is filed that a family would read. A workout, `issueWorkoutTemplate` (`pilot/workoutTemplates.ts:1060`) | The link from the draft to what was issued. Issuing is its own step after accepting: it can be tried again, and the decision stands if it fails |
-| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level; and the day of each delivered session. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
+| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level; and the day of each delivered session. Both carry over when an execution is corrected. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
 | Verdict on a gap | `assessGapOutcome` and the v2 bar, inside its ratified scope only (`OD:825`) | None |
 | Verdict on a lesson | The converter, evaluator, holds and labels of queue 8 to 12; the snapshot rule of #3090 | None. While lessons are held, no lesson claim is made |
 | Episode | Computed on read (section 4.1) | The comparison, as a pure module |
@@ -391,7 +393,7 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | 7 | Raw facts, second part: tier moves with direction, test-day changes, load with wellness | 6; #3088 (1) and its nightly caller, for stored tiers | No |
 | 8 | Staff-only read, and "Before and after" on the gap card | 1, 6; #3089 (3); gap read merge (19) | No |
 | 9 | Record which option an execution was, and the day of each session: storage and writer | #3072 (4, merged); after #3090 (7), which reads the same table | Yes |
-| 10 | The option picker in the live console and The Work | 9 | No |
+| 10 | The option picker and the session days, in the live console and The Work | 9 | No |
 | 11 | Gather options, pure: drills, links, workouts, cue and gym-drill checks | 1; 5 for useful lists | No |
 | 12 | `improvement_drafts`: table, writer, purge and privacy list | 9, 11 | Yes |
 | 13 | Accept: optional clients on the three functions, one transaction | 12 | For the optional reason: yes |
@@ -455,7 +457,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`. Twelve calls stand. They split on call 9, so it is not made here. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. Twelve calls stand. They split on call 9, so it is not made here. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
