@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { failureCode } from '../src/server/pilot/knowledgeLadderSweep';
+
 const SCRIPT = path.resolve(__dirname, 'pilot-save-knowledge-ladder.ts');
 const TSX_CLI = path.resolve(__dirname, '../../../node_modules/tsx/dist/cli.mjs');
 const LOOPBACK = 'postgres://user:secret@localhost:1/some_db';
@@ -32,6 +34,10 @@ test.each([undefined, '', 'false', 'TRUE', '1', ' true'])('switch %p: off, green
   expect(run(env)).toEqual({ status: 0, stdout: line('off'), stderr: '' });
 });
 
+test('switch off with no connection string and no declared target, as the workflow leaves them: the same', () => {
+  expect(run({ PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: 'false', PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: 'true' })).toEqual({ status: 0, stdout: line('off'), stderr: '' });
+});
+
 test.each([
   ['no declared target', { AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK }, 'refused', 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME'],
   ['no connection string', TARGET, 'refused', 'INVALID_POSTGRES_CONNECTION_STRING'],
@@ -39,6 +45,33 @@ test.each([
   ['a database that does not answer', { ...TARGET, AZURE_POSTGRES_CONNECTION_STRING: LOOPBACK }, 'failed', 'ECONNREFUSED'],
 ] as Array<[string, Record<string, string>, string, string]>)('%s: red, one line, a code and no connection string', (_name, env, event, reason) => {
   expect(run({ ...ON, ...env })).toEqual({ status: 1, stdout: '', stderr: line(event, reason) });
+});
+
+describe('failureCode: only a known name or code reaches the public log', () => {
+  const read = (file: string) => fs.readFileSync(path.resolve(__dirname, file), 'utf8');
+  const found = (text: string, name: RegExp) => [...text.matchAll(name)].map((match) => match[1]);
+
+  test('every guard of the ladder, and every refusal of the writer, the sweep and the target check, is known', () => {
+    const names = [
+      ...found(read('../../../infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql'), /raise exception '([A-Z_]+)'/g),
+      ...['knowledgeLadderWriter', 'knowledgeLadderSweep'].flatMap((file) => found(read(`../src/server/pilot/${file}.ts`), /KnowledgeLadderRefusal\('([A-Z_]+)'\)/g)),
+      ...found(read('lib/postgres-write-target.mjs'), /new Error\('([A-Z_]+)'\)/g),
+    ];
+    expect(names.length).toBeGreaterThan(30);
+    for (const name of names) expect(failureCode(Object.assign(new Error(name), { code: '23514' }))).toBe(name);
+  });
+
+  test.each(['23514', '57P01', '42P01', '55P03', 'P0001', 'ECONNREFUSED', 'ETIMEDOUT'])('code %s is kept, and its text is not', (code) => {
+    expect(failureCode(Object.assign(new Error('some text'), { code }))).toBe(code);
+  });
+
+  test('anything else is UNKNOWN, a name or code of the right shape included', () => {
+    for (const [message, code] of [
+      ['ATHLETE_NAME_12', undefined], ['KNOWLEDGE_LADDER_SOMETHING_NEW', undefined], ['some text', 'ATH_LS_1'], ['some text', 'SMITH'], ['some text', '99999'],
+      ['some text', 'a lower code'], ['KNOWLEDGE_LADDER_WRITER_OFF for ath-1', undefined],
+    ]) expect(failureCode(Object.assign(new Error(message), { code }))).toBe('UNKNOWN');
+    for (const nothing of [null, undefined, 'KNOWLEDGE_LADDER_WRITER_OFF', {}]) expect(failureCode(nothing)).toBe('UNKNOWN');
+  });
 });
 
 // The workflow's own step, run under bash with a stand-in `az` that answers what a Container App would.
@@ -93,6 +126,12 @@ describe('knowledge-ladder-save.yml reads the switch from the target app', () =>
     expect(workflow).toContain('          PPBF_SHADOW_KNOWLEDGE_LADDER_WRITER: ${{ steps.switch.outputs.on }}\n');
     expect(workflow).toMatch(/apply:\n(?:.*\n){1,3}\s+default: DRY_RUN\n/);
     expect(workflow).not.toMatch(/^\s+environment:/m);
+  });
+
+  test('the job ends at 30 minutes, and a run in progress is never cancelled by the next', () => {
+    const sweep = workflow.slice(workflow.indexOf('\n  sweep:\n'), workflow.indexOf('\n  launch:\n'));
+    expect(sweep.match(/^ {4}timeout-minutes: .*$/gm)).toEqual(['    timeout-minutes: 30']);
+    expect(workflow).toContain("\nconcurrency:\n  group: knowledge-ladder-save-${{ inputs.target || 'production' }}\n  cancel-in-progress: false\n");
   });
 
   test('a failed save fails the job (pipefail), and the connection string is masked before it is used', () => {

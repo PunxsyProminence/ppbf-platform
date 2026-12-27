@@ -57,15 +57,36 @@ export interface KnowledgeLadderSweepSummary {
   readonly elapsed_ms: number;
 }
 
-/**
- * An error as a machine code: its whole message when that is a refusal's fixed name (almost all the ladder's guards share one
- * SQLSTATE), else its `code` (SQLSTATE, ECONNREFUSED), else UNKNOWN.
- */
+// The only failure names the public log may hold. pilot-save-knowledge-ladder.test.ts fails when a guard or refusal is missing here.
+const REFUSALS: ReadonlySet<string> = new Set([
+  // The ladder's guards (its migration) and the writer's and this module's own refusals.
+  'KNOWLEDGE_LADDER_EVALUATION_NOT_IDS_AND_CODES', 'KNOWLEDGE_LADDER_IS_NOT_TRUNCATED', 'KNOWLEDGE_LADDER_LESSON_ROWS_HELD',
+  'KNOWLEDGE_LADDER_LESSON_STANDS_ON_AN_ESTABLISHED_PATTERN', 'KNOWLEDGE_LADDER_LOCK_TIMEOUT_INVALID',
+  'KNOWLEDGE_LADDER_NEEDS_READ_COMMITTED', 'KNOWLEDGE_LADDER_NO_REVIEW_POINT', 'KNOWLEDGE_LADDER_ONE_SUBJECT_PER_TRANSACTION',
+  'KNOWLEDGE_LADDER_SNAPSHOT_ADMITTED_EVIDENCE', 'KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM',
+  'KNOWLEDGE_LADDER_SNAPSHOT_BAR_IN_FORCE', 'KNOWLEDGE_LADDER_SNAPSHOT_CUTOFF_IN_THE_FUTURE',
+  'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_CHANGED', 'KNOWLEDGE_LADDER_SNAPSHOT_IS_NOT_DELETED',
+  'KNOWLEDGE_LADDER_SNAPSHOT_OWN_INTERVENTION', 'KNOWLEDGE_LADDER_SUPERSESSION_BY_A_CURRENT_LATER_SNAPSHOT',
+  'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_CHANGED', 'KNOWLEDGE_LADDER_SUPERSESSION_IS_NOT_DELETED',
+  'KNOWLEDGE_LADDER_SUPERSESSION_SAME_SUBJECT', 'KNOWLEDGE_LADDER_SUPERSESSION_SNAPSHOT_NOT_WRITTEN',
+  'KNOWLEDGE_LADDER_WRITER_OFF',
+  // scripts/lib/postgres-write-target.mjs.
+  'INCOMPLETE_POSTGRES_TARGET', 'INVALID_POSTGRES_CONNECTION_STRING', 'INVALID_POSTGRES_PROTOCOL',
+  'MISSING_PPBF_EXPECTED_POSTGRES_DATABASE', 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME', 'POSTGRES_TARGET_MISMATCH',
+]);
+const NETWORK_CODES: ReadonlySet<string> = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'EPIPE', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+// An SQLSTATE of a class these statements can plausibly meet (the classes are in PostgreSQL's own errcodes.txt; the rest are UNKNOWN).
+const SQLSTATE = /^(?:08|0A|21|22|23|25|26|28|2D|3D|3F|40|42|53|54|55|57|58|P0|XX)[0-9A-Z]{3}$/;
+
+/** An error as a machine code from the lists above, a refusal's name before its SQLSTATE (the guards share a few), else UNKNOWN. */
 export function failureCode(error: unknown): string {
   const inner = (error as { errors?: unknown[] } | null)?.errors?.[0];
   for (const from of [error, inner] as Array<{ code?: unknown; message?: unknown } | null | undefined>) {
-    if (typeof from?.message === 'string' && /^[A-Z]+(_[A-Z0-9]+)+$/.test(from.message)) return from.message;
-    if (typeof from?.code === 'string' && /^[A-Z0-9_]{3,64}$/.test(from.code)) return from.code;
+    if (typeof from?.message === 'string' && REFUSALS.has(from.message)) return from.message;
+    if (typeof from?.code === 'string' && (NETWORK_CODES.has(from.code) || SQLSTATE.test(from.code))) return from.code;
   }
   return 'UNKNOWN';
 }

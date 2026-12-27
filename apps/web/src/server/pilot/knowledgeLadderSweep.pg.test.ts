@@ -350,13 +350,6 @@ describe('the nightly save, for every gym', () => {
     expect(await run(true, day)).toMatchObject({ outcomes: { ...NONE, written: 1, unchanged: 3 }, failed: 0 });
   });
 
-  test('a failure is named by the guard that refused, else by the SQLSTATE, never by other text', () => {
-    const named = (message: string, code?: string) => sweep.failureCode(Object.assign(new Error(message), { code }));
-    expect(named('KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM', '23514')).toBe('KNOWLEDGE_LADDER_SNAPSHOT_ATHLETE_OF_THIS_GYM');
-    expect(named(`new row for ${ATHLETE} violates a check`, '23514')).toBe('23514');
-    expect([named('some text'), named('some text', 'a lower code'), sweep.failureCode(null)]).toEqual(['UNKNOWN', 'UNKNOWN', 'UNKNOWN']);
-  });
-
   test('a deleted athlete is left out, with a current snapshot or without, and though another gym has the same id', async () => {
     await db.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
@@ -432,6 +425,15 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     const apply = { PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: 'true' };
     expect(await script(apply)).toEqual({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.off' }] });
     expect(await script(ON)).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, failed: 0 }] });
+    // The workflow passes the literal `false` on a dry run. Only exactly `true` saves; there is something to save each time.
+    const counts = async () => [await snapshots(), await supersessions()];
+    const unsaved = await counts();
+    for (const value of ['false', 'FALSE', 'TRUE', 'True', ' true', '1', 'APPLY', '']) {
+      const result = await script({ ...ON, PPBF_KNOWLEDGE_LADDER_SAVE_APPLY: value });
+      expect(result).toMatchObject({ status: 0, stderr: '', lines: [{ event: 'knowledge_ladder.save.dry_run', mode: 'dry_run', evaluations: 4, outcomes: { written: 0 }, failed: 0 }] });
+      expect((result.lines[0].outcomes as { would_write: number }).would_write).toBeGreaterThan(0);
+    }
+    expect(await counts()).toEqual(unsaved);
     expect(await snapshots()).toBe(before);
     // The real clock: every tier window has moved on, so more than the one new report may have changed.
     const applied = await script({ ...ON, ...apply });
@@ -505,7 +507,7 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
   });
 });
 
-// Last, because it adds a pair to every later run.
+// These two are last, because they add a pair to every later run.
 test('a report in the last millisecond of the review day is that night\'s, as the writer reads it', async () => {
   const now = new Date('2026-07-04T06:50:00.000Z');
   const { evaluations } = await run(false, { now });
@@ -514,4 +516,27 @@ test('a report in the last millisecond of the review day is that night\'s, as th
   expect((await run(false, { now })).evaluations).toBe(evaluations);
   await late('2026-07-04T03:59:59.999500Z');
   expect((await run(false, { now })).evaluations).toBe(evaluations + 1);
+});
+
+test('an athlete none of whose reports can be read any more: the current snapshot is replaced by one that names no report', async () => {
+  const now = new Date('2026-07-04T06:50:00.000Z');
+  const ladder = async () => (await db.query<{ snapshot_id: string; admitted: string[]; superseded_by: string | null }>(
+    `select s.snapshot_id, s.admitted_observation_ids as admitted, x.superseding_snapshot_id as superseded_by
+       from pilot.knowledge_ladder_snapshots s
+       left join pilot.knowledge_ladder_supersessions x on x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id
+      where s.organization_id = $1 and s.athlete_id = $2 order by s.ladder_sequence`, [OTHER_ORG, TEAMMATE])).rows;
+  await run(true, { now });
+  const [first, ...others] = await ladder();
+  expect([first.admitted.length, first.superseded_by, others.length]).toEqual([1, null, 0]);
+
+  // Forced past the guard: the purge does this to a deleted athlete's reports only, so no app path leaves a live athlete so.
+  await db.query("set session_replication_role = 'replica'");
+  await db.query(
+    `update pilot.behaviour_observations set athlete_id = 'anon_' || gen_random_uuid(), note = '', deidentified_at = now() where organization_id = $1 and athlete_id = $2`,
+    [OTHER_ORG, TEAMMATE],
+  );
+  await db.query("set session_replication_role = 'origin'");
+  expect(await run(true, { now })).toMatchObject({ failed: 0 });
+  const [replaced, second, ...more] = await ladder();
+  expect([replaced.superseded_by, second.admitted, second.superseded_by, more.length]).toEqual([second.snapshot_id, [], null, 0]);
 });
