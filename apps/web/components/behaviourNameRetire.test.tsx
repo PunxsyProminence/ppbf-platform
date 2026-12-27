@@ -187,6 +187,11 @@ test.each([
   expect(offered()).toEqual(['k_drop', 'k_step']);
   await press('Read it again');
   expect(screen.queryByText(UNKNOWN)).toBeNull();
+  // A later doubt, about an add, does not bring the resolved words back.
+  await press('Add a behaviour name');
+  await act(async () => { fireEvent.submit(screen.getByRole('form', { name: 'Add a behaviour name' })); });
+  expect(screen.getByRole('button', { name: 'Read it again' })).toBeInTheDocument();
+  expect(screen.queryByText(/whether the name was retired/)).toBeNull();
 });
 
 test('a window refused because the name was retired since the list was read takes it off the picker', async () => {

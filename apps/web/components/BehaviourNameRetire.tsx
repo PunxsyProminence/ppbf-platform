@@ -94,8 +94,9 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
     }
   };
 
-  // "Not known" goes once the list has been read again: the list then says.
-  const gone = said.words === UNKNOWN && !unconfirmed;
+  // "Not known" goes once the list has been read again: the list then says. Dropped for good, so that a
+  // later doubt about something else does not bring it back.
+  if (said.words === UNKNOWN && !unconfirmed) setSaid({ words: '', about: '', aboutShown: '' });
   const named = said.about !== '' && said.about !== name?.behaviour_key ? `${said.aboutShown}: ${said.words}` : said.words;
 
   return (
@@ -117,7 +118,7 @@ export default function BehaviourNameRetire<Name extends AddedBehaviourName>({ n
           </div>
         </div>
       ) : null}
-      <p ref={status} role="status" tabIndex={-1}>{gone ? '' : named}</p>
+      <p ref={status} role="status" tabIndex={-1}>{named}</p>
     </div>
   );
 }
