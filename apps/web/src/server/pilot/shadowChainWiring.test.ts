@@ -160,7 +160,7 @@ test('SIA-11: the staff results read calls the gap outcome, and only its route c
   ]);
 });
 test('SIA-11: one client file calls the results route, and only the staff gap page mounts it (U5 design sections 2 and 3)', () => {
-  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapResults.tsx']);
+  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapStartDay.tsx']);
   expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
@@ -271,9 +271,11 @@ describe('SIA-05: the intervention ledger is given what the lesson engine reads 
 // Fixed by #3063 (the write route and its control); one case in the pair's place.
 describe('SIA-09: a route writes the coach-recorded start day, and one screen has its control', () => {
   // U5 design 7.3 names the route: POST /api/pilot/progression/gaps/start-day.
-  test('SIA-09 (#3063): the route handles GET and POST; one client file names it, and one page mounts its control', () => {
+  test('SIA-09 (#3063): the route only writes (POST); one client file names it, and one page mounts its control', () => {
     const route = code('app/api/pilot/progression/gaps/start-day/route.ts');
-    for (const method of ['GET', 'POST']) expect(route).toMatch(new RegExp(`export\\s+async\\s+function\\s+${method}\\b`));
+    expect(route).toMatch(/export\s+async\s+function\s+POST\b/);
+    // The day is read with the rest of the card, from the results read (SIA-11).
+    expect(route).not.toMatch(/export\s+async\s+function\s+GET\b/);
     expect(naming(CLIENT, '/api/pilot/progression/gaps/start-day')).toEqual(['components/GapStartDay.tsx']);
     expect(CLIENT.filter((file) => code(file).includes('<GapStartDayControl'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
   });
