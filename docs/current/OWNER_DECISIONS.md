@@ -23,7 +23,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
-| OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-3 | AI |  |  |
+| OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
 | OD-2026-12-27-003 | 2026-12-27 | The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training | PRIMARY |  |  |
 | OD-2026-12-27-002 | 2026-12-27 | POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video | PRIMARY |  |  |
@@ -856,7 +856,7 @@ and should not try to.
 - lifting any hold, or any production caller;
 - the in-app ratification by an organization admin.
 
-These wait for the evaluator item, which must build Bar v2 section 9 points 1-6, TIMING-3, calibration in the lesson path, a check of trained-context improvement before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
+These wait for the evaluator item, which must build Bar v2 section 9 points 1-6, TIMING-3 [replaced by TIMING-4: OD-2026-12-27-005], calibration in the lesson path, a check of trained-context improvement before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
 
 **Owner's end-of-build review:** both reviewers named 0.98/0.6 as a fair alternative, which would need its own pre-registered run.
 
@@ -866,11 +866,26 @@ Listed for the owner's end-of-build review.
 
 ---
 
-## OD-2026-12-27-005 -- An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-3
+## OD-2026-12-27-005 -- An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4
 
-**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC.
+**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, and its amendment to entry 5, #3005 comment 8122054011, 2026-12-27 13:59:15 UTC. TIMING-3 was agreed in round 3 and replaced in round 4 by TIMING-4.
 
 **The call (the rule):**
+
+- rule (a) is unchanged;
+- rule (b) is replaced by (b2): the median gym-local clock time, in seconds, of each phase lies within the other phase's clock-time range, inclusive; for an even count, the median is the mean of the two middle values;
+- the blockers are unchanged.
+
+**Why it changed:** a relay check (#3013 comment 8121786952) showed that containment passes an unchanged lesson only with probability b(b-1)/(n(n-1)), so 32% to 78% of honest lessons abstained.
+
+**Round 4:** ChatGPT chat 6b311970-6708-83ea-bad0-90941eda6a68, first line "CHATGPT TIMING-4 AGREE". ChatGPT "withdraw[s] my approval of the original containment rule".
+
+**Measured (two independent runs of 200,000 trials):**
+
+- unchanged lessons that abstain under b2: 28.5% at 5/5 readings, 3.2% at 10/10, 0.4% at 15/15, 9.1% at 24/5, 0.8% at 24/10;
+- false passes at 15/15: start-of-class against end-of-class 0%, a partial shift about 0.07%, a half-overlapping shift about 13% (the accepted limit).
+
+**History, TIMING-3 as agreed in round 3 (replaced):**
 
 - every reading counts, by its gym-local clock time from `observedAt`;
 - (a) all readings in both phases fall in the same half of the day: all before 12:00, or all at or after 12:00;
@@ -883,7 +898,7 @@ Listed for the owner's end-of-build review.
   - ChatGPT in normal chat, three rounds: TIMING OTHER (chat 6b3112e3-fb70-83e8-8ecc-0a06a9bcbe6d), TIMING-2 CHANGE (6b311364-e104-83ea-bdc4-a8ffbbf119c4), "CHATGPT TIMING-3 AGREE" (6b3113d4-e5cc-83ea-9989-7d6d633d5b89).
 - **Files:** App Overwatch's reviews folder, `item9-timing-claude.md` and `item9-timing-chatgpt.md`.
 
-**Limits to state:**
+**Limits the work item states, written for TIMING-3** (the amendment gives no revised list):
 
 - containment shows consistency with the baseline's observed window, not equal timing distributions;
 - a wide baseline window can hide a shift inside it;
@@ -891,7 +906,7 @@ Listed for the owner's end-of-build review.
 - this is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
 - weekly cadence is not part of it and stays with Bar v2 section 9 point 3.
 
-**Lane answer:** #3013 comment 8121569981. Listed for the owner's end-of-build review.
+**Lane answer:** TIMING-4, #3013 comment 8122053666; TIMING-3, #3013 comment 8121569981. Listed for the owner's end-of-build review.
 
 **Status:** recorded 2026-12-27 by PR.
 
