@@ -108,6 +108,7 @@ def main(argv=None) -> None:
         run("holdout", args, report_8d.worst_unchanged(doc["results"]))
     elif args.command == "report":
         doc, holdout = load_run(args, "exploration", every), None
+        item8c.require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
         if (args.out / "holdout.json").exists():
             holdout = load_run(args, "holdout", report_8d.worst_unchanged(doc["results"]))
             item8c.require_code(holdout["pins"]["code"], doc["pins"], doc["pins"]["head"])

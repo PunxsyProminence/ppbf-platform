@@ -177,7 +177,9 @@ def main(argv=None) -> None:
         write(args, "confirmation.json", result)
         print(result["result"], result["pick"])
     else:
-        report_8c.write_tables(args.out, load_run(args, "exploration"))
+        doc = load_run(args, "exploration")
+        require_code(doc["pins"]["code"], pins(), doc["pins"]["head"])
+        report_8c.write_tables(args.out, doc)
 
 
 if __name__ == "__main__":
