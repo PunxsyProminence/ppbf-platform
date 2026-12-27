@@ -102,7 +102,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and the coach's note are null (audit F-11).",
+    "notes": "requireRole mentorships/route.ts:42, assertActorCanAccessAthlete :49 on ?athlete_id (coach reach, athlete self, parent child, org admin). Returns that athlete's mentor/mentee pairings (both directions). Coach, org admin and admin get the whole row; athlete and parent get toFamilyMentorship (achievements.ts): the other child's athlete id and name and the coach's note are null (audit F-11).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -18638,6 +18638,35 @@
       ],
       "roleLiterals": [
         "admin,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/behaviour-double-read/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/behaviour-double-read",
+    "gate": "requirePrincipal + requireRole(DOUBLE_READ_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ALGO-PAIR-SHARE-WARN (#3005). The caller's own coach pairs against the ongoing double-coding share, as of the last closed gym day. Staff only. Returns behaviour labels, a colleague's staff name, two session counts and a state; no athlete, account id, tap or verdict.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
       ]
     }
   },
