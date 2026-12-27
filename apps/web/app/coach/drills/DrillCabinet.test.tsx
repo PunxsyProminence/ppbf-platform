@@ -248,8 +248,13 @@ it.each([
   await openTheRoom();
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
-  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
-  expect((await find()).closest('[hidden]')).toBeNull();
+  const card = await screen.findByRole('article', { name: 'Pivot out' });
+  fireEvent.click(within(card).getByRole('button', { name: /^Promote/ }));
+  const words = await find();
+  expect(words.closest('[hidden]')).toBeNull();
+  // Pinned to the foot of the screen, which only holds for something after the card (cabinetStyles.test.ts).
+  expect(words.closest('.pinned')).not.toBeNull();
+  expect(card.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it('sends the server exactly what the old look sends, to browse, open and promote', async () => {

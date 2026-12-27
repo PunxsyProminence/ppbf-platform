@@ -45,8 +45,11 @@
 /* The table */
 .right { min-width: 0; }
 .table { scroll-margin-top: 150px; }
-.news:empty { display: none; }
+.news:empty, .pinned:empty { display: none; }
 .news { margin-bottom: 14px; }
+.pinned { position: sticky; bottom: 14px; z-index: 2; margin-top: 18px; padding: 0 16px 14px; background: #22140b; border: 5px solid #17100b; box-shadow: 0 8px 18px rgba(0, 0, 0, .7); }
+/* What takes focus after an action is scrolled clear of the pinned news and of the app's own bars. */
+.table :global(.btn), .table h2 { scroll-margin: 240px 0 270px; }
 .label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 14px; }
 .label h2, .blank h2 { font: 400 clamp(32px, 4vw, 50px)/1 var(--head); text-transform: uppercase; }
 .label h2 { color: #fff4d9; text-shadow: 0 2px 0 #1b0f07, 0 0 14px #1b0f07; outline: 0; }
@@ -96,7 +99,8 @@
 /* What a card picks up from being handled. Behind the words, never over them. */
 .room.room :global(.mat-leather--raised) { background: url('./art/thumb.webp') calc(100% - 12px) 78% / 92px auto no-repeat, url('./art/stain.webp') 86% 108% / 420px auto no-repeat, #ece2c6 url('./art/card.webp') center / 100% 100%; }
 .room.room .table :global(.mat-leather--raised) { background: url('./art/corner.webp') 0 0 / 60px auto no-repeat, url('./art/ring.webp') calc(100% + 60px) 320px / 230px auto no-repeat, url('./art/thumb.webp') 18px 46% / 92px auto no-repeat, url('./art/thumb.webp') calc(100% - 12px) 70% / 92px auto no-repeat, url('./art/stain.webp') 60% 100% / 520px auto no-repeat, #ece2c6 url('./art/card.webp') center / 100% 100%; }
-.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) :is(:global(.t-command), :global(.t-body), :global(.t-label)):not([class*='-ink)']) { color: var(--ink); }
+.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) :is(:global(.t-command), :global(.t-body), :global(.t-label)) { color: var(--ink); }
+.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) [class*='--restricted-ink)'] { color: var(--restricted-ink); }
 .room.room :global(.mat-leather--raised) h3:global(.t-label) { font: 400 25px/1.1 var(--head); letter-spacing: 0; }
 .room.room :global(.mat-leather--raised) h2:global(.t-command) { font-size: clamp(34px, 4vw, 52px); }
 .room.room :global(.mat-leather--raised) details { background: rgba(255, 252, 240, .62); border: 2px solid #17120e; border-radius: 0; }
@@ -123,6 +127,7 @@
   .cabinet { padding: 12px 10px; border-width: 6px; }
   .wall::before, .wall::after { width: 7px; }
   .table { scroll-margin-top: 170px; }
+  .pinned { bottom: 68px; padding: 0 10px 10px; }
   .blank { display: none; }
   .drawer { min-height: 78px; padding: 7px; background: url('./art/drawer.webp') center / 100% 100%; }
   .stack { grid-template-columns: minmax(0, 1fr); }

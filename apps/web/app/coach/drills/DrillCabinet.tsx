@@ -159,7 +159,7 @@ export default function DrillCabinet({
 
           <div className={styles.right}>
             <section ref={tableRef} className={styles.table} aria-label="On the table">
-              <div className={styles.news}>{news}</div>
+              {!openId && <div className={styles.news}>{news}</div>}
               {openId && (
                 <p className={styles.note}>
                   Promoting a drill adopts this exact version: coaches can assign it, and athletes can read it in Learn. It does
@@ -167,6 +167,9 @@ export default function DrillCabinet({
                 </p>
               )}
               {opened}
+              {/* After the card and pinned to the foot of the screen: above it, a phone had the refusal
+                  a screen away from the button that was pressed, which then looked like it did nothing. */}
+              {openId && <div className={styles.pinned}>{news}</div>}
               {/* Always here, so a screen reader hears the count change. No count when there is no library to count. */}
               <p role="status" className="sr-only">{laying && !openId && drills.length > 0 ? `${table}: ${cards(laidOut.length)} of ${drills.length}` : ''}</p>
               {drills.length > 0 && (
