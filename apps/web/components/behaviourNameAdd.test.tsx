@@ -167,6 +167,37 @@ test.each([
   expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
 });
 
+test('an add whose answer is lost may have said something about a name already here, so what is stored is unconfirmed', async () => {
+  serve({ save: () => Promise.reject(new Error('offline')) });
+  await showList();
+  await fill(OLD.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+  await press('Read it again');
+  expect(screen.getByText(new RegExp(`^${OLD.label}: nobody has said yet`))).toBeInTheDocument();
+});
+
+test('an add refused over an empty list that then cannot be read offers to read it again', async () => {
+  let reads = 0;
+  serve({ names: [], save: () => respond({ ok: false, error: 'Already there.' }, 409) });
+  const answered = global.fetch;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) !== KEYS || init?.method) return answered(input, init);
+    reads += 1;
+    if (reads === 1) return answered(input, init);
+    return Promise.resolve(reads === 2 ? respond({}, 500) : respond({ ok: true, keys: [NEW], skillCodes: ['SK-JAB-01'] }));
+  }) as unknown as typeof fetch;
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01', 'increase');
+  await press('Save the name');
+  expect(screen.getByText('Not added: Already there.')).toBeInTheDocument();
+  expect(screen.getByText('The list of behaviour names may be out of date.')).toBeInTheDocument();
+  expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
+  await press('Read it again');
+  expect(behaviourNames()).toEqual([NEW.label]);
+  expect(screen.queryByText('The list of behaviour names may be out of date.')).toBeNull();
+});
+
 test('while the save is out: no second save, no window opened on the old list, nothing typed or picked to lose', async () => {
   let answer: (response: Response) => void = () => {};
   serve({ save: () => new Promise<Response>((resolve) => { answer = resolve; }) });

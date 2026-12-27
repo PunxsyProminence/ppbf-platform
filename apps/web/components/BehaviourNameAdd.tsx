@@ -33,15 +33,17 @@ export function BetterWhenPicker({ id, value, busy, onPick, about, describedBy }
   );
 }
 
-export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, onListMoved }: {
+export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, onListMoved, onUncertain }: {
   skillCodes: string[];
   // The panel's own busy flag: while a name is saving, no window is opened or joined on the old list
   // and nothing typed or picked can be replaced by the answer.
   busy: boolean;
   onBusy: (busy: boolean) => void;
-  onAdded: (name: AddedBehaviourName) => Promise<void>;
-  /** The name is already there, the other way round: the list held here may not show it yet. */
-  onListMoved: () => Promise<void>;
+  onAdded: (name: AddedBehaviourName) => Promise<unknown>;
+  /** What is stored may not be what the list held here says: read it again. */
+  onListMoved: () => Promise<unknown>;
+  /** It is not known what was stored, and a read now could still miss it: the list is not to be trusted. */
+  onUncertain: () => void;
 }) {
   const [shown, setShown] = useState(false);
   const [label, setLabel] = useState('');
@@ -67,20 +69,27 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
         body: JSON.stringify({ label, skillId, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
-      if (!alive.current) return;
-      if (response.ok && body?.key) {
-        await onAdded(body.key);
+      const answered = response.ok && body?.key ? body.key : null;
+      const refused = response.status >= 400 && response.status < 500;
+      if (!answered && !refused) onUncertain();
+      if (!alive.current) {
+        if (answered) await onListMoved();
+        return;
+      }
+      if (answered) {
+        await onAdded(answered);
         setLabel('');
         setBetter('');
         // "Saved", not "Added": the writer may answer with the name that was already there.
-        setMessage(`Saved: ${body.key.label}`);
-      } else if (response.status >= 400 && response.status < 500) {
-        if (response.status === 409) await onListMoved();
+        setMessage(`Saved: ${answered.label}`);
+      } else if (refused) {
         setMessage(`Not added: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
+        if (response.status !== 400) await onListMoved();
       } else {
         setMessage(unknown);
       }
     } catch {
+      onUncertain();
       setMessage(unknown);
     } finally {
       // Released even when this form has gone: the flag belongs to the panel.

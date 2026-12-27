@@ -10,17 +10,21 @@ import { apiBase } from '@/lib/apiBase';
 // PATCH /api/pilot/coach/behaviour-keys with what this screen showed, so an answer another coach gave since
 // is never overwritten unseen: the route refuses it, and the list is read again.
 
-export default function BehaviourNameDirection({ name, shownAs, unconfirmed, busy, onBusy, onSaved, onListMoved }: {
+export default function BehaviourNameDirection({ name, shownAs, unconfirmed, busy, onBusy, onSaved, onListMoved, onUncertain, onReadAgain }: {
   name: AddedBehaviourName;
   /** The name as the list shows it: the same words under two skills are two names. */
   shownAs: string;
-  /** The list here is known to be out of date and could not be read again: what it says is not shown as stored. */
+  /** What is stored may have changed since the list was read: what the list says is not shown as stored. */
   unconfirmed: boolean;
   busy: boolean;
   onBusy: (busy: boolean) => void;
-  onSaved: (name: AddedBehaviourName) => Promise<void>;
+  onSaved: (name: AddedBehaviourName) => Promise<unknown>;
   /** What is stored may not be what the list held here says: read it again. */
-  onListMoved: () => Promise<void>;
+  onListMoved: () => Promise<unknown>;
+  /** It is not known what was stored, and a read now could still miss it: the coach asks for it. */
+  onUncertain: () => void;
+  /** The coach asks for the list again; answers whether it was read. */
+  onReadAgain: () => Promise<boolean>;
 }) {
   const [better, setBetter] = useState('');
   const [message, setMessage] = useState('');
@@ -33,12 +37,7 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
   }, []);
 
   const readAgain = async () => {
-    onBusy(true);
-    try {
-      await onListMoved();
-    } finally {
-      onBusy(false);
-    }
+    if (await onReadAgain()) setMessage('');
   };
 
   const stored = name.improvement_direction;
@@ -46,28 +45,32 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
     event.preventDefault();
     onBusy(true);
     setMessage('Saving…');
-    const unknown = 'It is not known whether that was saved. It is safe to save it again.';
+    const unknown = 'It is not known whether that was saved. Read it again to see what is stored.';
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/behaviour-keys`, {
         method: 'PATCH', credentials: 'include', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ behaviourKey: name.behaviour_key, from: stored ?? null, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
+      const answered = response.ok && body?.key ? body.key : null;
+      const refused = response.status >= 400 && response.status < 500;
+      if (!answered && !refused) onUncertain();
       if (!alive.current) {
-        await onListMoved();
+        if (answered || (refused && response.status !== 400)) await onListMoved();
         return;
       }
-      if (response.ok && body?.key) {
-        await onSaved(body.key);
+      if (answered) {
+        await onSaved(answered);
         setBetter('');
         setMessage('Saved.');
-      } else if (response.status >= 400 && response.status < 500) {
-        if (response.status === 409) await onListMoved();
+      } else if (refused) {
         setMessage(`Not saved: ${typeof body?.error === 'string' ? body.error : `the server answered ${response.status}`}`);
+        if (response.status !== 400) await onListMoved();
       } else {
         setMessage(unknown);
       }
     } catch {
+      onUncertain();
       setMessage(unknown);
     } finally {
       onBusy(false);
@@ -77,7 +80,7 @@ export default function BehaviourNameDirection({ name, shownAs, unconfirmed, bus
   return (
     <form className="flex flex-wrap items-end gap-[var(--s3)]" aria-label={`Which way is better for ${shownAs}`} onSubmit={(event) => void save(event)}>
       <p id={`${id}-stored`} className="basis-full">{unconfirmed
-        ? `${shownAs}: what is stored could not be read just now.`
+        ? `${shownAs}: what is stored is not known just now.`
         : stored ? `${shownAs}: better when it shows ${stored === 'decrease' ? 'less often' : 'more often'}.`
           : `${shownAs}: nobody has said yet whether it is better when it shows less often or more often.`}</p>
       {unconfirmed ? (

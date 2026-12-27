@@ -75,17 +75,58 @@ test('it follows the name picked, and a stored direction can be changed', async 
   expect(screen.getByText('Steps out after the cross: better when it shows less often.')).toBeInTheDocument();
 });
 
-test.each([
-  ['a refusal, as the server says it', () => respond({ ok: false, error: 'Say which way is better.' }, 400), 'Not saved: Say which way is better.'],
-  ['a server error', () => respond({}, 500), 'It is not known whether that was saved. It is safe to save it again.'],
-  ['no answer', () => Promise.reject(new Error('offline')), 'It is not known whether that was saved. It is safe to save it again.'],
-])('%s is never shown as saved', async (_how, save, words) => {
-  serve(undefined, save);
+const UNCONFIRMED = 'Drops the lead hand: what is stored is not known just now.';
+function expectUnconfirmed() {
+  expect(screen.getByText(UNCONFIRMED)).toBeInTheDocument();
+  expect(screen.queryByText(/^Drops the lead hand: (nobody has said yet|better when)/)).toBeNull();
+  expect(screen.queryByLabelText(/^Better when it shows/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Save|Change) it$/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Read it again' })).toBeInTheDocument();
+}
+
+test('a plain refusal is shown as the server says it: nothing was stored, so what is shown still stands', async () => {
+  serve(undefined, () => respond({ ok: false, error: 'Say which way is better.' }, 400));
   await showList();
   await press('Save it');
-  expect(screen.getByText(words)).toBeInTheDocument();
+  expect(screen.getByText('Not saved: Say which way is better.')).toBeInTheDocument();
   expect(screen.getByText(/nobody has said yet/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Save it' })).toBeEnabled();
+});
+
+test.each([
+  ['a server error', () => respond({}, 500)],
+  ['no answer', () => Promise.reject(new Error('offline'))],
+  ['a success with no name in it', () => respond({ ok: true })],
+])('after %s it is not known what is stored: nothing is shown as stored or can be saved until a read succeeds', async (_how, save) => {
+  serve(undefined, save);
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  expect(screen.getByText('It is not known whether that was saved. Read it again to see what is stored.')).toBeInTheDocument();
+  expectUnconfirmed();
+  await press('Read it again');
+  expect(screen.getByText(/^Drops the lead hand: nobody has said yet/)).toBeInTheDocument();
+  expect(screen.queryByText(/It is not known whether/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Save it' })).toBeEnabled();
+});
+
+test.each([[401], [403], [404], [409]])('a %i makes what is shown unconfirmed at once, while the list is still being read again', async (status) => {
+  serve(undefined, () => respond({ ok: false, error: 'No.' }, status));
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads > 1) return new Promise<Response>(() => {});
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  expect(reads).toBe(2);
+  expect(screen.getByText('Not saved: No.')).toBeInTheDocument();
+  expectUnconfirmed();
 });
 
 test('while it is saving, nothing else on the panel can be sent', async () => {
@@ -147,14 +188,10 @@ test('when the list cannot be read after a refusal, the old answer is not shown 
   await showList();
   await say('decrease');
   await press('Save it');
-  const unread = 'Drops the lead hand: what is stored could not be read just now.';
   expect(screen.getByText(`Not saved: ${words}`)).toBeInTheDocument();
-  expect(screen.getByText(unread)).toBeInTheDocument();
-  expect(screen.queryByText(/nobody has said yet/)).toBeNull();
-  // Nothing can be sent from what is not known.
-  expect(screen.queryByLabelText(/^Better when it shows/)).toBeNull();
+  expectUnconfirmed();
   await press('Read it again');
-  expect(screen.getByText(unread)).toBeInTheDocument();
+  expectUnconfirmed();
   await press('Read it again');
   expect(screen.getByText('Drops the lead hand: better when it shows more often.')).toBeInTheDocument();
   expect(picker()).toBeEnabled();
@@ -222,4 +259,46 @@ test('no direction is saved while a join is out', async () => {
   await showList();
   await press(/^Join:/);
   expect(screen.getByRole('button', { name: 'Save it' })).toBeDisabled();
+});
+
+test('a save whose answer is lost while the reopened list is being read leaves that list unconfirmed', async () => {
+  let lose: () => void = () => {};
+  let land: (response: Response) => void = () => {};
+  serve(undefined, () => new Promise<Response>((_resolve, reject) => { lose = () => reject(new Error('offline')); }));
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads === 2) return new Promise<Response>((resolve) => { land = resolve; });
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  await press(/^Hide/);
+  await press(/Watch a behaviour/);
+  await act(async () => lose());
+  await act(async () => land(respond({ ok: true, keys: [UNSAID, SKILL], skillCodes: [] })));
+  expectUnconfirmed();
+  await press('Read it again');
+  expect(screen.getByText(/^Drops the lead hand: nobody has said yet/)).toBeInTheDocument();
+});
+
+test('the saved row is shown as stored as soon as the server answers with it, before the list is read again', async () => {
+  serve();
+  const answered = global.fetch;
+  let reads = 0;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === KEYS && !init?.method) {
+      reads += 1;
+      if (reads > 1) return new Promise<Response>(() => {});
+    }
+    return answered(input, init);
+  }) as unknown as typeof fetch;
+  await showList();
+  await say('decrease');
+  await press('Save it');
+  expect(screen.getByText('Drops the lead hand: better when it shows less often.')).toBeInTheDocument();
 });
