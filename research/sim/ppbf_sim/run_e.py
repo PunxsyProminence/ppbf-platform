@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import random
 import time
+from fractions import Fraction
 from multiprocessing import Pool
 
 from . import recurrence, run_a, run_c, synth
@@ -41,7 +42,8 @@ def cells(grid=GRID) -> list:
 
 def _gamma(rng, shape: float) -> float:
     """A gamma draw of scale 1: the two methods of CPython's ``random.gammavariate`` (Cheng 1977 above 1, algorithm GS
-    of Kennedy and Gentle up to 1), restated because only ``random()`` is promised stable across versions."""
+    of Kennedy and Gentle up to and including 1, where CPython has an exponential draw at exactly 1: the same
+    distribution), restated because only ``random()`` is promised stable across versions."""
     if shape > 1:
         a = math.sqrt(2 * shape - 1)
         while True:
@@ -81,23 +83,25 @@ def gym(rng, cell: dict) -> tuple:
 
 
 def variances(n: list, hits: list) -> tuple:
-    """(within, between): the pooled moment estimates, each right on average (a test shows it with exact fractions).
+    """(within, between): the pooled moment estimates as exact fractions, each right on average (a test shows it).
 
     Athlete i has n_i chances and a share X_i of hits; N is the sum of n_i, and X the gym's pooled share.
     within  = sum n_i X_i (1 - X_i) / sum (n_i - 1)
     between = (sum n_i (X_i - X)^2 - (athletes - 1) within) / (N - sum n_i^2 / N), which can come out negative.
+    Whole numbers, so a between of exactly 0 is 0 and not a rounding error above it. Needs two athletes or more.
     """
-    total = sum(n)
-    pooled = sum(hits) / total
-    within = sum(h * (m - h) / m for m, h in zip(n, hits)) / (total - len(n))
-    spread = sum(m * (h / m - pooled) ** 2 for m, h in zip(n, hits))
-    return within, (spread - (len(n) - 1) * within) / (total - sum(m * m for m in n) / total)
+    total, common = sum(n), math.lcm(*n)
+    free = total - len(n)
+    inside = sum(h * (m - h) * (common // m) for m, h in zip(n, hits))
+    spread = sum(h * h * (common // m) for m, h in zip(n, hits)) * total - sum(hits) ** 2 * common
+    return (Fraction(inside, common * free),
+            Fraction(spread * free - (len(n) - 1) * inside * total, common * free * (total**2 - sum(m * m for m in n))))
 
 
 def moments(n: list, hits: list) -> float:
     """K = within / between. A between-variance of 0 or less gives no K: infinity, the gym's rate for everyone."""
     within, between = variances(n, hits)
-    return within / between if between > 0 else math.inf
+    return float(within / between) if between > 0 else math.inf
 
 
 def likelihood(n: list, hits: list) -> float:

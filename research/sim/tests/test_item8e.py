@@ -57,17 +57,28 @@ def test_a_gym_holds_the_asked_athletes_and_chances():
 
 def test_the_moment_estimates_are_right_on_average():
     """Every outcome of a three-athlete gym with uneven chances, weighed by its exact probability."""
-    n = [Fraction(m) for m in (2, 3, 5)]
+    n = [2, 3, 5]
     rate, k = Fraction(1, 5), 3  # two kinds at K 3: rates 1/5 + 4/5 * 1/2 and 1/5 * 1/2, in shares 1/5 and 4/5
     kinds = ((rate, Fraction(3, 5)), (1 - rate, Fraction(1, 10)))
     within = between = total = Fraction(0)
-    for hits in itertools.product(*(range(int(m) + 1) for m in n)):
+    for hits in itertools.product(*(range(m + 1) for m in n)):
         chance = Fraction(1)
         for m, h in zip(n, hits):
-            chance *= math.comb(int(m), h) * sum(w * p**h * (1 - p) ** (int(m) - h) for w, p in kinds)
-        a, b = run_e.variances(n, [Fraction(h) for h in hits])
+            chance *= math.comb(m, h) * sum(w * p**h * (1 - p) ** (m - h) for w, p in kinds)
+        a, b = run_e.variances(n, hits)
         within, between, total = within + chance * a, between + chance * b, total + chance
     assert total == 1 and between == rate * (1 - rate) / (k + 1) and within / between == k
+
+
+def test_the_moment_estimates_of_one_uneven_gym():
+    """Worked out in review 8124540037 on #3110 with the formulas of actuar's ``bstraub.R``."""
+    n, hits = [2, 3, 5, 8], [1, 0, 4, 3]
+    assert run_e.variances(n, hits) == (Fraction(127, 560), Fraction(2969, 62160))
+    assert run_e.moments(n, hits) == pytest.approx(14097 / 2969, rel=1e-15)
+
+
+def test_a_between_variance_of_exactly_0_gives_no_k():
+    assert run_e.variances([5, 5, 5], [1, 0, 0])[1] == 0 and run_e.moments([5, 5, 5], [1, 0, 0]) == math.inf
 
 
 def test_no_spread_gives_no_k():

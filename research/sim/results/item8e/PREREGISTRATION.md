@@ -14,12 +14,14 @@ athlete by m(1 - m) - v on average, and the best weight has K = (m(1 - m) - v) /
 **Seen before writing this:** how long the code takes, and checks of the code itself: the drawn rates against their
 Beta distribution, the interval's coverage when K and the gym rate are both known, and the likelihood search against a
 brute-force one on 300 made-up gyms (a scratch script, not in this folder). In that last check 33 gyms gave no spread;
-it was not split by cell. The trial command was also run once on 16 of the real cells, 20 gyms each on its own seed,
-and printed that `moments` was picked and confirmed there; its tables were not read by the author. One reviewer of
-this change was asked to try that route and did read them: near shares, errors and coverage for those 16 cells at 20
-gyms each. Nothing was changed because of those numbers. Trials now use sizes, Ks and a rate that no real cell has. A
-test also shows both estimators within 10% of K 2 and K 10 in gyms of 20,000 athletes, far beyond any size below.
-Beyond that trial, no share near the true K, error or coverage has been looked at for any cell below.
+it was not split by cell. Right after the first version was committed, the trial command was run once on 16 of the
+real cells, 20 gyms each on its own seed, and printed that `moments` was picked and confirmed there; its tables were
+not read by the author. One reviewer of this change was asked to try that route and did read them: near shares, errors
+and coverage for those 16 cells at 20 gyms each. Nothing was changed because of those numbers. A later reviewer drew
+21,600 gyms with the real parameters on a seed of their own and looked only at the sign of between. Trials now use
+sizes, Ks and a rate that no real cell has. A test also shows both estimators within 10% of K 2 and K 10 in gyms of
+20,000 athletes, far beyond any size below. Beyond that trial, no share near the true K, error or coverage has been
+looked at for any cell below.
 
 ## Questions
 
@@ -54,8 +56,7 @@ With n_i chances and a share X_i of hits for athlete i of I, N the sum of n_i, a
   - between = (sum n_i (X_i - X)^2 - (I - 1) within) / (N - sum n_i^2 / N)
 
   Within and between are each right on average, in either part (a test shows it with exact fractions); their ratio K
-  is not. It is the pooled variance-component estimator, not the one that cuts each group's estimate off at 0 and then
-  averages.
+  is not. This is the usual unbiased Bühlmann-Straub (1970) estimator.
 - **`likelihood`**: the K at which a beta-binomial makes the gym's counts most likely, with the mean free as well. It
   looks at K from 0.05 up; above a million it counts as no spread.
 
@@ -65,12 +66,15 @@ athletes, K 3 and rate 0.35 it gave 3.65 and 3.57 on two seeds, where `moments` 
 **A between-variance of 0 or less gives no K**, and so does a likelihood that is highest with no spread. Athletes then
 look alike, K is infinite, and the full weight is on the gym's rate (scored here as K = 500, see below).
 
-**Sources.** Bühlmann, "Experience rating and credibility", 1969, ASTIN Bulletin 5, 157-165; Bühlmann and Straub,
-1970, Bulletin of the Swiss Association of Actuaries 70, 111-133. These two references, and the names in the next
-sentence, are as the relay read them in the R package actuar 3.3-7 (comment 8097402462 on issue 3013). By that
-reading, `man/cm.Rd` calls the pooled estimator, negative values set to 0, "Ohlsson", and the one that cuts each
-group's estimate off first "Bühlmann-Gisler"; so `moments` is meant to be **Ohlsson's**. **UNVERIFIED by this lane:**
-it has opened neither the papers nor that file, so the formulas above, not the name, define what is run.
+**Name and sources.** The R package actuar 3.3-7 has this estimator under two names, "Bühlmann-Gisler" and "Ohlsson".
+They differ in models with more levels; in a model with one level, as here, "these estimators are equivalent"
+(`man/cm.Rd:189-190`), and `R/cm.R:133-134` turns both into the same "unbiased" one. Its formulas are at
+`R/bstraub.R:53` (within) and `:102-108` (between), and at `:75-84` a between of 0 or less gives no weight to the
+athlete's own record, as here (`vignettes/credibility.Rnw:242-252`). App Overwatch's review 8124540037 on #3110 opened
+these files and got the same numbers on 3,000 random gyms, except that rounding could turn a between of exactly 0 into
+a huge K; the code now uses exact fractions. This lane has not opened them. The papers, as the package lists them
+(comment 8097402462 on issue 3013), opened by nobody here: Bühlmann, "Experience rating and credibility", 1969, ASTIN
+Bulletin 5, 157-165; Bühlmann and Straub, 1970, Bulletin of the Swiss Association of Actuaries 70, 111-133.
 
 ## Measures
 
@@ -141,7 +145,7 @@ Each needs two AI reviewers to agree. Their answers are in the pull request that
 
 | call | picked | other options |
 |---|---|---|
-| estimators | pooled moments; beta-binomial likelihood | moments with each group's estimate cut off at 0 and then averaged; an iterative one; a full Bayesian model, which needs a prior for K |
+| estimators | pooled moments; beta-binomial likelihood | an iterative moment estimator; a full Bayesian model, which needs a prior for K |
 | "near" | within a factor of 2 | 1.5, or 3; an error on the weight K / (K + n) instead |
 | "recoverable" | 90% of gyms at every K and rate, since a gym does not know its own K | 90% on average, which easy Ks could carry; 80% |
 | no usable K | counts against the estimator; scored as K = 500 | left out, which would flatter the estimator that fails more often |
