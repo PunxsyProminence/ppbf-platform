@@ -29,6 +29,13 @@ Made by `lesson_bar_tables.py` from the result files beside it. Synthetic data; 
 | OPEN | last_5 | none | none | 16.50% | 16.87% | 17.23% | no | 48.51% | 2.78% |
 | OPEN | fresh_5 | none | none | 16.50% | 16.87% | 17.19% | no | 48.51% | 3.18% |
 
+## Two pairs from item 8b (reference), exploration
+
+|  | baseline | floor | ceiling | worst false-effect rate | 95% upper | adjusted upper | holds | power, lags 5 and 8 | unstable, no effect |
+|---|---|---|---|---|---|---|---|---|---|
+|  | record | 0.88 | 0.2 | 11.71% | 12.03% | 12.35% | no | 46.81% | 20.66% |
+|  | record | 0.96 | 0.9 | 5.93% | 6.17% | 6.40% | no | 40.04% | 2.38% |
+
 ## The pick on the hold-out, run once
 
 Confirmed: **True**

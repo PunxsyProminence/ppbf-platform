@@ -236,14 +236,17 @@ describe('lesson series golden vectors', () => {
   });
 
   // docs/current/SHADOW_LESSON_BAR_V2.md section 7: a review is mapped so that every blocker it earns is raised, not the first.
-  it('a review left unresolved, of a performance that declined, raises both of its blockers', () => {
+  it('a review left unresolved, of a performance that declined, raises both of its blockers, whatever the state', () => {
     const review = {
       outcomeId: 'o-1', interventionId: 'i-1', matchState: 'miss', reviewedByAccountId: 'coach-a',
       reviewedAt: new Date(DAY_0 + 50 * DAY_MS).toISOString(), hypothesisResult: 'unresolved', performanceResult: 'declined',
     } as const;
     const outcomeBlockers = (outcome: InterventionOutcomeReview) => lessonOf(LESSON_CASES['the fault falls'], outcome)
       .blockers.filter((code) => code.startsWith('OUTCOME_'));
-    expect(outcomeBlockers(review).sort()).toEqual(['OUTCOME_MISS', 'OUTCOME_UNRESOLVED']);
+    // With 'match' only the coach's raw answers can raise them; with 'miss' the state has already raised one.
+    for (const matchState of ['miss', 'match'] as const) {
+      expect(outcomeBlockers({ ...review, matchState }).sort()).toEqual(['OUTCOME_MISS', 'OUTCOME_UNRESOLVED']);
+    }
     expect(outcomeBlockers({ ...review, matchState: 'match', hypothesisResult: 'supported', performanceResult: 'improved' })).toEqual([]);
   });
 });

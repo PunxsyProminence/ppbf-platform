@@ -31,7 +31,7 @@ What the two values do, in the cells tested:
 - **The athlete was picked for a high rate.** Only an `established` pattern counts (D23, `OWNER_DECISIONS.md:947`): share 0.9 or more, 7 sessions, 12 chances, 28 days, not two misses running (`pilot/learningPolicyApprovedV1.ts:51-58`). The rate can then fall with no help from the lesson.
 - **An effect needs both tests** (ruling C, OD-2026-12-20-001): the conservative dual criterion, and Mann-Whitney with NAP.
 
-That is why item 8b's plain-series pair, 0.88 / 0.2, was not reused. Its series had neither the rates nor the selection, and `OWNER_DECISIONS.md:835` says it is not ratified. On these lessons, no candidate with a floor below 0.96 held.
+That is why item 8b's plain-series pair, 0.88 / 0.2, was not reused. Its series had neither the rates nor the selection, and `OWNER_DECISIONS.md:835` says it is not ratified. On these lessons no candidate with a floor below 0.96 held. With the whole record as baseline, the worst false-effect rate was 11.7% for 0.88 / 0.2, and 5.9% for the energy-gap bar's 0.96 / 0.9.
 
 ## 3. The simulation
 
@@ -74,7 +74,7 @@ The pre-registered test on the hold-out was a 95% upper bound at or below 5% in 
 | power if the share falls to 0.7 (sensitivity) | 10.3% | 9.2% |
 
 - **For the pick:** it wins under the rule fixed beforehand, and it alone was tested on the hold-out.
-- **For 0.98 / 0.6:** a wider margin under 5%, fewer abstentions, and more power on a large effect. Its hold-out numbers (worst 3.47%, power 29.4%) are for information only.
+- **For 0.98 / 0.6:** a wider margin under 5%, fewer abstentions, and more power on a large effect. Its highest false-effect rate was also lower in every sensitivity run with the same coach (at 3 sessions a week 3.42% against 4.95%, at start level 0.85 6.06% against 6.96%). With the 60% coach it was higher (66.0% against 59.5%). Its hold-out numbers (worst 3.47%, power 29.4%) are for information only.
 - **Recommendation: keep 0.96 / 0.2.** Changing it after seeing the results is what the rule was written to prevent. OD-2026-12-23-001 did choose a stricter value than its winner, but because that winner's upper bound passed 5%. This one's does not.
 
 ## 4. Limits of the two values
@@ -92,6 +92,7 @@ The pre-registered test on the hold-out was a 95% upper bound at or below 5% in 
 | trend 0.1 SD a session | **11.12%** | 11.43% | 14 of 96 |
 
 - A true start level of 0.85 can still reach `established` by luck. Nothing in the app can see an athlete's true level, so this risk stays.
+- At 3 sessions a week no cell passed 5%, but the upper bound did (5.17%), so that pace is not shown to be safe.
 - These runs cover lags 0 and 5 only. The worst decision cells were at lag 8, so a change could do more harm there than the table shows.
 
 **Judge once.** Counting an effect at any look from 5 to 12 after points, the worst unchanged cell reached 4.67% (95% interval 4.47% to 4.88%). The pre-registered reading is "holds". This document still says to judge at one look, fixed beforehand, for two reasons: no lag-8 cell was in that run, and the same count reached 6.38% (6.15% to 6.63%) at 3 sessions a week.
@@ -129,11 +130,14 @@ The simulation does not set these. The reasoning is in section 3 of `SHADOW_LESS
 
 ## 6. Decision d1: keep `requireSameObserversAndTiming`
 
-**Call: keep it `true`, and feed a check.** The evaluator compares the coaches whose readings count before the lesson with those after it. If the two sets differ, or a reading has no coach, the lesson abstains.
+**Call: keep it `true`, and feed a check.** The check the later item builds:
+- **What it compares:** the readings that make up the two series (`pilot/patterns/lessons.ts:677-680`), taken before two readings of one attempt are merged, so both coaches of a double-coded attempt count.
+- **The rule:** the set of coaches before the lesson must equal the set after it. If not, the lesson abstains.
+- **A reading with no coach** (a machine's) cannot be shown to be the same observer, so a lesson with one in either series abstains.
 
 | option | for | against |
 |---|---|---|
-| **A. Keep, with a check (chosen)** | the evidence below; it is in the approved bar (`pilot/learningPolicyApprovedV1.ts:69`); readings carry the coach (`pilot/patterns/types.ts:335`) | a later build; lessons abstain when coaches change |
+| **A. Keep, with a check (chosen)** | the evidence below; it is in the approved bar (`pilot/learningPolicyApprovedV1.ts:69`); readings carry the coach (`pilot/patterns/types.ts:176`) | a later build, and many abstentions (below) |
 | B. Drop it | nothing reads it today | removes an approved safeguard the evidence supports, and changes the bar's shape |
 | C. Keep it unchecked | no work | the bar would claim something nobody checks (`SHADOW_LESSON_CONVERTER_DESIGN.md:35`) |
 
@@ -147,8 +151,11 @@ The simulation does not set these. The reasoning is in section 3 of `SHADOW_LESS
 
 The pre-registered reading is **keep**. It is decided on the 60% coach, who would just meet the approved calibration bar if half the chances showed the fault, and is a worst case. The 80% coach decides nothing but points the same way.
 
+**The cost.** `established` needs at least two coaches with 3 sessions each (`pilot/learningPolicyApprovedV1.ts:57`). So a lesson abstains whenever only one of them records afterwards, and when a third coach recorded even one session in the 84 days. In a gym where one coach follows each athlete, that could be most lessons (INFERRED; no data).
+
 **Limits.**
-- The check catches a different set of coaches. It misses the same coaches doing different shares of the sessions, which this did not test.
+- The runs compare one recording standard before with another after. They did not test mixed groups of coaches, so they support keeping the field, not this exact rule. A looser rule needs its own run first.
+- The check misses the same coaches doing different shares of the sessions.
 - No source I read defines "timing", so that half cannot be checked today. This document does not invent a rule for it.
 
 ## 7. Decision d2: the match state comes from the coach's ledger review
@@ -172,9 +179,11 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 | `supported` and `improved` | `match` |
 | anything left | `partial` |
 
-**The blockers are not first match.** Both raw answers go to the engine beside the state, and it raises every blocker they earn. A review left `unresolved` of a performance that `declined` raises `OUTCOME_UNRESOLVED` and `OUTCOME_MISS`. A test in `pilot/patterns/lessonSeriesGolden.test.ts` holds the engine to that.
+**The blockers are not first match.** Both raw answers go to the engine beside the state, and it raises every blocker they earn. A review left `unresolved` of a performance that `declined` raises `OUTCOME_UNRESOLVED` and `OUTCOME_MISS`. A test in `pilot/patterns/lessonSeriesGolden.test.ts` holds the engine to that, whether the state it is given is `miss` or `match`.
 
-**"None" needs a small engine change.** `InterventionMatchState` has no such value (`pilot/patterns/types.ts:535`). It must accept null, and null must raise no blocker of its own. `OUTCOME_UNRESOLVED` from the raw answers already blocks each of those lessons.
+**"None" needs a small engine change.** `InterventionMatchState` has no such value (`pilot/patterns/types.ts:535`). It must accept null, under two rules:
+- **Null adds no blocker only when the raw answers raise `OUTCOME_UNRESOLVED`. Otherwise null blocks by itself.** The raw answers are optional in the engine's type, so a null state with no answers would otherwise pass unreviewed. The next item needs a test for that input.
+- **A null state is not a missing review.** The result's `outcomeMatchState` is already null when there is no review at all, so a screen must read the blockers to tell the two apart.
 
 All 30 combinations, with the blockers the engine returned when I ran each one (for "none" I passed `match`, which adds no blocker):
 
@@ -271,12 +280,14 @@ Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for
 >
 > **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, and a lesson is judged at one look fixed beforehand.
 >
-> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same coaches recorded before and after. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
+> **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
 >
-> **Evidence:** `docs/current/SHADOW_LESSON_BAR_V2.md` and `research/sim/results/lesson_bar_v2/`. Pre-registered in #3091 before any run; hold-out run once and confirmed: worst no-effect cell 4.46%, 95% upper bound 4.66%, power 32.0%. Synthetic data. The values fail with a true start level of 0.85 (7.0%) or a trend of 0.1 SD a session (11.1%).
+> **Evidence:** `docs/current/SHADOW_LESSON_BAR_V2.md` and `research/sim/results/lesson_bar_v2/`. Pre-registered in #3091 before any run; hold-out run once and confirmed: worst no-effect cell 4.46%, 95% upper bound 4.66%, power 32.0% at lags 5 and 8. Synthetic data. The values fail with a true start level of 0.85 (7.0%) or a trend of 0.1 SD a session (11.1%).
 >
 > **Options recorded:** 0.98 / 0.6 also held, with 29.4% power and 2.4% of baselines unstable instead of 20.7%. d1: drop the field, or keep it unchecked. d2: a decision's outcome.
 >
 > **Not ruled here:** adding the set to the code, ratifying it in the app, lifting any lesson hold, the meaning of "timing", which look a lesson is judged at, or use of these values for anything but behaviour lessons.
 >
 > **Status:** recorded [date] by PR.
+>
+> ---

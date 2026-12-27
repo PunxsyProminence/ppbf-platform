@@ -75,6 +75,9 @@ def build() -> str:
            "## No floor and no ceiling (reference), exploration", "",
            *table(head, [candidate_row("OPEN", {**r, "floor": "none", "ceiling": "none"})
                          for r in selection["open"].values()]),
+           "## Two pairs from item 8b (reference), exploration", "",
+           *table(head, [candidate_row("", r) for r in selection["candidates"] if r["baseline"] == pick["baseline"]
+                         and (r["floor"], r["ceiling"]) in ((0.88, 0.2), (0.96, 0.9))]),
            "## The pick on the hold-out, run once", "", f"Confirmed: **{confirmed['confirmed']}**", "",
            *table(head, [candidate_row("**pick**", confirmed)])]
 
