@@ -256,6 +256,10 @@ candidate at once, `ppbf_sim/report_lesson.py` is the selection rule and `lesson
 lists the commands; never CI). The rule, cells and seeds were fixed before any run in
 `results/lesson_bar_v2/PREREGISTRATION.md`. Selected values are proposals; none is approved here.
 
+The study ran once, in December 2026. `lesson_bar_tables.py` builds `results/lesson_bar_v2/tables.md` from its files, and
+`docs/current/SHADOW_LESSON_BAR_V2.md` says what they mean and which commits to re-run it from: the runner refuses once
+`ppbf_sim/` has changed.
+
 ## Item 8c: the wellness flag and its variants
 
 `ppbf_sim/day_series.py` makes check-ins on random days; `ppbf_sim/run_c.py` scores 45 settings of the wellness flag
