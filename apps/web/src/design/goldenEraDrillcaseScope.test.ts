@@ -348,7 +348,8 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
 
     test('the search predicate reads the drill name and nothing else', () => {
       expect(PAGE).toContain('const searchTerm = search.trim().toLowerCase();');
-      const predicate = sliceFrom(PAGE, 'const visibleReferenceDrills = referenceDrills.filter(', '\n  });');
+      const predicate = sliceFrom(PAGE, 'const matchesSearch = (', '\n  };');
+      expect(PAGE).toContain('const visibleReferenceDrills = referenceDrills.filter((drill) => matchesSearch(drill));');
       expect(predicate).toContain('if (searchTerm && !drill.name.toLowerCase().includes(searchTerm)) return false;');
       // `drill_id` is the key into the server's lifecycle map for the
       // "In this gym" filter; `name` is the search. Nothing else of the row.
@@ -387,7 +388,8 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
     });
 
     test('the page renders one select per FILTERS spec, so the specs are the whole filter set', () => {
-      const mapped = sliceFrom(PAGE, '{FILTERS.map((spec) => (', '</select>');
+      const mapped = sliceFrom(PAGE, 'const filterFields = (specs: FilterSpec[]) => specs.map((spec) => (', '</select>');
+      expect(PAGE).toContain('{filterFields(FILTERS)}');
       expect(mapped).toContain('<select');
       expect(mapped).toContain('id={`reference-filter-${spec.key}`}');
       expect(mapped).toContain('{spec.label}');

@@ -818,10 +818,11 @@ function CoachDrillLibrary() {
 
   // Name search and the durable filters, applied to the list the server sent.
   const searchTerm = search.trim().toLowerCase();
-  const visibleReferenceDrills = referenceDrills.filter((drill) => {
+  const matchesSearch = (drill: ReferenceDrill, specs: FilterSpec[] = FILTERS) => {
     if (searchTerm && !drill.name.toLowerCase().includes(searchTerm)) return false;
-    return FILTERS.every((spec) => !filters[spec.key] || spec.valueOf(drill, lifecycle[drill.drill_id]) === filters[spec.key]);
-  });
+    return specs.every((spec) => !filters[spec.key] || spec.valueOf(drill, lifecycle[drill.drill_id]) === filters[spec.key]);
+  };
+  const visibleReferenceDrills = referenceDrills.filter((drill) => matchesSearch(drill));
   const filtering = searchTerm !== '' || FILTERS.some((spec) => filters[spec.key] !== '');
   // Options are the values actually present, so a filter never offers a choice
   // that can only return nothing -- except the one already chosen. An action can
@@ -833,6 +834,28 @@ function CoachDrillLibrary() {
       ...referenceDrills.map((drill) => spec.valueOf(drill, lifecycle[drill.drill_id])),
       filters[spec.key],
     ].filter(Boolean))].sort();
+
+  const filterFields = (specs: FilterSpec[]) => specs.map((spec) => (
+    <div key={spec.key} className="field">
+      <label htmlFor={`reference-filter-${spec.key}`} className="t-label">{spec.label}</label>
+      <select
+        id={`reference-filter-${spec.key}`}
+        value={filters[spec.key]}
+        onChange={(event) => setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }))}
+        className="select input--kiosk"
+      >
+        <option value="">Any</option>
+        {filterOptions(spec).map((value) => (
+          <option key={value} value={value}>{spec.labelOf(value)}</option>
+        ))}
+      </select>
+    </div>
+  ));
+  function clearFilters() {
+    setSearch('');
+    setFilters(NO_FILTERS);
+    document.getElementById('reference-search')?.focus();
+  }
 
   // Reading only: the coach detail endpoint is a GET. A request counter keeps a
   // slow answer for a drill the coach has already left from landing on the one
@@ -900,9 +923,7 @@ function CoachDrillLibrary() {
     }
   }
 
-  // Back returns focus -- and the page -- to the control that opened the
-  // drill, including an operational card far below the reference grid.
-  function closeReferenceDrill() {
+  function putDrillBack() {
     openRequestRef.current += 1;
     // A notice ("Retired. It can no longer...") speaks of the drill being
     // left; above the library it would name no drill at all.
@@ -919,6 +940,12 @@ function CoachDrillLibrary() {
     setOpenReferenceError('');
     setOpenReferenceLoading(false);
     setPromoteError('');
+  }
+
+  // Back returns focus -- and the page -- to the control that opened the
+  // drill, including an operational card far below the reference grid.
+  function closeReferenceDrill() {
+    putDrillBack();
     const openerId = openerRef.current;
     if (openerId && typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
@@ -1385,26 +1412,9 @@ function CoachDrillLibrary() {
     }
   }
 
-  return (
-    <main className="ge-drillcase room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[length:var(--t-md)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
-          <p className="t-eyebrow">Coach</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Drill Library</h1>
-          {/* Truthful since W-D2: athletes read a drill in Learn only when it was
-              promoted from the reference library. A drill written by hand here
-              is assignable, and its name and purpose reach the athlete on the
-              assignment, but it has no reference instructions to read. */}
-          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
-            Operational drills are what assignments point at, so the same drill means the same thing for
-            every coach and every athlete. Athletes can read a drill&apos;s full instructions once this gym
-            promotes it from the reference library.
-          </p>
-          <BackHome className="btn btn--ghost mt-[var(--s4)]" />
-        </header>
-
-        <WhatToScorePanel />
-
+  // THE PARTS OF THE PAGE, each one named, so a second look of this page can draw
+  // the same ones: a control, a refusal or a state added here is in either look.
+  const addADrill = (
         <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
           <h2 className="t-command text-[length:var(--t-lg)]">Add a drill</h2>
 
@@ -1492,16 +1502,10 @@ function CoachDrillLibrary() {
             {saving ? 'Saving…' : 'Add drill'}
           </button>
         </section>
+  );
 
-        <section ref={referenceSectionRef} className="mt-[var(--s6)]">
-          <h2 id="reference-library-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Reference library</h2>
-          <p className="t-body mt-[var(--s2)] max-w-3xl text-[color:var(--bone-300)]">
-            Seeded coaching material for planning and review. Open a
-            drill to read all of it; promoting it from there adopts that exact version into this gym&apos;s
-            operational drills below, where assignments point. Once promoted, athletes in this gym can read
-            it in Learn. Promoting does not assign the drill to any athlete.
-          </p>
-
+  const libraryNews = (
+        <>
           {promoteNotice && (
             <p role="status" className="t-body mt-[var(--s3)] text-[color:var(--bone-200)]">{promoteNotice}</p>
           )}
@@ -1529,9 +1533,11 @@ function CoachDrillLibrary() {
           {!referenceLoading && !referenceLoadError && referenceDrills.length === 0 && (
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills are available.</p>
           )}
+        </>
+  );
 
-          {/* LEVEL 2: the opened reference drill, with Promote on it. */}
-          {openReferenceId && (
+  // LEVEL 2: the opened reference drill, with Promote on it.
+  const openedDrill = openReferenceId && (
             <div className="mt-[var(--s4)] space-y-[var(--s4)]">
               <button type="button" onClick={closeReferenceDrill} disabled={leavingLocked} className="btn btn--ghost">
                 Back to the reference library
@@ -1723,112 +1729,9 @@ function CoachDrillLibrary() {
                 />
               )}
             </div>
-          )}
+  );
 
-          {/* DISCOVERY: name search and durable filters (W-D4C). Hidden while a
-              drill is open, with the grid it narrows. */}
-          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && (
-            <div className={`mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]${openReferenceId ? ' hidden' : ''}`}>
-              <div className="grid gap-[var(--s3)] md:grid-cols-3">
-                <div className="field md:col-span-3">
-                  <label htmlFor="reference-search" className="t-label">Search by name</label>
-                  <input
-                    id="reference-search"
-                    type="search"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    className="input input--kiosk"
-                    autoComplete="off"
-                  />
-                </div>
-                {FILTERS.map((spec) => (
-                  <div key={spec.key} className="field">
-                    <label htmlFor={`reference-filter-${spec.key}`} className="t-label">{spec.label}</label>
-                    <select
-                      id={`reference-filter-${spec.key}`}
-                      value={filters[spec.key]}
-                      onChange={(event) => setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }))}
-                      className="select input--kiosk"
-                    >
-                      <option value="">Any</option>
-                      {filterOptions(spec).map((value) => (
-                        <option key={value} value={value}>{spec.labelOf(value)}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
-                <p role="status" className="t-label text-[color:var(--bone-300)]">
-                  Showing {visibleReferenceDrills.length} of {referenceDrills.length} reference drills
-                </p>
-                {filtering && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch('');
-                      setFilters(NO_FILTERS);
-                      document.getElementById('reference-search')?.focus();
-                    }}
-                    className="btn btn--ghost"
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && visibleReferenceDrills.length === 0 && !openReferenceId && (
-            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills match this search and these filters.</p>
-          )}
-
-          {/* LEVEL 1: concise cards. Equipment is labelled as equipment -- it
-              used to be printed under "Setup:", which for most of the corpus
-              made an equipment word look like the setup instructions. */}
-          <div className={`mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2${openReferenceId ? ' hidden' : ''}`}>
-            {visibleReferenceDrills.map((drill) => (
-              <article key={drill.drill_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
-                <div className="flex items-baseline justify-between gap-[var(--s3)]">
-                  <h3 className="t-command text-[length:var(--t-md)]">{drill.name}</h3>
-                  <span className="plaque"><span className="in-data-[surface=kiosk]:text-[length:var(--t-md)]">{drill.difficulty}</span></span>
-                </div>
-                <p className="t-label mt-[var(--s2)]">{drill.discipline} · {drill.category}</p>
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{drill.purpose}</p>
-                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-                  <span className="font-semibold text-[color:var(--bone-200)]">Contact:</span> {humanizeContactLevel(drill.contact_level)}
-                </p>
-                {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id) && (
-                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
-                    <span className="font-semibold text-[color:var(--bone-200)]">Equipment:</span> {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id)}
-                  </p>
-                )}
-                {/* .t-body: the parchment card's dark ink (golden-era .mat-leather--raised .t-body) and the kiosk size. */}
-                {drill.requires_coach_authorization && (
-                  <p className="t-body mt-[var(--s3)] font-semibold">
-                    <span aria-hidden="true">▲</span> <span>Coach authorization required</span>
-                  </p>
-                )}
-                <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
-                  <button
-                    type="button"
-                    id={`view-reference-${drill.drill_id}`}
-                    onClick={() => void openReferenceDrill(drill.drill_id, `view-reference-${drill.drill_id}`)}
-                    disabled={leavingLocked}
-                    className="btn btn--ghost"
-                    aria-label={`View drill: ${drill.name}`}
-                  >
-                    View drill
-                  </button>
-                  {lifecycle[drill.drill_id] && lifecycle[drill.drill_id].state !== 'available' && (
-                    <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[lifecycle[drill.drill_id].state]}</p>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-
+  const gymDrills = (
         <section className="mt-[var(--s6)]">
           {/* "Gym-authored" was false for every promoted drill (OD-2026-09-19-001).
               These are the gym's operational drills -- promoted or written here --
@@ -1967,6 +1870,129 @@ function CoachDrillLibrary() {
             ))}
           </div>
         </section>
+  );
+
+  return (
+    <main className="ge-drillcase room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[length:var(--t-md)] text-[color:var(--bone-200)]">
+      <div className="mx-auto max-w-5xl">
+        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+          <p className="t-eyebrow">Coach</p>
+          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Drill Library</h1>
+          {/* Truthful since W-D2: athletes read a drill in Learn only when it was
+              promoted from the reference library. A drill written by hand here
+              is assignable, and its name and purpose reach the athlete on the
+              assignment, but it has no reference instructions to read. */}
+          <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
+            Operational drills are what assignments point at, so the same drill means the same thing for
+            every coach and every athlete. Athletes can read a drill&apos;s full instructions once this gym
+            promotes it from the reference library.
+          </p>
+          <BackHome className="btn btn--ghost mt-[var(--s4)]" />
+        </header>
+
+        <WhatToScorePanel />
+
+        {addADrill}
+
+        <section ref={referenceSectionRef} className="mt-[var(--s6)]">
+          <h2 id="reference-library-heading" tabIndex={-1} className="t-command text-[length:var(--t-lg)]">Reference library</h2>
+          <p className="t-body mt-[var(--s2)] max-w-3xl text-[color:var(--bone-300)]">
+            Seeded coaching material for planning and review. Open a
+            drill to read all of it; promoting it from there adopts that exact version into this gym&apos;s
+            operational drills below, where assignments point. Once promoted, athletes in this gym can read
+            it in Learn. Promoting does not assign the drill to any athlete.
+          </p>
+
+          {libraryNews}
+
+          {openedDrill}
+
+          {/* DISCOVERY: name search and durable filters (W-D4C). Hidden while a
+              drill is open, with the grid it narrows. */}
+          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && (
+            <div className={`mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]${openReferenceId ? ' hidden' : ''}`}>
+              <div className="grid gap-[var(--s3)] md:grid-cols-3">
+                <div className="field md:col-span-3">
+                  <label htmlFor="reference-search" className="t-label">Search by name</label>
+                  <input
+                    id="reference-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    className="input input--kiosk"
+                    autoComplete="off"
+                  />
+                </div>
+                {filterFields(FILTERS)}
+              </div>
+              <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
+                <p role="status" className="t-label text-[color:var(--bone-300)]">
+                  Showing {visibleReferenceDrills.length} of {referenceDrills.length} reference drills
+                </p>
+                {filtering && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="btn btn--ghost"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!referenceLoading && !referenceLoadError && referenceDrills.length > 0 && visibleReferenceDrills.length === 0 && !openReferenceId && (
+            <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">No reference drills match this search and these filters.</p>
+          )}
+
+          {/* LEVEL 1: concise cards. Equipment is labelled as equipment -- it
+              used to be printed under "Setup:", which for most of the corpus
+              made an equipment word look like the setup instructions. */}
+          <div className={`mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2${openReferenceId ? ' hidden' : ''}`}>
+            {visibleReferenceDrills.map((drill) => (
+              <article key={drill.drill_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
+                <div className="flex items-baseline justify-between gap-[var(--s3)]">
+                  <h3 className="t-command text-[length:var(--t-md)]">{drill.name}</h3>
+                  <span className="plaque"><span className="in-data-[surface=kiosk]:text-[length:var(--t-md)]">{drill.difficulty}</span></span>
+                </div>
+                <p className="t-label mt-[var(--s2)]">{drill.discipline} · {drill.category}</p>
+                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{drill.purpose}</p>
+                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                  <span className="font-semibold text-[color:var(--bone-200)]">Contact:</span> {humanizeContactLevel(drill.contact_level)}
+                </p>
+                {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id) && (
+                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+                    <span className="font-semibold text-[color:var(--bone-200)]">Equipment:</span> {equipmentLabel(drill.equipment_needed, drill.drill_id, drill.lineage_id)}
+                  </p>
+                )}
+                {/* .t-body: the parchment card's dark ink (golden-era .mat-leather--raised .t-body) and the kiosk size. */}
+                {drill.requires_coach_authorization && (
+                  <p className="t-body mt-[var(--s3)] font-semibold">
+                    <span aria-hidden="true">▲</span> <span>Coach authorization required</span>
+                  </p>
+                )}
+                <div className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
+                  <button
+                    type="button"
+                    id={`view-reference-${drill.drill_id}`}
+                    onClick={() => void openReferenceDrill(drill.drill_id, `view-reference-${drill.drill_id}`)}
+                    disabled={leavingLocked}
+                    className="btn btn--ghost"
+                    aria-label={`View drill: ${drill.name}`}
+                  >
+                    View drill
+                  </button>
+                  {lifecycle[drill.drill_id] && lifecycle[drill.drill_id].state !== 'available' && (
+                    <p className="t-label text-[color:var(--bone-300)]">{LIFECYCLE_LABELS[lifecycle[drill.drill_id].state]}</p>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {gymDrills}
       </div>
     </main>
   );
