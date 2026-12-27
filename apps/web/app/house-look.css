@@ -158,7 +158,7 @@
     --brass-400-rgb: 23 16 11; --brass-300-rgb: 23 16 11; --brass-800-rgb: 23 16 11;
     --hide-950: #fbf6e8; --hide-900: #f6efdc; --hide-800: #efe5cc; --hide-700: #cdbd97; --hide-600: #9c8a66; --hide-500: #7a6a4c;
     --rust-900: #f1dcc6; --rust-700: #d9b08c; --rust-500: #8a3a1c; --slate-board: #1c2420;
-    --restricted-ink: #6b2a04; --cleared-ink: #1c5230; --monitor-ink: #174a68; --accent-quiet: #7a1510; --accent: #a3211a; --accent-strong: #a3211a; --accent-ink: #fff4d9;
+    --restricted: #7a3208; --cleared: #1c5230; --monitor: #174a68; --restricted-ink: #6b2a04; --cleared-ink: #1c5230; --monitor-ink: #174a68; --accent-quiet: #7a1510; --accent: #a3211a; --accent-strong: #a3211a; --accent-ink: #fff4d9;
     --canvas-tan: #ece2c6; --canvas-tan-light: #f6efdc; --paper: #f6efdc; --paper-2: #e6dabe;
     color: #17120e;
   }
@@ -240,7 +240,7 @@
 
   /* What a sheet has picked up, a different thing on every few. */
   :is(main, .room) :is(section, article, form, div).mat-leather--raised:nth-of-type(4n + 2):not(.mat-leather *) { background: var(--mess), var(--stock) 0 0 / 512px, var(--stock-color); }
-  :is(main, .room) :is(section, article, form, div).mat-leather:nth-of-type(4n + 3):not([data-session-bar], .mat-leather *) { background: url('/look/corner.webp') 0 0 / 58px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
+  :is(main, .room) :is(section, article, form, div).mat-leather:nth-of-type(4n + 3):not([data-session-bar], .mat-leather *) { background: url('/look/corner.webp') calc(100% + 6px) calc(100% + 6px) / 48px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
   :is(main, .room) :is(section, article, form, div).mat-leather:nth-of-type(5n + 1):not([data-session-bar], .mat-leather *) { background: var(--mess), url('/look/dirt.webp') 0 100% / 900px 74px repeat-x, var(--stock) 0 0 / 512px, var(--stock-color); }
 
   :is(main, .room) :is(section, article, form, div).mat-leather--raised:nth-of-type(6n + 5):not(.mat-leather *) { background: url('/look/duct.webp') calc(100% - 34px) -19px / 150px no-repeat, var(--stock) 0 0 / 512px, var(--stock-color); }
@@ -257,10 +257,12 @@
   [data-room][data-room] :is(.btn--ghost, .btn--secondary, .btn--lever):not(.cb *) { background: #fff8e6; color: #17120e; }
   [data-room][data-room] :is(.btn--lever, td .btn):not(.cb *) { font-size: 17px; border-width: 2px; box-shadow: 0 3px 0 #17100b; }
   [data-room][data-room] [data-surface='kiosk'] :is(.btn--lever, td .btn):not(.cb *) { font-size: 20px; }
+  /* A button's words are its own colour, whatever each is called: the pain number an athlete picks once went black on black. */
+  [data-room][data-room][data-room] :is(.btn, .btn--lever, .tab-rail button, [role='tab'], button[aria-pressed]):not(.cb *, .cb-tag) :not(.badge, .badge *, .plaque, .plaque *, .stamp, .stamp *, .plate, .plate *) { color: inherit; }
   /* What cannot be taken back is striped, so it is never taken for the button beside it. */
   [data-room][data-room] .btn--danger:not(.cb *) { background: repeating-linear-gradient(135deg, #17100b 0 14px, #4a120d 14px 28px); border-color: #a3211a; color: #fff8e6; }
   /* ... then the state it is in. */
-  [data-room][data-room] :is(.btn, .btn--lever):is([aria-pressed='true'], [aria-current], [aria-selected='true']):not(.cb *) { background: #17100b; color: #ffd98c; }
+  [data-room][data-room] :is(.btn, .btn--lever):is([aria-pressed='true'], [aria-current], [aria-selected='true']):not(.cb *) { background: #17100b; border-color: #ffd98c; color: #ffd98c; }
   [data-room][data-room] :is(.btn, .btn--lever):not(:disabled, [aria-disabled='true'], .cb *):hover { filter: brightness(1.08); translate: 0 1px; box-shadow: 0 4px 0 #17100b; }
   [data-room][data-room] :is(.btn, .btn--lever):not(:disabled, .cb *):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
   [data-room][data-room] :is(.btn, .btn--lever):is(:disabled, [aria-disabled='true']):not(.cb *) { background: #cbbfa2; color: #3b3126; border-style: dashed; box-shadow: none; opacity: 1; }
@@ -271,11 +273,11 @@
   }
 
   /* Choices and tab strips: labels, and the one that is on is stamped red. */
-  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):not(.btn, .cb *, .cb-tag, .job-bar *) {
+  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):not(.btn, .btn--lever, .cb *, .cb-tag, .job-bar *) {
     background: #fff8e6; background-image: none; border: 3px solid #17100b; border-radius: 0; box-shadow: none; color: #17120e; filter: none; text-shadow: none; font-weight: 700;
     --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c14; --bone-400: #3b3126; --ink: #17120e; --ink-soft: #3b3126;
   }
-  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):is([aria-pressed='true'], [aria-selected='true'], [aria-current]):not(.btn, .cb *, .cb-tag, .job-bar *) {
+  [data-room][data-room] :is(main, .room) :is(.tab-rail button, [role='tab'], button[aria-pressed], .ge-family__rail button):is([aria-pressed='true'], [aria-selected='true'], [aria-current]):not(.btn, .btn--lever, .cb *, .cb-tag, .job-bar *) {
     background: #a3211a; color: #fff8e6; --bone-100: #fff8e6; --bone-200: #fff8e6; --bone-300: #fff4d9; --bone-400: #fff4d9; --ink: #fff8e6; --ink-soft: #fff4d9; --hide-950: #fff8e6; --hide-900: #fff8e6;
   }
 

@@ -84,8 +84,8 @@ describe('the way back', () => {
   it('is at the foot of a page in the new look, and nowhere in the old one', () => {
     const page = open('/coach');
     expect(link()).toHaveAttribute('href', '?look=old');
-    // Not on a printed page: it once took a sheet of paper of its own.
-    expect(link()?.parentElement).toHaveClass('print:hidden');
+    // Only the sheet shows it, on a screen: it once took a sheet of paper of its own.
+    expect(link()?.parentElement).toHaveClass('house-look-back', 'hidden');
     page.unmount();
     window.localStorage.setItem(LOOK_KEY, 'old');
     open('/coach');
