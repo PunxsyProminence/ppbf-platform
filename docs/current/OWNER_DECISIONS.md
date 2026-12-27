@@ -27,7 +27,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
 | OD-2026-12-27-003 | 2026-12-27 | The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training | PRIMARY |  |  |
 | OD-2026-12-27-002 | 2026-12-27 | POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video | PRIMARY |  |  |
-| OD-2026-12-27-001 | 2026-12-27 | NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut and body-fat plans as for adults, parents see log entries only | PRIMARY |  |  |
+| OD-2026-12-27-001 | 2026-12-27 | NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries only | PRIMARY |  |  |
 | OD-2026-12-26-005 | 2026-12-26 | The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again" | REPORTED |  |  |
 | OD-2026-12-26-004 | 2026-12-26 | The drift from the algorithm: he asks for the cause and has it validated | REPORTED |  |  |
 | OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
@@ -946,7 +946,7 @@ Listed for the owner's end-of-build review.
 
 ---
 
-## OD-2026-12-27-001 -- NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut and body-fat plans as for adults, parents see log entries only
+## OD-2026-12-27-001 -- NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries only
 
 **Provenance: PRIMARY (option-card answers).** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, which gives no UTC time for them. These close Questions 1 to 4 that OD-2026-12-19-001 records as still open. This lane did not receive or read the words directly.
 
