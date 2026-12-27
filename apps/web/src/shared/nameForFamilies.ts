@@ -30,12 +30,10 @@ const comparedWords = (name: string) => allWords(withoutBrackets(name))
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
 
 /**
- * The record without its brackets, read twice: round brackets that close, and
- * any bracket, closed or not. Both are refused on, so a bracket never hides a name.
+ * The record as read: a full-width comma is a comma, and text in round brackets is
+ * out. A last name that is itself in them ("Rowan Lee (Sampleton)") is not seen.
  */
-const recordTexts = (fullName: string) => [
-  ...new Set([withoutBrackets(fullName), fullName.replace(/[([{][^)\]}]*(?:[)\]}]|$)/g, ' ')]),
-];
+const recordText = (fullName: string) => withoutBrackets(fullName.normalize('NFKC'));
 
 /**
  * True when the typed name gives away the recorded one: the recorded first and
@@ -46,9 +44,11 @@ const recordTexts = (fullName: string) => [
  *
  * A guard against a slip, not a proof; showsLastName adds to it. Neither catches
  * the first word of a last name written as two ("Rowan Sampleton Kay", "Rowan De
- * La Cruz"), names joined up ("RoSampleton S."), an email whose first two words
- * are not the two names, a last word that is one letter ("Malcolm X", "Rowan
- * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
+ * La Cruz"), so neither a last name before a note in plain words ("Rowan Sampleton
+ * trial"); names joined up ("RoSampleton S."); an email whose first two words are
+ * not the two names; a last word that is one letter ("Malcolm X", "Rowan Sampleton
+ * V"); a letter with no plain form typed as one ("\u00F8" as "o"); or a first name
+ * written before a comma ("Rowan, Sampleton").
  *
  * "Senior" or "Junior" after two other names is refused on both readings, so
  * "Mary Ann S." for "Mary Ann Senior" is refused as well: staff can confirm
@@ -56,13 +56,15 @@ const recordTexts = (fullName: string) => [
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
   const said = allWords(typed).join('');
-  return recordTexts(fullName).some((text) => {
-    const words = comparedWords(text);
-    const orders = /[,@]/.test(text) ? [true, false] : [false];
-    return [withoutLongSuffix(words), words].some(
-      (recorded) => orders.some((reversed) => holdsWholeName(said, recorded, reversed)),
-    );
-  });
+  const text = recordText(fullName);
+  const words = comparedWords(text);
+  // The first two words are the names in "Sampleton, Rowan Lee" and in an email. A comma
+  // may also come after the whole name ("Rowan Lee Senior, Jr"), which is read both ways.
+  const orders = namesBeforeAndAfterComma(text).after.length > 0 ? [true]
+    : /[,@]/.test(text) ? [true, false] : [false];
+  return [withoutLongSuffix(words), words].some(
+    (recorded) => orders.some((reversed) => holdsWholeName(said, recorded, reversed)),
+  );
 }
 
 /** givesWholeRecordedName for one reading of the record; `said` is the typed words joined, `reversed` that the first two words are the names. */
@@ -109,32 +111,42 @@ interface Reading {
   lastName: string[];
 }
 
-/**
- * Every way a record (its brackets out) may be read. A typed word is refused when
- * it is the last name in any of them, so a new record shape belongs here.
- */
-function readings(text: string): Reading[] {
+/** A plain word of a record: a name, one with hyphens or slashes, an initial, "Jr." or "2nd". */
+const PLAIN_WORD = /^(?:\p{L}(?:[\p{L}\p{M}'\u2019\u200C\u200D]*[\p{L}\p{M}])?(?:[-\u2010-\u2015/](?=\p{L})|$|\.$))+$|^\d+(?:st|nd|rd|th)$/iu;
+
+/** The names on each side of a comma. `after` is empty when only a suffix follows: "Rowan Sampleton, Junior". */
+function namesBeforeAndAfterComma(text: string): { before: string[]; after: string[]; beforeText: string } {
   const wordsOf = (part: string) => part.split(/[\s,]+/)
     .filter((word) => !word.includes('@') && comparedWords(word).length > 0);
-  const [beforeComma, ...rest] = text.replace(/^[\s,]+/, '').split(',');
-  const before = wordsOf(beforeComma);
+  const [beforeText, ...rest] = text.replace(/^[\s,]+/, '').split(',');
+  const before = wordsOf(beforeText);
   const after = wordsOf(rest.join(' '));
-  const found: Reading[] = [];
-  // An email cannot say which of its first two words is the last name.
-  if (text.includes('@')) found.push({ lastName: comparedWords(text).slice(0, 2) });
+  const onlySuffix = withoutLongSuffix([...before, ...after]).length <= before.length;
+  return { before, after: onlySuffix ? [] : after, beforeText };
+}
 
-  // "Sampleton, Rowan". Not when only a suffix follows: "Rowan Sampleton, Junior".
-  const own = withoutLongSuffix([...before, ...after]);
-  if (after.length > 0 && own.length > before.length) {
-    found.push({ firstName: after[0], lastName: before });
-    return found;
-  }
+/**
+ * The ways a record (its brackets out) may be read. A typed word is refused when
+ * it is a last name in any of them. A record that is not all plain words (a
+ * quote, a number, a loose dash, "J.Sampleton") could end anywhere, so every
+ * word after its first counts as a last name, middle names too.
+ */
+function readings(text: string): Reading[] {
+  const { before, after, beforeText } = namesBeforeAndAfterComma(text);
+  const everyWord = beforeText.split(/[^\p{L}\p{M}'\u2019\u200C\u200D\u2010-\u2015-]+/u)
+    .filter((word) => comparedWords(word).length > 0);
+  // "Sampleton, Rowan"
+  if (after.length > 0) return [{ firstName: after[0], lastName: [...before, ...everyWord] }];
   // "Rowan Lee Senior", with a last "Junior" or "Senior" as the last name and as a suffix.
-  for (const words of [before, withoutLongSuffix(before)]) {
-    if (words.length > 1) found.push({ firstName: words[0], lastName: words.slice(-1) });
+  const found = [before, withoutLongSuffix(before)]
+    .filter((words) => words.length > 1)
+    .map((words): Reading => ({ firstName: words[0], lastName: words.slice(-1) }));
+  if (!beforeText.split(/\s+/).filter(Boolean).every((word) => PLAIN_WORD.test(word))) {
+    found.push({ firstName: everyWord[0], lastName: everyWord.slice(1) });
   }
   return found;
 }
+
 
 /**
  * True when a typed word is the recorded last name, or a hyphen part of it
@@ -149,7 +161,10 @@ function readings(text: string): Reading[] {
  * "Sampleton R." is not caught.
  */
 export function showsLastName(typed: string, fullName: string): boolean {
-  const refused = new Set(recordTexts(fullName).flatMap(readings).flatMap(({ firstName, lastName }) => {
+  const all = readings(recordText(fullName));
+  // An email cannot say which of its first two words is the last name.
+  if (fullName.includes('@')) all.push({ lastName: comparedWords(fullName).slice(0, 2) });
+  const refused = new Set(all.flatMap(({ firstName, lastName }) => {
     const allowed = new Set(firstName ? comparedForms(firstName) : []);
     return lastName.flatMap(comparedForms).filter((form) => !allowed.has(form));
   }));
