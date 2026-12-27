@@ -131,5 +131,5 @@ def suggestion(sessions, check_ins, day) -> dict:
 
 def gap_readings(check_ins, confirmed, started, day) -> tuple:
     """How many check-ins so far the did-it-work question has on each side of the day the work started, up to 5."""
-    before = [d for d, _ in check_ins if d < started and not confirmed - 6 <= d <= confirmed]
+    before = [d for d, _ in check_ins if d < started and d <= day and not confirmed - 6 <= d <= confirmed]
     return min(5, len(before)), min(5, len([d for d, _ in check_ins if started < d <= day]))

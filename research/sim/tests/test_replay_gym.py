@@ -220,5 +220,9 @@ def test_the_counter_leaves_out_later_records_by_itself():
     assert replay_check.tier([t for t in emerging() if t["day"] > 1], 1, BARS, PAIR)["tier"] is None
     assert replay_check.checked_coaches(paired(), 30, BARS) and not replay_check.checked_coaches(paired(), 29, BARS)
     assert replay_check.tier(emerging(), 8, BARS, PAIR)["tier"] == "emerging" and replay_check.tier(emerging(), 7, BARS, PAIR)["tier"] is None
-    assert replay_check.suggestion(month(week(29, 6, 300)), [], 28)["card"] is None
+    hard = month(week(29, 6, 300))
+    assert replay_check.suggestion(hard + week(36, 4, 3000), [], 35) == replay_check.suggestion(hard, [], 35)
+    later = [(d, {"energy": 1, "soreness": 5}) for d in (36, 37)]
+    assert replay_check.suggestion(hard, LOW_WEEK[:2] + later, 35)["card"] == "load_jumped"
+    assert replay_check.gap_readings([(d, {}) for d in (21, 22)], 20, 23, 21) == (1, 0)
     assert [replay_check.gap_readings([(d, {}) for d in (24, 25)], 20, 23, day) for day in (23, 24, 25)] == [(0, 0), (0, 1), (0, 2)]
