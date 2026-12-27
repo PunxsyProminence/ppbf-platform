@@ -504,3 +504,14 @@ describe('scripts/pilot-save-knowledge-ladder.ts, run as the workflow runs it', 
     }
   });
 });
+
+// Last, because it adds a pair to every later run.
+test('a report in the last millisecond of the review day is that night\'s, as the writer reads it', async () => {
+  const now = new Date('2026-07-04T06:50:00.000Z');
+  const { evaluations } = await run(false, { now });
+  const late = (observedAt: string) => report({ organizationId: OTHER_ORG, athleteId: TEAMMATE, coach: OTHER_GYM_COACH, day: '2026-07-03', observedAt });
+  await late('2026-07-04T04:00:00.000000Z');
+  expect((await run(false, { now })).evaluations).toBe(evaluations);
+  await late('2026-07-04T03:59:59.999500Z');
+  expect((await run(false, { now })).evaluations).toBe(evaluations + 1);
+});
