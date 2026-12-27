@@ -606,7 +606,7 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
 
 // `look` is how the page is drawn and nothing else (components/look/roomLook.ts):
 // every read, action, refusal and focus move below is the same in both.
-function CoachDrillLibrary({ look, onOldLook }: { look: RoomLook; onOldLook: () => void }) {
+function CoachDrillLibrary({ look }: { look: RoomLook }) {
   const [drills, setDrills] = useState<Drill[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -1897,11 +1897,12 @@ function CoachDrillLibrary({ look, onOldLook }: { look: RoomLook; onOldLook: () 
         drawer={filters.category}
         onDrawer={(value) => { usingCabinet(); setFilters((prev) => ({ ...prev, category: value })); }}
         matches={(drill, anyDrawer) => matchesSearch(drill, anyDrawer ? besideDrawers : FILTERS)}
-        narrowed={searchTerm !== '' || besideDrawers.some((spec) => filters[spec.key] !== '')}
+        filtersOn={besideDrawers.filter((spec) => filters[spec.key] !== '').length}
         onClear={clearFilters}
         filterFields={filterFields(besideDrawers)}
         openId={openReferenceId}
-        shut={leavingLocked}
+        // A typed cue is kept too: using the cabinet would put the drill it is for back.
+        shut={leavingLocked || restoreCues.trim() !== ''}
         onOpen={(id) => void openReferenceDrill(id, `view-reference-${id}`)}
         tableRef={referenceSectionRef}
         news={libraryNews}
@@ -1910,7 +1911,6 @@ function CoachDrillLibrary({ look, onOldLook }: { look: RoomLook; onOldLook: () 
         addADrill={addADrill}
         whatToScore={<WhatToScorePanel />}
         backHome={<BackHome className="btn btn--ghost" />}
-        onOldLook={onOldLook}
       />
     );
   }
@@ -2042,10 +2042,10 @@ function CoachDrillLibrary({ look, onOldLook }: { look: RoomLook; onOldLook: () 
 }
 
 export default function CoachDrillLibraryPage() {
-  const [look, setLook] = useRoomLook('drills');
+  const look = useRoomLook('drills');
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
-      <CoachDrillLibrary look={look} onOldLook={() => setLook('old')} />
+      <CoachDrillLibrary look={look} />
     </RoleSessionGate>
   );
 }

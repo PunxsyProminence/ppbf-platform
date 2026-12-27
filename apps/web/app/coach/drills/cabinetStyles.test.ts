@@ -38,8 +38,14 @@ it('sets no type under the 19.1px floor, and no control under the tap floor', ()
   expect(heights.filter((px) => px < 55)).toEqual([]);
 });
 
+it('writes no font shorthand a browser would drop whole', () => {
+  expect(css.match(/font:[^;{}]*\binherit\b/g)?.filter((one) => one.trim() !== 'font: inherit') ?? []).toEqual([]);
+});
+
 it('points only at files that are here, and light enough for the gym\'s connection', () => {
-  const art = [...new Set([...css.matchAll(/url\('([^']+)'\)/g)].map(([, one]) => path.join(__dirname, one)))];
+  // An address from the root is a picture the app already serves.
+  const at = (one: string) => (one.startsWith('/') ? path.join(process.cwd(), 'public', one) : path.join(__dirname, one));
+  const art = [...new Set([...css.matchAll(/url\('([^']+)'\)/g)].map(([, one]) => at(one)))];
   expect(art.length).toBeGreaterThan(5);
   expect(art.filter((one) => !existsSync(one))).toEqual([]);
   expect(art.reduce((bytes, one) => bytes + statSync(one).size, 0)).toBeLessThan(100_000);

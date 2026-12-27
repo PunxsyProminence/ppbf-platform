@@ -141,6 +141,12 @@ const DETAIL = readFileSync(
   'utf8',
 );
 
+/** The new look of the same page (?look=new): the same bans, and its own one search, which draws in place of PAGE's. */
+const CABINET = readFileSync(
+  path.resolve(__dirname, '../../app/coach/drills/DrillCabinet.tsx'),
+  'utf8',
+);
+
 /**
  * The text of `source` from the first `start` through the next `end` after it.
  * Throws instead of returning '' when either is missing: every caller goes on
@@ -297,7 +303,7 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
       // 'Equipment' left this list at W-D4A: the card now labels the real
       // equipment_needed field with it. It is a field, not a filter chip.
     ];
-    for (const source of [PAGE, DETAIL]) {
+    for (const source of [PAGE, DETAIL, CABINET]) {
       for (const caption of INVENTED) {
         expect(source).not.toContain(caption);
       }
@@ -311,6 +317,7 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
     // the W-D4C name search, pinned by its terms in the next case.
     expect(DETAIL).not.toMatch(/type="search"/);
     expect(PAGE.match(/type="search"/g) ?? []).toHaveLength(1);
+    expect(CABINET.match(/type="search"/g) ?? []).toHaveLength(1);
   });
 
   describe('W-D4C discovery: name search and durable filters, on their stated terms', () => {

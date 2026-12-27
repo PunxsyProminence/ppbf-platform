@@ -1,6 +1,7 @@
 'use client';
 
 import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { humanizeContactLevel, LIFECYCLE_LABELS } from '@/src/lib/drillPresentation';
 import type { DrillLibraryRow, ReferenceLifecycle } from '@/src/server/pilot/drillLibraryV3';
@@ -32,14 +33,14 @@ export interface DrillCabinetProps {
   onDrawer: (category: string) => void;
   /** Whether a drill passes the search and the filters; `anyDrawer` leaves the open drawer out of it. */
   matches: (drill: DrillLibraryRow, anyDrawer: boolean) => boolean;
-  /** Whether anything besides the drawer narrows the cards. */
-  narrowed: boolean;
+  /** How many of the filters other than Category are set. */
+  filtersOn: number;
   onClear: () => void;
   /** The filters other than Category, as the page draws them. */
   filterFields: ReactNode;
   /** The opened drill's id, or ''. */
   openId: string;
-  /** An action or an edit is running: the cabinet is shut and no other drill may be opened. */
+  /** An action or an edit is running, or something typed would be lost: the cabinet is shut and no other drill may be opened. */
   shut: boolean;
   onOpen: (drillId: string) => void;
   /** Where the page scrolls to when a drill opens. */
@@ -51,7 +52,6 @@ export interface DrillCabinetProps {
   addADrill: ReactNode;
   whatToScore: ReactNode;
   backHome: ReactNode;
-  onOldLook: () => void;
 }
 
 /** Cards laid out at a time. The biggest drawer holds well over a hundred. */
@@ -80,8 +80,8 @@ export function drawersInOrder(categories: Iterable<string>): string[] {
 const cards = (count: number) => `${count} ${count === 1 ? 'card' : 'cards'}`;
 
 export default function DrillCabinet({
-  drills, lifecycle, search, onSearch, drawer, onDrawer, matches, narrowed, onClear, filterFields, openId, shut, onOpen,
-  tableRef, news, opened, gymDrills, addADrill, whatToScore, backHome, onOldLook,
+  drills, lifecycle, search, onSearch, drawer, onDrawer, matches, filtersOn, onClear, filterFields, openId, shut, onOpen,
+  tableRef, news, opened, gymDrills, addADrill, whatToScore, backHome,
 }: DrillCabinetProps) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const [pulled, setPulled] = useState(0);
@@ -94,7 +94,9 @@ export default function DrillCabinet({
   for (const drill of drills) {
     if (matches(drill, true)) inDrawer.set(drill.category, (inDrawer.get(drill.category) ?? 0) + 1);
   }
-  const laidOut = drawer !== '' || narrowed
+  const narrowed = search.trim() !== '' || filtersOn > 0;
+  const laying = drawer !== '' || narrowed;
+  const laidOut = laying
     ? drills.filter((drill) => matches(drill, false)).sort((a, b) => a.name.localeCompare(b.name))
     : [];
   const table = drawer ? drawerName(drawer) : 'Every drawer';
@@ -125,7 +127,7 @@ export default function DrillCabinet({
                 className={styles.box}
               />
               <details className={styles.narrow}>
-                <summary>Narrow it down</summary>
+                <summary>Narrow it down{filtersOn > 0 && ` (${filtersOn} on)`}</summary>
                 <div className={styles.fields}>{filterFields}</div>
               </details>
               <div className={styles.drawers} role="group" aria-label="Drawers">
@@ -138,7 +140,8 @@ export default function DrillCabinet({
                       className={styles.drawer}
                       aria-pressed={drawer === category}
                       onClick={() => {
-                        const pulling = drawer !== category;
+                        // With a card open, its own drawer lays the cards back out; otherwise it shuts.
+                        const pulling = drawer !== category || openId !== '';
                         onDrawer(pulling ? category : '');
                         if (pulling) setPulled((times) => times + 1);
                       }}
@@ -157,22 +160,27 @@ export default function DrillCabinet({
           <div className={styles.right}>
             <section ref={tableRef} className={styles.table} aria-label="On the table">
               <div className={styles.news}>{news}</div>
+              {openId && (
+                <p className={styles.note}>
+                  Promoting a drill adopts this exact version: coaches can assign it, and athletes can read it in Learn. It does
+                  not assign it to anybody.
+                </p>
+              )}
               {opened}
+              {/* Always here, so a screen reader hears the count change. */}
+              <p role="status" className="sr-only">{laying && !openId ? `${table}: ${cards(laidOut.length)} of ${drills.length}` : ''}</p>
               {drills.length > 0 && (
                 <div hidden={Boolean(openId)}>
-                  {drawer === '' && !narrowed ? (
+                  {!laying ? (
                     <div className={styles.blank}>
                       <h2>Nothing on the table</h2>
-                      <p>
-                        Open a card to read all of it. Promoting it from there adopts that exact version, so coaches can assign
-                        it and athletes can read it in Learn. It does not assign it to anybody.
-                      </p>
+                      <p>Open a card to read all of it.</p>
                     </div>
                   ) : (
                     <>
                       <div className={styles.label}>
                         <h2 ref={headingRef} tabIndex={-1}>{table}</h2>
-                        <p role="status">{cards(laidOut.length)} of {drills.length}</p>
+                        <p>{cards(laidOut.length)} of {drills.length}</p>
                         <button type="button" className={styles.plain} onClick={onClear}>
                           {drawer && !narrowed ? 'Shut the drawer' : 'Clear it all'}
                         </button>
@@ -197,11 +205,9 @@ export default function DrillCabinet({
               {addADrill}
             </details>
             <div className={styles.below}>{gymDrills}</div>
-            <details className={styles.fold}>
-              <summary>What to score</summary>
-              {whatToScore}
-            </details>
-            <button type="button" className={styles.plain} onClick={onOldLook}>Use the old page</button>
+            <div className={styles.below}>{whatToScore}</div>
+            {/* A link, not a switch: the page loads again in the old look, like leaving it any other way. */}
+            <a className={styles.plain} href="?look=old">Use the old page</a>
           </div>
         </div>
       </div>
@@ -214,6 +220,12 @@ function Handful({ drills, lifecycle, showDrawer, shut, onOpen }: Pick<DrillCabi
 }) {
   const [count, setCount] = useState(A_HANDFUL);
   const left = drills.length - count;
+  function layOutMore() {
+    const next = drills[count];
+    flushSync(() => setCount(count + A_HANDFUL));
+    // The last press takes this button away; focus goes to the first new card, not the page body.
+    document.getElementById(`view-reference-${next.drill_id}`)?.focus();
+  }
   return (
     <>
       <ul className={styles.stack}>
@@ -236,9 +248,9 @@ function Handful({ drills, lifecycle, showDrawer, shut, onOpen }: Pick<DrillCabi
                 <span id={`${id}-facts`} className={styles.facts}>
                   {showDrawer && <span>{drawerName(drill.category)}</span>}
                   <span>{drill.difficulty}</span>
-                  <span>{humanizeContactLevel(drill.contact_level)}</span>
+                  <span>{drill.contact_level ? humanizeContactLevel(drill.contact_level) : 'Contact not stated'}</span>
                   {drill.requires_coach_authorization && <span><span aria-hidden="true">▲ </span>Coach authorization required</span>}
-                  {state && state !== 'available' && <span className={styles.mark}>{LIFECYCLE_LABELS[state]}</span>}
+                  {state && state !== 'available' && <span className={styles.standing}>{LIFECYCLE_LABELS[state]}</span>}
                 </span>
               </button>
             </li>
@@ -246,7 +258,7 @@ function Handful({ drills, lifecycle, showDrawer, shut, onOpen }: Pick<DrillCabi
         })}
       </ul>
       {left > 0 && (
-        <button type="button" className={styles.more} onClick={() => setCount(count + A_HANDFUL)}>
+        <button type="button" className={styles.more} onClick={layOutMore}>
           Lay out more ({left} left)
         </button>
       )}

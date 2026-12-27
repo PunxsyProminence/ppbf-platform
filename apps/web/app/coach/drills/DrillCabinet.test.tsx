@@ -42,7 +42,7 @@ const MANY = Array.from({ length: 60 }, (_, n) => drill(`t-${n}`, `Jab ${String(
 
 const answer = (body: unknown, ok = true, status = ok ? 200 : 500) => ({ ok, status, json: async () => body }) as Response;
 
-function gym({ library = LIBRARY as object[] | null, readable = Infinity } = {}) {
+function gym({ library = LIBRARY as object[] | null, readable = Infinity, refuse = '' } = {}) {
   let adopted = false;
   let reads = 0;
   const lifecycle = () => ({
@@ -52,6 +52,7 @@ function gym({ library = LIBRARY as object[] | null, readable = Infinity } = {})
   const server = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/pilot/drills/promote' && init?.method === 'POST') {
+      if (refuse) return answer({ error: refuse }, false, 409);
       adopted = true;
       return answer({ ok: true, drill: { drill_id: 'gym-1' } });
     }
@@ -70,6 +71,7 @@ function gym({ library = LIBRARY as object[] | null, readable = Infinity } = {})
       return answer({ drill: detail, lifecycle: lifecycle()[row?.drill_id ?? ''] ?? null, floor_tested: null });
     }
     if (url === '/api/pilot/drill-library') return library && (reads += 1) <= readable ? answer({ drills: library, lifecycle: lifecycle() }) : answer({}, false);
+    if (url === '/api/pilot/drills' && init?.method === 'PATCH') return answer({ error: 'This drill has no cue. Add a cue first.' }, false, 409);
     if (url === '/api/pilot/drills') return answer({ items: [] });
     if (url.startsWith('/api/pilot/drills/proposals?')) return answer({ ok: true, organization_id: 'org-1', items: [] });
     return answer({}, false);
@@ -87,6 +89,7 @@ async function openTheRoom(look: 'old' | 'new' = 'new') {
 const drawer = (name: RegExp) => within(screen.getByRole('group', { name: 'Drawers' })).getByRole('button', { name });
 const table = () => screen.getByRole('region', { name: 'On the table' });
 const cardNames = () => within(table()).queryAllByRole('listitem').map((item) => within(item).getByRole('button').querySelector('b')?.textContent);
+const status = () => within(table()).getByRole('status');
 const search = () => screen.getByRole('searchbox', { name: 'Find a drill by name' }) as HTMLInputElement;
 
 beforeEach(() => { window.localStorage.clear(); window.history.replaceState(null, '', '/coach/drills'); });
@@ -114,7 +117,7 @@ it('pulls a drawer: its cards by name, the drawer marked, the reader taken to th
   fireEvent.click(drawer(/Footwork/));
   expect(cardNames()).toEqual(['Circle left', 'Pivot out']);
   expect(drawer(/Footwork/)).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('status')).toHaveTextContent('2 cards of 5');
+  expect(status()).toHaveTextContent('Footwork: 2 cards of 5');
   expect(screen.getByRole('heading', { level: 2, name: 'Footwork' })).toHaveFocus();
   fireEvent.click(drawer(/Footwork/));
   expect(cardNames()).toEqual([]);
@@ -139,8 +142,12 @@ it('narrows by the other filters too, and does not offer Category twice', async 
   await openTheRoom();
   const cabinet = within(screen.getByRole('group', { name: 'The cabinet' }));
   expect(cabinet.queryByLabelText('Category')).not.toBeInTheDocument();
+  for (const label of ['Discipline', 'Contact', 'Coach authorization', 'In this gym']) expect(cabinet.getByLabelText(label)).toBeInTheDocument();
+  expect(cabinet.getByText('Narrow it down')).toBeInTheDocument();
   fireEvent.change(cabinet.getByLabelText('Difficulty'), { target: { value: 'intermediate' } });
   expect(cardNames()).toEqual(['Pivot out']);
+  // Folded away, it still says something is on.
+  expect(cabinet.getByText('Narrow it down (1 on)')).toBeInTheDocument();
 });
 
 it('says on the card what the old card said before it is opened: contact, authorization in words, and a status only when there is one', async () => {
@@ -163,7 +170,9 @@ it('lays a big drawer out a handful at a time, and says how many are left', asyn
   fireEvent.click(drawer(/Technical/));
   expect(cardNames()).toHaveLength(24);
   fireEvent.click(screen.getByRole('button', { name: 'Lay out more (36 left)' }));
+  expect(screen.getByRole('button', { name: 'Jab 24' })).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: 'Lay out more (12 left)' }));
+  expect(screen.getByRole('button', { name: 'Jab 48' })).toHaveFocus();
   expect(cardNames()).toHaveLength(60);
   expect(screen.queryByRole('button', { name: /Lay out more/ })).not.toBeInTheDocument();
 });
@@ -181,6 +190,7 @@ it('opens a card where the cards were, and Back returns to it', async () => {
 
 it.each([
   ['pulling a drawer', () => fireEvent.click(drawer(/Defense/)), ['Catch and pivot']],
+  ['its own drawer', () => fireEvent.click(drawer(/Footwork/)), ['Circle left', 'Pivot out']],
   ['searching', () => fireEvent.change(search(), { target: { value: 'circle' } }), ['Circle left']],
   ['a filter', () => fireEvent.change(document.getElementById('reference-filter-difficulty')!, { target: { value: 'beginner' } }), ['Circle left']],
 ])('puts an open card back when the cabinet is used: %s', async (_how, use, left) => {
@@ -203,6 +213,43 @@ it('shuts the whole cabinet while a drill is being edited, so nothing typed can 
   expect(search()).toBeDisabled();
   expect(drawer(/Defense/)).toBeDisabled();
   expect(document.getElementById('reference-filter-difficulty')).toBeDisabled();
+});
+
+it('shuts it while a typed cue would be lost, too', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Circle left' }));
+  fireEvent.click(within(await screen.findByRole('article', { name: 'Circle left' })).getByRole('button', { name: /^Restore/ }));
+  const cue = await screen.findByLabelText(/cue/i, { selector: '#restore-cues-f-2' });
+  expect(search()).toBeEnabled();
+  fireEvent.change(cue, { target: { value: 'Lead foot first' } });
+  expect(search()).toBeDisabled();
+});
+
+it('brings the reader to the opened card, and says there what Promote does', async () => {
+  gym();
+  const scrolled: string[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView() { scrolled.push(this.getAttribute('aria-label') ?? ''); };
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  await screen.findByRole('article', { name: 'Pivot out' });
+  expect(scrolled).toContain('On the table');
+  expect(within(table()).getByText(/^Promoting a drill adopts this exact version/)).toBeVisible();
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
+});
+
+it.each([
+  ['a refusal', 'DRILL_NAME_TAKEN', () => within(table()).findByRole('alert')],
+  ['a notice', '', () => within(table()).findByText(/^Promoted/)],
+])('shows what came of a promotion on the table: %s', async (_what, refuse, find) => {
+  gym({ refuse });
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
+  expect((await find()).closest('[hidden]')).toBeNull();
 });
 
 it('sends the server exactly what the old look sends, to browse, open and promote', async () => {
@@ -246,11 +293,10 @@ it('keeps everything else on the page: writing a card, the gym\'s drills, what t
   await openTheRoom();
   expect(screen.getByText('Write a new card').closest('details')).toContainElement(screen.getByRole('button', { name: 'Add drill', hidden: true }));
   expect(screen.getByRole('heading', { name: 'Operational drills' })).toBeInTheDocument();
-  expect(screen.getAllByText('What to score').length).toBeGreaterThan(0);
+  expect(await screen.findByRole('region', { name: 'What to score' })).toHaveTextContent('The KPI lists could not be loaded.');
   expect(screen.getByRole('link', { name: /^Back to/ })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Use the old page' }));
-  expect(await screen.findByRole('button', { name: 'View drill: Pivot out' })).toBeInTheDocument();
-  expect(window.localStorage.getItem('ppbf.look.drills')).toBe('old');
+  // The switch reads it when that page loads (roomLook.test.tsx).
+  expect(screen.getByRole('link', { name: 'Use the old page' })).toHaveAttribute('href', '?look=old');
 });
 
 it('names and orders drawers without losing one', () => {

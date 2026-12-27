@@ -16,7 +16,7 @@
   position: relative; min-height: 100vh; background: #2c1d13; color: #f6efdf;
   font: 500 var(--t-md)/1.4 var(--font-tactical-body), 'Roboto Condensed', Arial, sans-serif;
 }
-.wall { position: sticky; top: 0; height: 100vh; margin-bottom: -100vh; background: linear-gradient(rgba(20, 12, 7, .25), rgba(20, 12, 7, .6)), #4b3828 url('./art/wall.webp') center / cover; }
+.wall { position: sticky; top: 0; height: 100vh; margin-bottom: -100vh; background: linear-gradient(rgba(20, 12, 7, .25), rgba(20, 12, 7, .6)), #4b3828 url('/class-board/wood-wall.webp') center / cover; }
 .wall::before, .wall::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 20px; background: #7e1c15 url('./art/post.webp') center / 100% 100%; box-shadow: 0 0 9px rgba(0, 0, 0, .7); }
 .wall::after { inset: 0 0 0 auto; }
 .inside { position: relative; max-width: 1440px; margin: 0 auto; padding: 26px 44px 60px; }
@@ -29,7 +29,7 @@
 .bench { display: grid; grid-template-columns: minmax(330px, 440px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .cabinet { min-width: 0; margin: 0; padding: 16px; background: linear-gradient(#472a15, #331b0c); border: 9px solid #22120a; box-shadow: 0 16px 20px rgba(0, 0, 0, .55); }
 .find { display: block; margin-bottom: 7px; font: 400 24px/1.1 var(--head); text-transform: uppercase; color: #ffe9b8; }
-.box { width: 100%; min-height: var(--tap); padding: 8px 14px; background: #fbf6e8; color: var(--ink); border: 4px solid #17100b; border-radius: 0; font: 600 21px/1.2 inherit; font-family: inherit; }
+.box { width: 100%; min-height: var(--tap); padding: 8px 14px; background: #fbf6e8; color: var(--ink); border: 4px solid #17100b; border-radius: 0; font-family: inherit; font-size: 21px; font-weight: 600; }
 .narrow { margin: 12px 0 16px; }
 .narrow > summary { min-height: var(--tap); padding: 14px 2px; cursor: pointer; font-weight: 700; color: #ffe9b8; }
 .fields { display: grid; gap: 12px; padding-bottom: 6px; }
@@ -50,18 +50,18 @@
 .label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 14px; }
 .label h2, .blank h2 { font: 400 clamp(32px, 4vw, 50px)/1 var(--head); text-transform: uppercase; }
 .label h2 { color: #fff4d9; text-shadow: 0 2px 0 #1b0f07, 0 0 14px #1b0f07; outline: 0; }
-.label p, .none { font-size: 21px; font-weight: 600; color: #fff4d9; text-shadow: 0 0 6px #1b0f07, 0 0 3px #1b0f07; }
+.label p, .none, .note { font-size: 21px; font-weight: 600; color: #fff4d9; text-shadow: 0 0 6px #1b0f07, 0 0 3px #1b0f07; }
+.note { max-width: 80ch; margin-bottom: 14px; }
 .blank { padding: 30px 34px 34px; background: var(--paper) url('./art/card.webp') center / 100% 100%; color: var(--ink); border-top: 6px solid var(--rule); box-shadow: 0 12px 16px rgba(0, 0, 0, .5); }
 .blank p { margin-top: 10px; max-width: 60ch; font-size: 21px; }
 .stack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px 18px; }
 .stack > li { display: grid; }
 .card { display: grid; grid-template-rows: auto 1fr auto; gap: 7px; min-height: 150px; padding: 15px 20px 15px; border: 0; border-top: 5px solid var(--rule); border-radius: 0; background: var(--paper) url('./art/card.webp') center / 100% 100%; color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 2px 0 #cfc3a0, 0 4px 0 #b9ab85, 0 10px 11px rgba(0, 0, 0, .5); font: inherit; }
 .card > b { font: 400 27px/1.08 var(--head); text-transform: uppercase; }
-.purpose { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: var(--t-md); line-height: 1.32; }
+.purpose { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; align-self: start; font-size: var(--t-md); line-height: 1.32; }
 .facts { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: var(--t-md); font-weight: 700; color: var(--quiet); }
 .facts > span:first-child { text-transform: capitalize; }
-.mark { flex-basis: 100%; }
-.mark::before { content: '\2713\00a0'; }
+.standing { flex-basis: 100%; }
 /* Lit, not lifted: a card that moves off the pointer drops back under it, and shakes. */
 .card:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 2px 0 #cfc3a0, 0 4px 0 #b9ab85, 0 0 0 4px #ffd23f; }
 .card:disabled { cursor: not-allowed; opacity: .75; }
@@ -71,12 +71,13 @@
 .label .plain { margin-left: auto; }
 
 .below, .fold, .right > .plain { margin-top: 34px; }
+.right > .plain { display: inline-grid; align-content: center; text-decoration: none; }
 .fold { background: #22140b; border: 5px solid #17100b; }
 .fold > summary { min-height: 68px; padding: 19px 24px 14px; cursor: pointer; font: 400 27px/1.1 var(--head); text-transform: uppercase; color: #ffe9b8; }
 .fold > :not(summary) { margin: 0 !important; padding: 8px 24px 26px !important; }
 
-/* Keyboard focus, the same everywhere in the room and on either ground. */
-.room :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 4px solid #ffd23f; outline-offset: 2px; box-shadow: 0 0 0 8px #17100b; }
+/* Keyboard focus, the same everywhere in the room and on either ground. Three .rooms, so a field's or a button's own shadow never replaces the dark ring. */
+.room.room.room :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 4px solid #ffd23f; outline-offset: 2px; box-shadow: 0 0 0 8px #17100b; }
 
 /* THE SHARED PARTS, in this room. Doubled .room so each outranks the kiosk and material rules it restates. */
 .room.room { --bone-100: #fff4d9; --bone-200: #f6efdf; --bone-300: #f1e6cd; --bone-400: #e4d6b8; }
@@ -86,7 +87,7 @@
 /* PAPER */
 .room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) {
   --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c15; --bone-400: #3b3126; --brass-200: #17120e; --brass-300: #7a1510; --brass-700: #17120e;
-  --restricted-ink: #7a3307; --cleared-ink: #14532b;
+  --restricted-ink: #4f1d02; --cleared-ink: #14532b;
   position: relative; background: #ece2c6 url('./art/card.webp') center / 100% 100%; background-blend-mode: normal; color: #17120e; border: 0; border-top: 6px solid #a3211a; border-radius: 0; box-shadow: 0 3px 0 #cfc3a0, 0 6px 0 #b9ab85, 0 14px 16px rgba(0, 0, 0, .5);
 }
 .room.room .fold :global(.mat-leather) { box-shadow: none; }
@@ -102,12 +103,12 @@
 .room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) :global(.t-eyebrow) { color: #7a1510; font-family: inherit; font-weight: 800; letter-spacing: .02em; }
 .below > section > :global(.grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
 .below :global(.mat-leather--raised) ul > li { background: rgba(255, 253, 244, .8); border: 2px solid #17120e; border-radius: 0; color: #17120e; font-weight: 600; }
-.room.room :global(.plaque) { padding: 6px 12px; border: 3px solid #17120e; border-radius: 0; background: none; color: #17120e; box-shadow: none; font: 800 var(--t-md)/1 inherit; font-family: inherit; text-transform: capitalize; letter-spacing: 0; }
+.room.room :global(.plaque) { padding: 6px 12px; border: 3px solid #17120e; border-radius: 0; background: none; color: #17120e; box-shadow: none; font-family: inherit; font-size: var(--t-md); font-weight: 800; line-height: 1; text-transform: capitalize; letter-spacing: 0; }
 .room.room :global(.btn) { min-height: var(--tap); padding: 8px 22px; border: 4px solid #17100b; border-radius: 0; background: #a3211a; color: #fff; box-shadow: 0 5px 0 #17100b; font: 400 22px/1.1 var(--head); letter-spacing: .01em; text-shadow: none; }
-.room.room :global(.btn):hover { background: #bd2b22; }
+.room.room :global(.btn):hover:not(:disabled) { background: #bd2b22; }
 .room.room :global(.btn):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
 .room.room :global(.btn--ghost), .room.room :global(.btn--secondary) { background: #fbf6e8; color: #17120e; }
-.room.room :is(:global(.btn--ghost), :global(.btn--secondary)):hover { background: #fff; color: #17120e; }
+.room.room :is(:global(.btn--ghost), :global(.btn--secondary)):hover:not(:disabled) { background: #fff; color: #17120e; }
 .room.room :global(.btn):disabled { opacity: .6; cursor: not-allowed; }
 .room.room :is(:global(.input), :global(.select), :global(.textarea)) { min-height: var(--tap); background: #fbf6e8; color: #17120e; border: 3px solid #17100b; border-radius: 0; box-shadow: none; font-family: inherit; font-size: 20px; }
 .room.room :is(:global(.input), :global(.textarea))::placeholder { color: #6a5d4b; }
