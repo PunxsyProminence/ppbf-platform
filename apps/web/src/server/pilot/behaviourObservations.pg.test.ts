@@ -278,31 +278,95 @@ afterAll(async () => {
 describe('the behaviour-name list', () => {
   test('a coach adds a name under a skill and the server mints its key; no skill code, or a visitor, is refused', async () => {
     const key = await writer.createBehaviourKey({
-      organizationId: ORG, label: '  Keeps a low guard ', skillId: 'SK-GUARD-01', createdByAccountId: COACH,
+      organizationId: ORG, label: '  Keeps a low guard ', skillId: 'SK-GUARD-01', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
     });
     expect(key).toEqual(expect.objectContaining({ label: 'Keeps a low guard', status: 'active' }));
     expect(key.behaviour_key).toMatch(/^bk_[0-9a-f]{16}$/);
     await expect(writer.createBehaviourKey({
-      organizationId: ORG, label: 'No skill', skillId: 'jab', createdByAccountId: COACH,
+      organizationId: ORG, label: 'No skill', skillId: 'jab', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
     })).rejects.toThrow('skill code');
     await expect(writer.createBehaviourKey({
-      organizationId: ORG, label: 'Made-up skill', skillId: 'SK-FAKE-99', createdByAccountId: COACH,
+      organizationId: ORG, label: 'Made-up skill', skillId: 'SK-FAKE-99', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
     })).rejects.toThrow('skill graph');
     // One name, one key: the same words under the same skill, from another
     // coach or a retried save, return the name already on the list.
     const again = await writer.createBehaviourKey({
-      organizationId: ORG, label: 'keeps a LOW guard', skillId: 'SK-GUARD-01', createdByAccountId: SECOND_COACH,
+      organizationId: ORG, label: 'keeps a LOW guard', skillId: 'SK-GUARD-01', improvementDirection: 'decrease', createdByAccountId: SECOND_COACH, createdByRole: 'coach',
     });
     expect(again.behaviour_key).toBe(key.behaviour_key);
     const otherSkill = await writer.createBehaviourKey({
-      organizationId: ORG, label: 'Keeps a low guard', skillId: 'SK-GUARD-02', createdByAccountId: COACH,
+      organizationId: ORG, label: 'Keeps a low guard', skillId: 'SK-GUARD-02', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
     });
     expect(otherSkill.behaviour_key).not.toBe(key.behaviour_key);
     await expect(writer.createBehaviourKey({
-      organizationId: ORG, label: 'From elsewhere', skillId: 'SK-JAB-01', createdByAccountId: OTHER_GYM_COACH,
+      organizationId: ORG, label: 'From elsewhere', skillId: 'SK-JAB-01', improvementDirection: 'decrease', createdByAccountId: OTHER_GYM_COACH, createdByRole: 'coach',
     })).rejects.toThrow('Only staff of this gym');
     expect((await writer.listBehaviourKeys(ORG)).map((row) => row.behaviour_key).sort())
       .toEqual([KEY, key.behaviour_key, otherSkill.behaviour_key].sort());
+  });
+
+  test('which way is better: an add must say it; a stored name can be told it and corrected, each change audited without the label', async () => {
+    const audits = async (key: string) => (await db.query(
+      `select actor_account_id, actor_role, event_type, details from pilot.audit_events
+        where organization_id = $1 and entity_type = 'behaviour_key' and entity_id = $2 order by created_at`, [ORG, key],
+    )).rows;
+    const stored = async (key: string) => (await writer.listBehaviourKeys(ORG)).find((row) => row.behaviour_key === key)?.improvement_direction;
+    const add = (improvementDirection: unknown, createdByAccountId = COACH) => writer.createBehaviourKey({
+      organizationId: ORG, label: 'Steps out after the cross', skillId: 'SK-CROSS-01', improvementDirection, createdByAccountId, createdByRole: 'coach',
+    });
+    const before = (await writer.listBehaviourKeys(ORG)).length;
+    for (const missing of [undefined, null, '', 'better', 'constructor']) {
+      await expect(add(missing)).rejects.toMatchObject({ status: 400, message: expect.stringContaining('which way is better') });
+    }
+    expect(await writer.listBehaviourKeys(ORG)).toHaveLength(before);
+
+    const added = await add('increase');
+    expect(added.improvement_direction).toBe('increase');
+    // A retried save is the same name; the other way round is refused and changes nothing.
+    expect((await add('increase', SECOND_COACH)).behaviour_key).toBe(added.behaviour_key);
+    await expect(add('decrease', SECOND_COACH)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('more often') });
+    expect(await stored(added.behaviour_key)).toBe('increase');
+    expect(await audits(added.behaviour_key)).toEqual([]);
+
+    const set = (behaviourKey: string, improvementDirection: unknown, organizationId = ORG) => writer.setBehaviourKeyDirection({
+      organizationId, behaviourKey, improvementDirection, accountId: SECOND_COACH, role: 'coach',
+    });
+    expect((await set(added.behaviour_key, 'decrease')).improvement_direction).toBe('decrease');
+    await set(added.behaviour_key, 'decrease');
+    const change = (from: string | null, to: string) => ({
+      actor_account_id: SECOND_COACH, actor_role: 'coach', event_type: 'update', details: { improvement_direction: { from, to } },
+    });
+    expect(await audits(added.behaviour_key)).toEqual([change('increase', 'decrease')]);
+    await expect(set(added.behaviour_key, null)).rejects.toMatchObject({ status: 400 });
+    await expect(set('bk_not_here', 'decrease')).rejects.toMatchObject({ status: 404 });
+    await expect(set(added.behaviour_key, 'increase', OTHER_ORG)).rejects.toMatchObject({ status: 404 });
+    expect(await stored(added.behaviour_key)).toBe('decrease');
+
+    // The change and its record land together: with the audit row refused, the direction stands as it was.
+    await db.query(`alter table pilot.audit_events add constraint fixture_no_key_audit check (entity_type <> 'behaviour_key') not valid`);
+    await expect(set(added.behaviour_key, 'increase')).rejects.toMatchObject({ constraint: 'fixture_no_key_audit' });
+    await db.query('alter table pilot.audit_events drop constraint fixture_no_key_audit');
+    expect(await stored(added.behaviour_key)).toBe('decrease');
+    expect(await audits(added.behaviour_key)).toHaveLength(1);
+
+    // While a direction is being changed, a report that only refers to the name does not wait for it.
+    await db.query('begin');
+    await db.query('select 1 from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for key share', [ORG, added.behaviour_key]);
+    await set(added.behaviour_key, 'increase');
+    await db.query('commit');
+    await set(added.behaviour_key, 'decrease');
+
+    // A name from before the column says nothing until staff do: adding it again says it.
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, 'bk_from_before', 'Resets the feet', 'SK-CROSS-01', $2)`, [ORG, COACH],
+    );
+    expect(await stored('bk_from_before')).toBeNull();
+    const again = await writer.createBehaviourKey({
+      organizationId: ORG, label: 'resets the feet', skillId: 'SK-CROSS-01', improvementDirection: 'increase', createdByAccountId: SECOND_COACH, createdByRole: 'coach',
+    });
+    expect(again).toMatchObject({ behaviour_key: 'bk_from_before', improvement_direction: 'increase' });
+    expect(await audits('bk_from_before')).toEqual([change(null, 'increase')]);
   });
 });
 
@@ -357,7 +421,7 @@ describe('a behaviour report', () => {
     expect(row.episode_id).toBe(`attempt:att-bw-1:${KEY}`);
     // The same attempt can show a second behaviour: its own episode.
     const hook = await writer.createBehaviourKey({
-      organizationId: ORG, label: 'Squares up on the hook', skillId: 'SK-HOOK-01', createdByAccountId: COACH,
+      organizationId: ORG, label: 'Squares up on the hook', skillId: 'SK-HOOK-01', improvementDirection: 'decrease', createdByAccountId: COACH, createdByRole: 'coach',
     });
     const other = await writer.recordBehaviourObservation({
       ...base, behaviourKey: hook.behaviour_key, trainingAttemptId: 'att-bw-1',

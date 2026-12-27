@@ -8,10 +8,24 @@ import { apiBase } from '@/lib/apiBase';
 // "pick from the list or add a new name there"). It posts to POST /api/pilot/coach/behaviour-keys
 // and nothing else: the route decides who may add and what a name and its skill must be, and its
 // refusal is shown as it says it. The skills offered are the codes the route's GET gave. No skill is
-// picked for the coach. A save with no readable answer can be sent again: the writer gives back the
+// picked for the coach, and neither is which way is better, which the lesson engine needs (SIA-22). A save with no readable answer can be sent again: the writer gives back the
 // name already there for the same words under the same skill (createBehaviourKey).
 
-export interface AddedBehaviourName { behaviour_key: string; label: string; status: string }
+export type BetterWhen = 'decrease' | 'increase';
+export interface AddedBehaviourName { behaviour_key: string; label: string; status: string; improvement_direction?: BetterWhen | null }
+
+/** Which way is better, asked in one set of words wherever it is asked. Nothing is picked for the coach. */
+export function BetterWhenPicker({ id, value, busy, onPick }: { id: string; value: string; busy: boolean; onPick: (value: string) => void }) {
+  return (
+    <div className="flex flex-col"><label htmlFor={id}>Better when it shows</label>
+      <select id={id} className="select input--kiosk" value={value} disabled={busy} onChange={(event) => onPick(event.target.value)}>
+        <option value="">Pick one</option>
+        <option value="decrease">Less often (a fault)</option>
+        <option value="increase">More often (a skill)</option>
+      </select>
+    </div>
+  );
+}
 
 export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: {
   skillCodes: string[];
@@ -24,6 +38,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
   const [shown, setShown] = useState(false);
   const [label, setLabel] = useState('');
   const [skillId, setSkillId] = useState('');
+  const [better, setBetter] = useState('');
   const [message, setMessage] = useState('');
   const id = useId();
   // The panel this form sits on can be hidden or moved on while a save is out: that answer is dropped.
@@ -41,13 +56,14 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/behaviour-keys`, {
         method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label, skillId }),
+        body: JSON.stringify({ label, skillId, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
       if (!alive.current) return;
       if (response.ok && body?.key) {
         await onAdded(body.key);
         setLabel('');
+        setBetter('');
         // "Saved", not "Added": the writer may answer with the name that was already there.
         setMessage(`Saved: ${body.key.label}`);
       } else if (response.status >= 400 && response.status < 500) {
@@ -82,6 +98,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded }: 
               {skillCodes.map((code) => <option key={code} value={code}>{code}</option>)}
             </select>
           </div>
+          <BetterWhenPicker id={`${id}-better`} value={better} busy={busy} onPick={setBetter} />
           <button type="submit" className="btn btn--tap" disabled={busy} aria-busy={busy}>Save the name</button>
         </form>
       ) : null}

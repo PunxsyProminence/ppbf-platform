@@ -3,6 +3,7 @@
 import { type FormEvent, useId, useRef, useState } from 'react';
 
 import BehaviourNameAdd, { type AddedBehaviourName } from '@/components/BehaviourNameAdd';
+import BehaviourNameDirection from '@/components/BehaviourNameDirection';
 import { apiBase } from '@/lib/apiBase';
 
 // A SAMPLED WINDOW on one athlete, from the live session screen (PATTERN-1f; PunxsyProminence/ppbf-platform#2082).
@@ -61,7 +62,7 @@ const WINDOWS = '/api/pilot/coach/behaviour-windows';
 const GYM_WINDOWS = `${WINDOWS}?open=gym`;
 
 type Polarity = 'occurrence' | 'counterexample';
-interface BehaviourName { behaviour_key: string; label: string; status: string; skill_id?: string }
+interface BehaviourName extends AddedBehaviourName { skill_id?: string }
 interface WindowRow {
   window_id: string; athlete_id: string; behaviour_key: string; context_kind: string; context_id: string;
   task_constraint: string; chances: number; closed_at: string | null;
@@ -437,6 +438,10 @@ export default function BehaviourSampleWindow({ runId, athleteId, athleteName, o
               ) : (
                 <p>This gym has no active behaviour name yet, so a window cannot be opened.</p>
               )}
+              {/* Only for a name the read gave a direction, or a null, for: an answer without the field says nothing. */}
+              {runId !== undefined ? view.names.filter((name) => name.behaviour_key === form.behaviourKey && name.improvement_direction !== undefined).map((name) => (
+                <BehaviourNameDirection key={name.behaviour_key} name={name} busy={busy || joining} onBusy={setBusy} onSaved={nameAdded} />
+              )) : null}
               {runId !== undefined && view.skillCodes.length > 0 ? <BehaviourNameAdd skillCodes={view.skillCodes} busy={busy || joining} onBusy={setBusy} onAdded={nameAdded} /> : null}
             </>
           ) : null}

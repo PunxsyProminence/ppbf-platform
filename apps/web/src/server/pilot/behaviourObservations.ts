@@ -3,8 +3,10 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 import { skillCodesFromSkillFamilies } from './contentImport/referenceSets';
+import { writePilotAuditEvent } from './audit';
+import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
-import { ValidationError } from './errors';
+import { ConflictError, NotFoundError, ValidationError } from './errors';
 import type {
   AttributionCertainty,
   AttributionTarget,
@@ -13,6 +15,7 @@ import type {
   TaskConstraint,
 } from './patterns';
 import type { StoredBehaviourReading } from './patterns/fromStore';
+import type { ImprovementDirection } from './patterns/inference/singleCase';
 
 // The learning loop's writer (lane L49): the gym's shared list of behaviour
 // names (Jason 2026-10-18 Q1, "A: Shared growing list") and a coach's report of
@@ -71,7 +74,19 @@ export interface BehaviourKeyRow {
   label: string;
   skill_id: string;
   status: 'active' | 'retired';
+  /** Which way is better, in the lesson engine's words; null when nobody has said. */
+  improvement_direction: ImprovementDirection | null;
   created_at: string;
+}
+
+const KEY_COLUMNS = 'behaviour_key, label, skill_id, status, improvement_direction, created_at';
+export const IMPROVEMENT_DIRECTIONS = ['decrease', 'increase'] as const satisfies readonly ImprovementDirection[];
+const DIRECTION_WORDS = { decrease: 'less often', increase: 'more often' } as const satisfies Record<ImprovementDirection, string>;
+
+function improvementDirection(value: unknown): ImprovementDirection {
+  const direction = IMPROVEMENT_DIRECTIONS.find((word) => word === value);
+  if (!direction) throw new ValidationError('Say which way is better: the behaviour shows less often, or more often.');
+  return direction;
 }
 
 export interface BehaviourObservationRow {
@@ -98,7 +113,7 @@ export interface BehaviourObservationRow {
 
 export async function listBehaviourKeys(organizationId: string): Promise<BehaviourKeyRow[]> {
   return query<BehaviourKeyRow>(
-    `select behaviour_key, label, skill_id, status, created_at
+    `select ${KEY_COLUMNS}
        from pilot.behaviour_keys
       where organization_id = $1
       order by status, label`,
@@ -120,7 +135,10 @@ export async function createBehaviourKey(input: {
   organizationId: string;
   label: string;
   skillId: string;
+  /** Which way is better: asked of whoever adds the name, never assumed. */
+  improvementDirection: unknown;
   createdByAccountId: string;
+  createdByRole: PilotRole;
 }): Promise<BehaviourKeyRow> {
   const label = input.label.trim();
   // Characters, as the table's length() counts them -- not UTF-16 units.
@@ -133,6 +151,7 @@ export async function createBehaviourKey(input: {
   if (!SKILL_CODE_PATTERN.test(input.skillId) || !skillCodesFromSkillFamilies().has(input.skillId)) {
     throw new ValidationError('A behaviour name sits under one skill code from the skill graph, such as SK-JAB-01.');
   }
+  const direction = improvementDirection(input.improvementDirection);
   try {
     // ONE NAME, ONE KEY. The list is shared (Q1): a second coach typing the
     // same name under the same skill -- or a retried save -- gets the name
@@ -146,19 +165,28 @@ export async function createBehaviourKey(input: {
         `select pg_advisory_xact_lock(hashtextextended('pilot.behaviour_keys|' || $1 || '|' || $2 || '|' || lower($3), 0))`,
         [input.organizationId, input.skillId, label],
       );
+      // The purge can leave two names alike: the one that already agrees comes first.
       const existing = await client.query<BehaviourKeyRow>(
-        `select behaviour_key, label, skill_id, status, created_at from pilot.behaviour_keys
+        `select ${KEY_COLUMNS} from pilot.behaviour_keys
           where organization_id = $1 and skill_id = $2 and status = 'active' and lower(btrim(label)) = lower($3)
-          order by created_at
-          limit 1`,
-        [input.organizationId, input.skillId, label],
+          order by case when improvement_direction = $4 then 0 when improvement_direction is null then 1 else 2 end, created_at
+          limit 1
+          for no key update`,
+        [input.organizationId, input.skillId, label, direction],
       );
-      if (existing.rows[0]) return existing.rows[0];
+      const found = existing.rows[0];
+      if (found) {
+        // The other way round is a disagreement, not a save: nothing changes here, and changing it is its own act.
+        if (found.improvement_direction && found.improvement_direction !== direction) {
+          throw new ConflictError(`That name is already on the list as better when it shows ${DIRECTION_WORDS[found.improvement_direction]}. Pick it in the list to change that.`);
+        }
+        return writeDirection(client, found, { ...input, direction, accountId: input.createdByAccountId, role: input.createdByRole });
+      }
       const rows = await client.query<BehaviourKeyRow>(
-        `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
-         values ($1, $2, $3, $4, $5)
-         returning behaviour_key, label, skill_id, status, created_at`,
-        [input.organizationId, mintBehaviourKey(), label, input.skillId, input.createdByAccountId],
+        `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, improvement_direction, created_by_account_id)
+         values ($1, $2, $3, $4, $5, $6)
+         returning ${KEY_COLUMNS}`,
+        [input.organizationId, mintBehaviourKey(), label, input.skillId, direction, input.createdByAccountId],
       );
       return rows.rows[0];
     });
@@ -169,6 +197,56 @@ export async function createBehaviourKey(input: {
     }
     throw refusalFrom(error);
   }
+}
+
+/**
+ * Writes a name's direction, with who changed it and from what, on one
+ * transaction. The caller holds the row's lock (no key update: a report or ladder
+ * save that only refers to the name does not wait). The same value writes nothing.
+ * The label stays out of the audit row: a coach may have typed a child's name
+ * into it, and the purge does not scrub it there.
+ */
+async function writeDirection(
+  client: PoolClient,
+  row: BehaviourKeyRow,
+  change: { organizationId: string; direction: ImprovementDirection; accountId: string; role: PilotRole },
+): Promise<BehaviourKeyRow> {
+  if (row.improvement_direction === change.direction) return row;
+  const updated = await client.query<BehaviourKeyRow>(
+    `update pilot.behaviour_keys set improvement_direction = $3
+      where organization_id = $1 and behaviour_key = $2
+      returning ${KEY_COLUMNS}`,
+    [change.organizationId, row.behaviour_key, change.direction],
+  );
+  await writePilotAuditEvent({
+    event_type: 'update',
+    actor_account_id: change.accountId,
+    actor_role: change.role,
+    organization_id: change.organizationId,
+    entity_type: 'behaviour_key',
+    entity_id: row.behaviour_key,
+    details: { improvement_direction: { from: row.improvement_direction, to: change.direction } },
+  }, client);
+  return updated.rows[0];
+}
+
+/** Says, or corrects, which way is better for a name already on the gym's list. It is never cleared. */
+export async function setBehaviourKeyDirection(input: {
+  organizationId: string;
+  behaviourKey: string;
+  improvementDirection: unknown;
+  accountId: string;
+  role: PilotRole;
+}): Promise<BehaviourKeyRow> {
+  const direction = improvementDirection(input.improvementDirection);
+  return withTransaction(async (client) => {
+    const found = await client.query<BehaviourKeyRow>(
+      `select ${KEY_COLUMNS} from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for no key update`,
+      [input.organizationId, input.behaviourKey],
+    );
+    if (!found.rows[0]) throw new NotFoundError('That behaviour name is not on this gym\'s list.');
+    return writeDirection(client, found.rows[0], { ...input, direction });
+  });
 }
 
 export type SessionRef = { runId: string } | { date: string };

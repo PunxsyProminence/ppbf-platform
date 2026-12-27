@@ -18700,6 +18700,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/behaviour-keys/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/coach/behaviour-keys",
+    "gate": "requirePrincipal + requireRole(BEHAVIOUR_KEY_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "SIA-22 (issue #3005 comment 8094867581). Says or corrects which way is better for a name already on this gym's list, never clears it, with an audit row of the old and new value on the same transaction. The label is not in the audit row.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-keys/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/behaviour-keys",
@@ -18715,7 +18744,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lane L49. Adds a name under one skill from the skill graph, created by the caller, with a server-minted key; the same name under the same skill returns the existing key. The table's guard requires a live staff creator and keeps a name's meaning fixed.",
+    "notes": "Lane L49. Adds a name under one skill from the skill graph, created by the caller, with a server-minted key; the same name under the same skill returns the existing key. The table's guard requires a live staff creator and keeps a name's meaning fixed. The adder must say which way is better (SIA-22); an existing name with none stored gets it, and one stored the other way is refused (409).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

@@ -61,11 +61,12 @@ async function showList() {
   await press(/Watch a behaviour/);
 }
 
-async function fill(label: string, skill: string) {
+async function fill(label: string, skill: string, better = 'decrease') {
   await press('Add a behaviour name');
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: label } });
     fireEvent.change(screen.getByLabelText('Skill'), { target: { value: skill } });
+    fireEvent.change(screen.getByLabelText('Better when it shows'), { target: { value: better } });
   });
 }
 
@@ -77,12 +78,13 @@ test('with no active name yet, a coach adds one and can open a window and tap it
   await showList();
   expect(screen.getByText(/no active behaviour name yet/)).toBeInTheDocument();
   expect(screen.queryByLabelText('New behaviour name')).toBeNull();
-  await fill('Steps out after the cross', 'SK-STANCE-01');
+  await fill('Steps out after the cross', 'SK-STANCE-01', 'increase');
   await press('Save the name');
-  expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01' }]);
+  expect(posts().map((call) => call.body)).toEqual([{ label: 'Steps out after the cross', skillId: 'SK-STANCE-01', improvementDirection: 'increase' }]);
   expect(posts()[0].credentials).toBe('include');
   expect(screen.getByText('Saved: Steps out after the cross')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
   expect(screen.queryByText(/no active behaviour name yet/)).toBeNull();
   await press('Open the window');
   expect(calls.find((call) => call.method === 'POST' && call.url === WINDOWS)?.body).toMatchObject({ behaviourKey: 'k_new' });
@@ -118,17 +120,18 @@ test('a name the server gives back because it was already there is not listed tw
   expect(behaviourNames()).toEqual([OLD.label]);
 });
 
-test('no skill is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
+test('no skill and no better way is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
   const reason = 'A behaviour name sits under one skill code from the skill graph, such as SK-JAB-01.';
   serve({ save: () => respond({ ok: false, error: reason }, 400) });
   await showList();
   await press('Add a behaviour name');
   expect(screen.getByLabelText('Skill')).toHaveValue('');
+  expect(screen.getByLabelText('Better when it shows')).toHaveValue('');
   await act(async () => {
     fireEvent.change(screen.getByLabelText('New behaviour name'), { target: { value: 'Drops it' } });
   });
   await press('Save the name');
-  expect(posts()[0].body).toEqual({ label: 'Drops it', skillId: '' });
+  expect(posts()[0].body).toEqual({ label: 'Drops it', skillId: '', improvementDirection: '' });
   expect(screen.getByText(`Not added: ${reason}`)).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue('Drops it');
   expect(behaviourNames()).toEqual([OLD.label]);
@@ -160,6 +163,7 @@ test('while the save is out: no second save, no window opened on the old list, n
   expect(screen.getByLabelText('Behaviour')).toBeDisabled();
   expect(screen.getByLabelText('New behaviour name')).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Skill')).toBeDisabled();
+  expect(screen.getByLabelText('Better when it shows')).toBeDisabled();
   await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
   expect(screen.getByLabelText('Behaviour')).toBeEnabled();
