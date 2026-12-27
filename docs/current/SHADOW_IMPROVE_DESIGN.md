@@ -186,7 +186,7 @@ Two options are compared by the **difference between their changes**, with a ran
 
 **One answer for an option.** Its usable episodes in the same band are averaged, all of them, and section 3.2 is applied to that average and its range. If ruling C abstains on any one of them, the option's answer is "not known". Taking only the episodes that speak would pick the lucky ones. Episodes in different bands are never mixed, so an option may stand in two bands. If two bands would name different options, neither is named.
 
-An option with fewer episodes has a wider range. Its value is not pulled toward "no change", because that would favour whatever the coach already uses most, and would make a harmful option tried once look mild.
+Under the simple range, an option with fewer episodes has a wider range. Its value is not pulled toward "no change", because that would favour whatever the coach already uses most, and would make a harmful option tried once look mild.
 
 An option is **named** only when both hold:
 
@@ -204,7 +204,7 @@ The screen says which options it was compared with, and names any option with a 
 | Neighbouring readings | The variance is multiplied by an allowance of at least one, chosen by the simulation |
 | Range | The difference, plus or minus a Student t multiple of its standard error. An option averaged over *m* episodes contributes the spread squared, times the allowance, times (1/5 + 1/5)/*m*. The degrees of freedom are the pooled spread's. This is the **simple range** |
 | Assumed | Equal spread across options and phases, readings roughly bell-shaped, and no carry-over between episodes. Section 8's generators break each of these |
-| Least evidence | One usable episode of each option in the band. The simulation may ask for more |
+| Least evidence | One usable episode of each option in the band. The simulation may ask for more, most likely because with one episode each no range can see effects that vary |
 | Abstains | When the spread is zero (every reading the same), or any input is missing. No made-up floor is used |
 
 **Scatter between episodes.** An option may work differently from one episode to the next. The simple range does not allow for that, so it can be too narrow, most of all for an option used often. The screen shows each episode's own change once section 8 passes. The simulation also tests a **wider range**:
@@ -213,9 +213,9 @@ The screen says which options it was compared with, and names any option with a 
 - for each option, that variance divided by *m* is set against the simple figure, and the larger is used, with the degrees of freedom of the figure used. If the two options use different figures, the smaller degrees of freedom apply;
 - with no option repeated, it is the same as the simple range.
 
-The exploration split chooses between the two. It must include no-difference cases where effects vary between episodes, and cases where one option was used often and the other once. A repeated option may become a little harder to name before it becomes easier, and how much is reported.
+The exploration split chooses between the two, by the rule in section 8. It must include no-difference cases where effects vary between episodes, and cases where one option was used often and the other once. A repeated option may become harder to name before it becomes easier, and how much is reported.
 
-Section 3.2's answers use the same range with one option's part only. In section 8, "the truth" for row 6 is the average difference over the episodes that happened, and for row 3 it is each option's lasting effect.
+Section 3.2's answers use the same range with one option's part only. In section 8, "the truth" for row 6 is the average difference over the episodes that happened, and for rows 1 to 3 it is each option's lasting effect.
 
 The calculation is closed-form arithmetic on this athlete's readings. No language model takes part, and no record leaves the server for it.
 
@@ -398,7 +398,13 @@ No change figure, no range, no "higher" or "lower" about readings, no next-step 
 
 **Compared.** (a) the coach's usual pick; (b) random; (c) usual pick plus this draft, where the coach's own pick stands when the draft is silent and the coach follows it only some of the time; (d) ordering by change divided by sessions; (e) ordering with the pull toward "no change"; (f) an all-knowing pick, as the ceiling. The usual pick is a made-up coach who favours familiar drills and knows the true effects imperfectly, from guessing to nearly all-knowing.
 
-The choice between (c), (d) and (e), between rule 2 as written and the lighter rule in section 4.4, and between the simple and the wider range in section 4.3, is made on the exploration split only, and committed. The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. The wider range does not go back, because call 16 already allows it. In the table below, "the draft" is a coach using the committed choice, as in (c).
+The choice between (c), (d) and (e), between rule 2 as written and the lighter rule in section 4.4, and between the simple and the wider range in section 4.3, is made on the exploration split only, and committed. So is the choice of N.
+
+**How an arm wins.** On the exploration split an arm is eligible only if it passes rows 1, 2 and 6. Among the eligible arms, the one with the most true gain is chosen. If none is eligible, the result is "none supportable" and the hold-out is not run. This is item 8b's order: hold the error rate first, and only then compare how much is found (`research/sim/results/item8b/PREREGISTRATION_8b.md:84-90`).
+
+**What counts as no difference.** For rows 1 and 2, in both splits, options with equal **lasting** effects are a no-difference case, even when effects vary between episodes. The amounts of variation are fixed in the pre-registration.
+
+The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. The wider range does not go back, because call 16 already allows it. In the table below, "the draft" is a coach using the committed choice, as in (c).
 
 **What must hold.** The pre-registration fixes every number before a run. This design fixes the rows, and says which choices may not be left until after:
 
@@ -449,7 +455,7 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | # | Slice | Depends on (queue number) | Migration |
 |---|---|---|---|
 | 1 | Limits: a pure module and its loader, `limitsStopReason` reused, the two added checks, golden vectors | None | No |
-| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the target, ask, accept and recorded days and the delivered sessions with their days as inputs; slices 9 and 12 store them | None; better after Question 3 | No |
+| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the target, ask, accept and recorded days and the delivered sessions with their days as inputs; slices 9 and 12 store them. It holds every arm the simulation compares: the order methods, both versions of rule 2 and both ranges | None; better after Question 3 | No |
 | 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6), #3092 (16, merged) | No |
 | 4 | Simulation: runner, rule, hold-out, report, and the decision "is an order worth building?" | 3 | No |
 | 5 | Skill codes for library drills: several PRs, one category each, starting with skills that already have a behaviour name. 677 seeded drills have none, and each code is a judgment, drafted by AI and checked by two reviewers | None | No (seed data) |
@@ -524,7 +530,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("021", "adaptation", "engine", "
 
 ### 11.2 Algorithm-design calls
 
-Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e`. Call 16's votes are pending. The other votes did not change. The fixes they asked for with their votes are in this text.
+Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI reviewers agree. R1 (accuracy) and R2 (design) are this lane's two reviewers; they voted at `3ae3459e`, and confirmed call 5's added wording at `c902d505`. They split on call 9, so it is not made here. Call 14 was added on 2026-12-27, after the owner's NUTRI-2 answers, and voted at `0c189580`. After the review at `99b0c6c5` (comment 8109529231), call 5's wording and call 12's pick changed and call 15 was added; both voted on those three at `660e99e8`. After the second review (comment 8109795345), call 5 was widened again and call 16 was added; both voted on call 5 at `0330323e` and on call 16 at `89819e79`. The other votes did not change. The fixes they asked for with their votes are in this text.
 
 | # | Call | Options (picked first) | R1 | R2 |
 |---|---|---|---|---|
@@ -543,7 +549,7 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 | 13 | "After" starts | At the last delivered session / at the first, as the gap verdict does | Agree | Agree |
 | 14 | The nutrition pointer | Only below a coach's target, at every age, shown with the plan's status during a weight-cut plan / silent during a plan / also above a target / adults only | Agree | Agree |
 | 15 | Which "before" readings count (rule 2) | Start strict: leave out everything up to the accept day. The exploration split may choose the lighter rule in section 4.4 / lighter from the start / no rule | Agree | Agree |
-| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero. The exploration split may add pooled scatter between episodes (section 4.3) / always add the scatter / a spread per option / resampling | Pending | Pending |
+| 16 | How the range is worked out | One pooled spread for the target, an allowance for neighbouring readings, a t multiple, and silence when the spread is zero. The exploration split may add pooled scatter between episodes (section 4.3) / always add the scatter / a spread per option / resampling | Agree | Agree |
 
 ### 11.3 Outside sources to check: all UNVERIFIED
 
