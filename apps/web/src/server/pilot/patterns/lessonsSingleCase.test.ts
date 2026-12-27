@@ -844,6 +844,16 @@ describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.
   const after = (...clocks: string[]) => at(postObservations, ...clocks);
   const DIFFERS = ['SERIES_TIMING_DIFFERS'];
 
+  test('a 21:00 class is 01:00 UTC the next day, and compares like any other', () => {
+    const late = before('21:00:00');
+    late.forEach((reading, index) => {
+      const nextDay = new Date(Date.parse(`${steadyBaseline[index].observedAt.slice(0, 10)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      expect(reading.observedAt).toBe(`${nextDay}T01:00:00.000Z`);
+    });
+    expect(compare(late, after('21:00:00'))).toMatchObject({ eligible: true, blockers: [] });
+    expect(compare(late, after('19:00:00')).blockers).toEqual(DIFFERS);
+  });
+
   test('the same class time on both sides: the lesson is eligible, though one reading is outside the baseline\'s times', () => {
     const result = compare(before('18:00:00', '18:55:00'), after('18:00:00', '18:30:00', '18:59:00'));
     expect(result.blockers).toEqual([]);
