@@ -25,6 +25,24 @@ def rows_of(athlete, stage, rows=ROWS):
     return [r for r in rows if (r["athlete"], r["stage"]) == (athlete, stage)]
 
 
+@pytest.fixture(autouse=True)
+def no_registered_gym(monkeypatch):
+    """No test may make a registered gym, whatever is wrong in the code it runs."""
+    for module in (replay_gym, replay_run):
+        def guarded(*parts, real=module.derive_seed):
+            assert parts[0] not in (2026122630, 2026122631), "a test asked for a registered gym"
+            return real(*parts)
+        monkeypatch.setattr(module, "derive_seed", guarded)
+
+
+def test_the_guard_refuses_a_registered_gym():
+    for seed in (2026122630, 2026122631):
+        with pytest.raises(AssertionError, match="registered gym"):
+            replay_gym.make_gym(seed)
+        with pytest.raises(AssertionError, match="registered gym"):
+            replay_run.gym_counts((seed, 0, ("FAKE-A1",), 1))
+
+
 def test_one_row_per_day_athlete_and_stage():
     assert len(ROWS) == len({(r["day"], r["athlete"], r["stage"]) for r in ROWS}) == 112 * 12 * 5
     assert all(tuple(r) == replay_run.COLUMNS for r in ROWS)
@@ -362,6 +380,9 @@ def test_the_evidence_of_some_rows_by_hand():
 
     first = row(1, "FAKE-A1", "tier")
     assert (first["date"], first["state"], first["reasons"], first["bars"]) == ("2027-01-04", "not judged", ["no_pattern_bar_in_force"], "pattern and coach-check bars not in force")
+    first = row(1, "FAKE-A1", "ladder")
+    assert (first["state"], first["reasons"]) == ("not judged", ["no_pattern_bar_in_force"])
+    assert row(112, "FAKE-B1", "suggestion")["reasons"] == ["recovery gap already open"]
     empty, saved = row(36, "FAKE-N1", "ladder"), row(36, "FAKE-A1", "ladder")
     assert (empty["reasons"], empty["evidence"]) == (["no snapshot"], "snapshot none; no_readings")
     assert re.fullmatch(r"snapshot \d+; (written|unchanged)", saved["evidence"])
@@ -418,6 +439,14 @@ def test_the_full_command_shows_one_seed_and_counts_the_other(monkeypatch):
     replay.main(["--processes", "1"])
     whole = (replay_gym.ATHLETES, 112)
     assert asked == [("shown", 2026122630, *whole), ("counted", 2026122631, 200, *whole, 1), (replay.OUT, [2026122630, 2026122631], 200)]
+
+
+def test_the_benchmark_uses_the_check_seed(monkeypatch):
+    asked = []
+    monkeypatch.setattr(replay, "pins", lambda: PINS)
+    monkeypatch.setattr(replay, "many_gyms", lambda *a: asked.append(a) or {})
+    replay.main(["benchmark", "--processes", "3"])
+    assert asked == [(2026122699, 6, replay_gym.ATHLETES, 112, 3)]
 
 
 def test_the_registered_seeds_are_the_ones_written_down():
