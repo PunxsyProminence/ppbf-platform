@@ -55,8 +55,9 @@ load-up, wellness-down card (Rule 7). Only the load card came, on days 37 to 50.
 So the rule did what it says, and the story missed by a small margin. **No sign of a fault** in the app's rule or in its copy.
 
 Our reading, from this one gym: when the average falls by a little less than 1.0 point while load is high, Rule 7 stays
-silent, and the coach sees the load card only. The late drop was not the cause. On day 47 the last 7 days were all after the
-drop and the days before them all before it, and the fall was still about 0.9.
+silent, and the coach sees the load card only. The trace does not show that the late drop was the cause: on day 47 the last 7
+days were all after the drop and the days before them all before it, and the fall was still about 0.9. Whether an earlier drop
+would have brought the card, these files cannot say.
 
 ## The other misses
 
