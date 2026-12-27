@@ -12,8 +12,8 @@
  *   test.failing    looks for the thing the fix needs: a call, a write, a key in a request body, a route's handler.
  *                   Jest reports it green while that is missing and red once it is there.
  * A break since fixed on main has one ordinary case in their place, which names the PR and pins the new caller, writer
- * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the colleague's Join list, SIA-18, #3067; and
- * what the intervention ledger records, SIA-05 and SIA-19, #3072).
+ * or screen (so far the control that adds a behaviour name, SIA-01, #3024; the knowledge page's ladder, SIA-03, #2993;
+ * the colleague's Join list, SIA-18, #3067; and what the intervention ledger records, SIA-05 and SIA-19, #3072).
  *
  * HOW TO READ RED. A scan sees text, so red here always means "read the change":
  *   - the pair is red: the sources now hold what the expected failure looks for. It is a fix only if that code is
@@ -152,12 +152,16 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
 });
 
 // The caller, since #3062. This case replaced the pair that looked for one. What the read answers is tested against
-// PostgreSQL in gapOutcomeResults.pg.test.ts. No screen calls the route yet.
+// PostgreSQL in gapOutcomeResults.pg.test.ts. What the screen shows is tested in components/GapResults.test.tsx.
 test('SIA-11: the staff results read calls the gap outcome, and only its route calls the read (U5 design 7.1, since #3062)', () => {
   expect(naming(SERVER, 'assessGapOutcome')).toEqual(['src/server/pilot/gapOutcome.ts', 'src/server/pilot/gapOutcomeResults.ts']);
   expect(naming(SERVER, 'readGapOutcomes')).toEqual([
     'app/api/pilot/progression/gap-outcomes/route.ts', 'src/server/pilot/gapOutcomeResults.ts',
   ]);
+});
+test('SIA-11: one client file calls the results route, and only the staff gap page mounts it (U5 design sections 2 and 3)', () => {
+  expect(naming(CLIENT, '/api/pilot/progression/gap-outcomes')).toEqual(['components/GapResults.tsx']);
+  expect(CLIENT.filter((file) => code(file).includes('<GapResults'))).toEqual(['app/coach/progression-intelligence/page.tsx']);
 });
 
 describe('SIA-01: a screen adds a behaviour name, and nothing retires one', () => {
@@ -203,20 +207,14 @@ describe('SIA-02: nothing calls the ladder writer', () => {
   });
 });
 
-describe('SIA-03: the ladder read reaches no screen', () => {
+// The reader, since #2993. This case replaced the pair that looked for one. It is still a scan: what the page shows is
+// tested in app/knowledge-graph/KnowledgeLadderCard.test.tsx. The reader's switch stays off by default, and the page's
+// Finding and Validated Lesson columns are still fed by nothing (audit section 6).
+test('SIA-03: the one screen that calls the knowledge projection reads its ladder and mounts the ladder card (since #2993)', () => {
   const page = 'app/knowledge-graph/page.tsx';
-  const readers = () => naming(CLIENT, '/api/pilot/shadow/knowledge-projection');
-  // Reading the answer's `ladder` field, or naming the reader's types.
-  const readsLadder = (file: string) => /\.ladder\b|KnowledgeLadder/.test(code(file));
-
-  test('SIA-03 today: the one screen that calls the knowledge projection never reads its ladder', () => {
-    expect(readers()).toEqual([page]);
-    expect(readsLadder(page)).toBe(false);
-  });
-
-  test.failing('SIA-03: a screen that calls the knowledge projection reads its ladder', () => {
-    expect(readers().some(readsLadder)).toBe(true);
-  });
+  expect(naming(CLIENT, '/api/pilot/shadow/knowledge-projection')).toEqual([page]);
+  expect(code(page)).toContain('setLadder(payload.ladder ?? null)');
+  expect(CLIENT.filter((file) => code(file).includes('<KnowledgeLadderCard'))).toEqual([page]);
 });
 
 // SIA-05 and SIA-19, closed by #3072. These cases replaced the pairs that looked for a writer and for a screen. They are
