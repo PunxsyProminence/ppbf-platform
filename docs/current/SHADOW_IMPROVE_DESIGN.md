@@ -14,11 +14,13 @@ The owner, 2026-12-26, as quoted in the work item: *"ok we are not just looking 
 
 What a reader should know first:
 
-1. **An order will be rare.** Comparing two options needs at least 20 separate readings on one target (section 4.4). For many athletes the unordered list is all they will ever see. It is useful on its own, and it ships first.
+1. **An order will be rare.** Comparing two options needs at least 20 separate readings on one target, and five of them must fall between accepting an option and starting it, **for each option** (section 4.4). Work that starts at the next session, as most does, gives no usable episode. For many athletes the unordered list is all they will ever see. It is useful on its own, and it ships first.
 2. **No target closes the whole loop today** (section 7.1). The one gap the app can judge is about energy, and no drill is matched to energy. Behaviours have drills, but their verdict is on hold. The loop first closes for behaviours, after the lesson path (queue 8 to 12) and after more drills carry a skill code.
 3. **Only ruling C can say an improvement is supported.** Ordering needs something finer: in simulation ruling C finds about 7.9% of real one-SD improvements (`OD:827`). So ordering uses a separate comparison, which never claims that anything worked.
-4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). Pattern tiers rest on their own ratified bar and are not held back.
-5. **Two gaps in today's records block learning about drills.** Nothing records which drill or workout an intervention was (`pilot/interventionExecutions.ts:54-59`), and only 91 of the 768 drills in the seed file have a skill code (`apps/web/seed-data/drill-library/seed_drill_library.csv`).
+4. **Until the simulation passes, coaches see raw facts only:** readings, dates and counts. No change figure, no ranges, no "higher" or "lower" about readings, no next-step prompt, no order (section 8). Pattern tiers rest on their own ratified bar and are not held back.
+5. **Two gaps in today's records block learning about drills.** Nothing records which drill or workout an intervention was: the table has no such column (`infra/pilot_slice_postgres_intervention_executions_migration.sql:42-76`), and only 91 of the 768 drills in the seed file have a skill code (`apps/web/seed-data/drill-library/seed_drill_library.csv`).
+
+6. **"Stalled" is not delivered.** The work item asks for it. Saying it needs the smallest change that matters for each measure, and no source supplies one yet (section 3.2, answer 2).
 
 Three questions go to the owner (section 11.1): using other athletes' records, suggesting nutrition numbers, and letting the app say which work was followed by the larger change. The first build needs none of the answers.
 
@@ -83,10 +85,10 @@ Each kind is shown under its own name. They are never added into one score.
 |---|---|---|---|
 | **Supported improvement** | Ruling C on a gap (`pilot/gapOutcome.ts:214`), later a lesson label | "Both checks met their bar" | What caused it, or that it will last |
 | **Readings before and after** | The same readings, listed | The numbers and dates | Anything more, until section 8 passes |
-| **Behaviour moving the right way** | Tier with stored direction. For `increase`, a tier reached. For `decrease`, a tier lost because the latest chances were misses | The tier and its facts: "Established: shown in 14 of 15 chances", or "No longer established: the latest 2 chances were misses" (invented numbers) | "Better", from two misses alone. Anything, with no direction stored. A tier is also lost when evidence gets old or a coach pair stops counting; neither is improvement |
+| **Tier change, with the behaviour's direction** | Tier with stored direction. For `increase`, a tier reached. For `decrease`, a tier lost because the latest chances were misses | The tier and its facts: "Established: shown in 14 of 15 chances", or "No longer established: the latest 2 chances were misses" (invented numbers) | "Better", from two misses alone. Anything, with no direction stored. A tier is also lost when evidence gets old or a coach pair stops counting; neither is improvement |
 | **Holding elsewhere** | A reading in a setting other than the one trained: the report's setting against the execution's `trained_task_context_key` | "Also seen in …" | Anything, when either setting is missing |
 | **Test-day change** | `pilot.assessments` (`pilot/assessmentResults.ts:610`) | "Jump went from X to Y on these dates" | That it is bigger than test error [U7], or came from training rather than growth [U13]. Height is shown beside it |
-| **Load carried with readiness held** | Weekly load and coverage, and wellness declines (`pilot/weeklySessionLoad.ts:243`; `pilot/wellnessTrend.ts:123`) | "Load rose; no decline was flagged in energy or soreness" | That the athlete is fit for more. A slide smaller than the flag's size is missed |
+| **Load, and check-in flags** | Weekly load and coverage, and wellness declines (`pilot/weeklySessionLoad.ts:243`; `pilot/wellnessTrend.ts:123`) | "Load rose; no decline was flagged in energy or soreness" | That readiness held, or that the athlete is fit for more. A slide smaller than the flag's size is missed |
 | **Coach's judgment** | Gap marked done, objective met, skill rating, outcome review | "The coach judged this met" | It is not a measurement, and is labelled as the coach's |
 
 **Practising well is not the same as learning.** Fast gains in practice can fail to last or to transfer [U9], and the code already says so (`pilot/patterns/lessons.ts:9-16`; `pilot/falseProgress.ts:4-10`). A change seen only where it was trained is marked "in practice only".
@@ -115,7 +117,7 @@ Exactly one answer is given. The first line that fits wins.
 - answer 4; or, for an `increase` behaviour, a current `established` tier. A tier lost through misses is not enough, because the approved bar drops it after two (`pilot/learningPolicyApprovedV1.ts:58`);
 - "Holding elsewhere", with both settings known;
 - no flagged decline in energy or soreness, with enough recent answers to know;
-- no active hold or medical restriction, and, for a minor, no missing limit. Otherwise the facts and the warning are shown without the prompt. This blocks nothing; the app simply does not nudge.
+- no active hold or medical restriction, and, for a minor, no missing limit. The reason is evidence, not safety: a hold or restriction changes the training, so the readings around it cannot be put down to the work, and a missing limit means the options behind the prompt cannot be listed. The facts and the warning are shown without the prompt. This blocks nothing.
 
 The whole prompt is off until section 8's row for it passes. It is not clearance, and the screen never uses the word "ready". It never suggests raising the contact level. It does not read the post-sparring symptom flag; whether it should is for App Overwatch to say, and is not decided here.
 
@@ -140,7 +142,7 @@ An **episode** is one option worked on for one target, with readings on each sid
 | A reading | For a behaviour, one session's share of chances shown (`buildSessionRateSeries`, `pilot/patterns/inference/drift.ts:63`). For energy, one gym day's answer |
 | The work | One execution, as the lesson path reads it today: one intervention, one start (`pilot/patterns/fromLedger.ts:11-18`). New: the **day of each delivered session** is stored on it. Today it holds a count and no days |
 | Before | The last 5 readings before the first delivered session |
-| After | The first 5 readings after the **last** delivered session, each within a time limit |
+| After | The first 5 readings after the **last** delivered session. Once section 8 sets a time limit, each must fall within it |
 | Span | From the first "before" reading to the fifth "after" reading |
 | Change | Average after, less average before, in the better direction |
 
@@ -151,7 +153,7 @@ A reading on any stored session day is in neither "before" nor "after", because 
 An episode is usable only if:
 
 1. the option and its session days are recorded (new, section 7), and delivery is something other than `not_delivered` or `unknown` (`pilot/interventionExecutions.ts:23-26`). A planned session that did not happen has no day and is not counted;
-2. **the low point is not in "before".** Left out is every reading up to the later of two days: the last time the coach asked for options on this target **before this option's first session**, and the day this option was accepted. This holds for every option and not only the first. Asking again later never changes a past episode. For a rule gap, the readings that raised it are left out too, as `exclude_trigger` does (`pilot/gapOutcome.ts:29-31`). A group picked for low scores tends to improve with no treatment [U5]. Work is never held back for this: if the coach starts sooner, the episode is simply not usable;
+2. **the low point is not in "before".** Left out is every reading up to the latest of four days: the day the coach chose the target, the last time the coach asked for options on it **before this option's first session**, the day this option was accepted, and, for work not chosen through "Show options", the day the option was recorded on the execution. An episode with none of these days is unusable, because nothing shows whether it began at a low point. This holds for every option and not only the first. Asking again later never changes a past episode. For a rule gap, the readings that raised it are left out too, as `exclude_trigger` does (`pilot/gapOutcome.ts:29-31`). A group picked for low scores tends to improve with no treatment [U5]. Work is never held back for this: if the coach starts sooner, the episode is simply not usable;
 3. no reading is used by two episodes;
 4. no other intervention on the same target falls anywhere in its **span**, and the coach's review does not call it `confounded`. The number removed this way is shown;
 5. for coach-observed readings, the same coaches observed before and after, as the approved bar asks (`pilot/learningPolicyApprovedV1.ts:69`).
@@ -164,11 +166,11 @@ An unusable episode is listed with its reason and used for nothing else.
 |---|---|---|
 | Change per **session** | The count of stored session days | Best available |
 | Change per **minute** | Recorded minutes. A drill's planned minutes are labelled "planned" and not used | Often missing. A template step at `conditioned` contact or above may hold no minutes (`infra/pilot_slice_postgres_workout_templates_v2_migration.sql:96-99`), so it reads "not known", not zero |
-| Change per **unit of load** | Session effort x minutes [U1] over the episode's days, only when every week is `logged` or `rest_marked` (`pilot/weeklySessionLoad.ts:158`) | Weakest. It is the load of everything the athlete did, not of the drill. A `logged` week may still miss up to a quarter of its ratings (`pilot/weeklySessionLoad.ts:54-62`), and an episode longer than the read's five weeks needs new code. Staff-only, never a target |
+| Change per **unit of load** | Session effort x minutes [U1] over the episode's days, only when every week is `logged` or `rest_marked` (`pilot/weeklySessionLoad.ts:158`) | Weakest. It is the load of everything the athlete did, not of the drill. A `logged` week may still miss up to a quarter of its ratings (`pilot/weeklySessionLoad.ts:54-62`), and an episode longer than the read's five weeks needs new code. Staff-only, never a target. As proposal 021 asks, it is labelled "unvalidated in boxing", is never called a load score, and is never stored, in `improvement_drafts` included (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:31`) |
 
-Until section 8 passes, the screen shows the change and the costs as plain numbers, side by side, with no rate.
+Until section 8 passes, the screen lists the five readings before and the five after with their dates, and the costs, side by side. It shows no change, no average and no rate, because a signed change is "higher" or "lower" in another form. It applies no time limit either, since only the simulation may set one: the dates show the coach how old a reading is.
 
-**The ratio problem.** Dividing change by cost is fair only if change grows in a straight line from zero cost [U6]. If early sessions bring more gain than later ones [U17], a short episode looks "efficient" only because it was short. So a rate never decides an order.
+**The ratio problem.** Dividing change by cost is fair only if change grows in a straight line from zero cost [U6]. If early sessions bring more gain than later ones (INFERRED; no source is claimed), a short episode looks "efficient" only because it was short. So a rate never decides an order.
 
 ### 4.3 What an order is based on
 
@@ -200,6 +202,8 @@ The calculation is closed-form arithmetic on this athlete's readings. No languag
 
 Between the two options there must be about ten readings on the target with no other work on it: five to finish the first and five to start the second. Few training plans leave such a gap, so usable pairs will be rarer than the table suggests.
 
+**The wait before starting.** Rule 2 leaves out every reading up to the day an option is accepted, so all five "before" readings must fall between accepting it and its first session. This holds for each option. At three check-ins a week that is about 12 days; for a behaviour it is five observed sessions. INFERRED: coaches will usually start sooner, so most work will give no usable episode. The app never asks a coach to wait. The simulation measures this with realistic waits (section 8), and also tests a lighter rule 2 that leaves out only the readings that prompted the ask.
+
 Even then most real differences will not show. By arithmetic, with independent readings of known spread and a 5% two-sided test, two options that truly differ by one SD are separated about 20% of the time. Real readings resemble their neighbours, so expect less. Slice 4 therefore ends with a decision: is an order worth building at all?
 
 ### 4.5 When it abstains
@@ -228,7 +232,7 @@ Even then most real differences will not show. By arithmetic, with independent r
 
 - A library drill reaches an athlete only through the gym's own drill (`pilot.drills.reference_drill_id`). An option with none says "not in the gym's drills yet". A drill that still needs a coaching cue is shown as not assignable yet.
 - Drills with no skill code cannot be matched. The screen gives the count and links to the full list. Until more are coded, that count will be large. Secondary skills add almost nothing yet: the seed file has one.
-- **Energy has no skill code.** For an energy target the matched list is empty and says so. The coach uses the full list, and the work can still be recorded as an episode.
+- **Energy has no skill code.** For an energy target the matched list is empty and says so. The coach uses the full list, and the work can still be recorded as an episode, under rule 2 like any other.
 - **The nutrition pointer is the same at every age**, following the owner's "Like adults". It speaks only when logged intake is below the coach's target, so it never suggests eating less, to anyone. The rule behind it is off until the coach also sets a day count, and it needs a low end to the target. The wording is about the log: "Logged energy was below the target on N of the last 7 days. Food may not all be logged." For a minor, the coach-set limits are asked for first, as for every option (section 6).
 - **A weight-cut plan is not an option here, for any athlete.** Plans, the youth margins and their checks belong to NUTRI-2 (N2-9b for under-18s). The pointer still shows during a plan, because a shortfall during a cut is what a coach most needs to see. Beside it stand the date the target was set and the plan's status: a link to the active plan, "no active plan", or "plan status could not be read". When both dates are known and the target is older than the plan, it adds "This target was set before the current plan." Today the status is always unknown, because no reader for plans exists yet (`pilot/nutritionRecoveryRules.ts:38`). NUTRI-2's own coach alerts are not changed.
 
@@ -258,26 +262,26 @@ Limits are read before any ordering, for every option. **An option past a limit 
 
 | Limit | Read from | How an option is checked |
 |---|---|---|
-| Contact stage | `highest_allowed_stage` (`pilot/athleteContactCaps.ts:44-47, :79-82`) | Compared with the option's contact level. For a drill, the higher of the drill's level and the chosen demand level's. For a workout, the highest across all its items. If any item's level cannot be known (free text), the option is not ordered and says why |
+| Contact stage | `highest_allowed_stage` (`pilot/athleteContactCaps.ts:44-47, :79-82`) | Compared with the option's contact level. For a drill, the higher of the drill's level and the chosen demand level's. For a workout, the highest across all its items. A free-text item stores a level too, but it may only be the default, `none` (`infra/pilot_slice_postgres_workout_templates_v2_migration.sql:81`), so it is not trusted: a workout holding one is not ordered and says why |
 | Hard or open sparring days in 7 | `max_hard_open_sessions_per_7_days`, and the count of hard **or** open days (`pilot/sparringExposure.ts:639`) | A sparring-level option that would pass it is listed with the limit. No running total is shown |
 | Heat minutes per session | `pilot/athleteMinorLimits.ts:50` | **No drill or template stores heat exposure** (searched both migrations), so code cannot check it. The limit is shown and the coach confirms the option fits |
 | Supervision | The coach's own words (`pilot/athleteMinorLimits.ts:52`) | Code cannot compare text. It is shown word for word and the coach confirms |
 | Weight-cut percent of body weight | `pilot/athleteMinorLimits.ts:51` | No option here is a weight cut, so there is nothing to compare. For a minor it is still asked for, and NUTRI-2's plans apply it |
 
-Heat and supervision are therefore **asked, not filtered**. For a minor, the coach confirms both when accepting an option, for that option, in every version of the screen. The app stores who confirmed, when, and which limit rows were shown. This one step is how a limit that code cannot check is asked about; it is part of call 5.
+Heat and supervision are therefore **asked, not filtered**. For a minor, and for an adult who has either limit set, the coach confirms them when accepting an option, for that option, in every version of the screen. The app stores who confirmed, when, and which limit rows were shown. This one step is how a limit that code cannot check is asked about; it is part of call 5.
 
 **Missing means ask.**
 
 - For a minor, or an athlete with no date of birth, all four coach-set limits must be set before options are listed. This is the rule SHADOW's text draft uses (`limitsStopReason`, `pilot/shadowCoachRecommendation.ts:552-561`). The screen names what is missing and links to where a coach sets it.
-- That function does not look at the 7-day number. For a minor with none set, sparring-level options are not ordered, and the screen asks for the number.
-- For an adult, a limit that is set applies, and one that is not set stops nothing.
+- That function does not look at the 7-day number. For a minor with none set, sparring-level options are not ordered, and the screen asks for the number. If the coach accepts one anyway, the accept step asks again: set the number, or confirm going ahead without it. The answer is stored.
+- For an adult, a limit that is set applies, heat and supervision by the confirmation above, and one that is not set stops nothing.
 - A limit that cannot be read is never read as "none". For a minor it stops the list and says so. For an adult the option it touches is not ordered. `limitsStopReason` lets an adult's unreadable contact cap through (`pilot/shadowCoachRecommendation.ts:554-555`), so this design adds that check beside it.
 - Limits are read again on accept. If one changed, the coach is shown the change and asked again.
 
 **Not limits, and treated as ruled:**
 
 - **Training holds** warn and remove nothing. The hold is shown above the list.
-- **Medical restrictions** (USA Boxing records): assigning a sparring-level drill is already refused (`pilot/medicalRestrictions.ts:926-934`), so such an option is listed with that reason. That check reads the drill's own level and not the demand level.
+- **Medical restrictions** (USA Boxing records): assigning a sparring-level drill is already refused (`pilot/medicalRestrictions.ts:926-934`), so such an option is listed with that reason. That check reads only the drill's own level (`pilot/medicalRestrictions.ts:905-917`). The label here uses the higher of the drill's level and the demand level, as the contact check does. In the seed file no demand level is above its drill's, so the two agree today. The check itself is not changed here; the gap is passed to App Overwatch.
 
 Limits are not shown to families; nobody has decided that (`pilot/athleteMinorLimits.ts:44-46`).
 
@@ -300,11 +304,11 @@ Limits are not shown to families; nobody has decided that (`pilot/athleteMinorLi
 | Step | Reused | New |
 |---|---|---|
 | Target | `pilot.progression_gaps`; `pilot.behaviour_keys` | The coach's choice of target, and its day |
-| Options shown | | **Table `improvement_drafts`**, append-only: options in the order shown, reasons, limits passed, limit rows shown, the coach's confirmation, algorithm version, time, and what the coach chose, "something else" included |
-| Accept | `pilot.shadow_recommendations` and `pilot.shadow_decisions`, their columns and audit entries | The functions that create, decide and record each open their own transaction today (`pilot/shadowRecommendations.ts:79, :187`; `pilot/shadowDecisions.ts:58`). Each needs an optional client so the three commit together. The recommendation's text and expected outcome are required; they come from the option's fixed text, which the coach can edit. An optional reason |
+| Options shown | | **Table `improvement_drafts`**, append-only: options in the order shown, reasons, limits passed, limit rows shown, the coach's confirmation, algorithm version, time, what the coach chose, "something else" included, and the optional reason. It holds only lists a coach asked for. The rule that machine suggestions are never stored (`pilot/progressionSuggestions.ts:33-38`) belongs to gap suggestions and still holds for them |
+| Accept | `pilot.shadow_recommendations` and `pilot.shadow_decisions`, their columns and audit entries | The functions that create, decide and record each open their own transaction today (`pilot/shadowRecommendations.ts:79, :187`; `pilot/shadowDecisions.ts:58`). Each needs an optional client so the three commit together. The recommendation's text and expected outcome are required; they come from the option's fixed text, which the coach can edit. The optional reason is stored in `improvement_drafts`, so F2's tables are not changed |
 | Plan | `pilot.intervention_protocols`, with `behaviour_key` | Filled from the option, for this athlete only. The coach edits the problem, hypothesis and expected outcome; the table requires all three |
-| Issue the work | With a gap, `assignDrill` (`pilot/progression.ts:435`). With none, `issueCoachCard` (`pilot/coachCards.ts:135`), which needs no gap, so no gap is filed that a family would read. A workout, `issueWorkoutTemplate` (`pilot/workoutTemplates.ts:1060`) | The link from the draft to what was issued. Issuing is its own step after accepting: it can be tried again, and the decision stands if it fails |
-| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level; and the day of each delivered session. Both carry over when an execution is corrected. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
+| Issue the work | With a gap, `assignDrill` (`pilot/progression.ts:435`). With none, `issueCoachCard` (`pilot/coachCards.ts:135`), which needs no gap, so no gap is filed that a family would read. Neither takes a demand level, so **an option at a chosen demand level is issued as a one-step workout**, whose step stores the demand level and the contact level (`infra/pilot_slice_postgres_workout_issues_migration.sql:87-92`). That contact level is the higher of the drill's and the demand level's. A workout, `issueWorkoutTemplate` (`pilot/workoutTemplates.ts:1060`) | The link from the draft to what was issued. Issuing is its own step after accepting: it can be tried again, and the decision stands if it fails |
+| Deliver | `startExecution` (`pilot/interventionExecutions.ts:284`), with decision, trained setting and start time (#3072); `delivered_on` for a rule gap (`pilot/gapStartDay.ts`) | **Which option it was**, in fields of its own: kind, lineage, version, demand level and the day it was recorded; and the day of each delivered session. Both carry over when an execution is corrected. The trained-setting key keeps its nine words; no `drill:` key is sent from a screen (comment 8071569751) |
 | Verdict on a gap | `assessGapOutcome` and the v2 bar, inside its ratified scope only (`OD:825`) | None |
 | Verdict on a lesson | The converter, evaluator, holds and labels of queue 8 to 12; the snapshot rule of #3090 | None. While lessons are held, no lesson claim is made |
 | Episode | Computed on read (section 4.1) | The comparison, as a pure module |
@@ -318,7 +322,7 @@ Starting the work is a separate act, later than accepting, because a plan is not
 
 ## 8. Simulation first
 
-No range, no "higher" or "lower" about readings, no next-step prompt and no order is shown until this has run and two AI reviewers have approved the values. The plan follows items 8a and 8b (`research/sim/results/item8b/PREREGISTRATION_8b.md`) and lays out aims, data, targets, methods and measures in the ADEMP form [U10]. Its rules are merged before any run [U11]. Seeds, splits and the "hold-out runs once" rule are item 8's. **Synthetic data only.**
+No change figure, no range, no "higher" or "lower" about readings, no next-step prompt and no order is shown until this has run and two AI reviewers have approved the values. The plan follows items 8a and 8b (`research/sim/results/item8b/PREREGISTRATION_8b.md`) and lays out aims, data, targets, methods and measures in the ADEMP form [U10]. Its rules are merged before any run [U11]. Seeds, splits and the "hold-out runs once" rule are item 8's. **Synthetic data only.**
 
 **Aim.** Does a coach with this draft get more true improvement from the same number of sessions than the same coach without it, and does the draft stay quiet when it should?
 
@@ -335,6 +339,8 @@ No range, no "higher" or "lower" about readings, no next-step prompt and no orde
 | Targets picked at a low point; one drill saved for bad weeks | Regression to the mean, and picks tied to need |
 | Fast gain in practice, none elsewhere; the truly better option not measured | Must not be favoured; must not be pushed down |
 | Readings that resemble their neighbours; check-ins skipped on tired days; a change of coach; unfavourable episodes removed by the coach | Real records are like this |
+| The wait between accepting and starting, drawn mostly at 0 to 2 readings | Most real work may give no usable episode; row 5 must show it |
+| Behaviour readings that are shares of a few, unequal chances in a session | A share from two chances is far noisier than one from ten |
 | A coach asks after every session, or ends the work after a good or bad day | Repeated looks and chosen endings raise false orders |
 | Limits missing or changed midway | Section 6 |
 
@@ -344,9 +350,15 @@ No range, no "higher" or "lower" about readings, no next-step prompt and no orde
 
 **Compared.** (a) the coach's usual pick; (b) random; (c) usual pick plus this draft, where the coach's own pick stands when the draft is silent and the coach follows it only some of the time; (d) ordering by change divided by sessions; (e) ordering with the pull toward "no change"; (f) an all-knowing pick, as the ceiling. The usual pick is a made-up coach who favours familiar drills and knows the true effects imperfectly, from guessing to nearly all-knowing.
 
-The choice between (c), (d) and (e) is made on the exploration split only, and committed. The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. In the table below, "the draft" is a coach using the committed choice, as in (c).
+The choice between (c), (d) and (e), and between rule 2 as written and the lighter rule in section 4.4, is made on the exploration split only, and committed. The hold-out then tests that one choice. If (d) or (e) wins the exploration, sections 4.2 and 4.3 and calls 2 and 10 go back to two reviewers before the hold-out runs. If the lighter rule 2 wins, section 4.1 goes back the same way. In the table below, "the draft" is a coach using the committed choice, as in (c).
 
-**What must hold.** The pre-registration fixes every number before a run. This design fixes the rows, and says which choices may not be left until after.
+**What must hold.** The pre-registration fixes every number before a run. This design fixes the rows, and says which choices may not be left until after:
+
+- **the test for each row:** a point estimate, or an upper confidence bound on every case. Item 8b used a point estimate, and its reviewers wanted a bound only after the hold-out, so the stricter value they chose is not a pre-registered confirmation (`research/sim/results/item8b/PREREGISTRATION_8b.md:112`; `OD:827`). This design asks for the bound, on every case, from the start. Its level is fixed there;
+- the number of made-up athletes per case;
+- the length of each athlete's history and the number of asks in it, because a per-athlete rate of false orders grows with both;
+- how often the coach in (c) follows the draft;
+- the spread of waits between accepting and starting.
 
 | # | Must hold in the hold-out | It fails if |
 |---|---|---|
@@ -354,7 +366,7 @@ The choice between (c), (d) and (e) is made on the exploration split only, and c
 | 2 | Wrong-way orders (naming the worse option) stay under a fixed rate | One case goes over |
 | 3 | The draft beats (a) and (b) on true gain over a **fixed number of sessions**, by at least a fixed worthwhile margin, at coach levels named in advance. At least one named level must be a coach who picks better than chance | It wins only against a guessing coach, or by less than the margin |
 | 4 | The draft is not worse than (a) beyond a fixed margin at any coach level | It harms a good coach's athletes |
-| 5 | It speaks at least a fixed share of the time where a clear difference and enough readings exist, and is silent in the thin cases | It is almost always silent, or speaks on thin evidence |
+| 5 | It speaks at least a fixed share of the time where a clear difference and enough readings exist, and is silent in the thin cases. The share of all work that gives a usable episode is reported beside it | It is almost always silent, or speaks on thin evidence |
 | 6 | Ranges contain the truth as often as they claim, under the generators that break its assumptions too | They are too narrow. Then answers 2 to 5 stay off as well |
 | 7 | Each answer in section 3.2, and the next-step prompt, is wrong no more often than its fixed rate | That answer, or the prompt, stays off. If answer 4 fails, no option can be named, so the result is "none supportable" |
 | 8 | A practice-only option is not named first more often than a fixed rate | One case goes over |
@@ -387,18 +399,18 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | # | Slice | Depends on (queue number) | Migration |
 |---|---|---|---|
 | 1 | Limits: a pure module and its loader, `limitsStopReason` reused, the two added checks, golden vectors | None | No |
-| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the ask, accept and session days as inputs; slices 9 and 12 store them | None; better after Question 3 | No |
+| 2 | Episodes and the comparison: a pure module, not wired to anything, with golden vectors. It takes the target, ask, accept, recorded and session days as inputs; slices 9 and 12 store them | None; better after Question 3 | No |
 | 3 | Simulation: (a) Python copies of 1 and 2 held to the golden vectors; then (b) pre-registration and made-up athletes, merged before any run. Two PRs | 1, 2; #3091 (6), #3092 (16, merged) | No |
 | 4 | Simulation: runner, rule, hold-out, report, and the decision "is an order worth building?" | 3 | No |
 | 5 | Skill codes for library drills: several PRs, one category each, starting with skills that already have a behaviour name. 677 seeded drills have none, and each code is a judgment, drafted by AI and checked by two reviewers | None | No (seed data) |
 | 6 | Raw facts: a pure module for readings, costs, settings and reasons | #3085 (5) and its PR b | No |
 | 7 | Raw facts, second part: tier moves with direction, test-day changes, load with wellness | 6; #3088 (1, merged) and its nightly caller, for stored tiers | No |
-| 8 | Staff-only read, and "Before and after" on the gap card | 1, 6; #3089 (3); gap read merge (19) | No |
+| 8 | Staff-only read, and "Readings around each piece of work" on the gap card, kept apart from #3089's "Readings before and after" | 1, 6, 9; #3089 (3); gap read merge (19) | No |
 | 9 | Record which option an execution was, and the day of each session: storage and writer | #3072 (4, merged); after #3090 (7), which reads the same table | Yes |
 | 10 | The option picker and the session days, in the live console and The Work | 9 | No |
 | 11 | Gather options, pure: drills, links, workouts, cue and gym-drill checks | 1; 5 for useful lists | No |
 | 12 | `improvement_drafts`: table, writer, purge and privacy list | 9, 11 | Yes |
-| 13 | Accept: optional clients on the three functions, one transaction | 12 | For the optional reason: yes |
+| 13 | Accept: optional clients on the three functions, one transaction | 12 | No |
 | 14 | Issue the work, and link it | 13 | No |
 | 15 | The options screen, unordered (Option D complete) | 7, 8, 10, 14 | No |
 | 16 | The approved set and its ratify card; then answers, the next-step prompt and naming, each only if its row passed | 4 passed and approved; 15; Question 3; the lesson path (8 to 12) for behaviours | Yes: `policy_kind` is a closed list (`infra/pilot_slice_postgres_learning_policy_gap_outcome_verdict_kind_migration.sql:133`). Likely two PRs |
@@ -406,7 +418,7 @@ About 400 changed lines each, outside tests. By the GO, they queue after the GPU
 | 18 | Nutrition | Question 2; the N2-8 rules; N2-9a for a plan's status, and N2-9b for an under-18's | Depends on the answer |
 | 19 | Similar athletes, with a simulation of its own | Question 1; 16 | Depends on the answer |
 
-Slices 1 to 5 touch no screen and need no migration, so they can run beside other lanes. Pose links (#3086, #3094) need nothing from here: a pose reading reaches this design only as a coach's confirmed report. Pair share (13) and behaviour retire (14) are not needed.
+Slices 1 to 5 touch no screen and need no migration, so once the GPU-test items are done they can run beside other lanes. Pose links (#3086, #3094) need nothing from here: a pose reading reaches this design only as a coach's confirmed report. Pair share (13) and behaviour retire (14) are not needed.
 
 ## 11. Questions, calls and sources
 
@@ -419,7 +431,7 @@ Official form. The work item asks for "what worked for this athlete first, then 
 - **A (recommended): no. Own record only.** The app says "not enough evidence" more often. No child's results affect another child's page.
 - **B: yes, staff-only, as totals within this gym.**
   - *May use:* the same target, demand level and contact level; sessions delivered; training experience in broad bands.
-  - *May not use:* name, sex, age, body weight, anything medical, holds or limits, pain or check-in answers, attendance, behaviour or discipline notes, family details, coach notes, video or pose data, deleted athletes, or another gym's records. Minors and adults are never mixed.
+  - *May not use:* name, sex, age (except the split between under-18s and adults), body weight, anything medical, holds or limits, pain or check-in answers, attendance, behaviour or discipline notes, family details, coach notes, video or pose data, deleted athletes, or another gym's records. Minors and adults are never mixed.
   - Shown only above a minimum number of athletes. That number needs its own approved source. A total is not refreshed when one athlete joins or leaves, so the change cannot reveal that child.
   - Cost: with age left out, growth cannot be told from training. In a small gym a coach may still guess who is in a total.
 - **C: as B, adults only**, both as the source and as the person helped.
@@ -435,10 +447,11 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("similar athlete", "cross-athlet
 Official form. OD-2026-12-19-001 builds coach-set targets into the app. For an adult's plan, NUTRI-2 already plans a helper that fills a published energy equation when a coach opens it (`docs/current/NUTRI2_PLAN.md:177-182`). OD-2026-12-16-005 lists "any AI-written nutrition advice" as not ruled. The open part is whether SHADOW may bring up a number itself, protein and other targets included.
 
 - **A (recommended): no numbers.** The app points to an energy or protein target the coach already set that is not being reached, at any age. The coach decides whether to change it.
-- **B: a drafted number, adults only**, from a published equation with its source shown. The coach edits and saves it. It is limited to adults because NUTRI-2 does not show the adult macro floors to a minor and leaves a minor's targets to the coach (`docs/current/NUTRI2_PLAN.md:256-260`). You may choose all ages instead.
+- **B1: a drafted number, adults only**, from a published equation with its source shown. The coach edits and saves it. NUTRI-2 does not show the adult macro floors to a minor and leaves a minor's targets to the coach (`docs/current/NUTRI2_PLAN.md:255-260`).
+- **B2: as B1, at every age.** For a minor, NUTRI-2's youth reference is shown beside the number, never the adult floors.
 - **C: nothing on nutrition** in this feature.
 
-Plain English. When food looks like the thing holding an athlete back, should the app say "logged protein was below the goal you set" (A), suggest a new number for adults (B), or stay out of it (C)?
+Plain English. When food looks like the thing holding an athlete back, should the app say "logged protein was below the goal you set" (A), suggest a new number for adults (B1) or for every age (B2), or stay out of it (C)?
 
 Your answers of 2026-12-27 to the NUTRI-2 questions (comment 8108870461) are applied and not asked again: under-18 weight-cut plans are available "like adults", and parents get no nutrition, dose or weight alerts. Neither says whether SHADOW may suggest a number.
 
@@ -446,12 +459,12 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("nutrition", "AI-written", "targ
 
 **QUESTION FOR Jason: (3) may the app say which work was followed by the larger change for an athlete?**
 
-Official form. You approved engine proposal 021 as a proposal (OD-2026-10-08-009, D21). It limits that engine to simple counts and dates, and says it must never present "attempt improved after intervention X" as its own inference (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). On 2026-12-26 you asked for "efficient improvment in the athlete". Two later rulings let the app say something close: you approved the label "Improved after lesson" for one before-and-after (OD-2026-10-17-027, ruling 2, `OD:10249`), and you chose the two-test rule for "worked" (OD-2026-12-20-001). Neither covers comparing two pieces of work and naming one. That is the open part. The rule would be tested on **made-up athletes only**, and the message would be rare: it needs about 20 readings with a clear gap between the two pieces of work. A coach could still read it as "this caused it".
+Official form. You approved engine proposal 021 as a proposal (OD-2026-10-08-009, D21). It limits that engine to simple counts and dates, and says it must never present "attempt improved after intervention X" as its own inference (`docs/capabilities/proposals/engine-unlock/021-adaptation-engine.md:25, :34`). On 2026-12-26 you asked for "efficient improvment in the athlete". Two later rulings let the app say something close: you approved the label "Improved after lesson" for one before-and-after (OD-2026-10-17-027, ruling 2, `OD:10249`), and you chose the two-test rule for "worked" (OD-2026-12-20-001). Neither covers comparing two pieces of work and naming one. That is the open part. The rule would be tested on **made-up athletes only**, and the message would be rare: it needs about 20 readings with a clear gap between the two pieces of work. It also needs five readings between accepting each piece of work and starting it, about 12 days at three check-ins a week. Work that starts at the next session does not count, so for many athletes the message may never appear. A coach could still read it as "this caused it".
 
 - **A (recommended): yes, after the simulation passes, for coaches only,** worded as "larger change for this athlete, in similar work". It never says the work caused it.
 - **B: no.** Coaches see the readings, dates and costs and judge for themselves (Option D is then the finished product). The "readings after were higher" wording and the next-step prompt stay off too.
 
-Plain English. When a kid tried two drills and got further after one of them, should the app point that out to the coach once the maths has been tested on made-up athletes (A), or only show the numbers and let the coach work it out (B)? Even with A, it would not come up often.
+Plain English. When a kid tried two drills and got further after one of them, should the app point that out to the coach once the maths has been tested on made-up athletes (A), or only show the numbers and let the coach work it out (B)? Even with A, it would come up rarely, and for many kids never: it only counts work that began about two weeks after the coach picked it.
 
 The raw facts and the plain list do not wait on this. An answer before slices 2 to 4 is best, because a "no" makes them unnecessary. App Overwatch may rule instead that 021 binds only its own engine.
 
@@ -480,14 +493,14 @@ Made under OD-2026-12-11-005 and OD-2026-12-20-003: a call stands when two AI re
 
 ### 11.3 Outside sources to check: all UNVERIFIED
 
-No page below was opened. The identifiers come from search-result text gathered by the relay session on 2026-12-26, which may be cut or paraphrased. The last column says what to look for, and what the search text did **not** show.
+No page below was opened. The identifiers come from search-result text gathered by the relay session on 2026-12-26, and by this lane on 2026-12-27 for the addresses in U4, U12 and U15. That text may be cut or paraphrased. The last column says what to look for, and what the search text did **not** show.
 
 | Mark | Source and page to open | Claim here | Check |
 |---|---|---|---|
 | U1 | Foster et al. 2001, J Strength Cond Res 15(1):109-115. https://pubmed.ncbi.nlm.nih.gov/11708692/ | Session effort x minutes is a measure of load | The scale used was not shown. Any youth or boxing limits |
 | U2 | Soligard et al. 2016, IOC statement on load, https://doi.org/10.1136/bjsports-2016-096581; Impellizzeri et al. 2020, https://doi.org/10.1123/ijspp.2019-0864; Lolli et al., https://doi.org/10.1136/bjsports-2017-098110 | The load ratio is contested, so none is used here | No number was confirmed, and none is used |
 | U3 | Goldstein and Spiegelhalter 1996, J R Stat Soc A 159(3), from p. 385. https://doi.org/10.2307/2983325 | Rankings need their uncertainty shown, which supports section 4.3 | That small samples are the cause was not shown |
-| U4 | Stan case study on partial pooling, on mc-stan.org (exact address not seen) | Pulling thin records toward a common value is a known method. Here it is only a comparison arm in the simulation | Not shown in the search text |
+| U4 | Stan case study on partial pooling, https://mc-stan.org/learn-stan/case-studies/pool-binary-trials.html | Pulling thin records toward a common value is a known method. Here it is only a comparison arm in the simulation | The search text says it compares complete, no and partial pooling. When to prefer one was not shown |
 | U5 | Barnett, van der Pols and Dobson 2005, https://doi.org/10.1093/ije/dyh299 (a 2015 correction fixes one formula) | A group picked for low scores tends to improve untreated | The wording about a selected group was not shown |
 | U6 | Curran-Everett 2013, https://doi.org/10.1152/advan.00053.2013 | A ratio is fair only for a straight line through zero | Close match in the search text |
 | U7 | Weir 2005, https://doi.org/10.1519/15184.1 | One retest change must exceed test error | The formula was not seen |
@@ -495,12 +508,11 @@ No page below was opened. The identifiers come from search-result text gathered 
 | U9 | Soderstrom and Bjork 2015, https://doi.org/10.1177/1745691615569000 | Practice gains may not last or transfer | The words on retention and transfer were not seen |
 | U10 | Morris, White and Crowther 2019, https://doi.org/10.1002/sim.8086 | The ADEMP plan for simulations | That it asks for a plan fixed in advance was not shown |
 | U11 | Siepe et al. 2024, https://doi.org/10.1037/met0000695 | Simulations can be pre-registered, with a template | "Can", not "should" |
-| U12 | What Works Clearinghouse Handbook v5.0 (WWC 2022008REV), chapter VI, on ies.ed.gov; a copy is at https://memphis.edu/crep/pdfs/resources/wwc-handbook-ver5_0-0-508_1.pdf | Points per phase for single-case designs. This design reuses the approved 5 and 5 and adds nothing | Search text conflicts between five and six per phase |
+| U12 | What Works Clearinghouse Handbook v5.0 (WWC 2022008REV), chapter VI, listed at https://ies.ed.gov/ncee/wwc/handbooks/; a copy is at https://memphis.edu/crep/pdfs/resources/wwc-handbook-ver5_0-0-508_1.pdf | Points per phase for single-case designs. This design reuses the approved 5 and 5 and adds nothing | Search text conflicts between five and six per phase |
 | U13 | Philippaerts et al. 2006, https://doi.org/10.1080/02640410500189371 | Test results change around the growth spurt | 33 trained young footballers. It does not show gains without training |
 | U14 | Bergeron et al. 2015, IOC statement on youth athletic development, https://doi.org/10.1136/bjsports-2015-094962 | Development differs by child, which supports own record first | Its advice on load was not shown |
-| U15 | UK ICO Age appropriate design code, standards 8 and 12, on ico.org.uk; UNICEF policy guidance on AI for children (2021; a 2025 version is reported) | Care in using children's data to build profiles, for Question 1 | Nothing on comparing children with each other was shown |
+| U15 | UK ICO Age appropriate design code, standard 12 (profiling), https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/childrens-information/childrens-code-guidance-and-resources/age-appropriate-design-a-code-of-practice-for-online-services/12-profiling/; UNICEF guidance on AI and children (version 3.0, 2025), https://www.unicef.org/innocenti/reports/policy-guidance-ai-children | Care in using children's data to build profiles, for Question 1 | Nothing on comparing children with each other was shown |
 | U16 | AAP and Canadian Paediatric Society 2011, boxing participation by children and adolescents, https://pubmed.ncbi.nlm.nih.gov/21873697/ | No claim here rests on it. Search text says both bodies oppose boxing as a sport for children. Listed so the reviewers can read it | Whether it separates non-contact training, and whether it still stands |
-| U17 | No source found yet. Look for a review of the power law of practice, or of dose and response in skill training | Early sessions may bring more gain than later ones | Nothing was searched for this. The design does not depend on it: the bands hold either way |
 
 U2, U3, U4, U8, U12, U14, U15 and U16 have no mark in the text above; the table says what each bears on.
 
