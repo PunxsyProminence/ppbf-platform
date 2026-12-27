@@ -22,6 +22,12 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
+| OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
+| OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
+| OD-2026-12-27-003 | 2026-12-27 | The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training | PRIMARY |  |  |
+| OD-2026-12-27-002 | 2026-12-27 | POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video | PRIMARY |  |  |
+| OD-2026-12-27-001 | 2026-12-27 | NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries, not the new nutrition alerts | PRIMARY |  |  |
 | OD-2026-12-26-005 | 2026-12-26 | The algorithm-only rule's exceptions, what is in scope before GPU testing, and "put the layers in place to prevent this from happening again" | REPORTED |  |  |
 | OD-2026-12-26-004 | 2026-12-26 | The drift from the algorithm: he asks for the cause and has it validated | REPORTED |  |  |
 | OD-2026-12-26-003 | 2026-12-26 | "#1 focus": the SHADOW algorithm, connected end to end, is the build priority | REPORTED |  |  |
@@ -822,6 +828,176 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-27-006 -- An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`
+
+**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC.
+
+**The call:** the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS`.
+
+- **The set** (`SHADOW_LESSON_BAR_V2.md` section 8): the approved v1 lesson bar unchanged, plus `minimumTransferContexts` 1, `retentionWindowDays` 1, `minimumRetentionObservations` 1, `acceptedMatchStates` ['match'], `minimumNonoverlap` 0.96 and `maximumBaselineTrend` 0.2.
+
+- **Reviewer one, Claude:** an App Overwatch Opus reviewer, file `lesson-v2-ratify-claude.md`, first line "LESSON V2 RATIFY". It recomputed 14 of 240 qualifying candidates, with 0.96/0.2 the pre-registered pick. On the hold-out, the worst no-effect cell is 1782 of 40,000 = 4.455%, with a 95% upper bound of 4.66% (4.87% adjusted for 864 cells). Power at lags 5 and 8 is about 32%.
+- **Reviewer two, ChatGPT:** normal chat, not shown reviewer one.
+  - Round 1, "CHATGPT CONFLICT" (chat 6b3114d3-2cb0-83ea-9b4b-8a1b223615a6): the statistics pass, recomputed to the same figures, with the commit order pre-registration 1e21829b, then selection 3968f94a, then the hold-out and confirmation 3b3ad09f. No authorized source for transfer contexts = 1.
+  - Round 2, "CHATGPT LESSON V2 RATIFY" (chat 6b3115b1-1fdc-83e8-9636-ac483135127d), once given the source: the owner-approved P3 row ("A: Adopt as written (Rec.)", 2026-10-18; `learningPolicyApprovedV1.ts:8-16`, approved in `learningPolicyApprovedV1.ts` at `:35`, `:44` and `:54` as 1/2/3 contexts; the file's header says these payloads are in force only once ratified in the app), whose default is 2 contexts for "general". Since `minimumTransferContexts` counts "Distinct untrained task contexts" (`patterns/lessons.ts:84`), the value 1 means trained plus one untrained = 2.
+- **Provenance of each field:**
+  - `minimumTransferContexts` 1: P3-derived, a policy choice ratified by this call, not an explicit 2026-10-18 approval of the lesson field;
+  - `retentionWindowDays` and `minimumRetentionObservations`: from the v1 bar (`learningPolicyApprovedV1.ts:70`, `:73-76`);
+  - ['match']: the strictest categorical choice;
+  - 0.96/0.2: the pre-registered selection, confirmed once on the hold-out.
+
+**Scope:** behaviour lessons only, separate from OD-2026-12-23-001 (Rule 7 energy gap outcomes, 0.96/0.9).
+
+**Not ruled here:**
+
+- lifting any hold, or any production caller;
+- the in-app ratification by an organization admin.
+
+These wait for the evaluator item, which must build Bar v2 section 9 points 1-6, TIMING-3 [replaced by TIMING-4: OD-2026-12-27-005], calibration in the lesson path, a check of trained-context improvement before transfer counts, and abstention for "better = up" lessons and for baselines shorter than any tested.
+
+**Owner's end-of-build review:** both reviewers named 0.98/0.6 as a fair alternative, which would need its own pre-registered run.
+
+Listed for the owner's end-of-build review.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-005 -- An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4
+
+**Provenance: AI call (two AI reviewers agreeing, OD-2026-12-20-003), not the owner's words.** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC, and its amendment to entry 5, #3005 comment 8122054011, 2026-12-27 13:59:15 UTC. TIMING-3 was agreed in round 3 and replaced in round 4 by TIMING-4.
+
+**The call (the rule):**
+
+- rule (a) is unchanged;
+- rule (b) is replaced by (b2): the median gym-local clock time, in seconds, of each phase lies within the other phase's clock-time range, inclusive; for an even count, the median is the mean of the two middle values;
+- the blockers are unchanged.
+
+**What carries over, as #3013 comment 8122053666 states it** (only rule (b) is replaced):
+
+- rule (a): all readings in both phases fall in the same half of the day, all before 12:00 or all at or after 12:00, by gym-local clock time.
+- the blockers:
+  - (a) or (b2) fails: `SERIES_TIMING_DIFFERS`;
+  - an unreadable `observedAt`, or a side with no reading: `SERIES_TIMING_UNDEFINED`.
+- Readings checked: the same `before` and `after` the phases use, after D25's exclusion (`patterns/lessons.ts` `oneSide`), #3013 comment 8121569981 point 5; TIMING-4 replaces only rule (b).
+
+**Why it changed:** a relay check (#3013 comment 8121786952) showed that containment passes an unchanged lesson only with probability b(b-1)/(n(n-1)), so 32% to 78% of honest lessons abstained.
+
+**Round 4:** "Both reviewers agree: Claude, and ChatGPT's "CHATGPT TIMING-4 AGREE" in round 4." (#3013 comment 8122053666). ChatGPT chat 6b311970-6708-83ea-bad0-90941eda6a68, first line "CHATGPT TIMING-4 AGREE". ChatGPT "withdraw[s] my approval of the original containment rule".
+
+**Measured (two independent runs of 200,000 trials):**
+
+- unchanged lessons that abstain under b2: 28.5% at 5/5 readings, 3.2% at 10/10, 0.4% at 15/15, 9.1% at 24/5, 0.8% at 24/10;
+- false passes at 15/15: start-of-class against end-of-class 0%, a partial shift about 0.07%, a half-overlapping shift about 13% (the accepted limit).
+
+**Limits of TIMING-4** (App Overwatch's fix order, #3005 comment 8122593115):
+
+- b2 can miss overlapping shifts: a half-overlapping shift passes about 13% of the time at 15/15 readings, and 9% to 13% at other counts (#3013 8122128241);
+- at the bar's minimum of 5 sessions a side, readings bunched within a session make 15% to 22% of unchanged lessons abstain. This is accepted as a stated limit, in the safe direction (#3013 8122128241, accepted in 8122290124);
+- classes that cross noon always abstain, under rule (a);
+- it is a timing-comparability safeguard, not proof of identical collection conditions. It is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
+- weekly cadence is not part of it, and stays with Bar v2 section 9 point 3;
+- the simulations are synthetic, not measured PPBF data.
+
+**History, TIMING-3 as agreed in round 3** (its rule (b) is replaced; the rest stands):
+
+- every reading counts, by its gym-local clock time from `observedAt`;
+- (a) all readings in both phases fall in the same half of the day: all before 12:00, or all at or after 12:00;
+- (b) every after-lesson reading lies within the baseline readings' clock-time range, both ends included;
+- either failing gives `SERIES_TIMING_DIFFERS`; an unreadable `observedAt`, or a side with no reading, gives `SERIES_TIMING_UNDEFINED`.
+
+- **Source:** the threshold report's W6 row, "same observers/timing", citing WWC 2022 p.108. WWC Procedures and Standards Handbook v5.0 (2022), p.108, Standard 4, as reviewer two quoted it: "In terms of timing, the major concern is whether the data collection takes place at a different time of day between conditions".
+- **Reviewers:**
+  - Claude (App Overwatch): first proposed a weekly-cadence rule, withdrew it on that source, and proposed TIMING-3;
+  - ChatGPT in normal chat, three rounds: TIMING OTHER (chat 6b3112e3-fb70-83e8-8ecc-0a06a9bcbe6d), TIMING-2 CHANGE (6b311364-e104-83ea-bdc4-a8ffbbf119c4), "CHATGPT TIMING-3 AGREE" (6b3113d4-e5cc-83ea-9989-7d6d633d5b89).
+- **Files:** App Overwatch's reviews folder, `item9-timing-claude.md` and `item9-timing-chatgpt.md`.
+
+**Limits the work item states, written for TIMING-3:**
+
+- containment shows consistency with the baseline's observed window, not equal timing distributions;
+- a wide baseline window can hide a shift inside it;
+- classes that cross noon always abstain;
+- this is a PPBF implementation decision informed by WWC Standard 4, not a test WWC prescribes;
+- weekly cadence is not part of it and stays with Bar v2 section 9 point 3.
+
+**Lane answer:** TIMING-4, #3013 comment 8122053666; TIMING-3, #3013 comment 8121569981. Listed for the owner's end-of-build review.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-004 -- "you can have it use public clips": the pose model's test run may use public video clips
+
+**Provenance: PRIMARY.** The owner in the App Overwatch chat. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. This lane did not receive or read the words directly.
+
+**The owner (2026-12-27 02:51:32 UTC):** *"you can have it use public clips"*
+
+**Context:** the pose test run, ALGO item 1.
+
+**Ruling:** the pose model's test run may use public video clips.
+
+**Not ruled here:** storing or showing those clips in the app.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-003 -- The algorithm looks for efficient improvement in the athlete as well as problems and gaps in training
+
+**Provenance: PRIMARY.** The owner in the App Overwatch chat. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. This lane did not receive or read the words directly.
+
+**The owner (2026-12-26 19:23:22 UTC):** *"ok we are not just looking for problems and gaps in training we are also looking for efficient improvment in the athlete"*
+
+**Ruling:** the algorithm looks for efficient improvement in the athlete as well as for problems and gaps in training.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-002 -- POSE Q1-Q2: the pose model may read real Film Study video after an accuracy test, including under-18s whose consent covers video
+
+**Provenance: PRIMARY (option-card choices).** As the app reported it: the card was closed by a chat message before submit, and the app gave these as the choices made. Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The app's note is dated 2026-12-26 20:05:44 UTC, and its words were "a chat message closed these questions before their answers were submitted, nothing was refused" (App Overwatch's fix order, #3005 comment 8122593115). This lane did not receive or read the words directly.
+
+**The questions and the choices, as the item gives them** (the question text is the card's; the owner's choice is the option label after each question):
+
+```text
+{"POSE Q1 (official): ACTIVE_WORK.md:339 parks \"per-skill AI video scoring (punch detection, footwork, etc.)\". Does that line still stop the pose model's readings from reaching SHADOW from real Film Study video? A (recommended): allowed on real Film Study video once the model passes an accuracy test on real footage; it gives no score, a coach always reads first, and the rest stays parked. B: synthetic clips only, until the parked line is lifted as a whole. PLAIN: can the pose model look at real gym film once it has proved it's accurate, or only fake clips for now?":"A: Real film after test","POSE Q2 (official): may the model be run on film of athletes under 18? A (recommended): adults only at first, in the same order as training (OD-2026-10-03-019); no date of birth on file counts as under 18. B: anyone whose Film Study consent covers video. PLAIN: should the pose model read kids' film yet, or adults' first?":"B: Anyone consented"}
+```
+
+**Q2 went against the recommended option.**
+
+**Ruling:**
+
+- Q1: the pose model's readings may reach SHADOW from real Film Study video once the model passes an accuracy test on real footage. It gives no score, a coach always reads first, and the rest of `ACTIVE_WORK.md:339` stays parked.
+- Q2: the model may run on film of anyone whose Film Study consent covers video, under-18s included. This is not adults-first.
+
+**Status:** recorded 2026-12-27 by PR.
+
+---
+
+## OD-2026-12-27-001 -- NUTRI-2 Questions 1 to 4: dose warn and alert, 9-12 hours of sleep for ages 8 to 12, under-18 weight-cut plans and body-fat targets as for adults, parents see log entries, not the new nutrition alerts
+
+**Provenance: PRIMARY (option-card answers).** Recorded from App Overwatch's work item RECORDS-OD-1227, #3005 comment 8121851891, 2026-12-27 13:48:42 UTC. The card was answered at 2026-12-27 01:38:38 UTC (App Overwatch's fix order, #3005 comment 8122593115). These close Questions 1 to 4 that OD-2026-12-19-001 records as still open. This lane did not receive or read the words directly.
+
+**The questions and the answers, as the item gives them** (the question text is the card's; the owner's answer is the option label after each "="):
+
+```text
+"NUTRI-2 Q1 (official). Asked Dec 19. A relayed note says you answered it in the SHADOW algorithm chat, but your words never reached the record, so main still lists it open (OWNER_DECISIONS:1022). When an adult's entered supplement dose is outside the Long Road dose: A (recommended) warn and alert (the entry saves, the athlete is warned, coaches are alerted, and a coach can set that athlete's own range with a reason); B refuse to save the number until a coach sets a range (the words still save). PLAIN: if a boxer types more creatine than the Long Road says, does the app save it and flag it, or block it?"="A: Warn and alert", "NUTRI-2 Q2 (official). Same status: answered by relay, never recorded. Sleep target for athletes aged 8 to 12: A (recommended) 9-12 hours (the sleep-medicine consensus, endorsed by the AAP); B 8-10 hours (the Long Road's single number). Ages 13-17 and adults stay at 8-10 hours either way. PLAIN: for the youngest boxers, should the app aim for 9-12 hours of sleep or 8-10?"="A: 9-12 hours", "NUTRI-2 Q3 (official). Same status: answered by relay, never recorded. For athletes under 18 (no date of birth counts as under 18), weight-cut plans and body-fat targets are: A (recommended) available only through an exception record signed by the coach and a named health professional, with every guardian's consent, stored and audited, using the strictest margins; B available as for adults, with age-tuned margins and the coach-set minors' limits, and no sign-offs; C off for under-18s. PLAIN: can a kid have a weight-cut plan in the app, and who has to sign off?"="B: Like adults", "NUTRI-2 Q4 (official). Same status: answered by relay, never recorded. Does a youth's linked parent see the youth's nutrition alerts? A (recommended) yes, only the nutrition, dose and body-mass alerts (calories or protein below target, weight coming off faster than planned, weight loss with no plan, a plan target below the minimum weight, a dose outside its range), never sleep or check-in alerts; B no, parents see the log entries only. PLAIN: when the app flags something about a kid's eating, supplements or weight, does the parent see that flag too?"="B: No, entries only".
+```
+
+**Q3 and Q4 went against the recommended option.**
+
+**Ruling:**
+
+- Q1: an adult's supplement dose outside the Long Road dose saves; the athlete is warned and coaches are alerted, and a coach may set that athlete's own range with a reason.
+- Q2: the sleep target for ages 8 to 12 is 9-12 hours. Ages 13-17 and adults stay at 8-10.
+- Q3: for under-18s, with no date of birth counting as under 18, weight-cut plans and body-fat targets are available as for adults, with age-tuned margins and the coach-set minors' limits, and no sign-offs.
+- Q4: a youth's linked parent sees the log entries only, not the nutrition alerts. Parents keep reading the log entries (OD-2026-12-16-005) and the body-mass flag (OD-2026-10-04-006); the answer adds no nutrition, dose or weight alerts for them. (#3005 comment 8108870461; added by App Overwatch's fix order, #3005 comment 8122886907.)
+
+**Status:** recorded 2026-12-27 by PR.
 
 ---
 
