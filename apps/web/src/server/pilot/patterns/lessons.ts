@@ -647,7 +647,7 @@ export function evaluateValidatedAthleteLesson(
     if (!outcome.reviewedByAccountId || !outcome.reviewedAt) {
       blockers.push('OUTCOME_NOT_HUMAN_REVIEWED');
     }
-    if (outcome.matchState === null) {
+    if (outcome.matchState == null) {
       // No state is not a pass. It blocks by itself, because the coach's own
       // answers, read below, are optional and may not be there to block it.
       blockers.push('OUTCOME_UNRESOLVED');

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
+import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import type { LedgerReviewFacts } from './patterns/fromLedger';
 import { assertAthleteLessonPolicy, type AthleteLessonPolicy, type LessonOutcomeReview } from './patterns/lessons';
 import {
@@ -19,8 +20,8 @@ import type { InterventionAdherence, InterventionMatchState, PatternEpistemicSta
 //
 // D2 (OD-2026-12-20-004): the converter holds no number of its own. The six
 // engine fields no approved v1 number covers must arrive in the bar it is given;
-// a bar without them is refused, never filled. The design's section 3 values are
-// proposals and appear nowhere here.
+// a bar without them is refused, never filled. The approved values are in
+// lessonPolicyApprovedV2.ts (OD-2026-12-27-006).
 //
 // Stricter reading, flagged in the PR: the design derives two fields from v1
 // (retention window from delayedProbe.minimumHours, retention count from
@@ -51,28 +52,20 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
 ];
 
 /**
- * The complete policies Jason has approved and a gym admin may ratify: the bar
- * and its engine fields together. EMPTY today: nothing past the v1 bar is
- * approved (D2), so in production every conversion is refused with
- * ENGINE_FIELDS_NOT_APPROVED. Adding an entry is an owner-approved code change;
- * the design's section 3 proposals are not entries, and neither are the v2
- * gap-outcome values (OD-2026-12-23-001) or item 8b's plain-series 0.88/0.2. Deeply frozen: it cannot be
- * changed at runtime. Tests use `convertLessonBarWith`, never this array.
+ * The complete policies a gym admin may ratify: the bar and its engine fields
+ * together. One today, the v2 set. Adding an entry is an AI call two reviewers
+ * agree on (OD-2026-12-20-003), recorded in OWNER_DECISIONS.md first; the v2 set
+ * is OD-2026-12-27-006. The v2 gap-outcome values (OD-2026-12-23-001) and item
+ * 8b's plain-series 0.88/0.2 are not entries. Any other bar or fields are
+ * refused with ENGINE_FIELDS_NOT_APPROVED. Deeply frozen: it cannot be changed
+ * at runtime. Tests of other values use `convertLessonBarWith`.
  */
 export interface ApprovedLessonPolicySet {
   readonly bar: AthleteLessonBar;
   readonly engineFields: LessonEngineFields;
 }
 
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    for (const inner of Object.values(value as object)) deepFreeze(inner);
-  }
-  return value;
-}
-
-export const APPROVED_LESSON_POLICY_SETS: readonly ApprovedLessonPolicySet[] = deepFreeze<ApprovedLessonPolicySet[]>([]);
+export const APPROVED_LESSON_POLICY_SETS: readonly ApprovedLessonPolicySet[] = Object.freeze([APPROVED_LESSON_POLICY_V2]);
 
 export interface RatifiedLessonBar {
   readonly policyVersion: string;
