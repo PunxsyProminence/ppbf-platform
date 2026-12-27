@@ -15,14 +15,15 @@ const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
   .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /**
- * "Junior" and "Senior" are also first and last names, so they are a suffix only
- * at the end, after two other words: "Rowan Sampleton Junior", not "Rowan Senior".
+ * A last "Junior" or "Senior" after two other words may be a suffix ("Rowan
+ * Sampleton Junior") or the last name ("Mary Ann Senior"). These are the words
+ * with it dropped as a suffix; the two checks below refuse on either reading.
  */
 const withoutLongSuffix = (words: string[]) => (
   words.length > 2 && /^(junior|senior)$/.test(allWords(words[words.length - 1]).join('')) ? words.slice(0, -1) : words);
 /** A recorded name's own words: nothing in brackets, no "Jr", "III" or word with a digit. */
-const comparedWords = (name: string) => withoutLongSuffix(allWords(name.replace(/\([^)]*\)/g, ' '))
-  .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word)));
+const comparedWords = (name: string) => allWords(name.replace(/\([^)]*\)/g, ' '))
+  .filter((word) => !SUFFIXES.has(word) && !/\p{N}/u.test(word));
 
 /** One letter of a script with capitals. One Han character can be a whole surname, so it is not one. */
 const isInitial = (word: string) => Array.from(word).length === 1 && word.toUpperCase() !== word;
@@ -40,15 +41,20 @@ const isInitial = (word: string) => Array.from(word).length === 1 && word.toUppe
  * are not the two names, a last word that is one letter ("Malcolm X", "Rowan
  * Sampleton V"), or a letter with no plain form typed as one ("\u00F8" as "o").
  *
- * "Senior" or "Junior" after two other names is always read as a suffix. So the
- * last name in "Mary Ann Senior" is not caught and "Mary Ann S." is refused, and
- * "Sampleton Kay, Junior" is read as first name Sampleton.
+ * "Senior" or "Junior" after two other names is refused on both readings, so
+ * "Mary Ann S." for "Mary Ann Senior" is refused as well: staff can confirm
+ * "Mary S.". "Sampleton Kay, Junior" is read as first name Sampleton.
  */
 export function givesWholeRecordedName(typed: string, fullName: string): boolean {
-  const recorded = comparedWords(fullName);
-  if (recorded.length === 0) return false;
+  const words = comparedWords(fullName);
   const said = allWords(typed).join('');
   const reversed = /[,@]/.test(fullName);
+  return [withoutLongSuffix(words), words].some((recorded) => holdsWholeName(said, recorded, reversed));
+}
+
+/** givesWholeRecordedName for one reading of the record; `said` is the typed words joined. */
+function holdsWholeName(said: string, recorded: string[], reversed: boolean): boolean {
+  if (recorded.length === 0) return false;
   const [first, last] = [recorded[0], recorded[reversed ? 1 : recorded.length - 1]];
   if (recorded.length === 1) return said.includes(first);
   if (!reversed && isInitial(last)) return false;
@@ -101,7 +107,8 @@ export function showsLastName(typed: string, fullName: string): boolean {
   const wordsOf = (text: string) => text.replace(/\([^)]*\)/g, ' ').split(/[\s,]+/).filter(isOwnWord);
   const [beforeComma, ...rest] = fullName.split(',');
   const before = wordsOf(beforeComma);
-  const own = withoutLongSuffix([...before, ...wordsOf(rest.join(' '))]);
+  const all = [...before, ...wordsOf(rest.join(' '))];
+  const own = withoutLongSuffix(all);
   const after = own.slice(before.length);
   let lastName: string[];
   let firstName: string | undefined;
@@ -114,6 +121,8 @@ export function showsLastName(typed: string, fullName: string): boolean {
     lastName = own.slice(1).slice(-1);
     [firstName] = own;
   }
+  // The dropped "Junior" or "Senior" may be the last name itself.
+  lastName = [...lastName, ...all.slice(own.length)];
   const allowed = new Set(firstName ? comparedForms(firstName) : []);
   const refused = new Set(lastName.flatMap(comparedForms).filter((form) => !allowed.has(form)));
   return typed.split(/\s+/).flatMap(comparedForms).some((form) => refused.has(form));
