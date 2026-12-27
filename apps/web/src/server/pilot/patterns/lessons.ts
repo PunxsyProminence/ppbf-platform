@@ -304,45 +304,44 @@ function seriesObserverBlockers(
   return blockers;
 }
 
-/** Noon at the gym, in formatGymClock24's form. */
-const GYM_NOON = '12:00:00';
+/** A gym clock time ("HH:MM:SS") as seconds since midnight. */
+const clockSeconds = (clock: string): number => clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 
-/**
- * TIMING-3 rule (b): each clock time after the lesson is within those before
- * it, from the earliest to the latest, both included. Takes formatGymClock24's
- * 24-hour, zero-padded "HH:MM:SS", so text order is time order. `unit` is how
- * finely two times are told apart: by the minute, the seconds are dropped.
- */
-function withinBaselineClockTimes(before: readonly string[], after: readonly string[], unit: 'second' | 'minute'): boolean {
-  const cut = (clock: string) => (unit === 'minute' ? clock.slice(0, 'HH:MM'.length) : clock);
-  const inOrder = before.map(cut).sort();
-  const [earliest, latest] = [inOrder[0], inOrder[inOrder.length - 1]];
-  return after.map(cut).every((clock) => clock >= earliest && clock <= latest);
+/** Noon at the gym. */
+const GYM_NOON = clockSeconds('12:00:00');
+
+/** TIMING-4 rule (b2): each side's median clock time is within the other side's, from the earliest to the latest, both included. */
+function mediansWithinEachOther(before: readonly number[], after: readonly number[]): boolean {
+  const medianWithin = (of: readonly number[], other: readonly number[]): boolean => {
+    const inOrder = [...of].sort((left, right) => left - right);
+    // For an even count, the mean of the two middle values, not rounded.
+    const median = (inOrder[Math.floor((inOrder.length - 1) / 2)] + inOrder[Math.floor(inOrder.length / 2)]) / 2;
+    return median >= Math.min(...other) && median <= Math.max(...other);
+  };
+  return medianWithin(after, before) && medianWithin(before, after);
 }
 
 /**
- * The same time of day before and after, or the lesson abstains (TIMING-3, App
- * Overwatch, #3013 comment 8121569981; docs/current/SHADOW_LESSON_BAR_V2.md
- * section 6). By the gym's clock, on every reading in the two series:
- *   (a) all of them are before noon, or none is; and
- *   (b) each one after the lesson is within the clock times of those before it
- *       (withinBaselineClockTimes), to the second, the finest formatGymClock24 gives.
+ * The same time of day before and after, or the lesson abstains (TIMING-4, App
+ * Overwatch, #3013 comment 8122053666; docs/current/SHADOW_LESSON_BAR_V2.md
+ * section 6). By the gym's clock, to the second, on every reading in the two
+ * series: all of them are before noon, or none is; and mediansWithinEachOther.
  */
 function seriesTimingBlockers(
   before: readonly BehaviourObservation[],
   after: readonly BehaviourObservation[],
 ): LessonReasonCode[] {
   /** Null when there is no reading, or when any one's time cannot be read. */
-  const clocksOf = (readings: readonly BehaviourObservation[]): string[] | null => {
+  const clocksOf = (readings: readonly BehaviourObservation[]): number[] | null => {
     const clocks = readings.flatMap((reading) => formatGymClock24(reading.observedAt, { seconds: true }) ?? []);
-    return clocks.length > 0 && clocks.length === readings.length ? clocks : null;
+    return clocks.length > 0 && clocks.length === readings.length ? clocks.map(clockSeconds) : null;
   };
   const clocksBefore = clocksOf(before);
   const clocksAfter = clocksOf(after);
   if (!clocksBefore || !clocksAfter) return ['SERIES_TIMING_UNDEFINED'];
 
   const sameHalfOfDay = new Set([...clocksBefore, ...clocksAfter].map((clock) => clock < GYM_NOON)).size === 1;
-  return sameHalfOfDay && withinBaselineClockTimes(clocksBefore, clocksAfter, 'second') ? [] : ['SERIES_TIMING_DIFFERS'];
+  return sameHalfOfDay && mediansWithinEachOther(clocksBefore, clocksAfter) ? [] : ['SERIES_TIMING_DIFFERS'];
 }
 
 function isImprovement(observation: BehaviourObservation): boolean {

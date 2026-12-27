@@ -135,7 +135,7 @@ export function convertLessonBarWith(
 
   // The engine requires a recorded delivery unconditionally; a bar that waives it cannot be honoured.
   if (bar.requireDeliveryRecorded !== true) reasons.push('DELIVERY_RECORD_CANNOT_BE_WAIVED');
-  // So is the check that the same coaches recorded before and after (lessons.ts).
+  // So is the check that the same coaches recorded before and after, at the same time of day (lessons.ts).
   if (bar.requireSameObserversAndTiming !== true) reasons.push('SAME_OBSERVERS_CANNOT_BE_WAIVED');
   // A retention count rests on likely_worked's delayed probe (design 3b). barFor
   // has already refused a stronger label that drops the probe a weaker one needs,

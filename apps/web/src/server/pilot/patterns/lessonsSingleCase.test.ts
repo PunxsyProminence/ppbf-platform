@@ -829,7 +829,7 @@ describe('the same coaches before and after (SHADOW_LESSON_BAR_V2.md section 6, 
   });
 });
 
-describe('the same time of day before and after (TIMING-3; SHADOW_LESSON_BAR_V2.md section 6)', () => {
+describe('the same time of day before and after (TIMING-4; SHADOW_LESSON_BAR_V2.md section 6)', () => {
   const compare = (pre: readonly BehaviourObservation[], post: readonly BehaviourObservation[], startedAt = STARTED_AT) => evaluateValidatedAthleteLesson({
     organizationId: ORG, athleteId: ATHLETE, behaviourKey: BEHAVIOUR, patternState: 'ESTABLISHED_IN_CONTEXT',
     intervention: { ...intervention, startedAt }, outcome, preObservations: pre, postObservations: post, policy, asOf: AS_OF,
@@ -844,17 +844,38 @@ describe('the same time of day before and after (TIMING-3; SHADOW_LESSON_BAR_V2.
   const after = (...clocks: string[]) => at(postObservations, ...clocks);
   const DIFFERS = ['SERIES_TIMING_DIFFERS'];
 
-  test('inside the baseline\'s clock times, both ends included, the lesson is eligible', () => {
-    const result = compare(before('18:00:00', '18:55:00'), after('18:00:00', '18:55:00', '18:30:00'));
+  test('the same class time on both sides: the lesson is eligible, though one reading is outside the baseline\'s times', () => {
+    const result = compare(before('18:00:00', '18:55:00'), after('18:00:00', '18:30:00', '18:59:00'));
     expect(result.blockers).toEqual([]);
     expect(result.eligible).toBe(true);
   });
 
+  // Before: 18:00 to 18:55. The middle one of the five later times is their median.
   test.each([
-    ['one second before the earliest', '17:59:59'],
-    ['one second after the latest', '18:55:01'],
-  ])('a single reading %s blocks', (_label, clock) => {
-    expect(compare(before('18:00:00', '18:55:00'), after('18:30:00', '18:30:00', clock)).blockers).toEqual(DIFFERS);
+    ['at the baseline\'s earliest', ['17:50:00', '17:50:00', '18:00:00', '18:40:00', '18:40:00'], []],
+    ['a second before it', ['17:50:00', '17:50:00', '17:59:59', '18:40:00', '18:40:00'], DIFFERS],
+    ['at the baseline\'s latest', ['18:20:00', '18:20:00', '18:55:00', '18:59:00', '18:59:00'], []],
+    ['a second after it', ['18:20:00', '18:20:00', '18:55:01', '18:59:00', '18:59:00'], DIFFERS],
+  ])('the later readings\' median, %s', (_label, clocks, blockers) => {
+    expect(compare(before('18:00:00', '18:55:00'), after(...clocks)).blockers).toEqual(blockers);
+  });
+
+  // Before: 18:00 to 18:55 with a median of 18:30.
+  test.each([
+    ['at the later readings\' earliest', ['18:30:00', '18:40:00', '18:45:00', '18:50:00', '18:55:00'], []],
+    ['a second before it', ['18:30:01', '18:40:00', '18:45:00', '18:50:00', '18:55:00'], DIFFERS],
+    ['at the later readings\' latest', ['18:05:00', '18:10:00', '18:15:00', '18:20:00', '18:30:00'], []],
+    ['a second after it', ['18:05:00', '18:10:00', '18:15:00', '18:20:00', '18:29:59'], DIFFERS],
+  ])('the baseline\'s median, %s', (_label, clocks, blockers) => {
+    expect(compare(before('18:00:00', '18:30:00', '18:30:00', '18:55:00'), after(...clocks)).blockers).toEqual(blockers);
+  });
+
+  test('an even count\'s median is the mean of the two middle times, not rounded', () => {
+    // Ten readings at each of two times a second apart: the median is half a second past the first.
+    const pair = before('18:00:00', '18:00:01');
+    expect(compare(pair, after('18:00:00')).blockers).toEqual(DIFFERS);
+    expect(compare(pair, after('18:00:01')).blockers).toEqual(DIFFERS);
+    expect(compare(pair, after('18:00:00', '18:00:01')).blockers).toEqual([]);
   });
 
   test('the same half of the day is not enough: 12:15 before and 20:00 after differ', () => {
@@ -862,27 +883,31 @@ describe('the same time of day before and after (TIMING-3; SHADOW_LESSON_BAR_V2.
   });
 
   test('the start of class before and the end of it after differ', () => {
-    expect(compare(before('18:00:00', '18:10:00'), after('18:50:00')).blockers).toEqual(DIFFERS);
+    expect(compare(before('18:00:00', '18:10:00'), after('18:50:00', '18:59:00')).blockers).toEqual(DIFFERS);
   });
 
-  test('a morning and evening mix blocks, even with every later reading inside the baseline\'s clock times', () => {
-    expect(compare(before('09:00:00', '19:00:00'), after('18:00:00')).blockers).toEqual(DIFFERS);
+  test('a morning and evening mix blocks, even when each median is within the other side\'s times', () => {
     expect(compare(before('09:00:00', '19:00:00'), after('09:30:00', '18:00:00')).blockers).toEqual(DIFFERS);
   });
 
   test('noon belongs to the afternoon', () => {
-    expect(compare(before('12:00:00', '13:00:00'), after('12:30:00')).blockers).toEqual([]);
-    expect(compare(before('11:59:59', '13:00:00'), after('12:30:00')).blockers).toEqual(DIFFERS);
-    expect(compare(before('11:00:00', '11:59:59'), after('11:30:00')).blockers).toEqual([]);
+    const later = after('12:15:00', '12:45:00');
+    expect(compare(before('12:00:00', '13:00:00'), later).blockers).toEqual([]);
+    expect(compare(before('11:59:59', '13:00:00'), later).blockers).toEqual(DIFFERS);
+    expect(compare(before('11:00:00', '11:59:59'), after('11:15:00', '11:45:00')).blockers).toEqual([]);
   });
 
-  test('every reading counts, not only the first of its session', () => {
-    // All four readings of a baseline session share one session id; the last alone sets the latest clock time.
+  test('every reading counts: all of a session\'s, and both of an attempt read twice', () => {
+    // Four readings in each session before the lesson. The median of all of them is 18:15; of each session's first, 18:00.
     const spread = before('18:00:00', '18:10:00', '18:20:00', '18:50:00');
-    expect(compare(spread, after('18:50:00')).blockers).toEqual([]);
-    // And one late reading in an otherwise matching session after the lesson blocks.
-    const late = { ...after('18:30:00')[0], observationId: 'post-late', observedAt: '2026-06-18T22:51:00.000Z' };
-    expect(compare(spread, [...after('18:30:00'), late]).blockers).toEqual(DIFFERS);
+    expect(compare(spread, after('18:15:00')).blockers).toEqual([]);
+    // After it, each attempt is read again twice, late. Merged to one reading each, they would still match.
+    const once = after('18:15:00').map((reading) => ({ ...reading, opportunityKey: `rep-${reading.observationId}` }));
+    const again = ['b', 'c'].flatMap((copy) => once.map((reading) => ({
+      ...reading, observationId: `${reading.observationId}-${copy}`, observedAt: reading.observedAt.replace('T22:15', 'T22:55'),
+    })));
+    expect(compare(spread, once).blockers).toEqual([]);
+    expect(compare(spread, [...once, ...again]).blockers).toEqual(DIFFERS);
   });
 
   test('the clock is the gym\'s, not UTC: 18:00 in winter time and 18:00 in summer time are the same time of day', () => {
