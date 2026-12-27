@@ -1217,3 +1217,181 @@ describe('with both bars in force', () => {
     expect(await count('select count(*)::int as n from pilot.knowledge_ladder_supersessions where organization_id = $1', [ORG])).toBe(0);
   });
 });
+
+// ── Golden file for the simulation lane (research/sim/ppbf_sim/ladder.py) ──
+// What the writer saves and what the reader says of it, step by step in a made-up gym, written here by the real code on real
+// PostgreSQL, so the Python copy is held to both. Regenerate after a deliberate change to either:
+//   PPBF_WRITE_GOLDEN=1 npm run test:migrations:knowledge-ladder-writer
+// then run `python3 -m pytest research/sim` and commit both.
+describe('golden steps for the simulation lane', () => {
+  const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/ladder.json');
+  const GYM = 'fake-gym-ladder';
+  const LOW_GUARD = 'fake_low_guard';
+  const FIELDS = ['id', 'athlete', 'behaviour', 'session', 'context', 'key', 'at', 'coach', 'shown', 'supersedes'] as const;
+  interface Tap { session?: string; athlete?: string; behaviour?: string; context?: string; key?: string; coach?: string; shown?: boolean; supersedes?: 'last' }
+  interface Step {
+    id: string; covers: string;
+    /** Changed before anything is written: bars ratified or retired, reports added, a fork. */
+    ratify?: ('pattern_formation' | 'observer_calibration')[]; retire?: 'pattern_formation' | 'observer_calibration';
+    taps?: [day: string, tap: Tap][]; fork?: boolean;
+    write?: { athlete: string; behaviour?: string; asOf: string };
+  }
+  const endOf = (day: string) => new Date(Date.parse(`${day}T03:59:59.999Z`) + 86_400_000).toISOString(); // the gym day's end, EDT
+  const contexts = ['context:pads', 'context:sparring', 'context:bag'];
+  const own = (days: string[], coach: string): [string, Tap][] => days.map((day, i) => [day, { coach, context: contexts[i % 3] }]);
+  // Attempts both coaches read, five a day, a third of them misses: they calibrate the pair and keep its double-coded share up.
+  const shared = (from: number, n: number, first: number): [string, Tap][] => Array.from({ length: n }, (_, i) => ['fake-coach-1', 'fake-coach-2']
+    .map((coach): [string, Tap] => [`2026-05-${String(first + Math.floor(i / 5)).padStart(2, '0')}`, { athlete: 'fake-a9', key: String(from + i), coach, shown: i % 3 !== 0 }])).flat();
+  const A1 = (asOf: string) => ({ athlete: 'fake-a1', asOf });
+
+  const STEPS: Step[] = [
+    { id: 'no-bar', covers: 'no pattern bar: nothing is evaluated', write: A1(endOf('2026-05-01')) },
+    { id: 'no-readings', covers: 'a bar and no report: nothing is saved', ratify: ['pattern_formation'], write: A1(endOf('2026-05-01')) },
+    { id: 'first', covers: 'the first report is saved with no tier; no calibration bar is a reason of its own', taps: own(['2026-05-01'], 'fake-coach-1'), write: A1(endOf('2026-05-01')) },
+    { id: 'unchanged', covers: 'the next day finds the same standing: nothing is saved', write: A1(endOf('2026-05-02')) },
+    { id: 'calibration-bar', covers: 'the same reports under a new calibration bar are another standing', ratify: ['observer_calibration'], write: A1(endOf('2026-05-02')) },
+    { id: 'emerging', covers: 'a calibrated coach and five chances', taps: [...shared(0, 40, 3), ...own(['2026-05-05', '2026-05-09', '2026-05-13', '2026-05-17'], 'fake-coach-1')], write: A1(endOf('2026-05-17')) },
+    { id: 'teammate', covers: 'a teammate\'s report that changes nothing of this standing saves nothing', taps: shared(40, 1, 18), write: A1(endOf('2026-05-18')) },
+    { id: 'established', covers: 'established under both bars counts', taps: [...own(['2026-05-21', '2026-05-30'], 'fake-coach-1'), ...own(['2026-05-06', '2026-05-10', '2026-05-14', '2026-05-18', '2026-05-22'], 'fake-coach-2')], write: A1(endOf('2026-05-30')) },
+    { id: 'same-tier', covers: 'one more report at the same tier replaces the snapshot', taps: own(['2026-05-31'], 'fake-coach-2'), write: A1(endOf('2026-05-31')) },
+    { id: 'earlier-point', covers: 'an earlier review point never replaces a later one', write: A1(endOf('2026-05-20')) },
+    { id: 'revised', covers: 'a revision takes the place of its report', taps: [['2026-05-31', { supersedes: 'last', coach: 'fake-coach-2', context: 'context:pads' }]], write: A1(endOf('2026-05-31')) },
+    { id: 'other-subjects', covers: 'another athlete has a ladder of its own', write: { athlete: 'fake-a9', asOf: endOf('2026-05-31') } },
+    { id: 'other-behaviour', covers: 'and so has another behaviour', taps: [['2026-05-31', { behaviour: 'fake_square_feet', coach: 'fake-coach-1' }]], write: { athlete: 'fake-a1', behaviour: 'fake_square_feet', asOf: endOf('2026-05-31') } },
+    { id: 'fork', covers: 'two current snapshots: the older one no longer counts', fork: true },
+    { id: 'fork-closed', covers: 'the next write replaces both, though the standing is the same', write: A1(endOf('2026-05-31')) },
+    { id: 'new-pattern-bar', covers: 'a snapshot under a replaced pattern bar stops counting before anything is written', ratify: ['pattern_formation'] },
+    { id: 'saved-under-it', covers: 'and counts again once saved under the new one', write: A1(endOf('2026-06-01')) },
+    { id: 'lapsed', covers: 'two misses in a row: established lapses to pattern', taps: [['2026-06-02', { coach: 'fake-coach-1', shown: false }], ['2026-06-03', { coach: 'fake-coach-1', shown: false }]], write: A1(endOf('2026-06-03')) },
+    { id: 'calibration-retired', covers: 'the calibration bar goes: a second reason, before anything is written', retire: 'observer_calibration' },
+    { id: 'without-it', covers: 'and nothing counts towards a tier without it', write: A1(endOf('2026-06-03')) },
+    { id: 'calibration-back', covers: 'a new calibration bar brings the tier back', ratify: ['observer_calibration'], write: A1(endOf('2026-06-03')) },
+    { id: 'disputed', covers: 'two calibrated coaches read one attempt differently: listed as disputed', taps: [['2026-06-04', { key: '90', coach: 'fake-coach-1' }], ['2026-06-04', { key: '90', coach: 'fake-coach-2', shown: false }]], write: A1(endOf('2026-06-04')) },
+    { id: 'held', covers: 'a coach with no calibrated partner dissents from a calibrated one: listed apart from the dispute, and held', taps: [['2026-06-05', { key: '91', coach: 'fake-coach-1' }], ['2026-06-05', { key: '91', coach: 'fake-coach-3', shown: false }]], write: A1(endOf('2026-06-05')) },
+    { id: 'time-alone', covers: 'no new report, but the reports have aged out of the window: another standing', write: A1(endOf('2026-09-30')) },
+    { id: 'one-report', covers: 'an athlete with one report', taps: [['2026-05-04', { athlete: 'fake-a2', coach: 'fake-coach-1' }]], write: { athlete: 'fake-a2', asOf: endOf('2026-05-31') } },
+    { id: 'none-left', covers: 'a revision dated after the review point, which the report writer never makes, takes it out: a snapshot with no reports replaces it', taps: [['2026-06-10', { athlete: 'fake-a2', session: 'day:2026-05-04', supersedes: 'last', coach: 'fake-coach-1' }]], write: { athlete: 'fake-a2', asOf: endOf('2026-05-31') } },
+    { id: 'still-none', covers: 'and is then unchanged, not "no readings"', write: { athlete: 'fake-a2', asOf: endOf('2026-06-01') } },
+  ];
+
+  test('the committed golden file is what the writer saves and the reader answers', async () => {
+    const reader = await import('./knowledgeLadderReader');
+    const observations = await import('./behaviourObservations');
+    await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fake Gym', 'active')`, [GYM]);
+    for (const [accountId, role] of [['fake-coach-1', 'coach'], ['fake-coach-2', 'coach'], ['fake-coach-3', 'coach'], ['fake-office', 'organization_admin']]) {
+      await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`, [accountId, role, GYM]);
+      await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`, [accountId, GYM, role]);
+    }
+    for (const athleteId of ['fake-a1', 'fake-a2', 'fake-a9']) {
+      await db.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, $2, '2000-01-01', '75', 'active', 'contact', true, 'fake-coach-1', now(), now())`, [GYM, athleteId]);
+    }
+    for (const key of [LOW_GUARD, 'fake_square_feet']) {
+      await db.query(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Fake behaviour', 'SK-JAB-01', 'fake-coach-1')`, [GYM, key]);
+    }
+
+    // The database's own ids are random: a policy is named by its kind and version, a snapshot by its place in the ladder.
+    const policyName = new Map<string, string>();
+    const named = (id: string | null, version: number | null) => (id === null ? null : { policyId: policyName.get(id), version });
+    let made = 0;
+    let lastId = '';
+    const episode = (n: number) => `ep:00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const addTap = async (day: string, tap: Tap) => {
+      made += 1;
+      const id = `00000000-0000-4000-8000-${String(made).padStart(12, '0')}`;
+      await db.query(
+        `insert into pilot.behaviour_observations
+           (organization_id, observation_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
+            attribution_target, attribution_certainty, source_type, source_quality, interpretation, observer_account_id, author_role, observed_at, supersedes_observation_id)
+         values ($1, $2, $3, $4, $5, $6, $7, 'controlled', $8, 'athlete', 'probable', 'coach_tag', 'moderate', 'human_observed', $9, 'coach', $10, $11)`,
+        [GYM, id, tap.athlete ?? 'fake-a1', tap.behaviour ?? LOW_GUARD, tap.key === undefined ? episode(tap.supersedes ? made - 1 : made) : episode(1000 + Number(tap.key)), tap.session ?? `day:${day}`, tap.context ?? 'context:pads',
+          tap.shown === false ? 'counterexample' : 'occurrence', tap.coach, `${day}T22:00:00.000Z`, tap.supersedes ? lastId : null],
+      );
+      lastId = id;
+    };
+    const snapshotRows = async () => (await db.query(
+      `select s.*, (select max(y.ladder_sequence) from pilot.knowledge_ladder_supersessions x join pilot.knowledge_ladder_snapshots y
+                      on y.organization_id = x.organization_id and y.snapshot_id = x.superseding_snapshot_id
+                     where x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id) as replaced_by
+         from pilot.knowledge_ladder_snapshots s where s.organization_id = $1 order by s.ladder_sequence`, [GYM])).rows;
+
+    let known: string[] = [];
+    const cases: unknown[] = [];
+    for (const step of STEPS) {
+      for (const kind of step.ratify ?? []) {
+        const row = await policies.ratifyLearningPolicy({
+          organizationId: GYM, kind, parameters: kind === 'pattern_formation' ? APPROVED_PATTERN_FORMATION_V1 : APPROVED_OBSERVER_CALIBRATION_V1,
+          citations: APPROVED_CITATIONS_V1[kind], ratifiedByAccountId: 'fake-office', ratifiedByRole: 'organization_admin',
+        });
+        policyName.set(row.policy_id, `${kind}-${row.version}`);
+      }
+      if (step.retire) await db.query(`update pilot.learning_policies set status = 'superseded' where organization_id = $1 and policy_kind = $2 and status = 'active'`, [GYM, step.retire]);
+      for (const [day, tap] of step.taps ?? []) await addTap(day, tap);
+      if (step.fork) {
+        // Written past the writer, which cannot make one: a copy of the athlete's current snapshot beside it.
+        await db.query(
+          `insert into pilot.knowledge_ladder_snapshots (organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version, calibration_policy_id,
+             calibration_policy_version, evidence_cutoff, algorithm_version, admitted_observation_ids, tier, evaluation)
+           select organization_id, athlete_id, behaviour_key, policy_kind, policy_id, policy_version, calibration_policy_id, calibration_policy_version,
+                  evidence_cutoff, algorithm_version, admitted_observation_ids, tier, evaluation
+             from pilot.knowledge_ladder_snapshots where organization_id = $1 and athlete_id = 'fake-a1' and behaviour_key = $2 order by ladder_sequence desc limit 1`,
+          [GYM, LOW_GUARD]);
+      }
+      // The reports as the app's own read returns them, told as what came and went since the step before.
+      const client = await connect();
+      const rows = [
+        ...await observations.readBehaviourReadingsForEvaluation(client as never, GYM, LOW_GUARD),
+        ...await observations.readBehaviourReadingsForEvaluation(client as never, GYM, 'fake_square_feet'),
+      ];
+      await client.end();
+      const ids = rows.map((row) => row.observation_id);
+      const added = rows.filter((row) => !known.includes(row.observation_id)).map((row) => [
+        row.observation_id, row.athlete_id, row.behaviour_key, row.session_key, row.task_context_key, row.episode_id, new Date(row.observed_at).toISOString(),
+        row.observer_account_id, row.polarity === 'occurrence', row.supersedes_observation_id]);
+      const gone = known.filter((id) => !ids.includes(id));
+      known = ids;
+      const bars = (await db.query<{ policy_id: string; status: string }>('select policy_id, status from pilot.learning_policies where organization_id = $1 order by policy_kind, version', [GYM]))
+        .rows.map((row) => [policyName.get(row.policy_id), row.status]);
+
+      const asked = step.write ? { behaviour: LOW_GUARD, ...step.write } : null;
+      const answer = asked
+        ? await writer.writePatternSnapshots({ organizationId: GYM, athleteId: asked.athlete, behaviourKeys: [asked.behaviour], asOf: asked.asOf }, { env: ON }) : null;
+      const stored = await snapshotRows();
+      const place = new Map(stored.map((row, index) => [String(row.ladder_sequence), index + 1]));
+      const states = (await reader.readKnowledgeLadderStates({ organizationId: GYM, role: 'coach' })).items;
+      cases.push({
+        id: step.id, covers: step.covers,
+        input: { bars, added, gone, fork: step.fork ?? false, write: asked },
+        expected: {
+          write: answer && (answer.notEvaluated ? { notEvaluated: answer.notEvaluated } : { outcome: answer.writes[0].outcome, superseded: answer.writes[0].superseded }),
+          replacedBy: stored.map((row) => (row.replaced_by === null ? null : place.get(String(row.replaced_by)))),
+          newest: stored.length === 0 ? null : (({ policy_id, policy_version, calibration_policy_id, calibration_policy_version, admitted_observation_ids, tier, evaluation, evidence_cutoff }) => ({
+            asOf: new Date(evidence_cutoff).toISOString(), patternBar: named(policy_id, policy_version), calibrationBar: named(calibration_policy_id, calibration_policy_version),
+            admittedObservationIds: admitted_observation_ids, tier, evaluation,
+          }))(stored[stored.length - 1]),
+          states: states.map((state) => ({
+            sequence: stored.findIndex((row) => row.snapshot_id === state.snapshot_id) + 1, athleteId: state.athlete_id, behaviourKey: state.behaviour_key,
+            tier: state.tier, counted: state.counted, reasons: state.reasons,
+          })),
+        },
+      });
+    }
+
+    const head = {
+      schema: 1,
+      sources: ['apps/web/src/server/pilot/knowledgeLadderWriter.ts', 'apps/web/src/server/pilot/knowledgeLadderReader.ts',
+        'infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql'],
+      generatedBy: 'apps/web/src/server/pilot/knowledgeLadderWriter.pg.test.ts',
+      note: 'Synthetic parity fixtures: made-up reports, saved and read by the real code. Steps run in order on one ladder. The bars are the approved v1 ones; ratifying them here ratifies nothing.',
+      tolerance: { relative: 0, absolute: 0 },
+      gym: GYM, readingFields: FIELDS,
+      parameters: { pattern_formation: APPROVED_PATTERN_FORMATION_V1, observer_calibration: APPROVED_OBSERVER_CALIBRATION_V1 },
+    };
+    const text = `${JSON.stringify(head, null, 1).slice(0, -2)},\n "steps": [\n${cases.map((entry) => `  ${JSON.stringify(entry)}`).join(',\n')}\n ]\n}\n`;
+    const committed = fs.existsSync(GOLDEN_FILE) ? fs.readFileSync(GOLDEN_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
+    // Read before anything is written, and never written in CI, as readersGolden.test.ts does.
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) fs.writeFileSync(GOLDEN_FILE, text);
+    else expect(committed).toBe(text);
+  });
+});
