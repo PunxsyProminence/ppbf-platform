@@ -65,14 +65,15 @@ const NUMERIC: ReadonlyArray<readonly [string, ReadonlyArray<readonly unknown[]>
   ['logBeta', [[1, 1], [2, 3], [0.2, 0.8], [40.5, 9.5]]],
   ['regularizedIncompleteBeta', [
     [2, 3, 0], [2, 3, 1], [2, 3, 0.5], [3, 2, 0.5], [1.5, 4.5, 0.42], [0.2, 0.8, 0.01], [0.2, 0.8, 0.999],
-    // (a + 1) / (a + b + 2) is exactly 0.5 here: at it the other side of the symmetry is used, just below it is not.
-    [3, 3, 0.5], [3, 3, 0.4999999999999999], [250, 750, 0.24], [5000, 5000, 0.51],
+    // The sides of (a + 1) / (a + b + 2), where the symmetry takes over.
+    [3, 3, 0.5], [3, 3, 0.49], [60, 180, 0.24], [60, 180, 0.26],
     [0, 1, 0.5], [1, 0, 0.5], [1, 1, -0.1], [1, 1, 1.1],
-    [5e8, 5e8, 0.5],
+    // The last of the 300 steps, and one more than the app takes.
+    [190000, 190000, 0.5], [183500, 183500, 0.5],
   ]],
   ['betaQuantile', [[2, 3, 0], [2, 3, 1], [2, 3, 0.05], [2, 3, 0.95], [0.2, 0.8, 0.05], [0.2, 0.8, 0.5], [60, 40, 0.975], [2, 3, -0.1], [2, 3, 1.1]]],
-  ['betaCredibleInterval', [[1, 1, 0.9], [2, 3, 0.8], [0.5, 12.5, 0.95], [1000, 3000, 0.9], [2, 3, 0], [2, 3, 1]]],
-  ['betaTailAbove', [[2, 3, 0.2], [30, 2, 0.2], [1, 40, 0.5], [2, 3, 0], [2, 3, 1]]],
+  ['betaCredibleInterval', [[1, 1, 0.9], [2, 3, 0.8], [0.5, 12.5, 0.95], [100, 300, 0.9], [2, 3, 0], [2, 3, 1]]],
+  ['betaTailAbove', [[2, 3, 0.2], [30, 2, 0.2], [1, 40, 0.05], [2, 3, 0], [2, 3, 1]]],
 ];
 
 const EVEN = { nullRate: 0.25, alternativeRate: 0.5, falsePromotionRate: 0.25, missedPatternRate: 0.5 };
@@ -98,7 +99,9 @@ const ASSESSED: ReadonlyArray<readonly [string, number, number, Change, string]>
   ['just-too-wide', 0, 0, { recurrencePrior: { priorOccurrences: 1, priorNonOccurrences: 1 }, posteriorWidth: { maximumCredibleWidth: FLAT_WIDTH - 1e-6 } }, 'continue_observing'],
   ['exactly-as-wide-as-allowed', 0, 0, { recurrencePrior: { priorOccurrences: 1, priorNonOccurrences: 1 }, posteriorWidth: { maximumCredibleWidth: FLAT_WIDTH } }, 'continue_observing'],
   ['tiny-prior', 6, 6, { recurrencePrior: { priorOccurrences: 0.001, priorNonOccurrences: 0.003 } }, 'promote'],
-  ['heavy-prior', 6, 6, { recurrencePrior: { priorOccurrences: 2500, priorNonOccurrences: 7500 } }, 'promote'],
+  ['heavy-prior', 6, 6, { recurrencePrior: { priorOccurrences: 100, priorNonOccurrences: 300 } }, 'promote'],
+  // So small a prior that logGamma divides by zero: the app answers with an interval of no width.
+  ['vanishing-prior', 5, 0, { recurrencePrior: { priorOccurrences: 5e-17 } }, 'reject'],
   ['smallest-allowed-values', 3, 1, { stratifiedAttribution: { minimumStratumSize: 1 }, drift: { ewmaLambda: 1, cusumSlack: 0, minimumHistorySessions: 2 } }, 'continue_observing'],
 ];
 
@@ -135,7 +138,7 @@ const REFUSED: ReadonlyArray<readonly [string, Change, string, unknown?, unknown
   ['zero-threshold', { drift: { cusumThreshold: 0 } }, 'drift.cusumThreshold'],
   ['one-session', { drift: { minimumHistorySessions: 1 } }, 'drift.minimumHistorySessions'],
   ['half-a-session', { drift: { minimumHistorySessions: 2.5 } }, 'drift.minimumHistorySessions'],
-  ['policy-before-counts', { policyVersion: '' }, 'Pattern inference policy requires a policyVersion', -1, 0],
+  ['policy-before-counts', { drift: { minimumHistorySessions: 1 } }, 'drift.minimumHistorySessions', -1, 0],
   ['negative-trials', {}, 'assessRecurrence requires a non-negative integer trial', -1, 0],
   ['half-a-trial', {}, 'assessRecurrence requires a non-negative integer trial', 2.5, 1],
   ['no-trial-count', {}, 'assessRecurrence requires a non-negative integer trial', null, 0],
@@ -143,6 +146,21 @@ const REFUSED: ReadonlyArray<readonly [string, Change, string, unknown?, unknown
   ['half-a-hit', {}, 'assessRecurrence requires 0 <= occurrences', 3, 0.5],
   ['more-hits-than-trials', {}, 'assessRecurrence requires 0 <= occurrences', 3, 4],
 ];
+
+/** One fault for each check, in the order the checks run. Each is also tried together with the next: the first speaks. */
+const IN_ORDER = [
+  'no-version', 'no-ratifier', 'bad-date', 'zero-prior-hits', 'zero-false-promotion', 'equal-rates', 'errors-sum-to-one',
+  'mass-one', 'width-one', 'zero-concentration', 'zero-stratum', 'zero-lambda', 'negative-slack', 'zero-threshold', 'one-session',
+];
+const TWO_FAULTS = IN_ORDER.slice(1).map((second, index): readonly [string, Change, string] => {
+  const [a, b] = [IN_ORDER[index], second].map((id) => REFUSED.find((r) => r[0] === id)!);
+  const change: Record<string, unknown> = { ...a[1] };
+  for (const [key, value] of Object.entries(b[1]!)) {
+    change[key] = value && typeof value === 'object' ? { ...(change[key] as object), ...value } : value;
+  }
+  return [`${a[0]}, then ${b[0]}`, change, a[2]];
+});
+const ALL_REFUSED = [...REFUSED, ...TWO_FAULTS];
 
 /** The gym priors and record lengths run (e) plans to use: K = 1 to 50, gym rate 0.2 to 0.8, 5 and 20 chances. */
 const GRID: GoldenCase[] = [1, 2, 5, 10, 20, 50].flatMap((k) => [0.2, 0.5, 0.8].flatMap((rate) => [5, 20].flatMap(
@@ -154,7 +172,7 @@ const GRID: GoldenCase[] = [1, 2, 5, 10, 20, 50].flatMap((k) => [0.2, 0.5, 0.8].
 const CASES: GoldenCase[] = [
   ...NUMERIC.flatMap(([fn, list]) => list.map((args) => ({ id: `${fn}(${args.join(', ')})`, fn, args: [...args] }))),
   ...ASSESSED.map(([id, trials, occurrences, change]) => ({ id, fn: 'assessRecurrence', trials, occurrences, change })),
-  ...REFUSED.map(([id, change, , trials = 4, occurrences = 2]) => ({ id, fn: 'assessRecurrence', trials, occurrences, change })),
+  ...ALL_REFUSED.map(([id, change, , trials = 4, occurrences = 2]) => ({ id, fn: 'assessRecurrence', trials, occurrences, change })),
   ...GRID,
 ];
 
@@ -180,7 +198,8 @@ function buildGolden(): string {
     generatedBy: 'apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts',
     note: 'Parity fixtures: made-up counts, and policy values chosen to hit branches and boundaries. None is a ratified threshold. Parity proves equivalence on these inputs, not validity.',
     tolerance: { relative: 1e-12, absolute: 1e-12 },
-    intervalTolerance: { relative: 1e-9, absolute: 1e-9 },
+    intervalTolerance: { relative: 1e-11, absolute: 1e-11 },
+    largeTolerance: { relative: 1e-7, absolute: 1e-7 },
     policy: POLICY,
   }, null, 1);
   return `${head.slice(0, -2)},\n "cases": [\n${RESULTS.map((r) => `  ${JSON.stringify(r)}`).join(',\n')}\n ]\n}\n`;
@@ -213,15 +232,22 @@ describe('recurrence golden vectors', () => {
     expect(at('at-the-upper-boundary').logLikelihoodRatio).toBe(at('at-the-upper-boundary').upperBoundary);
     expect(at('at-the-lower-boundary').logLikelihoodRatio).toBe(at('at-the-lower-boundary').lowerBoundary);
     expect([at('just-too-wide').posteriorTooWide, at('exactly-as-wide-as-allowed').posteriorTooWide]).toEqual([true, false]);
-    expect(found('regularizedIncompleteBeta(500000000, 500000000, 0.5)'))
+    expect(found('regularizedIncompleteBeta(183500, 183500, 0.5)'))
       .toMatchObject({ kind: 'RangeError', error: 'Incomplete beta continued fraction failed to converge.' });
   });
 
   it('refuses exactly the cases that are there to be refused, with their message', () => {
-    for (const [id, , message] of REFUSED) {
+    for (const [id, , message] of ALL_REFUSED) {
       expect({ id, error: String(found(id)?.error).slice(0, message.length) }).toEqual({ id, error: message });
     }
     const refused = RESULTS.filter((r) => 'error' in r && r.fn === 'assessRecurrence').map((r) => r.id);
-    expect(refused).toEqual(REFUSED.map(([id]) => id));
+    expect(refused).toEqual(ALL_REFUSED.map(([id]) => id));
+    // Of the plain functions, only a wrong argument or the 301st step is refused.
+    expect(RESULTS.filter((r) => 'error' in r && r.args).map((r) => r.id)).toEqual([
+      'logGamma(0)', 'logGamma(-1)', 'logGamma()',
+      'regularizedIncompleteBeta(0, 1, 0.5)', 'regularizedIncompleteBeta(1, 0, 0.5)', 'regularizedIncompleteBeta(1, 1, -0.1)',
+      'regularizedIncompleteBeta(1, 1, 1.1)', 'regularizedIncompleteBeta(183500, 183500, 0.5)',
+      'betaQuantile(2, 3, -0.1)', 'betaQuantile(2, 3, 1.1)', 'betaCredibleInterval(2, 3, 0)', 'betaCredibleInterval(2, 3, 1)',
+    ]);
   });
 });

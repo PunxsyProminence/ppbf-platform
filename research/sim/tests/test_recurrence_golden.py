@@ -20,6 +20,7 @@ from ppbf_sim import recurrence  # noqa: E402
 
 GOLDEN = json.loads((SIM_ROOT / "golden" / "recurrence.json").read_text(encoding="utf-8"))
 _strict = make_mismatch(GOLDEN["tolerance"]["relative"], GOLDEN["tolerance"]["absolute"])
+_large = make_mismatch(GOLDEN["largeTolerance"]["relative"], GOLDEN["largeTolerance"]["absolute"])
 _interval = make_mismatch(GOLDEN["intervalTolerance"]["relative"], GOLDEN["intervalTolerance"]["absolute"])
 FUNCTIONS = {
     "logGamma": recurrence.log_gamma,
@@ -50,8 +51,11 @@ def run(case):
 
 
 def mismatch(case, actual):
-    """The interval's ends come from bisection and get the wider tolerance; everything else the narrow one."""
+    """What bisection finds gets the interval tolerance, and shapes above 100,000 the large one: there the last bit
+    of a log is magnified. Everything else gets the narrow one."""
     expected = case["expected"]
+    if case["fn"] == "regularizedIncompleteBeta" and case["args"][0] > 100_000:
+        return _large(expected, actual)
     if case["fn"] in ("betaQuantile", "betaCredibleInterval"):
         return _interval(expected, actual)
     if case["fn"] == "assessRecurrence":
@@ -76,4 +80,4 @@ def test_the_comparison_itself_catches_drift():
     assert mismatch(case, good) is None
     assert mismatch(case, {**good, "posteriorMean": good["posteriorMean"] * (1 + 1e-10)})
     assert mismatch(case, {**good, "verdict": "reject"})
-    assert mismatch(case, {**good, "credibleInterval": {**good["credibleInterval"], "lower": good["credibleInterval"]["lower"] + 1e-8}})
+    assert mismatch(case, {**good, "credibleInterval": {**good["credibleInterval"], "lower": good["credibleInterval"]["lower"] + 1e-10}})

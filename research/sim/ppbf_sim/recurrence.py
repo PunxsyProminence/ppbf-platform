@@ -11,13 +11,20 @@ Parity details that matter:
 * Field names are the TypeScript's (camelCase), so the golden comparison is a plain structural compare.
 * ``TypeError`` is raised as ``TypeError`` and ``RangeError`` as ``ValueError``, with the TypeScript's message.
 * ``log``, ``exp`` and ``log1p`` come from each platform's own library and can differ in the last bit. So numbers
-  agree within the golden file's tolerance, not to the bit. The ends of the credible interval have a wider
+  agree within the golden file's tolerance, not to the bit. The credible interval and ``beta_quantile`` have a wider
   tolerance, because bisection stops at 1e-12: a last bit can move an end by about that much.
-* The continued fraction gives up after 300 steps, as in the app. With very large shape parameters it then raises
-  instead of answering; the golden file pins one such case.
+* Where JavaScript gives Infinity and Python would raise (a division by zero in ``log_gamma``, a too large ``exp``),
+  ``_divide`` and ``_exp`` give Infinity too.
+* A last bit in a log grows with the shape parameters. Against the TypeScript, ``probabilityAboveNullRate`` was once
+  1e-11 off at a prior mass of 10,000, and above about 1e12 one side can answer where the other refuses.
+* The continued fraction gives up after 300 steps, as in the app, and the model then raises instead of answering.
+  For Beta(a, a) at 0.5 that starts near a = 183,500.
+* A prior pseudo-count below about 5.5e-17 makes ``log_gamma`` infinite when it is the whole shape parameter. The
+  app then answers with an interval of no width, and so does the twin: such a K must not be read as an answer.
 
 Not copied: ``attribution.ts``, ``drift.ts`` and ``inferencePolicyParameters``, which the recurrence model does not
-use. ``ratifiedAt`` is read as ``js_compat.parse_ms`` reads it, which refuses some dates JavaScript accepts.
+use. ``ratifiedAt`` is read as ``js_compat.parse_ms`` reads it, which refuses some dates JavaScript accepts. Counts
+and policy must be dicts, and counts stay far below 2**53.
 """
 
 from __future__ import annotations
@@ -50,6 +57,20 @@ def _is_finite(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _divide(numerator: float, denominator: float) -> float:
+    """``/`` for a numerator that is not zero: JavaScript gives Infinity where Python raises."""
+    if denominator == 0:
+        return math.copysign(math.inf, numerator) * math.copysign(1, denominator)
+    return numerator / denominator
+
+
+def _exp(value: float) -> float:
+    try:
+        return math.exp(value)
+    except OverflowError:
+        return math.inf
+
+
 # ---- beta.ts ----
 
 
@@ -59,7 +80,7 @@ def log_gamma(value) -> float:
     x = value - 1
     series = LANCZOS_COEFFICIENTS[0]
     for index in range(1, len(LANCZOS_COEFFICIENTS)):
-        series += LANCZOS_COEFFICIENTS[index] / (x + index)
+        series += _divide(LANCZOS_COEFFICIENTS[index], x + index)
     t = x + LANCZOS_G + 0.5
     return (0.5 * math.log(2 * math.pi)) + ((x + 0.5) * math.log(t)) - t + math.log(series)
 
@@ -122,11 +143,11 @@ def regularized_incomplete_beta(a, b, x) -> float:
     if x == 1:
         return 1
 
-    front = math.exp((a * math.log(x)) + (b * math.log1p(-x)) - log_beta(a, b))
+    front = _exp((a * math.log(x)) + (b * math.log1p(-x)) - log_beta(a, b))
 
     if x < (a + 1) / (a + b + 2):
         return (front * _beta_continued_fraction(a, b, x)) / a
-    return 1 - ((math.exp((b * math.log1p(-x)) + (a * math.log(x)) - log_beta(b, a))
+    return 1 - ((_exp((b * math.log1p(-x)) + (a * math.log(x)) - log_beta(b, a))
                  * _beta_continued_fraction(b, a, 1 - x)) / b)
 
 

@@ -189,7 +189,8 @@ with a gym prior, its credible interval and the sequential test), the functions 
 refusal of `assertPatternInferencePolicy` (`policy.ts`). Written by
 `apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
 src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. Numbers match within 1e-12, and the
-ends of the interval within 1e-9, because the app finds them by bisection that stops at 1e-12. In the app only tests
+interval within 1e-11, because the app finds its ends by bisection that stops at 1e-12. Use the twin for priors of up
+to about 1,000 pseudo-counts: a last bit in a log grows with the prior, and `recurrence.py` says what happens beyond. In the app only tests
 pass an inference policy today, so nothing live uses this model; whether it becomes a library or is retired is open
 (OD-2026-12-20-004, D1).
 
