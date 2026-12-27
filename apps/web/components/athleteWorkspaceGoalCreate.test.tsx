@@ -21,7 +21,7 @@ import AthleteWorkspace, { isSameSender } from './AthleteWorkspace';
 const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
 
 /* The goal create and the goal list, with each way a reply can go missing.
-   The store keeps what the server keeps: a picked id, the trimmed title and
+   The store keeps what the server keeps: a picked id, the trimmed words and
    the page's own created_at. */
 type Reply = 'ok' | 'stored-reply-lost' | 'stored-500' | 'stored-unreadable' | 'stored-no-id' | 'never-stored' | 'refused' | '401' | '403' | '429';
 let reply: Reply;
@@ -44,7 +44,7 @@ let listFailures: number;
 const ME = { authenticated: true, organization_id: 'gym_a', account_id: 'acct_a', athlete_id: 'ath_test' };
 
 const store = (body: Record<string, unknown>) => {
-  const row = { ...body, goal_id: `stored-${stored.length + 1}`, title: String(body.title).trim() };
+  const row = { ...body, goal_id: `stored-${stored.length + 1}`, title: String(body.title).trim(), metric: String(body.metric).trim() };
   stored.push(row);
   return row;
 };
@@ -184,8 +184,9 @@ describe('a goal save with no usable answer (A-013b)', () => {
     'the goal landed (%s): it says saved, offers no retry and sends once',
     async (how) => {
       reply = how;
-      // A trailing space: the server trims the title it stores.
+      // Trailing spaces: the server trims the title and the metric it stores.
       await openGoalForm('Land the jab ');
+      fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: 'reps ' } });
       await pressCreate();
 
       expect(await screen.findByText(SAVED)).toBeTruthy();
@@ -1340,7 +1341,7 @@ describe('sends that are a new goal, and sends that are not', () => {
     expect(creates()).toHaveLength(1);
   });
 
-  // Known limits, pinned so A-013c (a server key) changes them on purpose.
+  // A known limit, pinned so A-013c (a server key) changes it on purpose.
   test('known limit: a first send that commits after the retry\'s read leaves two goals', async () => {
     reply = 'never-stored';
     await openGoalForm();
@@ -1355,14 +1356,128 @@ describe('sends that are a new goal, and sends that are not', () => {
     expect(stored).toHaveLength(2);
   });
 
-  test('known limit: another goal with the same title and the same stamp is taken for this send', async () => {
+});
+
+/* A goal is known again only by every field the page sent (A-013b-2). A row that
+   shares the title and the stamp but is not this goal, or a second row that is
+   just like it, leaves the save unknown. */
+describe('a listed goal that is not certainly the one sent', () => {
+  // This send's own words: they show only on a card built from the form.
+  const OWN_METRIC = 'my own reps';
+
+  async function lostSend(rows: (sentBody: Record<string, unknown>) => Array<Record<string, unknown>>) {
     reply = 'never-stored';
     await openGoalForm();
-    onCreate = () => { store({ ...creates()[0], metric: 'from another tab' }); };
+    fireEvent.change(screen.getByLabelText('Success metric'), { target: { value: OWN_METRIC } });
+    onCreate = () => {
+      rows(creates()[0]).forEach((row, index) => stored.push({ goal_id: `listed-${index + 1}`, ...row }));
+      onCreate = () => {};
+    };
+    await pressCreate();
+    await settle();
+  }
+
+  const nothingConfirmed = () => {
+    expect(screen.getByText(NOT_KNOWN)).toBeTruthy();
+    expect(screen.queryByText(SAVED)).toBeNull();
+    expect(screen.queryByText(NOT_SAVED)).toBeNull();
+    expect(screen.queryByText(/Your earlier goal did save/)).toBeNull();
+  };
+
+  test.each<[string, Record<string, unknown>]>([
+    ['success metric', { metric: 'from another tab' }],
+    ['target date', { target_date: '2027-04-01' }],
+    ['category', { category: 'Fitness' }],
+    ['no category', { category: null }],
+    ['status', { status: 'completed' }],
+  ])('same title and stamp, another %s: not confirmed, no card for this send, no retry', async (_field, other) => {
+    await lostSend((body) => [{ ...body, ...other }]);
+    nothingConfirmed();
+
+    // The re-read board lists the stored goal itself, as stored, and nothing else.
+    expect(cards()).toHaveLength(1);
+    expect(screen.queryAllByText(OWN_METRIC)).toHaveLength('metric' in other ? 0 : 1);
+
+    // Another press sends nothing and still claims nothing.
+    await pressCreate();
+    await settle();
+    nothingConfirmed();
+    expect(creates()).toHaveLength(1);
+    expect(stored).toHaveLength(1);
+  });
+
+  test('with the board unreadable too, no card is made from the form', async () => {
+    await lostSend((body) => {
+      // Read once for the send; the board re-read after it fails.
+      onList = () => { listFailures = 1; };
+      return [{ ...body, metric: 'from another tab' }];
+    });
+
+    nothingConfirmed();
+    expect(cards()).toHaveLength(0);
+  });
+
+  test('two goals that both match: not confirmed, and nothing more is sent', async () => {
+    await lostSend((body) => [body, body]);
+    nothingConfirmed();
+
+    await pressCreate();
+    await settle();
+    nothingConfirmed();
+    expect(creates()).toHaveLength(1);
+  });
+
+  test('a match beside a goal of the same title and stamp that differs: not confirmed', async () => {
+    await lostSend((body) => [body, { ...body, metric: 'from another tab' }]);
+    nothingConfirmed();
+  });
+
+  test('a second match on a later page is still seen', async () => {
+    await lostSend((body) => [
+      body,
+      ...Array.from({ length: 199 }, (_, i) => ({ ...body, title: `Other ${i}` })),
+      body,
+    ]);
+    nothingConfirmed();
+  });
+
+  test('one goal listed on two pages is one goal: confirmed', async () => {
+    await lostSend((body) => [
+      ...Array.from({ length: 199 }, (_, i) => ({ ...body, title: `Other ${i}` })),
+      { ...body, goal_id: 'mine' },
+      { ...body, goal_id: 'mine' },
+    ]);
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    expect(cards()).toHaveLength(1);
+  });
+
+  test('the exact goal is confirmed, and its card shows what is stored', async () => {
+    // Stored since: progress the form never held.
+    await lostSend((body) => [{ ...body, progress_percent: 40 }]);
+
+    expect(screen.getByText(SAVED)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Create Goal' })).toBeNull();
+    expect(cards()).toHaveLength(1);
+    expect((cards()[0] as HTMLSelectElement).value).toBe('40');
+    expect(screen.getByText(OWN_METRIC)).toBeTruthy();
+    expect(creates()).toHaveLength(1);
+
+    // A report on it writes the stored goal back under its own id.
+    fireEvent.change(cards()[0], { target: { value: '60' } });
+    await waitFor(() => expect(sent('/api/pilot/goals/update')).toHaveLength(1));
+    expect(sent('/api/pilot/goals/update')[0]).toMatchObject({
+      goal_id: 'listed-1', title: 'Land the jab', target_date: '2027-03-01', metric: OWN_METRIC, category: 'Boxing', status: 'active',
+    });
+  });
+
+  test('an earlier send found beside a different goal in the form shows the stored goal', async () => {
+    // Not on the list yet; it lands afterwards, with progress already reported.
+    await lostSend(() => []);
+    stored.push({ goal_id: 'late', ...creates()[0], progress_percent: 40 });
+    fireEvent.change(screen.getByLabelText('Goal title'), { target: { value: 'Double end bag' } });
     await pressCreate();
 
-    expect(await screen.findByText(SAVED)).toBeTruthy();
-    expect(stored).toHaveLength(1);
-    expect(stored[0].metric).toBe('from another tab');
+    expect(await screen.findByText('Your earlier goal did save. Press Create Goal again to add this one.')).toBeTruthy();
+    expect((cards()[0] as HTMLSelectElement).value).toBe('40');
   });
 });

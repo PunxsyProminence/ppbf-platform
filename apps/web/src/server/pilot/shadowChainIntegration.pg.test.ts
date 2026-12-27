@@ -11,7 +11,7 @@
  * Main moved while the audit was open. SIA-10, SIA-12 and SIA-16 were closed by #3003 (the gap-outcome bar is ratified
  * through the route and read back by the app's own reader), SIA-07 by #3009 (the lesson bar is refused), and SIA-08 and
  * SIA-13 by #2992 (the server stamps the evaluation day at confirm; the board calls work overdue by the gym's day).
- * #2994 gave the start day its column (SIA-09), which nothing writes yet. Their cases below are ordinary assertions now.
+ * #2994 gave the start day its column and #3063 its write route and control (SIA-09). Their cases are ordinary assertions.
  * #3024 gave the window panel a control that adds a behaviour name (SIA-01): the first case sends that control's body.
  * #3072 gave the intervention ledger the behaviour, the trained setting, the start time and the decision (SIA-05, SIA-19).
  *
@@ -450,9 +450,9 @@ const EARLIER_ENERGY = [
 ];
 const THIS_WEEK_ENERGY = [{ day: -6, energy: 1 }, { day: -5, energy: 1 }, { day: -3, energy: 2 }, { day: -1, energy: 1 }];
 const TODAY_ENERGY = 2;
-// What the readings would be after the work began, filed on the five days after today. No reader of these exists on main
-// (SIA-11), and the U5 design's read leaves out days after the gym's today (7.1): on the day this file runs that read
-// would still answer "too few after points". The gap-outcome cases hand the adapter every stored row.
+// What the readings would be after the work began, filed on the five days after today. The U5 design's read (SIA-11)
+// leaves out days after the gym's today (7.1): on the day this file runs that read would still answer "too few after
+// points". The gap-outcome cases hand the adapter every stored row.
 const LATER_ENERGY = [{ day: 1, energy: 5 }, { day: 2, energy: 5 }, { day: 3, energy: 4 }, { day: 4, energy: 5 }, { day: 5, energy: 5 }];
 
 /** The athlete's own check-in through the route, on the gym day the clock stands at. */
@@ -730,17 +730,18 @@ describe('track A: classes and taps to a ladder snapshot', () => {
     expect(asAthlete.json).not.toHaveProperty('ladder');
   });
 
-  test('SIA-24 today: a second save with nothing changed writes another snapshot and replaces the first', async () => {
+  // SIA-24, closed by lane ALGO-LADDER-CALLER: an unchanged standing is not saved again, and the read returns current rows only.
+  test('SIA-24: a second save with nothing changed writes nothing, and the read still returns the one snapshot', async () => {
+    const before = await ladderOfMain();
     const again = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await snapshots()).toBe(2);
-    // The read returns both, newest first: the new one counts, the replaced one does not.
-    const [newest, replaced] = await ladderOfMain();
-    expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(replaced).toMatchObject({ tier: 'established', counted: false, reasons: ['SUPERSEDED', 'NEWER_SNAPSHOT'] });
-    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word for each.
-    expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
-    expect(d23WordFor(replaced)).toBeNull();
+    expect(again).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'unchanged', superseded: 0 }] } });
+    expect(await snapshots()).toBe(1);
+    const items = await ladderOfMain();
+    expect(items).toEqual(before);
+    expect(items).toHaveLength(1);
+    // The database's D23 answer and the app's own D23 rule (for the lesson engine's input) give the same word.
+    expect(items[0]).toMatchObject({ tier: 'established', counted: true, reasons: [] });
+    expect(d23WordFor(items[0])).toBe('ESTABLISHED_IN_CONTEXT');
   });
 
   test('SIA-21 today (by ruling): one chance a not-yet-calibrated coach taps beside a calibrated coach withholds every tier of that behaviour', async () => {
@@ -820,19 +821,29 @@ describe('track A: classes and taps to a ladder snapshot', () => {
 
   test('SIA-20 fixture, on the ladder: the ladder is saved once more, after those two taps', async () => {
     const saved = await withSwitch(KNOWLEDGE_LADDER_WRITER_ENV, saveLadder);
-    // A third snapshot of this behaviour replaces the second, whatever tier it carries.
+    // A second snapshot of this behaviour, with the two new reports, replaces the first, whatever tier it carries.
     expect(saved).toMatchObject({ status: 200, json: { writes: [{ behaviourKey: behaviour.main, outcome: 'written', superseded: 1 }] } });
-    expect(await ladderOfMain()).toHaveLength(3);
+    expect(await snapshots()).toBe(2);
+    expect(await ladderOfMain()).toHaveLength(1);
   });
 
   test('SIA-20, on the ladder: the snapshot that save wrote is established and counts (ruled 2026-12-24)', async () => {
-    const [newest, ...older] = await ladderOfMain();
+    const [newest, ...others] = await ladderOfMain();
     // Only on the record the two fixture cases made: without the two taps, or without the save, this would check nothing.
     expect((await pairOf(behaviour.main)).pairedJudgments).toBe(32);
-    expect(older).toHaveLength(2);
+    expect(await snapshots()).toBe(2);
     expect(newest).toMatchObject({ tier: 'established', counted: true, reasons: [] });
-    expect(older.map((state) => state.counted)).toEqual([false, false]);
     expect(d23WordFor(newest)).toBe('ESTABLISHED_IN_CONTEXT');
+    // The replaced one is not read (SIA-24). It is still stored, and neither the database's D23 function nor the app's own
+    // D23 rule gives it the word.
+    expect(others).toEqual([]);
+    const replaced = await rows<{ tier: 'established'; in_context: boolean; current: boolean }>(
+      `select s.tier, pilot.knowledge_ladder_established_in_context(s.organization_id, s.snapshot_id) as in_context, x.superseded_snapshot_id is null as current
+         from pilot.knowledge_ladder_snapshots s
+         left join pilot.knowledge_ladder_supersessions x on x.organization_id = s.organization_id and x.superseded_snapshot_id = s.snapshot_id
+        where s.organization_id = $1 and s.snapshot_id::text <> $2`, [ORG, newest.snapshot_id]);
+    expect(replaced).toEqual([{ tier: 'established', in_context: false, current: false }]);
+    expect(establishedInContextFor({ tier: replaced[0].tier, barInForce: true, snapshotCurrent: replaced[0].current })).toBeNull();
     // And only with the tier itself back: a snapshot that is established while the pattern read is not is a stale save.
     expect((await standingOf(behaviour.main)).tier).toBe('established');
   });
@@ -978,7 +989,7 @@ describe('track A, the lesson stage: held, and not fed', () => {
     });
   };
 
-  test('SIA-23 today (no database): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
+  test('SIA-23 (no database; ruled and built, the database rule has its own suite): under the approved bars, two agreed "not shown" chances lapse an established pattern', () => {
     // An established fault, then the athlete stops showing it, which is what a lesson that works looks like.
     // One early miss: 29 of 30 shown.
     const readings = thirtyPaired([0]);
@@ -990,8 +1001,9 @@ describe('track A, the lesson stage: held, and not fed', () => {
     readings.push(...paired(-10, 0, 'counterexample', CONTEXTS[0]));
     expect(standing(-10)).toEqual({ tier: 'established', trailingMisses: 1, established: [] });
     readings.push(...paired(-9, 0, 'counterexample', CONTEXTS[1]));
-    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. D23 counts only
-    // `established`, from the current snapshot, so a snapshot saved from here on gives a lesson nothing to stand on.
+    // 29 of 32 is still over the bar's nine in ten; the lapse rule alone takes `established` away. A
+    // lesson keeps the snapshot current when its intervention began (knowledgeLadderLessonStart.pg.test.ts), so a snapshot saved
+    // from here on does not take its pattern away.
     expect(standing(-9)).toEqual({ tier: 'pattern', trailingMisses: 2, established: ['lapsed'] });
   });
 
@@ -1113,14 +1125,14 @@ describe('track B: check-ins and session load to a confirmed gap', () => {
   });
 });
 
-describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, and has no writer of the start day and no caller', () => {
+describe('track B, the gap outcome: the adapter and the v2 bar work when fed; main stamps the evaluation day, a coach records the start day, a staff-only read calls the outcome, and the coach\'s gap card shows it (SIA-11)', () => {
   test('the stored gap is one the outcome adapter recognizes (rule 7, raised on energy); as main stores it, the adapter stops at the start day', async () => {
     const gap = await storedGap();
     const fed = (evaluationDay: string | null) => assessGapOutcome({
       gapId: gap.gap_id, detectedFrom: gap.detected_from, detectionData: gap.detection_data, evaluationDay, deliveredDay: null, readings: [],
     });
     // Past NOT_A_RULE_GAP and TARGET_MEASURE_NOT_IN_TRIGGER: the rule name and the evidence key agree between the two stages.
-    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day (nothing writes one, SIA-09).
+    // The gap as main stores it: the evaluation day stamped (SIA-08, closed), no start day yet (a coach records it later, since #3063).
     expect(fed(gap.detection_data?.evaluated_on as string)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['NOT_DELIVERED'] });
     // A gap with no stamp stops one step earlier. That is a gap confirmed before #2992: nothing is back-filled (U5 design 7.2).
     expect(fed(null)).toMatchObject({ measure: 'energy', better: 'increase', outcome: 'unassessed', reasons: ['EVALUATION_DAY_UNKNOWN'] });
@@ -1138,16 +1150,16 @@ describe('track B, the gap outcome: the adapter and the v2 bar work when fed; ma
   });
 
   test('the gaps table has a column for the coach-recorded start day (U5 design 7.3)', async () => {
-    // SIA-09: the storage is on main since #2994. The finding stays open for the rest. The route that would write the
-    // column is not in the tree (pinned in shadowChainWiring.test.ts); a search by hand found no other code that writes
-    // it and no screen with the control (the report's SIA-09).
+    // SIA-09, closed: the storage is on main since #2994, and #3063 added the route that writes the column and the
+    // screen's control (pinned in shadowChainWiring.test.ts; the route's own database suite is
+    // gapStartDayRoute.pg.test.ts). This case checks the column only.
     expect(await rows(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = 'progression_gaps' and column_name = 'delivered_on'`,
     )).toEqual([{ column_name: 'delivered_on' }]);
   });
 
-  // From here the test supplies what main still cannot: the start day (its column is on main since #2994 and nothing
-  // writes it, SIA-09) and a caller that reads the gap, the check-ins and the bar in force and passes them on (SIA-11).
+  // From here the test supplies two things itself: the start day (a coach records it since #3063, SIA-09) and the call
+  // that passes the gap, check-ins and bar in force on (the results read does that since #3062, for the coach's gap card; SIA-11).
   // The evaluation day is the one the server stamped at confirm (since #2992, which closed SIA-08). The bar itself is
   // the app's: ratified through the route and read back by its own reader (both since #3003, which closed SIA-10 and
   // SIA-12). The suggestion was confirmed today; the work "starts" today.

@@ -1,0 +1,2644 @@
+{
+ "schema": 1,
+ "source": [
+  "apps/web/src/server/pilot/patterns/inference/drift.ts",
+  "apps/web/src/server/pilot/patterns/tiers.ts",
+  "apps/web/src/server/pilot/patterns/lessons.ts"
+ ],
+ "generatedBy": "apps/web/src/server/pilot/patterns/lessonSeriesGolden.test.ts",
+ "note": "Made-up readings. `approved` is copied from learningPolicyApprovedV1.ts; each lesson case's NAP floor and trend ceiling are parity fixtures, not policy.",
+ "tolerance": {
+  "relative": 1e-12,
+  "absolute": 1e-12
+ },
+ "approved": {
+  "established": {
+   "minimumSessions": 7,
+   "minimumCodedChances": 12,
+   "minimumShare": 0.9,
+   "minimumContexts": 3,
+   "minimumSpanDays": 28,
+   "observers": {
+    "minimumCoaches": 2,
+    "minimumSessionsPerCoach": 3,
+    "coachesMustAgree": true,
+    "orDoubleCodedShare": null
+   },
+   "lapseAfterMisses": 2
+  },
+  "currentWithinDays": 84,
+  "lesson": {
+   "baselinePoints": 5,
+   "afterPoints": 5,
+   "effectRule": {
+    "method": "conservative_dual_criterion",
+    "shiftSd": 0.25,
+    "alpha": 0.05,
+    "immediacyFirstPoints": 3
+   },
+   "baselineTrendScreenMaxNap": 0.85,
+   "requireDeliveryRecorded": true,
+   "requireSameObserversAndTiming": true,
+   "delayedProbe": {
+    "minimumHours": 24,
+    "withinDays": 7
+   },
+   "labels": {
+    "improved_after": {
+     "demonstrations": 1,
+     "staggered": false,
+     "delayedProbe": false
+    },
+    "likely_worked": {
+     "demonstrations": 2,
+     "staggered": true,
+     "delayedProbe": true
+    },
+    "worked_replicated": {
+     "demonstrations": 3,
+     "staggered": true,
+     "delayedProbe": true
+    }
+   },
+   "followUpWeeks": [
+    1,
+    4,
+    12
+   ],
+   "regressionAfterConsecutive": 3,
+   "regressionWhenEffectRuleFails": true,
+   "recheckAfterAbsenceDays": 14
+  },
+  "calibration": {
+   "minimumAgreement": 0.8,
+   "minimumKappa": 0.6,
+   "minimumPairedJudgments": 30,
+   "ongoingDoubleCodedShare": 0.2,
+   "ongoingDoubleCodedScope": "every_phase",
+   "belowBar": "stop_counting",
+   "uncalibrated": "unverified"
+  }
+ },
+ "cases": [
+  {
+   "id": "rates: thirds and tenths",
+   "fn": "buildSessionRateSeries",
+   "input": {
+    "readings": [
+     {
+      "sessionId": "b",
+      "at": 1772470800000,
+      "occurrence": true
+     },
+     {
+      "sessionId": "b",
+      "at": 1772470800001,
+      "occurrence": false
+     },
+     {
+      "sessionId": "b",
+      "at": 1772470800002,
+      "occurrence": false
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200000,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200001,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200002,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200003,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200004,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200005,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200006,
+      "occurrence": true
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200007,
+      "occurrence": false
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200008,
+      "occurrence": false
+     },
+     {
+      "sessionId": "a",
+      "at": 1772557200009,
+      "occurrence": false
+     }
+    ]
+   },
+   "expected": [
+    {
+     "sessionId": "b",
+     "trials": 3,
+     "occurrences": 1,
+     "rate": 0.3333333333333333
+    },
+    {
+     "sessionId": "a",
+     "trials": 10,
+     "occurrences": 7,
+     "rate": 0.7
+    }
+   ]
+  },
+  {
+   "id": "rates: given out of order, ordered by each session's first reading",
+   "fn": "buildSessionRateSeries",
+   "input": {
+    "readings": [
+     {
+      "sessionId": "late",
+      "at": 1772470800009,
+      "occurrence": true
+     },
+     {
+      "sessionId": "early",
+      "at": 1772470800012,
+      "occurrence": false
+     },
+     {
+      "sessionId": "late",
+      "at": 1772470800007,
+      "occurrence": false
+     },
+     {
+      "sessionId": "early",
+      "at": 1772470800001,
+      "occurrence": false
+     }
+    ]
+   },
+   "expected": [
+    {
+     "sessionId": "early",
+     "trials": 2,
+     "occurrences": 0,
+     "rate": 0
+    },
+    {
+     "sessionId": "late",
+     "trials": 2,
+     "occurrences": 1,
+     "rate": 0.5
+    }
+   ]
+  },
+  {
+   "id": "rates: same time, ordered by session id",
+   "fn": "buildSessionRateSeries",
+   "input": {
+    "readings": [
+     {
+      "sessionId": "s2",
+      "at": 1772470800000,
+      "occurrence": false
+     },
+     {
+      "sessionId": "s1",
+      "at": 1772470800000,
+      "occurrence": true
+     },
+     {
+      "sessionId": "s3",
+      "at": 1772470800000,
+      "occurrence": false
+     }
+    ]
+   },
+   "expected": [
+    {
+     "sessionId": "s1",
+     "trials": 1,
+     "occurrences": 1,
+     "rate": 1
+    },
+    {
+     "sessionId": "s2",
+     "trials": 1,
+     "occurrences": 0,
+     "rate": 0
+    },
+    {
+     "sessionId": "s3",
+     "trials": 1,
+     "occurrences": 0,
+     "rate": 0
+    }
+   ]
+  },
+  {
+   "id": "rates: none",
+   "fn": "buildSessionRateSeries",
+   "input": {
+    "readings": []
+   },
+   "expected": []
+  },
+  {
+   "id": "tier: established",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 14,
+    "occurrences": 14,
+    "share": 1,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": []
+   }
+  },
+  {
+   "id": "tier: six sessions",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      6,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      12,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      17,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      23,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 6,
+    "codedChances": 12,
+    "occurrences": 12,
+    "share": 1,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "sessions"
+    ]
+   }
+  },
+  {
+   "id": "tier: twelve chances",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 12,
+    "occurrences": 12,
+    "share": 1,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": []
+   }
+  },
+  {
+   "id": "tier: eleven chances",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 11,
+    "occurrences": 11,
+    "share": 1,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "coded_chances"
+    ]
+   }
+  },
+  {
+   "id": "tier: share exactly 0.9",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       false,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 70,
+    "occurrences": 63,
+    "share": 0.9,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": []
+   }
+  },
+  {
+   "id": "tier: share below 0.9",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       false,
+       true,
+       true,
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 35,
+    "occurrences": 28,
+    "share": 0.8,
+    "spanDays": 28,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "share"
+    ]
+   }
+  },
+  {
+   "id": "tier: span 27 days",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      27,
+      [
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 27
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 14,
+    "occurrences": 14,
+    "share": 1,
+    "spanDays": 27,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "span"
+    ]
+   }
+  },
+  {
+   "id": "tier: one trailing miss",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 27,
+    "occurrences": 26,
+    "share": 0.9629629629629629,
+    "spanDays": 28,
+    "trailingMisses": 1,
+    "shortfalls": []
+   }
+  },
+  {
+   "id": "tier: two trailing misses lapse it",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       false,
+       false
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 27,
+    "occurrences": 25,
+    "share": 0.9259259259259259,
+    "spanDays": 28,
+    "trailingMisses": 2,
+    "shortfalls": [
+     "lapsed"
+    ]
+   }
+  },
+  {
+   "id": "tier: two trailing misses over two sessions",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       false
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 24,
+    "occurrences": 22,
+    "share": 0.9166666666666666,
+    "spanDays": 28,
+    "trailingMisses": 2,
+    "shortfalls": [
+     "lapsed"
+    ]
+   }
+  },
+  {
+   "id": "tier: day 84 back is current",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      20,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      40,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      50,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      60,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      70,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      84,
+      [
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 84
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 14,
+    "occurrences": 14,
+    "share": 1,
+    "spanDays": 84,
+    "trailingMisses": 0,
+    "shortfalls": []
+   }
+  },
+  {
+   "id": "tier: day 85 back is not",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      20,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      40,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      50,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      60,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      70,
+      [
+       true,
+       true
+      ]
+     ],
+     [
+      85,
+      [
+       true,
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 85
+   },
+   "expected": {
+    "sessions": 6,
+    "codedChances": 12,
+    "occurrences": 12,
+    "share": 1,
+    "spanDays": 65,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "sessions"
+    ]
+   }
+  },
+  {
+   "id": "tier: every chance missed",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      5,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       false,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       false,
+       false
+      ]
+     ]
+    ],
+    "asOfDay": 28
+   },
+   "expected": {
+    "sessions": 7,
+    "codedChances": 14,
+    "occurrences": 0,
+    "share": 0,
+    "spanDays": 28,
+    "trailingMisses": 14,
+    "shortfalls": [
+     "share",
+     "lapsed"
+    ]
+   }
+  },
+  {
+   "id": "tier: nothing current",
+   "fn": "evaluatePatternTiers",
+   "input": {
+    "sessions": [
+     [
+      0,
+      [
+       true
+      ]
+     ]
+    ],
+    "asOfDay": 100
+   },
+   "expected": {
+    "sessions": 0,
+    "codedChances": 0,
+    "occurrences": 0,
+    "share": null,
+    "spanDays": null,
+    "trailingMisses": 0,
+    "shortfalls": [
+     "sessions",
+     "coded_chances",
+     "share",
+     "span"
+    ]
+   }
+  },
+  {
+   "id": "lesson: the fault falls",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      45,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "effect_supported",
+    "reasons": [],
+    "singleCase": {
+     "baselineSize": 7,
+     "treatmentSize": 5,
+     "baselineTrend": 0,
+     "baselineStable": true,
+     "nonoverlap": {
+      "nap": 1,
+      "improvedPairs": 35,
+      "totalPairs": 35
+     },
+     "tauU": 0.625,
+     "exactP": 0.0012626262626262627,
+     "verdict": "effect_supported",
+     "reasons": [],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "effect",
+     "pointsBeyondBothLines": 5,
+     "afterPoints": 5,
+     "pValue": 0.03125,
+     "immediacy": true,
+     "baselineTrendNap": 0.5
+    }
+   }
+  },
+  {
+   "id": "lesson: a perfect baseline and one miss a session",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      45,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "effect_supported",
+    "reasons": [],
+    "singleCase": {
+     "baselineSize": 5,
+     "treatmentSize": 5,
+     "baselineTrend": 0,
+     "baselineStable": true,
+     "nonoverlap": {
+      "nap": 1,
+      "improvedPairs": 25,
+      "totalPairs": 25
+     },
+     "tauU": 0.7142857142857143,
+     "exactP": 0.003968253968253968,
+     "verdict": "effect_supported",
+     "reasons": [],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "effect",
+     "pointsBeyondBothLines": 5,
+     "afterPoints": 5,
+     "pValue": 0.03125,
+     "immediacy": true,
+     "baselineTrendNap": 0.5
+    }
+   }
+  },
+  {
+   "id": "lesson: nothing changes",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      45,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      49,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "no_effect_detected",
+    "reasons": [
+     "SCD_NOT_SIGNIFICANT",
+     "SCD_NONOVERLAP_BELOW_POLICY",
+     "CDC_NO_EFFECT"
+    ],
+    "singleCase": {
+     "baselineSize": 7,
+     "treatmentSize": 6,
+     "baselineTrend": 0,
+     "baselineStable": true,
+     "nonoverlap": {
+      "nap": 0.5,
+      "improvedPairs": 21,
+      "totalPairs": 42
+     },
+     "tauU": 0,
+     "exactP": 1,
+     "verdict": "no_effect_detected",
+     "reasons": [
+      "SCD_NOT_SIGNIFICANT",
+      "SCD_NONOVERLAP_BELOW_POLICY"
+     ],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "no_effect",
+     "pointsBeyondBothLines": 6,
+     "afterPoints": 6,
+     "pValue": 0.015625,
+     "immediacy": false,
+     "baselineTrendNap": 0.5
+    }
+   }
+  },
+  {
+   "id": "lesson: the fault rises",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      45,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "no_effect_detected",
+    "reasons": [
+     "SCD_NOT_SIGNIFICANT",
+     "SCD_NONOVERLAP_BELOW_POLICY",
+     "CDC_NO_EFFECT"
+    ],
+    "singleCase": {
+     "baselineSize": 7,
+     "treatmentSize": 5,
+     "baselineTrend": 0,
+     "baselineStable": true,
+     "nonoverlap": {
+      "nap": 0,
+      "improvedPairs": 0,
+      "totalPairs": 35
+     },
+     "tauU": -0.625,
+     "exactP": 1,
+     "verdict": "no_effect_detected",
+     "reasons": [
+      "SCD_NOT_SIGNIFICANT",
+      "SCD_NONOVERLAP_BELOW_POLICY"
+     ],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "no_effect",
+     "pointsBeyondBothLines": 0,
+     "afterPoints": 5,
+     "pValue": 1,
+     "immediacy": false,
+     "baselineTrendNap": 0.5
+    }
+   }
+  },
+  {
+   "id": "lesson: already falling",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      45,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "baseline_unstable",
+    "reasons": [
+     "SCD_BASELINE_UNSTABLE",
+     "CDC_BASELINE_ALREADY_IMPROVING"
+    ],
+    "singleCase": {
+     "baselineSize": 7,
+     "treatmentSize": 5,
+     "baselineTrend": -1,
+     "baselineStable": false,
+     "nonoverlap": {
+      "nap": 1,
+      "improvedPairs": 35,
+      "totalPairs": 35
+     },
+     "tauU": 0.25,
+     "exactP": 0.0012626262626262627,
+     "verdict": "baseline_unstable",
+     "reasons": [
+      "SCD_BASELINE_UNSTABLE"
+     ],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "baseline_already_improving",
+     "pointsBeyondBothLines": 0,
+     "afterPoints": 5,
+     "pValue": null,
+     "immediacy": null,
+     "baselineTrendNap": 1
+    }
+   }
+  },
+  {
+   "id": "lesson: four after points",
+   "fn": "evaluateValidatedAthleteLesson",
+   "input": {
+    "before": [
+     [
+      0,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      5,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      10,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      14,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      19,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      24,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ],
+     [
+      28,
+      [
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       true,
+       false
+      ]
+     ]
+    ],
+    "after": [
+     [
+      31,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      35,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      38,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     [
+      42,
+      [
+       true,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false,
+       false
+      ]
+     ]
+    ],
+    "policy": {
+     "policyVersion": "golden-fixture",
+     "ratifiedByAccountId": "fixture-account",
+     "ratifiedAt": "2026-01-01T00:00:00Z",
+     "minimumBaselineObservations": 5,
+     "minimumTreatmentObservations": 5,
+     "minimumNonoverlap": 0.9,
+     "maximumBaselineTrend": 0.5,
+     "significanceLevel": 0.05
+    }
+   },
+   "expected": {
+    "verdict": "insufficient_evidence",
+    "reasons": [
+     "SCD_PHASE_TOO_SHORT",
+     "CDC_TOO_FEW_POINTS"
+    ],
+    "singleCase": {
+     "baselineSize": 7,
+     "treatmentSize": 4,
+     "baselineTrend": 0,
+     "baselineStable": true,
+     "nonoverlap": {
+      "nap": 1,
+      "improvedPairs": 28,
+      "totalPairs": 28
+     },
+     "tauU": 0.5714285714285714,
+     "exactP": 0.0030303030303030303,
+     "verdict": "insufficient_evidence",
+     "reasons": [
+      "SCD_PHASE_TOO_SHORT"
+     ],
+     "policyVersion": "golden-fixture"
+    },
+    "dualCriterion": {
+     "verdict": "too_few_points",
+     "pointsBeyondBothLines": 0,
+     "afterPoints": 4,
+     "pValue": null,
+     "immediacy": null,
+     "baselineTrendNap": null
+    }
+   }
+  }
+ ]
+}

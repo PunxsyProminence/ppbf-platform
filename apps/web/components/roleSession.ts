@@ -200,7 +200,9 @@ function dropExpiredRoleCache() {
   cachedRoleSessionValue = null;
   purgeLegacyRoleSessionStorage();
 
-  notifyRoleSessionChange();
+  // Not at once: a component reads the snapshot while it renders, and a
+  // subscriber may not update or flush the page inside another's render.
+  queueMicrotask(notifyRoleSessionChange);
 }
 
 export function clearRoleSession() {
