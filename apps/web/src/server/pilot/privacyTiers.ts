@@ -488,6 +488,13 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: ['wallDisplay.ts#resolveDisplayVisibility'],
     note: 'Reaches the public tier ONLY through a dated, guardian-signed consent row; defaults to initials.',
   },
+  'athletes.name_for_families': {
+    tier: 'organization',
+    enforcedBy: ['nameForFamilies.ts#confirmedNamesForFamilies', 'achievements.ts#toFamilyMentorship'],
+    note:
+      'The name staff confirmed for other families (Jason 2026-12-26). The one part of a paired child\'s '
+      + 'record a family of the same gym is sent, on the mentorship read; null until confirmed.',
+  },
   'athletes.dob': {
     tier: 'athlete_record',
     enforcedBy: ['access.ts#assertActorCanAccessAthlete', 'entities.ts#getAthletesForCoach'],
