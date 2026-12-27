@@ -322,7 +322,7 @@ interface Subject { readonly organizationId: string; readonly athleteId: string;
 //   no note); a direct delete is refused (:196-199). The pg test pins this: every other column the read returns is refused.
 //   (Hashing every column instead measured 69.7 ms against 25.7 ms at 20,068 reports.) observed_at never changes, so the
 //   cutoff holds a report in or out for good, and a report of today (after the review point) moves nothing. A pose draft's tap
-//   carries its film's time, so it can move this part while its draft still hides it: another read, and the same standing.
+//   carries its film's time, so it can move this part while its draft still hides it: another read of the same standing, or `busy`.
 //   WINDOWS: the behaviour's sampled windows, as openWindowEpisodes reads them: window_id, chances and whether it is still
 //   open, in window_id order (behaviour_sample_windows migration:28-32).
 //   BARS: the gym's pattern and calibration bars in force, by kind, id and version, or none (learningPolicies.ts
