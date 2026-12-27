@@ -21,9 +21,9 @@ Paths: `pilot/` is `apps/web/src/server/pilot/`; `results/` is `research/sim/res
 What the two values do, in the cells tested:
 
 - **They rarely credit a lesson that did nothing.** The worst of 864 no-effect cells gave a false "effect" 4.46% of the time (95% upper bound 4.66%; the limit is 5%).
-- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, the lags the rule compares. Over every lag it was 29.0%, and 1.1% in the hardest cell. "No effect detected" must never be shown as "the lesson did not work".
+- **They miss most lessons that worked.** When a lesson really cut the fault share from its start level to 0.5, they said so 32.0% of the time at lags 5 and 8, the lags the rule compares. Over every lag it was 29.0%, and 1.1% in the hardest cell (`results/confirmation.json`). "No effect detected" must never be shown as "the lesson did not work".
 - **They often abstain.** 20.6% of no-effect baselines were called unstable.
-- **They hold only in the range tested:** a lesson that starts within 8 sessions of the tier being reached, judged once at 5 to 10 after points, at 2 coded sessions a week. A lower start level (0.85) took false effects to 7.0%, and a steeper trend (0.1) to 11.1%. Three sessions a week is borderline, so it is not supported (section 4).
+- **They hold only in the range tested:** a lesson that starts within 8 sessions of the tier being first reached, judged once at 5 to 10 after points, at 2 coded sessions a week. A lower start level (0.85) took false effects to 7.0%, and a steeper trend (0.1) to 11.1%. Three sessions a week is borderline, so it is not supported (section 4).
 
 ## 2. What a lesson is judged on
 
@@ -87,7 +87,7 @@ The pick is the best of those tried. 0.2 was the lowest ceiling in the grid, so 
 |---|---|---|---|---|
 | worst false-effect rate | 2.21% | 3.04% | 3.54% | 4.46% |
 
-Eight sessions is about 4 weeks at 2 a week. A longer delay was not tested and could pass 5% (INFERRED from the climb). So a lesson that starts later than that must abstain, or get its own run first.
+Eight sessions is about 4 weeks at 2 a week. The count starts when the tier was first reached, not when a lapsed pattern reached it again. A longer delay was not tested and could pass 5% (INFERRED from the climb). So a lesson that starts later than that must abstain, or get its own run first.
 
 **Other changes.** Highest false-effect rate in each sensitivity run, one change at a time:
 
@@ -161,7 +161,7 @@ The simulation does not set these. The reasoning is in section 3 of `SHADOW_LESS
 
 The pre-registered reading is **keep**. It is decided on the 60% coach, who would just meet the approved calibration bar if half the chances showed the fault, and is a worst case. The 80% coach decides nothing but points the same way.
 
-**The cost.** `established` needs at least two coaches with 3 sessions each (`pilot/learningPolicyApprovedV1.ts:57`). So a lesson abstains whenever only one of them records afterwards, and when a third coach recorded even one session in the 84 days. In a gym where one coach follows each athlete, that could be most lessons (INFERRED; no data).
+**The cost.** `established` needs at least two coaches with 3 sessions each (`pilot/learningPolicyApprovedV1.ts:57`). So a lesson abstains whenever only one of them records afterwards, and when a third coach recorded even one session in the 84 days and none after the lesson. In a gym where one coach follows each athlete, that could be most lessons (INFERRED; no data).
 
 **Limits.**
 - The runs compare one recording standard before with another after. They did not test mixed groups of coaches, so they support keeping the field, not this exact rule. A looser rule needs its own run first.
@@ -256,7 +256,7 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 
 1. **The baseline.** Hand the engine every session in the 84 days counted back from the last session before the lesson, and no older one. `pilot/patterns/lessons.ts` applies no window itself. The values were not tested with any other baseline.
 2. **One look, fixed beforehand, at 5 to 10 after points.** A lesson is judged once, not after every session. Nothing is claimed past 10. Which look is not decided here.
-3. **The range tested.** A lesson that starts more than 8 sessions after the tier was reached abstains until a run covers it. So does an athlete coded 3 or more times a week.
+3. **The range tested.** A lesson that starts more than 8 sessions after the tier was first reached abstains until a run covers it. So does an athlete coded 3 or more times a week.
 4. **The coach check** (section 6).
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
@@ -265,7 +265,7 @@ Adding the set, ratifying it in the app and lifting the holds stay separate step
 
 ## 10. Reviews, sources and how to re-run
 
-**Reviews.** The code and the pre-registration were reviewed before any run by two Claude reviewers with fresh context, then by App Overwatch's Claude reviewer and ChatGPT (#3091, comments 8107106338 and 8107190649, both SHIP). Reviews of these results and this document are on the pull request that adds it. The calls are not final until those reviewers agree.
+**Reviews.** The code and the pre-registration were reviewed before any run by two Claude reviewers with fresh context, then by App Overwatch's Claude reviewer and ChatGPT (#3091, comments 8107106338 and 8107190649, both SHIP). The same two fresh-context reviewers then recomputed the results from the raw tallies, redrew five full cells to identical counts, and checked the citations and both decisions; after fixes both said SHIP. App Overwatch's and ChatGPT's reviews are on the pull request that adds this document (#3103). The calls are not final until those reviewers agree.
 
 **Published sources: none opened by me, so nothing here rests on them.** This container's network refuses `ies.ed.gov` and `pmc.ncbi.nlm.nih.gov`. What each says about phase length, baseline trend, NAP or a change of observers is UNVERIFIED here:
 - What Works Clearinghouse (2022), Procedures and Standards Handbook 5.0, chapter VI
@@ -289,7 +289,7 @@ Ready for `OWNER_DECISIONS.md` once the reviewers agree. Square brackets are for
 >
 > **The call:** for behaviour lessons, verdict test C uses a NAP floor (`minimumNonoverlap`) of 0.96 and a ceiling on the baseline's |Kendall tau| (`maximumBaselineTrend`) of 0.2, with the approved v1 lesson bar unchanged. The other engine fields are `retentionWindowDays` 1, `minimumRetentionObservations` 1, `minimumTransferContexts` 1 and `acceptedMatchStates` `['match']`.
 >
-> **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being reached. Tested at 2 coded sessions a week; 3 a week is not supported.
+> **Conditions:** the baseline is every session in the 84 days up to the last one before the lesson, a lesson is judged at one look, fixed beforehand, at 5 to 10 after points, and it started within 8 sessions of the tier being first reached. Tested at 2 coded sessions a week; 3 or more a week is not supported. Outside these conditions the lesson abstains.
 >
 > **d1:** `requireSameObserversAndTiming` stays `true` and gets a check that the same set of coaches recorded before and after, or the lesson abstains. "Timing" has no definition yet. **d2:** the match state is mapped from the coach's active ledger review, as in section 7 of the design, and every blocker the review earns is raised.
 >
