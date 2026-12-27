@@ -387,6 +387,8 @@ describe('confirming', () => {
     ['Rowan Sampleton Junior', 'Ro Sampleton S.', LAST, 'Rowan S.'],
     ['Rowan Lee Senior, Jr', 'Rowan Senior S.', WHOLE, 'Rowan S.'],
     ['Mary Ann Senior (Mae, 7)', 'Mary Senior S.', WHOLE, 'Mary S.'],
+    ['Rowan Wa\u0142teston', 'Rowan Walteston W.', WHOLE, 'Rowan W.'],
+    ['Rowan M\u00FClleton', 'Ro Muelleton M.', LAST, 'Rowan M.'],
     ['Rowan Lee Sampleton (Ro, 7)', 'Rowan Sampleton S.', WHOLE, 'Rowan S.'],
   ])('%s: "%s" is refused, "%s"; "%s" is accepted', async (recorded, typed, message, honest) => {
     await client.query('update pilot.athletes set full_name = $1 where organization_id = $2 and athlete_id = $3', [recorded, ORG, PARTNER]);

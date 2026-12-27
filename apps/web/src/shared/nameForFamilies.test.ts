@@ -217,6 +217,43 @@ test('refusalForNameForFamilies: the whole name, then the last name, then the fo
   expect(refusalForNameForFamilies('Rowan S.', recorded)).toBeNull();
 });
 
+// REVIEW CHANGES e61c146a finding 1: letters an ordinary keyboard types another way.
+describe('refusalForNameForFamilies: the last name in a plain spelling', () => {
+  const WHOLE = 'That is the whole recorded name. Other families see a first name and last initial.';
+  const LAST = 'That shows the last name. Other families see a first name and last initial.';
+  test.each([
+    ['Rowan Walteston', 'Rowan Wa\u0142teston', WHOLE],
+    ['Rowan Walteston W.', 'Rowan Wa\u0142teston', WHOLE],
+    ['Rowan WALTESTON W.', 'Rowan WA\u0141TESTON', WHOLE],
+    ['Ro Walteston W.', 'Rowan Wa\u0142teston', LAST],
+    ['Rowan Walteston W.', 'Wa\u0142teston, Rowan', WHOLE],
+    ['Rowan Wa\u0142teston W.', 'Rowan Walteston', WHOLE],
+    ['Minh Damleton D.', 'Minh \u0110\u1EB7mleton', WHOLE],
+    ['Rowan Jorsampleton J.', 'Rowan Lee J\u00F8rsampleton', WHOLE],
+    ['Rowan Joersampleton J.', 'Rowan Lee J\u00F8rsampleton', WHOLE],
+    ['Rowan Oestleton O.', 'Rowan \u00D8stleton', WHOLE],
+    ['Ro Muelleton M.', 'ROWAN M\u00DCLLETON', LAST],
+    ['Rowan Sassleton S.', 'Rowan Sa\u00DFleton Jr', WHOLE],
+    ['Rowan Yildeton Y.', 'Rowan Y\u0131ldeton', WHOLE],
+    ['Rowan Aerleton A.', 'Rowan \u00C6rleton', WHOLE],
+    ["Rowan O'Testa O.", 'Rowan O\u02BCTesta', WHOLE],
+    ['Rowan Aulaton A.', 'Rowan \u02BBAulaton', WHOLE],
+    ['Ro Muelleton M.', 'Rowan M\u00FClleton', LAST],
+    ['Ro Muelleton M.', 'Rowan Mu\u0308lleton', LAST],
+    ['Ro Mulleton M.', 'Rowan M\u00FClleton', LAST],
+    ['Ro M\u00FClleton M.', 'Rowan Muelleton', LAST],
+    ['Jorg Muelleton M.', 'J\u00F6rg M\u00FClleton', LAST],
+    ['Rowan W.', 'Rowan Wa\u0142teston', null],
+    ['Minh \u0110.', 'Minh \u0110\u1EB7mleton', null],
+    ['Minh D.', 'Minh \u0110\u1EB7mleton', null],
+    ['Rowan \u00C6.', 'Rowan \u00C6rleton', null],
+    ['Joerg M.', 'J\u00F6rg M\u00FClleton', null],
+    ['J\u00F8rn J.', 'J\u00F8rn J\u00F8rn', null],
+  ])('%p for %p -> %p', (typed, recorded, refusal) => {
+    expect(refusalForNameForFamilies(typed, recorded)).toBe(refusal);
+  });
+});
+
 describe('givesWholeRecordedName', () => {
   test.each([
     ['Rowan Sampleton', 'Rowan Sampleton', true],

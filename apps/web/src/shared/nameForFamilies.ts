@@ -7,12 +7,31 @@
 export const NAME_FOR_FAMILIES_MAX = 80;
 
 /**
- * The words of a name as compared: lower case, no accents, apostrophes, hyphens
- * or joiners ("O\u2019Brien" is "obrien").
+ * Latin letters that are not a plain letter with an accent, as an ordinary
+ * keyboard types them. NFKD leaves them as they are, so "Wa\u0142teston" would not
+ * be seen in "Walteston".
+ */
+const PLAIN_LETTERS: Record<string, string> = {
+  '\u0142': 'l', '\u00F8': 'o', '\u0111': 'd', '\u00F0': 'd', '\u0131': 'i', '\u00DF': 'ss', '\u00E6': 'ae',
+  '\u0153': 'oe', '\u00FE': 'th', '\u0127': 'h', '\u0167': 't', '\u014B': 'n', '\u0138': 'k', '\u0259': 'e',
+  '\u025B': 'e', '\u0254': 'o', '\u0253': 'b', '\u0257': 'd', '\u0256': 'd', '\u0199': 'k', '\u01B4': 'y',
+};
+/** Letters also typed as two: "M\u00FCller" as "Mueller" as well as "Muller". */
+const LONG_LETTERS: Record<string, string> = {
+  '\u00E4': 'ae', '\u00F6': 'oe', '\u00FC': 'ue', '\u00F8': 'oe', '\u00E5': 'aa', '\u0111': 'dj', '\u014B': 'ng', '\u0259': 'a',
+};
+/** The name as written, and with every letter that has a two-letter spelling in it. */
+const spellings = (name: string) => [name, name.normalize('NFC')
+  .replace(/\p{L}/gu, (letter) => LONG_LETTERS[letter.toLowerCase()] ?? letter)];
+
+/**
+ * The words of a name as compared: lower case, plain letters, no accents,
+ * apostrophes, hyphens or joiners ("O\u2019Brien" is "obrien").
  */
 const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv']);
 const allWords = (name: string) => name.normalize('NFKD').toLowerCase()
-  .replace(/[\p{M}'\u2019\u200C\u200D-]/gu, '')
+  .replace(/\p{Ll}/gu, (letter) => PLAIN_LETTERS[letter] ?? letter)
+  .replace(/[\p{M}'\u2019\u02B9-\u02BF\u200C\u200D-]/gu, '')
   .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /**
  * A last "Junior" or "Senior" after two other words may be a suffix ("Rowan
@@ -47,8 +66,8 @@ const recordText = (fullName: string) => withoutBrackets(fullName.normalize('NFK
  * La Cruz"), so neither a last name before a note in plain words ("Rowan Sampleton
  * trial"); names joined up ("RoSampleton S."); an email whose first two words are
  * not the two names; a last word that is one letter ("Malcolm X", "Rowan Sampleton
- * V"); a letter with no plain form typed as one ("\u00F8" as "o"); or a first name
- * written before a comma ("Rowan, Sampleton").
+ * V"); a letter from another script typed as the Latin one it looks like; or a
+ * first name written before a comma ("Rowan, Sampleton").
  *
  * "Senior" or "Junior" after two other names is refused on both readings, so
  * "Mary Ann S." for "Mary Ann Senior" is refused as well: staff can confirm
@@ -186,10 +205,11 @@ export function showsLastName(typed: string, fullName: string): boolean {
  * the last name, not to add an initial to it.
  */
 export function refusalForNameForFamilies(typed: string, fullName: string): string | null {
-  if (givesWholeRecordedName(typed, fullName)) {
+  const pairs = spellings(typed).flatMap((said) => spellings(fullName).map((recorded) => [said, recorded] as const));
+  if (pairs.some(([said, recorded]) => givesWholeRecordedName(said, recorded))) {
     return 'That is the whole recorded name. Other families see a first name and last initial.';
   }
-  if (showsLastName(typed, fullName)) {
+  if (pairs.some(([said, recorded]) => showsLastName(said, recorded))) {
     return 'That shows the last name. Other families see a first name and last initial.';
   }
   if (!isFirstNameAndInitial(typed)) return 'Other families see a first name and one last initial, like Sam K.';
