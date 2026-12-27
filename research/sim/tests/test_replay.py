@@ -320,7 +320,7 @@ def test_no_bar_in_force_is_not_told_as_no_pattern():
 def test_the_page_word_for_word_where_a_swap_would_mislead():
     words, text = replay_report.REASON_WORDS, page(ROWS, {**replay_run.count(ROWS), "check|tier|enough on file": 98765})
     assert "earlier" in words["TOO_FEW_BASELINE_POINTS"] and "after the start day" in words["TOO_FEW_AFTER_POINTS"]
-    assert "soreness, not energy" in words["TARGET_MEASURE_NOT_IN_TRIGGER"] and "An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say." in text
+    assert "soreness, not energy" in words["TARGET_MEASURE_NOT_IN_TRIGGER"] and "An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say. On days 1 to 14 the app judges no pattern, because no bar is in force. The counter agrees" in text
     assert "- ladder: the nightly save and the card on the knowledge page are built, each behind a switch that is off by default.\n" in text
     assert "- lesson: held: a lesson bar is approved in code, but it is not in force and nothing in the app judges a lesson yet (SIA-04, SIA-22 in `docs/current/" in text
     assert " A missing \"waiting on data\" card would not count as an alarm either. " in text

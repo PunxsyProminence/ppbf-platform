@@ -51,7 +51,7 @@ uses none of the copies of the app's code. Each row gets one word:
 | Check | Meaning |
 |---|---|
 | enough on file | an answer or a card, and the counter agrees |
-| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar, or a card raised on soreness and not energy |
+| correct silence | no answer, or only a card that waits on ratings, and the counter finds why: a floor not met, a dispute or hold, no bar in force (days 1 to 14, when the app judges no pattern), or a card raised on soreness and not energy |
 | ruling C | the gap outcome has its 5 readings on each side, and the statistical rule itself gives no verdict |
 | no card called for | load can be compared, and it did not jump |
 | off by design | not judged: the lesson step, where the app allows no answer. The trace shows the fault rate a session beside it |
@@ -89,15 +89,6 @@ checks were 0. Three things changed during that:
   is listed while the coaches' own check has lapsed;
 - after two reviews, the expectation for FAKE-B6 names the waiting card the app's board shows. It first said "never a card".
 
-**Changed in this file on 2026-12-27,** after it was first merged (#3111) and before any registered run. All in #3114. No
-script, expectation, seed or bar changed:
-- how misses are reported: no pass mark, the page gives the counts, and only the two alarms must be 0;
-- "correct silence" also names a card raised on soreness, and "UNEXPLAINED SILENCE" a disagreement on whether load can be
-  compared. The code already did both;
-- a load card kept quiet by an open recovery gap is now "not judged". It was "correct silence", though the counter never judged it;
-- the three bars assumed ratified are named, apart from the lesson bar, which stays held;
-- under Run: 200 gyms is final and is the floor, and how each gym's seed is made. It first let the benchmark lower the 200.
-
 23 of the 120 gyms missed at least one expectation:
 
 | Athlete | Gyms missed | Why |
@@ -111,6 +102,18 @@ script, expectation, seed or bar changed:
 The two coaches' check lapses for days at a time and comes back, and every tier goes with it. FAKE-A3 is one cause: its
 scripted disagreements count in the same check. FAKE-A1 was without a checked pair on 23% of the days from day 15 on, and on
 12% with FAKE-A3 left out of the gym. The scripts stay as they are.
+
+## Changed in this file since
+
+On 2026-12-27, after it was first merged (#3111) and before any registered run. All in #3114. No
+script, expectation, seed or bar changed:
+- how misses are reported: no pass mark, the page gives the counts, and only the two alarms must be 0;
+- "correct silence" also names a card raised on soreness, and "UNEXPLAINED SILENCE" a disagreement on whether load can be
+  compared. The code already did both;
+- a load card kept quiet by an open recovery gap is now "not judged". It was "correct silence", though the counter never judged it;
+- the "no bar" case of "correct silence" says which days it means;
+- the three bars assumed ratified are named, apart from the lesson bar, which stays held;
+- under Run: 200 gyms is final and is the floor, and how each gym's seed is made. It first let the benchmark lower the 200.
 
 ## Run
 

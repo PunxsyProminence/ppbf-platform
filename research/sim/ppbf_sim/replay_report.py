@@ -83,7 +83,8 @@ def summary_page(meta, rows, many) -> str:
         f"- Was it ever silent when the rules called for an answer? **{'No' if not unexplained else f'YES, on {unexplained} rows'}.**", "",
         f"One row is one athlete, one step and one day, in the gym shown here and in {meta['gyms']} more. A separate counter that does "
         f"not use the copies of the app's code (`ppbf_sim/replay_check.py`) judged {judged} of the {sum(checks.values())} rows. The rest "
-        "it did not judge: the lesson step is off, the athlete has no gap to follow, or a recovery gap is open. An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say.", "",
+        "it did not judge: the lesson step is off, the athlete has no gap to follow, or a recovery gap is open. An open recovery gap keeps the two load cards (Rules 6 and 7) quiet, whatever the records say. "
+        f"On days 1 to {replay_gym.BARS_FROM_DAY - 1} the app judges no pattern, because no bar is in force. The counter agrees, so those rows are \"correct silence\" below.", "",
         "**What it does not check:** in the before-and-after step it only counts the check-ins, 5 on each side. It does not check "
         "that the verdict on them, or the silence of the two checks, is right. A missing \"waiting on data\" card would not count as an alarm either. And a verdict never says why readings changed: no answer here says that the work worked or failed.", "",
         "A fault pattern is worked out at the end of a day; a coach can first see it the next morning.", "",
