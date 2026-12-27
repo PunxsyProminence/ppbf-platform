@@ -81,8 +81,11 @@ describe('the production registry', () => {
 describe('convertLessonBar', () => {
   const v2 = (over: Partial<RatifiedLessonBar> = {}) => ratified({ ...APPROVED_LESSON_POLICY_V2, ...over });
 
-  it('converts the v2 set, stored as JSON or not, and hands its values to the engine', () => {
-    const stored = JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2)) as typeof APPROVED_LESSON_POLICY_V2;
+  it('converts the v2 set, stored as JSON with its keys in another order or not, and hands its values to the engine', () => {
+    const reordered = (value: unknown): unknown => (Array.isArray(value) || value === null || typeof value !== 'object'
+      ? value : Object.fromEntries(Object.entries(value).reverse().map(([key, inner]) => [key, reordered(inner)])));
+    const stored = reordered(JSON.parse(JSON.stringify(APPROVED_LESSON_POLICY_V2))) as typeof APPROVED_LESSON_POLICY_V2;
+    expect(JSON.stringify(stored)).not.toBe(JSON.stringify(APPROVED_LESSON_POLICY_V2));
     for (const given of [v2(), v2(stored)]) {
       const result = convertLessonBar(given);
       if (result.state !== 'converted') throw new Error(JSON.stringify(result));
