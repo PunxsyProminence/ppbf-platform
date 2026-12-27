@@ -45,8 +45,6 @@
 /* The table */
 .right { min-width: 0; }
 .table { scroll-margin-top: 150px; }
-/* What the keyboard reaches on a card stops clear of the app's own bars, top and foot. */
-.table :is(button, input, select, textarea, summary) { scroll-margin: 150px 0 80px; }
 .news:empty, .cardNews:empty { display: none; }
 .news { margin-bottom: 14px; }
 /* On the opened card, a row of its own under the buttons. */
