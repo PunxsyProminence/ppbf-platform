@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { behaviourSkillCodes, createBehaviourKey, listBehaviourKeys, setBehaviourKeyDirection } from '@/src/server/pilot/behaviourObservations';
+import { behaviourSkillCodes, createBehaviourKey, listBehaviourKeys, retireBehaviourKey, setBehaviourKeyDirection } from '@/src/server/pilot/behaviourObservations';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { closeIdleSessionRuns } from '@/src/server/pilot/sessionScriptRuns';
 
 export const runtime = 'nodejs';
 
@@ -16,6 +17,7 @@ export const runtime = 'nodejs';
 // new one. GET also gives the skill codes a new name may sit under (LL-W8b),
 // so a coach picks one rather than typing it. Whoever adds a name says which way
 // is better, and PATCH says or corrects it on a name already there (SIA-22).
+// PATCH with status 'retired' is that retiring (SIA-01): one way, and never a delete.
 
 const BEHAVIOUR_KEY_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
@@ -65,6 +67,21 @@ export async function PATCH(request: NextRequest) {
     const body = await bodyOf(request);
     if (typeof body.behaviourKey !== 'string') {
       return NextResponse.json({ ok: false, error: 'behaviourKey is required.' }, { status: 400 });
+    }
+    if (body.status !== undefined) {
+      if (body.status !== 'retired' || body.from !== undefined || body.improvementDirection !== undefined) {
+        return NextResponse.json({ ok: false, error: "status can only be 'retired', sent on its own." }, { status: 400 });
+      }
+      // A forgotten run is settled first, so its windows do not hold the name. It throws: a sweep that
+      // failed is a failed save.
+      await closeIdleSessionRuns(principal.organizationId);
+      const retired = await retireBehaviourKey({
+        organizationId: principal.organizationId,
+        behaviourKey: body.behaviourKey,
+        accountId: principal.accountId,
+        role: principal.role,
+      });
+      return NextResponse.json({ ok: true, key: retired });
     }
     const key = await setBehaviourKeyDirection({
       organizationId: principal.organizationId,
