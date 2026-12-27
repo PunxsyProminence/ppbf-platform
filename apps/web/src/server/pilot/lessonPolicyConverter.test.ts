@@ -7,11 +7,16 @@ import {
   convertLessonBarWith,
   establishedInContextFor,
   isEffectRuleRegression,
+  lessonLabelText,
+  lessonOutcomeFromReview,
+  matchStateFromReview,
   type LessonEngineFields,
   type RatifiedLessonBar,
 } from './lessonPolicyConverter';
-import { assertAthleteLessonPolicy } from './patterns/lessons';
+import type { LedgerReviewFacts } from './patterns/fromLedger';
+import { assertAthleteLessonPolicy, evaluateValidatedAthleteLesson, type LessonOutcomeReview } from './patterns/lessons';
 import { assessRulingC, type RulingCAssessment } from './patterns/inference/singleCase';
+import type { InterventionAdherence } from './patterns/types';
 
 // TEST FIXTURE ONLY. The first four values are the design's section 3 PROPOSALS
 // (not ratified, D2); the last two have no proposal at all (D2: simulation only)
@@ -162,6 +167,42 @@ describe('convertLessonBar', () => {
     expect(convert(approve(ratified({ bar })))).toMatchObject({ state: 'refused', reasons: ['DELIVERY_RECORD_CANNOT_BE_WAIVED'] });
   });
 
+  it('refuses a bar that waives the same-coaches rule', () => {
+    const bar = { ...APPROVED_ATHLETE_LESSON_V1, requireSameObserversAndTiming: false };
+    expect(convert(approve(ratified({ bar })))).toMatchObject({ state: 'refused', reasons: ['SAME_OBSERVERS_CANNOT_BE_WAIVED'] });
+  });
+
+  describe('the retention count against the labels\' delayed probe (design 3b)', () => {
+    const { labels } = APPROVED_ATHLETE_LESSON_V1;
+    const withProbe = (likely: boolean, replicated: boolean, minimumRetentionObservations = 1) => convert(approve(ratified({
+      bar: {
+        ...APPROVED_ATHLETE_LESSON_V1,
+        labels: {
+          ...labels,
+          likely_worked: { ...labels.likely_worked, delayedProbe: likely },
+          worked_replicated: { ...labels.worked_replicated, delayedProbe: replicated },
+        },
+      },
+      engineFields: { ...PROPOSED_FIXTURE, minimumRetentionObservations },
+    })));
+
+    it('passes when both labels ask for the probe, at the derived count or a larger stated one', () => {
+      expect(withProbe(true, true).state).toBe('converted');
+      expect(withProbe(true, true, 2).state).toBe('converted');
+    });
+    it.each([true, false])('refuses a count when likely_worked asks for no probe (worked_replicated: %s)', (replicated) => {
+      expect(withProbe(false, replicated)).toMatchObject({ state: 'refused', reasons: ['RETENTION_COUNT_DISAGREES_WITH_DELAYED_PROBE'] });
+    });
+    it('a stronger label that drops the probe is refused by the bar\'s own validator', () => {
+      expect(withProbe(true, false)).toMatchObject({ state: 'refused', reasons: [expect.stringContaining('BAR_INVALID: labels.worked_replicated.delayedProbe')] });
+    });
+    it('the set SHADOW_LESSON_BAR_V2.md section 8 proposes would pass every check, and is still not approved', () => {
+      const engineFields = { ...PROPOSED_FIXTURE, minimumNonoverlap: 0.96, maximumBaselineTrend: 0.2 };
+      expect(convert(approve(ratified({ engineFields }))).state).toBe('converted');
+      expect(convertLessonBar(ratified({ engineFields }))).toMatchObject({ reasons: ['ENGINE_FIELDS_NOT_APPROVED'] });
+    });
+  });
+
   it('refuses probe hours that are not whole days, and a window that disagrees', () => {
     const odd = { ...APPROVED_ATHLETE_LESSON_V1, delayedProbe: { minimumHours: 36, withinDays: 7 } };
     expect(convert(approve(ratified({ bar: odd })))).toMatchObject({ state: 'refused', reasons: ['PROBE_HOURS_NOT_WHOLE_DAYS'] });
@@ -204,6 +245,139 @@ describe('convertLessonBar', () => {
 
   it('the approved v1 file is unchanged in its values (OD-2026-10-18-003)', () => {
     expect(APPROVED_ATHLETE_LESSON_V1).toMatchObject({ baselinePoints: 5, afterPoints: 5, delayedProbe: { minimumHours: 24, withinDays: 7 } });
+  });
+});
+
+describe('lessonLabelText: how the lesson was delivered (design section 4)', () => {
+  it('says nothing extra when every lesson was delivered as planned', () => {
+    expect(lessonLabelText('improved_after', ['delivered_as_planned'])).toBe('Improved after lesson');
+    expect(lessonLabelText('likely_worked', ['delivered_as_planned', 'delivered_as_planned'])).toBe('Likely worked');
+    expect(lessonLabelText('worked_replicated', ['delivered_as_planned', 'delivered_as_planned', 'delivered_as_planned'])).toBe('Worked, replicated');
+  });
+  it('says so when any lesson behind the label was not, each kind once and in one order', () => {
+    expect(lessonLabelText('improved_after', ['under_delivered'])).toBe('Improved after lesson (a lesson was under-delivered)');
+    expect(lessonLabelText('likely_worked', ['delivered_as_planned', 'delivered_with_deviations']))
+      .toBe('Likely worked (a lesson was delivered with deviations)');
+    expect(lessonLabelText('worked_replicated', ['delivered_with_deviations', 'under_delivered', 'under_delivered']))
+      .toBe('Worked, replicated (a lesson was under-delivered; a lesson was delivered with deviations)');
+  });
+  it('gives no label text when a delivery was not recorded, or there is no lesson', () => {
+    expect(lessonLabelText('likely_worked', [])).toBeNull();
+    expect(lessonLabelText('no_such_label' as never, ['under_delivered'])).toBeNull();
+    const unrecorded: readonly (InterventionAdherence | null | undefined)[] = ['not_delivered', 'unknown', null, undefined, 'Delivered as planned' as never];
+    for (const adherence of unrecorded) {
+      expect(lessonLabelText('likely_worked', [adherence])).toBeNull();
+      expect(lessonLabelText('likely_worked', ['under_delivered', adherence])).toBeNull();
+    }
+  });
+  it('gives no label text when the list has an empty slot, whether all of it or one place', () => {
+    const sparse = (...given: [number, InterventionAdherence][]) => {
+      const list = new Array<InterventionAdherence>(2);
+      for (const [place, adherence] of given) list[place] = adherence;
+      return list;
+    };
+    expect(lessonLabelText('likely_worked', sparse())).toBeNull();
+    expect(lessonLabelText('likely_worked', sparse([0, 'delivered_as_planned']))).toBeNull();
+    expect(lessonLabelText('likely_worked', sparse([1, 'under_delivered']))).toBeNull();
+    // The same list with both places filled does get text.
+    expect(lessonLabelText('likely_worked', sparse([0, 'delivered_as_planned'], [1, 'delivered_as_planned']))).toBe('Likely worked');
+  });
+  it('the engine blocks every lesson that gets no text for its delivery, and none that gets some', () => {
+    const lesson = (adherence: InterventionAdherence) => evaluateValidatedAthleteLesson({
+      organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', patternState: 'ESTABLISHED_IN_CONTEXT',
+      intervention: {
+        interventionId: 'i-1', organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', decisionId: 'd-1',
+        startedAt: '2026-01-01T00:00:00.000Z', trainedTaskContextKey: 'task-1', description: 'made up', adherence,
+      },
+      outcome: null, postObservations: [], asOf: '2026-02-01T00:00:00.000Z',
+      policy: {
+        policyVersion: 'made-up', ratifiedByAccountId: 'made-up', ratifiedAt: '2026-01-01T00:00:00.000Z', minimumTransferContexts: 1,
+        retentionWindowDays: 1, minimumRetentionObservations: 1, requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
+      },
+    });
+    // That the verdict is the same for all three is held on a whole lesson, in patterns/lessonsSingleCase.test.ts.
+    for (const adherence of ['delivered_as_planned', 'delivered_with_deviations', 'under_delivered'] as const) {
+      expect(lesson(adherence).blockers.filter((code) => code.startsWith('INTERVENTION_'))).toEqual([]);
+    }
+    expect(lesson('not_delivered').blockers).toContain('INTERVENTION_NOT_DELIVERED');
+    expect(lesson('unknown').blockers).toContain('INTERVENTION_DELIVERY_UNRECORDED');
+  });
+});
+
+describe('the match state from the ledger review (d2, SHADOW_LESSON_BAR_V2.md section 7)', () => {
+  const review: LedgerReviewFacts = {
+    organizationId: 'org-1', reviewId: 'r-1', executionId: 'i-1', hypothesisResult: 'supported', performanceResult: 'improved',
+    reviewedByAccountId: 'coach-a', reviewedAt: '2026-01-20T00:00:00.000Z',
+  };
+  const [M, U] = ['OUTCOME_MISS', 'OUTCOME_UNRESOLVED'];
+  const C = 'OUTCOME_CONFOUNDED';
+  // Section 7's table of 30, row for row: the state, then every outcome blocker the engine returns.
+  const TABLE: readonly [LedgerReviewFacts['hypothesisResult'], LedgerReviewFacts['performanceResult'], LessonOutcomeReview['matchState'], string[]][] = [
+    ['supported', 'improved', 'match', []],
+    ['supported', 'unchanged', 'miss', [M]],
+    ['supported', 'declined', 'miss', [M]],
+    ['supported', 'mixed', 'partial', [M]],
+    ['supported', 'unknown', null, [U]],
+    ['partially_supported', 'improved', 'partial', [M]],
+    ['partially_supported', 'unchanged', 'miss', [M]],
+    ['partially_supported', 'declined', 'miss', [M]],
+    ['partially_supported', 'mixed', 'partial', [M]],
+    ['partially_supported', 'unknown', null, [U]],
+    ['contradicted', 'improved', 'miss', [M]],
+    ['contradicted', 'unchanged', 'miss', [M]],
+    ['contradicted', 'declined', 'miss', [M]],
+    ['contradicted', 'mixed', 'miss', [M]],
+    ['contradicted', 'unknown', 'miss', [M, U]],
+    ['unresolved', 'improved', null, [U]],
+    ['unresolved', 'unchanged', 'miss', [M, U]],
+    ['unresolved', 'declined', 'miss', [M, U]],
+    ['unresolved', 'mixed', null, [U]],
+    ['unresolved', 'unknown', null, [U]],
+    ['confounded', 'improved', 'confounded', [C]],
+    ['confounded', 'unchanged', 'confounded', [C, M]],
+    ['confounded', 'declined', 'confounded', [C, M]],
+    ['confounded', 'mixed', 'confounded', [C]],
+    ['confounded', 'unknown', 'confounded', [C, U]],
+    ['insufficient_evidence', 'improved', null, [U]],
+    ['insufficient_evidence', 'unchanged', 'miss', [M, U]],
+    ['insufficient_evidence', 'declined', 'miss', [M, U]],
+    ['insufficient_evidence', 'mixed', null, [U]],
+    ['insufficient_evidence', 'unknown', null, [U]],
+  ];
+  const lessonWith = (outcome: LessonOutcomeReview | null) => evaluateValidatedAthleteLesson({
+    organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', patternState: 'ESTABLISHED_IN_CONTEXT',
+    intervention: {
+      interventionId: 'i-1', organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'made_up', decisionId: 'd-1',
+      startedAt: '2026-01-01T00:00:00.000Z', trainedTaskContextKey: 'task-1', description: 'made up', adherence: 'delivered_as_planned',
+    },
+    outcome, postObservations: [], asOf: '2026-02-01T00:00:00.000Z',
+    policy: {
+      policyVersion: 'made-up', ratifiedByAccountId: 'made-up', ratifiedAt: '2026-01-01T00:00:00.000Z', minimumTransferContexts: 1,
+      retentionWindowDays: 1, minimumRetentionObservations: 1, requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
+    },
+  });
+  const outcomeBlockers = (outcome: LessonOutcomeReview | null) => lessonWith(outcome).blockers.filter((code) => code.startsWith('OUTCOME_')).sort();
+
+  it('lists each of the 30 combinations once', () => {
+    expect(new Set(TABLE.map(([hypothesis, performance]) => `${hypothesis}/${performance}`)).size).toBe(30);
+  });
+  it.each(TABLE)('%s with %s gives %s, and the engine raises %j', (hypothesisResult, performanceResult, state, blockers) => {
+    expect(matchStateFromReview({ hypothesisResult, performanceResult })).toBe(state);
+    expect(outcomeBlockers(lessonOutcomeFromReview({ ...review, hypothesisResult, performanceResult }))).toEqual([...blockers].sort());
+  });
+  it('carries the review as the coach wrote it, both answers included', () => {
+    expect(lessonOutcomeFromReview(review)).toEqual({
+      outcomeId: 'r-1', interventionId: 'i-1', matchState: 'match', reviewedByAccountId: 'coach-a', reviewedAt: '2026-01-20T00:00:00.000Z',
+      hypothesisResult: 'supported', performanceResult: 'improved',
+    });
+  });
+  it('a null state blocks by itself, whatever answers come with it or none', () => {
+    const { hypothesisResult, performanceResult, ...bare } = lessonOutcomeFromReview(review);
+    expect(outcomeBlockers({ ...bare, matchState: null })).toEqual([U]);
+    expect(outcomeBlockers({ ...bare, matchState: null, hypothesisResult, performanceResult })).toEqual([U]);
+    // Not a missing review: that has its own blocker, and the state is null in both.
+    expect(outcomeBlockers(null)).toEqual(['OUTCOME_NOT_HUMAN_REVIEWED']);
+    expect(lessonWith({ ...bare, matchState: null }).outcomeMatchState).toBeNull();
   });
 });
 

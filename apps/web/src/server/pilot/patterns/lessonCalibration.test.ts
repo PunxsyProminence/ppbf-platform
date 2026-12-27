@@ -87,6 +87,8 @@ describe('only a calibrated coach\'s reading counts', () => {
     const result = assess(rows, { calibration: null });
     expect(verdictsOf(rows, result)).toEqual(['unverified']);
     expect(result).toMatchObject({ calibrationBarInForce: false, pairCalibrations: [] });
+    // An untyped caller's missing bar reads the same as none.
+    expect(assess(rows, { calibration: undefined as unknown as null }).calibrationBarInForce).toBe(false);
   });
 
   test('two coaches each calibrated with a third, but not with each other, do not count on one attempt', () => {

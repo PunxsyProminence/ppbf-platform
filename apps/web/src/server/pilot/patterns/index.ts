@@ -41,6 +41,7 @@ export type {
   SourceQuality,
   TaskConstraint,
   TransferEvidenceSummary,
+  // The shared shape; evaluateValidatedAthleteLesson returns AthleteLessonEvaluation (lessons.ts), with more blockers.
   ValidatedAthleteLessonEvaluation,
 } from './types';
 
@@ -94,8 +95,11 @@ export {
   evaluateValidatedAthleteLesson,
   summarizeRetentionEvidence,
   summarizeTransferEvidence,
+  type AthleteLessonEvaluation,
   type AthleteLessonPolicy,
   type EvaluateAthleteLessonInput,
+  type LessonOutcomeReview,
+  type LessonReasonCode,
 } from './lessons';
 
 export {

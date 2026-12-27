@@ -145,10 +145,11 @@ test('a term nobody has written about leaves no expander behind', async () => {
 test('a gap that can take a start day carries its control, showing the stored day; another gap carries none (SHADOW-SD-1)', async () => {
   const base = mockFetch({}, [GAP, { ...GAP, gap_id: 'gap-other', gap_description: 'Filed by hand.' }]);
   await renderWithAthlete(jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
-    String(input).includes('/progression/gaps/start-day')
+    String(input).includes('/progression/gap-outcomes')
       ? { ok: true, status: 200, json: async () => ({ items: [{
-        gap_id: GAP.gap_id, evaluation_day: '2026-12-01', start_day: '2026-12-05', start_day_version: 1,
-        start_day_changed: false, can_record_start_day: true, change_pending: false,
+        gap_id: GAP.gap_id, outcome: 'unassessed', reasons: ['TOO_FEW_AFTER_POINTS'], measure: 'energy', baseline: [], after: [],
+        evaluation_day: '2026-12-01', start_day: '2026-12-05', start_day_version: 1, start_day_changed: false,
+        can_record_start_day: true, change_pending: false, checks: null,
       }], read_by_account_id: 'acct-made-up' }) } as Response
       : base(input, init)
   )));
@@ -169,12 +170,6 @@ test('a rule gap carries its before and after readings above the start day; a ga
         gap_id: GAP.gap_id, outcome: 'unassessed', reasons: ['NOT_DELIVERED'], measure: 'energy', baseline: [], after: [],
         evaluation_day: '2026-12-01', start_day: null, start_day_version: 0, start_day_changed: false,
         can_record_start_day: true, change_pending: false, checks: null,
-      }] }) } as Response;
-    }
-    if (url.includes('/progression/gaps/start-day')) {
-      return { ok: true, status: 200, json: async () => ({ items: [{
-        gap_id: GAP.gap_id, evaluation_day: '2026-12-01', start_day: null, start_day_version: 0,
-        start_day_changed: false, can_record_start_day: true, change_pending: false,
       }], read_by_account_id: 'acct-made-up' }) } as Response;
     }
     return base(input, init);
@@ -195,6 +190,8 @@ test('a rule gap carries its before and after readings above the start day; a ga
   await waitFor(() => expect(screen.getByTestId('gap-results-notice').textContent).toBe('The before and after readings could not be read.'));
   expect(screen.getByTestId('gap-results-notice')).toBe(notice);
   expect(screen.queryByText('Not assessed. No coach-recorded start day yet.')).toBeNull();
+  // One read, one failure line on the page.
+  expect(screen.getAllByText(/could not be read\./)).toHaveLength(1);
 });
 
 test('the coach can reach the surface where a rabbit hole is written', async () => {

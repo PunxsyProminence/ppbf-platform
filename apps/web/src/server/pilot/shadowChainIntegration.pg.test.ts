@@ -408,7 +408,7 @@ async function pairOf(behaviourKey: string) {
   return { pairedJudgments: pair.pairedJudgments, calibrated: pair.calibrated, recent: { pairedJudgments: pair.recent.pairedJudgments, observedAgreement: pair.recent.observedAgreement, kappa: pair.recent.kappa } };
 }
 
-// No screen, script or job sends this request (SIA-02): the test is the ladder writer's only caller.
+// No screen sends this request. The nightly job calls the same writer directly (SIA-02, knowledgeLadderSweep.pg.test.ts).
 const saveLadder = () => call('coach-a', postKnowledgeLadder, '/api/pilot/coach/knowledge-ladder', { athleteId: ATHLETE, behaviourKey: behaviour.main });
 const readProjection = (who: Who = 'coach-a') => call(who, postKnowledgeProjection, '/api/pilot/shadow/knowledge-projection', { limit: 10 });
 const snapshots = () => count('select count(*)::int as n from pilot.knowledge_ladder_snapshots where organization_id = $1', [ORG]);
@@ -563,7 +563,7 @@ afterAll(async () => {
 describe('track A: classes and taps to a ladder snapshot', () => {
   test('a coach adds behaviour names through the route, with the body the add-a-name control sends (SIA-01)', async () => {
     for (const name of ['main', 'held', 'freeForm'] as const) {
-      const added = await call('coach-a', postBehaviourKey, '/api/pilot/coach/behaviour-keys', { label: `Fixture behaviour ${name} (synthetic)`, skillId: 'SK-JAB-01' });
+      const added = await call('coach-a', postBehaviourKey, '/api/pilot/coach/behaviour-keys', { label: `Fixture behaviour ${name} (synthetic)`, skillId: 'SK-JAB-01', improvementDirection: 'decrease' });
       expectStatus(added, 201);
       behaviour[name] = (added.json.key as { behaviour_key: string }).behaviour_key;
       expect(behaviour[name]).toMatch(/^bk_[0-9a-f]{16}$/);

@@ -380,6 +380,7 @@ describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and relea
   const B3 = [
     'retention-cleanup.yml:sweep',
     'session-autoclose.yml:sweep',
+    'knowledge-ladder-save.yml:sweep',
     'run-checks.yml:check',
     'seed-reference-data.yml:seed',
     'release-one-approval.yml:production',
@@ -395,7 +396,7 @@ describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and relea
     expect(jobs.get('launch')).not.toMatch(/^ {4}environment:/m);
   });
 
-  it.each(['retention-cleanup.yml', 'session-autoclose.yml'])('%s (shape C): a scheduled sweep with no environment; the route is the switch and main only', (file) => {
+  it.each(['retention-cleanup.yml', 'session-autoclose.yml', 'knowledge-ladder-save.yml'])('%s (shape C): a scheduled sweep with no environment; the route is the switch and main only', (file) => {
     const text = read(file);
     const jobs = jobBlocks(text);
     expect([...jobs.keys()]).toEqual(['sweep', 'launch']);

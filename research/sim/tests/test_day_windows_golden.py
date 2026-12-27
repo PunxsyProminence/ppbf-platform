@@ -61,6 +61,8 @@ def test_whole_floats_read_as_integers_and_parts_are_refused():
     assert day_windows.wellness_windows(answers, ["FAKE-A1"], "2025-01-15")[0]["energy_recent_avg"] == 1.3333333333333333
     with pytest.raises(ValueError, match="whole number"):
         day_windows.weekly_session_loads([{**case["sessions"][0], "minutes": 90.5}], ["FAKE-A1"], case["gymToday"])
+    with pytest.raises(ValueError, match="whole number"):
+        day_windows.wellness_windows([{**answers[0], "energy": 2.5}], ["FAKE-A1"], "2025-01-15")
 
 
 def test_the_rows_feed_the_reader_twins():

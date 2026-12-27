@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
-import { assertAthleteLessonPolicy, type AthleteLessonPolicy } from './patterns/lessons';
+import type { LedgerReviewFacts } from './patterns/fromLedger';
+import { assertAthleteLessonPolicy, type AthleteLessonPolicy, type LessonOutcomeReview } from './patterns/lessons';
 import {
   assertDualCriterionRule,
   assertSingleCaseDesignPolicy,
@@ -8,11 +9,13 @@ import {
   type SingleCaseDesignPolicy,
   type RulingCAssessment,
 } from './patterns/inference/singleCase';
-import type { PatternEpistemicState } from './patterns/types';
+import type { InterventionAdherence, InterventionMatchState, PatternEpistemicState } from './patterns/types';
 
 // SHADOW lesson converter (build item 12; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md).
-// Pure: no database, no clock, no caller. It turns a ratified lesson bar into the
-// objects the engine and test C read, or refuses and says why.
+// Pure: no database, no clock. It turns a ratified lesson bar into the objects
+// the engine and test C read, or refuses and says why, and a coach's ledger
+// review into the engine's outcome (d2). Only the ledger reader uses it, for the
+// review (lessonLedgerInputs.ts), and nothing in production calls that yet.
 //
 // D2 (OD-2026-12-20-004): the converter holds no number of its own. The six
 // engine fields no approved v1 number covers must arrive in the bar it is given;
@@ -22,7 +25,8 @@ import type { PatternEpistemicState } from './patterns/types';
 // Stricter reading, flagged in the PR: the design derives two fields from v1
 // (retention window from delayedProbe.minimumHours, retention count from
 // labels.likely_worked.delayedProbe). Here every engine field must be stated
-// explicitly; the derivation is kept only as a consistency check.
+// explicitly; the derivation is kept only as a consistency check: the window
+// against delayedProbe.minimumHours, and the count against likely_worked's flag.
 //
 // SCOPE (OD-2026-12-23-001): D4(a) is read as "suggestion outcomes share
 // verdict test C, not its numbers". What this converts applies to behaviour
@@ -134,6 +138,13 @@ export function convertLessonBarWith(
 
   // The engine requires a recorded delivery unconditionally; a bar that waives it cannot be honoured.
   if (bar.requireDeliveryRecorded !== true) reasons.push('DELIVERY_RECORD_CANNOT_BE_WAIVED');
+  // So is the check that the same coaches recorded before and after, at the same time of day (lessons.ts).
+  if (bar.requireSameObserversAndTiming !== true) reasons.push('SAME_OBSERVERS_CANNOT_BE_WAIVED');
+  // A retention count rests on likely_worked's delayed probe (design 3b). barFor
+  // has already refused a stronger label that drops the probe a weaker one needs,
+  // so this flag speaks for worked_replicated too. How large the count may be is
+  // the approved set's to say; the engine refuses one that is too small.
+  if (bar.labels.likely_worked.delayedProbe !== true) reasons.push('RETENTION_COUNT_DISAGREES_WITH_DELAYED_PROBE');
   const minimumHours = bar.delayedProbe?.minimumHours;
   if (!Number.isInteger(minimumHours) || (minimumHours as number) % HOURS_PER_DAY !== 0) {
     reasons.push('PROBE_HOURS_NOT_WHOLE_DAYS');
@@ -188,6 +199,75 @@ export function convertLessonBarWith(
       behaviourLesson: Object.freeze({ use: 'behaviour_lesson' as const, verdictPolicy, dualCriterionRule, lessonPolicy }),
       labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
     }),
+  });
+}
+
+/** The labels' words, as the owner picked them (OWNER_DECISIONS.md, question "Lesson result"). */
+const LABEL_WORDS: Readonly<Record<LessonLabel, string>> = {
+  improved_after: 'Improved after lesson',
+  likely_worked: 'Likely worked',
+  worked_replicated: 'Worked, replicated',
+};
+
+/** What a label adds for each way a lesson can have been delivered; null adds nothing. */
+const DELIVERY_WORDS: ReadonlyMap<unknown, string | null> = new Map<InterventionAdherence, string | null>([
+  ['delivered_as_planned', null],
+  ['under_delivered', 'a lesson was under-delivered'],
+  ['delivered_with_deviations', 'a lesson was delivered with deviations'],
+]);
+
+/**
+ * A lesson label in words, saying so when a lesson behind it was under-delivered
+ * or delivered with deviations (design section 4). Words only: no threshold, and
+ * no change to any verdict. Nothing shows it yet.
+ *
+ * `adherences` holds one entry for each lesson behind the label, as the ledger
+ * recorded it, because the stronger labels rest on several. The caller must pass
+ * all of them: the count is not checked here. Null for no label it knows, for no
+ * lesson, or when any of them is not a recorded delivery ("not_delivered",
+ * "unknown", absent, or no ledger word): the engine blocks such a lesson, so no
+ * label may rest on it.
+ */
+export function lessonLabelText(
+  label: LessonLabel,
+  adherences: readonly (InterventionAdherence | null | undefined)[],
+): string | null {
+  // Array.from, because every() skips an empty slot and would let it pass as delivered.
+  const allRecorded = adherences.length > 0 && Array.from(adherences).every((adherence) => DELIVERY_WORDS.has(adherence));
+  if (!Object.hasOwn(LABEL_WORDS, label) || !allRecorded) return null;
+  const said = [...DELIVERY_WORDS].flatMap(([adherence, words]) => (
+    words !== null && adherences.some((given) => given === adherence) ? [words] : []
+  ));
+  return said.length > 0 ? `${LABEL_WORDS[label]} (${said.join('; ')})` : LABEL_WORDS[label];
+}
+
+/**
+ * d2 (docs/current/SHADOW_LESSON_BAR_V2.md section 7): the match state a coach's
+ * ledger review gives, by the first row of that section's table that fits. Null
+ * means the review supports no state yet, and the engine blocks it.
+ */
+export function matchStateFromReview(
+  { hypothesisResult, performanceResult }: Pick<LedgerReviewFacts, 'hypothesisResult' | 'performanceResult'>,
+): InterventionMatchState | null {
+  if (hypothesisResult === 'confounded') return 'confounded';
+  if (hypothesisResult === 'contradicted' || performanceResult === 'unchanged' || performanceResult === 'declined') return 'miss';
+  if (hypothesisResult === 'unresolved' || hypothesisResult === 'insufficient_evidence' || performanceResult === 'unknown') return null;
+  return hypothesisResult === 'supported' && performanceResult === 'improved' ? 'match' : 'partial';
+}
+
+/**
+ * The ledger review as the engine's outcome. Both raw answers go with the state,
+ * so the engine raises every blocker the review earns, not only the state's.
+ */
+export function lessonOutcomeFromReview(review: LedgerReviewFacts): LessonOutcomeReview {
+  return Object.freeze({
+    outcomeId: review.reviewId,
+    interventionId: review.executionId,
+    matchState: matchStateFromReview(review),
+    reviewedByAccountId: review.reviewedByAccountId,
+    reviewedAt: review.reviewedAt,
+    hypothesisResult: review.hypothesisResult,
+    performanceResult: review.performanceResult,
   });
 }
 
