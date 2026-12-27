@@ -30,11 +30,6 @@ it('leaves the medical-stop mark alone', () => {
   expect(css).not.toMatch(/--locked|\.stamp|card-restricted/);
 });
 
-it('pins what an action came to where it can be seen, on a phone too', () => {
-  expect(css).toMatch(/\.pinned \{ position: sticky; bottom: 14px;/);
-  expect(css).toMatch(/@media \(max-width: 860px\)[\s\S]*\.pinned \{ bottom: 68px;/);
-});
-
 it('sets no type under the 19.1px floor, and no control under the tap floor', () => {
   const sizes = [...css.matchAll(/(?:font-size:|font:[^;]*?)\s*(?:clamp\()?(\d+(?:\.\d+)?)px/g)].map(([, px]) => Number(px));
   expect(sizes.length).toBeGreaterThan(10);

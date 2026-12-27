@@ -45,11 +45,13 @@
 /* The table */
 .right { min-width: 0; }
 .table { scroll-margin-top: 150px; }
-.news:empty, .pinned:empty { display: none; }
+/* What the keyboard reaches on a card stops clear of the app's own bars, top and foot. */
+.table :is(button, input, select, textarea, summary) { scroll-margin: 150px 0 80px; }
+.news:empty, .cardNews:empty { display: none; }
 .news { margin-bottom: 14px; }
-.pinned { position: sticky; bottom: 14px; z-index: 2; margin-top: 18px; padding: 0 16px 14px; background: #22140b; border: 5px solid #17100b; box-shadow: 0 8px 18px rgba(0, 0, 0, .7); }
-/* What takes focus after an action is scrolled clear of the pinned news and of the app's own bars. */
-.table :global(.btn), .table h2 { scroll-margin: 240px 0 270px; }
+/* On the opened card, a row of its own under the buttons. */
+.cardNews { flex-basis: 100%; scroll-margin: 240px 0 90px; }
+.cardNews > * { margin-top: 0 !important; }
 .label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 14px; }
 .label h2, .blank h2 { font: 400 clamp(32px, 4vw, 50px)/1 var(--head); text-transform: uppercase; }
 .label h2 { color: #fff4d9; text-shadow: 0 2px 0 #1b0f07, 0 0 14px #1b0f07; outline: 0; }
@@ -127,7 +129,6 @@
   .cabinet { padding: 12px 10px; border-width: 6px; }
   .wall::before, .wall::after { width: 7px; }
   .table { scroll-margin-top: 170px; }
-  .pinned { bottom: 68px; padding: 0 10px 10px; }
   .blank { display: none; }
   .drawer { min-height: 78px; padding: 7px; background: url('./art/drawer.webp') center / 100% 100%; }
   .stack { grid-template-columns: minmax(0, 1fr); }

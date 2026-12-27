@@ -27,7 +27,7 @@ import type { DrillChangeProposalListResponse } from '@/app/api/pilot/drills/pro
 import BackHome from '@/components/BackHome';
 import { type RoomLook, useRoomLook } from '@/components/look/roomLook';
 
-import DrillCabinet from './DrillCabinet';
+import DrillCabinet, { CardNews } from './DrillCabinet';
 
 // The gym's drill library: the reference drills it can adopt, and the
 // operational drills -- promoted from the reference library or written here --
@@ -1550,6 +1550,11 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
         </>
   );
 
+  // In the new look the opened card carries the news, beside the button that made
+  // it. It has no card while the drill is loading, failed to load or is being edited.
+  const newsOnCard = look === 'new' && !openReferenceLoading && openReference !== null
+    && (editingId !== openReference.id || !openReferenceDetail);
+
   // LEVEL 2: the opened reference drill, with Promote on it.
   const openedDrill = openReferenceId && (
             <div className="mt-[var(--s4)] space-y-[var(--s4)]">
@@ -1634,6 +1639,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
                         restoreCues={restoreCues}
                         onRestoreCuesChange={setRestoreCues}
                       />
+                      {newsOnCard && <CardNews told={promoteError || promoteNotice}>{libraryNews}</CardNews>}
                       {/* Safe to do at home (lane HOME-1): on a drill the gym runs or
                           has retired. A retired drill is off the families' list but
                           keeps its mark, so it is shown and can be cleared here. */}
@@ -1908,7 +1914,7 @@ function CoachDrillLibrary({ look }: { look: RoomLook }) {
         shut={leavingLocked || cueTyped}
         onOpen={(id) => void openReferenceDrill(id, `view-reference-${id}`)}
         tableRef={referenceSectionRef}
-        news={libraryNews}
+        news={newsOnCard ? null : libraryNews}
         opened={openedDrill}
         gymDrills={gymDrills}
         addADrill={addADrill}

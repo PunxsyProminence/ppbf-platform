@@ -249,12 +249,17 @@ it.each([
   fireEvent.click(drawer(/Footwork/));
   fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
   const card = await screen.findByRole('article', { name: 'Pivot out' });
+  const broughtIn: Element[] = [];
+  Element.prototype.scrollIntoView = function scrollIntoView() { broughtIn.push(this); };
   fireEvent.click(within(card).getByRole('button', { name: /^Promote/ }));
   const words = await find();
-  expect(words.closest('[hidden]')).toBeNull();
-  // Pinned to the foot of the screen, which only holds for something after the card (cabinetStyles.test.ts).
-  expect(words.closest('.pinned')).not.toBeNull();
-  expect(card.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // On the card, after the button that made it, once, and brought into view.
+  expect(card).toContainElement(words);
+  const button = within(card).getAllByRole('button', { name: /^(Promote|Retire)/ })[0];
+  expect(button.compareDocumentPosition(words) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(table().textContent!.split(words.textContent!)).toHaveLength(2);
+  await waitFor(() => expect(broughtIn.some((one) => one.contains(words))).toBe(true));
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
 it('sends the server exactly what the old look sends, to browse, open and promote', async () => {

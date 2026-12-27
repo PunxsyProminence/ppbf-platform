@@ -45,7 +45,7 @@ export interface DrillCabinetProps {
   onOpen: (drillId: string) => void;
   /** Where the page scrolls to when a drill opens. */
   tableRef: Ref<HTMLElement>;
-  /** Notices, refusals, and the loading, failed and empty states of the library. */
+  /** Notices, refusals, and the loading, failed and empty states of the library; null while the opened card carries them (CardNews). */
   news: ReactNode;
   opened: ReactNode;
   gymDrills: ReactNode;
@@ -159,7 +159,7 @@ export default function DrillCabinet({
 
           <div className={styles.right}>
             <section ref={tableRef} className={styles.table} aria-label="On the table">
-              {!openId && <div className={styles.news}>{news}</div>}
+              <div className={styles.news}>{news}</div>
               {openId && (
                 <p className={styles.note}>
                   Promoting a drill adopts this exact version: coaches can assign it, and athletes can read it in Learn. It does
@@ -167,9 +167,6 @@ export default function DrillCabinet({
                 </p>
               )}
               {opened}
-              {/* After the card and pinned to the foot of the screen: above it, a phone had the refusal
-                  a screen away from the button that was pressed, which then looked like it did nothing. */}
-              {openId && <div className={styles.pinned}>{news}</div>}
               {/* Always here, so a screen reader hears the count change. No count when there is no library to count. */}
               <p role="status" className="sr-only">{laying && !openId && drills.length > 0 ? `${table}: ${cards(laidOut.length)} of ${drills.length}` : ''}</p>
               {drills.length > 0 && (
@@ -216,6 +213,24 @@ export default function DrillCabinet({
       </div>
     </main>
   );
+}
+
+/**
+ * What the last action came to, on the opened card, right under the buttons.
+ * Above the card, a phone had a refusal a screen away from the button that was
+ * pressed, which then looked like a button that does nothing.
+ */
+export function CardNews({ told, children }: { /** The notice or refusal in words, or ''. */ told: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!told) return undefined;
+    // After the page has put focus back on the button, which scrolls to the button.
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => ref.current?.scrollIntoView?.({ block: 'nearest' }));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [told]);
+  return <div ref={ref} className={styles.cardNews}>{children}</div>;
 }
 
 function Handful({ drills, lifecycle, showDrawer, shut, onOpen }: Pick<DrillCabinetProps, 'drills' | 'lifecycle' | 'shut' | 'onOpen'> & {
