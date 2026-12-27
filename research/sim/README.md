@@ -188,11 +188,13 @@ tier when two readings share an instant), and times are full ISO instants to the
 with a gym prior, its credible interval and the sequential test), the functions of `beta.ts` under it, and every
 refusal of `assertPatternInferencePolicy` (`policy.ts`). Written by
 `apps/web/src/server/pilot/patterns/inference/recurrenceGolden.test.ts` (`PPBF_WRITE_GOLDEN=1 npx jest
-src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. Numbers match within 1e-12, and the
-interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at 1e-12. Use the twin for priors of up
-to about 1,000 pseudo-counts: a last bit in a log grows with the prior, and `recurrence.py` says what happens beyond. In the app only tests
-pass an inference policy today, so nothing live uses this model; whether it becomes a library or is retired is open
-(OD-2026-12-20-004, D1).
+src/server/pilot/patterns/inference/recurrenceGolden`); twin: `recurrence.py`. On the golden cases numbers match
+within 1e-12, and the interval and `betaQuantile` within 1e-11, because the app finds them by bisection that stops at
+1e-12. That is what was tested, not a general guarantee: a last bit in a log grows with the size of the posterior, prior
+pseudo-counts and trials together. Use the twin up to about 1,000 of the two together; `recurrence.py` says what
+happens beyond. The verdict counts a boundary as reached within `TIE_BAND` of it, on both sides, so an exact tie does
+not hang on the last bit of a log. In the app only tests pass an inference policy today, so nothing live uses this
+model; whether it becomes a library or is retired is open (OD-2026-12-20-004, D1).
 
 ## Known gaps
 

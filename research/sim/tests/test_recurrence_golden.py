@@ -6,6 +6,7 @@ Run from the repository root:  python3 -m pytest research/sim
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -72,6 +73,14 @@ def test_twin_matches_golden(case):
         assert (type(caught.value), str(caught.value)) == (KINDS[case["kind"]], case["error"])
     else:
         assert mismatch(case, run(case)) is None
+
+
+def test_the_constants_are_the_typescripts():
+    folder = SIM_ROOT.parents[1] / "apps/web/src/server/pilot/patterns/inference"
+    source = "".join((folder / name).read_text(encoding="utf-8") for name in ("beta.ts", "recurrence.ts"))
+    for name in ("LANCZOS_G", "CONTINUED_FRACTION_MAX_ITERATIONS", "CONTINUED_FRACTION_EPSILON", "TINY",
+                 "BISECTION_MAX_ITERATIONS", "BISECTION_TOLERANCE", "TIE_BAND"):
+        assert getattr(recurrence, name) == float(re.search(rf"const {name} = ([^;]+);", source)[1])
 
 
 def test_the_comparison_itself_catches_drift():

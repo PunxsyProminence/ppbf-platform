@@ -77,6 +77,8 @@ const NUMERIC: ReadonlyArray<readonly [string, ReadonlyArray<readonly unknown[]>
 ];
 
 const EVEN = { nullRate: 0.25, alternativeRate: 0.5, falsePromotionRate: 0.25, missedPatternRate: 0.5 };
+const rates = (nullRate: number, alternativeRate: number, falsePromotionRate: number, missedPatternRate: number) => (
+  { nullRate, alternativeRate, falsePromotionRate, missedPatternRate });
 const FLAT_WIDTH = betaCredibleInterval(1, 1, POLICY.posteriorWidth.credibleMass).width;
 const LOW = { nullRate: 0.5, alternativeRate: 0.75, falsePromotionRate: 0.5, missedPatternRate: 0.25 };
 
@@ -95,6 +97,26 @@ const ASSESSED: ReadonlyArray<readonly [string, number, number, Change, string]>
   ['just-under-the-upper-boundary', 1, 1, { sequentialTest: { ...EVEN, falsePromotionRate: 0.2499 } }, 'continue_observing'],
   ['at-the-lower-boundary', 1, 0, { sequentialTest: LOW }, 'reject'],
   ['just-over-the-lower-boundary', 1, 0, { sequentialTest: { ...LOW, missedPatternRate: 0.2499 } }, 'continue_observing'],
+  // Exact ties: the likelihood ratio equals the boundary, and a rounded logarithm can fall just short of it. Without
+  // the tie band Node 22 or Python gets each of these wrong (relay's grid, #3107), so removing it fails here.
+  ['tie-the-reviewed-case', 20, 11, { sequentialTest: rates(0.25, 0.75, 0.1, 0.1) }, 'promote'],
+  ['tie-lower', 22, 10, { sequentialTest: rates(0.25, 0.75, 0.1, 0.1) }, 'reject'],
+  ['tie-quarter-errors', 3, 2, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25) }, 'promote'],
+  ['tie-quarter-errors-lower', 5, 2, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25) }, 'reject'],
+  ['tie-0.05-0.15', 1, 1, { sequentialTest: rates(0.05, 0.15, 0.25, 0.25) }, 'promote'],
+  ['tie-0.1-0.3', 1, 1, { sequentialTest: rates(0.1, 0.3, 0.25, 0.25) }, 'promote'],
+  ['tie-0.15-0.45', 2, 2, { sequentialTest: rates(0.15, 0.45, 0.1, 0.1) }, 'promote'],
+  ['tie-0.2-0.4', 3, 2, { sequentialTest: rates(0.2, 0.4, 0.25, 0.25) }, 'promote'],
+  ['tie-0.2-0.6', 1, 1, { sequentialTest: rates(0.2, 0.6, 0.25, 0.25) }, 'promote'],
+  ['tie-0.3-0.9', 2, 2, { sequentialTest: rates(0.3, 0.9, 0.1, 0.1) }, 'promote'],
+  ['tie-lower-wrong-on-both-sides', 1, 0, { sequentialTest: rates(0.1, 0.7, 0.25, 0.25) }, 'reject'],
+  // The size of the band: 1e-9, times the boundary where that is above 1.
+  ['inside-the-band', 1, 1, { sequentialTest: rates(0.25, 0.75, 0.25 * (1 - 5e-10), 0.25) }, 'promote'],
+  ['outside-the-band', 1, 1, { sequentialTest: rates(0.25, 0.75, 0.25 * (1 - 2e-9), 0.25) }, 'continue_observing'],
+  ['inside-the-band-of-a-small-boundary', 1, 1, { sequentialTest: rates(0.4, 0.6, 0.4 * (1 - 7e-10), 0.4) }, 'promote'],
+  ['inside-the-band-of-a-large-boundary', 1, 1, { sequentialTest: rates(0.01, 0.99, 0.01 * (1 - 3e-9), 0.01) }, 'promote'],
+  ['inside-the-lower-band', 1, 0, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25 * (1 - 5e-10)) }, 'reject'],
+  ['outside-the-lower-band', 1, 0, { sequentialTest: rates(0.25, 0.75, 0.25, 0.25 * (1 - 2e-9)) }, 'continue_observing'],
   // With no trials the posterior is the flat prior, Beta(1, 1): exactly as wide as allowed is not too wide.
   ['just-too-wide', 0, 0, { recurrencePrior: { priorOccurrences: 1, priorNonOccurrences: 1 }, posteriorWidth: { maximumCredibleWidth: FLAT_WIDTH - 1e-6 } }, 'continue_observing'],
   ['exactly-as-wide-as-allowed', 0, 0, { recurrencePrior: { priorOccurrences: 1, priorNonOccurrences: 1 }, posteriorWidth: { maximumCredibleWidth: FLAT_WIDTH } }, 'continue_observing'],

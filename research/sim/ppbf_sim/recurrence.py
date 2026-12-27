@@ -10,13 +10,15 @@ Parity details that matter:
 
 * Field names are the TypeScript's (camelCase), so the golden comparison is a plain structural compare.
 * ``TypeError`` is raised as ``TypeError`` and ``RangeError`` as ``ValueError``, with the TypeScript's message.
-* ``log``, ``exp`` and ``log1p`` come from each platform's own library and can differ in the last bit. So numbers
-  agree within the golden file's tolerance, not to the bit. The credible interval and ``beta_quantile`` have a wider
+* ``log``, ``exp`` and ``log1p`` come from each platform's own library and can differ in the last bit (``log(3)``
+  does between Node 22 and Python). So numbers agree within the golden file's tolerance, not to the bit. The verdict
+  does not hang on that bit: both sides count a boundary as reached within ``TIE_BAND``. ``posteriorTooWide`` has no
+  such band. The credible interval and ``beta_quantile`` have a wider
   tolerance, because bisection stops at 1e-12: a last bit can move an end by about that much.
 * Where JavaScript gives Infinity and Python would raise (a division by zero in ``log_gamma``, a too large ``exp``),
   ``_divide`` and ``_exp`` give Infinity too. ``exp`` was seen to overflow only at prior masses above 1e17, and no
   golden case reaches that.
-* A last bit in a log grows with the shape parameters. Against the TypeScript, ``probabilityAboveNullRate`` was once
+* A last bit in a log grows with the shape parameters, prior and record together. Against the TypeScript, ``probabilityAboveNullRate`` was once
   1e-11 off at a prior mass of 10,000, and above about 1e14 one side can answer where the other refuses.
 * The continued fraction gives up after 300 steps, as in the app, and the model then raises instead of answering.
   For Beta(a, a) at 0.5 the app refuses no whole a up to 100,000; from 104,265 some, from 200,000 almost all.
@@ -255,6 +257,13 @@ def assert_pattern_inference_policy(policy) -> None:
 
 # ---- recurrence.ts ----
 
+TIE_BAND = 1e-9
+
+
+def _tie_band(boundary: float) -> float:
+    return TIE_BAND * max(1, abs(boundary))
+
+
 
 def assess_recurrence(counts: dict, policy: dict) -> dict:
     assert_pattern_inference_policy(policy)
@@ -288,9 +297,9 @@ def assess_recurrence(counts: dict, policy: dict) -> dict:
 
     if trials == 0:
         verdict = "continue_observing"
-    elif log_likelihood_ratio >= upper_boundary:
+    elif log_likelihood_ratio >= upper_boundary - _tie_band(upper_boundary):
         verdict = "promote"
-    elif log_likelihood_ratio <= lower_boundary:
+    elif log_likelihood_ratio <= lower_boundary + _tie_band(lower_boundary):
         verdict = "reject"
     else:
         verdict = "continue_observing"
