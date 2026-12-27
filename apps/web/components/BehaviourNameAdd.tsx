@@ -20,6 +20,19 @@ export function storedRow(key: Partial<AddedBehaviourName> | null | undefined): 
     ? key as AddedBehaviourName : null;
 }
 
+/**
+ * An add's answer is this add's only when it is a whole, active row for the same skill, way and words, matched
+ * as the writer matches them (createBehaviourKey: lower(btrim(label))). Any other 2xx is an unknown outcome.
+ */
+function addedRow(
+  key: (Partial<AddedBehaviourName> & { skill_id?: unknown }) | null | undefined,
+  sent: { label: string; skillId: string; better: string },
+): AddedBehaviourName | null {
+  const row = storedRow(key);
+  return row && typeof row.label === 'string' && row.status === 'active' && row.improvement_direction === sent.better
+    && key?.skill_id === sent.skillId && row.label.trim().toLowerCase() === sent.label.trim().toLowerCase() ? row : null;
+}
+
 const UNKNOWN = 'It is not known whether the name was added. Saving it again will not add it twice.';
 
 /** Which way is better, asked in one set of words wherever it is asked. Nothing is picked for the coach. */
@@ -78,7 +91,7 @@ export default function BehaviourNameAdd({ skillCodes, busy, onBusy, onAdded, on
         body: JSON.stringify({ label, skillId, improvementDirection: better }),
       });
       const body = (await response.json().catch(() => null)) as { key?: AddedBehaviourName; error?: unknown } | null;
-      const answered = response.ok ? storedRow(body?.key) : null;
+      const answered = response.ok ? addedRow(body?.key, { label, skillId, better }) : null;
       const refused = response.status >= 400 && response.status < 500;
       if (!answered && !refused) onUncertain();
       if (!alive.current) {

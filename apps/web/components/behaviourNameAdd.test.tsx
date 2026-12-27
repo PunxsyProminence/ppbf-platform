@@ -28,6 +28,12 @@ let calls: Call[];
 
 interface Server { names?: unknown[]; skillCodes?: unknown; list?: () => Response | Promise<Response>; save?: () => Response | Promise<Response> }
 
+/** The row the writer answers an add with: what was sent, under its key. */
+const savedAs = (body: Record<string, unknown> | null, behaviour_key = NEW.behaviour_key) => ({
+  behaviour_key, label: String(body?.label).trim(), status: 'active', skill_id: body?.skillId, improvement_direction: body?.improvementDirection,
+});
+const SENT = { label: NEW.label, skillId: 'SK-JAB-01', improvementDirection: 'decrease' };
+
 /** The routes as the screen sees them: the saved name is on the list from the next read. */
 function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list, save }: Server = {}) {
   calls = [];
@@ -36,7 +42,7 @@ function serve({ names = [OLD], skillCodes = ['SK-JAB-01', 'SK-STANCE-01'], list
     const call: Call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null, credentials: init?.credentials };
     calls.push(call);
     if (call.url === KEYS && call.method === 'POST') {
-      const answer = await (save ? save() : respond({ ok: true, key: NEW }, 201));
+      const answer = await (save ? save() : respond({ ok: true, key: savedAs(call.body) }, 201));
       saved = answer.ok;
       return answer;
     }
@@ -108,16 +114,16 @@ test.each([
   await showList();
   await fill(NEW.label, 'SK-JAB-01');
   await press('Save the name');
-  expect(behaviourNames()).toEqual([OLD.label, NEW.label]);
+  expect(behaviourNames()).toEqual([OLD.label, `${NEW.label} (SK-JAB-01)`]);
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_new');
 });
 
 test('a name the server gives back because it was already there is not listed twice', async () => {
-  serve({ save: () => respond({ ok: true, key: OLD }, 201), list: () => respond({}, 500) });
+  serve({ save: () => respond({ ok: true, key: savedAs({ ...SENT, label: OLD.label }, OLD.behaviour_key) }, 201), list: () => respond({}, 500) });
   await showList();
   await fill(OLD.label, 'SK-JAB-01');
   await press('Save the name');
-  expect(behaviourNames()).toEqual([OLD.label]);
+  expect(behaviourNames()).toEqual([`${OLD.label} (SK-JAB-01)`]);
 });
 
 test('no skill and no better way is picked for the coach; the server\'s refusal is shown as it says it and the words are kept', async () => {
@@ -165,6 +171,37 @@ test.each([
   expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
   expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
   expect(screen.getByRole('button', { name: 'Save the name' })).toBeEnabled();
+});
+
+test.each([
+  ['about another name', { label: 'Another name' }],
+  ['about the name under another skill', { skill_id: 'SK-STANCE-01' }],
+  ['with the other direction', { improvement_direction: 'increase' }],
+  ['with no direction', { improvement_direction: null }],
+  ['with no words', { label: undefined }],
+  ['with no status', { status: undefined }],
+  ['about a retired name', { status: 'retired' }],
+  ['with no key', { behaviour_key: undefined }],
+  ['with no skill', { skill_id: undefined }],
+])('a success %s is not taken as the save', async (_how, wrong) => {
+  serve({ save: () => respond({ ok: true, key: { ...savedAs(SENT), ...wrong } }, 201) });
+  await showList();
+  await fill(NEW.label, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText('It is not known whether the name was added. Saving it again will not add it twice.')).toBeInTheDocument();
+  expect(screen.queryByText(/^Saved/)).toBeNull();
+  expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
+  expect(behaviourNames()).toEqual([OLD.label]);
+  expect(screen.getByLabelText('New behaviour name')).toHaveValue(NEW.label);
+  expect(screen.getByText(`${OLD.label}: what is stored is not known just now.`)).toBeInTheDocument();
+});
+
+test('the same words in another case, as the writer matches them, are the save', async () => {
+  serve({ save: () => respond({ ok: true, key: savedAs(SENT) }, 201) });
+  await showList();
+  await fill(`  ${NEW.label.toUpperCase()} `, 'SK-JAB-01');
+  await press('Save the name');
+  expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
 });
 
 test('an add whose answer is lost may have said something about a name already here, so what is stored is unconfirmed', async () => {
@@ -258,7 +295,7 @@ test('while the save is out: no second save, no window opened on the old list, n
   expect(screen.getByLabelText('New behaviour name')).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Skill')).toBeDisabled();
   expect(screen.getByLabelText('Better when it shows (the new name)')).toBeDisabled();
-  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  await act(async () => answer(respond({ ok: true, key: savedAs(SENT) }, 201)));
   expect(screen.getByRole('button', { name: 'Open the window' })).toBeEnabled();
   expect(screen.getByLabelText('Behaviour')).toBeEnabled();
   expect(screen.getByText(`Saved: ${NEW.label}`)).toBeInTheDocument();
@@ -272,7 +309,7 @@ test('an answer for a panel since hidden and opened again changes nothing on it'
   await press('Save the name');
   await press(/^Hide/);
   await press(/Watch a behaviour/);
-  await act(async () => answer(respond({ ok: true, key: NEW }, 201)));
+  await act(async () => answer(respond({ ok: true, key: savedAs(SENT) }, 201)));
   expect(screen.getByLabelText('Behaviour')).toHaveValue('k_drop');
   expect(screen.queryByText(/^Saved:/)).toBeNull();
   // The panel is not left busy by the dropped answer.
