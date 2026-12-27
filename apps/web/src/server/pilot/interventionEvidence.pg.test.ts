@@ -1529,6 +1529,7 @@ describe('readLessonLedgerInputs against real rows', () => {
       );
       const elsewhere = await readLessonLedgerInputs(OTHER_ORG_ID, 'exec-1');
       expect(elsewhere?.review).toBeNull();
+      expect(elsewhere?.outcome).toBeNull();
       expect(elsewhere?.intervention).toBeNull();
       expect((await readLessonLedgerInputs(ORG_ID, 'exec-1'))?.review?.organizationId).toBe(ORG_ID);
     });
