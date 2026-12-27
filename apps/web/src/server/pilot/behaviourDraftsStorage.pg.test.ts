@@ -65,6 +65,7 @@ let server: ChildProcessByStdio<null, Readable, Readable>;
 let db: Client;
 let runner: {
   applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
+  MAX_REPORTS: number;
   applyMigrationWithRetry: (client: Client, sql: string, opts?: object) => Promise<number>;
   describeFailure: (error: unknown) => string;
 };
@@ -312,7 +313,7 @@ describe('the migration and its runner', () => {
     await expect(runner.applyMigrationTransaction(db, migrationSql)).resolves.toBeUndefined();
   });
 
-  test('the tables hold exactly the design\'s columns: no body point, no free text field', async () => {
+  test('the tables hold exactly the design\'s columns, and no body point', async () => {
     const columns = async (table: string) => (await db.query<{ column_name: string }>(
       `select column_name from information_schema.columns where table_schema = 'pilot' and table_name = $1 order by ordinal_position`, [table],
     )).rows.map((row) => row.column_name);
@@ -409,6 +410,55 @@ describe('the migration and its runner', () => {
       expect(await runner.applyMigrationWithRetry(db, migrationSql)).toBe(1);
     },
   );
+});
+
+describe('the runner on a reports table larger than was timed', () => {
+  const said: string[] = [];
+  beforeEach(() => { said.length = 0; jest.spyOn(console, 'log').mockImplementation((line: string) => { said.push(line); }); });
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  /** Applies through the runner on a client that keeps every statement it sends. */
+  async function attempt(maxReports?: number) {
+    const sent: string[] = [];
+    const spy = { query: (text: string, params?: unknown[]) => { sent.push(text); return db.query(text, params); } } as unknown as Client;
+    const error = await runner.applyMigrationWithRetry(spy, migrationSql, maxReports === undefined ? {} : { maxReports }).then(() => null, (e: Error) => e);
+    return { error, applied: sent.includes(migrationSql) };
+  }
+  const setEstimate = (n: number) => db.query(`update pg_class set reltuples = $1 where oid = 'pilot.behaviour_observations'::regclass`, [n]);
+
+  test('the limit is a million, the largest size timed', () => {
+    expect(runner.MAX_REPORTS).toBe(1_000_000);
+  });
+
+  test('by PostgreSQL\'s estimate: over the limit is refused before the file is sent, at the limit it applies, and the estimate is logged', async () => {
+    try {
+      await setEstimate(1_000_001);
+      const over = await attempt();
+      expect(over.applied).toBe(false);
+      expect(over.error?.message).toBe('BEHAVIOUR_DRAFTS_TABLE_TOO_LARGE: more than 1000000 behaviour reports, the most this was timed on; nothing was applied');
+      expect(runner.describeFailure(over.error)).toBe(over.error?.message);
+      expect(said).toEqual(['behaviour reports, estimated: 1000001']);
+      await setEstimate(1_000_000);
+      expect(await attempt()).toEqual({ error: null, applied: true });
+    } finally {
+      await setEstimate(-1);
+    }
+  });
+
+  test('with no estimate yet, the rows are counted, one past the limit at most', async () => {
+    await db.query('begin');
+    await insertRow('behaviour_observations', reportRow());
+    await insertRow('behaviour_observations', reportRow());
+    await db.query('commit');
+    await setEstimate(-1);
+    const { rows } = await db.query<{ n: number }>('select count(*)::int as n from pilot.behaviour_observations');
+    expect(rows[0].n).toBeGreaterThanOrEqual(2);
+    const over = await attempt(1);
+    expect(over.applied).toBe(false);
+    expect(over.error?.message).toMatch(/^BEHAVIOUR_DRAFTS_TABLE_TOO_LARGE: more than 1 behaviour reports/);
+    expect(said).toEqual(['behaviour reports, counted (no estimate yet): 2']);
+    expect(await attempt(rows[0].n)).toEqual({ error: null, applied: true });
+  });
 });
 
 describe('making a draft', () => {

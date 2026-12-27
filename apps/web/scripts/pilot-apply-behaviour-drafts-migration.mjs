@@ -118,10 +118,41 @@ export async function applyMigrationTransaction(client, sql) {
   }
 }
 
-/** A busy lock (55P03) ends one attempt with nothing applied; 5 attempts, 2 to 5 s apart. */
-export async function applyMigrationWithRetry(client, sql, { attempts = 5, delayMs = () => 2_000 + Math.floor(Math.random() * 3_001) } = {}) {
+/** The most reports the migration was timed on: 0.7 s, holding the reports table throughout (PR #3100). */
+export const MAX_REPORTS = 1_000_000;
+
+/**
+ * Refuses, before the migration takes any lock, a reports table larger than was
+ * timed. PostgreSQL's own row estimate; -1 means it has none yet, and then the
+ * rows are counted, no further than one past the limit. No table: the file's own
+ * refusal says so.
+ */
+async function refuseUntimedSize(client, maxReports) {
+  await client.query('BEGIN READ ONLY');
+  try {
+    await client.query("set local lock_timeout = '10s'");
+    await client.query("set local statement_timeout = '30s'");
+    const { rows } = await client.query('select reltuples::float8 as estimate from pg_class where oid = to_regclass($1)', [REPORTS]);
+    if (rows.length === 0) return;
+    let reports = rows[0].estimate;
+    const counted = reports < 0;
+    if (counted) {
+      reports = (await client.query(`select count(*)::int as n from (select 1 from ${REPORTS} limit $1) r`, [maxReports + 1])).rows[0].n;
+    }
+    console.log(`behaviour reports, ${counted ? 'counted (no estimate yet)' : 'estimated'}: ${reports}`);
+    if (reports > maxReports) {
+      throw new MigrationRefusal(`BEHAVIOUR_DRAFTS_TABLE_TOO_LARGE: more than ${maxReports} behaviour reports, the most this was timed on; nothing was applied`);
+    }
+  } finally {
+    await client.query('ROLLBACK').catch(() => {});
+  }
+}
+
+/** A busy lock (55P03) ends one attempt with nothing applied; 5 attempts, 2 to 5 s apart. `maxReports` is lower only in tests. */
+export async function applyMigrationWithRetry(client, sql, { attempts = 5, delayMs = () => 2_000 + Math.floor(Math.random() * 3_001), maxReports = MAX_REPORTS } = {}) {
   for (let attempt = 1; ; attempt += 1) {
     try {
+      await refuseUntimedSize(client, maxReports);
       await applyMigrationTransaction(client, sql);
       return attempt;
     } catch (error) {
