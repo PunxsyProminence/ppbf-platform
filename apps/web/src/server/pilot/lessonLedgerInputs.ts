@@ -2,9 +2,9 @@
  * Reads one execution from the intervention ledger into the lesson engine's
  * input shape (build item 11). Organization-scoped and read-only: one select,
  * no writes. The mapping itself is pure and lives in `patterns/fromLedger.ts`,
- * and the review's match state in `lessonPolicyConverter.ts`; the standing review comes from the existing
- * reader's selection (`getActiveReview`), joined in the same statement.
- * Nothing calls this yet.
+ * and the review's match state in `lessonPolicyConverter.ts`. The standing
+ * review comes from the existing reader's selection (`getActiveReview`), joined
+ * in the same statement. Nothing calls this yet.
  */
 
 import { queryOne } from './db';

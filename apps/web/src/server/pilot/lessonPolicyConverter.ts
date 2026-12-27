@@ -12,8 +12,10 @@ import {
 import type { InterventionAdherence, InterventionMatchState, PatternEpistemicState } from './patterns/types';
 
 // SHADOW lesson converter (build item 12; docs/current/SHADOW_LESSON_CONVERTER_DESIGN.md).
-// Pure: no database, no clock, no caller. It turns a ratified lesson bar into the
-// objects the engine and test C read, or refuses and says why.
+// Pure: no database, no clock. It turns a ratified lesson bar into the objects
+// the engine and test C read, or refuses and says why, and a coach's ledger
+// review into the engine's outcome (d2). Only the ledger reader uses it, for the
+// review (lessonLedgerInputs.ts), and nothing in production calls that yet.
 //
 // D2 (OD-2026-12-20-004): the converter holds no number of its own. The six
 // engine fields no approved v1 number covers must arrive in the bar it is given;
