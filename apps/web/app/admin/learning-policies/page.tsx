@@ -113,7 +113,6 @@ const BARS: readonly Bar[] = [
         + `readings were already improving (above ${gap.dualCriterion.baselineTrendScreenMaxNap}).`,
       'Both checks must agree, or nothing is claimed.',
       'Approved by two AI reviewers, not by the owner (OD-2026-12-23-001).',
-      'Nothing in the app reads this bar yet.',
     ],
   },
 ];
