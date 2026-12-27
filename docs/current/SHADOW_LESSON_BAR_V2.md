@@ -169,7 +169,7 @@ The pre-registered reading is **keep**. It is decided on the 60% coach, who woul
 - "Timing" had no definition when this was written. It has one now, below.
 
 **The same timing (TIMING-4).** App Overwatch's answer on #3013 (comment 8122053666, replacing part of 8121569981), an AI call two reviewers agreed on under OD-2026-12-20-003, recorded as OD-2026-12-27-005. It is built in `pilot/patterns/lessons.ts` (`seriesTimingBlockers`). "The same timing" means the same time of day:
-- **What it compares:** every reading that makes up the two series, by the gym's clock time of its `observedAt`, to the second.
+- **What it compares:** every reading that makes up the two series, by the gym's clock time of its `observedAt`, to the second. Readings D25 leaves out, those of a session or an episode with readings on both sides of the lesson's start, are left out here too.
 - **(a) Same half of the day:** all the readings, before and after, are before 12:00, or all are at or after it.
 - **(b2) Medians:** the median clock time of the readings after the lesson falls within the clock times of those before it, from the earliest to the latest, both included, and the median of those before falls within those after. For an even count the median is the mean of the two middle times, not rounded.
 - **If either fails,** the lesson abstains with `SERIES_TIMING_DIFFERS`. If a side has no reading, or a time cannot be read, it abstains with `SERIES_TIMING_UNDEFINED`.
