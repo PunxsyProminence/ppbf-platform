@@ -1,0 +1,260 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// THE DRILL CABINET, driven through the page itself. What the opened drill, the
+// forms and the gym's drills do is page.test.tsx's: both looks draw the same
+// ones. This is what only the cabinet does, and that it sends nothing else.
+
+import type { ReactNode } from 'react';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import { drawerName, drawersInOrder } from './DrillCabinet';
+import CoachDrillLibraryPage from './page';
+
+jest.mock('@/components/RoleSessionGate', () => ({
+  __esModule: true,
+  default: ({ children }: { readonly children: ReactNode }) => children,
+}));
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => <a href={href}>{children}</a>,
+}));
+jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
+jest.mock('@/components/usePilotSession', () => ({
+  ...jest.requireActual('@/components/usePilotSession'),
+  usePilotSession: () => ({ loading: false, role: 'coach', organizationId: 'org-1', authProvider: null, accountId: 'a', mustChangePin: false }),
+}));
+
+const drill = (id: string, name: string, category: string, more: object = {}) => ({
+  drill_id: id, name, category, discipline: 'boxing', difficulty: 'beginner', purpose: `What ${name} is for.`,
+  standard_setup: 'On the floor.', equipment_needed: 'none', contact_level: 'none', requires_coach_authorization: false, ...more,
+});
+const LIBRARY = [
+  drill('f-1', 'Pivot out', 'footwork', { difficulty: 'intermediate' }),
+  drill('f-2', 'Circle left', 'footwork'),
+  drill('d-1', 'Catch and pivot', 'defense', { contact_level: 'light_technical', requires_coach_authorization: true }),
+  drill('w-1', 'Skip rope', 'warmup'),
+  drill('x-1', 'Towel pull', 'grip_work'),
+];
+const MANY = Array.from({ length: 60 }, (_, n) => drill(`t-${n}`, `Jab ${String(n).padStart(2, '0')}`, 'technical'));
+
+const answer = (body: unknown, ok = true, status = ok ? 200 : 500) => ({ ok, status, json: async () => body }) as Response;
+
+function gym({ library = LIBRARY as object[] | null, readable = Infinity } = {}) {
+  let adopted = false;
+  let reads = 0;
+  const lifecycle = () => ({
+    'f-1': adopted ? { state: 'operational', operational_drill_id: 'gym-1' } : { state: 'available', operational_drill_id: null },
+    'f-2': { state: 'retired', operational_drill_id: 'gym-2' },
+  } as Record<string, object>);
+  const server = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === '/api/pilot/drills/promote' && init?.method === 'POST') {
+      adopted = true;
+      return answer({ ok: true, drill: { drill_id: 'gym-1' } });
+    }
+    if (url.startsWith('/api/pilot/drill-library?drill_id=')) {
+      const row = LIBRARY.find((one) => one.drill_id === url.split('=')[1]);
+      const detail = {
+        ...row, version: 1, active: true, superseded_at: null, organization_id: 'org-1', lineage_id: row?.drill_id,
+        execution: 'Step.\n\nPivot.', what_good_looks_like: 'Feet under you', content_class: 'COACHING CRAFT', grounding_claim_ids: [],
+        secondary_skills: [],
+        scale_levels: ['A', 'B', 'C'].map((scale_level) => ({
+          scale_id: scale_level, scale_level, is_starting_point: scale_level === 'B', demand_description: 'As called.', constraint_applied: '',
+          contact_level: 'none', coach_watch_point: 'Feet under you?', authoring_state: 'authored',
+        })),
+        stop_rules: [{ stop_rule_id: 's', ordinal: 1, condition_text: 'Stop when the feet cross.', scope: 'drill_specific', rule_kind: 'technique_degradation' }], cues: [{ cue_id: 'c', cue_text: 'Turn the heel', ordinal: 1 }],
+      };
+      return answer({ drill: detail, lifecycle: lifecycle()[row?.drill_id ?? ''] ?? null, floor_tested: null });
+    }
+    if (url === '/api/pilot/drill-library') return library && (reads += 1) <= readable ? answer({ drills: library, lifecycle: lifecycle() }) : answer({}, false);
+    if (url === '/api/pilot/drills') return answer({ items: [] });
+    if (url.startsWith('/api/pilot/drills/proposals?')) return answer({ ok: true, organization_id: 'org-1', items: [] });
+    return answer({}, false);
+  });
+  global.fetch = server as unknown as typeof fetch;
+  return server;
+}
+const asked = (server: jest.Mock) => server.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${String(url)} ${init?.body ?? ''}`.trim());
+
+async function openTheRoom(look: 'old' | 'new' = 'new') {
+  window.localStorage.setItem('ppbf.look.drills', look);
+  render(<CoachDrillLibraryPage />);
+  await waitFor(() => expect(screen.queryByText(/^Loading/)).not.toBeInTheDocument());
+}
+const drawer = (name: RegExp) => within(screen.getByRole('group', { name: 'Drawers' })).getByRole('button', { name });
+const table = () => screen.getByRole('region', { name: 'On the table' });
+const cardNames = () => within(table()).queryAllByRole('listitem').map((item) => within(item).getByRole('button').querySelector('b')?.textContent);
+const search = () => screen.getByRole('searchbox', { name: 'Find a drill by name' }) as HTMLInputElement;
+
+beforeEach(() => { window.localStorage.clear(); window.history.replaceState(null, '', '/coach/drills'); });
+
+it('is not what a coach sees until they ask for it', async () => {
+  gym();
+  window.localStorage.clear();
+  render(<CoachDrillLibraryPage />);
+  expect(await screen.findByRole('button', { name: 'View drill: Pivot out' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 1, name: 'Drill Library' })).toBeInTheDocument();
+  expect(document.querySelector('[data-look="new"]')).toBeNull();
+});
+
+it('files every category as a drawer with its count, a category it never met included, and lays out nothing yet', async () => {
+  gym();
+  await openTheRoom();
+  const drawers = within(screen.getByRole('group', { name: 'Drawers' })).getAllByRole('button').map((one) => one.textContent);
+  expect(drawers).toEqual(['Warm-up1 card', 'Footwork2 cards', 'Defense1 card', 'Grip work1 card']);
+  expect(cardNames()).toEqual([]);
+});
+
+it('pulls a drawer: its cards by name, the drawer marked, the reader taken to them; again shuts it', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  expect(cardNames()).toEqual(['Circle left', 'Pivot out']);
+  expect(drawer(/Footwork/)).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('status')).toHaveTextContent('2 cards of 5');
+  expect(screen.getByRole('heading', { level: 2, name: 'Footwork' })).toHaveFocus();
+  fireEvent.click(drawer(/Footwork/));
+  expect(cardNames()).toEqual([]);
+});
+
+it('searches every drawer by name, and the counts on the drawers follow', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.change(search(), { target: { value: 'PIVOT' } });
+  expect(cardNames()).toEqual(['Catch and pivot', 'Pivot out']);
+  expect(drawer(/Warm-up/)).toHaveTextContent('0 cards');
+  fireEvent.click(drawer(/Warm-up/));
+  expect(within(table()).getByText('No card in here matches that.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear it all' }));
+  expect(search()).toHaveValue('');
+  expect(search()).toHaveFocus();
+  expect(drawer(/Warm-up/)).toHaveAttribute('aria-pressed', 'false');
+});
+
+it('narrows by the other filters too, and does not offer Category twice', async () => {
+  gym();
+  await openTheRoom();
+  const cabinet = within(screen.getByRole('group', { name: 'The cabinet' }));
+  expect(cabinet.queryByLabelText('Category')).not.toBeInTheDocument();
+  fireEvent.change(cabinet.getByLabelText('Difficulty'), { target: { value: 'intermediate' } });
+  expect(cardNames()).toEqual(['Pivot out']);
+});
+
+it('says on the card what the old card said before it is opened: contact, authorization in words, and a status only when there is one', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Defense/));
+  const [card] = within(table()).getAllByRole('listitem');
+  expect(card).toHaveTextContent('Light technical contact');
+  expect(card).toHaveTextContent('▲ Coach authorization required');
+  expect(card).not.toHaveTextContent('Not adopted');
+  fireEvent.click(drawer(/Footwork/));
+  const [circle, pivot] = within(table()).getAllByRole('listitem');
+  expect(circle).toHaveTextContent('Retired in this gym');
+  expect(pivot).not.toHaveTextContent(/in this gym|Not adopted|Coach authorization/);
+});
+
+it('lays a big drawer out a handful at a time, and says how many are left', async () => {
+  gym({ library: MANY });
+  await openTheRoom();
+  fireEvent.click(drawer(/Technical/));
+  expect(cardNames()).toHaveLength(24);
+  fireEvent.click(screen.getByRole('button', { name: 'Lay out more (36 left)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Lay out more (12 left)' }));
+  expect(cardNames()).toHaveLength(60);
+  expect(screen.queryByRole('button', { name: /Lay out more/ })).not.toBeInTheDocument();
+});
+
+it('opens a card where the cards were, and Back returns to it', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  expect(await screen.findByRole('article', { name: 'Pivot out' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Circle left' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to the reference library' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Pivot out' })).toHaveFocus());
+});
+
+it.each([
+  ['pulling a drawer', () => fireEvent.click(drawer(/Defense/)), ['Catch and pivot']],
+  ['searching', () => fireEvent.change(search(), { target: { value: 'circle' } }), ['Circle left']],
+  ['a filter', () => fireEvent.change(document.getElementById('reference-filter-difficulty')!, { target: { value: 'beginner' } }), ['Circle left']],
+])('puts an open card back when the cabinet is used: %s', async (_how, use, left) => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  await screen.findByRole('article', { name: 'Pivot out' });
+  use();
+  expect(screen.queryByRole('article', { name: 'Pivot out' })).not.toBeInTheDocument();
+  expect(cardNames()).toEqual(left);
+});
+
+it('shuts the whole cabinet while a drill is being edited, so nothing typed can be dropped', async () => {
+  gym();
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Edit/ }));
+  expect(search()).toBeDisabled();
+  expect(drawer(/Defense/)).toBeDisabled();
+  expect(document.getElementById('reference-filter-difficulty')).toBeDisabled();
+});
+
+it('sends the server exactly what the old look sends, to browse, open and promote', async () => {
+  const sent: string[][] = [];
+  for (const look of ['old', 'new'] as const) {
+    const server = gym();
+    await openTheRoom(look);
+    if (look === 'new') fireEvent.click(drawer(/Footwork/));
+    fireEvent.click(screen.getByRole('button', { name: look === 'new' ? 'Pivot out' : 'View drill: Pivot out' }));
+    fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
+    await screen.findByRole('button', { name: /^Retire/ });
+    sent.push(asked(server).sort());
+    document.body.innerHTML = '';
+  }
+  expect(sent[1]).toContain('POST /api/pilot/drills/promote {"reference_drill_id":"f-1"}');
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+it('says when the library could not be read, with no drawers and no counts made up', async () => {
+  gym({ library: null });
+  await openTheRoom();
+  expect(within(table()).getByText('▲')).toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'Drawers' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/\d+ cards?/)).not.toBeInTheDocument();
+});
+
+it('puts focus on the page heading when Back has no cabinet to go to', async () => {
+  gym({ readable: 1 });
+  await openTheRoom();
+  fireEvent.click(drawer(/Footwork/));
+  fireEvent.click(screen.getByRole('button', { name: 'Pivot out' }));
+  fireEvent.click(within(await screen.findByRole('article', { name: 'Pivot out' })).getByRole('button', { name: /^Promote/ }));
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Drawers' })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Back to the reference library' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Back to the reference library' }));
+  await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Drill cabinet' })).toHaveFocus());
+});
+
+it('keeps everything else on the page: writing a card, the gym\'s drills, what to score, the way home and the way back', async () => {
+  gym();
+  await openTheRoom();
+  expect(screen.getByText('Write a new card').closest('details')).toContainElement(screen.getByRole('button', { name: 'Add drill', hidden: true }));
+  expect(screen.getByRole('heading', { name: 'Operational drills' })).toBeInTheDocument();
+  expect(screen.getAllByText('What to score').length).toBeGreaterThan(0);
+  expect(screen.getByRole('link', { name: /^Back to/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Use the old page' }));
+  expect(await screen.findByRole('button', { name: 'View drill: Pivot out' })).toBeInTheDocument();
+  expect(window.localStorage.getItem('ppbf.look.drills')).toBe('old');
+});
+
+it('names and orders drawers without losing one', () => {
+  expect(drawerName('head_movement')).toBe('Head movement');
+  expect(drawerName('  ')).toBe('Not filed');
+  expect(drawersInOrder(['zebra', 'rest', 'warmup', 'ankle', 'rest'])).toEqual(['warmup', 'rest', 'ankle', 'zebra']);
+});

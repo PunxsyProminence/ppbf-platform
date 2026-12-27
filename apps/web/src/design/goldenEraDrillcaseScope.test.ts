@@ -348,6 +348,7 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
 
     test('the search predicate reads the drill name and nothing else', () => {
       expect(PAGE).toContain('const searchTerm = search.trim().toLowerCase();');
+      // One predicate for the old look's grid and the new look's cards and drawer counts.
       const predicate = sliceFrom(PAGE, 'const matchesSearch = (', '\n  };');
       expect(PAGE).toContain('const visibleReferenceDrills = referenceDrills.filter((drill) => matchesSearch(drill));');
       expect(predicate).toContain('if (searchTerm && !drill.name.toLowerCase().includes(searchTerm)) return false;');

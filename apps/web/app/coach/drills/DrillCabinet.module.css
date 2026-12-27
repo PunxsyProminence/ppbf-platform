@@ -1,0 +1,128 @@
+/* THE DRILL CABINET (DrillCabinet.tsx): an oak card catalog in a wood-walled
+   room, and paper cards. Every rule starts at a class of this file, so nothing
+   here can reach another page or the old look (cabinetStyles.test.ts).
+
+   The parts the page shares with the old look (the opened drill, the forms, the
+   gym's drills) wear the design system's classes, and those read their ink from
+   --bone-* and --brass-*. .room restates those names for the dark wall, and
+   PAPER restates them for paper, so shared words stay readable on either. */
+
+/* Anton, Copyright 2020 The Anton Project Authors, SIL Open Font License 1.1: the Latin letters only, served from here like the app's other fonts. */
+@font-face { font-family: 'Cabinet Head'; src: url('../../fonts/anton-latin.woff2') format('woff2'); font-display: swap; }
+
+.room {
+  --ink: #17120e; --quiet: #3b3126; --paper: #ece2c6; --rule: #a3211a;
+  --head: 'Cabinet Head', Impact, 'Arial Narrow', sans-serif;
+  position: relative; min-height: 100vh; background: #2c1d13; color: #f6efdf;
+  font: 500 var(--t-md)/1.4 var(--font-tactical-body), 'Roboto Condensed', Arial, sans-serif;
+}
+.wall { position: sticky; top: 0; height: 100vh; margin-bottom: -100vh; background: linear-gradient(rgba(20, 12, 7, .25), rgba(20, 12, 7, .6)), #4b3828 url('./art/wall.webp') center / cover; }
+.wall::before, .wall::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 20px; background: #7e1c15 url('./art/post.webp') center / 100% 100%; box-shadow: 0 0 9px rgba(0, 0, 0, .7); }
+.wall::after { inset: 0 0 0 auto; }
+.inside { position: relative; max-width: 1440px; margin: 0 auto; padding: 26px 44px 60px; }
+
+.top { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 24px; margin-bottom: 22px; }
+.top p { margin-top: 6px; font-size: 21px; font-weight: 600; text-shadow: 0 0 6px #1b0f07, 0 0 3px #1b0f07; }
+.top h1 { font: 400 clamp(44px, 6vw, 76px)/.95 var(--head); text-transform: uppercase; color: #f6efdf; text-shadow: 0 3px 0 #1b0f07, 0 0 16px #1b0f07; outline: 0; }
+
+/* The cabinet on the left, and the table its cards are laid out on. */
+.bench { display: grid; grid-template-columns: minmax(330px, 440px) minmax(0, 1fr); gap: 32px; align-items: start; }
+.cabinet { min-width: 0; margin: 0; padding: 16px; background: linear-gradient(#472a15, #331b0c); border: 9px solid #22120a; box-shadow: 0 16px 20px rgba(0, 0, 0, .55); }
+.find { display: block; margin-bottom: 7px; font: 400 24px/1.1 var(--head); text-transform: uppercase; color: #ffe9b8; }
+.box { width: 100%; min-height: var(--tap); padding: 8px 14px; background: #fbf6e8; color: var(--ink); border: 4px solid #17100b; border-radius: 0; font: 600 21px/1.2 inherit; font-family: inherit; }
+.narrow { margin: 12px 0 16px; }
+.narrow > summary { min-height: var(--tap); padding: 14px 2px; cursor: pointer; font-weight: 700; color: #ffe9b8; }
+.fields { display: grid; gap: 12px; padding-bottom: 6px; }
+
+.drawers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.drawer { min-height: 98px; padding: 9px 42px 9px 9px; display: grid; border: 0; border-radius: 0; cursor: pointer; background: url('./art/pull.webp') calc(100% - 7px) 54% / 32px auto no-repeat, url('./art/drawer.webp') center / 100% 100%; box-shadow: 0 4px 5px rgba(0, 0, 0, .5); }
+.plate { display: grid; align-content: center; gap: 2px; min-width: 0; padding: 6px 5px; border: 8px solid transparent; border-image: url('./art/plate.webp') 21 22 fill / 8px / 0 stretch; background: linear-gradient(#e9dfc4, #d8cba6) padding-box; color: #17100b; text-align: left; font-size: var(--t-md); line-height: 1.1; }
+.plate > b { font-weight: 800; overflow-wrap: break-word; }
+.drawer:hover:not(:disabled) { filter: brightness(1.16); }
+.drawer[aria-pressed='true'] { background-color: #ffd23f; box-shadow: 0 0 0 4px #ffd23f, 0 12px 12px rgba(0, 0, 0, .7); }
+.drawer:disabled { cursor: not-allowed; filter: saturate(.4); }
+
+/* The table */
+.right { min-width: 0; }
+.table { scroll-margin-top: 150px; }
+.news:empty { display: none; }
+.news { margin-bottom: 14px; }
+.label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; margin-bottom: 14px; }
+.label h2, .blank h2 { font: 400 clamp(32px, 4vw, 50px)/1 var(--head); text-transform: uppercase; }
+.label h2 { color: #fff4d9; text-shadow: 0 2px 0 #1b0f07, 0 0 14px #1b0f07; outline: 0; }
+.label p, .none { font-size: 21px; font-weight: 600; color: #fff4d9; text-shadow: 0 0 6px #1b0f07, 0 0 3px #1b0f07; }
+.blank { padding: 30px 34px 34px; background: var(--paper) url('./art/card.webp') center / 100% 100%; color: var(--ink); border-top: 6px solid var(--rule); box-shadow: 0 12px 16px rgba(0, 0, 0, .5); }
+.blank p { margin-top: 10px; max-width: 60ch; font-size: 21px; }
+.stack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px 18px; }
+.stack > li { display: grid; }
+.card { display: grid; grid-template-rows: auto 1fr auto; gap: 7px; min-height: 150px; padding: 15px 20px 15px; border: 0; border-top: 5px solid var(--rule); border-radius: 0; background: var(--paper) url('./art/card.webp') center / 100% 100%; color: var(--ink); text-align: left; cursor: pointer; box-shadow: 0 2px 0 #cfc3a0, 0 4px 0 #b9ab85, 0 10px 11px rgba(0, 0, 0, .5); font: inherit; }
+.card > b { font: 400 27px/1.08 var(--head); text-transform: uppercase; }
+.purpose { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: var(--t-md); line-height: 1.32; }
+.facts { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: var(--t-md); font-weight: 700; color: var(--quiet); }
+.facts > span:first-child { text-transform: capitalize; }
+.mark { flex-basis: 100%; }
+.mark::before { content: '\2713\00a0'; }
+/* Lit, not lifted: a card that moves off the pointer drops back under it, and shakes. */
+.card:hover:not(:disabled) { filter: brightness(1.06); box-shadow: 0 2px 0 #cfc3a0, 0 4px 0 #b9ab85, 0 0 0 4px #ffd23f; }
+.card:disabled { cursor: not-allowed; opacity: .75; }
+.more, .plain { min-height: var(--tap); padding: 8px 22px; border: 4px solid #17100b; border-radius: 0; background: #f1ead6; color: var(--ink); cursor: pointer; font: 400 23px/1.1 var(--head); text-transform: uppercase; }
+.more { width: 100%; margin-top: 18px; }
+.more:hover, .plain:hover { background: #fff; }
+.label .plain { margin-left: auto; }
+
+.below, .fold, .right > .plain { margin-top: 34px; }
+.fold { background: #22140b; border: 5px solid #17100b; }
+.fold > summary { min-height: 68px; padding: 19px 24px 14px; cursor: pointer; font: 400 27px/1.1 var(--head); text-transform: uppercase; color: #ffe9b8; }
+.fold > :not(summary) { margin: 0 !important; padding: 8px 24px 26px !important; }
+
+/* Keyboard focus, the same everywhere in the room and on either ground. */
+.room :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 4px solid #ffd23f; outline-offset: 2px; box-shadow: 0 0 0 8px #17100b; }
+
+/* THE SHARED PARTS, in this room. Doubled .room so each outranks the kiosk and material rules it restates. */
+.room.room { --bone-100: #fff4d9; --bone-200: #f6efdf; --bone-300: #f1e6cd; --bone-400: #e4d6b8; }
+.room.room :global(.t-command) { font-family: var(--head); font-weight: 400; letter-spacing: 0; line-height: 1.05; text-shadow: none; }
+.room.room :global(.t-label) { font-family: inherit; font-weight: 800; letter-spacing: .02em; line-height: 1.25; }
+.room.room :global(.t-body) { line-height: 1.45; }
+/* PAPER */
+.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) {
+  --bone-100: #17120e; --bone-200: #17120e; --bone-300: #241c15; --bone-400: #3b3126; --brass-200: #17120e; --brass-300: #7a1510; --brass-700: #17120e;
+  --restricted-ink: #7a3307; --cleared-ink: #14532b;
+  position: relative; background: #ece2c6 url('./art/card.webp') center / 100% 100%; background-blend-mode: normal; color: #17120e; border: 0; border-top: 6px solid #a3211a; border-radius: 0; box-shadow: 0 3px 0 #cfc3a0, 0 6px 0 #b9ab85, 0 14px 16px rgba(0, 0, 0, .5);
+}
+.room.room .fold :global(.mat-leather) { box-shadow: none; }
+.room.room :global(.mat-leather--raised)::before, .room.room :global(.mat-leather)::before { content: none; }
+.room.room :global(.mat-leather--raised)::after { content: none; }
+/* What a card picks up from being handled. Behind the words, never over them. */
+.room.room :global(.mat-leather--raised) { background: url('./art/thumb.webp') calc(100% - 12px) 78% / 92px auto no-repeat, url('./art/stain.webp') 86% 108% / 420px auto no-repeat, #ece2c6 url('./art/card.webp') center / 100% 100%; }
+.room.room .table :global(.mat-leather--raised) { background: url('./art/corner.webp') 0 0 / 60px auto no-repeat, url('./art/ring.webp') calc(100% + 60px) 320px / 230px auto no-repeat, url('./art/thumb.webp') 18px 46% / 92px auto no-repeat, url('./art/thumb.webp') calc(100% - 12px) 70% / 92px auto no-repeat, url('./art/stain.webp') 60% 100% / 520px auto no-repeat, #ece2c6 url('./art/card.webp') center / 100% 100%; }
+.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) :is(:global(.t-command), :global(.t-body), :global(.t-label)) { color: var(--ink); }
+.room.room :global(.mat-leather--raised) h3:global(.t-label) { font: 400 25px/1.1 var(--head); letter-spacing: 0; }
+.room.room :global(.mat-leather--raised) h2:global(.t-command) { font-size: clamp(34px, 4vw, 52px); }
+.room.room :global(.mat-leather--raised) details { background: rgba(255, 252, 240, .62); border: 2px solid #17120e; border-radius: 0; }
+.room.room :is(:global(.mat-leather--raised), :global(.mat-leather)) :global(.t-eyebrow) { color: #7a1510; font-family: inherit; font-weight: 800; letter-spacing: .02em; }
+.below > section > :global(.grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+.below :global(.mat-leather--raised) ul > li { background: rgba(255, 253, 244, .8); border: 2px solid #17120e; border-radius: 0; color: #17120e; font-weight: 600; }
+.room.room :global(.plaque) { padding: 6px 12px; border: 3px solid #17120e; border-radius: 0; background: none; color: #17120e; box-shadow: none; font: 800 var(--t-md)/1 inherit; font-family: inherit; text-transform: capitalize; letter-spacing: 0; }
+.room.room :global(.btn) { min-height: var(--tap); padding: 8px 22px; border: 4px solid #17100b; border-radius: 0; background: #a3211a; color: #fff; box-shadow: 0 5px 0 #17100b; font: 400 22px/1.1 var(--head); letter-spacing: .01em; text-shadow: none; }
+.room.room :global(.btn):hover { background: #bd2b22; }
+.room.room :global(.btn):active { translate: 0 4px; box-shadow: 0 1px 0 #17100b; }
+.room.room :global(.btn--ghost), .room.room :global(.btn--secondary) { background: #fbf6e8; color: #17120e; }
+.room.room :is(:global(.btn--ghost), :global(.btn--secondary)):hover { background: #fff; color: #17120e; }
+.room.room :global(.btn):disabled { opacity: .6; cursor: not-allowed; }
+.room.room :is(:global(.input), :global(.select), :global(.textarea)) { min-height: var(--tap); background: #fbf6e8; color: #17120e; border: 3px solid #17100b; border-radius: 0; box-shadow: none; font-family: inherit; font-size: 20px; }
+.room.room :is(:global(.input), :global(.textarea))::placeholder { color: #6a5d4b; }
+
+/* On a phone the cabinet stands above the table, and an opened card has the screen to itself. */
+@media (max-width: 860px) {
+  .inside { padding: 18px 16px 40px; }
+  .bench { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .bench[data-open] .cabinet { display: none; }
+  .cabinet { padding: 12px 10px; border-width: 6px; }
+  .wall::before, .wall::after { width: 7px; }
+  .table { scroll-margin-top: 170px; }
+  .blank { display: none; }
+  .drawer { min-height: 78px; padding: 7px; background: url('./art/drawer.webp') center / 100% 100%; }
+  .stack { grid-template-columns: minmax(0, 1fr); }
+  .fold > :not(summary) { padding-inline: 14px !important; }
+}
+@media (prefers-reduced-motion: reduce) { .room.room :global(.btn):active { translate: none; } }

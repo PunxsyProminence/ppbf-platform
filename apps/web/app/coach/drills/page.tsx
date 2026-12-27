@@ -25,6 +25,9 @@ import type {
 import type { DrillLibraryResponse, PilotDrill } from '@/src/server/pilot/drills';
 import type { DrillChangeProposalListResponse } from '@/app/api/pilot/drills/proposals/route';
 import BackHome from '@/components/BackHome';
+import { type RoomLook, useRoomLook } from '@/components/look/roomLook';
+
+import DrillCabinet from './DrillCabinet';
 
 // The gym's drill library: the reference drills it can adopt, and the
 // operational drills -- promoted from the reference library or written here --
@@ -601,7 +604,9 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
   );
 }
 
-function CoachDrillLibrary() {
+// `look` is how the page is drawn and nothing else (components/look/roomLook.ts):
+// every read, action, refusal and focus move below is the same in both.
+function CoachDrillLibrary({ look, onOldLook }: { look: RoomLook; onOldLook: () => void }) {
   const [drills, setDrills] = useState<Drill[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -835,13 +840,22 @@ function CoachDrillLibrary() {
       filters[spec.key],
     ].filter(Boolean))].sort();
 
+  // The new look keeps the search, the drawers and the filters in reach while a
+  // drill is open (the old one hides them). Using one puts that drill back first,
+  // or the cards it asks for would be laid out behind the drill.
+  function usingCabinet() {
+    if (openReferenceId) putDrillBack();
+  }
   const filterFields = (specs: FilterSpec[]) => specs.map((spec) => (
     <div key={spec.key} className="field">
       <label htmlFor={`reference-filter-${spec.key}`} className="t-label">{spec.label}</label>
       <select
         id={`reference-filter-${spec.key}`}
         value={filters[spec.key]}
-        onChange={(event) => setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }))}
+        onChange={(event) => {
+          usingCabinet();
+          setFilters((prev) => ({ ...prev, [spec.key]: event.target.value }));
+        }}
         className="select input--kiosk"
       >
         <option value="">Any</option>
@@ -1412,8 +1426,8 @@ function CoachDrillLibrary() {
     }
   }
 
-  // THE PARTS OF THE PAGE, each one named, so a second look of this page can draw
-  // the same ones: a control, a refusal or a state added here is in either look.
+  // THE PARTS BOTH LOOKS DRAW. One copy of each: a control, a refusal or a state
+  // added to one of these is on the page in either look.
   const addADrill = (
         <section className="mat-leather mt-[var(--s6)] rounded-[var(--r-lg)] p-[var(--s5)]">
           <h2 className="t-command text-[length:var(--t-lg)]">Add a drill</h2>
@@ -1872,6 +1886,35 @@ function CoachDrillLibrary() {
         </section>
   );
 
+  if (look === 'new') {
+    const besideDrawers = FILTERS.filter((spec) => spec.key !== 'category');
+    return (
+      <DrillCabinet
+        drills={referenceDrills}
+        lifecycle={lifecycle}
+        search={search}
+        onSearch={(value) => { usingCabinet(); setSearch(value); }}
+        drawer={filters.category}
+        onDrawer={(value) => { usingCabinet(); setFilters((prev) => ({ ...prev, category: value })); }}
+        matches={(drill, anyDrawer) => matchesSearch(drill, anyDrawer ? besideDrawers : FILTERS)}
+        narrowed={searchTerm !== '' || besideDrawers.some((spec) => filters[spec.key] !== '')}
+        onClear={clearFilters}
+        filterFields={filterFields(besideDrawers)}
+        openId={openReferenceId}
+        shut={leavingLocked}
+        onOpen={(id) => void openReferenceDrill(id, `view-reference-${id}`)}
+        tableRef={referenceSectionRef}
+        news={libraryNews}
+        opened={openedDrill}
+        gymDrills={gymDrills}
+        addADrill={addADrill}
+        whatToScore={<WhatToScorePanel />}
+        backHome={<BackHome className="btn btn--ghost" />}
+        onOldLook={onOldLook}
+      />
+    );
+  }
+
   return (
     <main className="ge-drillcase room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[length:var(--t-md)] text-[color:var(--bone-200)]">
       <div className="mx-auto max-w-5xl">
@@ -1999,9 +2042,10 @@ function CoachDrillLibrary() {
 }
 
 export default function CoachDrillLibraryPage() {
+  const [look, setLook] = useRoomLook('drills');
   return (
     <RoleSessionGate allowedRoles={['coach', 'admin']}>
-      <CoachDrillLibrary />
+      <CoachDrillLibrary look={look} onOldLook={() => setLook('old')} />
     </RoleSessionGate>
   );
 }

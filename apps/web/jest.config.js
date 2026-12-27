@@ -26,6 +26,8 @@ module.exports = {
     // The two directory sets do not overlap, so trying src first shadows
     // nothing at the root.
     '^@/(.*)$': ['<rootDir>/src/$1', '<rootDir>/$1'],
+    // A CSS Module (app/coach/drills/DrillCabinet.module.css is the first here).
+    '\\.module\\.css$': '<rootDir>/src/testing/cssModuleStub.js',
   },
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {
