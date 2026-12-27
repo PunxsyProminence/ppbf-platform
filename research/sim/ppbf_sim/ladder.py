@@ -25,6 +25,8 @@ The app compares stored lists whatever their order; the engine always writes the
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from .pattern_tiers import TIERS, admit_observations, observation_from_stored
 from .js_compat import parse_ms
 
@@ -84,7 +86,7 @@ def save_standing(ladder, standing, admitted) -> dict:
         return {"outcome": "unchanged", "superseded": 0}
     for earlier in current:
         earlier["supersededBy"] = row["sequence"]
-    ladder.append(row)
+    ladder.append(deepcopy(row))  # a saved snapshot never changes with the lists it was made from
     return {"outcome": "written", "superseded": len(current)}
 
 

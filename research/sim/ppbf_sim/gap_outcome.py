@@ -28,7 +28,7 @@ import re
 from datetime import date, timedelta
 
 from .day_windows import gym_day
-from .js_compat import iso_from_ms, parse_ms
+from .js_compat import is_integer, iso_from_ms, parse_ms
 from .single_case import assess_ruling_c
 
 DETECTED_FROM_RULE_PREFIX = "deterministic_rule:"  # progressionSuggestions.ts
@@ -90,7 +90,7 @@ def _gym_day_of(observed_at):
 
 def _is_energy(value) -> bool:
     low, high = ENERGY_SCALE
-    return not isinstance(value, bool) and low <= value <= high and value == int(value)
+    return is_integer(value) and low <= value <= high
 
 
 def _canonical_utc(text):

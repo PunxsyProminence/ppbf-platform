@@ -1268,10 +1268,12 @@ describe('golden steps for the simulation lane', () => {
     { id: 'calibration-back', covers: 'a new calibration bar brings the tier back', ratify: ['observer_calibration'], write: A1(endOf('2026-06-03')) },
     { id: 'disputed', covers: 'two calibrated coaches read one attempt differently: listed as disputed', taps: [['2026-06-04', { key: '90', coach: 'fake-coach-1' }], ['2026-06-04', { key: '90', coach: 'fake-coach-2', shown: false }]], write: A1(endOf('2026-06-04')) },
     { id: 'held', covers: 'a coach with no calibrated partner dissents from a calibrated one: listed apart from the dispute, and held', taps: [['2026-06-05', { key: '91', coach: 'fake-coach-1' }], ['2026-06-05', { key: '91', coach: 'fake-coach-3', shown: false }]], write: A1(endOf('2026-06-05')) },
+    { id: 'held-agreeing', covers: 'such a coach agreeing is held too, and is no dissent: the two lists differ', taps: [['2026-06-06', { key: '92', coach: 'fake-coach-1' }], ['2026-06-06', { key: '92', coach: 'fake-coach-3' }]], write: A1(endOf('2026-06-06')) },
     { id: 'time-alone', covers: 'no new report, but the reports have aged out of the window: another standing', write: A1(endOf('2026-09-30')) },
     { id: 'one-report', covers: 'an athlete with one report', taps: [['2026-05-04', { athlete: 'fake-a2', coach: 'fake-coach-1' }]], write: { athlete: 'fake-a2', asOf: endOf('2026-05-31') } },
     { id: 'none-left', covers: 'a revision dated after the review point, which the report writer never makes, takes it out: a snapshot with no reports replaces it', taps: [['2026-06-10', { athlete: 'fake-a2', session: 'day:2026-05-04', supersedes: 'last', coach: 'fake-coach-1' }]], write: { athlete: 'fake-a2', asOf: endOf('2026-05-31') } },
     { id: 'still-none', covers: 'and is then unchanged, not "no readings"', write: { athlete: 'fake-a2', asOf: endOf('2026-06-01') } },
+    { id: 'fork-no-tier', covers: 'two current snapshots without an established tier: the older one gives both reasons, in order', fork: true },
   ];
 
   test('the committed golden file is what the writer saves and the reader answers', async () => {

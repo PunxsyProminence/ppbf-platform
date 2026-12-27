@@ -24,7 +24,8 @@ Ids: readings at one instant are ordered by id, here by code point and in the ap
 (``a1_5`` beside ``a10_2``) can order differently and change a tier.
 Times: whole ISO instants to the millisecond, from 2007 on. A time that starts like a date but is
 written another way (six decimals, no ``T``) is refused, though the app may read it. The refusal is
-in ``observation_from_stored``, so build every reading with it. A gym-day phase edge is ``YYYY-MM-DD``.
+in ``observation_from_stored``, so build every reading with it. ``24:00:00`` is refused before Python 3.14
+and read as the next midnight from it on. A gym-day phase edge is ``YYYY-MM-DD``.
 """
 
 from __future__ import annotations
