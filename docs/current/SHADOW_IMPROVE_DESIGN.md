@@ -435,7 +435,7 @@ Checked, not answered in: `OWNER_DECISIONS.md` ("similar athlete", "cross-athlet
 Official form. OD-2026-12-19-001 builds coach-set targets into the app. For an adult's plan, NUTRI-2 already plans a helper that fills a published energy equation when a coach opens it (`docs/current/NUTRI2_PLAN.md:177-182`). OD-2026-12-16-005 lists "any AI-written nutrition advice" as not ruled. The open part is whether SHADOW may bring up a number itself, protein and other targets included.
 
 - **A (recommended): no numbers.** The app points to an energy or protein target the coach already set that is not being reached, at any age. The coach decides whether to change it.
-- **B: a drafted number, adults only**, from a published equation with its source shown. The coach edits and saves it. It is limited to adults because NUTRI-2 does not show the adult equation floors to a minor and leaves a minor's targets to the coach (`docs/current/NUTRI2_PLAN.md:256-260`). You may choose all ages instead.
+- **B: a drafted number, adults only**, from a published equation with its source shown. The coach edits and saves it. It is limited to adults because NUTRI-2 does not show the adult macro floors to a minor and leaves a minor's targets to the coach (`docs/current/NUTRI2_PLAN.md:256-260`). You may choose all ages instead.
 - **C: nothing on nutrition** in this feature.
 
 Plain English. When food looks like the thing holding an athlete back, should the app say "logged protein was below the goal you set" (A), suggest a new number for adults (B), or stay out of it (C)?
