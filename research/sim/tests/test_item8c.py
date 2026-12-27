@@ -484,6 +484,12 @@ IMPOSSIBLE = {
     "either finds more than its two items, at all": (
         _tally(84, {40: (3.0, 0.0)}, {d: (3.0, 0.0) for d in range(40, 50)}, {60: (0.0, 3.0), 61: (0.0, 3.0)}),
         ("ever", range(15, 30), -1)),
+    # One athlete found by energy, one by soreness, none by both: these two are LOW 1 of review 8109449310 and its like.
+    "both items find more in 7 days than in 14": (
+        _tally(14, {0: (3.0, 0.0)}, {1: (0.0, 3.0)}), ("soon", range(15), -1)),
+    "both items find more in 14 days than at all": (
+        _tally(84, {0: (3.0, 0.0)}, {1: (0.0, 3.0)}), ("soon", range(15), -1), ("late", range(15), -1), ("late_lost", range(15), 1),
+        ("late_lost", ALL, -1)),
     "both items share more when stricter: late": (  # one athlete has only 2 check-ins at first, and more from day 20
         _tally(84, BOTH, {0: (3.0, 0.0, 0.0) * 3, 20: (3.0, 3.0)}),
         ("late", range(5, 10), 1), ("late_lost", range(5, 10), -1)),
