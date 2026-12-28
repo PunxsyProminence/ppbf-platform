@@ -33,6 +33,7 @@ import type {
   ValidatedAthleteLessonEvaluation,
 } from './types';
 import { buildSessionRateSeries } from './inference/drift';
+import type { LessonCalibration } from './lessonCalibration';
 import {
   assessRulingC,
   type DualCriterionRule,
@@ -45,10 +46,11 @@ import {
 const MILLISECONDS_PER_DAY = 86_400_000;
 
 /**
- * Why a lesson is blocked: the ladder's shared codes, and four that only the
- * lesson's two series raise (the approved bar's `requireSameObserversAndTiming`,
- * W6; docs/current/SHADOW_LESSON_BAR_V2.md section 6). They are named here, not
- * in types.ts, because the ladder writer hashes all of types.ts into the pattern
+ * Why a lesson is blocked: the ladder's shared codes, and those only a lesson
+ * raises: four by its two series (the approved bar's
+ * `requireSameObserversAndTiming`, W6; docs/current/SHADOW_LESSON_BAR_V2.md
+ * section 6), and two once calibration is applied. They are named here, not in
+ * types.ts, because the ladder writer hashes all of types.ts into the pattern
  * engine's saved version (knowledgeLadderWriter.ts PATTERN_ENGINE_FINGERPRINTS),
  * and a lesson's blocker does not change how a pattern is judged.
  */
@@ -61,7 +63,11 @@ export type LessonReasonCode =
   /** The readings before and after the lesson were not made at the same time of day (seriesTimingBlockers). */
   | 'SERIES_TIMING_DIFFERS'
   /** A side has no reading, or a reading has no readable time, so the time of day cannot be compared. */
-  | 'SERIES_TIMING_UNDEFINED';
+  | 'SERIES_TIMING_UNDEFINED'
+  /** Calibrated coaches' readings of one attempt would count, and one that counts for nothing would change that (lessonCalibration.ts `held`). */
+  | 'LESSON_ATTEMPT_HELD'
+  /** The fault did not show less often after the lesson in the setting it was trained in, or nobody can say. */
+  | 'NO_IMPROVEMENT_IN_TRAINED_SETTING';
 
 /** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
 export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEvaluation, 'blockers'> {
@@ -76,6 +82,28 @@ export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEval
 
 /** One counted attempt (episodes.ts), under the id of the reading that stands for it. No coach, no note, no name. */
 export type ComparedReading = Pick<BehaviourObservation, 'observationId' | 'sessionId' | 'observedAt' | 'polarity'>;
+
+/**
+ * Whether the athlete got better where the lesson was given, asked before any
+ * transfer counts (OD-2026-12-27-006; #3005 comment 8149460254, Q5): of the
+ * attempts the two series count, the share that shows the behaviour in the
+ * trained setting is better after the lesson than before it. No amount is asked
+ * for, because no source gives one. With no such attempt on a side there is
+ * nothing to compare, which is no improvement.
+ */
+function improvedWhereTrained(
+  before: readonly BehaviourObservation[],
+  after: readonly BehaviourObservation[],
+  trainedTaskContextKey: string,
+  direction: ImprovementDirection,
+): boolean {
+  const shareOf = (readings: readonly BehaviourObservation[]): number => {
+    const attempts = collapseToEpisodes(readings).episodes.filter((reading) => reading.taskContextKey === trainedTaskContextKey);
+    // NaN with none, and NaN is neither less nor more than anything.
+    return attempts.filter((reading) => reading.polarity === 'occurrence').length / attempts.length;
+  };
+  return direction === 'decrease' ? shareOf(after) < shareOf(before) : shareOf(after) > shareOf(before);
+}
 
 /** The attempts the comparison counts: the disputed ones are gone. Each is copied field by field, so nothing else goes along. */
 function comparedReadings(readings: readonly BehaviourObservation[]): readonly ComparedReading[] {
@@ -256,12 +284,16 @@ function admitIntervention(
  * intervention that had not started by asOf goes with it, silently. An
  * outcome with no review time at all is kept -- it is an unreviewed outcome,
  * and says so below.
+ *
+ * The review has a cutoff of its own, `reviewedByMs`: a coach may write it after
+ * the look, and no reading made since comes in with it.
  */
 function admitOutcome(
   outcome: LessonOutcomeReview | null,
   supplied: PatternIntervention | null,
   intervention: PatternIntervention | null,
   asOfMs: number,
+  reviewedByMs: number,
   excluded: LessonExclusion[],
 ): LessonOutcomeReview | null {
   if (!outcome) return null;
@@ -281,7 +313,7 @@ function admitOutcome(
       excluded.push(Object.freeze({ kind: 'outcome' as const, id: outcome.outcomeId, reason: 'INVALID_TIMESTAMP' as const }));
       return null;
     }
-    if (reviewedMs > asOfMs) return null;
+    if (reviewedMs > reviewedByMs) return null;
   }
   if (!intervention || outcome.interventionId !== intervention.interventionId) {
     excluded.push(Object.freeze({
@@ -302,9 +334,9 @@ function admitOutcome(
  * as in lessonCalibration.ts. A side with no readings has no coaches, so it
  * differs from one that has some.
  *
- * FOR THE ITEM THAT APPLIES lessonCalibration.ts's VERDICTS: pass the readings
- * left in the two series after the verdicts, so a coach whose readings do not
- * count is not in the set.
+ * When lessonCalibration.ts's verdicts are applied, the readings are those left
+ * in the two series after them, so a coach whose readings do not count is not in
+ * the set.
  */
 export function seriesObserverBlockers(
   before: readonly BehaviourObservation[],
@@ -491,6 +523,23 @@ export interface EvaluateAthleteLessonInput {
    * assumption silently is how it survives the first exception.
    */
   readonly improvementDirection?: ImprovementDirection;
+
+  /**
+   * Whose readings count (assessLessonCalibration, for this lesson at this
+   * asOf). Supply it for any lesson a label may rest on. A VERDICT PER READING,
+   * applied here and never by shortening the lists: only a `counting` reading
+   * adds to transfer, retention or either series, every reading can still
+   * block, and a held attempt blocks the lesson. With it, transfer also counts
+   * only once the athlete improved where the lesson was given. Without it
+   * every admitted reading counts and neither rule is asked.
+   */
+  readonly calibration?: Pick<LessonCalibration, 'verdicts' | 'held'>;
+  /**
+   * The latest a review may have been written: the night's review point, at or
+   * after asOf. The look stays at asOf, and this lets no reading in. Left out,
+   * it is asOf.
+   */
+  readonly reviewedBy?: string;
 }
 
 export function evaluateValidatedAthleteLesson(
@@ -503,6 +552,15 @@ export function evaluateValidatedAthleteLesson(
   if (typeof asOf !== 'string' || !Number.isFinite(Date.parse(asOf))) {
     throw new TypeError('evaluateValidatedAthleteLesson requires a valid asOf timestamp.');
   }
+  const reviewedByMs = Date.parse(input.reviewedBy ?? asOf);
+  // Written so that a time nobody can read is refused as well.
+  if (!(reviewedByMs >= Date.parse(asOf))) {
+    throw new TypeError('evaluateValidatedAthleteLesson requires reviewedBy, when given, to be a valid timestamp no earlier than asOf.');
+  }
+  const { calibration } = input;
+  const counts = (reading: BehaviourObservation): boolean => (
+    !calibration || calibration.verdicts.get(reading.observationId) === 'counting'
+  );
   const blockers: LessonReasonCode[] = [];
   const warnings: PatternReasonCode[] = [];
 
@@ -626,9 +684,9 @@ export function evaluateValidatedAthleteLesson(
   // Counted per attempt (episodes.ts): two coaches reporting the same rep
   // after the lesson are one piece of transfer or retention, not two.
   const postObservations = collapseToEpisodes(
-    postAdmission.admitted.filter((reading) => !straddling.has(episodeKeyOf(reading))),
+    postAdmission.admitted.filter((reading) => !straddling.has(episodeKeyOf(reading)) && counts(reading)),
   ).episodes;
-  const outcome = admitOutcome(input.outcome, input.intervention, intervention, asOfMs, excluded);
+  const outcome = admitOutcome(input.outcome, input.intervention, intervention, asOfMs, reviewedByMs, excluded);
 
   if (!intervention) {
     blockers.push('NO_INTERVENTION');
@@ -699,7 +757,23 @@ export function evaluateValidatedAthleteLesson(
     }
   }
 
-  const transfer = intervention
+  // In neither series: a straddling attempt, or a session under way when the
+  // intervention began (D25; see the single-case block).
+  const inOneSeries = (reading: BehaviourObservation): boolean => (
+    !straddling.has(episodeKeyOf(reading)) && !splitSessions.has(reading.sessionId)
+  );
+  const improved = !calibration || !intervention || (
+    preAdmission !== null && input.improvementDirection !== undefined && improvedWhereTrained(
+      preAdmission.admitted.filter((reading) => inOneSeries(reading) && counts(reading)),
+      postAdmission.admitted.filter((reading) => inOneSeries(reading) && counts(reading)),
+      intervention.trainedTaskContextKey,
+      input.improvementDirection,
+    )
+  );
+  if (!improved) blockers.push('NO_IMPROVEMENT_IN_TRAINED_SETTING');
+  if (calibration?.held.some((attempt) => !straddling.has(attempt.attemptKey))) blockers.push('LESSON_ATTEMPT_HELD');
+
+  const transfer = intervention && improved
     ? summarizeTransferEvidence(intervention, postObservations)
     : emptyTransfer;
   const retention = intervention
@@ -802,12 +876,12 @@ export function evaluateValidatedAthleteLesson(
         // leaving them out does to the result -- which can go either way.
         // Transfer, retention and regression are unchanged by this rule.
         const oneSide = (readings: readonly BehaviourObservation[]): BehaviourObservation[] => readings.filter((reading) => {
-          if (!straddling.has(episodeKeyOf(reading)) && !splitSessions.has(reading.sessionId)) return true;
+          if (inOneSeries(reading)) return true;
           excluded.push(outsidePhase(reading));
           return false;
         });
-        const before = oneSide(preAdmission.admitted);
-        const after = oneSide(postAdmission.admitted);
+        const before = oneSide(preAdmission.admitted).filter(counts);
+        const after = oneSide(postAdmission.admitted).filter(counts);
         // Checked on every comparison (without one the lesson is already
         // blocked); the converter refuses a bar that waives it.
         blockers.push(...seriesObserverBlockers(before, after), ...seriesTimingBlockers(before, after));
