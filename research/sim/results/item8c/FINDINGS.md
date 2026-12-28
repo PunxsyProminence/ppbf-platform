@@ -24,8 +24,10 @@ Today's rule, each figure a mean over cells unless it says otherwise (`tables.md
 - The 94.8% is a mean. By cell it runs from 44.2% (5 check-ins a week, phi 0.0, 0.7 points per SD, `tables.md:128`)
   to 100.0% (`tables.md:106-136`).
 - The 81.7% includes flags that would have come by chance (`PREREGISTRATION.md`, "Measures").
-- No setting beat today's rule. Some are worse on every measure: either item, 3+ check-ins, 0.75 points falsely
-  flagged 96.9% and found 79.5% (`tables.md:15`). Changing only the cut trades one for the other. At 0.75 points: 90.0% found, 67.7% by chance (`tables.md:10`). At 2.0
+- No setting beat today's rule by the test fixed before the run. One, either item, 3+ check-ins, 0.75 points, was
+  worse on all four means: falsely flagged 96.9% against 94.8%, flag up on 17.8% of watched days against 16.0%, found
+  79.5% against 81.7%, and 55.5% by chance against 51.3% (`tables.md:11`, `:15`); both had a worst cell of 100.0%.
+  With either item and 2+ check-ins, changing only the cut trades finding against false flags. At 0.75 points: 90.0% found, 67.7% by chance (`tables.md:10`). At 2.0
   points: 21.4% found, 7.4% by chance, 30.0% falsely flagged in 12 weeks (`tables.md:14`).
 - With 2 check-ins a week, 36.1% of unchanged athletes' days had too few check-ins to read; with 3, 12.4%; with 5,
   0.3% (`tables.md:142-144`).

@@ -33,8 +33,9 @@ every K and gym rate (`PREREGISTRATION.md:100-103`). **None of the 20 sizes pass
 | true K / 4 | 10.6 | 89.8% |
 | true K x 4 | 11.2 | 61.7% |
 
-The two estimate rows include the gyms with no usable K, scored as K = 500, and estimates outside 0.1 to 500 are
-moved to the nearer end (`PREREGISTRATION.md:111-112`).
+The two estimate rows include the gyms where no spread was found, scored as K = 500, and estimates outside 0.1 to 500
+are moved to the nearer end (`PREREGISTRATION.md:111-112`). Every row leaves out gyms with only hits or only misses
+(`PREREGISTRATION.md:90`).
 
 For scale, the error is 14.1 using each athlete's own share and 19.0 using the gym's share for everyone
 (`tables.md:161`).

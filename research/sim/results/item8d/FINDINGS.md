@@ -11,8 +11,9 @@ missing ratings do at three and four sessions a week. The run measures and propo
 
 ## What the tables show
 
-Each figure is a mean over cells (over phi, and over load spread where it is not a column). "Came first" pools the
-athletes of those cells.
+Unless it says otherwise, each figure is a mean over cells (over phi, and over load spread where it is not a column).
+The hold-out figures are single cells, the missing-ratings table gives ranges across load spreads, and the ruling C
+figures are a worst cell and a range across phi. "Came first" pools the athletes of its cells.
 
 **Unchanged athletes, Rule 7 at least once in 12 weeks, no ratings missing** (`tables.md:11-13`, `:20-22`):
 
