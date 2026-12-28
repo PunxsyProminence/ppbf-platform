@@ -171,8 +171,27 @@ it('the way to close a session that is not live stands outside what is locked', 
   await open('new');
   const controls = screen.getByRole('button', { name: 'Pause session' }).closest('.rest');
   expect(controls).not.toBeNull();
-  for (const name of ['Go to this block', 'Pause rounds', 'Mark here', 'End session...', 'Log an intervention...']) {
+  expect(controls).toContainElement(screen.getByRole('switch', { name: 'Allow on a TV' }));
+  for (const name of ['Tie to a class', 'Go to this block', 'Pause rounds', 'Mark here', 'End session...', 'Log an intervention...']) {
     for (const one of screen.getAllByRole('button', { name: new RegExp(name.replace(/\./g, '\\.')) })) expect(controls).toContainElement(one);
   }
   expect(controls).not.toContainElement(screen.getByLabelText('Elapsed delivery time'));
+});
+
+it('the round clock and who is here keep what they hold when the plan comes and goes', async () => {
+  const { default: ClassFloor } = jest.requireActual('./ClassFloor') as typeof import('./ClassFloor');
+  const floor = (slate: ReactNode) => (
+    <ClassFloor title="" elapsed="" lamp="none" runState="" guard={{}} controls="" said="" slate={slate} timer={<input aria-label="clock" />} presence={<input aria-label="who" />} tiles="" desk="" sheets={[]} />
+  );
+  const { rerender } = render(floor(null));
+  const held = ['clock', 'who'].map((name) => screen.getByLabelText(name));
+  rerender(floor(<p>The plan</p>));
+  expect(['clock', 'who'].map((name) => screen.getByLabelText(name))).toEqual(held);
+  held.forEach((one) => expect(one).toBeInTheDocument());
+});
+
+it('what the server refuses is said right above the TV switch', async () => {
+  const box = await open('new');
+  const said = box.querySelector('.said');
+  expect(said?.nextElementSibling).toContainElement(screen.getByRole('switch', { name: 'Allow on a TV' }));
 });

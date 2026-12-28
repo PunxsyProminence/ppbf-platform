@@ -2748,7 +2748,8 @@ export default function SessionScriptLiveDelivery({
         timer={timer}
         presence={presence}
         tiles={tiles}
-        sheets={[<>{tvSwitch}{runClass}</>, logPanel, endPanel]}
+        desk={<>{tvSwitch}{runClass}</>}
+        sheets={[logPanel, endPanel]}
       />
     );
   }

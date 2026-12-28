@@ -29,13 +29,15 @@ export interface ClassFloorProps {
   readonly timer: ReactNode;
   readonly presence: ReactNode;
   readonly tiles: ReactNode;
-  /** The class and its TV switch, logging an intervention, ending the session. */
+  /** The TV switch and the class this session runs. */
+  readonly desk: ReactNode;
+  /** Logging an intervention, ending the session. */
   readonly sheets: readonly ReactNode[];
 }
 
 const LAMPS = [null, 'paused', 'running'] as const;
 
-export default function ClassFloor({ title, elapsed, lamp, runState, guard, controls, said, slate, timer, presence, tiles, sheets }: ClassFloorProps) {
+export default function ClassFloor({ title, elapsed, lamp, runState, guard, controls, said, slate, timer, presence, tiles, desk, sheets }: ClassFloorProps) {
   return (
     <section aria-label="Live session delivery" className={s.floor}>
       <div className={s.score}>
@@ -49,13 +51,13 @@ export default function ClassFloor({ title, elapsed, lamp, runState, guard, cont
       <div {...guard} className={s.rest}>
         <div className={s.plates}>{controls}</div>
         <div className={s.said}>{said}</div>
-        {/* With no plan to show, the round clock takes the slate's place. */}
-        <div className={slate ? s.two : undefined}>
+        {/* Beside what the server says to it: a refused switch is answered in the line above. */}
+        <div className={`mat-paper ${s.sheet} ${s.desk}`}>{desk}</div>
+        {/* The round clock first: on an upright tablet it stands above the plan, on a wide screen beside it. */}
+        <div className={s.two} data-plain={slate ? undefined : ''}>
+          <div className={s.timer}>{timer}</div>
           {slate}
-          <div className={slate ? s.side : s.pair}>
-            <div className={s.timer}>{timer}</div>
-            <div className={`mat-paper ${s.sheet}`}>{presence}</div>
-          </div>
+          <div className={`mat-paper ${s.sheet} ${s.who}`}>{presence}</div>
         </div>
         <div className={s.tiles}>{tiles}</div>
         <div className={`mat-paper ${s.sheet}`}>{sheets.map((sheet, i) => <div key={i} className={s.part}>{sheet}</div>)}</div>

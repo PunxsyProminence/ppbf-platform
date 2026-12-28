@@ -23,16 +23,22 @@
 .rest { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 /* Pause and the two moves: a thumb's width each, right under the clock. */
 .plates > div { margin: 0; gap: 14px; }
-.plates button { flex: 1 1 200px; min-height: 84px; }
+/* The class twice: the floor's own button size (55px) is written with two. */
+.plates.plates button { flex: 1 1 200px; min-height: 84px; }
 .said:not(:has(> :not(:empty))) { position: absolute; }
-.two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px 26px; align-items: start; }
-.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
-.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px 26px; align-items: start; }
+.two { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 20px 26px; align-items: start; }
+.two > .timer { grid-column: 2; grid-row: 1; }
+.two > .slate { grid-column: 1; grid-row: 1 / span 2; }
+.two > .who { grid-column: 2; grid-row: 2; }
+.two[data-plain] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.two[data-plain] > .timer { grid-column: 1; }
+.two[data-plain] > .who { grid-row: 1; }
 .timer { min-width: 0; }
-.sheet { min-width: 0; padding: 18px 22px; }
+.sheet { min-width: 0; padding: 18px 22px; overflow-wrap: anywhere; }
+.desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 28px; }
+.desk > div { margin: 0; }
 /* The parts bring their own rule above them: a sheet has one, between its parts. */
 .sheet > section, .part > div { margin-top: 0; padding-top: 0; border-top: 0; }
-.part > div + div { margin-top: 14px; }
 .part + .part { margin-top: 18px; padding-top: 18px; border-top: 2px solid rgb(23 16 11 / .42); }
 /* The counts wrap before one of them runs off an upright tablet. */
 .tiles.tiles ul { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
@@ -58,10 +64,14 @@
 .all button:hover { border-style: solid; }
 .all button:disabled { border-color: #a79f8d; color: #c9c1ae; cursor: not-allowed; }
 
-@media (max-width: 1000px) { :is(.two, .pair) { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1000px) {
+  :is(.two, .two[data-plain], .desk) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+  .two > :is(.timer, .slate, .who) { grid-column: 1; grid-row: auto; }
+  .two[data-plain] > :is(.timer, .who) { grid-column: 1; grid-row: auto; }
+}
 @media (max-width: 760px) {
   .score { grid-template-columns: minmax(0, 1fr); padding: 26px 16px 18px; }
-  .plates button { flex-basis: 130px; min-height: 72px; }
+  .plates.plates button { flex-basis: 130px; min-height: 72px; }
   .slate { padding: 10px 10px 16px; }
   .sheet { padding: 14px 12px; }
   .all li { grid-template-columns: 34px minmax(0, 1fr); }

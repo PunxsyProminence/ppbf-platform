@@ -21,10 +21,11 @@
 .glass > .words { font-size: clamp(38px, 13cqw, 60px); line-height: 1.1; }
 .under { display: grid; gap: 4px; padding: 10px 6px 0; text-align: center; }
 .acts > div { margin: 0; }
-.acts button { flex: 1 1 150px; min-height: 68px; }
+/* The class twice: the floor's own button size (55px) is written with two. */
+.acts.acts button { flex: 1 1 150px; min-height: 68px; }
 .card { padding: 14px 18px 18px; }
-.card input { min-height: 58px; }
+.card.card input { min-height: 58px; }
 .card > div { margin: 0; }
-.card button { flex: 1 1 150px; min-height: 58px; }
+.card.card button { flex: 1 1 150px; min-height: 58px; }
 
 @media (forced-colors: active) { .glass > b { forced-color-adjust: none; color: CanvasText; text-shadow: none; } }
