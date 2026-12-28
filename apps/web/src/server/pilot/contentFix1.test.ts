@@ -49,6 +49,39 @@ const DRILLS = [
   'drl_f472a511f53d54',
   'drl_f54d4fe102fb09',
 ];
+const MARK_2 = 'AI draft, lane CONTENT-FIX-2, 2026-12-28';
+const DRILLS_2 = [
+  'drl_006134ad264754',
+  'drl_087353a71f3b4e',
+  'drl_0af42a73a6878f',
+  'drl_129b59c4f4dd76',
+  'drl_1d6e36f12d7c87',
+  'drl_2713ad55cfcbf0',
+  'drl_39ed71de8c14cd',
+  'drl_3e2e2cb0a54792',
+  'drl_4347e2c1a20806',
+  'drl_43da0d1ce221fe',
+  'drl_45d9662ee44c36',
+  'drl_5c075cf813c4d8',
+  'drl_61b0f5ffcdff04',
+  'drl_681a54fa579bb1',
+  'drl_81c1dc6ae59852',
+  'drl_9994cbb4a19315',
+  'drl_b2fcf989112703',
+  'drl_b67ee94d958d32',
+  'drl_badeec66ed769d',
+  'drl_c256be2f4f5fab',
+  'drl_c339eeabf109d4',
+  'drl_c8fa1590a8649a',
+  'drl_cb54d49d71c270',
+  'drl_d305c9e9ba7ddd',
+  'drl_d79b33ee316e09',
+  'drl_da603edd55075d',
+  'drl_e0428b3066b8c2',
+  'drl_e87143cad096a4',
+  'drl_ec1217050c15b0',
+  'drl_f84ea554b6aae6',
+];
 const STOCK = [
   'standard system level, the intended real demand',
   'Is the athlete repeating the target behaviour without the coach adding words',
@@ -66,7 +99,11 @@ describe('lane CONTENT-FIX-1 drill cards', () => {
     expect(library.filter((row) => row.field_labels.includes(MARK)).map((row) => row.drill_id).sort()).toEqual(DRILLS);
   });
 
-  it.each(DRILLS)('%s has a real setup, its own purpose, a cue and three short levels with no stock text', (id) => {
+  it('marks exactly the 30 drills of batch 2', () => {
+    expect(library.filter((row) => row.field_labels.includes(MARK_2)).map((row) => row.drill_id).sort()).toEqual(DRILLS_2);
+  });
+
+  it.each([...DRILLS, ...DRILLS_2])('%s has a real setup, its own purpose, a cue and three short levels with no stock text', (id) => {
     const drill = library.find((row) => row.drill_id === id) as Row;
     const own = levels.filter((row) => row.drill_id === id);
     expect(words(drill.standard_setup)).toBeGreaterThan(5);
