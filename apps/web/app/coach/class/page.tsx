@@ -3,6 +3,7 @@
 import { Suspense, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
+import { useRoomLook } from '@/components/look/roomLook';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import GymTvPanel from '@/components/GymTvPanel';
 import { ColleagueBehaviourWindows } from '@/components/BehaviourSampleWindow';
@@ -21,6 +22,7 @@ import { painTileRead, usePainReports, type PainReportsRead } from '@/components
 import { prepareSaveQueue, saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 import { readGymTabletSignedOutAt } from '@/src/lib/gymTabletMark';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
+import own from './ClassScreen.module.css';
 
 // THE CLASS SCREEN (lane U2-6a; app scrub AS-6; Overwatch GO 6a, Q4 = A, Q5 = A, Q6 = A, Q8 = A).
 //
@@ -67,6 +69,7 @@ function LiveSessionPainRead({ children }: { children: (read: PainReportsRead) =
 }
 
 function ClassScreen() {
+  const newLook = useRoomLook('classTimer') === 'new';
   const params = useSearchParams();
   const wantedClass = params.get('class');
   // Session Plans and the coach home send ?restored=1 when the start they made found a session
@@ -386,8 +389,8 @@ function ClassScreen() {
 
   return (
     <main className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
-      <div className="mx-auto max-w-5xl">
-        <header className="border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]">
+      <div className={newLook ? own.screen : 'mx-auto max-w-5xl'}>
+        <header className={newLook ? own.top : 'border-b-[3px] border-[color:var(--brass-700)] pb-[var(--s5)]'}>
           <p className="t-eyebrow">Coach Workspace</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-2xl)]">Class screen</h1>
         </header>
@@ -506,7 +509,7 @@ function ClassScreen() {
 
         {/* With the live-session check failed, Start shows but stays off, as the alert above says. */}
         {!liveRun && liveRunCheck !== 'loading' && (
-          <section aria-label="Start a session" className="mt-[var(--s6)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.35)] bg-[var(--hide-950)] p-[var(--s5)]">
+          <section aria-label="Start a session" className={newLook ? `mat-paper ${own.start}` : 'mt-[var(--s6)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.35)] bg-[var(--hide-950)] p-[var(--s5)]'}>
             <SessionClassPicker key={classReads} value={classChoice} onChange={onClassChoice} holding={starting} />
             {/* A status region that stays while the line comes and goes, so the line is announced
                 when it appears, not only when it changes (reviewer O on #2241). */}
@@ -514,14 +517,16 @@ function ClassScreen() {
               {planLine && <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{planLine}</p>}
             </div>
             {classNote && <p role="status" className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{classNote}</p>}
+            <div data-own={newLook ? '' : undefined}>
             <button
               type="button"
               onClick={() => void start()}
               disabled={starting || liveRunCheck !== 'checked' || classChoice === undefined}
-              className="btn mt-[var(--s4)] px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60"
+              className={newLook ? own.plate : 'btn mt-[var(--s4)] px-[var(--s5)] py-[var(--s4)] text-[length:var(--t-md)] disabled:cursor-not-allowed disabled:opacity-60'}
             >
               {starting ? 'Starting...' : 'Start'}
             </button>
+            </div>
             {startError && (
               <p role="alert" className="mt-[var(--s3)] rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
                 {startError}

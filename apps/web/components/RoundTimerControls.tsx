@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import RoundClock from '@/components/RoundClock';
+import { useRoomLook } from '@/components/look/roomLook';
 import { apiBase } from '@/lib/apiBase';
 import type { RoundTimerView } from '@/src/server/pilot/roundTimers';
 import { SESSION_REFUSAL_WORDS, refusalWords } from '@/src/lib/serverRefusalWords';
@@ -57,6 +59,7 @@ interface Props {
 }
 
 export default function RoundTimerControls({ runId, onRunNotLive }: Props) {
+  const newLook = useRoomLook('classTimer') === 'new';
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -207,31 +210,30 @@ export default function RoundTimerControls({ runId, onRunNotLive }: Props) {
   const addOpen = addOffered && secondsLeft > 0 && periodLength - secondsLeft >= ROUND_TIMER_ADD_SECONDS;
   const roundWords = timer && timer.round > 0 ? `Round ${timer.round} of ${timer.rounds_total}, ` : '';
 
-  return (
-    <section aria-labelledby={`round-timer-${runId}`} className="mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--bone-700)] px-[var(--s4)] py-[var(--s3)]">
-      <h3 id={`round-timer-${runId}`} className="t-eyebrow text-[color:var(--bone-300)]">Round timer</h3>
-
+  /* The parts of the timer, each drawn once; the two looks below only put them in different places. */
+  const unread = (
+    <>
       {load.state === 'loading' && <p className="t-body text-[color:var(--bone-300)]">Loading the round timer...</p>}
       {load.state === 'failed' && <p className="t-body text-[color:var(--bone-300)]">The round timer could not be loaded.</p>}
-
-      {load.state === 'ready' && timer && (
-        <>
-          <p data-testid="round-timer-status" className="font-mono text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
-            {timer.round > 0 ? `Round ${timer.round} of ${timer.rounds_total} · ` : ''}
-            {PHASE_WORD[timer.phase]}
-            {counting || periodOver ? ` · ${clock(secondsLeft)} left` : ''}
-            {timer.is_paused ? ` · Paused at ${clock(secondsLeft)}` : ''}
-          </p>
+    </>
+  );
+  const under = load.state === 'ready' && timer && (
+    <>
           {/* Announced when the round or phase changes, not every second. */}
           <p data-testid="round-timer-settings" className="t-data text-[color:var(--bone-300)]">
             {`${timer.rounds_total} ${timer.rounds_total === 1 ? 'round' : 'rounds'} of ${clock(timer.round_seconds)}, ${clock(timer.rest_seconds)} rest`}
           </p>
           <p role="status" className="sr-only">{`${roundWords}${PHASE_WORD[timer.phase]}${timer.is_paused ? ', paused' : ''}`}</p>
           {load.stale && <p className="t-data text-[color:var(--bone-400)]">Last reading -- the server could not be reached just now.</p>}
-        </>
-      )}
+    </>
+  );
+  const unset = (
+    <>
       {load.state === 'ready' && !timer && <p className="t-body text-[color:var(--bone-300)]">No rounds set for this session.</p>}
-
+    </>
+  );
+  const form = (
+    <>
       {canConfigure && (
         <div className="mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s3)]">
           <label className="t-data flex flex-col">
@@ -251,7 +253,10 @@ export default function RoundTimerControls({ runId, onRunNotLive }: Props) {
           </button>
         </div>
       )}
-
+    </>
+  );
+  const buttons = (
+    <>
       {timer && (
         <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
           {timer.state === 'ready' && (
@@ -308,6 +313,49 @@ export default function RoundTimerControls({ runId, onRunNotLive }: Props) {
           {error}
         </p>
       )}
+    </>
+  );
+
+  if (newLook) {
+    return (
+      <RoundClock
+        headingId={`round-timer-${runId}`}
+        face={timer && {
+          round: timer.round > 0 ? `Round ${timer.round} of ${timer.rounds_total}` : '',
+          phase: PHASE_WORD[timer.phase],
+          time: counting || periodOver || timer.is_paused ? clock(secondsLeft) : '',
+          paused: timer.is_paused,
+          lamp: timer.is_paused ? 1 : timer.phase === 'work' ? (secondsLeft <= 10 ? 1 : 2) : timer.phase === 'rest' || done ? 0 : -1,
+        }}
+        under={under}
+        form={canConfigure ? form : null}
+      >
+        {unread}
+        {unset}
+        {buttons}
+      </RoundClock>
+    );
+  }
+
+  return (
+    <section aria-labelledby={`round-timer-${runId}`} className="mt-[var(--s4)] rounded-[var(--r-md)] border-2 border-[var(--bone-700)] px-[var(--s4)] py-[var(--s3)]">
+      <h3 id={`round-timer-${runId}`} className="t-eyebrow text-[color:var(--bone-300)]">Round timer</h3>
+
+      {unread}
+      {load.state === 'ready' && timer && (
+        <>
+          <p data-testid="round-timer-status" className="font-mono text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">
+            {timer.round > 0 ? `Round ${timer.round} of ${timer.rounds_total} · ` : ''}
+            {PHASE_WORD[timer.phase]}
+            {counting || periodOver ? ` · ${clock(secondsLeft)} left` : ''}
+            {timer.is_paused ? ` · Paused at ${clock(secondsLeft)}` : ''}
+          </p>
+          {under}
+        </>
+      )}
+      {unset}
+      {form}
+      {buttons}
     </section>
   );
 }

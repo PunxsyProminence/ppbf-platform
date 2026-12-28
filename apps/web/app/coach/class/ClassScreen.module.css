@@ -1,0 +1,13 @@
+/* THE CLASS SCREEN (page.tsx) in the new look: the width of the room, the sign over the door, and before class a
+   sheet with today's classes and the brass plate that starts it. Drawn in public/class-board; no photograph, no logo. */
+
+.screen { max-width: 1280px; margin: 0 auto; }
+.top { padding-bottom: 2px; }
+.start { display: grid; gap: 14px; max-width: 860px; margin: 28px auto 0; padding: 24px 28px 28px; }
+.plate { display: grid; place-content: center; width: 100%; min-height: 96px; margin-top: 10px; padding: 12px 40px; border: 0; background: linear-gradient(rgb(244 188 88 / .6), rgb(214 146 52 / .55)), #c98f35 url('/class-board/brass-plate-button.webp') center / 100% 100% no-repeat; box-shadow: 0 7px 12px rgb(0 0 0 / .6); font: 400 34px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; cursor: pointer; }
+.plate.plate.plate { font-size: 34px; color: #1e1408; text-shadow: 0 1px 0 rgb(255 232 178 / .7); }
+.plate:hover { filter: brightness(1.08); }
+.plate:disabled { filter: grayscale(.8); cursor: not-allowed; }
+
+@media (max-width: 760px) { .start { padding: 16px 14px 20px; } }
+@media (forced-colors: active) { .plate { border: 3px solid; } }
