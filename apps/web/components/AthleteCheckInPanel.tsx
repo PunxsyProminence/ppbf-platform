@@ -20,6 +20,8 @@ import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 
 import { BodyMassEntryList, parseBodyMassEntries, postBodyMassCorrection, type BodyMassEntryView } from './BodyMassCorrection';
 import { RECOVERY_SEEN_BY_FIELD_LINE } from '@/src/shared/recoverySeenByLines';
+import { CheckInAnswers, CheckInDoor, CheckInQuestion, CheckInSave, CheckInSleep, SLEEP_QUESTION } from './AthleteCheckInRoom';
+import { useRoomLook } from './look/roomLook';
 import SleepTrend from './SleepTrend';
 import { useRereadOnReturn } from './useRereadOnReturn';
 
@@ -118,10 +120,10 @@ export const CHECK_IN_YESTERDAY_LINE = 'What you typed was for yesterday, so it 
 
 const MINIMAL_SCALES = WELLNESS_SCALES.filter((scale) => MINIMAL_CHECK_IN_KEYS.includes(scale.key));
 const EXTENDED_SCALES = WELLNESS_SCALES.filter((scale) => !MINIMAL_CHECK_IN_KEYS.includes(scale.key));
-/** The step after the last short question: the athlete's answers, with Save. */
-const SUMMARY_STEP = MINIMAL_SCALES.length;
 /** How long after a move a pointer click on the new step is taken as the same tap. */
 const SETTLE_MS = 400;
+/** Read only when something is pressed, never while drawing. */
+const tapClock = () => Date.now();
 
 /** One 1-5 question, rendered as five described choices. Stacked: one full-width
     answer per row on every screen (the short questions, asked one at a time). */
@@ -221,6 +223,10 @@ function StoredAnswers({ record }: { record: AthleteCheckInRecord }) {
 export default function AthleteCheckInPanel({
   today, recent, loading, loadError, onRetry, onSaved, readDraft, onDraftChange, showSeenByLine = false,
 }: Props) {
+  const newLook = useRoomLook('checkIn') === 'new';
+  /* The step after the last short question: the athlete's answers, with Save. In the new look sleep is the last short
+     question (Look Overwatch on #3151); in the old one it is under Add more detail. */
+  const summaryStep = MINIMAL_SCALES.length + (newLook ? 1 : 0);
   // An unsent draft from an earlier gym day is not today's (3B-F4): it is not
   // put back, and the athlete is told it was for yesterday.
   const [{ draft, staleDraft }] = useState(() => {
@@ -274,7 +280,7 @@ export default function AthleteCheckInPanel({
   /* ONE SHORT QUESTION AT A TIME (ARRIVAL-1 PR a; the owner's "Yes, as
      mocked", 2026-12-15). Four questions of five stacked answers each were
      twenty big buttons in a column on a phone. `step` is the short question on
-     screen, or SUMMARY_STEP for the answers with Change and Save. A form that
+     screen, or summaryStep for the answers with Change and Save. A form that
      comes back with anything typed opens on the answers. `changing`: opened
      from the answers by Change, so an answer or Skip goes back to them. */
   const [step, setStep] = useState(() => (
@@ -282,7 +288,7 @@ export default function AthleteCheckInPanel({
       Object.keys(draft.answers).length > 0 || draft.sleepHours.trim() !== ''
       || (draft.sleepOpportunityHours ?? '').trim() !== ''
       || draft.bodyMass.trim() !== '' || draft.note.trim() !== '' || draft.showExtended
-    ) ? SUMMARY_STEP : 0
+    ) ? summaryStep : 0
   ));
   const [changing, setChanging] = useState(false);
   // Focus follows the step the athlete moved to (never on the first draw), so
@@ -299,21 +305,21 @@ export default function AthleteCheckInPanel({
      run of Skips is how an athlete gets to Save. */
   const lastMoveRef = useRef(0);
   const settled = (event: MouseEvent<HTMLButtonElement>) => (
-    event.detail === 0 || Date.now() - lastMoveRef.current >= SETTLE_MS
+    event.detail === 0 || tapClock() - lastMoveRef.current >= SETTLE_MS
   );
   const countId = useId();
   useEffect(() => {
     if (!movedRef.current) return;
     movedRef.current = false;
-    (step < SUMMARY_STEP ? legendRef.current : headingRef.current)?.focus();
-  }, [step]);
+    (step < summaryStep ? legendRef.current : headingRef.current)?.focus();
+  }, [step, summaryStep]);
   const goTo = (next: number) => {
     movedRef.current = true;
-    lastMoveRef.current = Date.now();
-    if (next >= SUMMARY_STEP) setChanging(false);
-    setStep(Math.max(0, Math.min(next, SUMMARY_STEP)));
+    lastMoveRef.current = tapClock();
+    if (next >= summaryStep) setChanging(false);
+    setStep(Math.max(0, Math.min(next, summaryStep)));
   };
-  const afterThisQuestion = () => (changing ? SUMMARY_STEP : step + 1);
+  const afterThisQuestion = () => (changing ? summaryStep : step + 1);
   useEffect(() => {
     // Once today's check-in is stored the workspace has cleared the draft; the
     // add-weight control edits the same fields and must not put it back, or the
@@ -679,6 +685,197 @@ export default function AthleteCheckInPanel({
     );
   }
 
+  // Change, beside an answer: back to its question, and from there back here.
+  const change = (index: number) => {
+    setChanging(true);
+    goTo(index);
+  };
+  /* Behind Add more detail, in either look. */
+  const moreDetail = (
+    <>
+      {newLook ? null : (
+        <div className="space-y-[var(--s2)]">
+          <label className="t-label block" htmlFor="check-in-sleep">
+            How many hours did you sleep?
+          </label>
+          {/* Hours are a QUANTITY, so this is a number and not a 1-5 rating:
+              giving sleep anchor text would turn something measured into
+              something judged. Blank means not answered. */}
+          <input
+            id="check-in-sleep"
+            type="number"
+            inputMode="decimal"
+            step="0.5"
+            min={SLEEP_HOURS_TYPICAL_MIN}
+            max={SLEEP_HOURS_TYPICAL_MAX}
+            value={sleepHours}
+            placeholder="Leave blank to skip"
+            onChange={(event) => setSleepHours(event.target.value)}
+            className="input input--kiosk"
+          />
+        </div>
+      )}
+
+      <div className="space-y-[var(--s2)]">
+        <label className="t-label block" htmlFor="check-in-sleep-opportunity">
+          How many hours did you have set aside for sleep?
+        </label>
+        {/* NUTRI-1 (D-PK74-4): the time set aside, lights out to
+            wake, beside the hours slept. Hours only, no bedtime. A
+            quantity, like sleep: no anchors, no target, no default.
+            Blank means not answered. */}
+        <input
+          id="check-in-sleep-opportunity"
+          type="number"
+          inputMode="decimal"
+          step="0.1"
+          min={SLEEP_OPPORTUNITY_HOURS_MIN}
+          max={SLEEP_OPPORTUNITY_HOURS_MAX}
+          value={sleepOpportunityHours}
+          placeholder="Leave blank to skip"
+          onChange={(event) => setSleepOpportunityHours(event.target.value)}
+          className="input input--kiosk"
+        />
+        {showSeenByLine ? <p className="t-data" data-seen-by-line="sleep_opportunity">{RECOVERY_SEEN_BY_FIELD_LINE}</p> : null}
+      </div>
+
+      <div className="space-y-[var(--s2)]">
+        <label className="t-label block" htmlFor="check-in-body-mass">
+          Body mass (optional)
+        </label>
+        {/* Stored as the same body_weight record the sparring form writes,
+            so both feed the seven-day weight change. Blank means not
+            answered. */}
+        <div className="flex gap-[var(--s2)]">
+          <input
+            id="check-in-body-mass"
+            type="number"
+            inputMode="decimal"
+            step="0.1"
+            value={bodyMass}
+            placeholder="Leave blank to skip"
+            onChange={(event) => setBodyMass(event.target.value)}
+            className="input input--kiosk"
+          />
+          <select
+            aria-label="Body mass unit"
+            value={bodyMassUnit}
+            onChange={(event) => setBodyMassUnit(event.target.value === 'kg' ? 'kg' : 'lb')}
+            className="input input--kiosk"
+            style={{ width: 'auto' }}
+          >
+            <option value="lb">lb</option>
+            <option value="kg">kg</option>
+          </select>
+        </div>
+      </div>
+
+      {EXTENDED_SCALES.map((scale) => (
+        scale.key === 'fatigue' && showSeenByLine ? (
+          // The line belongs to THIS answer only: one wrapper holds the question and its line, with a
+          // small gap between them, so it cannot read as belonging to the question that follows.
+          <div key={scale.key} className="space-y-[var(--s2)]" data-seen-by-group="fatigue">
+            <ScaleQuestion
+              scale={scale}
+              value={answers[scale.key]}
+              onPick={pick(scale.key)}
+              stacked={newLook}
+            />
+            <p className="t-data" data-seen-by-line="fatigue">{RECOVERY_SEEN_BY_FIELD_LINE}</p>
+          </div>
+        ) : (
+          <ScaleQuestion
+            key={scale.key}
+            scale={scale}
+            value={answers[scale.key]}
+            onPick={pick(scale.key)}
+            stacked={newLook}
+          />
+        )
+      ))}
+
+      <div className="space-y-[var(--s2)]">
+        <label className="t-label block" htmlFor="check-in-note">
+          Anything else you want your coach to know?
+        </label>
+        <textarea
+          id="check-in-note"
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          rows={3}
+          className="input input--kiosk"
+        />
+      </div>
+    </>
+  );
+
+  if (newLook) {
+    const place = { count: `${step + 1} of ${summaryStep}`, countId, legendRef, step: step + 1, hasBack: step > 0 || changing };
+    return (
+      <div className="space-y-6 panel-settle">
+        {readFailed}
+        <CheckInDoor headingRef={headingRef}>
+          <p>
+            Tell your coach how you feel. Every question is optional — you can save without
+            answering any of them.
+          </p>
+          {yesterdayLine !== '' && <p role="status">{yesterdayLine}</p>}
+          {step < MINIMAL_SCALES.length ? (
+            <CheckInQuestion
+              key={MINIMAL_SCALES[step].key}
+              {...place}
+              onBack={() => goTo(changing ? summaryStep : step - 1)}
+              onSkip={() => goTo(afterThisQuestion())}
+              scale={MINIMAL_SCALES[step]}
+              value={answers[MINIMAL_SCALES[step].key]}
+              onPick={(value, event) => {
+                if (!settled(event)) return;
+                pick(MINIMAL_SCALES[step].key)(value);
+                goTo(afterThisQuestion());
+              }}
+            />
+          ) : step < summaryStep ? (
+            <CheckInSleep
+              key="sleep"
+              {...place}
+              onBack={() => goTo(changing ? summaryStep : step - 1)}
+              onSkip={() => goTo(afterThisQuestion())}
+              value={sleepHours}
+              onChange={setSleepHours}
+              onHalfHour={(next, event) => { if (settled(event)) setSleepHours(next); }}
+            />
+          ) : (
+            <>
+              <CheckInAnswers
+                answers={[
+                  ...MINIMAL_SCALES.map((scale) => {
+                    const value = answers[scale.key];
+                    return { question: scale.question, words: value === undefined ? null : `${value} · ${wellnessAnchor(scale.key, value)}` };
+                  }),
+                  { question: SLEEP_QUESTION, words: sleepHours.trim() === '' ? null : `${sleepHours.trim()} hours` },
+                ]}
+                onChange={(index) => change(index)}
+              />
+              <button type="button" onClick={() => setShowExtended((current) => !current)} aria-expanded={showExtended}>
+                {showExtended ? '− Fewer questions' : '+ Add more detail'}
+              </button>
+            </>
+          )}
+        </CheckInDoor>
+        {step === summaryStep && (
+          <>
+            {showExtended && <div className={`${PANEL_RAISED_CLASS} space-y-[var(--s5)]`}>{moreDetail}</div>}
+            <CheckInSave saving={saving} error={saveError} onSave={handleSubmit} />
+          </>
+        )}
+        <p style={{ fontSize: 'var(--t-md)' }}>
+          This is not your attendance. &ldquo;I&apos;m here&rdquo; on Today marks that.
+        </p>
+        {sleepTrend}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 panel-settle">
       {readFailed}
@@ -692,9 +889,9 @@ export default function AthleteCheckInPanel({
           <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{yesterdayLine}</p>
         )}
 
-        {step < SUMMARY_STEP ? (
+        {step < summaryStep ? (
           <div className="space-y-[var(--s3)]" data-check-in-step={step + 1}>
-            <p id={countId} style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{step + 1} of {SUMMARY_STEP}</p>
+            <p id={countId} style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>{step + 1} of {summaryStep}</p>
             <ScaleQuestion
               key={MINIMAL_SCALES[step].key}
               scale={MINIMAL_SCALES[step]}
@@ -714,7 +911,7 @@ export default function AthleteCheckInPanel({
               {step > 0 || changing ? (
                 <button
                   type="button"
-                  onClick={() => goTo(changing ? SUMMARY_STEP : step - 1)}
+                  onClick={() => goTo(changing ? summaryStep : step - 1)}
                   className="btn btn--kiosk btn--ghost"
                 >
                   Back
@@ -748,12 +945,7 @@ export default function AthleteCheckInPanel({
                     <button
                       type="button"
                       aria-label={`Change: ${scale.question}`}
-                      onClick={() => {
-                        setChanging(true);
-                        movedRef.current = true;
-                        lastMoveRef.current = Date.now();
-                        setStep(index);
-                      }}
+                      onClick={() => change(index)}
                       className="btn btn--kiosk btn--ghost shrink-0"
                       // Beside its answer, not a full-width bar under it (the
                       // legacy .btn--kiosk is width: 100%).
@@ -778,117 +970,7 @@ export default function AthleteCheckInPanel({
             {/* Sleep and body mass sit here with the five longer questions and
                 the note, one tap away (ARRIVAL-1 PR a, as mocked). */}
             {showExtended && (
-              <div className="space-y-[var(--s5)] pt-[var(--s4)] border-t-2 border-[color:var(--brass-700)]">
-                <div className="space-y-[var(--s2)]">
-                  <label className="t-label block" htmlFor="check-in-sleep">
-                    How many hours did you sleep?
-                  </label>
-                  {/* Hours are a QUANTITY, so this is a number and not a 1-5 rating:
-                      giving sleep anchor text would turn something measured into
-                      something judged. Blank means not answered. */}
-                  <input
-                    id="check-in-sleep"
-                    type="number"
-                    inputMode="decimal"
-                    step="0.5"
-                    min={SLEEP_HOURS_TYPICAL_MIN}
-                    max={SLEEP_HOURS_TYPICAL_MAX}
-                    value={sleepHours}
-                    placeholder="Leave blank to skip"
-                    onChange={(event) => setSleepHours(event.target.value)}
-                    className="input input--kiosk"
-                  />
-                </div>
-
-                <div className="space-y-[var(--s2)]">
-                  <label className="t-label block" htmlFor="check-in-sleep-opportunity">
-                    How many hours did you have set aside for sleep?
-                  </label>
-                  {/* NUTRI-1 (D-PK74-4): the time set aside, lights out to
-                      wake, beside the hours slept. Hours only, no bedtime. A
-                      quantity, like sleep: no anchors, no target, no default.
-                      Blank means not answered. */}
-                  <input
-                    id="check-in-sleep-opportunity"
-                    type="number"
-                    inputMode="decimal"
-                    step="0.1"
-                    min={SLEEP_OPPORTUNITY_HOURS_MIN}
-                    max={SLEEP_OPPORTUNITY_HOURS_MAX}
-                    value={sleepOpportunityHours}
-                    placeholder="Leave blank to skip"
-                    onChange={(event) => setSleepOpportunityHours(event.target.value)}
-                    className="input input--kiosk"
-                  />
-                  {showSeenByLine ? <p className="t-data" data-seen-by-line="sleep_opportunity">{RECOVERY_SEEN_BY_FIELD_LINE}</p> : null}
-                </div>
-
-                <div className="space-y-[var(--s2)]">
-                  <label className="t-label block" htmlFor="check-in-body-mass">
-                    Body mass (optional)
-                  </label>
-                  {/* Stored as the same body_weight record the sparring form writes,
-                      so both feed the seven-day weight change. Blank means not
-                      answered. */}
-                  <div className="flex gap-[var(--s2)]">
-                    <input
-                      id="check-in-body-mass"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.1"
-                      value={bodyMass}
-                      placeholder="Leave blank to skip"
-                      onChange={(event) => setBodyMass(event.target.value)}
-                      className="input input--kiosk"
-                    />
-                    <select
-                      aria-label="Body mass unit"
-                      value={bodyMassUnit}
-                      onChange={(event) => setBodyMassUnit(event.target.value === 'kg' ? 'kg' : 'lb')}
-                      className="input input--kiosk"
-                      style={{ width: 'auto' }}
-                    >
-                      <option value="lb">lb</option>
-                      <option value="kg">kg</option>
-                    </select>
-                  </div>
-                </div>
-
-                {EXTENDED_SCALES.map((scale) => (
-                  scale.key === 'fatigue' && showSeenByLine ? (
-                    // The line belongs to THIS answer only: one wrapper holds the question and its line, with a
-                    // small gap between them, so it cannot read as belonging to the question that follows.
-                    <div key={scale.key} className="space-y-[var(--s2)]" data-seen-by-group="fatigue">
-                      <ScaleQuestion
-                        scale={scale}
-                        value={answers[scale.key]}
-                        onPick={pick(scale.key)}
-                      />
-                      <p className="t-data" data-seen-by-line="fatigue">{RECOVERY_SEEN_BY_FIELD_LINE}</p>
-                    </div>
-                  ) : (
-                    <ScaleQuestion
-                      key={scale.key}
-                      scale={scale}
-                      value={answers[scale.key]}
-                      onPick={pick(scale.key)}
-                    />
-                  )
-                ))}
-
-                <div className="space-y-[var(--s2)]">
-                  <label className="t-label block" htmlFor="check-in-note">
-                    Anything else you want your coach to know?
-                  </label>
-                  <textarea
-                    id="check-in-note"
-                    value={note}
-                    onChange={(event) => setNote(event.target.value)}
-                    rows={3}
-                    className="input input--kiosk"
-                  />
-                </div>
-              </div>
+              <div className="space-y-[var(--s5)] pt-[var(--s4)] border-t-2 border-[color:var(--brass-700)]">{moreDetail}</div>
             )}
 
             <button

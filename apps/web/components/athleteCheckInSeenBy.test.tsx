@@ -9,7 +9,7 @@
 import '@testing-library/jest-dom';
 import { cleanup, render, screen } from '@testing-library/react';
 
-import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
+import { openMoreDetail, showSleep, skipToAnswers } from '@/src/testing/checkInSteps';
 import AfterTrainingLog from './AfterTrainingLog';
 import AthleteCheckInPanel from './AthleteCheckInPanel';
 import { RECOVERY_SEEN_BY_CARD_LINE, RECOVERY_SEEN_BY_FIELD_LINE } from '@/src/shared/recoverySeenByLines';
@@ -51,13 +51,19 @@ describe('the check-in panel', () => {
     // the fatigue line follows the fatigue question: the question just before it is "How tired do you feel?"
     expect(fatigue.previousElementSibling?.textContent).toContain('How tired do you feel?');
     // and nothing else on the panel carries a line: not energy, hours slept, body mass, mood, soreness, stress, the note
-    for (const id of ['#check-in-sleep', '#check-in-body-mass', '#check-in-note']) {
-      expect(document.querySelector(id)?.parentElement?.querySelector('[data-seen-by-line]')).toBeNull();
+    for (const id of ['#check-in-body-mass', '#check-in-note']) {
+      const field = document.querySelector(id) as HTMLElement;
+      const own = field.closest('div:has(> label)') as HTMLElement;
+      expect(own.querySelector('[data-seen-by-line]')).toBeNull();
     }
     for (const question of ['How much energy do you have?', 'How sore are you?', 'How stressed do you feel?', 'How is your mood?']) {
       const text = screen.queryByText(question);
       if (text) expect(text.parentElement?.querySelector('[data-seen-by-line]')).toBeNull();
     }
+    // Hours slept last: in the new look it is a question of its own, away from the rest.
+    const slept = showSleep();
+    const block = (slept.closest('[data-check-in-step]') ?? slept.parentElement) as HTMLElement;
+    expect(block.querySelector('[data-seen-by-line]')).toBeNull();
   });
 });
 
