@@ -11,26 +11,26 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 | PR | What | State |
 |---|---|---|
 | 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
-| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 201 of 383 proven, 182 open (below) |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 208 of 383 proven, 175 open (below) |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Next |
 
 ### What is still open, by name
 
-`apps/web/src/server/pilot/gymIsolationOpen.json` names every route and action the two suites do not prove. Both suites fail on an unproven route or action that is not in it, so a new one is proven or listed. Measured 2026-12-28:
+`apps/web/src/server/pilot/gymIsolationOpen.json` names every route the two suites do not prove, and every action they know of and did not see work. Both suites fail on one that is not in it, so a new route is proven or listed. An action hidden in a helper, which neither the route's text nor its refusal names, is not listed. Measured 2026-12-28:
 
 | List | Reads (GET) | Writes |
 |---|---|---|
-| Young people's records | 9 | 110 |
+| Young people's records | 9 | 104 |
 | Young people's records, queries read by hand | 10 | |
-| Gym settings, staff, library and tools | 16 | 45 |
+| Gym settings, staff, library and tools | 16 | 44 |
 | Always the operating gym, signed in or not (1d) | 3 | |
 | Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
-| **Total** | **49** | **182** |
+| **Total** | **49** | **175** |
 
-`writeActions` holds 99 more: a thing a route can be asked to do that was not seen to work in both gyms, 27 of them on proven routes. Some are only a status the code compares.
+`writeActions` holds 118 more: a thing a route can be asked to do that was not seen to work in both gyms, 53 of them on proven routes. Some are only a status the code compares.
 
-Not proven is not leaking: every route was asked from gym A, and none of these showed or touched gym B. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
+Not proven is not leaking: every route was asked from gym A, and no answer showed gym B's text and no request changed a gym B row. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
 Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes the session's organization. Not every helper around it was read.
 
@@ -40,11 +40,11 @@ Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were 
 
 ### 1b: what the write sweep does, and what it found
 
-Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed. Then:
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed, or, for the 17 routes that only read by POST, that the answer held that gym's rows. Then:
 
 - each working gym A request is sent again with gym B's ids in its links, lists included;
 - a parent's requests are sent again with the parent linked to the child in gym B only;
-- every working request is sent again with gym B's rows gone, so a count, a date or a status taken from gym B shows.
+- every working request is sent again with gym B's rows gone, so a count or a status taken from gym B shows. Times of day are left out of that comparison, and so is an answer that is never the same twice.
 
 **Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. A safety flag and a conduct concern are now saved without a bad link, and the answer says it was dropped; the others are refused. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
 
@@ -60,9 +60,9 @@ Every row a request touches is journaled with its gym, then put back. A route is
 
 **Left unchecked on purpose:** the incident id on a medical restriction. A coach types it by hand, and a wrong one must not stop a medical stop from being saved.
 
-**The first version of this suite overstated its result.** It said 202 proven. Two independent reviews showed that 22 of those had changed nothing, that several routes had only one of their actions tried, and that a break in a consent withdrawal, a sign-off, a pain-report count and a list of links went unseen. All four are caught now.
+**The first version of this suite overstated its result.** It said 202 proven. Two independent reviews showed that 22 of those had changed nothing, that several routes had only one of their actions tried, and that nine breaks went unseen, among them a consent withdrawal, a sign-off, a pain-report count and a list of links. A second round found three actions neither tried nor listed. The breaks from both rounds that were shown to do harm are caught now.
 
-**Deliberate breaks, one at a time, 2026-12-28:** the organization filter taken out of 29 writes and checks: 25 caught. Four did no harm without it: two injury updates cancel themselves when a second row matches, a gap id is unique across gyms, and one read still met its own gym's row first. Each of the seven new link checks taken out: caught. With the guardian check broken, the read sweep reports 31 routes.
+**Deliberate breaks, one at a time, 2026-12-28, on this version:** the organization filter taken out of 30 writes and checks: 27 caught. Three did no harm without it: two injury updates cancel themselves when a second row matches, and a gap id is unique across gyms. Each of the seven new link checks taken out: caught. In the read sweep: with the guardian check broken, 31 routes reported; with the filter gone from the list that expires old recommendations when it is opened, caught.
 
 Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the report), and others have no foreign key at all. There only the code stops a wrong link. Whether a link names another child of the SAME gym is checked where the table above says so, and is not swept. Known miss in the read sweep: whether a symptom report was answered (`sparringSymptoms.ts`, `answered_since`) can lose its gym filter unseen.
 

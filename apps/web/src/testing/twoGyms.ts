@@ -31,7 +31,8 @@ import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
 
 export const WEB_ROOT = path.resolve(__dirname, '../..');
 const DATA_DIR = path.join(os.tmpdir(), `ppbf-two-gyms-pg-test-${process.pid}-${Date.now()}`);
-export const GYM_A = 'gym-a';
+/** Sorts after gym B, so an index that forgets the gym meets gym B's row first too. */
+export const GYM_A = 'gym-z';
 export const GYM_B = 'gym-b';
 export const ATHLETE = 'ath-shared';
 export const MARK = 'GYMB-MARK';
@@ -77,6 +78,9 @@ const REAL_VALUES: Record<string, (words: string, extra: number, gym: Gym) => un
   // One athlete's hold has run out and is still marked active: the next look at holds is what closes it.
   'training_holds.status': (_, extra) => (extra < 2 ? 'active' : ['lifted', 'expired'][extra % 2]),
   'training_holds.expires_at': (_, extra) => new Date(Date.now() + (extra === 1 ? -3_600_000 : 86_400_000)).toISOString(),
+  // And one recommendation has run out undecided: opening the list is what closes it.
+  'shadow_recommendations.status': (_, extra) => (extra < 2 ? 'provisional' : ['accepted', 'rejected', 'expired'][extra % 3]),
+  'shadow_recommendations.expires_at': (_, extra) => new Date(Date.now() + (extra === 1 ? -3_600_000 : 86_400_000)).toISOString(),
   'family_goals.created_by_role': (_, extra) => (extra % 2 === 0 ? 'parent' : 'coach'),
   'family_goals.created_by_account_id': (_, extra) => (extra % 2 === 0 ? 'parent-both' : 'coach-both'),
   'athlete_injuries.linked_rtt_plan_id': (_, extra, gym) => (extra === 0 ? null : keyValue('plan_id', 'text', gym, extra)),
@@ -270,7 +274,7 @@ async function seedTwoGyms(dropRule: DropRule): Promise<void> {
       );
     }
   }
-  for (const [gym, extra] of [0, ...EXTRA_ROWS].filter((n) => n < SHARED_ATHLETE_FROM).flatMap((n) => [[GYM_A, n], [GYM_B, n]]) as Array<[Gym, number]>) {
+  for (const [gym, extra] of [0, ...EXTRA_ROWS].filter((n) => n < SHARED_ATHLETE_FROM).flatMap((n) => [[GYM_B, n], [GYM_A, n]]) as Array<[Gym, number]>) {
     await db.query(
       `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
          emergency_contact, active_flag, coach_id, created_at, updated_at)
@@ -403,6 +407,9 @@ export async function startTwoGyms(dropRule: DropRule): Promise<Client> {
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   db = new Client({ connectionString });
   await db.connect();
+  // Or rows of the same name change places while a suite compares two answers.
+  await db.query('alter system set autovacuum = off');
+  await db.query('select pg_reload_conf()');
   const helper = await nativeDynamicImport(pathToFileURL(path.join(WEB_ROOT, 'scripts/lib/full-schema.mjs')).href);
   await (helper.applyFullSchema as (client: Client) => Promise<unknown>)(db);
   await seedTwoGyms(dropRule);

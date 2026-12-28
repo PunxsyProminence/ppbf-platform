@@ -146,6 +146,18 @@ async function emptyGymB(tables: readonly string[] = [...seededTables, 'athletes
   await db.query('set session_replication_role = origin');
 }
 
+/** One line per table: how many rows gym B has there, and a digest of them all. */
+async function gymBPrints(): Promise<Record<string, string>> {
+  const prints: Record<string, string> = {};
+  for (const table of [...seededTables, 'athletes', 'organization_memberships', 'session_tokens']) {
+    prints[table] = (await db.query<{ print: string }>(
+      `select count(*) || ':' || coalesce(md5(string_agg(md5(to_jsonb(t)::text), '' order by md5(to_jsonb(t)::text))), '') as print
+         from pilot."${table}" t where organization_id = $1`, [GYM_B],
+    )).rows[0].print;
+  }
+  return prints;
+}
+
 describe('gym isolation: every GET route, two gyms sharing ids', () => {
   test('gym A\'s answers carry nothing of gym B\'s and do not change when gym B\'s records are gone', async () => {
     const routes: Route[] = inventory
@@ -154,8 +166,12 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
 
     // A read may write (a "seen" stamp, a first-use default), so A is asked
     // until warm, then twice for the record: an answer that moves on its own is
-    // noise, and is never counted as proof.
+    // noise, and is never counted as proof. Whatever it writes, it writes to gym A's
+    // rows: opening a page in one gym may not close or expire anything in the other.
+    const theirs = await gymBPrints();
     await askAll(routes, GYM_A);
+    const touched = Object.entries(await gymBPrints()).filter(([table, print]) => theirs[table] !== print).map(([table]) => table);
+    expect(touched).toEqual([]);
     await askAll(routes, GYM_B);
     const before = await askAll(routes, GYM_A);
     const again = await askAll(routes, GYM_A);

@@ -21,20 +21,23 @@
 // Then, over everything that worked in gym A:
 //   - a parent's requests again, with the parent linked to the child in gym B only;
 //   - every request again with gym B's rows gone. What gym A wrote and was told
-//     must be the same, or a count, a date or a status came from gym B.
+//     must be the same, or a count or a status came from gym B. What is not
+//     steady by itself is left out: every time of day, and some whole answers.
 //
-// WATCHED TO FAIL, 2026-12-28, one organization filter at a time: 25 of 29
+// WATCHED TO FAIL, 2026-12-28, one organization filter at a time: 27 of 30
 // caught, among them consent withdrawal, medical restrictions, head symptoms,
-// return to training and the guardian check. The other four did no harm
+// return to training and the guardian check. The other three did no harm
 // without it (GYM2_PLAN.md, 1b, names them). Each link check in
 // gymReferences.ts, taken out, is caught too.
 //
 // BLIND SPOTS. Proof is per route and per action found, not per statement.
 // Uploads, outside services and platform_owner are not driven. Everyone holds
 // the same role in both gyms. Whether an id belongs to another child of the
-// SAME gym is not asked here. The routes and actions still open are named in
+// SAME gym is not asked here. The routes still open are named in
 // gymIsolationOpen.json; every one was asked, but none was seen to work, and a
-// new one fails this suite until it is proven or listed.
+// new one fails this suite until it is proven or listed. So are the actions the
+// suite knows of: those the route's own text compares or its refusal names, and
+// those started from below. One hidden in a helper is neither run nor listed.
 //
 // Test data only. It NEVER connects to production or staging.
 
@@ -148,6 +151,9 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
   const ofEach = (make: (extra: number) => Body): Body[] => [0, ...EXTRA_ROWS].map(make);
   return {
     'DELETE /api/pilot/admin/data-deletion': [{ entityType: 'guardian', entityId: 'parent-both', reason: TEXT }],
+    'PATCH /api/pilot/admin/memberships': [{ status: 'ended', membership_id: id('membership_id', 'text') }],
+    'POST /api/pilot/admin/athlete-consent': [{ decision: 'withdraw', athlete_id: ATHLETE, parent_id: 'parent-both' }],
+    'POST /api/pilot/athlete/cycle': [{ action: 'turn_on' }],
     'POST /api/pilot/athlete/media-consent': [{ decision: 'withdraw' }],
     'POST /api/pilot/parent/consent': [{ decision: 'withdraw', athlete_id: ATHLETE }],
     'POST /api/pilot/escalations': ofEach((extra) => ({ action: 'resolve', escalation_id: id('escalation_id', 'uuid', extra), resolution_note: TEXT })),
@@ -179,7 +185,7 @@ const furtherStarters = (gym: Gym): Record<string, Body[]> => {
       upsert('assessment', { assessment_type: 'baseline', result: { note: TEXT } }),
       upsert('readiness', { score: 5, category: 'general' }),
       upsert('coach_note', { note: TEXT, note_type: 'coach_note' }),
-      upsert('guardian_link', { account_id: 'parent-both', parent_id: 'parent-both', full_name: TEXT, relationship: 'mother' }),
+      upsert('guardian_link', { parent_id: 'parent-both', full_name: TEXT, relationship: 'mother' }),
     ],
   };
 };
@@ -388,7 +394,7 @@ function fieldsIn(complaint: string): string[] {
 /** Values a complaint offers: anything quoted, and the list after "one of", "must be" or "is". */
 function valuesIn(complaint: string): string[] {
   const quoted = [...complaint.matchAll(/["'`]([\w:.-]{1,60})["'`]/g)].map((match) => match[1]);
-  const lists = [...complaint.matchAll(/(?:one of|must be|expected|either|\bis|action must|only|\buse)[: ]+([^.;]{2,600})/g)]
+  const lists = [...complaint.matchAll(/(?:one of|action must be|must be|expected|either|\bis|only|\buse)[: ]+([^.;]{2,600})/g)]
     .flatMap((match) => match[1].split(/,\s*(?:or |and )?|\s+(?:or|and)\s+|\s*[|/]\s*/))
     .map((word) => word.trim().replace(/^(?:one of|either|a|an|the)[: ]+/, '').replace(/^["'`]|["'`]$/g, ''))
     .filter((word) => /^[\w:.-]{1,60}$/.test(word));
@@ -600,7 +606,7 @@ async function learnAll(handler: Handler, route: WriteRoute, gym: Gym): Promise<
   // A field is spelled as the route reads it, not as its code compares it: entityType in the source, entity_type in the body.
   const spelled = (field: string) => [...Object.keys(first.body), ...first.read].find((name) => snake(name) === snake(field)) ?? field;
   const choices = Object.fromEntries(Object.entries(route.choices).map(([field, values]) => [spelled(field), values]));
-  if (first.works && typeof first.body.action === 'string') {
+  if (typeof first.body.action === 'string') {
     // The route's own list of actions, as it gives it when sent one it does not have.
     const refusal = await send(handler, route, first.role, gym, { ...first.body, action: 'sweep_unknown' }, first.uuidPath);
     choices.action = [...new Set([...(choices.action ?? []), ...valuesIn(complaintOf(refusal.answer))])].filter((value) => value !== 'sweep_unknown');
@@ -724,8 +730,9 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
       const described = ([found]: Found[]) => `${found.role}: ${found.answer.slice(0, 160)} <- ${JSON.stringify(found.body).slice(0, 200)}`;
       actions[name] = inA.filter(({ works }) => works).length;
       if ([...leaks].slice(before).some((leak) => !known(leak))) continue;
-      if (inB[0].works && inA[0].works) proven[name] = [...new Set([...inB, ...inA].flatMap(({ changed }) => changed))];
-      else if (inB[0].works) refusedOnly[name] = described(inA);
+      const worked = (requests: Found[]) => requests.some(({ works }) => works);
+      if (worked(inB) && worked(inA)) proven[name] = [...new Set([...inB, ...inA].flatMap(({ changed }) => changed))];
+      else if (worked(inB)) refusedOnly[name] = described(inA);
       else unproven[name] = described(inB);
     }
 
