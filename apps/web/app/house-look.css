@@ -2,8 +2,8 @@
    for walls; card stock, tape and ink for everything that hangs on them.
 
    A DEVICE CAN KEEP THE OLD LOOK. Every rule sits under :root[data-look='new'],
-   which only houseLookScript.ts sets, and only on screen: paper that comes out of
-   a printer is not repainted.
+   which the server writes for everybody and houseLookScript.ts takes off that
+   device; and only on screen: paper that comes out of a printer is not repainted.
 
    HOW IT WORKS. The pages draw with the design system's shared parts (.btn,
    .mat-leather, .t-body ...) and with its colour names (--bone-300, --hide-950

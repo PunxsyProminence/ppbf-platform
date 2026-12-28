@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { installPilotApi, signInAtTheBell } from './support/signIn';
 
 /* A coach, signed in, from the Bell to the decision they came to make.
@@ -33,6 +33,9 @@ const PROVISIONAL_RECOMMENDATION = {
   decided_at: null,
 };
 
+/** The coach home keeps its longer panels in drawers. Opens one the way a coach does: a tap on its front. */
+const openDrawer = (page: Page, name: string) => page.locator('summary').filter({ hasText: name }).click();
+
 test.describe('Coach journey', () => {
   test('signs in and lands in the coach workspace', async ({ page }) => {
     await signInAtTheBell(page, {
@@ -48,17 +51,16 @@ test.describe('Coach journey', () => {
     // name rather than by class, because this codebase restyles constantly
     // and a journey test that dies on a restyle is worse than no test.
     //
-    // The masthead used to read 'Live Session Management' on all ten tabs.
-    // It names the open surface now (approved board AF-09), so the coach
-    // landing's heading is the tab it opens on; the workspace's own name
-    // moved to the line under it, which this checks too.
+    // The home opens on the floor board. The old page's masthead ('Dashboard',
+    // 'Live session management') is not drawn on it.
     //
     // One h1 on the page (lane U2, audit UX-A A-16): "Coach Workspace", the
-    // name the door and every back link use. The tab masthead is an h2.
+    // name the door and every back link use.
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
     await expect(page.getByRole('heading', { level: 1, name: 'Coach Workspace' })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 2, name: 'Dashboard' })).toBeVisible();
-    await expect(page.getByText('Coach workspace · Live session management')).toBeVisible();
+    const floor = page.getByRole('region', { name: 'The floor', exact: true });
+    await expect(floor).toBeVisible();
+    await expect(floor.getByRole('button', { name: 'Start or pick a session' })).toBeVisible();
 
     // The two live safety reads a coach scans first. Their presence is the
     // point; their contents belong to the API tests.
@@ -113,11 +115,12 @@ test.describe('Coach journey', () => {
     // Session panel. A coach who reads either must not be told the opposite by
     // the other. The board (CHALKBOARD-1 PR b; it had a Session gauge) says a
     // session runs by offering the way back to it and no Start.
-    const floor = page.getByRole('region', { name: 'The floor' });
+    const floor = page.getByRole('region', { name: 'The floor', exact: true });
     await expect(floor.getByRole('link', { name: 'Return to live delivery' })).toHaveAttribute('href', '/coach/class');
     await expect(floor.getByRole('button', { name: 'Start or pick a session' })).toHaveCount(0);
     // 1530 server-side seconds, rendered as the panel's own elapsed field. Not
-    // a figure this page counted.
+    // a figure this page counted. The panel is in its drawer, one tap down.
+    await openDrawer(page, "Today's session");
     await expect(page.getByText('25m 30s', { exact: true })).toBeVisible();
     // Lane U2-6a (Overwatch Q5 = A): the floor board's way back is the class screen, where the live
     // session now runs; the first such link on the page is the floor board's.
@@ -138,6 +141,11 @@ test.describe('Coach journey', () => {
       },
     });
 
+    // The board says it by offering the start and no way back; the panel in words.
+    const floor = page.getByRole('region', { name: 'The floor', exact: true });
+    await expect(floor.getByRole('button', { name: 'Start or pick a session' })).toBeVisible();
+    await expect(floor.getByRole('link', { name: 'Return to live delivery' })).toHaveCount(0);
+    await openDrawer(page, "Today's session");
     await expect(page.getByText('No session in progress.', { exact: true })).toBeVisible();
     await expect(page.getByText(/Live session tracking is not built/i)).toHaveCount(0);
     await expect(page.getByText(/There is no scheduling backend feed/i)).toHaveCount(0);
@@ -519,10 +527,15 @@ test.describe('Coach journey', () => {
       routes: { '/api/pilot/escalations': { ok: true, escalations: [] } },
     });
 
+    const read = page.waitForResponse((response) => response.url().includes('/api/pilot/escalations'));
     await page.goto('/coach/drills');
+    await read;
 
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
-    await expect(page.getByText(/^Safety/)).toHaveCount(0);
+    // The job bar has a Safety button of its own, so the bar is up and the chip is asked for by its name.
+    await expect(page.getByRole('button', { name: 'Safety', exact: true })).toBeVisible();
+    // Either form of it: a count, or "Safety: unread".
+    await expect(page.getByRole('link', { name: /safety escalations/i })).toHaveCount(0);
   });
 
   /* THE OPERATIONS HUB IS ADMINISTRATION NOW (owner decision, 2026-08-26).

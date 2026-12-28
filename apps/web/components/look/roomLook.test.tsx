@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 it('shows everybody the new look in each finished room, and the old one everywhere else', () => {
-  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'classTimer', 'athleteCorner', 'checkIn', 'familyHome', 'frontWindow', 'signIn', 'frontDesk', 'safetyDesk']);
+  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'coachHome', 'classTimer', 'athleteCorner', 'checkIn', 'familyHome', 'frontWindow', 'signIn', 'frontDesk', 'safetyDesk']);
   expect(load('/coach/drills')).toBe('new');
 });
 

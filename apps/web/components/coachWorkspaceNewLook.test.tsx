@@ -61,7 +61,8 @@ let answers: Record<string, unknown> = {};
 
 async function open(look: Look, { over = {}, failed = false }: { over?: Record<string, unknown>; failed?: boolean } = {}) {
   cleanup();
-  if (look === 'new') window.localStorage.setItem(LOOK_KEY, 'try');
+  // The new one is what a coach gets who asked for nothing.
+  if (look === 'old') window.localStorage.setItem(LOOK_KEY, 'old');
   else window.localStorage.removeItem(LOOK_KEY);
   asked = [];
   answers = { ...ANSWERS, ...over };
@@ -107,15 +108,11 @@ const tabNamed = (box: HTMLElement, name: string) => within(box.querySelector('.
 const drawer = (name: string) => screen.getByText(name, { selector: 'summary > b' }).closest('details') as HTMLDetailsElement;
 
 describe('which look the page wears', () => {
-  it('everybody has the old one: this room is not switched on', async () => {
-    expect(LOOK_FOR_EVERYBODY.coachHome).toBe('old');
-    expect(isNew(await open('old'))).toBe(false);
-    expect(screen.getByRole('button', { name: 'Start or pick a session' })).toHaveClass('cb-plate');
-  });
-
-  it('a device that asked to try what is coming has the new one, once', async () => {
+  it('everybody has the new one, once', async () => {
+    expect(LOOK_FOR_EVERYBODY.coachHome).toBe('new');
     const box = await open('new');
     expect(isNew(box)).toBe(true);
+    expect(box).not.toHaveTextContent(/old look|new look/i);
     expect(box.querySelector('.coach-floor-focus--board')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Start or pick a session' })).toHaveLength(1);
   });
@@ -125,9 +122,9 @@ describe('which look the page wears', () => {
     const before = { ...asked };
     try {
       for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'old' : 'new';
-      expect(isNew(await open('old'))).toBe(false);
+      expect(isNew(await open('new'))).toBe(false);
       for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'new' : 'old';
-      expect(isNew(await open('old'))).toBe(true);
+      expect(isNew(await open('new'))).toBe(true);
     } finally {
       Object.assign(asked, before);
     }
@@ -179,6 +176,23 @@ describe('a tag', () => {
     expect(row('a2')).toBeVisible();
   });
 
+  /* Opening a child's own check-in is a read of its own, and the coach's to ask for. */
+  it('reads nothing and opens nothing about that athlete; nor does a name in the readings', async () => {
+    await open('new');
+    fireEvent.click(screen.getByRole('button', { name: /^How they feel/ }));
+    const before = [...asked];
+    fireEvent.click(screen.getByRole('button', { name: 'Finn Foster, No mark yet' }));
+    await settle();
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Readings' }).closest('section') as HTMLElement).getByRole('button', { name: /^Dee Dunn/ }));
+    await settle();
+    expect(row('a1')).toHaveFocus();
+    expect(asked).toEqual(before);
+    // The press that does ask is the one on the roster itself.
+    fireEvent.click(row('a1'));
+    await settle();
+    expect(asked.slice(before.length).join()).toContain('coach/athlete-check-in');
+  });
+
   /* An acknowledged hold leaves this page's lists while it still stands (trainingHolds.ts), and a read can fail. A tag
      that showed the holds it had heard of would clear a held athlete the moment it stopped hearing. */
   it('never shows a hold, known here or not, so none can go missing from it; the note says where holds are', async () => {
@@ -203,6 +217,10 @@ describe('the drawers', () => {
       expect(box.querySelector('.row')?.nextElementSibling).toBe(needs);
       expect(needs.closest('details')).toBeNull();
       for (const list of lists) expect(within(needs).getByRole('heading', { name: list })).toBeVisible();
+      // One press from the home and from every tab, not two: the drawer of every page is shut.
+      expect(within(within(needs).getByRole('navigation', { name: 'Safety pages' })).getAllByRole('link').map((one) => [one.textContent, one.getAttribute('href')])).toEqual([
+        ['Clearance Board', '/coach/sports-medicine'], ['Athlete Safety', '/coach/athlete-safety'], ['Sparring and Limits', '/coach/sparring-exposure'],
+      ]);
     }
     fireEvent.click(tabNamed(box, 'Dashboard'));
     expect([...box.querySelectorAll('details.fold')].map((one) => [one.querySelector('b')?.textContent, (one as HTMLDetailsElement).open])).toEqual([
@@ -210,11 +228,20 @@ describe('the drawers', () => {
     ]);
   });
 
-  it('a link to a list opens the drawer it is in', async () => {
+  it('needs you now stands over the lists it pages through', async () => {
+    await open('new');
+    const strip = screen.getByRole('region', { name: /^Needs you now/ });
+    for (const list of ['Athlete Pain Reports', 'Safety Escalations', 'Family Barrier Reports']) {
+      expect(strip.compareDocumentPosition(screen.getByRole('heading', { name: list })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+  });
+
+  it('a link to a list goes to a list that is on the page, and opens the drawer it is in', async () => {
     const box = await open('new');
     expect(box.querySelector('.front')).toHaveTextContent('4 waiting on you. A safety report is among them.');
     for (const link of box.querySelectorAll('a[href^="#"]')) {
       const there = document.getElementById((link.getAttribute('href') ?? '').slice(1));
+      expect(there).not.toBeNull();
       fireEvent.click(link);
       expect(there?.closest('details:not([open])') ?? null).toBeNull();
     }
@@ -233,6 +260,19 @@ describe('the drawers', () => {
   it('a review queue that was not read says so on the front of its drawer', async () => {
     await open('new', { over: { 'shadow/review-projection': undefined } });
     expect(drawer('Readiness, reviews and tasks').querySelector('summary')).toHaveTextContent('The review queue could not be read');
+  });
+
+  it('reviews still open are counted on the front of their drawer', async () => {
+    await open('new');
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Open reviews: 1$/);
+    // The server holds more than it sent.
+    await open('new', { over: { 'shadow/review-projection': { ...(ANSWERS['shadow/review-projection'] as object), total: 4 } } });
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Open reviews: 1\+$/);
+  });
+
+  it('readiness that was not read says so there too', async () => {
+    await open('new', { over: { 'coach/readiness-board': undefined } });
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Not read: readiness\. Open reviews: 1$/);
   });
 
   it('a list that failed is named over the lists', async () => {
