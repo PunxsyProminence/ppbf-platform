@@ -509,6 +509,26 @@ describe('what else is refused, in plain words', () => {
     await refused(taken, async () => make(await video({ bytes, athlete: TEAMMATE }), { behaviourKey, athleteId: TEAMMATE }));
   });
 
+  test('not one another gym has a draft of, whose maker is nobody here', async () => {
+    const clip = await video();
+    const { draftId } = await make(await video());
+    await db.query("set session_replication_role = 'replica'");
+    await db.query(
+      `insert into pilot.behaviour_observations_drafts
+       select (jsonb_populate_record(d, jsonb_build_object('draft_id', gen_random_uuid(), 'organization_id', $2::text, 'clip_sha256', $3::text, 'created_by_account_id', null))).*
+         from pilot.behaviour_observations_drafts d where d.draft_id = $1`, [draftId, OTHER_ORG, clip.hash],
+    );
+    await db.query("set session_replication_role = 'origin'");
+    try {
+      const here = await make(clip);
+      await expect(press(here.draftId)).resolves.toMatchObject({ chance: 1 });
+    } finally {
+      await db.query("set session_replication_role = 'replica'");
+      await db.query('delete from pilot.behaviour_observations_drafts where organization_id = $1', [OTHER_ORG]);
+      await db.query("set session_replication_role = 'origin'");
+    }
+  });
+
   test('not one whose draft was withdrawn, or that another rule read', async () => {
     const clip = await video();
     const { draftId } = await make(clip);
@@ -1125,6 +1145,26 @@ describe('a tap or a close, against something changing at the same moment', () =
       expect([await taps(draftId), await stateOf(draftId)]).toEqual([0, 'stopped and closed']);
     } finally {
       await consent(ATHLETE, 'signed', true);
+    }
+  });
+
+  test('a guardian withdrawing while something else is refused first: the stop waits for them too', async () => {
+    await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [TEAMMATE]);
+    try {
+      const { outcome, draftId } = await tapDuring(async (holder, clip) => {
+        // Committed already: the deleted athlete's tag is refused before any consent is read.
+        await db.query(
+          `insert into pilot.video_clip_tags (organization_id, tag_id, video_session_id, athlete_id, event_kind, note, tagged_by_account_id)
+           values ($1, $2, $3, $4, 'sparring', '', $5)`, [ORG, `vct_${randomUUID()}`, clip, TEAMMATE, COACH],
+        );
+        await holder.query('select 1 from pilot.guardian_links where organization_id = $1 and athlete_id = $2 for update', [ORG, ATHLETE]);
+        await consent(ATHLETE, 'withdrawn', false, holder);
+      });
+      expect(outcome).toContain('its draft is now closed');
+      expect(await stateOf(draftId)).toBe('stopped and closed');
+    } finally {
+      await consent(ATHLETE, 'signed', true);
+      await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [TEAMMATE]);
     }
   });
 
