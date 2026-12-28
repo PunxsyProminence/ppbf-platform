@@ -45,6 +45,12 @@ jest.mock('./db', () => {
     ...actual,
     query: async (text: string, params?: unknown[]) => { await first(text); return actual.query(text, params); },
     queryOne: async (text: string, params?: unknown[]) => { await first(text); return actual.queryOne(text, params); },
+    withTransaction: (work: (client: object) => unknown) => actual.withTransaction((client: { query: (...args: unknown[]) => unknown }) => work(
+      new Proxy(client, { get: (target, key) => (key !== 'query' ? Reflect.get(target, key) : async (...args: unknown[]) => {
+        await first(String(args[0]));
+        return target.query(...args);
+      }) }),
+    )),
   };
 });
 jest.mock('./poseDrafts/registered', () => ({ REGISTERED_CLIPS: [], REGISTERED_MODELS: [] }));
@@ -534,6 +540,37 @@ describe('a Film Study note\'s text while a draft on its video is open', () => {
     expect([done(), answer.status, answer.body.proposal.observation_text]).toEqual([1, 200, null]);
     expect(answer.sent).not.toContain(words);
     await close(draftId);
+  });
+
+  test('a verdict that waited while a draft opened and the note was reworded leaves the new words out', async () => {
+    const clip = await video();
+    const { id } = await note(clip.id);
+    const holder = await connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select 1 from pilot.shadow_film_study_proposals where proposal_id = $1 for update', [id]);
+      const verdict = ask(COACH, () => proposalsRoute.PATCH(request('shadow/film-study/proposals', 'PATCH', { proposal_id: id, verdict: 'accepted' })));
+      const { rows: [{ pid }] } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid');
+      let waits = false;
+      for (let i = 0; i < 100 && !waits; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        waits = (await db.query('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid])).rows.length > 0;
+      }
+      expect(waits).toBe(true);
+      const draftId = await draftOn(clip);
+      await holder.query(
+        `update pilot.shadow_film_study_proposals
+            set review_state = 'corrected', corrected_observation_text = 'reworded while open', reviewed_by_account_id = $2, reviewed_by_role = 'coach', reviewed_at = now()
+          where proposal_id = $1`, [id, COACH_B.accountId],
+      );
+      await holder.query('commit');
+      const answer = await verdict;
+      expect([answer.status, answer.body.proposal.review_state, answer.body.proposal.corrected_observation_text]).toEqual([200, 'accepted', null]);
+      expect(answer.sent).not.toMatch(/reworded|made-up note/);
+      await close(draftId);
+    } finally {
+      await holder.end();
+    }
   });
 
   test('every read asks for the draft in the one statement that reads the text, and in no other', async () => {

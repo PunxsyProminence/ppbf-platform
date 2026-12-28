@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { PilotRole } from './contracts';
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import type { QueryExecutor } from './guardianConsent';
 import { openDraftSql } from './openDraftVideos';
@@ -339,37 +339,45 @@ export async function resolveFilmStudyProposal(input: {
   }
 
   const held = await openDraftSql();
-  const settled = await queryOne<FilmStudyProposalRow & { held: boolean }>(
-    `update pilot.shadow_film_study_proposals
-     set review_state = $3,
-         reviewed_by_account_id = $4,
-         reviewed_by_role = $5,
-         reviewed_at = now(),
-         review_notes = $6,
-         -- Carried forward on an accept/reject so the wording the coach
-         -- finally settled on is not erased by the act of settling. Only a
-         -- correction replaces it, and only ever with the newest pass.
-         corrected_observation_text = case
-           when $3 = 'corrected' then $7
-           else corrected_observation_text
-         end,
-         updated_at = now()
-     where organization_id = $1
-       and proposal_id = $2
-       -- Refining an unsettled proposal, not re-deciding a settled one:
-       -- 'corrected' is a working state, 'accepted' and 'rejected' are not.
-       and review_state in ('pending_review', 'corrected')
-     returning ${PROPOSAL_COLUMNS}, ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')} as held`,
-    [
-      input.organizationId,
-      input.proposalId,
-      input.verdict,
-      input.reviewerAccountId,
-      input.reviewerRole,
-      input.notes?.slice(0, 2000) ?? null,
-      input.verdict === 'corrected' ? correctedText.slice(0, 4000) : null,
-    ],
-  );
+  const settled = await withTransaction(async (client) => {
+    // READ COMMITTED, set and not assumed: the update must see what the lock waited for. The row is locked first, in a
+    // statement of its own: an update that waits for it answers with the row's newest wording, but with the drafts as they
+    // were before the wait, so a note reworded once a draft was open would go out as not held.
+    await client.query('set transaction isolation level read committed');
+    await client.query('select 1 from pilot.shadow_film_study_proposals where organization_id = $1 and proposal_id = $2 for update', [input.organizationId, input.proposalId]);
+    const { rows } = await client.query<FilmStudyProposalRow & { held: boolean }>(
+      `update pilot.shadow_film_study_proposals
+       set review_state = $3,
+           reviewed_by_account_id = $4,
+           reviewed_by_role = $5,
+           reviewed_at = now(),
+           review_notes = $6,
+           -- Carried forward on an accept/reject so the wording the coach
+           -- finally settled on is not erased by the act of settling. Only a
+           -- correction replaces it, and only ever with the newest pass.
+           corrected_observation_text = case
+             when $3 = 'corrected' then $7
+             else corrected_observation_text
+           end,
+           updated_at = now()
+       where organization_id = $1
+         and proposal_id = $2
+         -- Refining an unsettled proposal, not re-deciding a settled one:
+         -- 'corrected' is a working state, 'accepted' and 'rejected' are not.
+         and review_state in ('pending_review', 'corrected')
+       returning ${PROPOSAL_COLUMNS}, ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')} as held`,
+      [
+        input.organizationId,
+        input.proposalId,
+        input.verdict,
+        input.reviewerAccountId,
+        input.reviewerRole,
+        input.notes?.slice(0, 2000) ?? null,
+        input.verdict === 'corrected' ? correctedText.slice(0, 4000) : null,
+      ],
+    );
+    return rows[0] ?? null;
+  });
 
   // Appended only after the row actually moved, so a rejected update (someone
   // else settled it first) cannot leave an orphan revision claiming a pass
