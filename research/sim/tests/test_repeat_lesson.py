@@ -594,6 +594,15 @@ IMPROVED, LIKELY, REPLICATED = rules.NEEDED
     ("none", {IMPROVED: _label(100, 60, 50, 129, 59, {"6": 60})}),  # fewer given than the stronger label
     ("none", {IMPROVED: {"given": 701}}), ("none", {IMPROVED: {"given": 690}, LIKELY: {"given": 401}}),  # 400 lessons are not a first one
     ("none", {IMPROVED: {"given": 500}, LIKELY: {"given": 370}, REPLICATED: {"given": 301}}), ("none", {IMPROVED: _label(300, 80, 270, 390, 325, {"6": 80})}),
+    # repeats, each case against one rule alone: a weaker label has at least the stronger one's
+    ("none", {IMPROVED: {"athletes": 320}}), ("none", {REPLICATED: {"athletes": 20, "given": 51, "given_false": 23}}),  # in all
+    ("none", {IMPROVED: {"given_false": 135}}), ("none", {LIKELY: {"given_false": 69}}),  # true ones
+    ("none", {REPLICATED: {"given": 48, "given_false": 26}}),  # false ones, of the two stronger labels only
+    # older rules, each still alone: these cases keep the repeats possible
+    ("none", {REPLICATED: {"athletes": 20, "false": 0, "given": 35, "given_false": 5}}),
+    ("none", {REPLICATED: {"athletes": 15, "true": 0, "weeks": {}, "given": 25}}),
+    ("none", {LIKELY: {"athletes": 301, "false": 250, "given_false": 260, "given": 330}}),
+    ("none", {IMPROVED: {"given": 600}, LIKELY: {"given": 390}, REPLICATED: {"given": 301}}),
 ])
 def test_a_file_with_counts_that_cannot_be_is_refused(full, works, changes):
     """Through ``load``, with both one-fault rules' counts changed alike."""
@@ -611,6 +620,33 @@ def test_a_file_with_counts_that_cannot_be_is_refused(full, works, changes):
     repeat_lesson.item8a._write(full.out, "bad.json", meta, records)
     with pytest.raises(SystemExit, match="in full"):
         repeat_lesson.load("bad.json", args, *which)
+
+
+def _taught_athlete(worked, gap, overlap_counts):
+    """One athlete's lessons on one drill, ``gap`` days apart and each looked at 5 days in, labelled by ``rules.label``."""
+    lessons = [{"drill": "d", "start": i * gap, "end": i * gap, "look": i * gap + 5, "eligible": True, "standing": True,
+                "probe": None, "worked": each, "week": i + 1} for i, each in enumerate(worked)]
+    for lesson in lessons:
+        lesson["label"], lesson["behind"] = rules.label(lesson, lessons, overlap_counts)
+    return lessons
+
+
+@pytest.mark.parametrize("gap,overlap_counts,labels,false_repeats", [
+    (10, True, (4, 3, 2), (0, 2, 1)),  # one after another
+    (1, False, (4, 3, 2), (0, 2, 1)),  # open together, with the overlap rule off
+    (1, True, (4, 0, 0), (0, 0, 0)),  # open together: no lesson earns more than improved_after
+])
+def test_a_cell_counted_from_real_labels_is_whole(gap, overlap_counts, labels, false_repeats):
+    mixed, sound = run.new_tally(), run.new_tally()
+    run.count(mixed, _taught_athlete((False, True, True, True), gap, overlap_counts))
+    run.count(sound, _taught_athlete((True, True, True, True), gap, overlap_counts))
+    assert tuple(sound[name]["given"] for name in rules.NEEDED) == labels
+    assert tuple(mixed[name]["given_false"] - mixed[name]["false"] for name in rules.NEEDED) == false_repeats
+    cell = run.new_tally()
+    run.merge(cell, mixed)
+    run.merge(cell, sound)
+    for tally, size in ((mixed, 1), (sound, 1), (cell, 2)):
+        assert repeat_lesson.whole(tally, size, "athletes")
 
 
 def test_a_whole_cell_may_stop_at_the_cap():

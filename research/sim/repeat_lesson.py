@@ -127,6 +127,9 @@ def whole(tally: dict, size: int, base: str) -> bool:
     def true_given(each: dict) -> int:
         return each["given"] - each["given_false"]
 
+    def true_repeats(each: dict) -> int:
+        return true_given(each) - each["true"]
+
     def by_week(each: dict, week: int) -> int:
         return sum(n for key, n in each["weeks"].items() if int(key) <= week)
     return (
@@ -144,9 +147,13 @@ def whole(tally: dict, size: int, base: str) -> bool:
         and all(  # who has a label has the weaker ones too, and truly so, and no later
             weaker["athletes"] >= stronger["athletes"] and weaker["given"] >= stronger["given"]
             and true_given(weaker) >= true_given(stronger)
+            and weaker["given"] - weaker["athletes"] >= stronger["given"] - stronger["athletes"]  # nor more repeats
+            and true_repeats(weaker) >= true_repeats(stronger)
             and all(by_week(weaker, int(week)) >= by_week(stronger, int(week)) for week in stronger["weeks"])
             for weaker, stronger in ((improved, likely), (likely, replicated)))
-        and likely["false"] >= replicated["false"] and likely["given_false"] >= replicated["given_false"])
+        and likely["false"] >= replicated["false"] and likely["given_false"] >= replicated["given_false"]
+        # not between improved and likely: a true first lesson's label can come with a false second one
+        and likely["given_false"] - likely["false"] >= replicated["given_false"] - replicated["false"])
 
 
 def load(file: str, args, *which) -> list:

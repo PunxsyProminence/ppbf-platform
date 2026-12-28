@@ -171,6 +171,8 @@ Development, before this file: 2026122890, for times and for the share of athlet
     one, and none without; the same for false ones. The weeks add up to the athletes with a true one.
   - Whoever has a label has the weaker ones too, truly if it is true, and no later. A false `worked_replicated` is also a false
     `likely_worked`. A lesson that did nothing makes any `likely_worked` it earns false as well.
+  - Nor has a stronger label more repeats (labels given beyond an athlete's first) than the weaker one, in all or among the true
+    ones; `worked_replicated` has no more false ones than `likely_worked`. `improved_after` and `likely_worked` are not compared on false ones.
   - Both one-fault rules saw the same athletes, the same number of them taught, and the same chunks at the cap.
 - `golden/lesson_repeat.json` holds the twins to the real lesson engine and label step; `golden/lesson_start.json` to the real SQL. The
   verdict's short way is checked against the whole twin for the first athlete of each chunk.
@@ -201,4 +203,5 @@ bound is no longer divided by cells x 2 labels: comment 8142174990. The rest cam
 1 (comment 8144298855) changed no option, cell, seed or rule: result files are checked and reserved more strictly (see Checks), both
 labels and the seed of each split are held by tests, and `benchmark` says its figure is a floor. Fix round 2 (comment 8146096844) again
 changed no option, cell, seed or rule: it completed the list of counts that must agree (see Checks), and no file can be written over on
-any system. Option 0 runs at both delays, as the GO asked.
+any system. Fix round 3 (comment 8147231216) again changed no option, cell, seed or rule of the design: it added the rules on repeated
+labels to that list (see Checks). Option 0 runs at both delays, as the GO asked.
