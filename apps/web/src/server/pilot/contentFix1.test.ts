@@ -110,6 +110,33 @@ const DRILLS_3 = [
   'drl_f9e5a58017fd10',
   'drl_ff1c5f67a3635b',
 ];
+const MARK_4 = 'AI draft, lane CONTENT-FIX-4, 2026-12-28';
+const DRILLS_4 = [
+  'drl_01fa10cd503857',
+  'drl_06673587c434a7',
+  'drl_08c95a746f83e9',
+  'drl_146f4afdc88839',
+  'drl_15847de4920418',
+  'drl_1ad44e91b32842',
+  'drl_2d0193a7c52e58',
+  'drl_3554c55ab8b584',
+  'drl_3c9cf54f121e59',
+  'drl_3df01682e604dd',
+  'drl_4700995bab7b07',
+  'drl_484dc64b436811',
+  'drl_5c3353db6cc6ab',
+  'drl_70d70c8e6af657',
+  'drl_7908566cc70d14',
+  'drl_7af719b3b85e94',
+  'drl_8590c60fd782a8',
+  'drl_8c5a8a78b41320',
+  'drl_9b6c91030876ae',
+  'drl_a1b0aa882e6719',
+  'drl_af8541eacc70e5',
+  'drl_b761c27849920e',
+  'drl_dbde0fe502575d',
+  'drl_f44b6b2f12ba97',
+];
 const STOCK = [
   'standard system level, the intended real demand',
   'Is the athlete repeating the target behaviour without the coach adding words',
@@ -130,14 +157,18 @@ describe('lane CONTENT-FIX-1 drill cards', () => {
   it('marks exactly the 30 drills of batch 2', () => {
     expect(library.filter((row) => row.field_labels.includes(MARK_2)).map((row) => row.drill_id).sort()).toEqual(DRILLS_2);
     expect(library.filter((row) => row.field_labels.includes(MARK_3)).map((row) => row.drill_id).sort()).toEqual(DRILLS_3);
+    expect(library.filter((row) => row.field_labels.includes(MARK_4)).map((row) => row.drill_id).sort()).toEqual(DRILLS_4);
   });
 
-  it.each([...DRILLS, ...DRILLS_2, ...DRILLS_3])('%s has a real setup, its own purpose, a cue and three short levels with no stock text', (id) => {
+  it.each([...DRILLS, ...DRILLS_2, ...DRILLS_3, ...DRILLS_4])('%s has a real setup, its own purpose, a cue and three short levels with no stock text', (id) => {
     const drill = library.find((row) => row.drill_id === id) as Row;
     const own = levels.filter((row) => row.drill_id === id);
     expect(words(drill.standard_setup)).toBeGreaterThan(5);
     expect(drill.purpose).not.toBe(drill.target_behavior);
-    expect(cues.some((row) => row.drill_id === id && row.cue_text.trim() !== '')).toBe(true);
+    // A coach writes the cues for the Sensory-Adapted Cue Drill (pinned in drillCuesFive.test.ts).
+    if (id !== 'drl_06673587c434a7') {
+      expect(cues.some((row) => row.drill_id === id && row.cue_text.trim() !== '')).toBe(true);
+    }
     expect(own.map((row) => row.scale_level).sort()).toEqual(['A', 'B', 'C']);
     for (const level of own) {
       const text = `${level.demand_description} ${level.coach_watch_point}`;
