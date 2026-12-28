@@ -72,10 +72,8 @@ function told(box: HTMLElement) {
   const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
   const words: string[] = [];
   while (walker.nextNode()) { const text = walker.currentNode.textContent?.replace(/\s+/g, ' ').trim(); if (text) words.push(text); }
-  // The small line over the title is the one thing that differs.
-  expect(words[0]).toMatch(/^Safety( desk)?$/);
   return {
-    words: words.slice(1),
+    words,
     offers: [...box.querySelectorAll('a, button, textarea')].map((one) => `${one.tagName}|${one.textContent}|${one.getAttribute('href')}|${(one as HTMLButtonElement).disabled}`),
     notices: [...box.querySelectorAll('[role="alert"], [role="status"], [role="dialog"]')].map((one) => `${one.getAttribute('role')}: ${one.textContent}`),
     tags: [...box.querySelectorAll('.badge')].map((one) => `${one.className}: ${one.textContent}`),
