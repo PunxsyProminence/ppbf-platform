@@ -24,7 +24,8 @@ Today's rule, each figure a mean over cells unless it says otherwise (`tables.md
 - The 94.8% is a mean. By cell it runs from 44.2% (5 check-ins a week, phi 0.0, 0.7 points per SD, `tables.md:128`)
   to 100.0% (`tables.md:106-136`).
 - The 81.7% includes flags that would have come by chance (`PREREGISTRATION.md`, "Measures").
-- Other settings trade one for the other. At 0.75 points: 90.0% found, 67.7% by chance (`tables.md:10`). At 2.0
+- No setting beat today's rule. Some are worse on every measure: either item, 3+ check-ins, 0.75 points falsely
+  flagged 96.9% and found 79.5% (`tables.md:15`). Changing only the cut trades one for the other. At 0.75 points: 90.0% found, 67.7% by chance (`tables.md:10`). At 2.0
   points: 21.4% found, 7.4% by chance, 30.0% falsely flagged in 12 weeks (`tables.md:14`).
 - With 2 check-ins a week, 36.1% of unchanged athletes' days had too few check-ins to read; with 3, 12.4%; with 5,
   0.3% (`tables.md:142-144`).
@@ -40,7 +41,8 @@ with no change, on average over the cells.
 
 That is the flag's own rate. It is not how often a coach sees a card: in the app the flag speaks only with a load
 jump, as Rule 7, and in the card for a load comparison that is waiting on ratings
-(`PREREGISTRATION.md:117-118`; `progressionSuggestions.ts:452-471`; `suggestionBoard.ts:123`). Item 8d looks at
+(`PREREGISTRATION.md:117-118`; `apps/web/src/server/pilot/progressionSuggestions.ts:452-471`;
+`apps/web/src/server/pilot/suggestionBoard.ts:123`). Item 8d looks at
 Rule 7.
 
 This file proposes no change. App Overwatch routes it.
@@ -54,5 +56,7 @@ This file proposes no change. App Overwatch routes it.
 - No acceptable false-flag rate has been ruled, and this run does not supply one (`PREREGISTRATION.md:60-61`).
 - It cannot say whether energy or soreness is the better item: both are simulated alike
   (`PREREGISTRATION.md:110-111`).
+- Energy and soreness were drawn independently. If real answers move together, the false-flag rates of "either item"
+  would be lower (`PREREGISTRATION.md:100`).
 - Short records and slow slides were not simulated. Every athlete had 35 full days of history, and a change was a
   lasting step (`PREREGISTRATION.md:112-116`).
