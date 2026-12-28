@@ -663,6 +663,59 @@ describe('watching a label', () => {
         expect(watch([], { lessons: [moved], readings, savedTakeBacks: new Map([['one', saved]]) })).toMatchObject({ standing: 'standing', takenBack: [] });
       });
 
+      test('and it is back in the baseline when the start is corrected back, though who counts has changed by then', () => {
+        const last = 'one-pre-7';
+        const { before, after, without } = allBut(8, { [last]: 1 });
+        const readings = [...before, ...after, ...inOrder(54, [1, 1, 1, 0])];
+        const { saved } = watch([], { lessons: [without(null)], readings });
+        // Under way at the corrected start: a session on both sides is in neither.
+        const second = Date.parse(before.filter((each) => each.sessionId === last)[1].observedAt);
+        const moved = { ...without(last), startedAt: new Date(second).toISOString() };
+        const between = watch([], { lessons: [moved], readings, savedTakeBacks: new Map([['one', saved]]) });
+        expect(between).toMatchObject({ standing: 'standing', takenBack: [] });
+        const counting = countAll(readings.filter((each) => each.sessionId !== last));
+        expect(watch([], { lessons: [without(last)], readings, counting, savedTakeBacks: new Map([['one', between.saved]]) }).standing).toBe('taken_back');
+      });
+
+      test('an attempt two coaches read stays in the baseline when one reading is removed and the other stops counting', () => {
+        const shared = 'one-pre-3';
+        const { before, after, without } = allBut(8, { [shared]: 1 });
+        const mine = before.map((each) => (each.sessionId === shared ? { ...each, opportunityKey: `key-${each.observationId}` } : each));
+        const clear = mine.find((each) => each.sessionId === shared && each.polarity === 'counterexample')!;
+        const other = { ...clear, observationId: 'z-other', observerAccountId: 'coach-b' };
+        const kept = [...mine.filter((each) => each !== clear), ...after, ...inOrder(54, [1, 1, 1, 0])];
+        const looked = without(null);
+        const { saved } = watch([], { lessons: [looked], readings: [...kept, clear, other] });
+        expect(saved).toHaveLength(1);
+        const { evaluation } = looked.look;
+        const gone = { ...looked, look: { ...looked.look, evaluation: { ...evaluation, compared: { ...evaluation.compared, before: evaluation.compared.before.filter((each) => each.observationId !== clear.observationId) } } } };
+        expect(watch([], { lessons: [gone], readings: [...kept, other], counting: countAll(kept), savedTakeBacks: new Map([['one', saved]]) }).standing).toBe('taken_back');
+      });
+
+      test('the first baseline session stays when it stops counting, and an attempt two coaches agree on counts once in it', () => {
+        const early = 'one-pre-0';
+        const { before, after, without } = allBut(8, { [early]: 1 });
+        const mine = before.map((each) => (each.sessionId === early ? { ...each, opportunityKey: `key-${each.observationId}` } : each));
+        // Coach b agrees on the three faults: 3 of 4 still, not 6 of 7.
+        const agreed = mine.filter((each) => each.sessionId === early && each.polarity === 'occurrence').map((each) => ({ ...each, observationId: `z-${each.observationId}`, observerAccountId: 'coach-b' }));
+        const readings = [...mine, ...agreed, ...after, ...inOrder(54, [1, 1, 1, 0])];
+        const { standing: then, saved } = watch([], { lessons: [without(null)], readings });
+        expect(then).toBe('taken_back');
+        const counting = countAll(readings.filter((each) => each.sessionId !== early));
+        expect(watch([], { lessons: [without(early)], readings, counting, savedTakeBacks: new Map([['one', saved]]) }).standing).toBe('taken_back');
+      });
+
+      test('a session older than the look\'s baseline is named, but is no part of the baseline', () => {
+        // Day 10 is 1 fault of 4 and outside the 84 days the look was given: day 54, at 2 of 4, would be inside a range that took it in.
+        const old = session('old', 10, 1, 'mitts');
+        const bad54 = inOrder(54, [1, 1, 1, 0, 0]);
+        const { before, after, without } = allBut(8, {});
+        const result = watch([], { lessons: [without(null)], readings: [...old, ...before, ...after, ...bad54, ...later(56, 4)] });
+        expect(result.takenBack.map((each) => each.sessionId)).toEqual(['later-56']);
+        expect(result.saved[0].restedOn.filter((each) => each.sessionId === 'old').map((each) => [each.counted, each.baseline])).toEqual(Array(4).fill([true, false]));
+        expect(result.saved[0].restedOn.filter((each) => each.baseline)).toHaveLength(32);
+      });
+
       test('a baseline session before the first that counted is named too, so it does not join when it starts to count', () => {
         // The first session does not count. The best that does is 3 faults of 4, so day 54 is inside the range.
         const early = 'one-pre-0';
@@ -877,6 +930,9 @@ describe('watching a label', () => {
           expect(watch([], { lessons: [failed], savedTakeBacks: new Map([['one', first.saved.map((each) => ({ ...each, savedBy: 'coach-a', restedOn: each.restedOn.map((one) => ({ ...one, savedBy: 'coach-a' })) }))]]) }).saved).toEqual(first.saved);
           // One that still holds is not saved twice; a relapse in another session, or by the other rule in the same one, is saved too.
           expect(watch(bad, { savedTakeBacks: new Map([['one', first.saved]]) }).saved).toEqual(first.saved);
+          // In time order, so that the same record is stored the same way each time.
+          const [late] = watch(later(58, 4)).saved;
+          expect(watch([...later(56, 4), ...later(58, 4)], { savedTakeBacks: new Map([['one', [late]]]) }).saved.map((each) => each.sessionId)).toEqual(['later-56', 'later-58']);
           expect(watch([...bad, revised, revise(bad[2], 'counterexample'), ...later(58, 4)], { savedTakeBacks: new Map([['one', first.saved]]) }).saved.map((each) => each.sessionId)).toEqual(['later-54', 'later-58']);
           const flat: Made = { start: 40, before: Array(8).fill(2) };
           const made = readingsOf('one', flat);

@@ -394,17 +394,21 @@ export function watchLessonLabel(input: LessonLabelInput & {
       }
       return undefined;
     };
+    // The baseline is every whole session from its first to the start (SHADOW_LESSON_BAR_V2.md section 9). The look, run again, can
+    // leave some out only because who counts has changed, so its first is the first of the look's and of what was named.
+    const first = Math.min(...admitted.filter((reading) => comparedBefore.has(reading.observationId) || namedAs(reading)?.baseline === true).map(at));
+    const begunIn = sessionsFrom(begun);
+    const baselineSessions = new Set([...sessionsFrom(first)].filter((sessionId) => !begunIn.has(sessionId)));
     const verdicts = new Map(admitted.map((reading) => {
       const { observationId, sessionId } = reading;
       const [then, countsNow] = [namedAs(reading), input.counting.get(lesson.executionId)?.has(observationId) === true];
       const counts = then?.counted ?? countsNow;
-      // The look, run again, can leave out or take in a reading only because who counts has changed: what was in the baseline stays.
-      const baseline = counts && (comparedBefore.has(observationId) || (then?.baseline === true && at(reading) < begun));
+      const baseline = counts && baselineSessions.has(sessionId);
       return [observationId, { observationId, sessionId, counted: counts, baseline }] as const;
     }));
     const counted = admitted.filter((reading) => verdicts.get(reading.observationId)!.counted);
-    const { episodes, readingsOf: codedBy } = collapseToEpisodes(counted);
-    const baseline = episodes.filter((episode) => codedBy.get(episode.observationId)!.some((reading) => verdicts.get(reading.observationId)!.baseline));
+    const { episodes } = collapseToEpisodes(counted);
+    const baseline = episodes.filter((episode) => verdicts.get(episode.observationId)!.baseline);
     const best = bestBaselineRate(baseline);
 
     /** What a take-back found then names: every reading of the whole sessions up to it, those before the baseline's first included. */
@@ -487,7 +491,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
       ? read(sessionsFrom(Math.min(Number.POSITIVE_INFINITY, ...takeOvers.filter((start) => start !== Number.NEGATIVE_INFINITY)))).found
         .filter((one) => given.some((each) => isIt(each, one)))
       : [];
-    const takenBack = [...found, ...known].sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+    const byTime = (left: LessonTakeBack, right: LessonTakeBack): number => Date.parse(left.at) - Date.parse(right.at);
+    const takenBack = [...found, ...known].sort(byTime);
     // A saved one keeps what it named, and takes in what its sessions hold since, whether or not it still holds.
     const grown = given.map((each) => {
       const sessionIds = new Set(each.restedOn.map(({ sessionId }) => sessionId));
@@ -496,7 +501,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
       return takeBackOf(each, [...each.restedOn.filter(({ observationId }) => !now.has(observationId)), ...now.values()]);
     });
     // A follow-up that another session answers now is saved again, so that session's readings are named too.
-    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))];
+    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))].sort(byTime);
     return { until, sinceLook, followUps, takenBack, saved };
   };
 
