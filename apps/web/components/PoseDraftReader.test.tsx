@@ -370,7 +370,17 @@ describe('answering', () => {
     expect(document.querySelector('video')).toBeNull();
   });
 
-  test('R3149-C03 a tap refused for a reason that can be put right keeps the video', async () => {
+  test('R3149-C03 a re-read that finds the draft stopped takes the video, whatever the tap was refused for', async () => {
+    patchAnswer = () => reply({ ok: false, error: 'Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.' }, 409);
+    mount();
+    await openAndLoad();
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { state: 'stopped', mayTap: false, canTapNow: false, chances: chances(1) }) });
+    fireEvent.click(button('Shown'));
+    await screen.findByText(/This draft stopped/);
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  test('R3149-C03 a control, passes unchanged: a tap refused for a reason that can be put right keeps the video', async () => {
     patchAnswer = () => reply({ ok: false, error: 'Someone has just changed who is in that video. Try again.', code: 'POSE_DRAFT_CLIP_MOVED' }, 409);
     mount();
     await openAndLoad();
@@ -631,6 +641,15 @@ describe('the reviews\' cases', () => {
     expect(screen.getByText('Chance 1: you, Shown · coaches, 1 shown, 0 not shown · AI draft, Not shown · differs')).toBeTruthy();
   });
 
+  test('R3149-C05 a stopped draft says the AI draft\'s readings are not shown', async () => {
+    const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { ...stopped, chances: chances(1, ['occurrence'], { taps: { shown: 1, notShown: 0 } }) }) });
+    mount({ kind: 'list', drafts: [row('d1', stopped)] });
+    fireEvent.click(button('Open'));
+    expect(await screen.findByText('Jab return: each chance of this AI draft, after it closed')).toBeTruthy();
+    expect(screen.getByText('This draft stopped: its video may no longer be used. Taps already made count. The AI draft\'s readings are not shown.')).toBeTruthy();
+  });
+
   test.each([
     ['refused', { kind: 'refused', words: 'Only staff of this gym can use a draft.' }],
   ] as const)('R3149-C03 a list read that is %s takes an open panel and its video away', async (_name, refused) => {
@@ -859,7 +878,11 @@ describe('5-C: withdraw and the make form', () => {
     expect(document.querySelector('video')).toBeNull();
   });
 
-  test('R3149-C03 a clip link that lands after a Close answered stopped is dropped', async () => {
+  test.each([
+    ['a link', () => reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' })],
+    ['a fault', () => reply({ error: 'Internal server error' }, 500)],
+    ['an answer with no link', () => reply({ title: 'Clip' })],
+  ])('R3149-C03 %s for the clip that lands after a Close answered stopped is dropped: no video, no Load the clip again', async (_name, late) => {
     const slow = later();
     videoAnswer = () => slow.promise;
     patchAnswer = () => reply({ ok: true, closed: true, stopped: true });
@@ -870,9 +893,10 @@ describe('5-C: withdraw and the make form', () => {
     fireEvent.click(button('Close it'));
     await waitFor(() => expect(patches()).toHaveLength(1));
     await settle();
-    await act(async () => { slow.answer(reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' })); });
+    await act(async () => { slow.answer(late()); });
     await settle();
     expect(document.querySelector('video')).toBeNull();
+    noButton('Load the clip again');
   });
 
   test.each([

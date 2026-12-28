@@ -2664,6 +2664,34 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       }
     });
 
+    test.each(['slow', 'failed'] as const)('R3149-C02 a draft whose video was never learned, once let go, draws no note at all while the fresh read is %s', async (mode) => {
+      let lists = 0;
+      let notes = 0;
+      const fresh = later();
+      global.fetch = mockFetch({
+        videos: () => [],
+        proposals: () => NOTES,
+        proposalsGet: () => { notes += 1; return notes === 1 ? reply({ proposals: NOTES }) : mode === 'slow' ? fresh.promise : reply({ error: 'Internal server error' }, 500); },
+        poseDrafts: (url) => {
+          if (url.endsWith('/behaviour-drafts/d2')) return reply({ error: 'Internal server error' }, 500);
+          lists += 1;
+          return lists === 1 ? list(row('d2')) : list(row('d2', { state: 'closed', mayTap: false, canTapNow: false }));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await waitFor(() => expect(lines(FAILED)).toBe(2));
+      fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+      await waitFor(() => expect(notes).toBe(2));
+      await drain();
+      for (const id of ['x', 'y', 'z', 'z2']) expect(drawn(id)).toBe(false);
+      expect(lines(FAILED)).toBe(0);
+      expect(lines(CHECKING)).toBe(mode === 'slow' ? 2 : 0);
+      if (mode === 'slow') {
+        await act(async () => { fresh.answer(reply({ proposals: NOTES })); });
+        await screen.findByText('Note x');
+      }
+    });
+
     test('withdrawing the open draft brings its note back once a list read shows it gone', async () => {
       let withdrawn = false;
       global.fetch = mockFetch({

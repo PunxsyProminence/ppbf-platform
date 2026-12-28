@@ -292,7 +292,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   );
 
   // A panel whose row has left the list, or left this coach's reach, is not drawn (the server refuses it anyway).
-  const panelGone = Boolean(panel && (listRefused || (list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null))));
+  const panelGone = Boolean(panel && list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null));
   const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;
   const draft = panel?.draft ?? null;
   const name = draft ? nameOf(draft.behaviourKey) : null;
@@ -351,7 +351,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         <div className="mt-[var(--s4)]">
           {!draft ? <p className={TEXT}>Reading the draft.</p> : null}
           {draft && draft.videoSessionId === null ? <p className={TEXT}>This draft&apos;s video is no longer on file, so it cannot be played.</p> : null}
-          {panel.clip && draft?.state !== 'stopped' ? (
+          {panel.clip ? (
             <video
               ref={video} src={panel.clip} controls preload="metadata"
               className="mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
