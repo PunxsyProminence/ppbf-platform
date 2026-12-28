@@ -40,6 +40,11 @@ export interface LessonForLabel {
   readonly look: {
     readonly evaluation: AthleteLessonEvaluation;
     /**
+     * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 days back from the last
+     * session before the lesson, whether or not that one counts, so a change in who counts never moves it).
+     */
+    readonly baselineFrom: string;
+    /**
      * pilot.knowledge_ladder_snapshot_when_begun and pilot.knowledge_ladder_established_when_begun (SIA-23), as they stood
      * when the label was written: a bar replaced later stops a new label, and takes none back.
      */
@@ -96,12 +101,12 @@ export type LessonLabelDecision =
 const timeOf = (time: string | null): number => (time === null ? Number.NaN : Date.parse(time));
 const lookOf = (lesson: LessonForLabel): number => timeOf(lesson.look?.evaluation.evaluatedAt ?? null);
 
-/** Whether the look was made on another start than the record now holds (before it, or with a reading on its wrong side), or at no readable time. */
+/** Whether the look was made on another start or baseline window than the record now holds (before it, or with a reading on its wrong side), or at no readable time. */
 function lookOutOfDate(lesson: LessonForLabel): boolean {
-  const started = timeOf(lesson.startedAt);
+  const [started, from] = [timeOf(lesson.startedAt), timeOf(lesson.look?.baselineFrom ?? null)];
   const { before = [], after = [] } = lesson.look?.evaluation.compared ?? {};
-  return Number.isNaN(lookOf(lesson)) || lookOf(lesson) < started
-    || before.some((reading) => Date.parse(reading.observedAt) >= started) || after.some((reading) => Date.parse(reading.observedAt) < started);
+  return Number.isNaN(lookOf(lesson)) || Number.isNaN(from) || lookOf(lesson) < started
+    || before.some((reading) => Date.parse(reading.observedAt) >= started || Date.parse(reading.observedAt) < from) || after.some((reading) => Date.parse(reading.observedAt) < started);
 }
 
 /** The lesson's recorded end; NaN when it has none, or one before its start, which is no end. */
@@ -271,8 +276,8 @@ export interface LessonTakeBack {
   readonly week: number | null;
   readonly at: string;
   readonly sessionId: string;
-  /** Every reading of the whole sessions up to its own: whether it counted when first named, and whether it is in the baseline. */
-  readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean; readonly baseline: boolean }[];
+  /** Every reading of the whole sessions up to its own: and whether it counted when first named. */
+  readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean }[];
 }
 
 export type LessonLabelWatch =
@@ -300,9 +305,7 @@ export type LessonLabelWatch =
 /** Only the fields the answer may hold, whatever else a stored row carries. */
 const takeBackOf = ({ rule, week, at, sessionId }: Omit<LessonTakeBack, 'restedOn'>, restedOn: LessonTakeBack['restedOn']): LessonTakeBack => Object.freeze({
   rule, week, at, sessionId,
-  restedOn: Object.freeze(restedOn.map((each) => Object.freeze({
-    observationId: each.observationId, sessionId: each.sessionId, counted: each.counted, baseline: each.baseline,
-  }))),
+  restedOn: Object.freeze(restedOn.map(({ observationId, sessionId: of, counted }) => Object.freeze({ observationId, sessionId: of, counted }))),
 });
 
 /**
@@ -336,6 +339,13 @@ export function watchLessonLabel(input: LessonLabelInput & {
   if (!input.readings.every((reading) => sameScope(input, reading))) return refuse('RECORD_OUT_OF_SCOPE');
   const now = timeOf(asOf);
   if (Number.isNaN(now) || now < timeOf(decision.lookedAt)) return refuse('TIME_NOT_AFTER_LOOK');
+  const unreadable = (each: LessonTakeBack): boolean => (
+    !Array.isArray(each.restedOn) || each.restedOn.length === 0 || each.restedOn.some((one) => typeof one?.counted !== 'boolean') || Number.isNaN(Date.parse(each.at))
+    || (each.rule === 'FAULTS_IN_A_ROW' ? each.week !== null : !Number.isFinite(each.week))
+  );
+  if ([decision, ...decision.behind].some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some(unreadable))) {
+    return refuse('SAVED_TAKE_BACK_UNREADABLE');
+  }
   if (decision.label === null) {
     return Object.freeze({
       state: 'watched' as const, standing: 'no_label' as const, decision, takenBack: Object.freeze([]), watchEnded: null,
@@ -352,13 +362,6 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const { before = [], after = [] } = lessons.find((each) => each.executionId === executionId)?.look?.evaluation.compared ?? {};
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
-  const unreadable = (each: LessonTakeBack): boolean => (
-    each.restedOn.length === 0 || Number.isNaN(Date.parse(each.at))
-    || (each.rule === 'FAULTS_IN_A_ROW' ? each.week !== null : !Number.isFinite(each.week))
-  );
-  if (decision.behind.some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some(unreadable))) {
-    return refuse('SAVED_TAKE_BACK_UNREADABLE');
-  }
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
   const byReadingId = new Map(input.readings.map((reading) => [reading.observationId, reading]));
 
@@ -376,7 +379,6 @@ export function watchLessonLabel(input: LessonLabelInput & {
     // Whole sessions only: one that reaches past the start of another lesson, or (below) began before the look, is partly outside.
     const sessionsFrom = (time: number) => new Set(admitted.filter((reading) => at(reading) >= time).map((reading) => reading.sessionId));
     const early = new Set(admitted.filter((reading) => at(reading) <= look).map((reading) => reading.sessionId));
-    const comparedBefore = new Set((lesson.look?.evaluation.compared?.before ?? []).map(({ observationId }) => observationId));
 
     // Call O: a change in who counts never moves a take-back, only a change to the record does. So a reading a saved one names
     // keeps the verdict it was first given, and so does the same coach's revision of it. Every other reading has today's.
@@ -394,21 +396,17 @@ export function watchLessonLabel(input: LessonLabelInput & {
       }
       return undefined;
     };
-    // The baseline is every whole session from its first to the start (SHADOW_LESSON_BAR_V2.md section 9). The look, run again, can
-    // leave some out only because who counts has changed, so its first is the first of the look's and of what was named.
-    const first = Math.min(...admitted.filter((reading) => comparedBefore.has(reading.observationId) || namedAs(reading)?.baseline === true).map(at));
-    const begunIn = sessionsFrom(begun);
-    const baselineSessions = new Set([...sessionsFrom(first)].filter((sessionId) => !begunIn.has(sessionId)));
     const verdicts = new Map(admitted.map((reading) => {
       const { observationId, sessionId } = reading;
-      const [then, countsNow] = [namedAs(reading), input.counting.get(lesson.executionId)?.has(observationId) === true];
-      const counts = then?.counted ?? countsNow;
-      const baseline = counts && baselineSessions.has(sessionId);
-      return [observationId, { observationId, sessionId, counted: counts, baseline }] as const;
+      const counts = namedAs(reading)?.counted ?? input.counting.get(lesson.executionId)?.has(observationId) === true;
+      return [observationId, { observationId, sessionId, counted: counts }] as const;
     }));
     const counted = admitted.filter((reading) => verdicts.get(reading.observationId)!.counted);
     const { episodes } = collapseToEpisodes(counted);
-    const baseline = episodes.filter((episode) => verdicts.get(episode.observationId)!.baseline);
+    // The baseline is every whole session in the look's window, which who counts does not move.
+    const from = timeOf(lesson.look?.baselineFrom ?? null);
+    const outsideBaseline = new Set(admitted.filter((reading) => at(reading) < from || at(reading) >= begun).map((reading) => reading.sessionId));
+    const baseline = episodes.filter((episode) => !outsideBaseline.has(episode.sessionId));
     const best = bestBaselineRate(baseline);
 
     /** What a take-back found then names: every reading of the whole sessions up to it, those before the baseline's first included. */
