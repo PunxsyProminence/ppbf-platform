@@ -72,7 +72,7 @@ class FakeMediaRecorder implements RecorderInstance {
 const uploads: FormData[] = [];
 let athleteListStatus = 200;
 // How the next uploads answer, front first; empty means success.
-let uploadAnswers: Array<{ status: number; error: string }> = [];
+let uploadAnswers: Array<{ status: number; error: string; body?: Record<string, unknown> }> = [];
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -94,6 +94,7 @@ function mockFetch() {
       const answer = uploadAnswers.shift();
       // status 0: the connection dropped before any answer came back.
       if (answer?.status === 0) throw new TypeError('Failed to fetch');
+      if (answer && answer.status < 300) return { ok: true, status: answer.status, json: async () => answer.body ?? { ok: true } } as Response;
       if (answer) return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       return { ok: true, status: 202, json: async () => ({ ok: true }) } as Response;
     }
@@ -578,5 +579,196 @@ describe('FILMCAP-1 PR b: one id per recording, and a lost answer is not known',
     await choose();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Too large.'));
     expect(screen.getByRole('alert')).not.toHaveTextContent(/Choose the same file again/);
+  });
+});
+
+/*
+ * ALGO-POSE-SLICE-5, 5-B: WHEN A CHOSEN FILE WAS FILMED. The boxes are read with the athlete and title when the
+ * picker opens; a refusal sends nothing and opens no picker. A file keeps the time it was first sent with under its
+ * upload id, and the line after each send names the time sent (plan, sections 4 and 6). The reading itself, on the
+ * gym clock, is tested under the zone guard in lib/filmedAt.test.ts.
+ */
+describe('5-B: when a chosen file was filmed', () => {
+  const T1 = { day: '2026-12-01', time: '18:00', iso: '2026-12-01T23:00:00.000Z', words: 'December 1, 2026 at 6:00 PM' };
+  const T2 = { day: '2026-12-02', time: '09:15', iso: '2026-12-02T14:15:00.000Z', words: 'December 2, 2026 at 9:15 AM' };
+  const T3 = { day: '2026-12-03', time: '20:30', iso: '2026-12-03T01:30:00.000Z', words: 'December 3, 2026 at 8:30 PM' };
+  const NOT_USED = 'The time typed now was not used: this file keeps the filming time it was first sent with.';
+  const NOT_CHANGED = 'The stored file was not changed.';
+  const SAVED = { status: 202, error: '', body: { already_saved: true } };
+
+  const boxes = (day: string, time: string) => {
+    fireEvent.change(screen.getByLabelText('Day filmed'), { target: { value: day } });
+    fireEvent.change(screen.getByLabelText('Time filmed'), { target: { value: time } });
+  };
+  const fileInput = () => document.querySelector('input[type="file"]') as HTMLInputElement;
+  const pick = async (file: File) => {
+    await act(async () => {
+      fireEvent.change(fileInput(), { target: { files: [file] } });
+    });
+  };
+  const clip = (name = 'clip.mp4') => new File(['x'], name, { type: 'video/mp4', lastModified: 7 });
+  // Choose a file the way a coach does: the athlete, the boxes, the button, then the file.
+  const choose = async (when: { day: string; time: string } | null, athlete = 'ath-1', file = clip()) => {
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: athlete } });
+    boxes(when?.day ?? '', when?.time ?? '');
+    const sent = uploads.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    await pick(file);
+    await waitFor(() => expect(uploads).toHaveLength(sent + 1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a file instead' })).not.toBeDisabled());
+  };
+  const sentAt = (index: number) => uploads[index]!.get('recorded_at');
+  const line = () => screen.getByText(/^(Filming time sent|No filming time was sent)/);
+
+  test('the boxes send the instant, in UTC, and the line names it in gym time', async () => {
+    await renderPage();
+    await choose(T1);
+    expect(sentAt(0)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time.`);
+    expect(line()).not.toHaveTextContent(/not used/);
+  });
+
+  test('both boxes empty send no recorded_at, as before, and the line says none was sent', async () => {
+    await renderPage();
+    await choose(null);
+    expect(sentAt(0)).toBeNull();
+    expect(line()).toHaveTextContent(/^No filming time was sent\.$/);
+  });
+
+  test.each([
+    ['one box alone', '2026-12-01', '', 'Fill in both the day and the time it was filmed, or leave both empty.'],
+    ['a time later than now', '2099-01-01', '10:00', 'That time is later than now.'],
+    ['a time the clocks skip', '2026-03-08', '02:30', 'That time did not happen on that day: the clocks went forward an hour.'],
+    ['a time the clocks repeat', '2026-11-01', '01:30', 'That time happened twice on that day, when the clocks went back an hour. Use a time outside that hour.'],
+  ])('%s is refused: the line says which, the picker does not open, nothing is sent', async (_name, day, time, reason) => {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(day, time);
+    const opened = jest.spyOn(fileInput(), 'click');
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(opened).not.toHaveBeenCalled();
+    // A file arriving anyway is not sent: no subject was fixed.
+    await pick(clip());
+    expect(uploads).toHaveLength(0);
+  });
+
+  test('the time is fixed when the picker opens, with the athlete and title', async () => {
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    boxes(T2.day, T2.time);
+    await pick(clip());
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(sentAt(0)).toBe(T1.iso);
+  });
+
+  test('Record still sends the recorder\'s own time, whatever the boxes hold', async () => {
+    await renderPage();
+    boxes(T1.day, '');
+    const before = Date.now();
+    const form = await recordOneClip();
+    const at = Date.parse(String(form.get('recorded_at')));
+    expect(at).toBeGreaterThanOrEqual(before - 1000);
+    expect(at).toBeLessThanOrEqual(Date.now());
+    expect(form.get('capture_source')).toBe('in_app_recording');
+    expect(screen.queryByText(/Fill in both/)).toBeNull();
+  });
+
+  test('a lost answer, then the same file with a changed time: the second send carries the first time, and the line says so', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    expect(uploads[1]!.get('video_session_id')).toBe(uploads[0]!.get('video_session_id'));
+    expect(sentAt(1)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED}`);
+    expect(line()).not.toHaveTextContent(T2.words);
+  });
+
+  test('a good upload at T1, then the same file with T2: T1 is sent, and on already_saved the stored file was not changed', async () => {
+    uploadAnswers = [{ status: 202, error: '' }, SAVED];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    expect(sentAt(1)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED} ${NOT_CHANGED}`);
+  });
+
+  test('a refusal on the first send, then a new time: the new time is sent', async () => {
+    uploadAnswers = [{ status: 413, error: 'Too large.' }];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    expect(sentAt(1)).toBe(T2.iso);
+    expect(line()).toHaveTextContent(new RegExp(`^Filming time sent: ${T2.words}, gym time\\.$`));
+  });
+
+  test('another athlete: a new id and the new time', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    await choose(T1);
+    await choose(T2, 'ath-2');
+    expect(uploads[1]!.get('video_session_id')).not.toBe(uploads[0]!.get('video_session_id'));
+    expect(sentAt(1)).toBe(T2.iso);
+  });
+
+  test('S5R-01 a lost answer, then a 429, then a new time: the first time is sent and named, never the new one', async () => {
+    uploadAnswers = [{ status: 0, error: '' }, { status: 429, error: 'Too many uploads.' }];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    expect(sentAt(1)).toBe(T1.iso);
+    await choose(T3);
+    expect(sentAt(2)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED}`);
+    expect(line()).not.toHaveTextContent(T3.words);
+  });
+
+  test('S5R-01 a lost answer, then a 403, then already_saved: the first time is kept through the 403', async () => {
+    uploadAnswers = [{ status: 0, error: '' }, { status: 403, error: 'Forbidden.' }, SAVED];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    await choose(T3);
+    expect([sentAt(1), sentAt(2)]).toEqual([T1.iso, T1.iso]);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED} ${NOT_CHANGED}`);
+  });
+
+  test('S5R-01 a lost answer, then a 2xx without already_saved and a changed time: the typed time was not used', async () => {
+    uploadAnswers = [{ status: 0, error: '' }, { status: 202, error: '' }];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    expect(sentAt(1)).toBe(T1.iso);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED}`);
+    expect(line()).not.toHaveTextContent(NOT_CHANGED);
+  });
+
+  test('S5R-08 a 2xx, then a 429, then a new time: the first time is sent, named, and the stored file was not changed', async () => {
+    uploadAnswers = [{ status: 202, error: '' }, { status: 429, error: 'Too many uploads.' }, SAVED];
+    await renderPage();
+    await choose(T1);
+    await choose(T2);
+    await choose(T3);
+    expect([sentAt(1), sentAt(2)]).toEqual([T1.iso, T1.iso]);
+    expect(line()).toHaveTextContent(`Filming time sent: ${T1.words}, gym time. ${NOT_USED} ${NOT_CHANGED}`);
+  });
+
+  test('no upload id (no crypto): two files with two times each send their own', async () => {
+    const realCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      uploadAnswers = [{ status: 0, error: '' }];
+      await renderPage();
+      await choose(T1, 'ath-1', clip('one.mp4'));
+      await choose(T2, 'ath-1', clip('two.mp4'));
+      expect(uploads.map((form) => form.get('video_session_id'))).toEqual([null, null]);
+      expect([sentAt(0), sentAt(1)]).toEqual([T1.iso, T2.iso]);
+      expect(line()).not.toHaveTextContent(/not used/);
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
   });
 });

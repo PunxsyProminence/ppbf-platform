@@ -5,7 +5,8 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
-import { chosenFileIds, isUploadNotKnown, postUpload } from '@/lib/uploadId';
+import { filmedAtLine, filmedAtMemory, readFilmedAt } from '@/lib/filmedAt';
+import { chosenFileIds, isUploadNotKnown, postUpload, UploadRefusedError } from '@/lib/uploadId';
 
 /*
  * FILM STUDY: the recorder.
@@ -40,6 +41,11 @@ export default function FilmStudyCapturePage() {
     athleteIdRef.current = athleteId;
   }, [athleteId]);
   const [title, setTitle] = useState('');
+  // When a chosen file was filmed, in gym time (5-B). Both empty sends none, as before.
+  const [filmedDay, setFilmedDay] = useState('');
+  const [filmedTime, setFilmedTime] = useState('');
+  // After a chosen file's send: the filming time it carried, and why when it is not the boxes'.
+  const [filmedLine, setFilmedLine] = useState('');
   const [uploaded, setUploaded] = useState(0);
   const [busy, setBusy] = useState(false);
   // See the note on the Teach Shadow recorder: a chosen file can be large, and
@@ -78,7 +84,7 @@ export default function FilmStudyCapturePage() {
     // No capture_take_id, deliberately. See the note at the top of this file.
 
     // A 2xx is done; a 4xx is a refusal; a lost answer is "not known".
-    await postUpload<{ error?: string }>(`${apiBase()}/api/pilot/video/upload`, form, 'The recording could not be uploaded.');
+    const answer = await postUpload<{ error?: string; already_saved?: unknown }>(`${apiBase()}/api/pilot/video/upload`, form, 'The recording could not be uploaded.');
     setUploaded((count) => count + 1);
     // The title named that footage; the next recording starts without it,
     // unless the coach has already typed a new one, or the box is now about
@@ -86,6 +92,7 @@ export default function FilmStudyCapturePage() {
     if (athleteIdRef.current === subject.athleteId) {
       setTitle((current) => (current === subject.title ? '' : current));
     }
+    return answer;
   }
 
   const recorder = useCameraRecorder<{ athleteId: string; title: string }>({
@@ -152,10 +159,12 @@ export default function FilmStudyCapturePage() {
     void recorder.start({ athleteId, title });
   }
 
-  // Fixed when the file picker is opened, for the same reason.
-  const fileSubject = useRef<{ athleteId: string; title: string } | null>(null);
+  // Fixed when the file picker is opened, for the same reason, with the filming time read from the boxes.
+  const fileSubject = useRef<{ athleteId: string; title: string; filmedAt: string | null } | null>(null);
   // Ids of files chosen on this page, in its memory only (OVERWATCH, PR b point 3).
   const [idForChosen] = useState(chosenFileIds);
+  // The filming time each id was first sent with (lib/filmedAt.ts).
+  const [filmedTimes] = useState(filmedAtMemory);
 
   async function uploadExistingFile(chosen: File) {
     const subject = fileSubject.current;
@@ -166,12 +175,18 @@ export default function FilmStudyCapturePage() {
     setBusy(true);
     // The same file for the same athlete keeps its id, so choosing it again is stored once.
     const uploadId = idForChosen(chosen, subject.athleteId);
+    const sent = filmedTimes.timeFor(uploadId, subject.filmedAt);
+    setFilmedLine('');
     try {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
       // provenance claim on somebody else's bytes.
-      await sendToFilmStudy(chosen, subject, null, 'file_upload', uploadId);
+      const answer = await sendToFilmStudy(chosen, subject, sent, 'file_upload', uploadId);
+      filmedTimes.answered(uploadId, 'stored');
+      setFilmedLine(filmedAtLine(sent, subject.filmedAt, answer.already_saved === true));
     } catch (error) {
+      filmedTimes.answered(uploadId, error instanceof UploadRefusedError ? 'refused' : 'not_known');
+      setFilmedLine(filmedAtLine(sent, subject.filmedAt, false));
       // A chosen file has no held panel: its only next step is choosing it again.
       const again = isUploadNotKnown(error) && uploadId ? ' Choose the same file again for the same athlete: it is never stored twice.' : '';
       setErrorMessage((error instanceof Error ? error.message : 'That file could not be uploaded.') + again);
@@ -363,6 +378,7 @@ export default function FilmStudyCapturePage() {
                   Recording stopped at the {limitMb} MB limit and is being kept. Record again to carry on.
                 </p>
               ) : null}
+              {filmedLine ? <p role="status" className="t-body mt-[var(--s3)]">{filmedLine}</p> : null}
               {uploaded > 0 && phase === 'idle' ? (
                 <p role="status" className="t-body mt-[var(--s3)]">
                   {uploaded === 1 ? 'One recording has' : `${uploaded} recordings have`} been sent to Film Study.
@@ -370,6 +386,20 @@ export default function FilmStudyCapturePage() {
                 </p>
               ) : null}
 
+              {/* For a chosen file only: Record sends the recorder's own time. */}
+              <fieldset className="mt-[var(--s4)]">
+                <legend className="t-eyebrow">When a chosen file was filmed, in gym time (optional)</legend>
+                <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+                  <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
+                    Day filmed
+                    <input type="date" className="input" value={filmedDay} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedDay(e.target.value)} />
+                  </label>
+                  <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
+                    Time filmed
+                    <input type="time" className="input" value={filmedTime} disabled={phase !== 'idle' || busy} onChange={(e) => setFilmedTime(e.target.value)} />
+                  </label>
+                </div>
+              </fieldset>
               <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
                 {phase === 'recording' ? (
                   <button type="button" className="btn" onClick={stop}>Stop</button>
@@ -400,7 +430,14 @@ export default function FilmStudyCapturePage() {
                       showHeldPanel();
                       return;
                     }
-                    fileSubject.current = { athleteId, title };
+                    // Read now, with the athlete and title: a refusal says which, and opens no picker.
+                    const filmed = readFilmedAt(filmedDay, filmedTime, new Date());
+                    if (!filmed.ok) {
+                      setErrorMessage(filmed.reason);
+                      return;
+                    }
+                    setErrorMessage('');
+                    fileSubject.current = { athleteId, title, filmedAt: filmed.instant };
                     fileInputRef.current?.click();
                   }}
                 >
