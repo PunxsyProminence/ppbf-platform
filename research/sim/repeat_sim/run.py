@@ -110,7 +110,8 @@ def count(tally: dict, lessons: list) -> None:
 
 
 def run_chunk(task) -> tuple:
-    """One chunk of one cell, under the one-fault rule as built and off. The same athletes for every option and delay.
+    """One chunk of one cell, under the one-fault rule as built and off. The same athletes for every option and
+    delay until their lessons differ.
 
     ``base`` is what the size counts: every ``athletes``, or only those ``taught``, drawing athletes until there are
     enough or the cap is reached. ``capped`` counts the chunks that stopped short."""
@@ -167,7 +168,7 @@ def judge(records: list) -> dict:
     """Whether one option at one delay HOLDS, and its reach, for the one-fault rule as built (which decides) and off."""
     false = [r for r in records if r["cell"]["works"] != "all"]
     real = [r for r in records if r["cell"]["works"] == "all"]
-    z = NormalDist().inv_cdf(1 - LIMIT / (len(false) * len(DECIDING)))
+    z = NormalDist().inv_cdf(1 - LIMIT)  # not divided by the cells: all must pass, so the one that is over the limit must too
     out = {"false_cells": len(false), "z": round(z, 4)}
     for rule in FAULT_RULES:
         worst = {}
@@ -184,7 +185,8 @@ def judge(records: list) -> dict:
         capped = [{"cell": r["cell"], "taught": r["tally"][rule]["taught"], "athletes": r["tally"][rule]["athletes"]}
                   for r in false if r["tally"][rule]["capped"]]
         holds = not capped and all(each["upper"] <= LIMIT for each in worst.values())
-        over = any(r["tally"][rule][name]["false"] > LIMIT * r["tally"][rule]["taught"] for r in false for name in DECIDING)
+        over = any(r["tally"][rule][name]["false"] > LIMIT * r["tally"][rule]["taught"] for r in false for name in DECIDING
+                   if not r["tally"][rule]["capped"])
         never = [name for name in DECIDING if not any(r["tally"][rule][name]["athletes"] for r in records)]
         result = "never given" if DECIDING[0] in never else "holds" if holds else "fails" if over else "cannot tell"
         out[rule] = {"result": result, "never_given": never, "capped": capped, "worst": worst, "mean_reach": reach}

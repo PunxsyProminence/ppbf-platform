@@ -362,7 +362,8 @@ are false. Nothing here changes the app. Seeds, cells and the rule: `results/rep
 
 **Run in this order, from a clean checkout of main after this is merged.** Each command first runs the whole suite here, refuses on uncommitted code,
 and never overwrites a file. Make a branch at that commit and stay on it: do not merge main into it, switch branch or edit code until
-the last step is done. At most two heavy commands at once. If `benchmark` says a command would take more than
+the last step is done. Run every step on the same PC. If a run ends with an error about renaming its `.unfinished` file, the file is whole: take
+`.unfinished` off its name by hand. At most two heavy commands at once. If `benchmark` says a command would take more than
 about 30 minutes, stop and say so before the run.
 
 | step | command, after `python -I research/sim/repeat_lesson.py` | files it makes, in `results/repeat_lesson/` |

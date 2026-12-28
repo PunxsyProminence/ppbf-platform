@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import random
 import sys
 from datetime import datetime
@@ -357,20 +358,31 @@ def _record(works, false, athletes=0, taught=10_000, capped=0):
 def test_an_option_holds_only_when_every_cell_and_label_does():
     records = [_record("none", 0) for _ in range(190)] + [_record("first", 400), _record("all", 0, 2_500), _record("all", 0, 7_500)]
     judged = run.judge(records)
-    assert judged["false_cells"] == 191 and judged["z"] == pytest.approx(3.6496, abs=1e-3)  # 5% over 382 looks
+    assert judged["false_cells"] == 191 and judged["z"] == 1.6449  # one-sided 95%, however many cells
     assert judged["as_built"]["worst"]["likely_worked"]["false"] == 400
     assert judged["as_built"]["result"] == "holds" and judged["as_built"]["never_given"] == ["worked_replicated"] and judged["as_built"]["mean_reach"]["likely_worked"] == 0.5
     def result(record):
         return run.judge([*records, record])["as_built"]["result"]
-    assert result(_record("first", 440)) == "cannot tell"  # 4.4% itself, over 5% at its bound
+    assert result(_record("first", 480)) == "cannot tell"  # 4.8% itself, over 5% at its bound
     assert result(_record("first", 401, taught=8_000)) == "fails"  # over 5% of those who were taught, 4% of all
-    assert result(_record("none", 0, taught=100)) == "cannot tell"  # too few to say
+    assert result(_record("none", 0, taught=40)) == "cannot tell"  # too few to say
     assert result(_record("none", 0, taught=1_000)) == "holds"
     assert run.judge([_record("none", 0), _record("all", 0)])["as_built"]["result"] == "never given"  # a label nobody gets proves nothing
     assert result(_record("none", 0, taught=0)) == "cannot tell"
     assert result(_record("none", 0, taught=4_900, capped=1)) == "cannot tell"  # it hit the cap, whatever its bound
-    assert result(_record("none", 401, taught=4_900, capped=1)) == "fails"
+    assert result(_record("none", 401, taught=4_900, capped=1)) == "cannot tell"  # nor can it fail the option
     assert run.judge([*records, _record("none", 0, taught=4_900, capped=1)])["as_built"]["capped"][0]["athletes"] == 10_000
+
+
+def test_the_bound_allows_what_the_exact_one_does_at_the_registered_size():
+    def result(false):
+        return run.judge([_record("none", false, taught=5_000), _record("all", 0, 5_000)])["as_built"]["result"]
+    assert (result(224), result(225), result(250), result(251)) == ("holds", "cannot tell", "cannot tell", "fails")
+
+    def at_most(k, n=5_000, p=run.LIMIT):  # the binomial's own chance of k or fewer false at a true rate of 5%
+        return math.fsum(math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * math.log(p) + (n - i) * math.log1p(-p))
+                         for i in range(k + 1))
+    assert at_most(224) <= 0.05 < at_most(225)
 
 
 def test_each_option_is_picked_alone_and_a_tie_goes_to_the_shorter_delay():

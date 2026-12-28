@@ -55,7 +55,7 @@ Two sessions a week, start level 0.90 or 0.95. All combinations of the values in
 | row | values | cells |
 |---|---|---|
 | **1. no lesson does anything** | 2, 10 chances a session; noise correlation 0, 0.3, 0.6; 7 stories (below). A coach who starts at once: the trained setting has 1/3 or 2/3 of the chances. A coach who waits: 1/3 | 252 |
-| **2. one lesson does nothing, others work** | 2, 10 chances; noise correlation 0, 0.6; only the first works, all but the first, or all but the third; to a share of 0.1 or 0.5; trained setting 1/3; and four settings of the rest: plain, trend 0.05, the colleague who records 80%, a coach who waits | 192 |
+| **2. some lessons work and some do nothing** | 2, 10 chances; noise correlation 0, 0.6; only the first works, all but the first, or all but the third; to a share of 0.1 or 0.5; trained setting 1/3; and four settings of the rest: plain, trend 0.05, the colleague who records 80%, a coach who waits | 192 |
 | **3. every lesson works** | 2, 5, 10 chances; noise correlation 0, 0.6; to a share of 0.7, 0.5, 0.3, 0.1; for good or for 8 weeks; trained setting 1/3 or 2/3 | 192 |
 
 - **Which lesson is "the first"** is the first one given in options 0 to 2, and the first setting or behaviour in options 3 and 4. In
@@ -78,10 +78,10 @@ So 444 cells decide for options 0 to 2, 636 for option 3 and 984 for option 4.
 athletes for two years. (With a fixed number of athletes, some cells had too few lessons to judge.)
 
 **The cap:** a chunk of 100 stops after 30,000 athletes, 300 for each one it needs, so a cell stops at 1,500,000. A cell that stops
-short is CANNOT TELL (rule 3) and is reported with its athletes drawn. The cap is only there so that no command runs without end, and
-must not decide a result by itself. In trials on the development seed, options 0, 3 and 4 at both delays, the rarest deciding cell
-needed about 62 athletes for each one taught (option 0 at 8 sessions, a coach who waits, the colleague who records 60%). That is a fifth
-of the cap.
+short is CANNOT TELL, whatever its rate: it can neither let an option hold nor fail it. It is reported with its athletes drawn. The cap
+is only there so that no command runs without end, and must not decide a result by itself. In trials on the development seed, options 0,
+3 and 4 at both delays, the rarest deciding cell needed about 62 athletes for each one taught (option 0 at 8 sessions, a coach who
+waits, the colleague who records 60%). That is a fifth of the cap.
 
 ## The rule
 
@@ -91,14 +91,22 @@ of the cap.
 2. **The rate** is athletes with a false label, divided by athletes who had at least one lesson looked at in the year. An athlete
    without a lesson can get no label, and would only make the rate look lower. The rate over all athletes is reported beside it.
 3. **An option HOLDS at a delay** when, in every cell of rows 1 and 2, and for both `likely_worked` and `worked_replicated`, the upper
-   bound is at or below **5%**: the one-sided Wilson bound at 0.05 divided by cells x 2 labels (z 3.862 for 444 cells, 3.949 for 636,
-   4.052 for 984). With 5,000 athletes taught, that allows 190 (3.80%), 189 (3.78%) and 187 (3.74%) false. Otherwise:
-   - it **FAILS** when some cell's own rate is over 5%;
+   bound is at or below **5%**: the one-sided 95% Wilson bound (z 1.645). With 5,000 athletes taught, that allows 224 (4.48%) false, the
+   same number as the exact binomial bound.
+   **The bound is not divided by the number of cells.** An option holds only when every cell passes. If some cell's true rate is over
+   5%, the option can hold wrongly only if that very cell passes, and the bound lets that happen at most 5% of the time, however many
+   cells there are. That is for one option at one delay. Holding in the exploration, at either of two delays, can be wrong up to 10% of
+   the time for one option, and more often over all options. A wrong CONFIRMED needs a second wrong pass, on new athletes (rule 6): at
+   most 0.5% for one option and 2.5% for all five.
+   Otherwise:
+   - it **FAILS** when the rate seen in some cell is over 5%. That is what was seen, not proof that the true rate is over 5%: with this
+     many cells, true rates just under 5% will often read FAILS;
    - else the result is **CANNOT TELL**: the rates seen are inside the limit, but too close to it, or a cell reached the cap. There is
      no second try with more athletes.
    - An option under which no athlete in any cell gets `likely_worked` is **NEVER GIVEN**, whatever its false labels: a label nobody
-     gets proves nothing. Two of these are known beforehand. A look takes 5 sessions, so option 0 at 3 sessions has no time for a second
-     lesson, and option 0 at 8 has none for a third.
+     gets proves nothing. That is known beforehand for option 0 at 3 sessions: a look takes 5, so there is no time for a second lesson.
+     Option 0 at 8 sessions has no time for a third, so it can hold but never gives `worked_replicated`, and the result says so. An
+     option that holds while its true reach (below) is nil is reported as exactly that.
 4. **Each option is judged alone.** They need different athletes, so no option is ranked against another. Between an option's two delays
    that hold, the one with the higher mean reach of `likely_worked` over row 3 is picked; on a tie, 3 sessions.
 5. **The engine as built decides.** One fault in the trained setting after a lesson ends blocks every label (`patterns/lessons.ts`).
@@ -106,7 +114,7 @@ of the cap.
 6. **Hold-out, once for each option picked:** the same cells on the hold-out seed, and the same rule 3. It holds again: CONFIRMED. If
    not, it is reported as failed, or as "cannot tell" by the same words, with no second try.
 7. **If nothing holds, or nothing is confirmed,** the result is option 0: say plainly that these labels are not reached. If option 0
-   itself fails, the document says so: that would be a finding about today's rules.
+   itself fails, the document says so: that would be a finding about today's rules, read with the caution in rule 3.
 
 **Reach** is the share of athletes who ever get the label **truly** (rule 1) in two years, by effect, chances and trained share, with
 the weeks it took. "Never" is written as never. False labels in row 3 are reported too, and so are false labels for each label given and
@@ -159,6 +167,7 @@ Development, before this file: 2026122890, for times and for the share of athlet
 
 - The levels, the noise, the stories, the trade of places and the time between behaviours are choices, not readings of any gym's data.
 - Chances in a session are independent given its odds. Nobody misses a session.
+- Row 2 has no comes-and-goes stories and no gain to a share of 0.7.
 - A lesson works at once and in full, and stops at once. Real learning may fade slowly.
 - `established` needs two coaches with 3 sessions each. That is taken as met, so more lessons start here than in a gym.
 - A coach who teaches again straight after a pass ends the watch on it. If that lesson fails, options 1 and 2 never reopen the count, so
@@ -175,4 +184,5 @@ one-fault rule off; the rate is over athletes who were taught; cells with a coac
 were taught, not 10,000 athletes, with a cap on the athletes drawn; a lesson on top of a gain that already does it all counts as having
 done nothing; the tier's 3 settings are checked; more cells where one lesson works and another does not; the coach story is two coaches
 trading places. The first four were accepted in comment 8141169598; the rate, the waiting coach, the 5,000 and a cap in 8141488140. The
-rest came from the two reviews before the first push. Option 0 runs at both delays, as the GO asked.
+bound is no longer divided by cells x 2 labels: comment 8142174990. The rest came from the two reviews before the first push. Option 0
+runs at both delays, as the GO asked.
