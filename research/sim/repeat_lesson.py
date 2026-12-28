@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -81,11 +82,15 @@ def make(file: str, args, *which) -> None:
         if (args.out / file).exists():  # made by another copy since the check above
             raise SystemExit(f"{file} exists: each run is made once.")
         meta, records = run_one(args, *which)
+        item8a._write(args.out, unfinished.name, meta, records)
     except BaseException:
         unfinished.unlink()
         raise
-    item8a._write(args.out, unfinished.name, meta, records)
-    unfinished.rename(args.out / file)  # last, so a run cut off never leaves a file that looks finished
+    try:
+        os.link(unfinished, args.out / file)  # last, so a run cut off never leaves a file that looks finished; never over another
+    except FileExistsError:
+        raise SystemExit(f"{file} exists: this run's own result is left in {unfinished.name}.") from None
+    unfinished.unlink()
     print(f"{file}: {len(records)} cells, {meta['wall_seconds']} s")
 
 
@@ -105,18 +110,43 @@ def once(args, name: str, content: dict) -> None:
 
 
 def whole(tally: dict, size: int, base: str) -> bool:
-    """Whether one tally is a full cell. Only a cell that draws until enough were ``taught`` may stop at the cap; and the
-    counts must agree with each other."""
+    """Whether one tally can be what ``run.count`` and ``run.run_chunk`` make of a full cell. PREREGISTRATION.md lists the rules."""
+    athletes, taught, lessons, capped = (tally[key] for key in ("athletes", "taught", "lessons", "capped"))
     chunk = min(CHUNK, size)
-    capped, short = tally["capped"], size - tally["taught"]
-    full = tally[base] == size and not capped if base == "athletes" or not capped else (
-        capped <= short <= capped * chunk and capped * run.MOST_DRAWS * chunk <= tally["athletes"] <= run.MOST_DRAWS * size)
+    chunks, short = -(-size // chunk), size - taught
+    if base == "athletes":
+        full = athletes == size and capped == 0
+    else:  # a chunk at the cap drew exactly its most and lacks at least one; any other is full
+        full = capped <= short <= capped * chunk and (
+            capped * run.MOST_DRAWS * chunk + (chunks - capped) * chunk <= athletes <= run.MOST_DRAWS * size)
     labels = [tally[name] for name in run.rules.NEEDED]
-    return full and tally["taught"] <= tally["athletes"] and tally["taught"] <= tally["lessons"] and all(
-        max(each["true"], each["false"]) <= each["athletes"] <= min(tally["taught"], each["true"] + each["false"])
-        and each["false"] <= each["given_false"] <= each["given"] and each["athletes"] <= each["given"] <= tally["lessons"]
-        and sum(each["weeks"].values()) == each["true"] for each in labels) and all(
-        weaker["athletes"] >= stronger["athletes"] for weaker, stronger in zip(labels, labels[1:]))
+    improved, likely, replicated = labels
+    counts = [athletes, taught, lessons, capped, *(each[key] for each in labels for key in each if key != "weeks"),
+              *(n for each in labels for n in each["weeks"].values())]
+
+    def true_given(each: dict) -> int:
+        return each["given"] - each["given_false"]
+
+    def by_week(each: dict, week: int) -> int:
+        return sum(n for key, n in each["weeks"].items() if int(key) <= week)
+    return (
+        full and all(type(n) is int and n >= 0 for n in counts)
+        and taught <= athletes and (taught > 0) == (lessons > 0)
+        and improved["given"] - improved["athletes"] <= lessons - taught  # one athlete's second label takes a second lesson
+        and likely["given"] <= lessons - taught  # never on an athlete's first lesson
+        and replicated["given"] <= lessons - taught - likely["athletes"]  # nor on the second
+        and all(
+            max(each["true"], each["false"]) <= each["athletes"] <= min(taught, each["true"] + each["false"])
+            and each["false"] <= each["given_false"] and (each["false"] > 0) == (each["given_false"] > 0)
+            and each["true"] <= true_given(each) and (each["true"] > 0) == (true_given(each) > 0)
+            and sum(each["weeks"].values()) == each["true"] and all(int(week) > 0 and n > 0 for week, n in each["weeks"].items())
+            for each in labels)
+        and all(  # who has a label has the weaker ones too, and truly so, and no later
+            weaker["athletes"] >= stronger["athletes"] and weaker["given"] >= stronger["given"]
+            and true_given(weaker) >= true_given(stronger)
+            and all(by_week(weaker, int(week)) >= by_week(stronger, int(week)) for week in stronger["weeks"])
+            for weaker, stronger in ((improved, likely), (likely, replicated)))
+        and likely["false"] >= replicated["false"] and likely["given_false"] >= replicated["given_false"])
 
 
 def load(file: str, args, *which) -> list:

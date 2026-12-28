@@ -560,31 +560,64 @@ def test_a_full_run_has_the_registered_sizes():
     assert {job[4:] for job in repeat_lesson.jobs("switches", 0, 8, None, False)} == {(1_000, "athletes")}
 
 
-def _tally(athletes, taught, capped=0):
-    return {**run.new_tally(), "athletes": athletes, "taught": taught, "lessons": taught, "capped": capped}
+def _label(athletes, true, false, given, given_false, weeks):
+    return {"athletes": athletes, "true": true, "false": false, "given": given, "given_false": given_false, "weeks": weeks}
 
 
-def test_only_a_whole_cell_is_read():
+GOOD = {"athletes": 9_000, "taught": 5_000, "lessons": 5_400, "capped": 0,
+        "improved_after": _label(300, 200, 120, 340, 130, {"6": 150, "20": 50}),
+        "likely_worked": _label(100, 60, 50, 130, 60, {"12": 40, "30": 20}),
+        "worked_replicated": _label(30, 20, 15, 40, 18, {"25": 5, "40": 15})}
+REAL_CELL = {**GOOD, "athletes": 2_000, "taught": 1_900, "lessons": 2_300}
+IMPROVED, LIKELY, REPLICATED = rules.NEEDED
+
+
+@pytest.mark.parametrize("works,changes", [
+    ("none", {"taught": 4_999}), ("none", {"athletes": 4_999}), ("none", {"athletes": 1_500_001}), ("none", {"capped": 1}),
+    ("none", {"taught": 4_950, "athletes": 60_000}), ("none", {"taught": 4_950, "athletes": 34_899, "capped": 1}),
+    ("none", {"taught": 4_800, "athletes": 60_000, "capped": 1}), ("none", {"taught": 4_950, "athletes": 1_500_001, "capped": 1}),
+    ("none", {"taught": 4_940, "athletes": 1_500_000, "capped": 51}), ("none", {"lessons": 5_039}), ("none", {"lessons": 4_999}),
+    ("none", {"athletes": 9_000.0}), ("none", {"capped": -1, "taught": 5_001}),
+    ("all", {"athletes": 1_999}), ("all", {"athletes": 2_001}), ("all", {"capped": 1}), ("all", {"athletes": 30_000, "taught": 1_950, "capped": 1}),
+    ("all", {"athletes": 2_000, "taught": 2_001}),
+    ("none", {LIKELY: {"false": 0, "given_false": 251, "given": 400}}), ("none", {LIKELY: {"false": 0}}),
+    ("none", {REPLICATED: {"athletes": 20, "false": 0}}), ("none", {REPLICATED: {"given_false": 0}}), ("none", {REPLICATED: {"given_false": 14}}),
+    ("none", {REPLICATED: {"athletes": 15, "true": 0, "weeks": {}}}), ("none", {REPLICATED: {"given": 37}}),
+    ("none", {REPLICATED: {"athletes": 36}}), ("none", {REPLICATED: {"athletes": 19}}), ("none", {REPLICATED: {"given": 131}}),
+    ("none", {REPLICATED: {"weeks": {"25": 5, "40": 14}}}), ("none", {REPLICATED: {"weeks": {"25": 5, "40": 15, "50": 0}}}),
+    ("none", {REPLICATED: {"weeks": {"0": 5, "40": 15}}}), ("none", {REPLICATED: {"weeks": {"11": 5, "40": 15}}}),
+    ("none", {REPLICATED: {"weeks": {"25": 21, "40": -1}}}),
+    ("none", {REPLICATED: {"false": 16, "given_false": 61, "given": 90}}), ("none", {REPLICATED: _label(60, 9, 51, 69, 60, {"40": 9})}),
+    ("none", {LIKELY: {"athletes": 301, "false": 250, "given_false": 250, "given": 320}}),
+    ("none", {REPLICATED: _label(61, 61, 15, 79, 18, {"40": 61})}), ("none", {REPLICATED: _label(30, 20, 15, 89, 18, {"25": 5, "40": 15})}),
+    ("all", {"taught": 0, "lessons": 5, **{name: _label(0, 0, 0, 0, 0, {}) for name in rules.NEEDED}}),
+    ("none", {IMPROVED: _label(100, 60, 50, 129, 59, {"6": 60})}),  # fewer given than the stronger label
+    ("none", {IMPROVED: {"given": 701}}), ("none", {IMPROVED: {"given": 690}, LIKELY: {"given": 401}}),  # 400 lessons are not a first one
+    ("none", {IMPROVED: {"given": 500}, LIKELY: {"given": 370}, REPLICATED: {"given": 301}}), ("none", {IMPROVED: _label(300, 80, 270, 390, 325, {"6": 80})}),
+])
+def test_a_file_with_counts_that_cannot_be_is_refused(full, works, changes):
+    """Through ``load``, with both one-fault rules' counts changed alike."""
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": ["this"]}, out=full.out)
+    which = ("exploration", 0, 8, 1)
+    records = [{"cell": job[0], "off": [], "tally": {rule: REAL_CELL if job[0]["works"] == "all" else GOOD for rule in run.FAULT_RULES}}
+               for job in repeat_lesson.jobs(*which, False)]
+    meta = {**repeat_lesson.plan(which[0], args, *which[1:]), "pins": args.pins}
+    repeat_lesson.item8a._write(full.out, "good.json", meta, records)
+    assert len(repeat_lesson.load("good.json", args, *which)) == len(records)
+    record = next(each for each in records if (each["cell"]["works"] == "all") == (works == "all"))
+    before = record["tally"]["as_built"]
+    bad = {**before, **{key: {**before[key], **value} if isinstance(value, dict) else value for key, value in changes.items()}}
+    record["tally"] = {rule: bad for rule in run.FAULT_RULES}
+    repeat_lesson.item8a._write(full.out, "bad.json", meta, records)
+    with pytest.raises(SystemExit, match="in full"):
+        repeat_lesson.load("bad.json", args, *which)
+
+
+def test_a_whole_cell_may_stop_at_the_cap():
     whole = repeat_lesson.whole
-    assert whole(_tally(2_000, 900), 2_000, "athletes")
-    assert not whole(_tally(1_999, 900), 2_000, "athletes")
-    assert not whole(_tally(2_000, 900, capped=1), 2_000, "athletes")  # a cell where every athlete counts has no cap
-    assert not whole(_tally(1_500, 900, capped=1), 2_000, "athletes")
-    assert whole(_tally(9_000, 5_000), 5_000, "taught")
-    assert not whole(_tally(9_000, 4_999), 5_000, "taught")
-    assert whole(_tally(60_000, 4_950, capped=1), 5_000, "taught")
-    assert not whole(_tally(29_999, 4_950, capped=1), 5_000, "taught")  # one chunk at the cap alone drew 30,000
-    assert not whole(_tally(60_000, 4_800, capped=1), 5_000, "taught")  # one chunk cannot lack 200
-    assert not whole(_tally(60_000, 5_000, capped=1), 5_000, "taught")
-    assert not whole(_tally(4_000, 5_000), 5_000, "taught")
-    good = _tally(9_000, 5_000)
-    good["improved_after"] = {"athletes": 3, "true": 2, "false": 2, "given": 4, "given_false": 2, "weeks": {"6": 2}}
-    assert whole(good, 5_000, "taught")
-    for key, value in (("athletes", 5), ("athletes", 1), ("true", 4), ("false", 3), ("given", 2), ("given_false", 1), ("weeks", {"6": 1})):
-        bad = {**good, "improved_after": {**good["improved_after"], key: value}}
-        assert not whole(bad, 5_000, "taught"), key
-    assert not whole({**good, "improved_after": {**good["improved_after"], "false": 4, "given_false": 4}}, 5_000, "taught")
-    assert not whole({**good, "likely_worked": {**good["improved_after"], "athletes": 4, "true": 2}}, 5_000, "taught")
+    for athletes, taught, capped in ((34_900, 4_950, 1), (1_470_000 + 100, 4_900, 49), (1_500_000, 5_000, 0), (1_500_000, 0, 50), (5_000, 5_000, 0)):
+        empty = {**run.new_tally(), "athletes": athletes, "taught": taught, "lessons": taught, "capped": capped}
+        assert whole(empty, 5_000, "taught"), (athletes, taught, capped)
 
 
 def test_two_copies_of_a_command_cannot_make_one_file(tmp_path, monkeypatch):
@@ -605,6 +638,24 @@ def test_two_copies_of_a_command_cannot_make_one_file(tmp_path, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         repeat_lesson.make("b.json", args, "switches")
     assert [each.name for each in tmp_path.iterdir()] == ["a.json"]
+
+    def broken(out, name, *_):
+        (out / name).write_text("{", encoding="utf-8")
+        raise OSError("disk full")
+    monkeypatch.setattr(repeat_lesson, "run_one", lambda *_: (meta, []))
+    with monkeypatch.context() as patch:
+        patch.setattr(repeat_lesson.item8a, "_write", broken)
+        with pytest.raises(OSError, match="disk full"):
+            repeat_lesson.make("b.json", args, "switches")
+    assert [each.name for each in tmp_path.iterdir()] == ["a.json"]
+
+    def late(out, name, *_, real=repeat_lesson.item8a._write):  # a file of that name turns up while this one is written
+        real(out, name, *_)
+        (out / "b.json").write_text("another", encoding="utf-8")
+    monkeypatch.setattr(repeat_lesson.item8a, "_write", late)
+    with pytest.raises(SystemExit, match="is left in b.json.unfinished"):
+        repeat_lesson.make("b.json", args, "switches")
+    assert (tmp_path / "b.json").read_text(encoding="utf-8") == "another" and (tmp_path / "b.json.unfinished").exists()
     repeat_lesson.once(args, "c.json", {})
     with pytest.raises(FileExistsError):
         repeat_lesson.once(args, "c.json", {"other": 1})

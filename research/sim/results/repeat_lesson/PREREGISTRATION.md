@@ -160,7 +160,18 @@ Development, before this file: 2026122890, for times and for the share of athlet
 - The whole suite under `research/sim` must pass before every run. A run refuses on uncommitted code, records HEAD and the hashes of the
   code, and is made once. A file is read only when it holds exactly its cells, each once and in full, from the same code, and the counts
   in each cell agree. A cell of row 3 must have exactly its 2,000 athletes; only a cell of rows 1 and 2 may stop at the cap. A command
-  takes its file's name before it runs, so two copies cannot both make it.
+  takes its file's name before it runs, so two copies cannot both make it, and no file is written over.
+- **The counts that must agree,** in each cell and under both one-fault rules. All are whole numbers, none below 0.
+  - No more taught than athletes, and lessons only where someone was taught. `likely_worked` is never given on an athlete's first
+    lesson, nor `worked_replicated` on the first or second, and an athlete's second `improved_after` takes a second lesson. So there
+    must be enough lessons for the labels given.
+  - No cell drew more than 300 athletes for each one it needs. Each chunk at the cap drew exactly that many and lacks at least one
+    taught; every other chunk is full.
+  - For each label: its athletes are those with a true one, a false one or both. There are at least as many true labels as athletes with
+    one, and none without; the same for false ones. The weeks add up to the athletes with a true one.
+  - Whoever has a label has the weaker ones too, truly if it is true, and no later. A false `worked_replicated` is also a false
+    `likely_worked`. A lesson that did nothing makes any `likely_worked` it earns false as well.
+  - Both one-fault rules saw the same athletes, the same number of them taught, and the same chunks at the cap.
 - `golden/lesson_repeat.json` holds the twins to the real lesson engine and label step; `golden/lesson_start.json` to the real SQL. The
   verdict's short way is checked against the whole twin for the first athlete of each chunk.
 - **Not held to app code:** the 8-session count, which has none, and the take-back, which is not on main. Hand-worked cases only.
@@ -188,5 +199,6 @@ done nothing; the tier's 3 settings are checked; more cells where one lesson wor
 trading places. The first four were accepted in comment 8141169598; the rate, the waiting coach, the 5,000 and a cap in 8141488140. The
 bound is no longer divided by cells x 2 labels: comment 8142174990. The rest came from the two reviews before the first push. Fix round
 1 (comment 8144298855) changed no option, cell, seed or rule: result files are checked and reserved more strictly (see Checks), both
-labels and the seed of each split are held by tests, and `benchmark` says its figure is a floor. Option 0 runs at both delays, as the GO
-asked.
+labels and the seed of each split are held by tests, and `benchmark` says its figure is a floor. Fix round 2 (comment 8146096844) again
+changed no option, cell, seed or rule: it completed the list of counts that must agree (see Checks), and no file can be written over on
+any system. Option 0 runs at both delays, as the GO asked.
