@@ -9,10 +9,10 @@ import s from './CoachHome.module.css';
  * what the page also holds. CoachWorkspace draws every part itself and hands them over; nothing here reads,
  * writes or decides anything.
  *
- * NEEDS YOU STANDS OPEN, on the home and on every tab, as the lists in it always have: a child's pain report has
- * to reach the coach on whatever they are looking at. Closed, its front still says what waits.
+ * NEEDS YOU STANDS OPEN, right under the tab row, on the home and on every tab, as the lists in it always have: a
+ * child's pain report has to reach the coach on whatever they are looking at. Closed, its front still says what waits.
  *
- * ONE ORDER FOR THE HOME AND EVERY TAB. The needs-you lists, the notices and the tab row keep their place in the
+ * ONE ORDER FOR THE HOME AND EVERY TAB. The tab row, the needs-you lists and the notices keep their place in the
  * tree, so changing tab reads nothing again and the pressed tab keeps the focus.
  */
 
@@ -72,9 +72,9 @@ export default function CoachHomeRoom({ tab, top, needsYou, notices, tabRow, fol
   return (
     <div className={s.home} onClickCapture={openItsDrawer}>
       {top}
+      <div ref={row} className={s.row}>{tabRow}</div>
       <Fold {...needsYou} open />
       {notices}
-      <div ref={row} className={s.row}>{tabRow}</div>
       {folds.map((fold) => <Fold key={fold.name} {...fold} />)}
       {children}
       {foot}

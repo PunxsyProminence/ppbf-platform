@@ -191,6 +191,8 @@ describe('the drawers', () => {
       fireEvent.click(tabNamed(box, tab));
       await settle();
       expect(drawer('Needs you').open).toBe(true);
+      // Right under the tab row, which a press brings to the top: never scrolled past.
+      expect(box.querySelector('.row')?.nextElementSibling).toBe(drawer('Needs you'));
       for (const list of lists) expect(within(drawer('Needs you')).getByRole('heading', { name: list })).toBeVisible();
     }
     fireEvent.click(tabNamed(box, 'Dashboard'));
