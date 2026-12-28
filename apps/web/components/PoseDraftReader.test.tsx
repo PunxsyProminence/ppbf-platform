@@ -799,16 +799,26 @@ describe('the reviews\' cases', () => {
 
   test('R3149 T-01 a row the list shows stopped, opened and read back open, draws no clip: the link is dropped, and the draft is read once more', async () => {
     const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
+    const slow = later();
+    const reread = later();
+    videoAnswer = () => slow.promise;
     let reads = 0;
-    draftRead.d1 = () => { reads += 1; return reply({ ok: true, draft: reads === 1 ? view('d1') : view('d1', { ...stopped, chances: chances(1) }) }); };
+    draftRead.d1 = () => { reads += 1; return reads === 1 ? reply({ ok: true, draft: view('d1') }) : reread.promise; };
     mount({ kind: 'list', drafts: [row('d1', stopped)] });
     fireEvent.click(button('Open'));
-    await screen.findByText(/This draft stopped/);
+    await waitFor(() => expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(1));
+    await waitFor(() => expect(draftReads('d1')).toBe(2));
+    // The link lands while the panel shows the open view the server read back: it is not drawn.
+    await act(async () => { slow.answer(reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' })); });
     await settle();
-    expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(1);
     expect(document.querySelector('video')).toBeNull();
     noButton('Load the clip again');
+    await act(async () => { reread.answer(reply({ ok: true, draft: view('d1', { ...stopped, chances: chances(1) }) })); });
+    await screen.findByText(/This draft stopped/);
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
     expect(draftReads('d1')).toBe(2);
+    expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(1);
   });
 
   test.each([
