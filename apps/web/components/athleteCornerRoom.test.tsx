@@ -9,7 +9,6 @@ import '@testing-library/jest-dom';
 import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-import { computeAccessibleName } from 'dom-accessibility-api';
 import AthleteCorner, { type AthleteCornerProps } from './AthleteCorner';
 import AthleteCornerRoom, { type CornerSteps } from './AthleteCornerRoom';
 import AthleteWorkspace from './AthleteWorkspace';
@@ -81,7 +80,7 @@ describe.each(STATES)('the corner, both looks: %s', (_state, over) => {
     expect(now.controls).toHaveLength(old.controls.length);
     old.controls.forEach((one, i) => {
       expect(now.controls[i].textContent).toContain(one.textContent);
-      expect(computeAccessibleName(now.controls[i])).toBe(computeAccessibleName(one));
+      expect(now.controls[i]).toHaveAccessibleName(one.textContent ?? '');
       expect(now.controls[i].getAttribute('href')).toBe(one.getAttribute('href'));
       expect((now.controls[i] as HTMLButtonElement).disabled).toBe((one as HTMLButtonElement).disabled);
     });
