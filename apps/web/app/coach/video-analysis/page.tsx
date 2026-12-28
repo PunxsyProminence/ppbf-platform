@@ -1423,7 +1423,7 @@ export default function CoachVideoAnalysisPage() {
               counts the whole gym's outstanding proposals. The empty state
               names its scope, so the two cannot read as a contradiction. */}
           {poseDraftNote}
-          {notesHeldBack ? null : !proposalsError && proposals.length === 0 ? (
+          {notesHeldBack ? null : !proposalsError && !proposalsUnread && proposals.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">
               No Film Study observations awaiting review for athletes you can see.
             </p>
@@ -1547,7 +1547,7 @@ export default function CoachVideoAnalysisPage() {
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
           <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
           {poseDraftNote}
-          {proposalsError || notesHeldBack ? null : acceptedProposals.length === 0 ? (
+          {proposalsError || proposalsUnread || notesHeldBack ? null : acceptedProposals.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
           ) : (
             <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">
