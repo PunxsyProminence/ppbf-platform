@@ -184,8 +184,18 @@ const CAMP_PAGES = new Set([
   'wtp_d965c3e8b300a5', 'wtp_e4f283a353a62f', 'wtp_f84dd525569400',
 ]);
 const CAMP_REUSE_COUNT = 48;
+/**
+ * The 7 First 90 Days pages rewritten in place by lane WORKOUTS-1 (2026-12-28). As with BT-1, the exception for reuse of
+ * lane W4-8 drills on steps they do not name is pinned below: exactly 3 steps, each at the drill's own contact level.
+ */
+const WORKOUT_PAGES = new Set([
+  'wtp_010bb6fbf7c731', 'wtp_08e72f7394aefe', 'wtp_1745f8a78ac098', 'wtp_5df3589b9085d2',
+  'wtp_aa6e79d35d0ec7', 'wtp_c90799996823b7', 'wtp_e33a4f20bca215',
+]);
+const WORKOUT_REUSE_COUNT = 3;
 const isPilotReuse = (item: Row) => PILOT_REWRITE_REUSE[`${item.template_id} ${item.ordinal}`] === item.drill_id
-  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id) || CAMP_PAGES.has(item.template_id);
+  || PHASE1_PAGES_D.has(item.template_id) || Y48_PAGES.has(item.template_id) || BT_PAGES.has(item.template_id) || CAMP_PAGES.has(item.template_id)
+  || WORKOUT_PAGES.has(item.template_id);
 
 type Row = Record<string, string>;
 
@@ -473,6 +483,12 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
         .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
     }
+    const workouts = all.filter((item) => WORKOUT_PAGES.has(item.template_id));
+    expect(workouts).toHaveLength(WORKOUT_REUSE_COUNT);
+    for (const item of workouts) {
+      expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
+        .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: laneById().get(item.drill_id)?.contact_level });
+    }
     const camp = all.filter((item) => CAMP_PAGES.has(item.template_id));
     expect(camp).toHaveLength(CAMP_REUSE_COUNT);
     expect([...new Set(camp.map((item) => item.template_id))].sort()).toEqual([
@@ -491,7 +507,7 @@ describe('lane W4-8 drills for the typed steps of the mixed templates (committed
       expect({ step: `${item.template_id} ${item.ordinal}`, contact: item.contact_level })
         .toEqual({ step: `${item.template_id} ${item.ordinal}`, contact: atOwnLevel ? item.contact_level : laneById().get(item.drill_id)?.contact_level });
     }
-    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id) && !BT_PAGES.has(item.template_id) && !CAMP_PAGES.has(item.template_id));
+    const reused = all.filter((item) => !PHASE1_PAGES_D.has(item.template_id) && !Y48_PAGES.has(item.template_id) && !BT_PAGES.has(item.template_id) && !CAMP_PAGES.has(item.template_id) && !WORKOUT_PAGES.has(item.template_id));
     expect(reused.map((item) => `${item.template_id} ${item.ordinal}`).sort()).toEqual(Object.keys(PILOT_REWRITE_REUSE).sort());
     for (const item of reused) {
       expect({ step: `${item.template_id} ${item.ordinal}`, drill: item.drill_id, contact: item.contact_level || 'none' })
