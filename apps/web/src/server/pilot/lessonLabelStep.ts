@@ -290,7 +290,7 @@ export interface LessonTakeBack {
 type WatchRefusal =
   | 'TIME_NOT_AFTER_LOOK'
   | 'LOOK_READINGS_NOT_COUNTED' // a reading a look compared is gone, revised since, or no longer counts
-  | 'LOOK_OUT_OF_DATE' // a look compared part of a session that began before its baseline window
+  | 'LOOK_OUT_OF_DATE' // a look compared part of a session that began before its baseline window, or that was under way at the lesson's start
   | 'NO_BASELINE_SESSION_COUNTS' // no whole session is left in the window with a chance that counts, so there is no range
   | 'SAVED_TAKE_BACK_UNREADABLE';
 
@@ -386,11 +386,15 @@ export function watchLessonLabel(input: LessonLabelInput & {
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
-  // A session across the window's start is no part of the baseline below, so a look that compared the rest of it used another one.
+  // A session across the window's start is no part of the baseline below, so a look that compared the rest of it used another
+  // one. A session across the lesson's start is in neither series (D25), so a look that compared part of it was made without the rest.
   if (decision.behind.some(({ executionId }) => {
-    const look = lessons.find((each) => each.executionId === executionId)?.look;
-    const begunBefore = new Set(admitted.filter((reading) => at(reading) < timeOf(look?.baselineFrom ?? null)).map((reading) => reading.sessionId));
-    return look?.evaluation.compared?.before.some(({ sessionId }) => begunBefore.has(sessionId));
+    const { look = null, startedAt = null } = lessons.find((each) => each.executionId === executionId) ?? {};
+    const { before = [], after = [] } = look?.evaluation.compared ?? {};
+    const begunBefore = (time: string | null) => new Set(admitted.filter((reading) => at(reading) < timeOf(time)).map((reading) => reading.sessionId));
+    const [beforeWindow, beforeStart] = [begunBefore(look?.baselineFrom ?? null), begunBefore(startedAt)];
+    const sinceStart = new Set(admitted.filter((reading) => at(reading) >= timeOf(startedAt)).map((reading) => reading.sessionId));
+    return before.some(({ sessionId }) => beforeWindow.has(sessionId) || sinceStart.has(sessionId)) || after.some(({ sessionId }) => beforeStart.has(sessionId));
   })) return refuse('LOOK_OUT_OF_DATE');
   const byReadingId = new Map(input.readings.map((reading) => [reading.observationId, reading]));
 

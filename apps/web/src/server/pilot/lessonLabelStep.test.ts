@@ -866,6 +866,27 @@ describe('watching a label', () => {
         expect(watch([], { lessons, readings: [mistaken, corrected, ...readings.slice(3)] }).standing).toBe('standing');
       });
 
+      test('a look that compared part of a session under way at the lesson\'s start is out of date, on either side of it', () => {
+        const readings = [readingsOf('one').pre, readingsOf('one').post].flat();
+        const refused = { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] };
+        // One more reading of a compared session, on the other side of the start at day 40, that the look was not given.
+        const last = readings.find((each) => each.sessionId === 'one-pre-4')!;
+        const first = readings.find((each) => each.sessionId === 'one-post-0')!;
+        for (const [of, day] of [[last, 40], [first, 39]] as const) {
+          const missed = { ...of, observationId: 'missed', observedAt: at(day) };
+          for (const counting of [countAll([...readings, missed]), countAll(readings)]) {
+            expect(watchAny([], { lessons: [lesson('one')], readings: [...readings, missed], counting })).toEqual(refused);
+          }
+        }
+        expect(watch([], { lessons: [lesson('one')], readings }).standing).toBe('standing');
+      });
+
+      test('a session across the start that no look compared refuses nothing, nor does one of another lesson\'s', () => {
+        const readings = [readingsOf('one').pre, readingsOf('one').post].flat();
+        const across = [39, 40].map((day) => ({ ...readings[0], observationId: `across-${day}`, sessionId: 'across', opportunityKey: `across-${day}`, observedAt: at(day) }));
+        expect(watch([], { lessons: [lesson('one')], readings: [...readings, ...across] }).standing).toBe('standing');
+      });
+
       test('nor does a label of two lessons stand when either look did', () => {
         const [one, two] = [lesson('one'), lesson('two', { start: 80 })];
         const readings = [readingsOf('one'), readingsOf('two', { start: 80 })].flatMap((made) => [...made.pre, ...made.post]);
