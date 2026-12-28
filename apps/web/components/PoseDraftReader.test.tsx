@@ -743,24 +743,55 @@ describe('the reviews\' cases', () => {
   });
 
   test.each([
-    ['the open view', () => reply({ ok: true, draft: view('d1') })],
-    ['a fault', () => reply({ error: 'Internal server error' }, 500)],
-  ])('R3149-C04 L-04 an Open read answered with %s after a Withdraw\'s re-read changes nothing: no open view, no clip', async (_name, late) => {
-    const first = later();
+    ['the open view', (): Answer => reply({ ok: true, draft: view('d1') })],
+    ['a fault', (): Answer => reply({ error: 'Internal server error' }, 500)],
+    ['no answer', (): Answer => Promise.reject(new TypeError('network'))],
+  ])('R3149-C04 L-04 a tap\'s re-read answered with %s after the list\'s newer re-read changes nothing: the stopped view stays', async (_name, late) => {
+    // A Withdraw cannot be sent while Open's read is out (M-01), so the older read here is a tap's.
+    const props = { athleteName: (id: string) => roster[id] ?? null, onChanged: jest.fn(), clipRefusal: jest.fn(async () => '') };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    await openAndLoad();
+    // A refusal the tap check leaves alone, so the tap reads the draft again.
+    patchAnswer = () => reply({ ok: false, error: 'Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.' }, 409);
+    const tapRead = later();
+    const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
     let reads = 0;
-    draftRead.d1 = () => { reads += 1; return reads === 1 ? first.promise : reply({ ok: true, draft: view('d1', { state: 'withdrawn', mayTap: false, canTapNow: false }) }); };
-    patchAnswer = () => reply({ ok: true });
-    render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} athleteName={(id: string) => roster[id] ?? null} onChanged={jest.fn()} clipRefusal={jest.fn(async () => '')} mayWithdraw />);
-    fireEvent.click(button('Open'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
-    fireEvent.click(button('Withdraw it'));
-    await screen.findByText('This draft was withdrawn.');
-    await act(async () => { first.answer(late()); });
+    draftRead.d1 = () => { reads += 1; return reads === 1 ? tapRead.promise.then(() => late()) : reply({ ok: true, draft: view('d1', { ...stopped, chances: chances(1, ['occurrence'], { taps: { shown: 1, notShown: 0 } }) }) }); };
+    fireEvent.click(button('Shown'));
+    await waitFor(() => expect(draftReads('d1')).toBe(2));
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', stopped)] }} {...props} />);
+    await screen.findByText(/This draft stopped/);
+    expect(draftReads('d1')).toBe(3);
+    await act(async () => { tapRead.answer(reply({})); });
     await settle();
-    expect(screen.getByText('This draft was withdrawn.')).toBeTruthy();
+    expect(screen.getByText(/This draft stopped/)).toBeTruthy();
     expect(screen.queryByText(/Chance \d of/)).toBeNull();
     expect(document.querySelector('video')).toBeNull();
-    expect(urls().some((url) => url.includes('/api/pilot/video/'))).toBe(false);
+    expect(draftReads('d1')).toBe(3);
+  });
+
+  test('R3149 M-01 while Open\'s read is out, Withdraw on that row is held, so its re-read cannot leave the panel without its clip', async () => {
+    const first = later();
+    draftRead.d1 = () => first.promise;
+    render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} athleteName={(id: string) => roster[id] ?? null} onChanged={jest.fn()} clipRefusal={jest.fn(async () => '')} mayWithdraw />);
+    fireEvent.click(button('Open'));
+    expect((button('Withdraw this draft') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button('Withdraw this draft'));
+    expect(screen.queryByRole('group', { name: 'Withdraw this draft' })).toBeNull();
+    await act(async () => { first.answer(reply({ ok: true, draft: view('d1') })); });
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    expect((button('Withdraw this draft') as HTMLButtonElement).disabled).toBe(false);
+    expect(patches()).toEqual([]);
+  });
+
+  test('R3149 M-02 opening a row the list already shows stopped reads the draft once', async () => {
+    const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { ...stopped, chances: chances(1) }) });
+    mount({ kind: 'list', drafts: [row('d1', stopped)] });
+    fireEvent.click(button('Open'));
+    await screen.findByText(/This draft stopped/);
+    await settle();
+    expect(draftReads('d1')).toBe(1);
   });
 
   test.each([

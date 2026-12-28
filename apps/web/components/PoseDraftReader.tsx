@@ -295,7 +295,8 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const panelRow = panel && list.kind === 'list' ? list.drafts.find((row) => row.draftId === panel.draftId && row.athleteId !== null) : undefined;
   if (panel && (list.kind === 'refused' || (list.kind === 'list' && !panelRow))) setPanel(null);
   else if (panel && panelRow?.state === 'stopped' && !panel.barred) setPanel({ ...panel, ...NO_CLIP });
-  const stoppedInList = panel && panelRow?.state === 'stopped' && panel.draft?.state !== 'stopped' ? panel.draftId : null;
+  // Only a draft already read and drawn as not stopped: while Open's read is out, that read answers (R3149 M-02).
+  const stoppedInList = panel?.draft && panelRow?.state === 'stopped' && panel.draft.state !== 'stopped' ? panel.draftId : null;
   useEffect(() => {
     if (stoppedInList) void readDraft(stoppedInList, opening.current);
   }, [stoppedInList]);
@@ -322,7 +323,9 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
                 <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy} onClick={() => void open(row.draftId)}>Open</button>
               )}
               {mayWithdraw && row.athleteId !== null && row.state === 'open' ? (
-                <button type="button" className={`${BUTTON} mt-[var(--s2)] ml-[var(--s2)]`} disabled={busy}
+                // Not while this row's draft is being opened: its re-read would answer instead of Open's (R3149 M-01).
+                <button type="button" className={`${BUTTON} mt-[var(--s2)] ml-[var(--s2)]`}
+                  disabled={busy || (panel?.draftId === row.draftId && !panel.draft)}
                   onClick={() => setClosing({ draftId: row.draftId, ask: 'withdraw', words: '' })}>
                   Withdraw this draft
                 </button>
