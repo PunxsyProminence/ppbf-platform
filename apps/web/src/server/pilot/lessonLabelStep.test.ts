@@ -630,8 +630,49 @@ describe('watching a label', () => {
         const counting = countAll([...all, ...relapse].filter((each) => !best.has(each.sessionId)));
         expect(watch(relapse, { lessons: [without], counting }).standing).toBe('standing');
         expect(watch(relapse, { lessons: [without], counting, savedTakeBacks }).standing).toBe('taken_back');
-        // Still counting, and left out by the look for another reason: it is the baseline no more.
-        expect(watch(relapse, { lessons: [without], savedTakeBacks }).standing).toBe('standing');
+        // Counting again, while the look has not been run again: still so.
+        expect(watch(relapse, { lessons: [without], savedTakeBacks }).standing).toBe('taken_back');
+      });
+
+      /** A lesson whose baseline is 4 faults of 4 throughout, but for the clear chances named here by session. */
+      const allBut = (sessions: number, clear: Record<string, number>) => {
+        const made: Made = { start: 40, before: Array(sessions).fill(4) };
+        const { pre: before, post: after } = readingsOf('one', made);
+        const isClear = (id: string) => Object.entries(clear).some(([sessionId, count]) => Array.from({ length: count }, (_unused, index) => `${sessionId}-${index}`).includes(id));
+        const mark = <T extends { observationId: string; polarity: BehaviourObservation['polarity'] }>(each: T): T => (isClear(each.observationId) ? { ...each, polarity: 'counterexample' } : each);
+        const one = lesson('one', made);
+        const compared = one.look!.evaluation.compared!;
+        const without = (sessionId: string | null) => ({ ...one, look: { ...one.look!, evaluation: { ...one.look!.evaluation, compared: { ...compared, before: compared.before.filter((each) => each.sessionId !== sessionId).map(mark) } } } });
+        return { before: before.map(mark), after, without };
+      };
+
+      test('when another lesson\'s start is not known, only the relapse that was saved is told, not one in a new session', () => {
+        const undated = { ...lesson('two', { start: 100 }), startedAt: 'unreadable' };
+        const over = { lessons: [ONE, undated], savedTakeBacks: saving(bad) };
+        expect(watch([...bad, ...later(58, 4)], over).takenBack.map((each) => each.sessionId)).toEqual(['later-54']);
+      });
+
+      test('a baseline session that a corrected start puts after the lesson leaves the baseline', () => {
+        const last = 'one-pre-7';
+        const { before, after, without } = allBut(8, { [last]: 1 });
+        const readings = [...before, ...after, ...inOrder(54, [1, 1, 1, 0])];
+        const { saved } = watch([], { lessons: [without(null)], readings });
+        expect(saved).toHaveLength(1);
+        const first = Date.parse(before.find((each) => each.sessionId === last)!.observedAt);
+        const moved = { ...without(last), startedAt: new Date(first - 60_000).toISOString() };
+        expect(watch([], { lessons: [moved], readings, savedTakeBacks: new Map([['one', saved]]) })).toMatchObject({ standing: 'standing', takenBack: [] });
+      });
+
+      test('a baseline session before the first that counted is named too, so it does not join when it starts to count', () => {
+        // The first session does not count. The best that does is 3 faults of 4, so day 54 is inside the range.
+        const early = 'one-pre-0';
+        const { before, after, without } = allBut(9, { [early]: 3, 'one-pre-4': 1 });
+        const readings = [...before, ...after, ...inOrder(54, [1, 1, 1, 0])];
+        const { saved } = watch([], { lessons: [without(early)], readings, counting: countAll(readings.filter((each) => each.sessionId !== early)) });
+        expect(saved).toHaveLength(1);
+        expect(saved[0].restedOn.filter((each) => each.sessionId === early).map((each) => [each.counted, each.baseline])).toEqual(Array(4).fill([false, false]));
+        // Counting now, and in the look run again: what it names is as it was.
+        expect(watch([], { lessons: [without(null)], readings, savedTakeBacks: new Map([['one', saved]]) })).toMatchObject({ standing: 'taken_back', saved });
       });
 
       test('the effect rule is read again at its own follow-up only, on its own verdicts', () => {
@@ -864,6 +905,26 @@ describe('watching a label', () => {
           expect(second.length).toBeGreaterThan(0);
           const relapse = inOrder(54, [1, 1, 1, 0]);
           expect(watch([], { readings: [...keyed, ...second, ...post, ...relapse] }).standing).toBe('taken_back');
+        });
+
+        test('a follow-up another session answers after a correction is saved again, so a lapse does not clear it', () => {
+          const flat: Made = { start: 40, before: Array(8).fill(2) };
+          const { pre: before, post: after } = readingsOf('one', flat);
+          const one = lesson('one', flat);
+          const [until70, day75] = [[56, 60, 64, 67, 70].flatMap((day) => inOrder(day, [0, 1, 1, 0])), inOrder(75, [0, 1, 1, 0])];
+          const whole = [...before, ...after, ...until70, ...day75];
+          const first = watch([], { lessons: [one], asOf: at(76), readings: whole }).saved;
+          expect(first.map((each) => [each.week, each.sessionId])).toEqual([[4, 'later-70']]);
+          const moved = { lessons: [{ ...one, endedAt: at(43, 1) }], asOf: at(76), readings: whole };
+          const removed = { lessons: [one], asOf: at(76), readings: [...whole.filter((each) => each.sessionId !== 'later-70'), ...inOrder(55, [0, 1, 1, 0])] };
+          for (const over of [moved, removed]) {
+            const second = watch([], { ...over, savedTakeBacks: new Map([['one', first]]) });
+            expect(second.takenBack.map((each) => [each.week, each.sessionId])).toEqual([[4, 'later-75']]);
+            const lapsed = countAll(over.readings.filter((each) => each.sessionId !== 'later-75'));
+            const third = watch([], { ...over, savedTakeBacks: new Map([['one', second.saved]]), counting: lapsed });
+            expect(third.takenBack.map((each) => [each.week, each.sessionId])).toEqual([[4, 'later-75']]);
+            expect(third.saved).toEqual(second.saved);
+          }
         });
 
         test('a baseline attempt two coaches dispute does not join the range when one of them stops counting', () => {

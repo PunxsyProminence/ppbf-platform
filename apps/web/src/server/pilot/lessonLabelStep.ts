@@ -271,7 +271,7 @@ export interface LessonTakeBack {
   readonly week: number | null;
   readonly at: string;
   readonly sessionId: string;
-  /** Every reading of the whole sessions from the baseline's first to its own: whether it counted then, and whether it was in the baseline. */
+  /** Every reading of the whole sessions up to its own: whether it counted when first named, and whether it is in the baseline. */
   readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean; readonly baseline: boolean }[];
 }
 
@@ -398,8 +398,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
       const { observationId, sessionId } = reading;
       const [then, countsNow] = [namedAs(reading), input.counting.get(lesson.executionId)?.has(observationId) === true];
       const counts = then?.counted ?? countsNow;
-      // The look, run again, leaves out what stopped counting and takes in what started to.
-      const baseline = counts && (comparedBefore.has(observationId) || (then?.baseline === true && !countsNow));
+      // The look, run again, can leave out or take in a reading only because who counts has changed: what was in the baseline stays.
+      const baseline = counts && (comparedBefore.has(observationId) || (then?.baseline === true && at(reading) < begun));
       return [observationId, { observationId, sessionId, counted: counts, baseline }] as const;
     }));
     const counted = admitted.filter((reading) => verdicts.get(reading.observationId)!.counted);
@@ -407,11 +407,10 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const baseline = episodes.filter((episode) => codedBy.get(episode.observationId)!.some((reading) => verdicts.get(reading.observationId)!.baseline));
     const best = bestBaselineRate(baseline);
 
-    /** What a take-back found then names: every reading of the whole sessions from the baseline's first to it. */
+    /** What a take-back found then names: every reading of the whole sessions up to it, those before the baseline's first included. */
     const span = (when: string): LessonTakeBack['restedOn'] => {
       const upTo = Date.parse(when);
-      const from = Math.min(upTo, ...baseline.map(at));
-      const ids = new Set(admitted.filter((reading) => at(reading) >= from && at(reading) <= upTo).map((reading) => reading.sessionId));
+      const ids = new Set(admitted.filter((reading) => at(reading) <= upTo).map((reading) => reading.sessionId));
       return [...verdicts.values()].filter((each) => ids.has(each.sessionId));
     };
 
@@ -496,7 +495,8 @@ export function watchLessonLabel(input: LessonLabelInput & {
         .map((one) => [one.observationId, one]));
       return takeBackOf(each, [...each.restedOn.filter(({ observationId }) => !now.has(observationId)), ...now.values()]);
     });
-    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one)))];
+    // A follow-up that another session answers now is saved again, so that session's readings are named too.
+    const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))];
     return { until, sinceLook, followUps, takenBack, saved };
   };
 
