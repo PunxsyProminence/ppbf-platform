@@ -6,7 +6,7 @@ import type { BehaviourObservation } from './patterns/types';
 // long after the tier it began, and which of the tested limits it is outside. It judges no lesson, and nothing calls it yet.
 //
 // The answers it is built to are App Overwatch's (#3005 comments 8149460254 and 8150185239): AI calls under
-// OD-2026-12-11-005, listed for the owner's end-of-build review.
+// OD-2026-12-11-005, to be listed for the owner's end-of-build review.
 //
 // EVERY LIST OF READINGS HERE is one athlete's admitted readings of one behaviour (patterns/evidence.ts), counting or not:
 // a change in who counts must move neither the window nor the number of sessions. Days are the gym's, as patterns/tiers.ts
@@ -38,6 +38,8 @@ interface CodedSession {
   readonly first: number;
   readonly last: number;
   readonly day: number;
+  /** Every gym day it has a reading on: two when it runs past midnight. */
+  readonly days: ReadonlySet<number>;
 }
 
 /** The gym's calendar date of an instant as a whole day number, as patterns/tiers.ts has it. */
@@ -67,7 +69,7 @@ function sessionsOf(readings: readonly CodedReading[]): readonly CodedSession[] 
   for (const { sessionId, observedAt } of readings) times.set(sessionId, [...(times.get(sessionId) ?? []), instant(observedAt)]);
   return [...times].map(([sessionId, at]) => {
     const first = at.reduce((left, right) => Math.min(left, right));
-    return { sessionId, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first) };
+    return { sessionId, first, last: at.reduce((left, right) => Math.max(left, right)), day: gymDayOf(first), days: new Set(at.map(gymDayOf)) };
   }).sort((left, right) => left.first - right.first || left.sessionId.localeCompare(right.sessionId));
 }
 
@@ -103,7 +105,8 @@ export interface LessonLook {
 /**
  * The one look: the end of the first closed gym day by which enough session points after the lesson count. Null while there
  * is none. `pointsBy` gives the points of the engine's own after series at the end of a day, on that day's own verdicts, so
- * a coach pair that lapses or is calibrated later moves nothing: only a change to the record does.
+ * a coach pair that lapses or is calibrated later moves nothing: only a change to the record does. A session still going at
+ * midnight is a point of the day it began, on what was coded by then; the caller decides what the engine may do with part of one.
  */
 export function lessonLook(input: {
   readonly readings: readonly CodedReading[];
@@ -130,7 +133,7 @@ export function lessonLook(input: {
  * cannot be shown. A lesson that starts right after that session has none.
  *
  * The first reach is the earlier of two (the larger count): what today's record gives, asked at the end of every gym day,
- * and on a day with several sessions at the end of each as well, because a tier can be reached in one and lost in the next;
+ * and on a day with readings of several sessions at the end of each as well, because a tier can be reached in one and lost in the next;
  * and the day the first `established` snapshot ever saved was evidence for. A later one, after a lapse, resets nothing.
  */
 export function sessionsSinceTier(input: {
@@ -143,23 +146,25 @@ export function sessionsSinceTier(input: {
 }): number | null {
   const start = instant(input.startedAt);
   const sessions = sessionsOf(input.readings).filter((session) => session.first < start);
+  if (sessions.length === 0) return null;
   const startDay = gymDayOf(start);
   const since = (reached: number): number => sessions.length - 1 - reached;
-  /** A whole day says only that the tier was reached during it, so its first session is taken as the one, or, with none, the last before it. */
+  /** A whole day says only that the tier was reached during it, so the first session with a reading on it is taken as the one, or, with none, the last before it. */
   const reachedBy = (day: number): number => {
-    const within = sessions.findIndex((session) => session.day === day);
+    const within = sessions.findIndex((session) => session.days.has(day));
     return within >= 0 ? within : sessions.filter((session) => session.day < day).length - 1;
   };
 
   const recorded = (): number | null => {
-    if (sessions.length === 0) return null;
     // The lesson's own day has not ended when it starts, and no snapshot of it can stand by then.
     for (let day = sessions[0].day; day < startDay; day += 1) {
-      const today = sessions.filter((session) => session.day === day);
+      const today = sessions.filter((session) => session.days.has(day));
       if (today.length > 1) {
-        const inOrder = [...today].sort((left, right) => left.last - right.last);
+        // One that runs on past midnight has not ended by this day's end, and is asked about on the next.
+        const inOrder = today.filter((session) => gymDayOf(session.last) === day).sort((left, right) => left.last - right.last);
         const reached = inOrder.find((session) => session.last < start && input.establishedAt(iso(session.last)));
-        if (reached) return since(sessions.indexOf(reached));
+        // Every other session with a reading after that, one begun earlier and still under way included.
+        if (reached) return sessions.filter((session) => session !== reached && session.last > reached.last).length;
       }
       if (input.establishedAt(iso(endOf(day)))) return since(reachedBy(day));
     }
@@ -187,6 +192,7 @@ export type LessonRangeBlocker =
   | 'STARTED_LONGER_AFTER_TIER_THAN_TESTED'
   | 'CODED_MORE_OFTEN_THAN_TESTED'
   | 'BASELINE_SHORTER_THAN_TESTED'
+  | 'FEWER_AFTER_POINTS_THAN_TESTED'
   | 'MORE_AFTER_POINTS_THAN_TESTED';
 
 /**
@@ -206,6 +212,7 @@ export function lessonRangeBlockers(lesson: {
   else if (!(lesson.sessionsSinceTier <= range.maximumSessionsSinceTier)) blockers.push('STARTED_LONGER_AFTER_TIER_THAN_TESTED');
   if (!(lesson.busiestWeek <= range.maximumSessionsInAWeek)) blockers.push('CODED_MORE_OFTEN_THAN_TESTED');
   if (!(lesson.baselinePoints >= range.minimumBaselinePoints)) blockers.push('BASELINE_SHORTER_THAN_TESTED');
+  if (!(lesson.afterPoints >= range.lookAtAfterPoints)) blockers.push('FEWER_AFTER_POINTS_THAN_TESTED');
   if (!(lesson.afterPoints <= range.maximumAfterPoints)) blockers.push('MORE_AFTER_POINTS_THAN_TESTED');
   return Object.freeze(blockers);
 }

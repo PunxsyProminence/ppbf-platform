@@ -24,7 +24,7 @@ const inWindow = (readings: readonly CodedReading[], startedAt: string) => [...l
 describe('the numbers are the ones that were tested', () => {
   const sim = (file: string) => fs.readFileSync(path.resolve(__dirname, '../../../../../research/sim', file), 'utf8');
 
-  test('each is the simulator\'s own', () => {
+  test('each is in the simulator\'s source or its pre-registration', () => {
     expect(sim('ppbf_sim/lesson_series.py')).toContain(`\nCURRENT_WITHIN_DAYS = ${LESSON_TESTED_RANGE.baselineDays}\n`);
     expect(sim('ppbf_sim/run_lesson.py')).toContain(`\nAFTER = tuple(range(${LESSON_TESTED_RANGE.lookAtAfterPoints}, ${LESSON_TESTED_RANGE.maximumAfterPoints + 1}))`);
     expect(sim('ppbf_sim/run_lesson.py')).toContain(`\nLAGS = (0, 3, 5, ${LESSON_TESTED_RANGE.maximumSessionsSinceTier})\n`);
@@ -153,6 +153,11 @@ describe('the one look', () => {
     expect(none).not.toHaveBeenCalled();
   });
 
+  test('a session at the very start of the lesson is after it', () => {
+    const readings = [...session('at-start', start), ...on(2, 5, 9, 12)];
+    expect(look(readings, () => 5)).toEqual({ asOf: dayEnd(12), afterPoints: 5 });
+  });
+
   test('a day end is the gym\'s, on the short and the long day too', () => {
     for (const [day, end] of [['2026-03-08', '2026-03-09T03:59:59.999Z'], ['2026-11-01', '2026-11-02T04:59:59.999Z']]) {
       const readings = [1, 2, 3, 4, 5].flatMap((hour) => session(`s${hour}`, gym(`${day}T1${hour}:00:00`)));
@@ -196,6 +201,39 @@ describe('sessions since the tier was first reached', () => {
     expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([dayEnd(50), dayEnd(51), at(52, '10:00:00'), at(52, '19:00:00'), dayEnd(52)]);
   });
 
+  test('a session that runs past midnight is a session of the next day too', () => {
+    const past = session('past', at(60, '23:50:00'), at(61, '00:20:00'));
+    const readings = [...on(50), ...past, ...on(61, 64, 68, 71, 75, 78, 82, 85, 89)];
+    // Reached at its end, and held; or lost by that evening and reached again later; or known only from that day's snapshot.
+    expect(since(readings, between([at(61, '00:20:00'), dayEnd(200)]))).toBe(9);
+    expect(since(readings, between([at(61, '00:20:00'), at(61, '00:20:00')], [dayEnd(85), dayEnd(200)]))).toBe(9);
+    expect(since(readings, never, dayEnd(61))).toBe(9);
+    // On the day it began it had not ended, so nothing is asked at its end there.
+    const asked = jest.fn((asOf: string) => asOf === 'never');
+    since([...session('early', at(60, '10:00:00')), ...past], asked, null, at(62));
+    expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([at(60, '10:00:00'), dayEnd(60), dayEnd(61)]);
+  });
+
+  test('two that overlap are asked in the order they end', () => {
+    const readings = [...session('long', at(60, '10:00:00'), at(60, '12:00:00')), ...session('short', at(60, '10:30:00'), at(60, '11:00:00')), ...on(63)];
+    const asked = jest.fn((asOf: string) => asOf === 'never');
+    since(readings, asked, null, at(61));
+    expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([at(60, '11:00:00'), at(60, '12:00:00'), dayEnd(60)]);
+    // Reached at the end of the short one: the long one, begun before it, is still going, so it came after too.
+    expect(since(readings, between([at(60, '11:00:00'), dayEnd(200)]))).toBe(2);
+    expect(since(readings, between([at(60, '12:00:00'), dayEnd(200)]))).toBe(1);
+  });
+
+  test('a session that begins or ends exactly at the start', () => {
+    const reached = between([at(60), dayEnd(200)]);
+    expect(since(on(60, 63, 100), reached, null, at(100))).toBe(1);
+    // It ends at the start: it is counted, and the tier is not asked for then.
+    const asked = jest.fn((asOf: string) => asOf === 'never');
+    const midnight = at(100, '00:00:00');
+    since([...session('one', at(99, '12:00:00')), ...session('two', at(99, '23:00:00'), midnight)], asked, null, midnight);
+    expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([at(99, '12:00:00'), dayEnd(99)]);
+  });
+
   test('a later re-establishment does not reset the count', () => {
     const readings = on(50, 55, 60, 63, 67, 70, 74, 77, 81, 84, 88);
     const twice = between([dayEnd(55), dayEnd(62)], [dayEnd(84), dayEnd(200)]);
@@ -206,6 +244,7 @@ describe('sessions since the tier was first reached', () => {
   test('a first reach nobody can show is unknown, never zero, and abstains', () => {
     expect(since(on(60, 63), never)).toBeNull();
     expect(since([], () => true)).toBeNull();
+    expect(since([], never, dayEnd(60))).toBeNull();
     expect(outside(null)).toEqual(['TIER_FIRST_REACHED_UNKNOWN']);
     // Reached on the lesson's own day, or after it, is not before the lesson.
     expect(since(on(60, 100), between([at(100), dayEnd(200)]))).toBeNull();
@@ -270,6 +309,11 @@ describe('sessions in a week', () => {
     expect(busiestWeek(readings, at(4, '00:00:00'), dayEnd(42))).toBe(2);
     expect(busiestWeek(readings, at(0, '00:00:00'), dayEnd(42))).toBe(3);
     expect(busiestWeek(readings, at(4, '00:00:00'), dayEnd(44))).toBe(3);
+    // Both ends are in.
+    const single = (day: number) => session(`day-${day}`, at(day));
+    expect(busiestWeek([...single(0), ...single(3), ...single(6)], at(0), at(6))).toBe(3);
+    // One past midnight is of the day it began.
+    expect(busiestWeek([...session('past', at(0, '23:50:00'), at(1, '00:20:00')), ...on(4, 7)], at(0, '00:00:00'), dayEnd(60))).toBe(2);
   });
 });
 
@@ -280,6 +324,7 @@ describe('the limits', () => {
     expect(lessonRangeBlockers(inside)).toEqual([]);
     expect(lessonRangeBlockers({ ...inside, afterPoints: 10, sessionsSinceTier: 0, busiestWeek: 1, baselinePoints: 25 })).toEqual([]);
     expect(lessonRangeBlockers({ ...inside, baselinePoints: 8 })).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
+    expect(lessonRangeBlockers({ ...inside, afterPoints: 4 })).toEqual(['FEWER_AFTER_POINTS_THAN_TESTED']);
     expect(lessonRangeBlockers({ ...inside, afterPoints: 11 })).toEqual(['MORE_AFTER_POINTS_THAN_TESTED']);
     expect(lessonRangeBlockers({ ...inside, sessionsSinceTier: 9 })).toEqual(['STARTED_LONGER_AFTER_TIER_THAN_TESTED']);
     expect(lessonRangeBlockers({ ...inside, busiestWeek: 3 })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
@@ -287,7 +332,7 @@ describe('the limits', () => {
 
   test('all that apply are named, and a number that is none is outside', () => {
     const all = lessonRangeBlockers({ baselinePoints: Number.NaN, afterPoints: Number.NaN, sessionsSinceTier: Number.NaN, busiestWeek: Number.NaN });
-    expect(all).toHaveLength(4);
+    expect(all).toHaveLength(5);
     expect(lessonRangeBlockers({ baselinePoints: 1, afterPoints: 20, sessionsSinceTier: null, busiestWeek: 9 })).toHaveLength(4);
   });
 
