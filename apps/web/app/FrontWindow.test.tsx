@@ -59,11 +59,12 @@ afterEach(() => {
 });
 
 describe('who sees it', () => {
-  it('is nobody yet: it is turned on when Jason says so, and today\'s page is what a visitor gets', async () => {
-    expect(LOOK_FOR_EVERYBODY.frontWindow).toBe('old');
+  it('is everybody: a visitor who asked for nothing gets the front window, and no choice of looks', async () => {
+    expect(LOOK_FOR_EVERYBODY.frontWindow).toBe('new');
     const page = await open(null);
-    expect(page.querySelector('main')).toHaveClass('on-canvas');
-    expect(page).not.toHaveTextContent('Come on in');
+    expect(page.querySelector('main')).not.toHaveClass('on-canvas');
+    expect(page).toHaveTextContent('Come on in');
+    expect(page).not.toHaveTextContent(/old look|new look/i);
   });
 
   it('is a device that asked to try what is coming', async () => {

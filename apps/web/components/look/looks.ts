@@ -8,12 +8,12 @@ export type RoomLook = 'old' | 'new';
 
 /**
  * What has a new look, and what everybody sees of it: `house` is every page's
- * walls, paper and lettering, the rest are rooms rebuilt on top of that. 'new'
- * is Jason's to say, room by room: he said it for the first two on 2026-12-27
- * ("turn the new look on when done").
+ * walls, paper and lettering, the rest are rooms rebuilt on top of that.
  *
- * A room at 'old' is built or being built, and nobody meets it by accident. Until
- * it is 'new' here, only a device that asked to try what is coming sees it.
+ * A finished room goes live right away: the pull request that brings it sets it to
+ * 'new' (Jason, 2026-12-28: "let it go live right away not turn off or on"). No
+ * page offers people a choice of looks. 'old' is a room nobody has rebuilt yet;
+ * setting one back to 'old' is the quick way to undo it.
  *
  * HOW A ROOM IS REBUILT (nothing in this folder, and no shared sheet, is edited):
  *  1. Draw the new layout as a component of its own, with a `.module.css` of its
@@ -30,7 +30,8 @@ export type RoomLook = 'old' | 'new';
  *     harder than one class does. Put the room in a <div> of its own, inside the
  *     one a page may already have (.ge-family > div has no ground or border), and
  *     its pictures beside its sheet, not in public/look.
- *  4. Leave it 'old' here, and look at it with ?look=try.
+ *  4. While you build, leave it 'old' here and look at it with ?look=try. The last
+ *     commit sets it to 'new'.
  */
 export const LOOK_FOR_EVERYBODY = {
   house: 'new',
@@ -40,7 +41,7 @@ export const LOOK_FOR_EVERYBODY = {
   athleteCorner: 'new',
   checkIn: 'old',
   familyHome: 'old',
-  frontWindow: 'old',
+  frontWindow: 'new',
   signIn: 'old',
   frontDesk: 'old',
   safetyDesk: 'old',
@@ -50,7 +51,7 @@ export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;
 
 /**
  * What a device can ask for, once, for the whole building, with `?look=` on any
- * address: 'old' everywhere; 'new', which is what everybody sees; or 'try',
+ * address (for whoever builds or checks a room; no page says so): 'old' everywhere; 'new', which is what everybody sees; or 'try',
  * which is that and every room still at 'old' above.
  */
 export type LookAsked = RoomLook | 'try';

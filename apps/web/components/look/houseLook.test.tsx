@@ -3,7 +3,7 @@
  */
 
 // THE NEW LOOK FOR EVERY PAGE: who gets it, where it is kept, which room a page
-// stands in, and the way back. How it is drawn is app/houseLookSheet.test.ts.
+// stands in, and that no page offers a choice. How it is drawn is app/houseLookSheet.test.ts.
 
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
@@ -19,9 +19,9 @@ import { roomOf, ROOMS } from './roomOf';
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
 
-/** What <html> wears before React runs, at an address. */
+/** What <html> wears before React runs, at an address: the server sends everybody's look, and the script puts this device's over it. */
 function firstPaint(address: string): string | null {
-  document.documentElement.removeAttribute('data-look');
+  document.documentElement.setAttribute('data-look', LOOK_FOR_EVERYBODY.house);
   window.history.replaceState(null, '', address);
   new Function(HOUSE_LOOK_SCRIPT)();
   return document.documentElement.getAttribute('data-look');
@@ -39,6 +39,14 @@ describe('who gets it', () => {
     // What everybody sees is Jason's to say, and he said it on 2026-12-27.
     expect(LOOK_FOR_EVERYBODY.house).toBe('new');
     expect(firstPaint('/coach')).toBe('new');
+  });
+
+  it('is a browser that runs no script, too: the server writes it, and the script can still write it where it is missing', () => {
+    // Pale old lettering on the new pale paper is what such a browser got, on half of the front page.
+    expect(readFileSync(path.join(__dirname, '../../app/layout.tsx'), 'utf8')).toMatch(/<html[^>]*data-look=\{LOOK_FOR_EVERYBODY\.house === 'new' \? 'new' : undefined\}/);
+    document.documentElement.removeAttribute('data-look');
+    new Function(HOUSE_LOOK_SCRIPT)();
+    expect(document.documentElement).toHaveAttribute('data-look', 'new');
   });
 
   it('is not a device that chose the old one, until it chooses again', () => {
@@ -92,29 +100,12 @@ describe('who gets it', () => {
   });
 });
 
-describe('the way back', () => {
-  const link = () => screen.queryByRole('link', { name: 'Use the old look' });
-  const open = (page: string) => {
-    at.mockReturnValue(page);
-    window.history.replaceState(null, '', page);
-    return render(<PlateVariantGround><main /></PlateVariantGround>);
-  };
-
-  it('is at the foot of a page in the new look, and nowhere in the old one', () => {
-    const page = open('/coach');
-    expect(link()).toHaveAttribute('href', '?look=old');
-    // Only the sheet shows it, on a screen: it once took a sheet of paper of its own.
-    expect(link()?.parentElement).toHaveClass('house-look-back', 'hidden');
-    page.unmount();
-    window.localStorage.setItem(LOOK_KEY, 'old');
-    open('/coach');
-    expect(link()).toBeNull();
-  });
-
-  it.each(['/wall', '/print', '/coach/drills'])('is not added to %s, which draws itself', (page) => {
-    open(page);
-    expect(link()).toBeNull();
-  });
+// Jason, 2026-12-28: "let it go live right away not turn off or on".
+it.each(['/', '/coach', '/wall', '/print', '/coach/drills'])('offers nobody a choice of looks on %s', (page) => {
+  at.mockReturnValue(page);
+  render(<PlateVariantGround><main>the page</main></PlateVariantGround>);
+  expect(document.body).toHaveTextContent(/^the page$/);
+  expect(screen.queryByRole('link')).toBeNull();
 });
 
 describe('which room a page stands in', () => {

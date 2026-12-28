@@ -93,5 +93,5 @@
 
 /* Colours the reader's own: the leather and the chalk are gone, and every edge is a line. */
 @media (forced-colors: active) {
-  .hurt, .slate, .apron, .patch, .pad, .who, .when { border: 3px solid; background: none; }
+  .hurt, .slate, .apron, .patch, .pad, .who, .when { border: 3px solid; background: Canvas; }
 }

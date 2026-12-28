@@ -214,6 +214,15 @@ describe('the page chooses', () => {
     expect(steps().slice(2)).toEqual(marks);
   });
 
+  it('a session the app closes under an open page is done, as its line says', async () => {
+    const box = await open('try', { 'sessions/list': { items: [SESSION] } });
+    expect(steps().slice(2)).toEqual(['done', 'open']);
+    answers['sessions/list'] = { items: [{ ...SESSION, completed_flag: true, close_method: 'auto_inactivity', checked_out_at: '2027-01-04T22:18:30Z', updated_at: '2027-01-04T22:18:30Z' }] };
+    await act(async () => { await jest.advanceTimersByTimeAsync(120_000); window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); await jest.advanceTimersByTimeAsync(100); });
+    expect(box.querySelector('[data-section="check-in"]')).toHaveTextContent('closed by the app');
+    expect(steps().slice(2)).toEqual(['done', 'done']);
+  });
+
   it('a change of tab asks what it asks in the old look', async () => {
     const asked: string[][] = [];
     // The first page of a run also fills caches that outlive it, so it is drawn once and not counted.

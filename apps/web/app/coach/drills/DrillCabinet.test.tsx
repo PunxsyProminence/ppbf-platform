@@ -344,15 +344,14 @@ it('puts focus on the page heading when Back has no cabinet to go to', async () 
   expect(status()).toBeEmptyDOMElement();
 });
 
-it('keeps everything else on the page: writing a card, the gym\'s drills, what to score, the way home and the way back', async () => {
+it('keeps everything else on the page: writing a card, the gym\'s drills, what to score, and the way home', async () => {
   gym();
   await openTheRoom();
   expect(screen.getByText('Write a new card').closest('details')).toContainElement(screen.getByRole('button', { name: 'Add drill', hidden: true }));
   expect(screen.getByRole('heading', { name: 'Operational drills' })).toBeInTheDocument();
   expect(await screen.findByRole('region', { name: 'What to score' })).toHaveTextContent('The KPI lists could not be loaded.');
   expect(screen.getByRole('link', { name: /^Back to/ })).toBeInTheDocument();
-  // The switch reads it when that page loads (roomLook.test.tsx).
-  expect(screen.getByRole('link', { name: 'Use the old look' })).toHaveAttribute('href', '?look=old');
+  expect(document.body).not.toHaveTextContent(/old look|old page/i);
 });
 
 it('names and orders drawers without losing one', () => {
