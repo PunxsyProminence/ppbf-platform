@@ -1,0 +1,117 @@
+/* THE COACH'S HOME (CoachHomeBoard.tsx), on the floor's own wood wall: a slate,
+   a clock in a steel box, a brass plate, brass tags on hooks, and four leather
+   doors. Drawn here and in public/class-board; no photograph, no logo.
+   The words are the workspace's: a colour here is never the only sign. */
+
+.room { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 22px 28px; align-items: start; font: 500 var(--t-md)/1.4 var(--font-body); color: #fff4d9; }
+.room :is(h2, h3, p, ul, ol, dl, dd, blockquote) { margin: 0; }
+.room > .side { grid-column: 2; grid-row: 1 / span 2; }
+.room > .doors { grid-column: 1 / -1; }
+
+/* The slate. */
+.slate { display: grid; gap: 12px; min-width: 0; padding: 16px 20px 20px; border: 14px solid #7b5a38; border-image: url('/class-board/board-frame.webp') 36 / 14px stretch; background: #1c1b1a url('/class-board/slate.webp') center / 760px auto padding-box; color: #f6f1e2; box-shadow: 0 8px 14px rgb(0 0 0 / .6), inset 0 0 26px rgb(0 0 0 / .7); overflow-wrap: anywhere; }
+.slate h2 { font: 700 clamp(40px, 4.4vw, 58px)/1 var(--font-hand); }
+.slate h3 { font: 700 clamp(34px, 3.6vw, 48px)/1.05 var(--font-hand); outline-offset: 6px; }
+.slate small { display: block; font: 500 var(--t-md)/1.3 var(--font-body); color: #ddd6c4; }
+.slate :is(.gold, .warn) { color: #ffdc8c; }
+.warn { font-weight: 700; }
+.now { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 3px solid rgb(246 241 226 / .5); font-size: 21px; }
+.workout, .day { display: grid; gap: 10px; }
+.day { padding: 24px 0; }
+.day blockquote { font: 700 clamp(30px, 3.4vw, 44px)/1.1 var(--font-hand); }
+
+.steps { list-style: none; padding: 0; }
+.steps > li { border-bottom: 2px dotted rgb(246 241 226 / .32); }
+.steps > li[aria-current] { background: rgb(255 220 140 / .16); box-shadow: inset 7px 0 0 #ffdc8c; }
+.steps button { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; min-height: 60px; padding: 8px 4px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.steps button > b { font: 400 34px/1 var(--head); text-align: center; color: #ffdc8c; }
+.steps button > span { font: 700 29px/1.08 var(--font-hand); }
+.steps button:hover > span { text-decoration: underline 2px; text-underline-offset: 5px; }
+.steps dl, .steps .note { display: grid; gap: 8px; padding: 2px 8px 14px 78px; }
+.steps dt { font-weight: 800; color: #ffdc8c; }
+
+.chalk { display: inline-grid; align-content: center; justify-self: start; min-height: 55px; padding: 8px 18px; border: 2px dashed #f6f1e2; background: rgb(0 0 0 / .3); font: 700 var(--t-md)/1.2 var(--font-body); text-decoration: none; cursor: pointer; }
+.chalk.chalk, .chalk.chalk:hover { color: #f6f1e2; }
+.chalk:hover { border-style: solid; }
+
+.readings { display: grid; gap: 10px; }
+.readings ul { list-style: none; padding: 0; }
+.readings li > button { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; width: 100%; min-height: 58px; padding: 6px 4px; border: 0; border-bottom: 2px dotted rgb(246 241 226 / .32); background: none; color: inherit; font: 700 21px/1.2 var(--font-body); text-align: left; cursor: pointer; }
+.readings li > button > span:first-child { flex: 1 1 200px; }
+
+/* A note on tape: what could not be read, and what this board does not know. */
+.strip { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 10px 14px; background: #f0d48a; border-left: 10px solid #8a4a00; color: #1e1408; font-weight: 700; box-shadow: 0 4px 8px rgb(0 0 0 / .5); }
+.strip > span { flex: 1 1 220px; }
+.strip button { min-height: 55px; padding: 6px 18px; border: 3px solid #17100b; background: #fff8e6; color: #17120e; font: 400 20px/1.15 var(--head); text-transform: uppercase; cursor: pointer; }
+.strip a { display: inline-block; margin-block: -7px; padding-block: 14px; text-decoration: underline 2px; text-underline-offset: 3px; }
+.strip.strip a, .strip.strip a:hover { color: #6b1a12; }
+
+.side { display: grid; gap: 20px; min-width: 0; }
+
+/* The clock: a steel box, three lamps, and lit figures behind glass. */
+.clock { container-type: inline-size; padding: 14px; border: 4px solid #14150f; border-radius: 6px; background: radial-gradient(circle at 14px 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), radial-gradient(circle at calc(100% - 14px) 14px, #b6b4a4 0 4px, #14150f 5px 6px, transparent 7px), linear-gradient(160deg, #5c5d50, #33342b 45%, #23241d); box-shadow: 0 10px 16px rgb(0 0 0 / .6), inset 0 2px 0 rgb(255 255 255 / .18); }
+.lamps { display: flex; justify-content: space-evenly; padding-bottom: 12px; }
+.lamps > i { width: 34px; height: 34px; border: 4px solid #8d8b7c; border-radius: 50%; background: #3a120c; box-shadow: 0 2px 3px #000, inset 0 -5px 8px rgb(0 0 0 / .6); }
+.lamps > i:nth-child(2) { background: #4a3608; }
+.lamps > i:nth-child(3) { background: #10301a; }
+.lamps > i[data-lit] { background: radial-gradient(circle at 45% 40%, #ffd9ce, #ef2c1a 55%, #8e1409); box-shadow: 0 0 18px #ef2c1a; }
+.lamps > i:nth-child(2)[data-lit] { background: radial-gradient(circle at 45% 40%, #fff3c4, #ffb300 55%, #a86400); box-shadow: 0 0 18px #ffb300; }
+.lamps > i:nth-child(3)[data-lit] { background: radial-gradient(circle at 45% 40%, #dcffd2, #35c94c 55%, #14702a); box-shadow: 0 0 18px #35c94c; }
+.glass { display: grid; justify-items: center; gap: 4px; padding: 16px 12px 18px; border: 6px solid #837d6f; background: #0d0906 repeating-linear-gradient(0deg, rgb(255 255 255 / .03) 0 1px, transparent 1px 4px); box-shadow: inset 0 0 18px #000; text-align: center; }
+.glass > b { font: 400 clamp(84px, 31cqw, 132px)/1 var(--head); font-variant-numeric: tabular-nums; color: #ffb52e; text-shadow: 0 0 5px #ff8a00, 0 0 22px rgb(255 120 0 / .6); }
+.glass > .words { font-size: clamp(34px, 11cqw, 48px); line-height: 1.12; }
+.glass > small { font: 700 21px/1.2 var(--font-body); letter-spacing: .03em; color: #ffd58a; }
+
+/* The plate that starts it. */
+.start { display: grid; place-content: center; width: 100%; min-height: 84px; padding: 12px 40px; border: 0; background: linear-gradient(rgb(238 178 74 / .5), rgb(196 122 30 / .42)), #c98f35 url('/class-board/brass-plate-button.webp') center / 100% 100% no-repeat; box-shadow: 0 7px 12px rgb(0 0 0 / .6); font: 400 28px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; text-decoration: none; cursor: pointer; }
+.start.start { font-size: 28px; }
+.start.start, .start.start:hover { color: #1e1408; text-shadow: 0 1px 0 rgb(255 232 178 / .7); }
+.start:hover { filter: brightness(1.08); }
+.start:disabled { filter: grayscale(.8); cursor: default; }
+
+/* The rack: a tag on a hook for everybody. Brass is here, bare iron is not. */
+.rack { display: grid; gap: 14px; }
+.rack h2 { font: 400 28px/1.1 var(--head); text-transform: uppercase; text-shadow: 0 2px 3px #000; }
+.tags { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 8px 14px; }
+.tag { cursor: pointer; position: relative; display: grid; margin-top: 28px; padding: 5px; border: 0; border-radius: 22px; font: inherit; text-align: center; box-shadow: 0 7px 9px rgb(0 0 0 / .6), inset 0 2px 1px rgb(255 255 255 / .35); }
+.tag[role] { cursor: default; }
+.tag::before { content: ''; position: absolute; left: calc(50% - 10px); top: -28px; width: 20px; height: 40px; border: 5px solid #a9a99f; border-radius: 10px; background: linear-gradient(#a9a99f, #a9a99f) center 6px / 0 0 no-repeat; box-shadow: 0 2px 3px rgb(0 0 0 / .8); }
+.here { background: linear-gradient(155deg, #edc268, #c98f35 40%, #a86f22 78%, #d6a146); color: #1e1408; }
+.out { background: linear-gradient(155deg, #3d362d, #241d16 55%, #2f281f); color: #fff4d9; }
+.out::before { border-color: #67645a; }
+.face { display: grid; align-content: center; justify-items: center; gap: 4px; min-height: 104px; padding: 14px 6px 8px; border: 2px solid rgb(30 20 8 / .5); border-radius: 18px; }
+.out > .face { border-color: rgb(255 244 217 / .3); }
+.face > b { font: 400 21px/1.12 var(--head); letter-spacing: .02em; text-transform: uppercase; overflow-wrap: anywhere; }
+.face > small { font: 700 var(--t-md)/1.15 var(--font-body); }
+/* A hold hangs across the foot of the tag, in the app's own badge. */
+.mark { display: grid; justify-items: center; margin: -10px -16px -9px; }
+.mark > span { white-space: normal; }
+.tag:hover { filter: brightness(1.1); }
+
+/* The doors: leather, stitched and riveted. */
+.doors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.door { position: relative; display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 14px; align-items: center; min-height: 104px; padding: 18px 20px; border: 3px solid #24110a; border-radius: 8px; background: linear-gradient(rgb(0 0 0 / .05), rgb(0 0 0 / .35)), #5a2f1b; box-shadow: 0 8px 12px rgb(0 0 0 / .6), inset 0 0 22px rgb(0 0 0 / .45); outline-offset: 2px; text-align: left; text-decoration: none; cursor: pointer; }
+.door::after { content: ''; position: absolute; inset: 7px; border: 2px dashed rgb(226 178 110 / .7); border-radius: 5px; pointer-events: none; }
+.door.door, .door.door:hover { color: #fff4d9; }
+.door:hover { filter: brightness(1.14); }
+.door > svg { width: 58px; height: 58px; fill: rgb(20 9 4 / .5); stroke: #e8bd72; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.door > span { min-width: 0; }
+.door b { display: block; font: 400 25px/1.1 var(--head); letter-spacing: .02em; text-transform: uppercase; }
+.door small { display: block; text-wrap: balance; margin-top: 4px; font: 600 var(--t-md)/1.25 var(--font-body); color: #f4dfb6; }
+.door > em { position: absolute; right: -8px; top: -14px; z-index: 1; min-width: 42px; padding: 7px 10px; border: 3px solid #fff4d9; border-radius: 22px; background: #a3211a; color: #fff8e6; font: 400 22px/1 var(--head); text-align: center; }
+
+.more { display: grid; gap: 18px; }
+.ways { display: flex; flex-wrap: wrap; gap: 14px; }
+
+@media (max-width: 1100px) { .doors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .room { grid-template-columns: minmax(0, 1fr); }
+  .room > .side { grid-column: 1; grid-row: auto; }
+  .slate { padding: 10px 10px 16px; }
+  .steps button { grid-template-columns: 46px minmax(0, 1fr); gap: 8px; }
+  .steps dl, .steps .note { padding-left: 54px; }
+}
+@media (max-width: 560px) { .doors { grid-template-columns: minmax(0, 1fr); } .tags { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Colours the reader's own: what is a hook, a lamp or a grain is gone, and every edge is a line. */
+@media (forced-colors: active) { .tag, .start, .door, .strip { border: 3px solid; } }
