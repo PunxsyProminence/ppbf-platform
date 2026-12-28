@@ -478,6 +478,7 @@
     "test:migrations:name-for-families": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/nameForFamilies.pg.test.ts --testTimeout=240000",
     "test:migrations:behaviour-drafts": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/behaviourDraftsStorage.pg.test.ts --testTimeout=180000",
     "test:migrations:behaviour-draft-taps": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/behaviourDraftTaps.pg.test.ts --testTimeout=180000",
+    "test:migrations:open-draft-videos": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/openDraftVideos.pg.test.ts --testTimeout=180000",
     "test:migrations:behaviour-drafts-make": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/behaviourDrafts.pg.test.ts --testTimeout=180000",
     "test:migrations:shadow-review-overflow-list": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/shadowReviewOverflowList.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-exposure-contact-stage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringExposureContactStage.pg.test.ts --testTimeout=180000",
