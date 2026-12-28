@@ -9,25 +9,19 @@ import { useRoomLook } from '@/components/look/roomLook';
    direct links, and anyone redirected here with an ?error= query param -- the
    auth logic itself lives in exactly one place. */
 export default function LoginPage() {
-  // In the new look the panel draws the whole room (components/SignInRoom.tsx), so nothing stands round it.
-  if (useRoomLook('signIn') === 'new') {
-    return (
-      <Suspense fallback={<main className="on-canvas min-h-screen" />}>
-        <main className="on-canvas min-h-screen">
-          <SignInPanel />
-        </main>
-      </Suspense>
-    );
-  }
+  // In the new look the panel draws the whole room (components/SignInRoom.tsx), so nothing is
+  // drawn round it. The panel keeps its place in both, so that a device that chose the other
+  // look does not start it a second time.
+  const old = useRoomLook('signIn') === 'old';
+  const ground = `on-canvas min-h-screen${old ? ' ge-bell' : ''}`;
   return (
-    <Suspense fallback={<main className="on-canvas min-h-screen ge-bell" />}>
-      {/* ge-bell: Golden Era Visual 001 scope. The only functional change on
-          this route is this class name -- every material, the gym plate, the
-          frame and the title treatment live in scoped CSS under .ge-bell
-          (design-system/current/ppbf-golden-era.css), so the auth flow inside
-          SignInPanel is untouched and no other surface is affected. */}
-      <main className="on-canvas min-h-screen ge-bell">
-        <div className="ge-bell__column mx-auto w-full max-w-[840px] px-[var(--s5)] py-[var(--s7)]">
+    <Suspense fallback={<main className={ground} />}>
+      {/* ge-bell: Golden Era Visual 001 scope, the old look's. Every material, the
+          gym plate, the frame and the title treatment live in scoped CSS under
+          .ge-bell (design-system/current/ppbf-golden-era.css), so the auth flow
+          inside SignInPanel is untouched and no other surface is affected. */}
+      <main className={ground}>
+        <div className={old ? 'ge-bell__column mx-auto w-full max-w-[840px] px-[var(--s5)] py-[var(--s7)]' : undefined}>
           <SignInPanel />
         </div>
       </main>

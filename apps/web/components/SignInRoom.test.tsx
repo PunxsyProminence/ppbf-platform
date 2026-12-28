@@ -73,6 +73,12 @@ describe('the pad of keys', () => {
     expect(pinBox().value).toBe('');
   });
 
+  test('two keys pressed before the page has drawn the first are both in', async () => {
+    await open();
+    act(() => press('91'));
+    expect(pinBox().value).toBe('91');
+  });
+
   test('typing in the box still works, by the same rule, and goes on from the keys', async () => {
     await open();
     press('40');
@@ -97,7 +103,8 @@ describe('the pad of keys', () => {
     await act(async () => {});
     expect(logins()).toEqual([]);
     await act(async () => {
-      fireEvent.submit(pinForm());
+      // False: the page is not sent away by the browser's own submit.
+      expect(fireEvent.submit(pinForm())).toBe(false);
     });
     expect(logins().map(({ body }) => JSON.parse(body))).toEqual([{ account_id: 'account-001', pin: '407123' }]);
     expect(pinForm().textContent).toContain('Invalid account ID or PIN');

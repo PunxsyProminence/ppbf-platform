@@ -22,6 +22,8 @@
 .head header { max-width: 640px; margin: 4px auto 0; }
 .head header ~ * { margin: 22px 0 0; }
 .foot > p:first-child { margin-top: 0; }
+/* A notice may hold a long address. */
+.foot > section > div { min-width: 0; overflow-wrap: anywhere; }
 .head header svg { width: 54px; height: 54px; }
 
 .ways { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
@@ -83,6 +85,8 @@
 /* Colours the reader's own: a lamp that is lit is filled. */
 @media (forced-colors: active) {
   .lamps .lit { background: CanvasText; forced-color-adjust: none; }
+  /* Set level: tilted, its ground covers the line below. */
+  .head.head h1 { transform: none; }
 }
 @media print { .lockers::before { content: none; } }
 @media (prefers-reduced-motion: no-preference) { .dial { transition: transform .28s cubic-bezier(.3, 1.3, .5, 1); } }
