@@ -37,9 +37,8 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('shows everybody the new look where Jason turned it on, and the old one everywhere else', () => {
-  // What everybody sees is Jason's to say, room by room. He said it for these two on 2026-12-27.
-  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills']);
+it('shows everybody the new look in each finished room, and the old one everywhere else', () => {
+  expect(Object.entries(LOOK_FOR_EVERYBODY).filter(([, look]) => look === 'new').map(([on]) => on)).toEqual(['house', 'drills', 'frontWindow']);
   expect(load('/coach/drills')).toBe('new');
 });
 

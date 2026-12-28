@@ -7,9 +7,9 @@ import { isLookAsked, LOOK_FOR_EVERYBODY, LOOK_KEY, type LookAsked, lookOf, type
 /**
  * Which look a room wears: the new one, or the old one beside it.
  *
- * WHAT EVERYBODY SEES IS LOOK_FOR_EVERYBODY. A device where someone chose the
- * old one, with "Use the old look" at the foot of a page or `?look=old` in the
- * address, keeps that until someone opens a page with `?look=new`. `?look=try`
+ * WHAT EVERYBODY SEES IS LOOK_FOR_EVERYBODY, and no page offers a choice. A device
+ * where someone opened an address with `?look=old` keeps that until someone opens
+ * one with `?look=new`. `?look=try`
  * shows that device the rooms that are not on yet, until `?look=new`. Nothing else
  * about the room changes: the same page, the same reads, the same role gate, the
  * same actions.
