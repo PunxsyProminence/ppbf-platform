@@ -177,6 +177,8 @@ const TABLE_FILES = [
 const WRITER_IMPORT = /\b(behaviour(Observations|SampleWindows|Drafts)|knowledgeLadderWriter)(\.[cm]?[jt]sx?)?['"]/;
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-double-read/route.ts',
+  'app/api/pilot/coach/behaviour-drafts/[draftId]/route.ts',
+  'app/api/pilot/coach/behaviour-drafts/route.ts',
   'app/api/pilot/coach/behaviour-keys/route.ts',
   'app/api/pilot/coach/behaviour-observations/route.ts',
   'app/api/pilot/coach/behaviour-patterns/route.ts',

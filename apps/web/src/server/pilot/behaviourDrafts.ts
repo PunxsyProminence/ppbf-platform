@@ -254,6 +254,8 @@ function assertDraftId(draftId: string): void {
 export async function withdrawBehaviourDraft(input: { actor: ActorIdentity; draftId: string }): Promise<void> {
   const { actor, draftId } = input;
   await assertDraftAdmin(actor);
+  // Lock 1 on its own, as for a tap, a read and a close (App Overwatch 8145331266).
+  if (!isStagingRuntime(process.env)) throw new ForbiddenError(NOT_OPEN);
   assertDraftId(draftId);
   try {
     await withTransaction(async (client) => {

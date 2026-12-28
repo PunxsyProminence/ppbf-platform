@@ -16,9 +16,10 @@
 import { randomUUID } from 'node:crypto';
 
 import type { PilotRole } from './contracts';
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import type { QueryExecutor } from './guardianConsent';
+import { openDraftSql } from './openDraftVideos';
 
 export type FilmStudyProposalReviewState =
   | 'pending_review'
@@ -222,6 +223,9 @@ export async function createCoachReportedObservation(input: {
  * SQL, before the limit. There is no "whole organization" value: without an
  * athlete the GET route used to list every proposal in the gym, so a coach saw
  * observations about other coaches' athletes. An empty list returns nothing.
+ *
+ * A video with an open pose draft is left out, before the limit, until the
+ * draft is closed: a coach reads it blind (openDraftVideos.ts).
  */
 export async function listFilmStudyProposals(input: {
   organizationId: string;
@@ -233,6 +237,7 @@ export async function listFilmStudyProposals(input: {
     return [];
   }
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
+  const held = await openDraftSql();
   return query<FilmStudyProposalRow>(
     `select ${PROPOSAL_COLUMNS}
      from pilot.shadow_film_study_proposals
@@ -242,6 +247,7 @@ export async function listFilmStudyProposals(input: {
        -- Scope B: a deleted athlete's proposals leave the queue with them,
        -- whichever athletes the caller authorized.
        and ${athleteNotDeletedSql('pilot.shadow_film_study_proposals')}
+       and not ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')}
      order by
        case when review_state in ('pending_review', 'corrected') then 0 else 1 end,
        case when review_state in ('pending_review', 'corrected') then created_at end asc,
@@ -307,6 +313,10 @@ export async function getFilmStudyProposal(
  * attestation already given -- a different feature from refining an unsettled
  * one. Returns null when nothing moved, which the caller distinguishes from
  * "no such proposal" by reading it back.
+ *
+ * `held` is whether a pose draft on the video is open as the verdict is
+ * recorded: a caller that answers a person leaves the wording out while it is
+ * (openDraftVideos.ts).
  */
 export async function resolveFilmStudyProposal(input: {
   organizationId: string;
@@ -316,7 +326,7 @@ export async function resolveFilmStudyProposal(input: {
   reviewerRole: PilotRole;
   notes?: string | null;
   correctedObservationText?: string | null;
-}): Promise<FilmStudyProposalRow | null> {
+}): Promise<(FilmStudyProposalRow & { held: boolean }) | null> {
   const correctedText = input.correctedObservationText?.trim() ?? '';
   // Checked here rather than left to the constraint so the caller gets a named
   // failure instead of a raw check violation, and so a correction can never be
@@ -328,37 +338,46 @@ export async function resolveFilmStudyProposal(input: {
     throw new Error('corrected_observation_text is only valid with a corrected verdict');
   }
 
-  const settled = await queryOne<FilmStudyProposalRow>(
-    `update pilot.shadow_film_study_proposals
-     set review_state = $3,
-         reviewed_by_account_id = $4,
-         reviewed_by_role = $5,
-         reviewed_at = now(),
-         review_notes = $6,
-         -- Carried forward on an accept/reject so the wording the coach
-         -- finally settled on is not erased by the act of settling. Only a
-         -- correction replaces it, and only ever with the newest pass.
-         corrected_observation_text = case
-           when $3 = 'corrected' then $7
-           else corrected_observation_text
-         end,
-         updated_at = now()
-     where organization_id = $1
-       and proposal_id = $2
-       -- Refining an unsettled proposal, not re-deciding a settled one:
-       -- 'corrected' is a working state, 'accepted' and 'rejected' are not.
-       and review_state in ('pending_review', 'corrected')
-     returning ${PROPOSAL_COLUMNS}`,
-    [
-      input.organizationId,
-      input.proposalId,
-      input.verdict,
-      input.reviewerAccountId,
-      input.reviewerRole,
-      input.notes?.slice(0, 2000) ?? null,
-      input.verdict === 'corrected' ? correctedText.slice(0, 4000) : null,
-    ],
-  );
+  const held = await openDraftSql();
+  const settled = await withTransaction(async (client) => {
+    // READ COMMITTED, set and not assumed: the update must see what the lock waited for. The row is locked first, in a
+    // statement of its own: an update that waits for it answers with the row's newest wording, but with the drafts as they
+    // were before the wait, so a note reworded once a draft was open would go out as not held.
+    await client.query('set transaction isolation level read committed');
+    await client.query('select 1 from pilot.shadow_film_study_proposals where organization_id = $1 and proposal_id = $2 for update', [input.organizationId, input.proposalId]);
+    const { rows } = await client.query<FilmStudyProposalRow & { held: boolean }>(
+      `update pilot.shadow_film_study_proposals
+       set review_state = $3,
+           reviewed_by_account_id = $4,
+           reviewed_by_role = $5,
+           reviewed_at = now(),
+           review_notes = $6,
+           -- Carried forward on an accept/reject so the wording the coach
+           -- finally settled on is not erased by the act of settling. Only a
+           -- correction replaces it, and only ever with the newest pass.
+           corrected_observation_text = case
+             when $3 = 'corrected' then $7
+             else corrected_observation_text
+           end,
+           updated_at = now()
+       where organization_id = $1
+         and proposal_id = $2
+         -- Refining an unsettled proposal, not re-deciding a settled one:
+         -- 'corrected' is a working state, 'accepted' and 'rejected' are not.
+         and review_state in ('pending_review', 'corrected')
+       returning ${PROPOSAL_COLUMNS}, ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')} as held`,
+      [
+        input.organizationId,
+        input.proposalId,
+        input.verdict,
+        input.reviewerAccountId,
+        input.reviewerRole,
+        input.notes?.slice(0, 2000) ?? null,
+        input.verdict === 'corrected' ? correctedText.slice(0, 4000) : null,
+      ],
+    );
+    return rows[0] ?? null;
+  });
 
   // Appended only after the row actually moved, so a rejected update (someone
   // else settled it first) cannot leave an orphan revision claiming a pass
@@ -515,6 +534,9 @@ const REVIEWED_COLUMNS = `
  * This is a filter on a READ. Nothing here deletes, hides or settles a row: a
  * pending proposal still reaches the coach's queue, and a rejected one stays as
  * the record that the model was wrong.
+ *
+ * A video with an open pose draft is left out until the draft is closed: a
+ * coach reads it blind (openDraftVideos.ts).
  */
 export async function listReviewedFilmStudyMaterial(input: {
   organizationId: string;
@@ -522,12 +544,14 @@ export async function listReviewedFilmStudyMaterial(input: {
   limit?: number;
 }): Promise<ReviewedFilmStudyRow[]> {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
+  const held = await openDraftSql();
   return query<ReviewedFilmStudyRow>(
     `select ${REVIEWED_COLUMNS}
      from pilot.shadow_film_study_proposals
      where organization_id = $1
        and athlete_id = $2
        and ${REVIEWED_FILM_STUDY_SCOPE_SQL}
+       and not ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')}
      order by reviewed_at desc nulls last, created_at desc
      limit ${limit}`,
     [input.organizationId, input.athleteId],
