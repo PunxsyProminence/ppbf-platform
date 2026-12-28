@@ -9,7 +9,8 @@ import { APPROVED_OBSERVER_CALIBRATION_V1, APPROVED_PATTERN_FORMATION_V1 } from 
 import { judgeLessons, type JudgedLesson, type LessonExecution, type LessonRecord } from './lessonJudgement';
 import * as labelStep from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
-import type { StoredBehaviourReading } from './patterns/fromStore';
+import { evaluateStoredPatternStanding, type StoredBehaviourReading } from './patterns/fromStore';
+import * as calibrationStep from './patterns/lessonCalibration';
 import * as lessonsEngine from './patterns/lessons';
 import * as tiersEngine from './patterns/tiers';
 
@@ -25,10 +26,15 @@ jest.mock('./lessonLabelStep', () => {
   const actual = jest.requireActual('./lessonLabelStep');
   return { ...actual, watchLessonLabel: jest.fn(actual.watchLessonLabel) };
 });
+jest.mock('./patterns/lessonCalibration', () => {
+  const actual = jest.requireActual('./patterns/lessonCalibration');
+  return { ...actual, assessLessonCalibration: jest.fn(actual.assessLessonCalibration) };
+});
+const calibrations = jest.mocked(calibrationStep.assessLessonCalibration);
 const engineRuns = jest.mocked(lessonsEngine.evaluateValidatedAthleteLesson);
 const tierRuns = jest.mocked(tiersEngine.evaluatePatternTiers);
 const watches = jest.mocked(labelStep.watchLessonLabel);
-beforeEach(() => { for (const each of [engineRuns, tierRuns, watches]) each.mockClear(); });
+beforeEach(() => { for (const each of [engineRuns, tierRuns, watches, calibrations]) each.mockClear(); });
 
 const SCOPE = { organizationId: 'org-1', athleteId: 'athlete-1', behaviourKey: 'drops_lead_hand' };
 /** Day 0 is 1 May 2026, so no clock change falls inside a test. */
@@ -137,7 +143,8 @@ describe('when nothing is judged', () => {
 describe('whose readings count', () => {
   test('the engine is always given a verdict for every reading it gets, at every run', () => {
     looked();
-    expect(engineRuns.mock.calls.length).toBeGreaterThan(1);
+    // The fifth session is on day 49, and that day's one run is both the points and the answer.
+    expect(engineRuns.mock.calls.map(([input]) => input.asOf)).toEqual([dayEnd(49)]);
     for (const [input] of engineRuns.mock.calls) {
       const given = [...input.preObservations!, ...input.postObservations].filter((each) => each.observedAt <= input.asOf);
       expect(given.length).toBeGreaterThan(0);
@@ -187,6 +194,8 @@ describe('the baseline window', () => {
     const whole = session(-53, 6);
     const across = session(-53, 6, { session_key: 'across' }, plus(at(-53, '00:00:00'), -3)).map((row) => ({ ...row, observation_id: `across-${row.observation_id}`, episode_id: `across-${row.episode_id}` }));
     const older = session(-60, 6);
+    // An attempt held in the one left out blocks nothing.
+    across.push({ ...across[4], observation_id: 'across-model', observer_account_id: null, interpretation: 'ai_proposed' as const, polarity: 'counterexample' as const });
     const { look } = looked({ gymReadings: [...PAIR, ...older, ...across, ...whole, ...FAULTS, ...CLEAR] });
     const sessions = new Set(look.evaluation.compared!.before.map((each) => each.sessionId));
     expect(sessions.has('athlete-1/-53')).toBe(true);
@@ -195,6 +204,11 @@ describe('the baseline window', () => {
     expect(look.evaluation.eligible).toBe(true);
     const given = engineRuns.mock.calls.flatMap(([input]) => [...input.preObservations!, ...input.postObservations]);
     expect(given.some((each) => each.sessionId === 'across')).toBe(false);
+  });
+
+  test('it is this athlete\'s own last session that sets it, not a teammate\'s', () => {
+    const teammate = session(32, 3, { athlete_id: 'athlete-2' }, at(32, '10:00:00'));
+    expect(looked({ gymReadings: [...PAIR, ...teammate, ...FAULTS, ...CLEAR] }).look.baselineFrom).toBe(at(-53, '00:00:00'));
   });
 
   test('a session after the lesson with one chance dated before the window can still block: it is not left out', () => {
@@ -287,11 +301,22 @@ describe('a lesson outside what was tested is looked at, blocked by name and clo
     // Day 40 by a coach in no pair: it adds no point, and the week from day 38 has three sessions.
     const third = session(40, 0, { observer_account_id: 'coach-c' }).filter((_row, index) => index % 2 === 0);
     expect(outside({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...third] })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
+    // Before the lesson as well as after it, a session left out of the baseline too.
+    expect(outside({ gymReadings: [...PAIR, ...FAULTS, ...session(5, 6), ...CLEAR] })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
+    const across = session(-53, 6, { session_key: 'across' }, plus(at(-53, '00:00:00'), -3)).map((row) => ({ ...row, observation_id: `across-${row.observation_id}`, episode_id: `across-${row.episode_id}` }));
+    expect(outside({ gymReadings: [...PAIR, ...across, ...session(-53, 6), ...session(-50, 6), ...FAULTS, ...CLEAR] })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
+    // Not after the look: a busy week then takes nothing from a lesson already judged.
+    const busy = [52, 53, 54].flatMap((day) => session(day, 0));
+    expect(looked({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...busy], reviewPoint: dayEnd(55) }).watch).toMatchObject({ standing: 'standing' });
   });
 
   test('a baseline of eight sessions, and eleven after points', () => {
     const eight = [0, 4, 8, 12, 16, 20, 24, 29].flatMap((day) => session(day, 6));
     expect(outside({ gymReadings: [...PAIR, ...eight, ...CLEAR] })).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
+    // Ten coded, and two of them by a coach in no pair: eight that count.
+    const uncounted = FAULTS.filter((row) => !['athlete-1/10', 'athlete-1/17'].includes(row.session_key) || row.observer_account_id === 'coach-a')
+      .map((row) => (['athlete-1/10', 'athlete-1/17'].includes(row.session_key) ? { ...row, observer_account_id: 'coach-c' } : row));
+    expect(outside({ gymReadings: [...PAIR, ...uncounted, ...CLEAR] })).toEqual(['BASELINE_SHORTER_THAN_TESTED']);
     const sameDay = Array.from({ length: 6 }, (_unused, index) => session(49, 0).map((row) => ({
       ...row, observation_id: `${index}-${row.observation_id}`, episode_id: `${index}-${row.episode_id}`, session_key: `extra-${index}`,
     }))).flat();
@@ -311,6 +336,21 @@ describe('the lessons beside it', () => {
     expect(watchOf(second())).toMatchObject({ standing: 'watch_ended', watchEnded: { reason: 'WATCH_ENDED_BY_NEXT_LESSON' } });
     expect(watchOf(second({ adherence: 'not_delivered' }))).toMatchObject({ standing: 'standing' });
     expect(judged({ executions: [lesson(), second()] }).map(({ executionId, state }) => [executionId, state])).toEqual([['lesson-1', 'looked'], ['lesson-2', 'no_look']]);
+  });
+
+  test('each lesson with a look is handed to the others whole, with its own readings that count', () => {
+    // Day -45 is inside the first lesson's window and older than the second's.
+    const gymReadings = [...PAIR, ...session(-45, 6), ...FAULTS, ...CLEAR, ...[52, 56, 59, 63, 66].flatMap((day) => session(day, 0))];
+    const executions = [lesson(), second({ startedAt: at(50), endedAt: at(50, '18:30:00'), protocolId: 'protocol-2' })];
+    expect(judged({ gymReadings, executions, reviewPoint: dayEnd(67) }).map((each) => each.state)).toEqual(['looked', 'review_missing']);
+    expect(watches).toHaveBeenCalledTimes(2);
+    for (const [input] of watches.mock.calls) {
+      expect(input.lessons.map(({ executionId, protocolId, startedAt, endedAt, look }) => [executionId, protocolId, startedAt, endedAt, look?.evaluation.evaluatedAt])).toEqual([
+        ['lesson-1', 'protocol-1', at(32), at(32, '18:30:00'), dayEnd(49)], ['lesson-2', 'protocol-2', at(50), at(50, '18:30:00'), dayEnd(66)],
+      ]);
+      const counts = (executionId: string) => input.counting.get(executionId)!.has('athlete-1/-45/0/coach-a');
+      expect([counts('lesson-1'), counts('lesson-2')]).toEqual([true, false]);
+    }
   });
 
   test('one the ledger cannot place is named by its gap and stays open', () => {
@@ -341,6 +381,10 @@ describe('what each step is given', () => {
     expect(looked({ gymReadings, savedTakeBacks: saved, visitDays: [dayOf(50)] }).look.evaluation.eligible).toBe(true);
     const given = engineRuns.mock.calls.flatMap(([input]) => [...input.preObservations!, ...input.postObservations]);
     expect(given.some((each) => each.observationId === 'old')).toBe(false);
+    // Nor to the calibration or the tier engine.
+    const judges = [...calibrations.mock.calls.flatMap(([input]) => [...input.observations, ...input.calibrationReadings]), ...tierRuns.mock.calls.flatMap(([input]) => [...input.observations, ...input.calibrationReadings!])];
+    expect(judges.length).toBeGreaterThan(0);
+    expect(judges.some((each) => each.observationId === 'old')).toBe(false);
     const [watched] = watches.mock.calls[0];
     expect(watched.readings.map((each) => each.observationId)).toContain('old');
     expect(watched).toMatchObject({ asOf: dayEnd(50), savedTakeBacks: saved, visitDays: [dayOf(50)] });
@@ -365,6 +409,12 @@ describe('the engines run once for each state of the record, not once a day (R31
     // The seventh session is on day 21, and the tier is reached on day 28. In between, something was coded on days 22 and 24.
     looked();
     expect(tierRuns).toHaveBeenCalledTimes(4);
+    // Each answer is the one the coach's own read of the pattern gives for that time, from the whole record.
+    const asked = tierRuns.mock.calls.map(([input], index) => ({ asOf: input.asOf, evaluation: tierRuns.mock.results[index].value }));
+    for (const { asOf, evaluation } of asked) {
+      expect(evaluateStoredPatternStanding({ ...SCOPE, asOf, activePolicies: BARS, gymReadings: record().gymReadings }).evaluation).toEqual(evaluation);
+    }
+    expect(asked.map(({ evaluation }) => evaluation.tier === 'established')).toEqual([false, false, false, true]);
     tierRuns.mockClear();
     looked({ executions: [lesson(), lesson({ executionId: 'lesson-2' })] });
     expect(tierRuns).toHaveBeenCalledTimes(4);
@@ -393,14 +443,26 @@ describe('the engines run once for each state of the record, not once a day (R31
   });
 
   test('a tier reached because old readings left its window is still seen, with nothing new coded that day', () => {
-    // Two clear sessions first keep the share under the bar until they are more than 84 days old, on day 86.
+    // Two clear sessions first keep the share under the bar. On day 84 the first is more than 84 days old, and one is few enough.
     const early = [-1, 1].flatMap((day) => session(day, 0));
     const after = [93, 96, 100, 103, 107];
     const gymReadings = [...PAIR, ...early, ...[4, ...BEFORE.slice(2)].flatMap((day) => session(day, 6)), ...after.flatMap((day) => session(day, 0))];
-    const executions = [lesson({ startedAt: at(90), endedAt: at(90, '18:30:00'), review: at(107, '20:00:00') })];
-    expect(blockersOf({ gymReadings, executions, reviewPoint: dayEnd(108) })).not.toContain('TIER_FIRST_REACHED_UNKNOWN');
-    // The control: a lesson on the day before the last of them leaves cannot be placed.
-    const before = [lesson({ startedAt: at(83), endedAt: at(83, '18:30:00'), review: at(107, '20:00:00') })];
-    expect(blockersOf({ gymReadings, executions: before, reviewPoint: dayEnd(108) })).toContain('TIER_FIRST_REACHED_UNKNOWN');
+    const startingOn = (day: number, rows = gymReadings) => blockersOf({
+      gymReadings: rows, reviewPoint: dayEnd(108), executions: [lesson({ startedAt: at(day), endedAt: at(day, '18:30:00'), review: at(107, '20:00:00') })],
+    }).includes('TIER_FIRST_REACHED_UNKNOWN');
+    // The day a lesson begins has not ended when it does, so one on day 84 cannot be placed and one on day 85 can.
+    expect([84, 85].map((day) => startingOn(day))).toEqual([true, false]);
+  });
+
+  test('so is one reached because a teammate\'s readings left it', () => {
+    // One coach codes a hundred of the other athlete's sessions alone on day -1: too few are coded by both, until they leave on
+    // day 84. Nine sessions follow, so the lesson is outside. Were the reach seen only on day 86, that session would be the one
+    // that reached it, and eight would follow.
+    const alone = Array.from({ length: 100 }, (_unused, index) => session(-1, 3, { athlete_id: 'athlete-2', session_key: `alone-${index}` })
+      .filter((row) => row.observer_account_id === 'coach-a').map((row) => ({ ...row, observation_id: `alone-${index}-${row.observation_id}`, episode_id: `alone-${index}-${row.episode_id}` }))).flat();
+    const faults = [...BEFORE.slice(0, 9), 86, 89, 93, 96, 100, 103, 107, 110, 114].flatMap((day) => session(day, 6));
+    const clear = [117, 121, 124, 128, 131].flatMap((day) => session(day, 0));
+    const executions = [lesson({ startedAt: at(115), endedAt: at(115, '18:30:00'), review: at(131, '20:00:00') })];
+    expect(blockersOf({ gymReadings: [...PAIR, ...alone, ...faults, ...clear], executions, reviewPoint: dayEnd(132) })).toEqual(['STARTED_LONGER_AFTER_TIER_THAN_TESTED']);
   });
 });

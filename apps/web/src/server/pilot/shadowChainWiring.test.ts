@@ -146,16 +146,17 @@ describe.each(UNCALLED)('$id: $needle', ({ id, fixed, needle, today }) => {
   });
 });
 
-// Four of SIA-04's pairs, each looking for a caller of one lesson step. The judging (PR 5a of #3005's lesson-evaluator item)
-// is that caller, so this case replaced them. SIA-04 is still open, because nothing calls the judging yet (its own pair is
-// above), so this title does not begin with the id: research/sim/tests/test_replay.py reads one that does as a break closed.
+// Three of SIA-04's pairs, each looking for a caller of one lesson step. The judging (PR 5a of #3005's lesson-evaluator item)
+// is that caller, so this case replaced them. A fourth looked for one of decideLessonLabel, which only the step beside it in its
+// own file calls, so it could never be found; that call is pinned here instead. SIA-04 is still open, because nothing calls the
+// judging yet (its own pair is above), so this title does not begin with the id: research/sim/tests/test_replay.py reads one
+// that does as a break closed.
 test('part of SIA-04: the lesson evaluator\'s judging is the one caller of the bar converter, the engine and the label step', () => {
   const judging = 'src/server/pilot/lessonJudgement.ts';
   expect(naming(SERVER, 'convertLessonBar')).toEqual([judging, 'src/server/pilot/lessonPolicyConverter.ts']);
   expect(naming(SERVER, 'evaluateValidatedAthleteLesson')).toEqual([judging, 'src/server/pilot/patterns/index.ts', 'src/server/pilot/patterns/lessons.ts']);
   expect(naming(SERVER, 'watchLessonLabel')).toEqual([judging, 'src/server/pilot/lessonLabelStep.ts']);
   for (const step of ['convertLessonBar', 'evaluateValidatedAthleteLesson', 'watchLessonLabel']) expect(calling(SERVER, step)).toContain(judging);
-  // The step that gives the label is called by the one that watches it, in the same file.
   expect(naming(SERVER, 'decideLessonLabel')).toEqual(['src/server/pilot/lessonLabelStep.ts']);
   expect(code('src/server/pilot/lessonLabelStep.ts')).toContain('const decision = decideLessonLabel(input);');
 });

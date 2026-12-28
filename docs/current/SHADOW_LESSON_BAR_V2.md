@@ -305,7 +305,7 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 5. **The mapping and the null state** (section 7).
 6. **The words on screen.** An abstention or "no effect detected" must not read as "the lesson failed".
 
-**Built since, points 1 to 3:** `pilot/lessonTestedRange.ts`, which nothing calls yet. What this section left open is answered below, by App Overwatch's comments 8149460254 and 8150185239 (issue 3005) except the first row. They are AI calls, to be listed for the owner's end-of-build review:
+**Built since, points 1 to 3:** `pilot/lessonTestedRange.ts`, which `pilot/lessonJudgement.ts` asks; nothing in the app calls that yet. What this section left open is answered below, by App Overwatch's comments 8149460254 and 8150185239 (issue 3005) except the first row. They are AI calls, to be listed for the owner's end-of-build review:
 
 | open here | answer |
 |---|---|

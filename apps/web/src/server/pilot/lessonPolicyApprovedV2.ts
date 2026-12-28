@@ -13,7 +13,8 @@ import type { ApprovedLessonPolicySet } from './lessonPolicyConverter';
 // NOTHING HERE IS IN FORCE until an organization admin ratifies it in the app.
 // Before the values may judge a lesson, everything that decision leaves to the
 // evaluator must be built (SHADOW_LESSON_BAR_V2.md section 9 lists it). Nothing
-// in the app calls the lesson engine yet.
+// in the app reaches the lesson engine yet: lessonJudgement.ts calls it, and
+// nothing calls that.
 
 export const APPROVED_LESSON_POLICY_V2: ApprovedLessonPolicySet = deepFreeze({
   bar: APPROVED_ATHLETE_LESSON_V1,

@@ -881,10 +881,14 @@ describe('watching a label', () => {
         expect(watch([], { lessons: [lesson('one')], readings }).standing).toBe('standing');
       });
 
-      test('a session across the start that no look compared refuses nothing, nor does one of another lesson\'s', () => {
+      test('a session across the start that no look compared refuses nothing, nor does a reading its own coach has since replaced', () => {
         const readings = [readingsOf('one').pre, readingsOf('one').post].flat();
         const across = [39, 40].map((day) => ({ ...readings[0], observationId: `across-${day}`, sessionId: 'across', opportunityKey: `across-${day}`, observedAt: at(day) }));
         expect(watch([], { lessons: [lesson('one')], readings: [...readings, ...across] }).standing).toBe('standing');
+        // A compared reading first dated after the start, and corrected.
+        const mistaken = { ...readings[0], observationId: 'mistaken', observedAt: at(40) };
+        const corrected = { ...readings[0], supersedesObservationId: 'mistaken' };
+        expect(watch([], { lessons: [lesson('one')], readings: [mistaken, corrected, ...readings.slice(1)] }).standing).toBe('standing');
       });
 
       test('nor does a label of two lessons stand when either look did', () => {

@@ -8,12 +8,12 @@ import {
 } from './lessonTestedRange';
 import { admitObservations } from './patterns/evidence';
 import type { LedgerGap } from './patterns/fromLedger';
-import { barInForce, evaluateStoredPatternStanding, observationFromStored, standingBars, type StoredBehaviourReading } from './patterns/fromStore';
+import { barInForce, observationFromStored, standingBars, type StoredBehaviourReading } from './patterns/fromStore';
 import { buildSessionRateSeries } from './patterns/inference/drift';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
 import { assessLessonCalibration } from './patterns/lessonCalibration';
 import { evaluateValidatedAthleteLesson } from './patterns/lessons';
-import { patternWindowPhase } from './patterns/tiers';
+import { evaluatePatternTiers, patternWindowPhase } from './patterns/tiers';
 import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
 
 // The lesson evaluator's judging: every lesson of one athlete on one behaviour, from the record as it stands at one review
@@ -125,23 +125,28 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const times = live.map((reading) => Date.parse(reading.observedAt)).sort((left, right) => left - right);
   const madeBy = (asOf: string): number => times.filter((time) => time <= Date.parse(asOf)).length;
 
-  const { bar: patternBar } = standingBars(activePolicies);
+  const { bar: patternBar, calibration: tierCalibration } = standingBars(activePolicies);
   // Each reading's gym day, worked out once: it is the slow part.
   const [gymDays, codedDays] = [live, coded].map((readings) => readings.map((reading) => gymDayIso(reading.observedAt) ?? ''));
   const windowFrom = (asOf: string): string => (patternBar && patternWindowPhase(patternBar, asOf)?.[0].from) ?? '';
-  /** Whether everything coded of the athlete in the window, counting or not, could make the tier. Less is counted, never more. */
-  const couldBeEstablished = (asOf: string): boolean => {
-    const needs = patternBar?.tiers.established;
-    const from = windowFrom(asOf);
-    const current = coded.filter((reading, index) => Date.parse(reading.observedAt) <= Date.parse(asOf) && codedDays[index] >= from);
-    return needs !== undefined && new Set(current.map((reading) => reading.sessionId)).size >= needs.minimumSessions
-      && new Set(current.map((reading) => reading.taskContextKey)).size >= needs.minimumContexts;
+  /**
+   * Whether the record gives `established` at a time, as patterns/fromStore.ts asks it, with the athlete's readings from before
+   * the window already left out. The tier engine leaves them out itself, but dates every one of them again to do it. It is not
+   * asked when all that was coded in the window, counting or not, has too few sessions or settings: less is counted, never more.
+   */
+  const established = (asOf: string): boolean => {
+    if (!patternBar) return false;
+    const [from, needs] = [windowFrom(asOf), patternBar.tiers.established];
+    const observations = coded.filter((reading, index) => codedDays[index] >= from && Date.parse(reading.observedAt) <= Date.parse(asOf));
+    const distinct = (key: 'sessionId' | 'taskContextKey'): number => new Set(observations.map((reading) => reading[key])).size;
+    return distinct('sessionId') >= needs.minimumSessions && distinct('taskContextKey') >= needs.minimumContexts && evaluatePatternTiers({
+      ...scope, asOf, observations, calibrationReadings: live, bar: patternBar, calibration: tierCalibration, calibrationPhases: patternWindowPhase(patternBar, asOf),
+    }).tier === 'established';
   };
   // The tier engine reads what was made by then and drops what has left its window, so its answer moves only with those two.
   const establishedAt = oncePerState(
     (asOf) => { const from = windowFrom(asOf); return `${madeBy(asOf)}/${gymDays.filter((day) => day < from).length}`; },
-    (asOf) => couldBeEstablished(asOf)
-      && evaluateStoredPatternStanding({ ...scope, asOf, activePolicies, gymReadings: liveRows }).evaluation?.tier === 'established',
+    established,
   );
 
   const calibration = calibrationBar(activePolicies);
@@ -169,12 +174,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     const calibrationAt = (asOf: string) => assessLessonCalibration({
       ...scope, observations: observationsAt(asOf), calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
     });
-    const evaluate = (asOf: string) => evaluateValidatedAthleteLesson({
+    // The look's own day is asked about first for its points and then for its answer: one run.
+    const evaluate = oncePerState((asOf) => asOf, (asOf) => evaluateValidatedAthleteLesson({
       ...scope, intervention, outcome, asOf, reviewedBy: reviewPoint, improvementDirection, dualCriterionRule,
       policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, calibration: calibrationAt(asOf),
       patternState: patternEstablishedWhenBegun ? 'ESTABLISHED_IN_CONTEXT' : 'INSUFFICIENT_EVIDENCE',
       preObservations: observationsAt(asOf).filter(beforeStart), postObservations: observationsAt(asOf).filter((reading) => !beforeStart(reading)),
-    });
+    }));
     const found = lessonLook({
       readings: coded, startedAt, until: reviewPoint,
       pointsBy: oncePerState((asOf) => String(madeBy(asOf)), (asOf) => points(evaluate(asOf).compared?.after)),
