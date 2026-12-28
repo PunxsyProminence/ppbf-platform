@@ -9,8 +9,8 @@
 /* The counter: one steel strip, four windows. */
 .tally { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 12px; border: 4px solid #14150f; border-radius: 6px; background: linear-gradient(160deg, #5c5d50, #33342b 45%, #23241d); box-shadow: 0 10px 16px rgb(0 0 0 / .6), inset 0 2px 0 rgb(255 255 255 / .18); text-shadow: none; }
 .tally > article { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; min-width: 0; padding: 12px 14px; border: 4px solid #837d6f; background: #0d0906; box-shadow: inset 0 0 14px #000; }
-.tally p { margin: 0; font: 700 var(--t-md)/1.25 var(--font-body); color: #ffe3a6; overflow-wrap: anywhere; }
-.tally p:last-child { font: 400 clamp(26px, 3.4vw, 44px)/1.05 var(--head); font-variant-numeric: tabular-nums; color: #ffb52e; }
+.tally p { margin: 0; font: 700 var(--t-md)/1.25 var(--font-body); overflow-wrap: anywhere; }
+.tally p:last-child { font: 400 clamp(26px, 3.4vw, 44px)/1.05 var(--head); font-variant-numeric: tabular-nums; }
 
 .tabs { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; border-bottom: 8px solid #17100b; padding-bottom: 0; }
 .tab { min-height: 58px; padding: 8px 24px; border: 3px solid #17100b; border-bottom: 0; background: #cfc6ae; color: #17120e; font: 400 21px/1.15 var(--head); letter-spacing: .02em; text-transform: uppercase; text-shadow: none; cursor: pointer; }
@@ -36,8 +36,11 @@
 .sheets td[data-what='Actions'] { grid-area: 1 / 3 / span 4; }
 /* Side by side, so that when an armed Acknowledge lets go of its longer words Resolve does not move from under the finger. */
 .sheets td[data-what='Actions'] > div:has(> button + button) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-.sheets button { justify-content: center; text-align: center; }
-.sheets :is(a, button) { scroll-margin-block: 280px 90px; }
+.sheets td button { min-height: 58px; justify-content: center; text-align: center; }
+/* Why one was closed, read at the size of the rest. */
+.sheets td[data-what='Actions'] :is(p, p span, div > span:not(:first-child)) { max-width: none; font-size: var(--t-md); line-height: 1.35; letter-spacing: 0; text-transform: none; }
+.tabs > button:not(.tab) { min-height: 58px; }
+.desk :is(a, button) { scroll-margin-block: 280px 90px; }
 
 @media (max-width: 860px) {
   .tally { grid-template-columns: repeat(2, minmax(0, 1fr)); }
