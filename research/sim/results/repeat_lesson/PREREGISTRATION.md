@@ -158,7 +158,9 @@ Development, before this file: 2026122890, for times and for the share of athlet
 ## Checks
 
 - The whole suite under `research/sim` must pass before every run. A run refuses on uncommitted code, records HEAD and the hashes of the
-  code, and is made once. A file is read only when it holds exactly its cells, each once and in full, from the same code.
+  code, and is made once. A file is read only when it holds exactly its cells, each once and in full, from the same code, and the counts
+  in each cell agree. A cell of row 3 must have exactly its 2,000 athletes; only a cell of rows 1 and 2 may stop at the cap. A command
+  takes its file's name before it runs, so two copies cannot both make it.
 - `golden/lesson_repeat.json` holds the twins to the real lesson engine and label step; `golden/lesson_start.json` to the real SQL. The
   verdict's short way is checked against the whole twin for the first athlete of each chunk.
 - **Not held to app code:** the 8-session count, which has none, and the take-back, which is not on main. Hand-worked cases only.
@@ -184,5 +186,7 @@ one-fault rule off; the rate is over athletes who were taught; cells with a coac
 were taught, not 10,000 athletes, with a cap on the athletes drawn; a lesson on top of a gain that already does it all counts as having
 done nothing; the tier's 3 settings are checked; more cells where one lesson works and another does not; the coach story is two coaches
 trading places. The first four were accepted in comment 8141169598; the rate, the waiting coach, the 5,000 and a cap in 8141488140. The
-bound is no longer divided by cells x 2 labels: comment 8142174990. The rest came from the two reviews before the first push. Option 0
-runs at both delays, as the GO asked.
+bound is no longer divided by cells x 2 labels: comment 8142174990. The rest came from the two reviews before the first push. Fix round
+1 (comment 8144298855) changed no option, cell, seed or rule: result files are checked and reserved more strictly (see Checks), both
+labels and the seed of each split are held by tests, and `benchmark` says its figure is a floor. Option 0 runs at both delays, as the GO
+asked.

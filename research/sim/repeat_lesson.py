@@ -152,16 +152,19 @@ def selected(args) -> dict:
 
 
 def benchmark(args) -> None:
-    """Times only. Every 17th cell, so each kind of cell is in it."""
+    """Times, and the most athletes drawn for each one taught. Every 17th cell: the slowest can be missed, so it is a floor."""
     split, some = ("tiny", 2) if args.tiny else ("benchmark", 50)
     for option in run.OPTIONS:
         for processes in args.processes:
             every = jobs("exploration", option, 8, 1, False)
             few = [(*job[:4], some, job[5]) for job in every[::17]]
             started = time.perf_counter()
-            run.run_tasks(few, (SEEDS[split], "benchmark"), 10, processes)
+            records = run.run_tasks(few, (SEEDS[split], "benchmark"), 10, processes)
             minutes = (time.perf_counter() - started) / some / len(few) * sum(job[4] for job in every) / 60
-            print(f"option {option}, {processes} processes: one explore command would take about {minutes:.0f} minutes")
+            tallies = [each["tally"]["as_built"] for each in records if each["cell"]["works"] != "all"]
+            drawn = max(tally["athletes"] / max(tally["taught"], 1) for tally in tallies)
+            print(f"option {option}, {processes} processes: one explore command would take about {minutes:.0f} minutes or more; "
+                  f"at most {drawn:.0f} drawn for each one taught in the sample")
 
 
 def main(argv=None) -> None:

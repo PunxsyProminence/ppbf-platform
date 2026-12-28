@@ -364,7 +364,8 @@ are false. Nothing here changes the app. Seeds, cells and the rule: `results/rep
 and never overwrites a file. Make a branch at that commit and stay on it: do not merge main into it, switch branch or edit code until
 the last step is done. Run every step on the same PC. A command holds its result as an
 `.unfinished` file while it runs. If one is left when no command is running: when the run ended with an error about renaming it, the file is
-whole, so take `.unfinished` off its name by hand; otherwise the run was cut off, so delete it and give the command again. At most two heavy commands at once. If `benchmark` says a command would take more than
+whole, so take `.unfinished` off its name by hand; otherwise the run was cut off, so delete it and give the command again. At most two heavy commands at once. `benchmark` times only `explore`, on a sample of its cells that can miss the slowest (about 60 to 90 athletes drawn for each one taught),
+so read its figure as a floor; it prints the most drawn in its sample beside the time. If it says a command would take more than
 about 30 minutes, stop and say so before the run.
 
 | step | command, after `python -I research/sim/repeat_lesson.py` | files it makes, in `results/repeat_lesson/` |

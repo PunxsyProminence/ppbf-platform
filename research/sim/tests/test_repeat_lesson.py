@@ -488,6 +488,19 @@ def test_each_split_has_its_registered_seed(tmp_path, monkeypatch):
     assert used == [(2026122811, "switches"), (2026122811, "exploration"), (2026122812, "holdout"), (2026122813, "sensitivity")]
 
 
+def test_explore_and_confirm_take_different_registered_seeds(tmp_path, monkeypatch):
+    used = []
+    monkeypatch.setattr(repeat_lesson, "OUT", tmp_path)
+    monkeypatch.setattr(repeat_lesson, "pins", lambda: {"code": None})
+    monkeypatch.setattr(repeat_lesson.item8c, "require_committed", lambda path: None)
+    monkeypatch.setattr(repeat_lesson, "selected", lambda args: {"code": None, "picks": {"0": "8"}})
+    monkeypatch.setattr(run, "run_tasks", lambda jobs, seed_parts, *_: used.append(seed_parts) or [])  # no athlete is made
+    repeat_lesson.main(["explore", "--option", "0", "--delay", "8", "--part", "1"])
+    (tmp_path / "selection.json").write_text(json.dumps(repeat_lesson.selected(None)), encoding="utf-8")
+    repeat_lesson.main(["confirm", "--option", "0", "--part", "1"])
+    assert used == [(2026122811, "exploration"), (2026122812, "holdout")]
+
+
 def _tally(athletes, taught, capped=0):
     return {**run.new_tally(), "athletes": athletes, "taught": taught, "lessons": taught, "capped": capped}
 
@@ -599,7 +612,7 @@ def test_any_process_count_gives_the_same_records():
         assert one[2]["tally"][rule]["taught"] == 5 < one[2]["tally"][rule]["athletes"]
 
 
-def test_the_commands_from_end_to_end(tmp_path, monkeypatch):
+def test_the_commands_from_end_to_end(tmp_path, monkeypatch, capsys):
     def do(*words):
         repeat_lesson.main(["--tiny", "--out", str(tmp_path), *words])
     monkeypatch.setitem(repeat_lesson.SIZES, "tiny", 1)
@@ -633,6 +646,7 @@ def test_the_commands_from_end_to_end(tmp_path, monkeypatch):
     do("sensitivity", "--option", "4")
     assert len(list(tmp_path.glob("sensitivity_option4_*.json"))) == 8 and not list(tmp_path.glob("*.unfinished"))
     do("benchmark", "--processes", "1")
+    assert "drawn for each one taught" in capsys.readouterr().out
     selection = tmp_path / "selection.json"
     text = selection.read_text(encoding="utf-8")
     selection.write_text(text.replace('"4": "3"', '"4": "8"'), encoding="utf-8")
