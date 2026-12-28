@@ -11,7 +11,7 @@ import type { LedgerGap } from './patterns/fromLedger';
 import { barInForce, observationFromStored, standingBars, type StoredBehaviourReading } from './patterns/fromStore';
 import { buildSessionRateSeries } from './patterns/inference/drift';
 import type { ImprovementDirection } from './patterns/inference/singleCase';
-import { assessLessonCalibration } from './patterns/lessonCalibration';
+import { assessLessonCalibration, type LessonCalibration } from './patterns/lessonCalibration';
 import { evaluateValidatedAthleteLesson } from './patterns/lessons';
 import { evaluatePatternTiers, patternWindowPhase } from './patterns/tiers';
 import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
@@ -161,19 +161,25 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     if (!window) return none('NO_SESSION_BEFORE_LESSON');
     const { baselineFrom } = window;
     const beforeStart = (reading: BehaviourObservation): boolean => at(reading) < Date.parse(startedAt);
-    // A session across the window's start is left out whole, unless it reaches the lesson: then the engine is given all of it,
-    // which keeps it out of both series and still lets a fault or a held attempt after the lesson block. One reading with a
-    // wrong date must not hide a session. The verdicts are worked out from the very readings the engine gets.
+    // A session across the window's start is left out whole, unless it reaches the lesson: then the engine is given all of it, so
+    // that a fault or a held attempt after the lesson can still block. One reading with a wrong date must not hide a session. It
+    // can only block: nothing in it counts, for either series, transfer or retention. Admitted readings alone place a session, so
+    // a failed capture cannot.
     const sessionsOf = (readings: readonly BehaviourObservation[]) => new Set(readings.map((reading) => reading.sessionId));
-    const begunBefore = sessionsOf(own.filter((reading) => at(reading) < Date.parse(baselineFrom)));
+    const begunBefore = sessionsOf(coded.filter((reading) => at(reading) < Date.parse(baselineFrom)));
     const observationsAt = (asOf: string): readonly BehaviourObservation[] => {
       // By what was made by then: a later reading is not there for the engine, so it cannot keep the session out of a series.
-      const reachesLesson = sessionsOf(own.filter((reading) => !beforeStart(reading) && !(at(reading) > Date.parse(asOf))));
+      const reachesLesson = sessionsOf(coded.filter((reading) => !beforeStart(reading) && at(reading) <= Date.parse(asOf)));
       return own.filter((reading) => reachesLesson.has(reading.sessionId) || !begunBefore.has(reading.sessionId));
     };
-    const calibrationAt = (asOf: string) => assessLessonCalibration({
-      ...scope, observations: observationsAt(asOf), calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
-    });
+    const cannotCount = new Set(own.filter((reading) => begunBefore.has(reading.sessionId)).map((reading) => reading.observationId));
+    // Worked out from the very readings the engine gets.
+    const calibrationAt = (asOf: string): Pick<LessonCalibration, 'verdicts' | 'held'> => {
+      const { verdicts, held } = assessLessonCalibration({
+        ...scope, observations: observationsAt(asOf), calibrationReadings: live, calibration, baselineFrom, interventionStart: startedAt, asOf,
+      });
+      return { held, verdicts: new Map([...verdicts].map(([id, verdict]) => [id, cannotCount.has(id) && verdict === 'counting' ? 'unverified' : verdict])) };
+    };
     // The look's own day is asked about first for its points and then for its answer: one run.
     const evaluate = oncePerState((asOf) => asOf, (asOf) => evaluateValidatedAthleteLesson({
       ...scope, intervention, outcome, asOf, reviewedBy: reviewPoint, improvementDirection, dualCriterionRule,
@@ -216,8 +222,7 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     const found = looks.get(execution)!;
     return {
       organizationId, athleteId, behaviourKey: execution.behaviourKey ?? behaviourKey, executionId, protocolId, endedAt, adherence,
-      // One that may have been a lesson on this behaviour: the label step reads it as a lesson with no known start (F11).
-      startedAt: execution.behaviourKey === null ? null : startedAt,
+      startedAt, behaviourUnknown: execution.behaviourKey === null,
       look: found.state === 'no_look' ? null : found.look,
     };
   };
@@ -229,14 +234,10 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
     const { executionId } = execution;
     const found = looks.get(execution)!;
     if (found.state === 'no_look') return Object.freeze({ ...found, executionId });
-    // An execution naming no behaviour matters while it was open at any time from this lesson's start on; with no end it still is.
-    const alongside = record.executions.filter((other) => (
-      other.behaviourKey !== null || !(Date.parse(other.endedAt ?? '') < Date.parse(execution.startedAt ?? ''))
-    ));
     return Object.freeze({
       state: found.state, executionId, look: found.look,
       watch: watchLessonLabel({
-        ...scope, improvementDirection, policies, executionId, lessons: alongside.map(forLabel), asOf: reviewPoint,
+        ...scope, improvementDirection, policies, executionId, lessons: record.executions.map(forLabel), asOf: reviewPoint,
         readings, counting, savedTakeBacks: record.savedTakeBacks, visitDays: record.visitDays,
       }),
     });

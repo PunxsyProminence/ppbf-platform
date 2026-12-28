@@ -231,6 +231,38 @@ describe('the baseline window', () => {
     expect(relapse.look.evaluation.compared!.after.some((each) => each.sessionId === 'athlete-1/42')).toBe(false);
   });
 
+  test('nothing in such a session counts for the lesson: no transfer, no retention, no point (R3155-C01)', () => {
+    // Five sessions in the trained setting only, and one more, clear everywhere, with one chance dated a year early.
+    const days = [35, 38, 42, 49, 53];
+    const trained = days.flatMap((day) => session(day, 0)).filter((row) => row.task_context_key === 'context:mitts');
+    const over = { executions: [lesson({ review: at(53, '20:00:00') })], reviewPoint: dayEnd(54) };
+    const dated = (days_: number) => session(45, 0).map((row) => (row.episode_id === 'athlete-1/45/1' ? { ...row, observed_at: plus(String(row.observed_at), days_ * 24 * 60) } : row));
+    const base = [...PAIR, ...FAULTS, ...trained];
+    expect(blockersOf({ ...over, gymReadings: base })).toEqual(['NO_TRANSFER_EVIDENCE']);
+    const { look, watch } = looked({ ...over, gymReadings: [...base, ...dated(-365)] });
+    expect(look.evaluation).toMatchObject({ blockers: ['NO_TRANSFER_EVIDENCE'], transfer: { count: 0 }, retention: looked({ ...over, gymReadings: base }).look.evaluation.retention });
+    expect(watch).toMatchObject({ standing: 'no_label' });
+    // Rightly dated, it is the transfer.
+    expect(blockersOf({ ...over, gymReadings: [...base, ...dated(0)] })).toEqual([]);
+    // Nor for the watch, tonight.
+    const counting = watches.mock.calls.find(([input]) => input.readings.some((each) => each.observedAt < at(-300)))![0].counting.get('lesson-1')!;
+    expect([...counting].some((id) => id.startsWith('athlete-1/45/'))).toBe(false);
+  });
+
+  test('a failed capture places no session, before the window or after the lesson (R3155-C02)', () => {
+    // One clear session in the baseline is why there is no effect to see. It must not be possible to lose it.
+    const baseline = FAULTS.map((row) => (row.session_key === 'athlete-1/10' ? { ...row, polarity: 'counterexample' as const } : row));
+    const failed = (session_key: string, day: number) => ({ ...FAULTS[0], observation_id: `failed-${session_key}-${day}`, episode_id: `failed-${day}`, session_key, source_quality: 'failed' as const, observed_at: at(day) });
+    const whole = blockersOf({ gymReadings: [...PAIR, ...baseline, ...CLEAR] });
+    expect(whole).toContain('SCD_NO_EFFECT_DETECTED');
+    expect(blockersOf({ gymReadings: [...PAIR, ...baseline, failed('athlete-1/10', -300), ...CLEAR] })).toEqual(whole);
+    // A session begun before the window is left out, and a failed capture after the lesson does not bring it back in: its attempt would hold.
+    const across = session(-53, 6, { session_key: 'across' }, plus(at(-53, '00:00:00'), -3)).map((row) => ({ ...row, observation_id: `across-${row.observation_id}`, episode_id: `across-${row.episode_id}` }));
+    engineRuns.mockClear();
+    looked({ gymReadings: [...PAIR, ...across, failed('across', 40), ...FAULTS, ...CLEAR] });
+    expect(engineRuns.mock.calls.flatMap(([input]) => input.preObservations!).some((each) => each.sessionId === 'across')).toBe(false);
+  });
+
   test('a baseline session begun before the window stays out when only a reading after the look, or after tonight, reaches the lesson', () => {
     const moved = (chance: number, days: number) => (row: StoredBehaviourReading) => (
       row.episode_id === `athlete-1/10/${chance}` ? { ...row, observed_at: plus(String(row.observed_at), days * 24 * 60) } : row
@@ -368,6 +400,20 @@ describe('the lessons beside it', () => {
     expect(watchOf(unnamed({ startedAt: at(10), endedAt: at(32) }))).toMatchObject(ends);
     expect(watchOf(unnamed({ startedAt: at(10), endedAt: at(31) }))).toMatchObject({ standing: 'standing' });
     expect(watchOf(unnamed({ adherence: 'not_delivered' }))).toMatchObject({ standing: 'standing' });
+    // Asked of each lesson by itself (R3155-C03): one that ran on days 40 to 45 is nothing to a lesson begun on day 50, and
+    // still spoils the earlier lesson it overlapped as a demonstration for it.
+    const gymReadings = [...PAIR, ...FAULTS, ...CLEAR, ...[52, 56, 59, 63, 66].flatMap((day) => session(day, 0))];
+    const later = (...others: LessonExecution[]) => {
+      const { watch } = looked({ gymReadings, executions: [lesson(), second({ review: at(66, '20:00:00') }), ...others], reviewPoint: dayEnd(67) }, 'lesson-2');
+      if (watch.state !== 'watched') throw new Error(JSON.stringify(watch));
+      const { standings, notCounted } = watch.decision;
+      return { demonstrations: standings.find((each) => each.label === 'likely_worked')!.demonstrations, notCounted, ended: watch.watchEnded };
+    };
+    expect(later().demonstrations).toContain('lesson-1');
+    const overlapping = later(unnamed({ executionId: 'unnamed', startedAt: at(40), endedAt: at(45) }));
+    expect(overlapping.demonstrations).not.toContain('lesson-1');
+    expect(overlapping.notCounted).toContainEqual({ executionId: 'lesson-1', reasons: ['OTHER_LESSON_START_UNKNOWN'] });
+    expect(overlapping.ended).toBeNull();
     // It is no lesson on this behaviour itself.
     expect(judged({ executions: [lesson(), unnamed({})] }).map((each) => each.executionId)).toEqual(['lesson-1']);
   });

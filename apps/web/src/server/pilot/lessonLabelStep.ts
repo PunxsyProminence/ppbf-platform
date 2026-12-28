@@ -37,6 +37,11 @@ export interface LessonForLabel {
   readonly startedAt: string | null;
   readonly endedAt: string | null;
   readonly adherence: InterventionAdherence;
+  /**
+   * True when its protocol names no behaviour, so it may have been a lesson on this one (F11, #3005 comment 8149339760). While it
+   * was open at any time from another lesson's start on, that lesson reads it as one with no known start.
+   */
+  readonly behaviourUnknown?: boolean;
   /** Null until the engine has judged it, whatever the engine said. */
   readonly look: {
     /** The engine's result, with every tested limit the lesson is outside among its blockers (lessonTestedRange.ts). */
@@ -134,11 +139,20 @@ function closesAt(lesson: LessonForLabel): number {
   return Number.isNaN(closes) || lookOutOfDate(lesson) ? Number.POSITIVE_INFINITY : closes;
 }
 
+/**
+ * Whether nobody can say when another lesson began, as far as this one goes. Asked of each lesson by itself: an execution that
+ * names no behaviour and ended before this lesson began is nothing to it, and may still have overlapped an earlier one.
+ */
+function startUnknownTo(lesson: LessonForLabel, other: LessonForLabel): boolean {
+  if (other === lesson || other.adherence === 'not_delivered') return false;
+  return other.behaviourUnknown === true ? !(endOf(other) < timeOf(lesson.startedAt)) : Number.isNaN(timeOf(other.startedAt));
+}
+
 /** Call B: the other lessons open at any time from this one's start to its look. One recorded as not delivered is no lesson. */
 function openAlongside(lesson: LessonForLabel, lessons: readonly LessonForLabel[]): readonly LessonForLabel[] {
   const until = lesson.look ? lookOf(lesson) : Number.POSITIVE_INFINITY;
   return lessons.filter((other) => (
-    other !== lesson && other.adherence !== 'not_delivered'
+    other !== lesson && other.adherence !== 'not_delivered' && other.behaviourUnknown !== true
     && timeOf(other.startedAt) <= until && closesAt(other) > timeOf(lesson.startedAt)
   ));
 }
@@ -213,9 +227,7 @@ export function decideLessonLabel(input: LessonLabelInput): LessonLabelDecision 
     if (of.look.patternEstablishedWhenBegun !== true || !of.look.patternSnapshotId) reasons.push('PATTERN_NOT_STANDING');
     if (needs.staggered) {
       if (openAlongside(of, lessons).length > 0) reasons.push('OTHER_LESSON_OPEN');
-      if (lessons.some((other) => other !== of && other.adherence !== 'not_delivered' && Number.isNaN(timeOf(other.startedAt)))) {
-        reasons.push('OTHER_LESSON_START_UNKNOWN');
-      }
+      if (lessons.some((other) => startUnknownTo(of, other))) reasons.push('OTHER_LESSON_START_UNKNOWN');
     }
     const probe = needs.delayedProbe ? probeFailure(of, policies.labelRules.delayedProbe) : null;
     if (probe) reasons.push(probe);
@@ -405,8 +417,9 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const [begun, look, ended] = [timeOf(lesson.startedAt), lookOf(lesson), endOf(lesson)];
     // Call L: from when another lesson could be behind what is seen. An earlier one already closed at the look ends nothing.
     const takeOvers = lessons.filter((other) => other !== lesson && other.adherence !== 'not_delivered').map((other) => {
+      if (startUnknownTo(lesson, other)) return Number.NEGATIVE_INFINITY;
+      if (other.behaviourUnknown === true) return Number.POSITIVE_INFINITY;
       const start = timeOf(other.startedAt);
-      if (Number.isNaN(start)) return Number.NEGATIVE_INFINITY;
       if (start >= begun) return start;
       return closesAt(other) > look ? begun : Number.POSITIVE_INFINITY;
     });
