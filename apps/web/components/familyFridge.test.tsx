@@ -111,13 +111,14 @@ it('is worn by a device that asks to try it, and never by one that keeps the old
   expect(screen.queryByText('Your jobs this week')).toBeNull();
 });
 
-it('is what everybody sees only when the switch says so', async () => {
+it('is what everybody sees, on a device that never asked', async () => {
   await open('old');
   cleanup();
   window.localStorage.clear();
   await act(async () => { render(<ParentHub />); });
   await settle();
-  expect(screen.queryByText('Your jobs this week') !== null).toBe((LOOK_FOR_EVERYBODY.familyHome as Look) === 'new');
+  expect(LOOK_FOR_EVERYBODY.familyHome).toBe('new');
+  expect(note('Your jobs this week')).toBeInTheDocument();
 });
 
 describe.each([['every read answered', false], ['every read failed', true]])('with %s', (_what, failed) => {

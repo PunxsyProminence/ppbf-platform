@@ -83,6 +83,8 @@ test('the child selector and the tab row come before the summary tiles', async (
 });
 
 test('the Overview opens on Safety & Consent, after the tiles and before the digest and Quick Actions', async () => {
+  // The old drawing's order; the fridge's is familyFridge.test.tsx's.
+  window.localStorage.setItem('ppbf.look', 'old');
   await renderHub();
 
   const safety = screen.getByTestId('parent-safety-card');
