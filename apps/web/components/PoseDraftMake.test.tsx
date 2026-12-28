@@ -1,0 +1,275 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// ALGO-POSE-SLICE-5, 5-C: the organization admin's make form. It sends exactly the six things the route reads, the run
+// file as its text and nothing of it drawn or logged; it offers only the chosen athlete's released videos and the active
+// names; a refusal is shown as sent and holds nothing; any other answer asks the page to hold the video and read again.
+// Who sees the form is tested in the reader and on the page.
+
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import { ATTEMPT_CONTEXTS, TASK_CONSTRAINTS } from '@/src/server/pilot/behaviourObservations';
+
+// The lists are pinned to the server's module; its database and audit imports are not used here.
+jest.mock('@/src/server/pilot/db', () => ({}));
+jest.mock('@/src/server/pilot/audit', () => ({}));
+
+import PoseDraftMake, { CONTEXTS, TASKS, type MakeVideo } from './PoseDraftMake';
+
+const reply = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+const RUN_TEXT = '{"format":"ppbf-pose-run-1","synthetic":true,"marker":"RUN-FILE-CONTENT-7731"}';
+
+const athletes = [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }, { athlete_id: 'ath-2', full_name: 'Test Athlete Two' }];
+const video = (id: string, overrides: Partial<MakeVideo> = {}): MakeVideo => ({
+  video_session_id: id, title: `Clip ${id}`, file_name: `${id}.mp4`, athlete_id: 'ath-1', status: 'ready', ...overrides,
+});
+const VIDEOS = [video('vid-1'), video('vid-held', { status: 'uploaded' }), video('vid-2', { athlete_id: 'ath-2' }), video('vid-3', { title: '' })];
+
+let posts: Array<Record<string, unknown>>;
+let postAnswer: () => Response | Promise<Response>;
+let keysAnswer: () => Response;
+let keyReads: number;
+
+beforeEach(() => {
+  posts = [];
+  keyReads = 0;
+  postAnswer = () => reply({ ok: true, draft: { draftId: '6f1c2d3e-0000-4000-8000-000000000001', chances: 12 } }, 201);
+  keysAnswer = () => reply({ ok: true, keys: [
+    { behaviour_key: 'bk_jab', label: 'Jab return', status: 'active' },
+    { behaviour_key: 'bk_old', label: 'Old guard', status: 'retired' },
+  ] });
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/coach/behaviour-keys')) {
+      keyReads += 1;
+      return Promise.resolve(keysAnswer());
+    }
+    if (url.endsWith('/api/pilot/coach/behaviour-drafts') && init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Promise.resolve(postAnswer());
+    }
+    return Promise.resolve(reply({ ok: false, error: 'Not found' }, 404));
+  }) as unknown as typeof fetch;
+});
+
+function mount(videos: MakeVideo[] = VIDEOS) {
+  const onMade = jest.fn();
+  render(<PoseDraftMake athletes={athletes} videos={videos} onMade={onMade} />);
+  return { onMade };
+}
+const box = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
+const options = (label: string) => Array.from(box(label).options).map((option) => option.textContent);
+const makeButton = () => screen.getByRole('button', { name: 'Make the draft' }) as HTMLButtonElement;
+const settle = () => act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+function chooseFile(text = RUN_TEXT) {
+  fireEvent.change(screen.getByLabelText('Run file'), { target: { files: [new File([text], 'run.json', { type: 'application/json' })] } });
+}
+async function fillAll() {
+  await screen.findByRole('option', { name: 'Jab return' });
+  chooseFile();
+  fireEvent.change(box('Athlete'), { target: { value: 'ath-1' } });
+  fireEvent.change(box('Released video'), { target: { value: 'vid-1' } });
+  fireEvent.change(box('Behaviour'), { target: { value: 'bk_jab' } });
+  fireEvent.change(box('What they are doing'), { target: { value: 'film_study' } });
+  fireEvent.change(box('Task'), { target: { value: 'controlled' } });
+}
+
+describe('the form', () => {
+  test('a good make sends exactly the six things, the run file as its text, and asks the page to hold the video', async () => {
+    const { onMade } = mount();
+    await fillAll();
+    // jsdom's file input always reads '' here, so the clearing is seen at its setter.
+    const input = screen.getByLabelText('Run file') as HTMLInputElement;
+    const cleared = jest.fn();
+    Object.defineProperty(input, 'value', { configurable: true, get: () => '', set: cleared });
+    fireEvent.click(makeButton());
+    expect(await screen.findByText('The draft was made, with 12 chances.')).toBeTruthy();
+    expect(posts).toEqual([{
+      runFile: RUN_TEXT, athleteId: 'ath-1', videoSessionId: 'vid-1', behaviourKey: 'bk_jab', attemptContext: 'film_study', taskConstraint: 'controlled',
+    }]);
+    expect(onMade.mock.calls).toEqual([['vid-1']]);
+    expect(cleared).toHaveBeenCalledWith('');
+    expect(box('Released video').value).toBe('');
+    expect(makeButton().disabled).toBe(true);
+  });
+
+  test('the run file is never drawn or logged', async () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => jest.spyOn(console, level).mockImplementation(() => undefined));
+    mount();
+    await fillAll();
+    expect(document.body.textContent).not.toContain('RUN-FILE-CONTENT');
+    fireEvent.click(makeButton());
+    await screen.findByText('The draft was made, with 12 chances.');
+    expect(document.body.textContent).not.toContain('RUN-FILE-CONTENT');
+    for (const log of logs) {
+      expect(JSON.stringify(log.mock.calls)).not.toContain('RUN-FILE-CONTENT');
+      log.mockRestore();
+    }
+  });
+
+  test('only the chosen athlete\'s released videos are offered, and a new athlete clears the video', async () => {
+    mount();
+    await screen.findByRole('option', { name: 'Jab return' });
+    expect(options('Released video')).toEqual(['Choose']);
+    fireEvent.change(box('Athlete'), { target: { value: 'ath-1' } });
+    expect(options('Released video')).toEqual(['Choose', 'Clip vid-1', 'vid-3.mp4']);
+    fireEvent.change(box('Released video'), { target: { value: 'vid-1' } });
+    fireEvent.change(box('Athlete'), { target: { value: 'ath-2' } });
+    expect(box('Released video').value).toBe('');
+    expect(options('Released video')).toEqual(['Choose', 'Clip vid-2']);
+    fireEvent.change(box('Athlete'), { target: { value: 'ath-1' } });
+    expect(box('Released video').value).toBe('');
+  });
+
+  test('an athlete with no released video here says so', async () => {
+    mount([video('vid-held', { status: 'uploaded' })]);
+    await screen.findByRole('option', { name: 'Jab return' });
+    fireEvent.change(box('Athlete'), { target: { value: 'ath-1' } });
+    expect(screen.getByText('No released video of this athlete is in the library on this page.')).toBeTruthy();
+  });
+
+  test('only active behaviour names are offered', async () => {
+    mount();
+    await screen.findByRole('option', { name: 'Jab return' });
+    expect(options('Behaviour')).toEqual(['Choose', 'Jab return']);
+  });
+
+  test('the two lists are the window\'s, and the server\'s', () => {
+    expect(CONTEXTS.map((item) => item.value)).toEqual([...ATTEMPT_CONTEXTS]);
+    expect(TASKS.map((item) => item.value)).toEqual([...TASK_CONSTRAINTS]);
+  });
+
+  test.each([
+    ['the run file', () => fireEvent.change(screen.getByLabelText('Run file'), { target: { files: [] } })],
+    ['the athlete', () => fireEvent.change(box('Athlete'), { target: { value: '' } })],
+    ['the video', () => fireEvent.change(box('Released video'), { target: { value: '' } })],
+    ['the behaviour', () => fireEvent.change(box('Behaviour'), { target: { value: '' } })],
+    ['what they are doing', () => fireEvent.change(box('What they are doing'), { target: { value: '' } })],
+    ['the task', () => fireEvent.change(box('Task'), { target: { value: '' } })],
+  ])('without %s, Make the draft is held and sends nothing', async (_name, undo) => {
+    mount();
+    await fillAll();
+    expect(makeButton().disabled).toBe(false);
+    undo();
+    expect(makeButton().disabled).toBe(true);
+    fireEvent.click(makeButton());
+    await settle();
+    expect(posts).toHaveLength(0);
+  });
+
+  test('a video that leaves the library holds the button', async () => {
+    const onMade = jest.fn();
+    const { rerender } = render(<PoseDraftMake athletes={athletes} videos={VIDEOS} onMade={onMade} />);
+    await fillAll();
+    rerender(<PoseDraftMake athletes={athletes} videos={[video('vid-3')]} onMade={onMade} />);
+    expect(makeButton().disabled).toBe(true);
+  });
+
+  test('two presses in one frame send one make', async () => {
+    let answer!: (response: Response) => void;
+    postAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });
+    mount();
+    await fillAll();
+    const make = makeButton();
+    act(() => { make.click(); make.click(); });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(makeButton().disabled).toBe(true);
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).disabled).toBe(true);
+    await act(async () => { answer(reply({ ok: true, draft: { chances: 3 } }, 201)); });
+    await settle();
+    expect(posts).toHaveLength(1);
+  });
+});
+
+describe('answers', () => {
+  test.each([
+    [400, 'That behaviour name is not on the active list.'],
+    [403, 'Pose drafts are not open here.'],
+    [403, 'Only an organization admin of this gym can make or withdraw a draft.'],
+    [409, 'This clip already has a draft for that behaviour.'],
+    [413, 'Unsupported upload: the request is larger than 1,048,576 bytes. Send fewer files at a time.'],
+    [422, 'The run file does not say synthetic.'],
+  ])('a %i refusal is shown as sent, holds nothing, and keeps the form', async (status, words) => {
+    postAnswer = () => reply({ ok: false, error: words }, status);
+    const { onMade } = mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(onMade).not.toHaveBeenCalled();
+    expect(box('Released video').value).toBe('vid-1');
+    expect(makeButton().disabled).toBe(false);
+  });
+
+  test('a refusal with no words names the status', async () => {
+    postAnswer = () => reply({}, 409);
+    const { onMade } = mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    expect(await screen.findByText('The server answered 409.')).toBeTruthy();
+    expect(onMade).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a fault', () => reply({ error: 'Internal server error' }, 500)],
+    ['a 503', () => reply({ error: 'The database is not available.' }, 503)],
+    ['no answer', () => Promise.reject(new Error('offline'))],
+  ])('after %s it is not known whether a draft was made: the page holds the video and reads again', async (_name, answer) => {
+    postAnswer = answer;
+    const { onMade } = mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    expect(await screen.findByText('It is not known whether the draft was made.')).toBeTruthy();
+    expect(onMade.mock.calls).toEqual([['vid-1']]);
+    expect(makeButton().disabled).toBe(false);
+  });
+
+  test('a good make whose answer has no count still says it was made', async () => {
+    postAnswer = () => reply({ ok: true }, 201);
+    const { onMade } = mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    expect(await screen.findByText('The draft was made.')).toBeTruthy();
+    expect(onMade).toHaveBeenCalledTimes(1);
+  });
+
+  test('a run file that cannot be read sends nothing and holds nothing', async () => {
+    const read = jest.spyOn(FileReader.prototype, 'readAsText').mockImplementation(function (this: FileReader) {
+      setTimeout(() => this.onerror?.(new ProgressEvent('error') as ProgressEvent<FileReader>), 0);
+    });
+    const { onMade } = mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    expect(await screen.findByText('The run file could not be read, so nothing was sent.')).toBeTruthy();
+    expect(posts).toHaveLength(0);
+    expect(onMade).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+
+  test('names that could not be read say so, offer no behaviour, and can be read again', async () => {
+    keysAnswer = () => reply({ error: 'Internal server error' }, 500);
+    mount();
+    expect(await screen.findByText('The behaviour names could not be read.')).toBeTruthy();
+    expect(screen.queryByLabelText('Behaviour')).toBeNull();
+    keysAnswer = () => reply({ ok: true, keys: [{ behaviour_key: 'bk_jab', label: 'Jab return', status: 'active' }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Read the behaviour names again' }));
+    expect(await screen.findByRole('option', { name: 'Jab return' })).toBeTruthy();
+    expect(keyReads).toBe(2);
+    expect(screen.queryByText('The behaviour names could not be read.')).toBeNull();
+  });
+});
+
+describe('floors', () => {
+  test('every button is the tap floor, every line and label the body size', async () => {
+    keysAnswer = () => reply({ error: 'Internal server error' }, 500);
+    postAnswer = () => reply({ ok: false, error: 'Pose drafts are not open here.' }, 403);
+    mount([video('vid-held', { status: 'uploaded' })]);
+    await screen.findByText('The behaviour names could not be read.');
+    chooseFile();
+    fireEvent.change(box('Athlete'), { target: { value: 'ath-1' } });
+    for (const each of screen.getAllByRole('button')) expect(each.className).toContain('btn--tap');
+    for (const each of document.querySelectorAll('p')) expect(each.className).toContain('t-body');
+    for (const each of document.querySelectorAll('label')) expect(each.className).toContain('t-label');
+    expect(document.querySelectorAll('p').length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -590,3 +590,130 @@ describe('the reviews\' cases', () => {
     expect(draftReads('d1')).toBe(1);
   });
 });
+
+// 5-C: Withdraw and the make form, for the organization admin alone (the page decides; the server too).
+describe('5-C: withdraw and the make form', () => {
+  function mountAdmin(list: Exclude<PoseDraftList, { kind: 'not_here' }> = { kind: 'list', drafts: [row('d1')] }, make: React.ReactNode = null) {
+    const onChanged = jest.fn();
+    render(<PoseDraftReader list={list} athleteName={(id) => roster[id] ?? null} onChanged={onChanged} clipRefusal={async () => 'Refused.'} mayWithdraw make={make} />);
+    return { onChanged };
+  }
+  const group = () => screen.getByRole('group', { name: 'Withdraw this draft' });
+
+  test('Withdraw is offered only when the page says so, and only on an open row of an athlete in reach', async () => {
+    const drafts = [row('d1'), row('d2', { state: 'closed' }), row('d3', { state: 'stopped' }), row('d4', { athleteId: null })];
+    const { unmount } = render(<PoseDraftReader list={{ kind: 'list', drafts }} athleteName={() => null} onChanged={jest.fn()} clipRefusal={jest.fn()} />);
+    noButton('Withdraw this draft');
+    unmount();
+    mountAdmin({ kind: 'list', drafts });
+    await screen.findAllByText(/Jab return/);
+    const offered = screen.getAllByRole('button', { name: 'Withdraw this draft' });
+    expect(offered).toHaveLength(1);
+    expect(offered[0]!.closest('li')!.textContent).toContain('· open');
+    expect(offered[0]!.closest('li')!.textContent).toContain('Open');
+  });
+
+  test('Withdraw asks first, names the draft, and Keep it sends nothing', async () => {
+    const { onChanged } = mountAdmin();
+    await screen.findByText(/Jab return/);
+    fireEvent.click(button('Withdraw this draft'));
+    expect(within(group()).getByText('Test Athlete One · Jab return · filmed July 30, 2026')).toBeTruthy();
+    expect(patches()).toHaveLength(0);
+    for (const each of within(group()).getAllByRole('button')) expect(each.className).toContain('btn--tap');
+    for (const each of group().querySelectorAll('p')) expect(each.className).toContain('t-body');
+    expect(group().querySelectorAll('p')).toHaveLength(2);
+    fireEvent.click(button('Keep it'));
+    await settle();
+    expect(screen.queryByRole('group', { name: 'Withdraw this draft' })).toBeNull();
+    expect(patches()).toHaveLength(0);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  test('Withdraw it sends exactly one withdraw for that draft, says so, and asks the page to read again', async () => {
+    patchAnswer = () => reply({ ok: true });
+    const { onChanged } = mountAdmin({ kind: 'list', drafts: [row('d0'), row('d1')] });
+    await screen.findAllByText(/Jab return/);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Withdraw this draft' })[1]!);
+    fireEvent.click(button('Withdraw it'));
+    expect(await screen.findByText('The draft was withdrawn.')).toBeTruthy();
+    expect(patches()).toEqual([{ action: 'withdraw' }]);
+    expect(calls.filter((call) => call.init?.method === 'PATCH').map((call) => call.url)).toEqual([expect.stringMatching(/\/behaviour-drafts\/d1$/)]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('group', { name: 'Withdraw this draft' })).toBeNull();
+  });
+
+  test.each([
+    ['a refusal', () => reply({ ok: false, error: 'That draft is closed, so it cannot be withdrawn.' }, 409), 'That draft is closed, so it cannot be withdrawn.'],
+    ['a refusal of the role', () => reply({ ok: false, error: 'Only an organization admin of this gym can make or withdraw a draft.' }, 403), 'Only an organization admin of this gym can make or withdraw a draft.'],
+    ['no answer', () => Promise.reject(new Error('offline')), 'It is not known whether the draft was withdrawn.'],
+  ])('after %s the words are shown and the page reads again', async (_name, answer, words) => {
+    patchAnswer = answer;
+    const { onChanged } = mountAdmin();
+    await screen.findByText(/Jab return/);
+    fireEvent.click(button('Withdraw this draft'));
+    fireEvent.click(button('Withdraw it'));
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  test('withdrawing the draft open in the panel reads it back, and it takes no more answers', async () => {
+    patchAnswer = () => reply({ ok: true });
+    mountAdmin();
+    await openAndLoad();
+    const before = draftReads('d1');
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { state: 'withdrawn' }) });
+    fireEvent.click(button('Withdraw this draft'));
+    fireEvent.click(button('Withdraw it'));
+    expect(await screen.findByText('This draft was withdrawn.')).toBeTruthy();
+    expect(draftReads('d1')).toBe(before + 1);
+    noButton('Shown');
+    noButton(/Not shown/);
+  });
+
+  test('while a withdraw is out every change is held, and a tap pressed in the same frame is not sent', async () => {
+    const held = later();
+    patchAnswer = () => held.promise;
+    mountAdmin();
+    await openAndLoad();
+    fireEvent.click(button('Withdraw this draft'));
+    await act(async () => { fireEvent.click(button('Withdraw it')); fireEvent.click(button('Shown')); });
+    expect(patches()).toEqual([{ action: 'withdraw' }]);
+    for (const name of ['Shown', 'Withdraw this draft', 'Withdraw it', 'Keep it', 'Close this draft', 'Open']) {
+      expect(screen.getAllByRole('button', { name }).every((each) => (each as HTMLButtonElement).disabled)).toBe(true);
+    }
+    await act(async () => { held.answer(reply({ ok: true })); });
+    await settle();
+    expect(patches()).toEqual([{ action: 'withdraw' }]);
+  });
+
+  test('Withdraw it pressed twice in one frame sends one withdraw', async () => {
+    patchAnswer = () => later().promise;
+    mountAdmin();
+    await screen.findByText(/Jab return/);
+    fireEvent.click(button('Withdraw this draft'));
+    const send = button('Withdraw it');
+    await act(async () => { send.click(); send.click(); });
+    expect(patches()).toEqual([{ action: 'withdraw' }]);
+  });
+
+  test('a withdraw pressed in the same frame as a tap is not sent', async () => {
+    patchAnswer = () => later().promise;
+    mountAdmin();
+    await openAndLoad();
+    fireEvent.click(button('Withdraw this draft'));
+    await act(async () => { fireEvent.click(button('Shown')); fireEvent.click(button('Withdraw it')); });
+    expect(patches()).toEqual([{ action: 'tap', chance: 1, polarity: 'occurrence' }]);
+  });
+
+  test('the make form is drawn inside the kiosk section after a list read, and never on a refused or unreadable list', () => {
+    const form = <p className="t-body" data-testid="make-form">The form</p>;
+    const { unmount } = render(<PoseDraftReader list={{ kind: 'list', drafts: [] }} athleteName={() => null} onChanged={jest.fn()} clipRefusal={jest.fn()} make={form} />);
+    expect(screen.getByTestId('make-form').closest('section')!.getAttribute('data-surface')).toBe('kiosk');
+    unmount();
+    for (const list of [{ kind: 'refused', words: 'Only staff of this gym can use a draft.' }, { kind: 'unreadable' }] as const) {
+      const each = render(<PoseDraftReader list={list} athleteName={() => null} onChanged={jest.fn()} clipRefusal={jest.fn()} make={form} />);
+      expect(screen.queryByTestId('make-form')).toBeNull();
+      each.unmount();
+    }
+  });
+});

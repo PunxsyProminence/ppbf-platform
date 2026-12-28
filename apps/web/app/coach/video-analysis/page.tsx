@@ -11,6 +11,7 @@ import ClipTagsPanel from '@/components/ClipTagsPanel';
 import TaggedClipsList from '@/components/TaggedClipsList';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import PoseDraftMake from '@/components/PoseDraftMake';
 import PoseDraftReader, { type PoseDraftList, type PoseDraftRow } from '@/components/PoseDraftReader';
 import { beginOlderRead, endOlderRead, findAddedRow, useFocusAfterOlder, type OlderGuard } from '@/src/lib/showOlderFocus';
 
@@ -500,6 +501,16 @@ export default function CoachVideoAnalysisPage() {
       if (released) loadProposals();
     })();
   };
+
+  // 5-C: a draft made, or one that may have been, holds its video at once. A list read that settles lets go of the key,
+  // which no list shows open, once its own draft read holds the video by the draft's id.
+  const madeHolds = useRef(0);
+  const holdMade = (videoSessionId: string) => {
+    madeHolds.current += 1;
+    setHeld({ ...heldRef.current, [`made-${madeHolds.current}`]: videoSessionId });
+    loadPoseDrafts();
+  };
+  const draftAdmin = session.role === 'organization_admin';
 
   // One chain per video: the timer lives here so a new request replaces it and
   // leaving the page ends it.
@@ -1395,6 +1406,8 @@ export default function CoachVideoAnalysisPage() {
             athleteName={(athleteId) => athletes.find((athlete) => athlete.athlete_id === athleteId)?.full_name ?? null}
             onChanged={loadPoseDrafts}
             clipRefusal={openVideoRefusal}
+            mayWithdraw={draftAdmin}
+            make={draftAdmin ? <PoseDraftMake athletes={athletes} videos={videos} onMade={holdMade} /> : null}
           />
         ) : null}
 

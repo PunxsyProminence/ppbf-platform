@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
@@ -11,6 +11,7 @@ import { formatGymDay } from '@/src/lib/gymTime';
 // Once closed, it compares, chance by chance. AI drafts, coaches decide. The list is the page's read (which also holds
 // back the Film Study notes on every open draft's video); on any change this asks the page to read it again. Shown and
 // Not shown differ by word and icon, not colour. Every control is .btn--tap, the two answers twice it. Wording PROPOSED.
+// 5-C: for the organization admin alone (the page decides, the server too), the make form and Withdraw, with a confirm.
 
 export interface PoseDraftRow {
   draftId: string; athleteId: string | null; behaviourKey: string; filmedOn: string;
@@ -35,7 +36,7 @@ interface Panel {
   /** The chance shown, by index; chances.length is the end. */
   at: number;
 }
-type Closing = { draftId: string; ask: 'confirm' | 'one_reader'; words: string };
+type Closing = { draftId: string; ask: 'confirm' | 'one_reader' | 'withdraw'; words: string };
 
 const DRAFTS = '/api/pilot/coach/behaviour-drafts';
 const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
@@ -56,7 +57,7 @@ function Retry({ words, label, onClick }: { words: string; label: string; onClic
   return <div><p className={TEXT}>{words}</p><button type="button" className={`${BUTTON} mt-[var(--s2)]`} onClick={onClick}>{label}</button></div>;
 }
 
-export default function PoseDraftReader({ list, athleteName, onChanged, clipRefusal }: {
+export default function PoseDraftReader({ list, athleteName, onChanged, clipRefusal, mayWithdraw = false, make = null }: {
   list: Exclude<PoseDraftList, { kind: 'not_here' }>;
   /** The roster's name for an athlete, or null: never a raw id. */
   athleteName: (athleteId: string) => string | null;
@@ -64,6 +65,10 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   onChanged: () => void;
   /** The page's own words for a refused playback read. */
   clipRefusal: (response: Response) => Promise<string>;
+  /** Withdraw on an open row: the page passes true only for the organization admin. */
+  mayWithdraw?: boolean;
+  /** The make form, drawn only after a list read that succeeded. */
+  make?: ReactNode;
 }) {
   const headingId = useId();
   const [names, setNames] = useState<Record<string, string> | 'failed' | null>(null);
@@ -223,6 +228,28 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
   };
 
+  // Withdraw takes the draft away and frees its clip; the server allows it only before the first tap.
+  const withdraw = async () => {
+    if (!closing || closingNow.current || tapping.current) return;
+    const { draftId } = closing;
+    const mine = opening.current;
+    closingNow.current = true;
+    setBusy(true);
+    try {
+      const res = await patch(draftId, { action: 'withdraw' });
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      setMessage(res.ok ? 'The draft was withdrawn.' : wordsOf(body, res.status));
+    } catch {
+      setMessage('It is not known whether the draft was withdrawn.');
+    } finally {
+      setClosing(null);
+      closingNow.current = false;
+      setBusy(false);
+    }
+    onChanged();
+    if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
+  };
+
   const play = (from: number, to: number | null) => {
     const element = video.current;
     if (!element) return;
@@ -262,12 +289,27 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
               {row.athleteId === null ? closeButton(row.draftId) : (
                 <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy} onClick={() => void open(row.draftId)}>Open</button>
               )}
+              {mayWithdraw && row.athleteId !== null && row.state === 'open' ? (
+                <button type="button" className={`${BUTTON} mt-[var(--s2)] ml-[var(--s2)]`} disabled={busy}
+                  onClick={() => setClosing({ draftId: row.draftId, ask: 'withdraw', words: '' })}>
+                  Withdraw this draft
+                </button>
+              ) : null}
             </li>
           ))}
         </ul>
       ) : null}
       {message ? <p role="status" className={TEXT}>{message}</p> : null}
-      {closing ? (
+      {closing?.ask === 'withdraw' ? (
+        <div role="group" aria-label="Withdraw this draft" className="mt-[var(--s3)]">
+          {closingRow ? <p className="t-body">{describe(closingRow)}</p> : null}
+          <p className="t-body">Withdrawing takes this draft away for every coach and frees its clip. It can be done only before anyone has tapped it.</p>
+          <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
+            <button type="button" className={BUTTON} disabled={busy} onClick={() => void withdraw()}>Withdraw it</button>
+            <button type="button" className={BUTTON} disabled={busy} onClick={() => setClosing(null)}>Keep it</button>
+          </div>
+        </div>
+      ) : closing ? (
         <div role="group" aria-label="Close this draft" className="mt-[var(--s3)]">
           {closingRow ? <p className="t-body">{describe(closingRow)}</p> : null}
           <p className="t-body">{closing.ask === 'one_reader' ? closing.words : 'Closing ends this draft for every coach, and no one can tap it again.'}</p>
@@ -383,6 +425,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           ) : null}
         </div>
       ) : null}
+      {list.kind === 'list' ? make : null}
     </section>
   );
 }

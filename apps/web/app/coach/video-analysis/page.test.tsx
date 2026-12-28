@@ -82,6 +82,8 @@ function mockFetch(options: {
   poseDrafts?: (url: string, init?: RequestInit) => Response | Promise<Response>;
   /** GET proposals, when a test needs to hold its answer back. Unset, `proposals` answers. */
   proposalsGet?: () => Response | Promise<Response>;
+  /** GET /api/pilot/coach/behaviour-keys. Unset, it falls through to the default. */
+  behaviourKeys?: () => Response;
 }) {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -147,6 +149,7 @@ function mockFetch(options: {
     if (url.includes('/api/pilot/shadow/film-study/validation') && options.validation) {
       return options.validation();
     }
+    if (url.includes('/api/pilot/coach/behaviour-keys') && options.behaviourKeys) return options.behaviourKeys();
     if (url.includes('/api/pilot/coach/behaviour-drafts')) {
       return options.poseDrafts
         ? options.poseDrafts(url, init)
@@ -2301,5 +2304,148 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     const page = readFileSync(require.resolve('./page.tsx'), 'utf8');
     expect(server).toContain(`const NOT_OPEN = '${NOT_OPEN}';`);
     expect(page).toContain(`const POSE_DRAFTS_NOT_OPEN = '${NOT_OPEN}';`);
+  });
+
+  // 5-C: the make form and Withdraw, for a session whose role is exactly organization_admin; the server decides.
+  describe('5-C: make and withdraw, for the organization admin alone', () => {
+    const KEYS = () => reply({ ok: true, keys: [{ behaviour_key: 'jab-return', label: 'Jab return', status: 'active' }] });
+    const LIBRARY = () => [video({ video_session_id: 'vid-x', title: 'Clip X', status: 'ready' })];
+    const ROSTER = () => [{ athlete_id: 'ath-1', full_name: 'Roster Athlete One' }];
+    const makeForm = () => screen.queryByRole('group', { name: 'Make a pose draft' });
+    const listReads = () => (global.fetch as unknown as jest.Mock).mock.calls
+      .filter(([url, init]) => String(url).endsWith('/api/pilot/coach/behaviour-drafts') && !(init as RequestInit | undefined)?.method).length;
+    // POST answers the make, PATCH the withdraw; any other call goes to the list and draft reads.
+    function routes(reads: ReturnType<typeof drafts>, post: () => Response | Promise<Response>, onPatch: () => Response = () => reply({ ok: true })) {
+      return (url: string, init?: RequestInit) => (init?.method === 'POST' ? post() : init?.method === 'PATCH' ? onPatch() : reads(url));
+    }
+    async function makeDraft() {
+      const form = within(await screen.findByRole('group', { name: 'Make a pose draft' }));
+      await form.findByRole('option', { name: 'Jab return' });
+      await form.findByRole('option', { name: 'Roster Athlete One' });
+      fireEvent.change(form.getByLabelText('Run file'), { target: { files: [new File(['{"synthetic":true}'], 'run.json', { type: 'application/json' })] } });
+      fireEvent.change(form.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+      await form.findByRole('option', { name: 'Clip X' });
+      fireEvent.change(form.getByLabelText('Released video'), { target: { value: 'vid-x' } });
+      fireEvent.change(form.getByLabelText('Behaviour'), { target: { value: 'jab-return' } });
+      fireEvent.change(form.getByLabelText('What they are doing'), { target: { value: 'film_study' } });
+      fireEvent.change(form.getByLabelText('Task'), { target: { value: 'controlled' } });
+      fireEvent.click(form.getByRole('button', { name: 'Make the draft' }));
+    }
+
+    test.each([
+      ['a coach', 'coach', false],
+      ['the old admin name', 'admin', false],
+      ['an organization admin', 'organization_admin', true],
+    ])('on a list, %s gets the form and Withdraw: %s', async (_name, role, shown) => {
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role, behaviourKeys: KEYS,
+        poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-y') }),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      const reader = await screen.findByRole('region', { name: 'Pose drafts' });
+      await within(reader).findByText(/ · open$/);
+      expect(Boolean(makeForm())).toBe(shown);
+      expect(within(reader).queryAllByRole('button', { name: 'Withdraw this draft' })).toHaveLength(shown ? 1 : 0);
+    });
+
+    test.each([
+      ['a 403 list', reply({ ok: false, error: 'Only staff of this gym can use a draft.' }, 403), true],
+      ['a list it could not read', reply({ error: 'Internal server error' }, 500), true],
+      ['lock 1', reply({ ok: false, error: NOT_OPEN }, 403), false],
+    ])('after %s an organization admin gets no form', async (_name, answer, readerShown) => {
+      global.fetch = mockFetch({ videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS, poseDrafts: drafts([answer]) }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      await settle();
+      expect(Boolean(screen.queryByRole('region', { name: 'Pose drafts' }))).toBe(readerShown);
+      expect(makeForm()).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Withdraw this draft' })).toBeNull();
+    });
+
+    test('a good make holds its video\'s notes at once, and its own draft read keeps them held', async () => {
+      const reread = later();
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list(), reread.promise], { d9: readOf('vid-x') }), () => reply({ ok: true, draft: { draftId: 'd9', chances: 3 } }, 201)),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      const before = { lists: listReads(), notes: proposalReads() };
+      await makeDraft();
+      await screen.findByText('The draft was made, with 3 chances.');
+      expect(drawn('x')).toBe(false);
+      expect(drawn('z')).toBe(true);
+      expect(listReads()).toBe(before.lists + 1);
+      await act(async () => { reread.answer(list(row('d9'))); });
+      await settle();
+      expect(draftReads('d9')).toBe(1);
+      expect(proposalReads()).toBeGreaterThan(before.notes);
+      await screen.findByText('Note z');
+      expect(drawn('x')).toBe(false);
+    });
+
+    test('a make whose answer is lost holds the video until a list read that settles shows no such draft', async () => {
+      const reread = later();
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list(), reread.promise]), () => Promise.reject(new Error('offline'))),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      await makeDraft();
+      await screen.findByText('It is not known whether the draft was made.');
+      expect(drawn('x')).toBe(false);
+      await act(async () => { reread.answer(list()); });
+      await screen.findByText('Note x');
+    });
+
+    test('after a good make, a list re-read that fails keeps the video held', async () => {
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list(), reply({ error: 'Internal server error' }, 500)]), () => reply({ ok: true, draft: { draftId: 'd9', chances: 3 } }, 201)),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      await makeDraft();
+      await screen.findByText('Pose drafts could not be read.');
+      await settle();
+      expect(drawn('x')).toBe(false);
+      expect(drawn('z')).toBe(true);
+    });
+
+    test('a refused make holds nothing and reads nothing again', async () => {
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: routes(drafts([list()]), () => reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409)),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note x');
+      const lists = listReads();
+      await makeDraft();
+      await screen.findByText('This clip already has a draft for that behaviour.');
+      await settle();
+      expect(drawn('x')).toBe(true);
+      expect(listReads()).toBe(lists);
+    });
+
+    test('withdrawing the open draft brings its note back once a list read shows it gone', async () => {
+      let withdrawn = false;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'PATCH') { withdrawn = true; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d1')) return readOf('vid-x')();
+          return withdrawn ? list() : list(row('d1'));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await screen.findByText('Note z');
+      expect(drawn('x')).toBe(false);
+      fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await screen.findByText('Note x');
+      expect(lines(HELD)).toBe(0);
+    });
   });
 });
