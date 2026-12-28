@@ -296,6 +296,10 @@ describe('calls E and F: the delayed probe', () => {
     }
   });
 
+  test('an end at the very moment of the start is an end', () => {
+    expect(decide([{ ...THREE[0], endedAt: at(40) }, THREE[1]]).label).toBe('likely_worked');
+  });
+
   test('a lesson with no usable end is still being delivered, so no session is a delayed check on it', () => {
     for (const two of [lesson('two', { start: 60, end: null }), { ...THREE[1], endedAt: 'not a time' }, { ...THREE[1], endedAt: at(59) }]) {
       const result = decide([THREE[0], two]);
@@ -786,6 +790,50 @@ describe('watching a label', () => {
     expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'] });
     expect(ask({ readings: [{ ...pre[0], athleteId: 'athlete-2' }] })).toEqual({ state: 'refused', reasons: ['RECORD_OUT_OF_SCOPE'] });
     for (const asOf of [at(51), 'not a time']) expect(ask({ asOf })).toEqual({ state: 'refused', reasons: ['TIME_NOT_AFTER_LOOK'] });
+  });
+
+  describe('call C: an earlier lesson behind the label is watched by the same rules', () => {
+    // Lesson one ends its watch when two starts, on day 80. Two's baseline faults do not count for one here.
+    const TWO: Made = { start: 80 };
+    function relapsed(readings: readonly BehaviourObservation[], others: readonly LessonForLabel[] = [], made = MADE, over = {}) {
+      const [first, second] = [readingsOf('one', made), readingsOf('two', TWO)];
+      const forOne = [...first.pre, ...first.post, ...readings];
+      const all = [...forOne, ...second.pre, ...second.post];
+      const result = watch([], {
+        executionId: 'two', lessons: [lesson('one', made), ...others, lesson('two', TWO)], readings: all, asOf: at(93),
+        counting: countAll(all).set('one', new Set(forOne.map((reading) => reading.observationId))), ...over,
+      });
+      expect(result.decision.behind.map((each) => each.executionId)).toEqual(['one', 'two']);
+      return result.relapsed;
+    }
+    const middle = (over: Partial<LessonForLabel> = {}, start = 54) => lesson('middle', { start, protocolId: 'protocol-2' }, over);
+
+    test('three faults back inside its range are a relapse; a session better than its range is not', () => {
+      expect(relapsed([])).toEqual([]);
+      expect(relapsed(inOrder(60, [1, 1, 1, 0]))).toEqual(['one']);
+      const extra = { ...inOrder(60, [0])[0], observationId: 'later-60-x', observedAt: at(60, 1) };
+      expect(relapsed([...inOrder(60, [1, 1, 1, 0]), extra])).toEqual([]);
+    });
+
+    test('another lesson ends its watch, an undelivered one does not', () => {
+      expect(relapsed(later(60, 4), [middle()])).toEqual([]);
+      expect(relapsed(later(60, 4), [middle({ adherence: 'not_delivered' })])).toEqual(['one']);
+    });
+
+    test('one already open at its look, or with no known start, ends it from the start, under a bar without staggering', () => {
+      const rule = { demonstrations: 2, staggered: false, delayedProbe: false };
+      const loose = { policies: { ...policies, labelRules: { ...policies.labelRules, labels: { ...policies.labelRules.labels, likely_worked: rule } } } };
+      expect(relapsed(later(60, 4), [], MADE, loose)).toEqual(['one']);
+      expect(relapsed(later(60, 4), [middle({ look: null }, 30)], MADE, loose)).toEqual([]);
+      expect(relapsed(later(60, 4), [middle({ look: null, startedAt: null })], MADE, loose)).toEqual([]);
+    });
+
+    test('the effect rule failing at its week 4 follow-up is a relapse too', () => {
+      const flat: Made = { start: 40, before: Array(8).fill(2) };
+      const apart = [56, 60, 64, 67, 70].flatMap((day) => inOrder(day, [0, 1, 1, 0]));
+      expect(relapsed(apart, [], flat)).toEqual(['one']);
+      expect(relapsed(apart.slice(0, -4), [], flat)).toEqual([]);
+    });
   });
 
   test('it refuses when what the look compared is missing, revised or no longer counts, so a label nobody can check never reads as standing', () => {
