@@ -362,7 +362,7 @@ describe('nobody but the athlete writes a goal', () => {
   test('CONTROL: the athlete still writes their own SMART goal', async () => {
     mockPrincipal.mockResolvedValue(as('athlete', { athleteId: 'ath-a' }));
     (getGoalById as jest.Mock).mockResolvedValue(null);
-    (upsertGoal as jest.Mock).mockResolvedValue(undefined);
+    (upsertGoal as jest.Mock).mockResolvedValue({ goalId: 'g-new', replayed: false });
     const response = await postGoal(send('/api/pilot/goals', 'POST', smartPayload));
     expect(response.status).toBe(200);
     expect(upsertGoal).toHaveBeenCalledTimes(1);

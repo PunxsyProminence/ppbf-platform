@@ -325,7 +325,7 @@ afterAll(async () => {
   });
   // Only this suite's own directory, named for this process. Other leaked
   // directories belong to other runs and are not this suite's to remove.
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
 describe('the runner gates on outcomes, not on having executed', () => {

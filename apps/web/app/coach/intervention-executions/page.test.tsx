@@ -9,11 +9,12 @@
 // actual exposure -- the page offers no percentage and no difficulty field;
 // and the deviations text travels with the close.
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 
 import { PASSBOOK_PAGE, THE_WORK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { gymDateTimeBox } from '@/components/InterventionStartFields';
 import InterventionExecutionsPage from './page';
 
 jest.mock('@/components/RoleSessionGate', () => ({
@@ -1385,4 +1386,263 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     expect(alert).not.toContain('Saved');
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
+});
+
+describe('the setting, the start and the decision (SHADOW-LEDGER-1)', () => {
+  const DECISIONS: Record<string, Array<Record<string, string>>> = {
+    'ath-1': [
+      { decision_id: 'd-1', decision_text: 'Hold the guard work for two weeks', decided_at: '2026-08-10T16:00:00.000Z', status: 'active' },
+      { decision_id: 'd-old', decision_text: 'A reversed one', decided_at: '2026-08-01T16:00:00.000Z', status: 'reversed' },
+    ],
+    'ath-2': [{ decision_id: 'd-2', decision_text: 'Sam only', decided_at: '2026-08-11T16:00:00.000Z', status: 'active' }],
+  };
+  type Reply = { ok: boolean; status?: number; body?: unknown };
+  async function open(row: Record<string, unknown> = EXECUTION, replies: Reply[] = [], decisionsRefused = false) {
+    const starts: Array<Record<string, unknown>> = [];
+    const patches: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const answer = (body: unknown, reply: Reply = { ok: true }) => ({ ok: reply.ok, status: reply.status ?? 200, json: async () => body }) as Response;
+      if (init?.method === 'POST') {
+        starts.push(JSON.parse(String(init.body)));
+        const reply = replies.shift() ?? { ok: true, body: { item: EXECUTION } };
+        return answer(reply.body, reply);
+      }
+      if (init?.method === 'PATCH') {
+        patches.push(JSON.parse(String(init.body)));
+        return answer({ item: row });
+      }
+      if (url.includes('/shadow/decisions')) {
+        // This page shows the text, so it asks for the full answer.
+        expect(url).not.toContain('details=');
+        return decisionsRefused
+          ? answer({}, { ok: false, status: 503 })
+          : answer({ ok: true, decisions: DECISIONS[new URL(url, 'http://localhost').searchParams.get('athleteId') ?? ''] });
+      }
+      if (url.includes('/intervention-executions')) return answer({ items: [row] });
+      if (url.includes('/intervention-protocols')) {
+        return answer({ items: [{ protocol_id: 'p-1', title: 'General block', version: 1, athlete_id: null, status: 'active' }] });
+      }
+      return answer({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-2', full_name: 'Sam K.' }] });
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<InterventionExecutionsPage />);
+    });
+    await screen.findByText('in progress', { exact: false });
+    return { starts, patches };
+  }
+  const SETTING = 'Setting trained in (optional)';
+  const DECISION = 'Decision behind this (optional)';
+  const offered = (label: string) => Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((option) => option.textContent);
+  const pickPair = async () => {
+    await change('Athlete', 'ath-1');
+    await change('Protocol', 'p-1');
+  };
+
+  test('it opens on "Now", with no setting and no decision said, and sends only that', async () => {
+    const { starts } = await open();
+    await pickPair();
+    expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', 'now', '']);
+    await press('Start execution');
+    expect(starts).toEqual([{ athlete_id: 'ath-1', protocol_id: 'p-1', request_key: expect.any(String), started_ms_ago: 0 }]);
+  });
+
+  test('the nine setting words are offered, and what the coach answered is sent', async () => {
+    const { starts } = await open();
+    await pickPair();
+    expect(offered(SETTING)).toEqual(['Not answered', 'Session', 'Drill assignment', 'Assessment', 'Film study', 'Open floor',
+      'Technical sparring', 'Sparring games', 'Sparring drills', 'Open sparring']);
+    await change(SETTING, 'context:open_sparring');
+    await change(DECISION, 'd-1');
+    await change('When it started', 'earlier');
+    await change('Started at (gym time)', '2026-08-15T17:30');
+    await press('Start execution');
+    expect(starts).toEqual([{
+      athlete_id: 'ath-1', protocol_id: 'p-1', request_key: expect.any(String),
+      trained_task_context_key: 'context:open_sparring', decision_id: 'd-1', actual_start: '2026-08-15T17:30',
+    }]);
+    // The next start is answered afresh.
+    expect([valueOf(SETTING), valueOf('When it started'), valueOf(DECISION)]).toEqual(['', 'now', '']);
+  });
+
+  test('"Earlier" with no time is stopped on the page; "Not answered" sends no start', async () => {
+    const { starts } = await open();
+    await pickPair();
+    await change('When it started', 'earlier');
+    await press('Start execution');
+    expect(starts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toContain('Say when it started');
+    await change('When it started', '');
+    await press('Start execution');
+    expect(Object.keys(starts[0]).sort()).toEqual(['athlete_id', 'protocol_id', 'request_key']);
+  });
+
+  test('only the chosen athlete\'s standing decisions are offered, and one picked for another athlete is dropped', async () => {
+    const { starts } = await open();
+    await pickPair();
+    expect(offered(DECISION)).toEqual(['None named', 'Aug 10, 2026 · Hold the guard work for two weeks']);
+    await change(DECISION, 'd-1');
+    await change('Athlete', 'ath-2');
+    expect(offered(DECISION)).toEqual(['None named', 'Aug 11, 2026 · Sam only']);
+    expect(valueOf(DECISION)).toBe('');
+    await press('Start execution');
+    expect(starts[0]).not.toHaveProperty('decision_id');
+  });
+
+  test('while another athlete\'s decisions load, the last athlete\'s are not offered', async () => {
+    await open();
+    await pickPair();
+    const answered = global.fetch;
+    global.fetch = jest.fn(() => new Promise<Response>(() => undefined)) as unknown as typeof fetch;
+    await change('Athlete', 'ath-2');
+    expect(offered(DECISION)).toEqual(['None named']);
+    expect(screen.getByText('Loading their decisions…')).toBeTruthy();
+    global.fetch = answered;
+  });
+
+  test('answers given while a start is on its way stay for the next start', async () => {
+    const { starts } = await open();
+    await pickPair();
+    const answered = global.fetch;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') await held;
+      return answered(input, init);
+    }) as unknown as typeof fetch;
+    await change('When it started', 'earlier');
+    await change('Started at (gym time)', '2026-08-15T17:30');
+    await press('Start execution');
+    await change('Athlete', 'ath-2');
+    await change(SETTING, 'context:open_floor');
+    await change(DECISION, 'd-2');
+    await act(async () => { release(); });
+    expect([valueOf(SETTING), valueOf(DECISION)]).toEqual(['context:open_floor', 'd-2']);
+    // The start time was the first one's, untouched since: it is not carried onto the next.
+    expect(valueOf('When it started')).toBe('now');
+    await press('Start execution');
+    expect(starts[1]).toMatchObject({ athlete_id: 'ath-2', trained_task_context_key: 'context:open_floor', decision_id: 'd-2' });
+  });
+
+  test.each([
+    ['2026-08-15T21:30:00.000Z', 'Its recorded start is Aug 15, 2026, 5:30 PM.'],
+    [null, 'It has no recorded start.'],
+  ])('a replayed start says which start is recorded, since the earlier try may have said another (%s)', async (actualStart, said) => {
+    await open(EXECUTION, [{ ok: true, body: { item: { ...EXECUTION, actual_start: actualStart }, replayed: true } }]);
+    await pickPair();
+    await press('Start execution');
+    expect(screen.getByRole('status').textContent).toContain(said);
+  });
+
+  test('answers changed after a try that landed: a list that cannot be re-read says so, and one narrowed to another athlete is widened', async () => {
+    const reused = { ok: false, status: 409, body: { error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' } };
+    handOffArrivalAthlete('ath-2', THE_WORK_PAGE);
+    await open(EXECUTION, [reused, reused]);
+    expect(screen.getByRole('button', { name: 'Show every athlete' })).toBeTruthy();
+    await pickPair();
+    await press('Start execution');
+    expect(screen.queryByRole('button', { name: 'Show every athlete' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Its decision cannot be added or changed');
+
+    const answered = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      !init?.method && String(input).includes('/intervention-executions')
+        ? { ok: false, status: 500, json: async () => ({}) } as Response
+        : answered(input, init)
+    )) as unknown as typeof fetch;
+    await press('Start execution');
+    expect(screen.getByRole('alert').textContent).toContain('could not be refreshed');
+    expect(screen.getByRole('status').textContent).toContain('Your earlier try was already recorded');
+  });
+
+  test('decisions that cannot be read are said to be so, never shown as none, and the start still works', async () => {
+    const { starts } = await open(EXECUTION, [], true);
+    await pickPair();
+    expect(screen.getByText('Their decisions could not be loaded. You can still start without one.')).toBeTruthy();
+    await press('Start execution');
+    expect(starts).toHaveLength(1);
+  });
+
+  test('answers changed after a try that did land: no second run, the coach is told, and the next press is a new run', async () => {
+    const { starts } = await open(EXECUTION, [
+      { ok: false, status: 504 },
+      { ok: false, status: 409, body: { error: 'used', code: 'INTERVENTION_EXECUTION_REQUEST_KEY_REUSED' } },
+    ]);
+    await pickPair();
+    await press('Start execution');
+    await change(SETTING, 'context:open_floor');
+    await press('Start execution');
+    expect(starts[1].request_key).toBe(starts[0].request_key);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Your earlier try was already recorded');
+    // What the coach answered is still there.
+    expect(valueOf(SETTING)).toBe('context:open_floor');
+    await press('Start execution');
+    expect(starts[2].request_key).not.toBe(starts[0].request_key);
+  });
+
+  const RECORDED = {
+    ...EXECUTION, trained_task_context_key: 'context:open_floor', actual_start: '2026-08-15T21:30:41.000Z', decision_id: 'd-1',
+  };
+
+  test('the record shows what was said, and says what was not', async () => {
+    await open(RECORDED);
+    expect(screen.getByText('Setting:').parentElement?.textContent)
+      .toBe('Setting: Open floor · Started: Aug 15, 2026, 5:30 PM · Decision: named at the start');
+    cleanup();
+    await open();
+    expect(screen.getByText('Setting:').parentElement?.textContent)
+      .toBe('Setting: not answered · Started: not recorded · Decision: none named');
+  });
+
+  test('a close-out sends the setting only when it was changed, and null when it was taken away', async () => {
+    const { patches } = await open(RECORDED);
+    const closeSetting = async (value?: string) => {
+      await press('Close out');
+      const field = screen.getAllByLabelText(SETTING)[1] as HTMLSelectElement;
+      expect(field.value).toBe('context:open_floor');
+      if (value !== undefined) await act(async () => { fireEvent.change(field, { target: { value } }); });
+      await press('Record close-out');
+    };
+    await closeSetting();
+    await closeSetting('context:session');
+    await closeSetting('');
+    expect(patches[0]).not.toHaveProperty('trained_task_context_key');
+    expect(patches[1].trained_task_context_key).toBe('context:session');
+    expect(patches[2].trained_task_context_key).toBeNull();
+    // A close-out says nothing about the start or the decision.
+    for (const patch of patches) {
+      expect(patch).not.toHaveProperty('actual_start');
+      expect(patch).not.toHaveProperty('decision_id');
+    }
+  });
+
+  test('a correction opens on the recorded start in gym time, sends it only when changed, and will not remove it', async () => {
+    const { patches } = await open(RECORDED);
+    const START = 'Started at (gym time)';
+    await press('Correct record');
+    expect(valueOf(START)).toBe('2026-08-15T17:30');
+    await change('What was wrong? (required)', 'fixture');
+    await press('Record correction');
+    // Untouched: the seconds the box cannot hold are not lost.
+    expect(patches[0]).not.toHaveProperty('actual_start');
+    expect(patches[0]).not.toHaveProperty('trained_task_context_key');
+
+    await press('Correct record');
+    await change('What was wrong? (required)', 'fixture');
+    await change(START, '');
+    await press('Record correction');
+    expect(patches).toHaveLength(1);
+    expect(screen.getByRole('alert').textContent).toContain('can be changed, not removed');
+    await change(START, '2026-08-15T16:00');
+    await press('Record correction');
+    expect(patches[1].actual_start).toBe('2026-08-15T16:00');
+    expect(patches[1]).not.toHaveProperty('decision_id');
+  });
+});
+
+test('the start box is on the gym\'s day and clock: an evening is not tomorrow, and midnight is 00:', () => {
+  expect(gymDateTimeBox('2026-08-16T01:05:00.000Z')).toBe('2026-08-15T21:05');
+  expect(gymDateTimeBox('2026-08-15T04:00:00.000Z')).toBe('2026-08-15T00:00');
+  expect(gymDateTimeBox(null)).toBe('');
 });

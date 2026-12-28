@@ -11,6 +11,7 @@ import { writeShadowAuditEntry } from './shadowAuditEntries';
 import {
   EXPIRED_CLEARANCE_STATUS,
   effectiveMedicalStatus,
+  evaluateMedicalAdministrativeStatus,
   getLatestMedicalAdministrativeStatus,
   isClearanceCurrent,
   setMedicalAdministrativeStatus,
@@ -256,5 +257,26 @@ describe('the expiry a clearance is written with', () => {
       setByAccountId: 'coach-1',
       setByRole: 'coach',
     })).rejects.toThrow('connection terminated unexpectedly');
+  });
+});
+
+// The SQL itself is run in medicalStatusEvaluation.pg.test.ts.
+describe('evaluateMedicalAdministrativeStatus', () => {
+  const evaluated_at = '2026-08-18T12:00:00.123456Z';
+
+  test('gives the row without the time mixed in, and the time beside it', async () => {
+    mockQueryOne.mockResolvedValue({ ...statusRow(), evaluated_at });
+    await expect(evaluateMedicalAdministrativeStatus('org-1', 'athlete-1')).resolves.toEqual({ status: statusRow(), evaluatedAt: evaluated_at });
+    expect(mockQueryOne).toHaveBeenCalledWith(expect.stringContaining('statement_timestamp()'), ['org-1', 'athlete-1']);
+  });
+
+  test('a row of nulls is no record, with the time', async () => {
+    mockQueryOne.mockResolvedValue({ ...Object.fromEntries(Object.keys(statusRow()).map((key) => [key, null])), evaluated_at });
+    await expect(evaluateMedicalAdministrativeStatus('org-1', 'athlete-1')).resolves.toEqual({ status: null, evaluatedAt: evaluated_at });
+  });
+
+  test('no answer at all is an error, never "no record"', async () => {
+    mockQueryOne.mockResolvedValue(null);
+    await expect(evaluateMedicalAdministrativeStatus('org-1', 'athlete-1')).rejects.toThrow('Unable to read medical administrative status.');
   });
 });

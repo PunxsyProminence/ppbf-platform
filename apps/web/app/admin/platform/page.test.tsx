@@ -364,10 +364,12 @@ describe('lane N4-02: the desk says what its buttons do', () => {
     expect(screen.queryByText(/PPBF Microsoft tenant/)).toBeNull();
   });
 
-  test('the account switch names parent accounts, which the route does not refuse', async () => {
+  test('the account switch says a parent can be disabled but not restored, as the route does', async () => {
     mountDesk();
     await chooseGym();
-    expect(screen.getByText(/coach, staff, volunteer, board, parent, or admin account/)).toBeTruthy();
+    const text = screen.getByText(/any coach, staff, volunteer, board, or admin account/).textContent;
+    expect(text).toContain('A parent account can be disabled here but not restored');
+    expect(text).toContain('Athlete accounts are refused here');
   });
 });
 
@@ -450,16 +452,6 @@ describe('F-084: no desk write without the gym named at the press', () => {
       fill: () => fireEvent.change(screen.getByPlaceholderText('name@example.org'), { target: { value: 'coach@example.org' } }),
       armed: /^Press again: add coach@example\.org as organization admin to Punxsy Prominence$/,
       sent: { organization_id: 'org-punxsy', login_email: 'coach@example.org', role: 'organization_admin' },
-    },
-    {
-      button: 'Prepare The Account',
-      route: '/api/pilot/platform/athlete-shell',
-      fill: () => {
-        fireEvent.change(screen.getByPlaceholderText('southpaw12'), { target: { value: 'kid-1' } });
-        fireEvent.change(screen.getByPlaceholderText('Existing athlete roster ID'), { target: { value: 'roster-1' } });
-      },
-      armed: /^Press again: prepare kid-1 in Punxsy Prominence$/,
-      sent: { organization_id: 'org-punxsy', account_id: 'kid-1', athlete_id: 'roster-1' },
     },
     {
       button: 'Promote To Organization Admin',
@@ -648,16 +640,14 @@ describe('F-084: no desk write without the gym named at the press', () => {
   });
 });
 
-// F-102, Jason: "B: Change the guidance (Recommended)". An athlete's sign-in ID
-// outlives their record, so the athlete shell steers away from a real name.
-describe('the athlete sign-in ID guidance', () => {
-  test('asks for a ring name or a number, not the athlete\'s real name', async () => {
-    mountDesk();
-    await chooseGym();
+// Audit F-05: preparing an athlete login is the gym admin's job, in People.
+test('the desk offers no form that prepares an athlete account', async () => {
+  mountDesk();
+  await chooseGym();
 
-    expect(screen.getByText('Their ring name or a number, not their real name.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('southpaw12')).toBeInTheDocument();
-  });
+  expect(screen.getByRole('button', { name: 'Add To Gym' })).toBeInTheDocument();
+  expect(screen.queryByText(/prepare (an athlete|the) account/i)).toBeNull();
+  expect(screen.queryByPlaceholderText('Existing athlete roster ID')).toBeNull();
 });
 
 // Lane BT, BOA-19: a figure below the cohort floor reads "Suppressed", the one

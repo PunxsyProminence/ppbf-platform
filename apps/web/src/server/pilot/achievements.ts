@@ -872,9 +872,11 @@ export async function listMentorshipsForAthlete(
  * is entitled to that child, not the other (ORGANIZATION_ROLE_MODEL.md: an
  * athlete is denied other athlete records, a parent unrelated ones). So the
  * other child's athlete id is not sent, and neither is the coach's note on the
- * pairing. The names and dates stay: the screen shows them, and whether the
- * other child's full name should stay is a question with the owner. The asked-
- * about child's own id stays in whichever column is theirs, which is how the
+ * pairing. The other child's recorded name is never sent. What is sent is the
+ * name staff confirmed for other families (confirmedNamesForFamilies), or null
+ * when none is confirmed: Jason 2026-12-26, "Until it is confirmed, families
+ * see 'your partner' with no name". The dates stay. The asked-about child's own
+ * name stays, and their own id in whichever column is theirs, which is how the
  * screen tells which side of the pairing it is on.
  *
  * Named fields, never a spread (the contract familyRecordView.ts states): a
@@ -884,21 +886,25 @@ export async function listMentorshipsForAthlete(
 export interface FamilyMentorship {
   mentorship_id: string;
   mentor_athlete_id: string | null;
-  mentor_name: string;
+  mentor_name: string | null;
   mentee_athlete_id: string | null;
-  mentee_name: string;
+  mentee_name: string | null;
   started_on: string;
   ended_on: string | null;
   note: null;
 }
 
-export function toFamilyMentorship(row: Mentorship, athleteId: string): FamilyMentorship {
+export function toFamilyMentorship(
+  row: Mentorship,
+  athleteId: string,
+  confirmedNames: ReadonlyMap<string, string>,
+): FamilyMentorship {
   return {
     mentorship_id: row.mentorship_id,
     mentor_athlete_id: row.mentor_athlete_id === athleteId ? row.mentor_athlete_id : null,
-    mentor_name: row.mentor_name,
+    mentor_name: row.mentor_athlete_id === athleteId ? row.mentor_name : (confirmedNames.get(row.mentor_athlete_id) ?? null),
     mentee_athlete_id: row.mentee_athlete_id === athleteId ? row.mentee_athlete_id : null,
-    mentee_name: row.mentee_name,
+    mentee_name: row.mentee_athlete_id === athleteId ? row.mentee_name : (confirmedNames.get(row.mentee_athlete_id) ?? null),
     started_on: row.started_on,
     ended_on: row.ended_on,
     note: null,

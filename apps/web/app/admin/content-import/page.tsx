@@ -209,6 +209,37 @@ async function errorText(response: Response): Promise<string> {
   return typeof payload?.error === 'string' && payload.error.trim() ? payload.error : `HTTP ${response.status}`;
 }
 
+function Change({ change, kind }: { readonly change: NonNullable<PlanUnitView['changes']>[number]; readonly kind: 'added' | 'removed' | 'changed' }) {
+  const value = (text: string) => (text === '' ? <span className="t-muted">(blank)</span> : <span className="whitespace-pre-wrap">{text}</span>);
+  return (
+    <li className="break-words">
+      <span className="t-data">{change.field}</span>:{' '}
+      {kind === 'added' ? value(change.after) : kind === 'removed' ? value(change.before) : <>{value(change.before)} → {value(change.after)}</>}
+    </li>
+  );
+}
+
+/** What a revision changes (27A-F1). Drills and workout templates say; every other kind says only that it changed. */
+function Changes({ unit }: { readonly unit: PlanUnitView }) {
+  if (unit.outcome !== 'new_version' || unit.retires) return null;
+  const fields = unit.changes ?? [];
+  const rows = unit.row_changes ?? [];
+  if (fields.length === 0 && rows.length === 0) return <span className="block t-muted">changed (details not shown)</span>;
+  return (
+    <ul className="t-body space-y-[var(--s1)] pl-[var(--s4)]" aria-label={`Changes to ${unitName(unit)}`}>
+      {fields.map((change) => <Change key={change.field} change={change} kind="changed" />)}
+      {rows.map((row, index) => (
+        <li key={`${row.row}-${row.change}-${index}`}>
+          {row.row}: {row.change}
+          <ul className="space-y-[var(--s1)] pl-[var(--s4)]">
+            {row.fields.map((change) => <Change key={change.field} change={change} kind={row.change} />)}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function UnitList({ units, title, note }: { readonly units: PlanUnitView[]; readonly title: string; readonly note?: string }) {
   if (units.length === 0) return null;
   return (
@@ -226,6 +257,7 @@ function UnitList({ units, title, note }: { readonly units: PlanUnitView[]; read
               ? <span className="t-data"> (history v{unit.from_version} → v{unit.to_version})</span>
               : null}
             {unit.reasons?.length ? <span className="block t-muted">{unit.reasons.join(' · ')}</span> : null}
+            <Changes unit={unit} />
           </li>
         ))}
       </ul>
@@ -710,7 +742,11 @@ function ContentImportScreen() {
               note="Nobody edited these. Each depends on something held in this check (a drill a coach edited, or a template not loaded because of one) and cannot be written against it; each line says which. Nothing is written for these; the rest still applies."
             />
             <UnitList units={byOutcome('new')} title="New" />
-            <UnitList units={byOutcome('new_version')} title="New version (the old one is kept)" />
+            <UnitList
+              units={byOutcome('new_version')}
+              title="New version (the old one is kept)"
+              note="Drills and workout templates list what changes, field by field, old then new. Every other kind says only that it changed."
+            />
             <UnitList units={retiring} title="Retire (left out of the file; kept, marked inactive)" />
             <UnitList
               units={byOutcome('absent')}

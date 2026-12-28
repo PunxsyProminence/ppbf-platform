@@ -183,6 +183,28 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
   return row;
 }
 
+/**
+ * Refuses a person subject who is not of this gym: homed here, or an active
+ * member here. An account of another gym and an id nobody holds get the same
+ * 404, from the same single read, so the answer does not say whether an
+ * account id exists elsewhere (audit F-06). Only the log tells them apart.
+ */
+export async function assertFlagSubjectOfOrganization(organizationId: string, accountId: string): Promise<void> {
+  const account = await queryOne<{ of_organization: boolean }>(
+    `select (a.organization_id = $2
+             or exists (select 1 from pilot.organization_memberships m
+                         where m.account_id = a.account_id
+                           and m.organization_id = $2
+                           and m.active_flag = true)) as of_organization
+       from pilot.accounts a
+      where a.account_id = $1`,
+    [accountId, organizationId],
+  );
+  if (account?.of_organization === true) return;
+  console.warn('safety-flag-subject-refused', { reason: account ? 'other_organization' : 'unknown_account' });
+  throw new NotFoundError('No account with that ID in this gym.', 'SAFETY_FLAG_PERSON_NOT_FOUND');
+}
+
 export async function listOpenSafetyFlags(
   organizationId: string,
   filter: { flagClass?: SafetyFlagClass; severity?: SafetyFlagSeverity; athleteId?: string } = {},

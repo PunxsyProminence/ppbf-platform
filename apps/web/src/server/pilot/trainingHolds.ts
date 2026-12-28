@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import { lockCompetitionSafety } from './competitionSafetyLock';
 import { type ContactFlagInput, contactEvidenceMetadata, recordsContact, sparringEntryLabel } from './contactClearanceGate';
+import { databaseNow } from './databaseClock';
 import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { fileEscalation } from './escalationLadder';
@@ -359,6 +360,84 @@ export async function getActiveTrainingHold(
       throw error;
     }
     return null;
+  }
+}
+
+/**
+ * The hold for a WARNING on a board read as of `asOf`: one that was in force at
+ * that instant, or one that is in force as this read runs. The first goes by the
+ * row's own times -- placed_at, expires_at, lifted_at -- never by status, so a
+ * sweep after the instant cannot take the warning off that board. Those times
+ * alone do not protect against every lift committed after the instant: lifted_at
+ * is when the lift's transaction began, which may be before it. That protection
+ * is the statement snapshot in readBoardInstant, with the residual stated there.
+ * The second is getActiveTrainingHold's test, so a hold committed after the
+ * instant was taken still warns while it is in force. A hold is a safety stop: a
+ * warning too many is acceptable, a missed one is not. The sweep runs on the
+ * database clock only.
+ * The row's status is today's, not the status at `asOf`.
+ */
+export async function getTrainingHoldAsOf(
+  organizationId: string,
+  athleteId: string,
+  asOf: Date,
+): Promise<TrainingHoldRow | null> {
+  try {
+    await sweepExpiredHolds(organizationId, athleteId, undefined);
+    return await queryOne<TrainingHoldRow>(
+      `select ${HOLD_COLUMNS}
+       from pilot.training_holds
+       where organization_id = $1 and athlete_id = $2
+         and ((placed_at <= $3::timestamptz
+               and (expires_at is null or expires_at > $3::timestamptz)
+               and (lifted_at is null or lifted_at > $3::timestamptz))
+           or (status = 'active' and (expires_at is null or expires_at > now())))
+       order by placed_at desc
+       limit 1`,
+      [organizationId, athleteId, asOf.toISOString()],
+    );
+  } catch (error) {
+    if (!isMissingTableError(error)) {
+      throw error;
+    }
+    return null;
+  }
+}
+
+/**
+ * The athletes' active holds and the board's instant, in ONE statement. The
+ * statement's snapshot is the safety cutoff: a hold committed as active before
+ * it is returned, even if a lift then commits later (a lift stamps lifted_at
+ * with its transaction's START, so a later as-of read alone would take the hold
+ * to have ended already). as_of is clock_timestamp(), read just after the
+ * snapshot: the two are not the same instant. Accepted residual: a hold that is
+ * committed inside that gap and lifted by a transaction begun before as_of has
+ * a recorded life ending before as_of, and can go unshown (if the lift has also
+ * committed before getTrainingHoldAsOf runs). now() is the transaction's start,
+ * not the snapshot, so expires_at > now() can only add a warning. The board
+ * warns if this or getTrainingHoldAsOf shows a hold. `holds` is null when they
+ * could not be read.
+ */
+export async function readBoardInstant(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<{ asOf: Date; holds: Map<string, TrainingHoldScope> | null }> {
+  try {
+    const rows = await query<{ as_of: Date; athlete_id: string | null; scope: TrainingHoldScope }>(
+      `select t.as_of, h.athlete_id, h.scope
+       from (select clock_timestamp() as as_of) t
+       left join pilot.training_holds h
+         on h.organization_id = $1 and h.athlete_id = any($2::text[])
+        and h.status = 'active' and (h.expires_at is null or h.expires_at > now())`,
+      [organizationId, athleteIds],
+    );
+    return {
+      asOf: rows[0].as_of,
+      holds: new Map(rows.flatMap((row) => (row.athlete_id ? [[row.athlete_id, row.scope] as const] : []))),
+    };
+  } catch (error) {
+    // The board still needs its instant; a missing table reads as no holds.
+    return { asOf: await databaseNow(), holds: isMissingTableError(error) ? new Map() : null };
   }
 }
 

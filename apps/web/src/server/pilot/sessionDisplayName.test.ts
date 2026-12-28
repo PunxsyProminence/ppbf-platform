@@ -77,6 +77,14 @@ test('a title in the login is not said twice beside the role', () => {
   expect(sessionDisplayName(principal({ own_login_email: 'coach.dave@example.com' }))).toBe('Dave');
 });
 
+// A "+tag" is mail routing, not a name (#3001). The bar uses the same rule.
+test.each([
+  ['dave+test@example.test', 'Dave'],
+  ['coach+jordan@example.test', null],
+])('the login %s reads %s: the +tag is never part of the name', (email, expected) => {
+  expect(sessionDisplayName(principal({ own_login_email: email }))).toBe(expected);
+});
+
 test.each([
   ['Grace', 'ace', 'Grace'],
   ['Ace Miller', 'mill', 'Ace Miller'],

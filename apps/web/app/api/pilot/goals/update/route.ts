@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { getGoalById, upsertGoal } from '@/src/server/pilot/entities';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, nullIfAccessRefused, requirePrincipal } from '@/src/server/pilot/http';
 import { validateGoalPayload } from '@/src/server/pilot/validation';
 
 export const runtime = 'nodejs';
@@ -21,7 +21,11 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing goal record');
     }
 
-    await assertActorCanAccessAthlete(principal, current.athlete_id);
+    // Someone else's goal id answers exactly as an id that does not exist (F-10).
+    const allowed = await nullIfAccessRefused('goals/update', () => assertActorCanAccessAthlete(principal, current.athlete_id));
+    if (allowed === null) {
+      throw new Error('Missing goal record');
+    }
     await assertActorCanAccessAthlete(principal, payload.athlete_id);
 
     // Compare-and-set on the authorized owner (see sessions/update/route.ts).

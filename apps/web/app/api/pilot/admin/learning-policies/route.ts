@@ -18,8 +18,8 @@ export const runtime = 'nodejs';
 // Microsoft-authenticated session. A bar names no athlete. The same route
 // ratifies the gap-outcome verdict bar (kind gap_outcome_verdict,
 // OD-2026-12-23-001; D5 of OD-2026-12-20-004), under the same role rule, and
-// only as approved (learningPolicies.ts assertApprovedBar). The lesson bar is
-// held, a 409 before any write (SIA-07; learningPolicies.ts HELD_KINDS).
+// only as approved (learningPolicies.ts assertApprovedBar). So is the lesson bar:
+// only the v2 set (OD-2026-12-27-006); the v1 lesson bar alone is a 400.
 
 const READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 const RATIFY_ROLES = ['organization_admin'] as const;

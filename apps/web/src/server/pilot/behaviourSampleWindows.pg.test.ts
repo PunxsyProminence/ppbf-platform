@@ -26,10 +26,20 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
-import { Client } from 'pg';
+import { NextRequest } from 'next/server';
+import { Client, type PoolClient } from 'pg';
 
+import { resolvePrincipal } from './auth';
+import { readBehaviourReadingsForEvaluation } from './behaviourObservations';
 import { closePool } from './db';
 import { ValidationError } from './errors';
+import { APPROVED_OBSERVER_CALIBRATION_V1 } from './learningPolicyApprovedV1';
+import { observationFromStored } from './patterns/fromStore';
+import { assessPairCalibration, pairKey } from './patterns/inference/reliability';
+
+// The one stub, for the route tests: which session a request carries. http.ts and the routes run their own checks.
+jest.mock('./auth', () => ({ ...jest.requireActual('./auth'), resolvePrincipal: jest.fn() }));
+const mockResolvePrincipal = resolvePrincipal as jest.Mock;
 
 jest.setTimeout(240_000);
 
@@ -593,7 +603,7 @@ describe('opening a window (PATTERN-1d-2; Q5 A, Q7 A)', () => {
 
   test('a settle behind an open in flight waits for it, then closes the new window', async () => {
     await liveRunMarked('run-bsw-open-first', COACH_C);
-    // Pause the open once it holds the run: hold the behaviour name its window insert checks.
+    // Pause the open once it holds the run: hold the behaviour name it reads for share.
     const holder = await holding(
       'select 1 from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for update', [ORG, KEY],
     );
@@ -652,6 +662,98 @@ describe('opening a window (PATTERN-1d-2; Q5 A, Q7 A)', () => {
   });
 });
 
+describe('retiring a name against its windows (SIA-01)', () => {
+  let made = 0;
+  /** A name of its own, so no other test's window is on it. */
+  async function freshName(): Promise<string> {
+    made += 1;
+    const key = `bk_fixture_bsw_retire_${made}`;
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, $2, 'Fixture name to retire', 'SK-JAB-01', $3)`,
+      [ORG, key, COACH_A],
+    );
+    return key;
+  }
+  const retire = (behaviourKey: string) => writer.retireBehaviourKey({ organizationId: ORG, behaviourKey, accountId: COACH_B, role: 'coach' });
+  const state = async (key: string) => (await db.query<{ status: string; open: number }>(
+    `select k.status, (select count(*)::int from pilot.behaviour_observations_windows w
+                        where w.organization_id = k.organization_id and w.behaviour_key = k.behaviour_key and w.closed_at is null) as open
+       from pilot.behaviour_keys k where k.organization_id = $1 and k.behaviour_key = $2`,
+    [ORG, key],
+  )).rows[0];
+
+  test('refused while a window on a running session is open on it, and allowed once that window is closed', async () => {
+    const key = await freshName();
+    await joinOrOpen({ behaviourKey: key });
+    await expect(retire(key)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('A window is open') });
+    expect(await state(key)).toEqual({ status: 'active', open: 1 });
+    await closeOpenWindowsOf(ATHLETE, key);
+    expect(await retire(key)).toMatchObject({ status: 'retired' });
+    await expect(joinOrOpen({ behaviourKey: key })).rejects.toThrow('That behaviour name is not on the active list.');
+  });
+
+  test('a window left open on a session that has ended does not hold the name', async () => {
+    const key = await freshName();
+    await db.query(
+      `insert into pilot.behaviour_observations_windows
+         (organization_id, athlete_id, behaviour_key, run_id, context_kind, context_id, task_constraint,
+          opened_by_account_id, opened_by_role)
+       values ($1, $2, $3, $4, 'context', 'session', 'controlled', $5, 'coach')`,
+      [ORG, ATHLETE, key, OTHER_RUN, COACH_A],
+    );
+    expect(await retire(key)).toMatchObject({ status: 'retired' });
+  });
+
+  test('a retire behind an open in flight waits for it, sees the window, and is refused', async () => {
+    const key = await freshName();
+    // Pause the open at its insert, the name's row already held: writes to the window table wait, reads do not.
+    const holder = await holding('lock table pilot.behaviour_observations_windows in share mode', []);
+    const opening = joinOrOpen({ behaviourKey: key });
+    opening.catch(() => undefined);
+    let retiring: Promise<unknown> = Promise.resolve();
+    const queued: boolean[] = [];
+    try {
+      queued.push(await waiters(1));
+      retiring = retire(key);
+      retiring.catch(() => undefined);
+      queued.push(await waiters(2));
+    } finally {
+      await holder.query('commit');
+      await holder.end();
+    }
+    expect(queued).toEqual([true, true]);
+    await opening;
+    await expect(retiring).rejects.toMatchObject({ status: 409 });
+    expect(await state(key)).toEqual({ status: 'active', open: 1 });
+    await closeOpenWindowsOf(ATHLETE, key);
+  });
+
+  test('an open behind a retire in flight waits for it, and is then refused: no window on a retired name', async () => {
+    const key = await freshName();
+    // Pause the retire with the name already set and not committed: at its audit row, which an open never
+    // writes, so nothing but the name's row can hold the open back.
+    const holder = await holding('lock table pilot.audit_events in share mode', []);
+    const retiring = retire(key);
+    retiring.catch(() => undefined);
+    let opening: Promise<unknown> = Promise.resolve();
+    const queued: boolean[] = [];
+    try {
+      queued.push(await waiters(1));
+      opening = joinOrOpen({ behaviourKey: key });
+      opening.catch(() => undefined);
+      queued.push(await waiters(2));
+    } finally {
+      await holder.query('commit');
+      await holder.end();
+    }
+    expect(queued).toEqual([true, true]);
+    await retiring;
+    await expect(opening).rejects.toThrow('That behaviour name is not on the active list.');
+    expect(await state(key)).toEqual({ status: 'retired', open: 0 });
+  });
+});
+
 describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Overwatch 7088669068, 7090923249 A)', () => {
   const openCount = async () => (await db.query<{ n: number }>(
     `select count(*)::int as n from pilot.behaviour_observations_windows
@@ -662,7 +764,7 @@ describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Over
   /** Fires two opens at once, both paused at the window insert until both are queued; their windows. */
   async function twoAtOnce(first: Partial<OpenInput>, second: Partial<OpenInput>) {
     await closeOpenWindowsOf();
-    // Hold the behaviour name the window insert checks: an open that gets as far as inserting waits there.
+    // Hold the behaviour name each open reads for share before it inserts: an open that gets that far waits there.
     const holder = await holding(
       'select 1 from pilot.behaviour_keys where organization_id = $1 and behaviour_key = $2 for update', [ORG, KEY],
     );
@@ -670,7 +772,7 @@ describe('one open window per athlete and behaviour in the gym (PATTERN-2a; Over
     for (const opening of opens) opening.catch(() => undefined);
     let queued = false;
     try {
-      // One waits at the insert, the other behind it on the athlete-and-behaviour lock.
+      // One waits at the name, the other behind it on the athlete-and-behaviour lock.
       queued = await waiters(2);
     } finally {
       await holder.query('commit');
@@ -868,7 +970,7 @@ async function release(holder: Client): Promise<void> {
 const close = (windowId: string, by = COACH_A) => windows.closeBehaviourWindow({ organizationId: ORG, windowId, closedByAccountId: by });
 
 /** A report straight through the writer on a window chance: a bare tap unless overridden. */
-const direct = (windowId: string, chance: number, overrides: Partial<Parameters<typeof writer.recordBehaviourObservation>[0]> = {}) =>
+const direct = (windowId: string, chance: number, overrides: Partial<import('./behaviourObservations').RecordBehaviourObservationInput> = {}) =>
   writer.recordBehaviourObservation({
     organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, observerAccountId: COACH_A, authorRole: 'coach',
     session: { runId: RUN }, context: { drillId: DRILL }, windowChance: { windowId, chance }, taskConstraint: 'controlled',
@@ -1128,7 +1230,15 @@ describe('taps (PATTERN-1d-2; Q2 A, Q3 A, Q8 A)', () => {
     const mismatch = 'That window is about another athlete, behaviour, session, drill or task.';
     await expect(direct(windowId, 4, { athleteId: LEAVING })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { behaviourKey: OTHER_KEY })).rejects.toThrow(mismatch);
-    await expect(direct(windowId, 4, { session: { runId: OTHER_RUN } })).rejects.toThrow(mismatch);
+    // Another live unplanned run the athlete is at: it differs from the window's by the run alone.
+    await liveRunMarked('run-bsw-elsewhere', COACH_D);
+    try {
+      await expect(direct(windowId, 4, { session: { runId: 'run-bsw-elsewhere' } })).rejects.toThrow(mismatch);
+    } finally {
+      await runs.finishSessionScriptRun(ORG, COACH_D, 'run-bsw-elsewhere', { runState: 'completed' });
+    }
+    // An ended run is refused before the window is read (SWEEP-RACE-1).
+    await expect(direct(windowId, 4, { session: { runId: OTHER_RUN } })).rejects.toThrow('That session run has ended.');
     await expect(direct(windowId, 4, { session: { runId: PLANNED_RUN }, context: { blockId: 'blk-bsw-1' } })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { context: { attemptContext: 'open_floor' } })).rejects.toThrow(mismatch);
     await expect(direct(windowId, 4, { taskConstraint: 'live' })).rejects.toThrow(mismatch);
@@ -1147,7 +1257,7 @@ describe('taps (PATTERN-1d-2; Q2 A, Q3 A, Q8 A)', () => {
       organizationId: ORG, athleteId: ATHLETE, behaviourKey: KEY, observerAccountId: COACH_A, authorRole: 'coach',
       session: { runId: RUN }, context: { drillId: DRILL }, sameMomentAs: tapped.observation_id, taskConstraint: 'live',
       polarity: 'counterexample', attributionTarget: 'athlete', attributionCertainty: 'stated',
-    })).rejects.toThrow('That report is a tap in a sampled window; tap the window instead.');
+    })).rejects.toThrow('That report is a tap in a sampled window or a draft; tap it there instead.');
     expect(await readingsOf(windowId, 2)).toHaveLength(1);
   });
 
@@ -1383,7 +1493,8 @@ describe('a settling run closes its windows; the tier engine reads no open windo
     expect((await closedAtOf(closedFirst))?.toISOString()).toBe(firstClose?.toISOString());
     expect(await closedAtOf(elsewhere)).toBeNull();
     expect(await otherGymWindowOpen()).toBe(true);
-    await expect(tap(windowId, 2, COACH_A, 'occurrence')).rejects.toThrow('That window is closed.');
+    // Told the session has ended, not only that the window is closed (SWEEP-RACE-1).
+    await expect(tap(windowId, 2, COACH_A, 'occurrence')).rejects.toThrow('That session run has ended.');
     expect((await writer.listBehaviourObservations(ORG, ATHLETE, 500)).map((row) => row.episode_id))
       .toContain(writer.windowEpisodeId(ORG, windowId, 1));
     await close(elsewhere);
@@ -1457,6 +1568,197 @@ describe('a settling run closes its windows; the tier engine reads no open windo
   });
 });
 
+// SHADOW-JOIN-1 (audit SIA-18): through the route handlers the screens call, against this database.
+describe('a second coach joins a colleague\'s window from the Join list, with no session of their own', () => {
+  const JOIN_RUN = 'run-bsw-join';
+  const OTHER_GYM_RUN = 'run-bsw-other-gym';
+  const WINDOWS_URL = 'http://localhost/api/pilot/coach/behaviour-windows';
+  const CHANCES = APPROVED_OBSERVER_CALIBRATION_V1.minimumPairedJudgments;
+  let listRoute: typeof import('../../../app/api/pilot/coach/behaviour-windows/route');
+  let windowRoute: typeof import('../../../app/api/pilot/coach/behaviour-windows/[windowId]/route');
+  // Accounts of this block's own: a coach has at most one live run, and earlier tests leave some running.
+  const JOIN_A = 'acct-bsw-join-a';
+  const JOIN_B = 'acct-bsw-join-b';
+  const JOIN_OTHER = 'acct-bsw-join-other';
+  let otherGymWindow: string;
+
+  const signIn = (accountId: string, role: string, organizationId = ORG, athleteId?: string) => {
+    mockResolvePrincipal.mockResolvedValue({
+      accountId, role, organizationId, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+    });
+  };
+  const answerOf = async (response: Response) => ({ status: response.status, json: await response.json() as Record<string, unknown> });
+  const request = (url: string, method: string, body?: unknown) => {
+    const made = new NextRequest(url, body === undefined ? { method } : { method, body: JSON.stringify(body) });
+    if (body !== undefined) made.json = async () => body;
+    return made;
+  };
+  const context = (windowId: string) => ({ params: Promise.resolve({ windowId }) });
+  const list = async () => answerOf(await listRoute.GET(request(`${WINDOWS_URL}?open=gym`, 'GET')));
+  const listedIds = async () => ((await list()).json.windows as { window_id: string }[]).map((row) => row.window_id);
+  const join = async (windowId: string) => answerOf(await windowRoute.GET(request(`${WINDOWS_URL}/${windowId}`, 'GET'), context(windowId)));
+  const patch = async (windowId: string, body: unknown) => answerOf(
+    await windowRoute.PATCH(request(`${WINDOWS_URL}/${windowId}`, 'PATCH', body), context(windowId)),
+  );
+  const openFromOwnScreen = async () => answerOf(await listRoute.POST(request(WINDOWS_URL, 'POST', {
+    athleteId: ATHLETE, behaviourKey: KEY, sessionRunId: JOIN_RUN, attemptContext: 'technical_sparring',
+    taskConstraint: 'controlled', chances: CHANCES,
+  })));
+
+  beforeAll(async () => {
+    listRoute = await import('../../../app/api/pilot/coach/behaviour-windows/route');
+    windowRoute = await import('../../../app/api/pilot/coach/behaviour-windows/[windowId]/route');
+    for (const [accountId, organizationId] of [[JOIN_A, ORG], [JOIN_B, ORG], [JOIN_OTHER, OTHER_ORG]]) {
+      await db.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+        [accountId, organizationId],
+      );
+      await db.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+        [accountId, organizationId],
+      );
+    }
+    // Whatever earlier tests left open, so the list below is this block's.
+    await db.query('update pilot.behaviour_observations_windows set closed_at = now() where closed_at is null');
+    // JOIN_A runs the class. JOIN_B, who joins, delivers no run at all.
+    await liveRunMarked(JOIN_RUN, JOIN_A);
+    // A real open window in the other gym, on the same athlete id and behaviour key.
+    await db.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Other Gym Fixture Athlete', '2012-04-03', 'youth-60', 'active', 'Guardian', true, $3, now(), now())
+       on conflict do nothing`,
+      [OTHER_ORG, ATHLETE, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, $2, 'Fixture behaviour', 'SK-JAB-01', $3) on conflict do nothing`,
+      [OTHER_ORG, KEY, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.session_script_runs
+         (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at)
+       values ($1, $2, null, null, $3, current_date, 'in_progress', now() - interval '1 minute')`,
+      [OTHER_ORG, OTHER_GYM_RUN, JOIN_OTHER],
+    );
+    await db.query(
+      `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role)
+       values ($1, $2, $3, $4, 'coach')`,
+      [OTHER_ORG, OTHER_GYM_RUN, ATHLETE, JOIN_OTHER],
+    );
+    otherGymWindow = (await windows.openBehaviourWindow({
+      organizationId: OTHER_ORG, athleteId: ATHLETE, behaviourKey: KEY, runId: OTHER_GYM_RUN,
+      context: { attemptContext: 'session' }, taskConstraint: 'controlled',
+      openedByAccountId: JOIN_OTHER, openedByRole: 'coach',
+    })).window_id;
+  });
+
+  test('coach B finds coach A\'s window on the list, joins it, both tap the same chances, and the taps are a calibrated pair', async () => {
+    signIn(JOIN_A, 'coach');
+    const opened = await openFromOwnScreen();
+    expect(opened.status).toBe(201);
+    const windowId = (opened.json.window as { window_id: string }).window_id;
+
+    signIn(JOIN_B, 'coach');
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    // The window, the athlete's name, and no account id; this gym's only.
+    expect(listed.json.windows).toEqual([{
+      window_id: windowId, athlete_id: ATHLETE, athlete_name: 'Fixture Athlete', behaviour_key: KEY, context_kind: 'context',
+      context_id: 'technical_sparring', task_constraint: 'controlled', chances: CHANCES, closed_at: null,
+    }]);
+    expect(await join(windowId)).toMatchObject({ status: 200, json: { currentChance: 1, myTaps: [] } });
+
+    for (let chance = 1; chance <= CHANCES; chance += 1) {
+      const polarity = chance % 2 === 0 ? 'occurrence' : 'counterexample';
+      for (const coach of [JOIN_A, JOIN_B]) {
+        signIn(coach, 'coach');
+        expect((await patch(windowId, { action: 'tap', chance, polarity })).status).toBe(200);
+      }
+    }
+    // Both coaches' taps are in the one window, under coach A's session; coach B started none.
+    const filed = await db.query(
+      `select session_key, observer_account_id, count(*)::int as taps from pilot.behaviour_observations
+        where organization_id = $1 and session_key = $2 group by 1, 2 order by 2`,
+      [ORG, `run:${JOIN_RUN}`],
+    );
+    expect(filed.rows).toEqual([JOIN_A, JOIN_B].sort().map((coach) => (
+      { session_key: `run:${JOIN_RUN}`, observer_account_id: coach, taps: CHANCES })));
+    expect((await db.query('select 1 from pilot.session_script_runs where delivered_by_account_id = $1', [JOIN_B])).rows).toEqual([]);
+
+    signIn(JOIN_B, 'coach');
+    expect((await patch(windowId, { action: 'close' })).status).toBe(200);
+    // Read as the tier engine reads them, then the approved calibration bar.
+    await db.query('begin');
+    const stored = await readBehaviourReadingsForEvaluation(db as unknown as PoolClient, ORG, KEY);
+    await db.query('commit');
+    const readings = stored.map(observationFromStored).filter((reading) => reading.sessionId === `run:${JOIN_RUN}`);
+    const pair = assessPairCalibration(readings, APPROVED_OBSERVER_CALIBRATION_V1).get(pairKey(JOIN_A, JOIN_B));
+    expect(pair).toMatchObject({ pairedJudgments: CHANCES, calibrated: true });
+  });
+
+  test('another gym, an athlete and a parent see nothing, and on a join or a tap get the answer a window that does not exist gets', async () => {
+    signIn(JOIN_A, 'coach');
+    const windowId = ((await openFromOwnScreen()).json.window as { window_id: string }).window_id;
+    const missing = '00000000-0000-4000-8000-00000000dead';
+    const taps = async () => (await db.query<{ n: number }>('select count(*)::int as n from pilot.behaviour_observations')).rows[0].n;
+    const before = await taps();
+    const bodies = [{ action: 'tap', chance: 1, polarity: 'occurrence' }, { action: 'change_last', polarity: 'occurrence' }, { action: 'close' }];
+    const probe = async (id: string) => [await join(id), ...await Promise.all(bodies.map((body) => patch(id, body)))];
+
+    // The other gym's coach, with this gym's real window id.
+    signIn(JOIN_OTHER, 'coach', OTHER_ORG);
+    expect(await listedIds()).toEqual([otherGymWindow]);
+    expect(await probe(windowId)).toEqual(await probe(missing));
+    expect((await join(windowId)).status).toBe(404);
+    // This gym's coach, with the other gym's real window id.
+    signIn(JOIN_B, 'coach');
+    expect(await listedIds()).toEqual([windowId]);
+    expect(await probe(otherGymWindow)).toEqual(await probe(missing));
+    expect((await join(otherGymWindow)).status).toBe(404);
+    // An athlete (the window's own) and a parent: refused before anything is read.
+    for (const [account, role, athleteId] of [['acct-athlete', 'athlete', ATHLETE], ['acct-parent', 'parent', undefined]] as const) {
+      signIn(account, role, ORG, athleteId);
+      const listed = await list();
+      expect(listed.status).toBe(403);
+      expect(listed.json.windows).toBeUndefined();
+      const onReal = await probe(windowId);
+      expect(onReal).toEqual(await probe(missing));
+      expect(onReal.map((answer) => answer.status)).toEqual([403, 403, 403, 403]);
+    }
+    expect(await taps()).toBe(before);
+    expect((await db.query('select closed_at from pilot.behaviour_observations_windows where window_id::text = any($1::text[])', [[windowId, otherGymWindow]])).rows)
+      .toEqual([{ closed_at: null }, { closed_at: null }]);
+  });
+
+  // The route's role check reads the session; this is the membership behind it.
+  test('the gym list is for an active staff member of this gym only', async () => {
+    for (const outsider of [COACH_LAPSED, JOIN_OTHER, BOARD_MEMBER]) {
+      await expect(windows.listOpenGymBehaviourWindows({ organizationId: ORG, readerAccountId: outsider }))
+        .rejects.toThrow('Only staff of this gym can read a window.');
+    }
+  });
+
+  test('a deleted athlete, an ended session and a closed window leave the list; a closed window takes no tap', async () => {
+    signIn(JOIN_A, 'coach');
+    const windowId = ((await openFromOwnScreen()).json.window as { window_id: string }).window_id;
+    signIn(JOIN_B, 'coach');
+    expect(await listedIds()).toContain(windowId);
+    await db.query('update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    expect(await windows.listOpenGymBehaviourWindows({ organizationId: ORG, readerAccountId: JOIN_B })).toEqual([]);
+    await db.query('update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2', [ORG, ATHLETE]);
+    // Ended without the settle that closes windows: the list still leaves it out.
+    await db.query(`update pilot.session_script_runs set run_state = 'completed', ended_at = now() where run_id = $1`, [JOIN_RUN]);
+    expect(await listedIds()).not.toContain(windowId);
+    await db.query(`update pilot.session_script_runs set run_state = 'in_progress', ended_at = null where run_id = $1`, [JOIN_RUN]);
+    expect((await patch(windowId, { action: 'close' })).status).toBe(200);
+    expect(await listedIds()).not.toContain(windowId);
+    expect(await patch(windowId, { action: 'tap', chance: 1, polarity: 'occurrence' }))
+      .toEqual({ status: 400, json: expect.objectContaining({ error: 'That window is closed.' }) });
+  });
+});
+
 describe('when the athlete goes', () => {
   test('a window still naming an athlete goes with the athlete row', async () => {
     const { window_id: windowId } = await insertWindow({ athlete: LEAVING });
@@ -1510,5 +1812,121 @@ describe('when the athlete goes', () => {
         where organization_id = $1 and athlete_id = $2`,
       [ORG, tokens.rows[0].athlete_id],
     )).toEqual({ code: '23514', constraint: 'pilot_behaviour_windows_append_only' });
+  });
+});
+
+// ── Golden file for the simulation lane (research/sim/ppbf_sim/pattern_tiers.py, readings_for_evaluation) ──
+// Which reports the tier engine's read returns, step by step in made-up gyms, answered here by the real SQL. Regenerate after a
+// deliberate change to the read:  PPBF_WRITE_GOLDEN=1 npm run test:migrations:behaviour-sample-windows
+// then run `python3 -m pytest research/sim` and commit both.
+describe('golden steps for the simulation lane', () => {
+  const GOLDEN_FILE = path.resolve(__dirname, '../../../../../research/sim/golden/report_read.json');
+  const GYM = 'fake-gym-read';
+  const NEXT_GYM = 'fake-gym-read-2';
+  const LOW_GUARD = 'fake_low_guard';
+  const SQUARE_FEET = 'fake_square_feet';
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  /** One report; `chance` puts it in a window, else its episode is its own (a revision keeps its report's). */
+  const report = async (n: number, minute: number, o: {
+    gym?: string; athlete?: string; behaviour?: string; coach?: string; window?: number; windowGym?: string; chance?: number; revises?: number; episodeOf?: number;
+  } = {}) => {
+    const gym = o.gym ?? GYM;
+    await db.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, observation_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint, polarity,
+          attribution_target, attribution_certainty, source_type, source_quality, observer_account_id, author_role, observed_at, supersedes_observation_id)
+       values ($1, $2, $3, $4, $5, 'run:fake-run', 'context:session', 'controlled', 'occurrence', 'unresolved', 'uncertain', 'coach_tag', 'moderate', $6, 'coach', $7, $8)`,
+      [gym, id(n), o.athlete ?? 'fake-r1', o.behaviour ?? LOW_GUARD,
+        o.window ? writer.windowEpisodeId(o.windowGym ?? gym, id(o.window), o.chance!) : `ep:${id(o.episodeOf ?? n)}`,
+        o.coach ?? (gym === GYM ? 'fake-read-coach-1' : 'fake-read-coach-3'), `2026-05-04T22:${String(minute).padStart(2, '0')}:00.000Z`,
+        o.revises ? id(o.revises) : null],
+    );
+  };
+  const openWindow = (n: number, chances: number, gym = GYM, behaviour = LOW_GUARD) => db.query(
+    `insert into pilot.behaviour_observations_windows
+       (organization_id, window_id, athlete_id, behaviour_key, run_id, context_kind, context_id, task_constraint, chances, opened_by_account_id, opened_by_role)
+     values ($1, $2, 'fake-r1', $3, 'fake-run', 'context', 'session', 'controlled', $4, $5, 'coach')`,
+    [gym, id(n), behaviour, chances, gym === GYM ? 'fake-read-coach-1' : 'fake-read-coach-3']);
+
+  const STEPS: { id: string; covers: string; change: () => Promise<unknown> }[] = [
+    { id: 'plain', covers: 'oldest first, and by id at one instant; every athlete, one behaviour, one gym', change: async () => {
+      await report(3, 5); await report(2, 5, { athlete: 'fake-r2' }); await report(1, 9); await report(4, 1);
+      await report(5, 2, { behaviour: SQUARE_FEET }); await report(6, 3, { gym: NEXT_GYM });
+    } },
+    { id: 'revised', covers: 'a replaced report is not read, nor the middle of a chain of revisions', change: async () => {
+      await report(7, 5, { revises: 3, episodeOf: 3 }); await report(8, 1, { revises: 4, episodeOf: 4 }); await report(9, 1, { revises: 8, episodeOf: 4 });
+    } },
+    { id: 'open-window', covers: 'no tap of an open window is read, first chance to last, of either coach, revised or not', change: async () => {
+      await openWindow(101, 3);
+      await report(10, 20, { window: 101, chance: 1 }); await report(11, 20, { window: 101, chance: 1, coach: 'fake-read-coach-2' });
+      await report(19, 21, { window: 101, chance: 2 });
+      await report(12, 22, { window: 101, chance: 3 }); await report(13, 22, { window: 101, chance: 3, revises: 12 });
+    } },
+    { id: 'other-windows', covers: 'an open window hides only its own behaviour in its own gym, even from reports the writer would never file in it', change: async () => {
+      await openWindow(102, 2, GYM, SQUARE_FEET); await openWindow(103, 2, NEXT_GYM);
+      await report(14, 30, { window: 102, chance: 2, behaviour: SQUARE_FEET }); await report(15, 31, { window: 103, chance: 1, gym: NEXT_GYM });
+      await report(16, 32); await report(17, 33, { window: 102, chance: 1 }); await report(18, 34, { window: 103, chance: 2, windowGym: NEXT_GYM });
+    } },
+    { id: 'closed-window', covers: 'once closed, its taps are read; the other two stay open', change: () => db.query(
+      'update pilot.behaviour_observations_windows set closed_at = now() where organization_id = $1 and window_id = $2', [GYM, id(101)]) },
+    { id: 'purged', covers: 'the reports of a purged athlete are not read', change: async () => {
+      await db.query(`update pilot.athletes set active_flag = false, deleted_at = now() where organization_id = $1 and athlete_id = 'fake-r2'`, [GYM]);
+      await db.query(`update pilot.behaviour_observations set athlete_id = $2, deidentified_at = now() where organization_id = $1 and athlete_id = 'fake-r2'`, [GYM, `anon_${id(1)}`]);
+    } },
+  ];
+
+  test('the committed golden file is what the tier engine\'s read returns', async () => {
+    for (const [gym, coaches, athletes] of [[GYM, ['fake-read-coach-1', 'fake-read-coach-2'], ['fake-r1', 'fake-r2']], [NEXT_GYM, ['fake-read-coach-3'], ['fake-r1']]] as const) {
+      await db.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, 'Fake Gym', 'active')`, [gym]);
+      for (const coach of coaches) {
+        await db.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`, [coach, gym]);
+        await db.query(`insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`, [coach, gym]);
+      }
+      await db.query(
+        `insert into pilot.session_script_runs (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at)
+         values ($1, 'fake-run', null, null, $2, current_date, 'in_progress', now())`, [gym, coaches[0]]);
+      for (const athlete of athletes) {
+        await db.query(
+          `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+           values ($1, $2, $2, '2000-01-01', '75', 'active', 'contact', true, $3, now(), now())`, [gym, athlete, coaches[0]]);
+        await db.query(
+          `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role) values ($1, 'fake-run', $2, $3, 'coach')`,
+          [gym, athlete, coaches[0]]);
+      }
+      for (const key of [LOW_GUARD, SQUARE_FEET]) {
+        await db.query(`insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id) values ($1, $2, 'Fake behaviour', 'SK-JAB-01', $3)`, [gym, key, coaches[0]]);
+      }
+    }
+    const steps: unknown[] = [];
+    for (const step of STEPS) {
+      await step.change();
+      const reports = (await db.query(
+        `select observation_id, organization_id, behaviour_key, episode_id, observed_at, supersedes_observation_id, deidentified_at is not null as deidentified
+           from pilot.behaviour_observations where organization_id = any($1) order by organization_id, observation_id`, [[GYM, NEXT_GYM]])).rows
+        .map((row) => [row.observation_id, row.organization_id, row.behaviour_key, row.episode_id, row.observed_at.toISOString(), row.supersedes_observation_id, row.deidentified]);
+      const opened = (await db.query(
+        `select organization_id, window_id, behaviour_key, chances, closed_at is not null as closed from pilot.behaviour_observations_windows
+          where organization_id = any($1) order by window_id`, [[GYM, NEXT_GYM]])).rows
+        .map((row) => ({ organization_id: row.organization_id, behaviour_key: row.behaviour_key, closed: row.closed,
+          episode_ids: Array.from({ length: row.chances }, (_, index) => writer.windowEpisodeId(row.organization_id, row.window_id, index + 1)) }));
+      const read = [];
+      for (const [gym, behaviour] of [[GYM, LOW_GUARD], [GYM, SQUARE_FEET], [NEXT_GYM, LOW_GUARD]]) {
+        read.push({ gym, behaviour, ids: (await writer.listBehaviourReadingsForEvaluation(gym, behaviour)).map((row) => row.observation_id) });
+      }
+      steps.push({ id: step.id, covers: step.covers, input: { reports, windows: opened }, expected: read });
+    }
+    const head = {
+      schema: 1,
+      sources: ['apps/web/src/server/pilot/behaviourObservations.ts'],
+      generatedBy: 'apps/web/src/server/pilot/behaviourSampleWindows.pg.test.ts',
+      note: 'Synthetic parity fixtures: made-up reports and windows as they stand after each step, and the ids the real read returns.',
+      reportFields: ['observation_id', 'organization_id', 'behaviour_key', 'episode_id', 'observed_at', 'supersedes_observation_id', 'deidentified'],
+    };
+    const text = `${JSON.stringify(head, null, 1).slice(0, -2)},\n "steps": [\n${steps.map((entry) => `  ${JSON.stringify(entry)}`).join(',\n')}\n ]\n}\n`;
+    const committed = fs.existsSync(GOLDEN_FILE) ? fs.readFileSync(GOLDEN_FILE, 'utf8').replace(/\r\n/g, '\n') : '';
+    // Read before anything is written, and never written in CI, as readersGolden.test.ts does.
+    if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) fs.writeFileSync(GOLDEN_FILE, text);
+    else expect(committed).toBe(text);
   });
 });

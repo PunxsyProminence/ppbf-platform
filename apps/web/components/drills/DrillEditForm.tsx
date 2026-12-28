@@ -13,9 +13,9 @@ import type { DrillWithDetail } from '@/src/server/pilot/drillLibraryV3';
 // library drill through PATCH /api/pilot/drill-library, which writes its next
 // version (drillLibraryEdit.ts). Roles, bounds, vocabularies and the cue rule
 // are the server's; a refusal is shown in its words. Only what changed is sent,
-// so untouched text keeps its AI-draft label (OD-2026-11-15-011 ruling 2); a
-// scale level or stop rule is edited, never added or removed, as the route
-// allows. The drill's OWN stop rules sit in Safety (lane ED-UI PR1b), grouped
+// so untouched text keeps its AI-draft label (OD-2026-11-15-011 ruling 2). A
+// scale level the drill lacks can be added (26A-F4); no level is removed, and a
+// stop rule is edited, never added or removed. The drill's OWN stop rules sit in Safety (lane ED-UI PR1b), grouped
 // as the drill page groups them; the gym's stored-once rules are not shown or
 // sent (this route does not edit them). The one check before save is the cue
 // rule (OD-2026-10-06-026 ruling 2), judged as the server judges it. Labels are
@@ -73,6 +73,8 @@ interface Values {
   scales: Record<string, Record<ScaleKey, string>>;
   /** The drill's own stop rules, by ordinal. */
   stops: Record<number, StopValues>;
+  /** The levels this edit adds: ones the drill lacks, by letter. */
+  added: Record<string, Record<ScaleKey, string>>;
 }
 
 function initialValues(drill: DrillWithDetail): Values {
@@ -96,6 +98,7 @@ function initialValues(drill: DrillWithDetail): Values {
     stops: Object.fromEntries((drill.stop_rules ?? []).map((rule) => [
       rule.ordinal, { condition_text: rule.condition_text ?? '', rule_kind: rule.rule_kind ?? '' },
     ])),
+    added: {},
   };
 }
 
@@ -132,6 +135,13 @@ function changedParts(drill: DrillWithDetail, values: Values): { body: Record<st
     const now = values.scales[level.scale_level];
     const changes = Object.fromEntries(SCALE_FIELDS.filter(({ key }) => now[key] !== (level[key] ?? '')).map(({ key }) => [key, now[key]]));
     if (Object.keys(changes).length > 0) scales[level.scale_level] = changes;
+  }
+  // An added level always carries what it demands and its contact, so the
+  // server refuses a blank one by name; the other two only when written.
+  for (const [level, now] of Object.entries(values.added)) {
+    scales[level] = Object.fromEntries(SCALE_FIELDS
+      .filter(({ key }) => key === 'demand_description' || key === 'contact_level' || now[key].trim() !== '')
+      .map(({ key }) => [key, now[key]]));
   }
   if (Object.keys(scales).length > 0) body.scale_levels = scales;
   const stops = (drill.stop_rules ?? []).flatMap((rule) => {
@@ -223,6 +233,10 @@ const MAX_LONG = 4000;
 const MAX_STOP_RULE = 1000;
 /** The stop-rule kind DrillDetail lists under "Before contact or maximal effort" rather than as a stop. */
 const READINESS_KIND = 'warmup_decay';
+const LEVELS = ['A', 'B', 'C'] as const;
+// A new level starts blank, contact included: the coach picks it, so no level is
+// saved with a contact nobody chose (the column's own default is 'none').
+const BLANK_LEVEL: Record<ScaleKey, string> = { demand_description: '', constraint_applied: '', contact_level: '', coach_watch_point: '' };
 /** A sub-group's name inside Safety or Scaling: bold bone ink, so it reads apart from the labels under it. */
 const SUBGROUP = 'mb-[var(--s2)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]';
 
@@ -321,6 +335,39 @@ export default function DrillEditForm({
     setValues((prev) => ({ ...prev, stops: { ...prev.stops, [ordinal]: { ...prev.stops[ordinal], [key]: value } } }));
   const stopGroups = stopRuleGroups(drill);
   const levels = [...(drill.scale_levels ?? [])].sort((a, b) => a.scale_level.localeCompare(b.scale_level));
+  const missing = LEVELS.filter((letter) => !levels.some((level) => level.scale_level === letter));
+  const setAdded = (level: string, key: ScaleKey, value: string) =>
+    setValues((prev) => ({ ...prev, added: { ...prev.added, [level]: { ...prev.added[level], [key]: value } } }));
+  const addLevel = (level: string) => setValues((prev) => ({ ...prev, added: { ...prev.added, [level]: BLANK_LEVEL } }));
+  const dropLevel = (level: string) => setValues((prev) => {
+    const added = { ...prev.added };
+    delete added[level];
+    return { ...prev, added };
+  });
+  /** One level's four inputs, for a level the drill has or one being added. */
+  const scaleInputs = (level: string, current: Record<ScaleKey, string>, onChange: (key: ScaleKey, value: string) => void) => (
+    <div className="grid gap-[var(--s4)] md:grid-cols-2">
+      {SCALE_FIELDS.map(({ key, label }) => {
+        const fieldId = id(`scale-${level}-${key}`);
+        // Named with its level ("Standard (B) Constraint"): four such fields per level.
+        const named = { id: fieldId, 'aria-labelledby': `${id(`scale-${level}`)} ${fieldId}-label` };
+        return (
+          <div key={key} className={key === 'demand_description' ? 'field md:col-span-2' : 'field'}>
+            <label id={`${fieldId}-label`} htmlFor={fieldId} className="t-label">{label}</label>
+            {key === 'contact_level' ? (
+              <select {...named} value={current[key]} onChange={(event) => onChange(key, event.target.value)} className="select input--kiosk">
+                {optionsFor(VOCABULARIES.contact_level.values, current[key]).map((contact) => (
+                  <option key={contact} value={contact}>{contact === '' ? 'Choose…' : humanizeContactLevel(contact)}</option>
+                ))}
+              </select>
+            ) : (
+              <textarea {...named} value={current[key]} onChange={(event) => onChange(key, event.target.value)} rows={key === 'demand_description' ? 4 : 2} maxLength={MAX_LONG} className="textarea input--kiosk" />
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
   const textArea = ({ key, label, rows }: (typeof TEXT_FIELDS)[number]) => (
     <div key={key} className="field">
       <label htmlFor={id(key)} className="t-label">{label}</label>
@@ -407,38 +454,25 @@ export default function DrillEditForm({
         <textarea id={id('cues')} value={values.cues} onChange={(event) => setValues((prev) => ({ ...prev, cues: event.target.value, cuesEdited: true }))} rows={4} className="textarea input--kiosk" />
       </div>
 
-      {levels.length > 0 && (
-        <fieldset className="min-w-0 space-y-[var(--s4)]">
-          <legend className="t-command mb-[var(--s3)] text-[length:var(--t-md)]">Scaling</legend>
-          {levels.map(({ scale_level: level, is_starting_point: start }) => (
-            <fieldset key={level} className="min-w-0 pt-[var(--s4)]">
-              {/* "where to start" is DrillDetail's own marker; outside the id, so field names stay "Standard (B) Constraint". */}
-              <legend className={SUBGROUP}><span id={id(`scale-${level}`)}>{scaleLevelName(level)}</span>{start ? ' · where to start' : ''}</legend>
-              <div className="grid gap-[var(--s4)] md:grid-cols-2">
-                {SCALE_FIELDS.map(({ key, label }) => {
-                  const fieldId = id(`scale-${level}-${key}`);
-                  // Named with its level ("Standard (B) Constraint"): four such fields per level.
-                  const named = { id: fieldId, 'aria-labelledby': `${id(`scale-${level}`)} ${fieldId}-label` };
-                  return (
-                    <div key={key} className={key === 'demand_description' ? 'field md:col-span-2' : 'field'}>
-                      <label id={`${fieldId}-label`} htmlFor={fieldId} className="t-label">{label}</label>
-                      {key === 'contact_level' ? (
-                        <select {...named} value={values.scales[level][key]} onChange={(event) => setScale(level, key, event.target.value)} className="select input--kiosk">
-                          {optionsFor(VOCABULARIES.contact_level.values, values.scales[level][key]).map((contact) => (
-                            <option key={contact} value={contact}>{humanizeContactLevel(contact)}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        <textarea {...named} value={values.scales[level][key]} onChange={(event) => setScale(level, key, event.target.value)} rows={key === 'demand_description' ? 4 : 2} maxLength={MAX_LONG} className="textarea input--kiosk" />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </fieldset>
-          ))}
-        </fieldset>
-      )}
+      <fieldset className="min-w-0 space-y-[var(--s4)]">
+        <legend className="t-command mb-[var(--s3)] text-[length:var(--t-md)]">Scaling</legend>
+        {levels.map(({ scale_level: level, is_starting_point: start }) => (
+          <fieldset key={level} className="min-w-0 pt-[var(--s4)]">
+            {/* "where to start" is DrillDetail's own marker; outside the id, so field names stay "Standard (B) Constraint". */}
+            <legend className={SUBGROUP}><span id={id(`scale-${level}`)}>{scaleLevelName(level)}</span>{start ? ' · where to start' : ''}</legend>
+            {scaleInputs(level, values.scales[level], (key, value) => setScale(level, key, value))}
+          </fieldset>
+        ))}
+        {missing.map((level) => (values.added[level] ? (
+          <fieldset key={level} className="min-w-0 space-y-[var(--s3)] pt-[var(--s4)]">
+            <legend className={SUBGROUP}><span id={id(`scale-${level}`)}>{scaleLevelName(level)}</span> · new</legend>
+            {scaleInputs(level, values.added[level], (key, value) => setAdded(level, key, value))}
+            <button type="button" onClick={() => dropLevel(level)} className="btn btn--ghost">Do not add {scaleLevelName(level)}</button>
+          </fieldset>
+        ) : (
+          <button key={level} type="button" onClick={() => addLevel(level)} className="btn btn--secondary">Add {scaleLevelName(level)}</button>
+        )))}
+      </fieldset>
 
       <fieldset className="min-w-0 space-y-[var(--s3)]">
         <legend className="t-command mb-[var(--s3)] text-[length:var(--t-md)]">Coaching notes</legend>

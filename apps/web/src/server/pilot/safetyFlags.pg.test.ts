@@ -71,6 +71,7 @@ jest.mock('./db', () => ({
 import {
   addReturnToTrainingStep,
   advanceReturnToTrainingStep,
+  assertFlagSubjectOfOrganization,
   completeReturnToTrainingPlan,
   createReturnToTrainingPlan,
   getFlagCalibration,
@@ -290,6 +291,51 @@ describe('pilot_safety_flags_medical_human_only', () => {
       });
       expect(flag.triggered_by).toBe('human_entry');
     } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
+// Audit F-06: the table's key on person_account_id names no gym, so this read is
+// what keeps another gym's account out of a flag.
+describe('assertFlagSubjectOfOrganization', () => {
+  test('admits an account homed here or an active member here; every other id gets one answer', async () => {
+    const client = await freshDatabase('ppbf_test_safetyflags_subject_gym');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      const ORG_B = 'org-safetyflags-b';
+      await client.query(
+        `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+        [ORG_B],
+      );
+      for (const id of ['acct-b-only', 'acct-b-member-here', 'acct-b-former-member-here']) {
+        await client.query(
+          `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+          [id, ORG_B],
+        );
+      }
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+         values ('acct-b-only', $2, 'coach', true),
+                ('acct-b-member-here', $1, 'coach', true),
+                ('acct-b-former-member-here', $1, 'coach', false)`,
+        [ORG_A, ORG_B],
+      );
+
+      await expect(assertFlagSubjectOfOrganization(ORG_A, COACH_A)).resolves.toBeUndefined();
+      await expect(assertFlagSubjectOfOrganization(ORG_A, 'acct-b-member-here')).resolves.toBeUndefined();
+
+      for (const id of ['acct-b-only', 'acct-b-former-member-here', 'acct-nobody']) {
+        await expect(assertFlagSubjectOfOrganization(ORG_A, id)).rejects.toMatchObject({
+          status: 404,
+          code: 'SAFETY_FLAG_PERSON_NOT_FOUND',
+          message: 'No account with that ID in this gym.',
+        });
+      }
+    } finally {
+      warn.mockRestore();
       activeClient = null;
       await client.end();
     }

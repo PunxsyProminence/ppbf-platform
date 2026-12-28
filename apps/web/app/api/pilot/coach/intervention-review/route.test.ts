@@ -5,7 +5,9 @@ import { accessibleAthleteIds, assertActorCanAccessAthlete } from '@/src/server/
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
+  describeLinkedSources,
   linkEvidence,
+  listEligibleEvidence,
   listEvidence,
   listRetiredReviews,
   removeEvidence,
@@ -38,6 +40,8 @@ jest.mock('@/src/server/pilot/interventionEvidence', () => {
     removeEvidence: jest.fn(),
     reviewOutcome: jest.fn(),
     listEvidence: jest.fn().mockResolvedValue([]),
+    listEligibleEvidence: jest.fn(),
+    describeLinkedSources: jest.fn().mockResolvedValue(() => null),
     getActiveReview: jest.fn().mockResolvedValue(null),
     // Earlier verdicts (issue #1481); the real read is pinned against real rows
     // in interventionEvidence.pg.test.ts and interventionExecutions.pg.test.ts.
@@ -57,6 +61,8 @@ const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockAccessible = accessibleAthleteIds as jest.Mock;
 const mockLink = linkEvidence as jest.Mock;
 const mockListEvidence = listEvidence as jest.Mock;
+const mockEligible = listEligibleEvidence as jest.Mock;
+const mockDescribe = describeLinkedSources as jest.Mock;
 const mockListExecutions = listExecutions as jest.Mock;
 const mockGetExecution = getExecution as jest.Mock;
 const mockRemove = removeEvidence as jest.Mock;
@@ -456,4 +462,65 @@ test('the verdict the screen showed is handed to the review: an id, null for non
     expect(((await refused.json()) as { error: string }).error).toMatch(/expected_review_id/);
   }
   expect(mockReview.mock.calls.length).toBe(callsBefore);
+});
+
+describe('GET ?eligible_for= -- the evidence picker (25B-F5)', () => {
+  const ask = (query: string) =>
+    GET(new NextRequest(`http://localhost/api/pilot/coach/intervention-review?${query}`));
+
+  test.each(['athlete', 'parent', 'platform_owner', 'board'] as const)('%s is refused before anything is read', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role }));
+    expect((await ask('eligible_for=ex-1')).status).toBe(403);
+    expect(mockGetExecution).not.toHaveBeenCalled();
+    expect(mockEligible).not.toHaveBeenCalled();
+  });
+
+  test('a caller outside the athlete\'s reach is refused and no record is read', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockGetExecution.mockResolvedValue({ execution_id: 'ex-victim', athlete_id: 'ath-victim' });
+    mockAccess.mockRejectedValue(new Error('Forbidden: athlete does not belong to organization'));
+    expect((await ask('eligible_for=ex-victim')).status).toBe(403);
+    expect(mockAccess).toHaveBeenCalledWith(expect.anything(), 'ath-victim');
+    expect(mockEligible).not.toHaveBeenCalled();
+  });
+
+  test('an execution outside the organization is a hidden 404; a blank one is a 400, never the whole chain', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockGetExecution.mockResolvedValue(null);
+    expect((await ask('eligible_for=ex-elsewhere')).status).toBe(404);
+    expect((await ask('eligible_for=%20')).status).toBe(400);
+    expect(mockEligible).not.toHaveBeenCalled();
+    expect(mockListExecutions).not.toHaveBeenCalled();
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'] as const)(
+    '%s gets the stored execution\'s athlete\'s records, whatever athlete the query names', async (role) => {
+      const answer = { records: [{ source_kind: 'readiness', source_id: 'r-1' }], more: [] };
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      mockEligible.mockResolvedValue(answer);
+      const response = await ask('eligible_for=ex-1&athlete_id=ath-other');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(answer);
+      expect(mockGetExecution).toHaveBeenCalledWith('org-1', 'ex-1');
+      expect(mockAccess).toHaveBeenCalledWith(expect.anything(), 'ath-1');
+      expect(mockEligible).toHaveBeenCalledWith('org-1', 'ath-1');
+    },
+  );
+});
+
+test('each linked row carries what its record is, looked up for its own execution\'s athlete', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockListExecutions.mockResolvedValueOnce([
+    { execution_id: 'ex-1', athlete_id: 'ath-1', status: 'completed' },
+    { execution_id: 'ex-theirs', athlete_id: 'ath-theirs', status: 'completed' },
+  ]);
+  mockAccessible.mockResolvedValueOnce(new Set(['ath-1']));
+  mockListEvidence.mockResolvedValueOnce([{ link_id: 'l-1', source_kind: 'training_attempt', source_id: 'att-1' }]);
+  const record = { recorded_on: '2026-08-14', description: '12 reps, session' };
+  mockDescribe.mockResolvedValueOnce((source: { athlete_id: string }) => (source.athlete_id === 'ath-1' ? record : null));
+  const response = await GET(new NextRequest('http://localhost/api/pilot/coach/intervention-review'));
+  const { items } = (await response.json()) as { items: Array<{ evidence: Array<Record<string, unknown>> }> };
+  expect(items[0].evidence[0].source_record).toEqual(record);
+  const [, sources] = mockDescribe.mock.calls.at(-1)!;
+  expect(sources).toEqual([expect.objectContaining({ athlete_id: 'ath-1', source_id: 'att-1' })]);
 });

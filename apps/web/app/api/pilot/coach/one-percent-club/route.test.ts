@@ -115,9 +115,10 @@ test('coaches, admins, and athletes can all nominate; the source is never taken 
 });
 
 // F-119: the nominator's own account id goes back to staff, not to an athlete.
+// Since F-01 (route.athleteNominate.test.ts) an athlete gets a receipt only.
 test("an athlete's nomination comes back without their account id; staff keep it", async () => {
   const row = {
-    nomination_id: 'nom-1', athlete_id: 'a1', source: 'athlete_nomination',
+    nomination_id: 'nom-1', athlete_id: 'a1', source: 'athlete_nomination', status: 'open',
     nominated_by_account_id: 'acct-1', nominated_by_role: 'athlete', nominated_by_display_name: 'An athlete',
   };
   mockCreate.mockResolvedValue(row);
@@ -126,7 +127,7 @@ test("an athlete's nomination comes back without their account id; staff keep it
   const athleteRaw = await (await POST(post({ action: 'nominate', athlete_id: 'a1' }))).text();
   const athleteItem = JSON.parse(athleteRaw).item;
   expect(athleteItem).not.toHaveProperty('nominated_by_account_id');
-  expect(athleteItem).toMatchObject({ nomination_id: 'nom-1', nominated_by_display_name: 'An athlete' });
+  expect(athleteItem).toEqual({ nomination_id: 'nom-1', status: 'open' });
   expect(athleteRaw).not.toContain('acct-1');
 
   mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));

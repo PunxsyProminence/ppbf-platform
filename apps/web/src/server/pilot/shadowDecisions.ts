@@ -121,6 +121,20 @@ export async function getDecisionAthleteId(organizationId: string, decisionId: s
   return row?.athlete_id ?? null;
 }
 
+/** A decision as the class screen may know it: which one, when, and whether it still stands. */
+export type ShadowDecisionTime = Pick<ShadowDecisionRow, 'decision_id' | 'decided_at' | 'status'>;
+
+/** For the class screen, which others in the gym can see: nothing but these three is read. */
+export async function listDecisionTimes(organizationId: string, athleteId: string): Promise<ShadowDecisionTime[]> {
+  return query<ShadowDecisionTime>(
+    `select decision_id, decided_at, status
+     from pilot.shadow_decisions
+     where organization_id = $1 and athlete_id = $2
+     order by decided_at desc`,
+    [organizationId, athleteId],
+  );
+}
+
 export async function listDecisions(organizationId: string, athleteId: string): Promise<ShadowDecisionListRow[]> {
   // The snapshot row is read in the decision's own gym, and its status is
   // stated as of the moment the decision was recorded, so a clearance that

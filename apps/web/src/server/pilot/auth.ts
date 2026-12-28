@@ -26,7 +26,7 @@ import { createOpaqueToken, hashPin, hashToken, verifyPin } from './security';
 import { computeSessionExpiry, parseRetentionDays, SESSION_TOKEN_RETENTION_DAYS } from './sessionPolicy';
 import { isLoopbackPostgresConnectionString, query, queryOne, withTransaction } from './db';
 import { ownNameColumns, type OwnNameColumns } from './sessionDisplayName';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, ValidationError, loginHeldElsewhereReason } from './errors';
 import { DEFAULT_FIRST_LOGIN_PIN, assertChosenPinAllowed, validatePinPolicy } from './pinPolicy';
 
 /**
@@ -1123,102 +1123,6 @@ export async function repairStrandedGuardianAuthProvider(
   });
 }
 
-export async function createAthleteAccount(
-  accountId: string,
-  athleteId: string,
-  organizationIdOrLegacyPin: string,
-  maybeOrganizationId?: string,
-): Promise<void> {
-  const organizationId = maybeOrganizationId ?? organizationIdOrLegacyPin;
-
-  await withTransaction(async (client) => {
-    const athlete = await client.query<{ athlete_id: string }>(
-      `select athlete_id
-       from pilot.athletes
-       where athlete_id = $1 and organization_id = $2`,
-      [athleteId, organizationId],
-    );
-
-    if (athlete.rows.length === 0) {
-      throw new Error('Athlete not found in organization');
-    }
-
-    // A deleted login is refused with its reason (OD-2026-09-30-004 e2), the
-    // same two refusals as provisionAthleteActivation's mode 'create'
-    // (activation.ts). This function only inserts, so it never wrote to a
-    // deleted login; it answered "already linked" or "already exists" and
-    // nothing said why. The caller is the platform owner, cross-organization
-    // by role, so the account lookup is not scoped.
-    const existingAthleteBinding = await client.query<{ account_id: string } & AccountDeletionFlag>(
-      `select a.account_id, ${accountDeletedSql('a')} as account_deleted
-       from pilot.accounts a
-       where a.athlete_id = $1 and a.organization_id = $2
-       limit 1`,
-      [athleteId, organizationId],
-    );
-
-    if (existingAthleteBinding.rows.length > 0 && existingAthleteBinding.rows[0].account_id !== accountId) {
-      // The deleted login's id is not named, as in intake's refusal.
-      if (isDeletedAccount(existingAthleteBinding.rows[0])) {
-        throw new ConflictError(
-          `Conflict: athlete record "${athleteId}" is still held by a login that was deleted. A deleted `
-          + 'login is not restored, and an athlete record takes one login, so a new one cannot be created for '
-          + "this record; the old login's hold on it needs a database fix.",
-          'ATHLETE_RECORD_HELD_BY_DELETED_LOGIN',
-        );
-      }
-      throw new Error('Athlete is already linked to another account');
-    }
-
-    const existingAccount = await client.query<{ organization_id: string }>(
-      `select organization_id
-       from pilot.accounts
-       where account_id = $1
-       limit 1`,
-      [accountId],
-    );
-
-    if (existingAccount.rows.length > 0) {
-      await refuseIfLoginDeleted(client, accountId, null);
-      if (existingAccount.rows[0].organization_id !== organizationId) {
-        throw new Error('Account already exists in another organization');
-      }
-      throw new Error('Account already exists');
-    }
-
-    // The shell is INERT: no PIN, account inactive, membership inactive. It
-    // links account_id to a roster row and grants no sign-in capability at
-    // all, which is what this function's one remaining caller
-    // (/api/pilot/platform/athlete-shell) already documents itself as doing.
-    //
-    // It no longer writes DEFAULT_FIRST_LOGIN_PIN. That is the point of
-    // retiring the shared bootstrap credential: an account created here can
-    // only become usable through a one-time activation code issued by the
-    // gym's own organization admin and redeemed by the athlete, who chooses
-    // their own PIN. loginWithAccountIdAndPin refuses a row with no pin_hash
-    // and refuses an inactive account, so the window in which a guessed
-    // credential could claim a child's account does not exist.
-    //
-    // must_change_pin stays false because there is no issued PIN to change;
-    // that flag exists to trap accounts still holding an admin-known one.
-    await client.query(
-      `insert into pilot.accounts
-         (account_id, role, organization_id, athlete_id, pin_hash, must_change_pin, active_flag, is_platform_owner)
-       values ($1, 'athlete', $2, $3, null, false, false, false)`,
-      [accountId, organizationId, athleteId],
-    );
-    await client.query(
-      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
-       values ($1, $2, 'athlete', false)
-       on conflict (account_id, organization_id) do update
-         set role = 'athlete',
-             active_flag = false,
-             updated_at = now()`,
-      [accountId, organizationId],
-    );
-  });
-}
-
 /**
  * The athlete replacing their bootstrap PIN with one of their own. This is
  * the only thing an account with must_change_pin set is allowed to do.
@@ -1348,25 +1252,39 @@ export async function createOrUpdateAthleteAccountWithClient(
   }
 }
 
+/**
+ * Whether the login exists; refuses one that is another gym's, or the platform
+ * owner's. Typed, so a route recognises the refusal by class and not by its
+ * words.
+ *
+ * Takes no row lock. FOR UPDATE here made a waiver or session insert that
+ * references the login wait on the promotion, which could deadlock with the
+ * athlete's own media consent; anything weaker would be raised by the update
+ * on a first link, since athlete_id is in a unique key (#3065).
+ */
+async function loginExistsHere(client: PoolClient, accountId: string, organizationId: string): Promise<boolean> {
+  const { rows } = await client.query<{ organization_id: string; role: string; is_platform_owner: boolean }>(
+    'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
+    [accountId],
+  );
+  if (rows.length === 0) return false;
+  const heldElsewhere = loginHeldElsewhereReason(rows[0], organizationId);
+  if (heldElsewhere) {
+    throw new LoginHeldElsewhereError(
+      heldElsewhere === 'other_organization' ? 'Account already exists in another organization' : 'Account already exists',
+      heldElsewhere,
+    );
+  }
+  return true;
+}
+
 async function writeAthleteAccount(
   client: PoolClient,
   accountId: string,
   athleteId: string,
   organizationId: string,
 ): Promise<void> {
-  // Check if account exists and verify ownership
-  const existingAccount = await client.query<{ organization_id: string }>(
-    'select organization_id from pilot.accounts where account_id = $1',
-    [accountId]
-  );
-
-  if (existingAccount.rows.length > 0) {
-    const existingOrgId = existingAccount.rows[0].organization_id;
-    if (existingOrgId !== organizationId) {
-      // Account exists in a different organization—reject to prevent cross-tenant takeover
-      throw new Error('Account already exists in another organization');
-    }
-
+  if (await loginExistsHere(client, accountId, organizationId)) {
     // Same organization—update is allowed. The PIN is changing, so revoke
     // every existing session for this account in the same transaction.
     //
@@ -1381,6 +1299,10 @@ async function writeAthleteAccount(
     // Nor a login marked deleted: this update left deleted_at set, so the
     // re-provisioned login could never sign in. A re-enrolled athlete gets a
     // new login and the deleted one stays deleted (OD-2026-09-30-004 e1).
+    //
+    // Nor a login marked the platform owner's, which never becomes an athlete
+    // login. The read above refuses one; this holds the rule in the write, which
+    // waits for a mark still being made and then checks again.
     const updated = await client.query<{ account_id: string }>(
       `update pilot.accounts a set
          role = $1,
@@ -1392,13 +1314,17 @@ async function writeAthleteAccount(
          and role = 'athlete'
          and (athlete_id is null or athlete_id = $2)
          and not ${accountDeletedSql('a')}
+         and not a.is_platform_owner
        returning account_id`,
       ['athlete', athleteId, null, false, accountId, organizationId],
     );
 
     if (updated.rows.length === 0) {
+      // Read again: a login that became another gym's or the platform owner's
+      // after the read above gets the same refusal that read gives.
+      await loginExistsHere(client, accountId, organizationId);
       // Thrown inside the transaction, so nothing below runs and nothing is
-      // committed. Worded to be true for every way the where clause can
+      // committed. Worded to be true for every other way the where clause can
       // miss, since this statement cannot tell which one it was.
       throw new ConflictError(
         `Conflict: account_id "${accountId}" cannot be made the login for athlete record "${athleteId}". `
@@ -1707,7 +1633,8 @@ export async function setOrganizationStatus(
 /**
  * The role an account holds in a gym, or null if it holds none there.
  *
- * Used to keep the platform tier off athlete accounts. A platform owner
+ * Used to keep the platform tier off athlete accounts, and from switching a
+ * parent login on. A platform owner
  * suspending a compromised staff account is legitimate cross-gym operation; a
  * platform owner deactivating a child and revoking their sessions is the thing
  * the PIN directory, PIN reset and revoke routes all already refuse.
@@ -1734,8 +1661,38 @@ export async function getAccountRoleInOrganization(
 export const ATHLETE_NOT_ACTIVATED_REFUSAL =
   'This athlete has not activated their sign-in yet, so there is nothing to switch off.';
 
-export async function setAccountActiveStatus(accountId: string, organizationId: string, activeFlag: boolean): Promise<void> {
+/**
+ * `caller: 'platform'` holds the platform owner's limits in this transaction
+ * (audit F-04, App Overwatch on #3012): an athlete's login in neither
+ * direction, and a parent's off but never on, because on returns its children.
+ * Both rows are read, because a session takes its role from the membership and
+ * the two can disagree; and under lock, so a role changed after the route's own
+ * read is still seen.
+ */
+export async function setAccountActiveStatus(
+  accountId: string,
+  organizationId: string,
+  activeFlag: boolean,
+  caller?: 'platform',
+): Promise<void> {
   await withTransaction(async (client) => {
+    if (caller === 'platform') {
+      // The account row, then its membership: the order every writer here
+      // takes. `for no key update` is the lock the updates below take.
+      const account = await client.query<{ role: PilotRole }>(
+        'select role from pilot.accounts where account_id = $1 and organization_id = $2 for no key update',
+        [accountId, organizationId],
+      );
+      const membership = await client.query<{ role: PilotRole }>(
+        'select role from pilot.organization_memberships where account_id = $1 and organization_id = $2 for no key update',
+        [accountId, organizationId],
+      );
+      const roles = [...account.rows, ...membership.rows].map((row) => row.role);
+      if (roles.includes('athlete') || (activeFlag && roles.includes('parent'))) {
+        throw new Error('Forbidden: athlete and parent accounts are administered by their own gym');
+      }
+    }
+
     // A deleted login is changed in neither direction (OD-2026-09-30-004 e2):
     // activating it left it shown as active while sign-in refused it.
     //
@@ -1744,9 +1701,10 @@ export async function setAccountActiveStatus(accountId: string, organizationId: 
     // between the caller's read and this write is still refused. Every other
     // role passes the condition unchanged.
     //
-    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken,
-    // the same first lock activation-code issuance, redemption, PIN reset and
-    // deletion take before they touch the account's codes (activation.ts).
+    // LOCK ORDER: THE ACCOUNT ROW FIRST. This UPDATE is the first lock taken
+    // (for a platform caller, the read above already took it), the same first
+    // lock activation-code issuance, redemption, PIN reset and deletion take
+    // before they touch the account's codes (activation.ts).
     const rows = await client.query<{ account_id: string; role: PilotRole }>(
       `update pilot.accounts a
        set active_flag = $3,

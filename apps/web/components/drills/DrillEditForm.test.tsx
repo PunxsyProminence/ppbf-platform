@@ -313,10 +313,61 @@ describe('scale levels and stop rules (PR1b)', () => {
     expect(screen.getByLabelText('Standard (B) Watch for')).toHaveAttribute('maxLength', String(MAX_LONG_TEXT));
   });
 
-  it('offers no way to add or remove a level or a rule, as the route offers none', () => {
+  it('offers to add only the level the drill lacks, and no way to remove one or to add a rule', () => {
     renderForm();
-    expect(screen.queryByRole('button', { name: /add|remove|delete/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /add|remove|delete/i }).map((button) => button.textContent))
+      .toEqual(['Add Harder (C)']);
     expect(screen.getAllByLabelText(/^Stop rule \d+$/)).toHaveLength(2);
+  });
+});
+
+describe('adding a level the drill lacks (26A-F4)', () => {
+  const add = () => fireEvent.click(screen.getByRole('button', { name: 'Add Harder (C)' }));
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  it('sends the new level with what was written, and no authoring state', async () => {
+    const { fetchMock } = renderForm();
+    add();
+    change('Harder (C) What it demands', 'Partner counters the jab.');
+    change('Harder (C) Contact', 'light_technical');
+    change('Harder (C) Watch for', 'Chin lifting?');
+    save();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({
+      drill_id: 'drl-1',
+      scale_levels: { C: { demand_description: 'Partner counters the jab.', contact_level: 'light_technical', coach_watch_point: 'Chin lifting?' } },
+    });
+  });
+
+  it('chooses no contact for the coach, and sends the blanks for the server to refuse by name', async () => {
+    const { fetchMock } = renderForm();
+    add();
+    expect(screen.getByLabelText('Harder (C) Contact')).toHaveValue('');
+    save();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ drill_id: 'drl-1', scale_levels: { C: { demand_description: '', contact_level: '' } } });
+  });
+
+  it('sends nothing for a level that was taken back', () => {
+    const { fetchMock, onSaved } = renderForm();
+    add();
+    change('Harder (C) What it demands', 'Partner counters the jab.');
+    fireEvent.click(screen.getByRole('button', { name: 'Do not add Harder (C)' }));
+    save();
+    expect(onSaved).toHaveBeenCalledWith({ changed: false });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('offers all three on a drill with no level, and starts each one blank again', () => {
+    renderForm({ drill: { ...drill, scale_levels: [] } });
+    for (const name of ['Add Easier (A)', 'Add Standard (B)', 'Add Harder (C)']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
+    add();
+    change('Harder (C) What it demands', 'Old words.');
+    fireEvent.click(screen.getByRole('button', { name: 'Do not add Harder (C)' }));
+    add();
+    expect(screen.getByLabelText('Harder (C) What it demands')).toHaveValue('');
   });
 });
 

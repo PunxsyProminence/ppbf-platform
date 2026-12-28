@@ -90,6 +90,7 @@ beforeEach(() => {
     }
     if (url.endsWith('/api/pilot/sessions') && init?.method === 'POST') return jsonResponse({ ok: true });
     if (url.includes('/api/pilot/goals/list')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/goals/active-count')) return jsonResponse({ smart_active: 0, own_words_active: 0, own_words_total: 0 });
     if (url.includes('/api/pilot/sessions/list')) return jsonResponse({ items: [] });
     return jsonResponse({ ok: true, items: [] });
   }) as unknown as typeof fetch;

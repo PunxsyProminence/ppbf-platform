@@ -259,6 +259,8 @@ interface FamilyNoteRow {
   note_id: string;
   note_text: string;
   posted_at: string;
+  /** Read for the name helper only; never returned. */
+  author_account_id: string;
   author_login: string | null;
   /** The name the gym typed for the author here (Q1 part B), or null. */
   author_display_name: string | null;
@@ -278,8 +280,10 @@ export function staffFacingAuthorName(
   role: string | null,
   // Required: the reader's staff_display_name (storedStaffNameSql), or null.
   storedName: string | null,
+  // The author's own id, so a stored copy of it is not read as a name.
+  accountId: string | undefined,
 ): string {
-  const coachName = coachDisplayNameFor(storedName, login);
+  const coachName = coachDisplayNameFor(storedName, login, accountId);
   const bareName = coachName === 'Your coach' ? null : coachName.replace(/^Coach /, '');
   if (role === 'coach') return bareName ? coachName : 'A coach';
   if (role === 'organization_admin' || role === 'admin') return bareName ? `Admin ${bareName}` : 'An administrator';
@@ -293,6 +297,7 @@ export async function listFamilyNotesForStaff(
   const rows = await query<FamilyNoteRow>(
     `select co.note_id::text as note_id, co.note_text,
             to_char(co.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as posted_at,
+            a.account_id as author_account_id,
             a.login_email as author_login,
             ${storedStaffNameSql('co.organization_id', 'co.coach_account_id')} as author_display_name,
             co.author_role,
@@ -313,7 +318,7 @@ export async function listFamilyNotesForStaff(
     note_id: row.note_id,
     note_text: row.note_text,
     posted_at: row.posted_at,
-    posted_by_name: staffFacingAuthorName(row.author_login, row.author_role, row.author_display_name),
+    posted_by_name: staffFacingAuthorName(row.author_login, row.author_role, row.author_display_name, row.author_account_id),
     task: row.has_task ? { due_date: row.due_date, completed_at: row.completed_at } : null,
   }));
 }

@@ -112,7 +112,7 @@ export function writeGymTabletLastUse(at: number): void {
  * it covers itself and reloads /login (without ending the session, which may
  * now be the next person's).
  */
-const SIGNED_OUT_KEY = 'ppbf.device.gymTabletSignedOutAt';
+export const SIGNED_OUT_KEY = 'ppbf.device.gymTabletSignedOutAt';
 
 export function readGymTabletSignedOutAt(): number | null {
   try {

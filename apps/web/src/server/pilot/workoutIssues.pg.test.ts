@@ -1417,6 +1417,8 @@ describe('the migration and its readiness check', () => {
     // pilot.athlete_track_session_progress (W6-TRK TRK-4) holds a foreign key into
     // pilot.workout_issues, so it goes first; it is not part of what this suite rebuilds.
     await client.query('drop table if exists pilot.athlete_track_session_progress');
+    // So does pilot.athlete_track_session_issues (PLANPROG-1b).
+    await client.query('drop table if exists pilot.athlete_track_session_issues');
     await client.query('drop table if exists pilot.workout_issue_steps');
     await client.query('drop table if exists pilot.workout_issues');
     await applyMigrationTransaction(client, migrationSql);

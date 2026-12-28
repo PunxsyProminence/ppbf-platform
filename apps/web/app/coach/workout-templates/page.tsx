@@ -94,10 +94,11 @@ interface TemplateDetail {
 //
 // THE ATHLETE GETS THE WORKOUT'S SHAPE (#1419): each step is still its own
 // assignment, and the issue keeps each step's block, order, scale level,
-// contact level and note, which the athlete's screen draws as one workout. The
-// result says so. It says nothing about the Coach Cards screen: that screen
-// lists a coach's own issues the same way, but an admin can issue here too,
-// and an admin's issue is on nobody's Coach Cards screen.
+// contact level and note. The athlete's screen draws them as one workout,
+// without the step note (STEPNOTE-1) and with a scale level only when one was
+// set. The result says so. It says nothing about the Coach Cards screen: that
+// screen lists a coach's own issues the same way, but an admin can issue here
+// too, and an admin's issue is on nobody's Coach Cards screen.
 //
 // ONE PRESS, ONE ISSUE. Each issue is sent with a request key: a random id
 // kept for that template and athlete until the server says what became of
@@ -627,8 +628,8 @@ function IssueToAthlete({
               <p className="t-body font-semibold">{cardsLine}</p>
               {outcome.already && <p className="t-body">{alreadyLine}</p>}
               <p className="t-body">
-                The athlete sees this as one workout: each step in your order, with its block, scale level,
-                contact level and note.
+                The athlete sees this as one workout: each step in your order, with its block and contact level,
+                and scale level when set. Step notes are not sent to the athlete.
               </p>
               {outcome.adopted.length > 0 && (
                 <p className="t-body">Adopted for this gym: {outcome.adopted.join(', ')}.</p>

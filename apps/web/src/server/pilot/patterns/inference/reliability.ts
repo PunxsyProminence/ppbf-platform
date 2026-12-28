@@ -318,10 +318,19 @@ export function assessObserverReliability(
 // POOLED COUNT, RECENT AGREEMENT (R4, "a pair falls below": Overwatch
 // 2026-10-21, "Use BOTH"). The pair needs the bar's number of paired
 // judgments over its whole record, and its LATEST that-many judgments must
-// meet the agreement and kappa bars. A long good record therefore cannot
-// carry a pair that has drifted apart lately, and a pair that agrees again
-// over its latest judgments is calibrated again. A judgment's time is the
-// later of the two coaches' readings of that attempt.
+// meet the agreement and kappa bars (full agreement, below, is the one
+// exception). A long good record therefore cannot carry a pair that has
+// drifted apart lately, and a pair whose latest judgments meet the bars again
+// is calibrated again. A judgment's time is the later of the two coaches'
+// readings of that attempt.
+//
+// FULL AGREEMENT (SIA-20; Overwatch 2026-12-24, PR #3002 comment 8036829339).
+// When the latest judgments all hold one answer from both coaches, kappa has no
+// value there. "The pair keeps the standing from its most recent window in
+// which kappa did have a value. If kappa never had a value, the pair is not
+// calibrated." A window is that many consecutive judgments, as the latest ones
+// stood after each earlier judgment, so it is found by stepping back one
+// judgment at a time. The standing kept is that window's, good or bad.
 
 export interface PairCalibrationBar {
   readonly minimumAgreement: number;
@@ -352,8 +361,10 @@ export interface PairCalibration extends PairAgreement {
   readonly ongoing?: OngoingDoubleCoding | null;
   /**
    * Enough judgments in the whole record, and the recent ones meet the
-   * agreement and kappa bars. Too few judgments, or an undefined kappa, is not
-   * calibrated.
+   * agreement and kappa bars. Too few judgments is not calibrated. When kappa
+   * is undefined on the recent ones, the most recent window that has a kappa is
+   * held to the same bars instead (`recent` still reports the latest one), and
+   * a record with no such window is not calibrated.
    */
   readonly calibrated: boolean;
 }
@@ -389,6 +400,20 @@ function agreementOf(judgments: readonly PairedJudgment[]): PairAgreement {
     presentAgreement: 2 * both + split === 0 ? null : (2 * both) / (2 * both + split),
     absentAgreement: 2 * neither + split === 0 ? null : (2 * neither) / (2 * neither + split),
   });
+}
+
+/**
+ * The agreement that decides a pair's standing: the latest `size` judgments,
+ * or, when kappa has no value there, the most recent `size` consecutive
+ * judgments where it has one. Null when there are none (SIA-20).
+ */
+function standingWindow(ordered: readonly PairedJudgment[], size: number, latest: PairAgreement): PairAgreement | null {
+  if (latest.kappa !== null) return latest;
+  for (let end = ordered.length - 1; end >= size; end -= 1) {
+    const window = agreementOf(ordered.slice(end - size, end));
+    if (window.kappa !== null) return window;
+  }
+  return null;
 }
 
 /** The key of a pair, order-free. */
@@ -449,14 +474,17 @@ export function assessPairCalibration(
         : left.attempt < right.attempt ? -1 : left.attempt > right.attempt ? 1 : 0
     ));
     const pooled = agreementOf(ordered);
-    const recent = agreementOf(ordered.slice(-Math.max(1, bar.minimumPairedJudgments)));
+    const size = Math.max(1, bar.minimumPairedJudgments);
+    const recent = agreementOf(ordered.slice(-size));
+    const standing = standingWindow(ordered, size, recent);
     result.set(key, Object.freeze({
       observers: Object.freeze([entry.observers[0], entry.observers[1]]) as readonly [string, string],
       ...pooled,
       recent,
       calibrated: pooled.pairedJudgments >= bar.minimumPairedJudgments
-        && recent.observedAgreement !== null && recent.observedAgreement >= bar.minimumAgreement
-        && recent.kappa !== null && recent.kappa >= bar.minimumKappa,
+        && standing !== null
+        && standing.observedAgreement !== null && standing.observedAgreement >= bar.minimumAgreement
+        && standing.kappa !== null && standing.kappa >= bar.minimumKappa,
     }));
   }
   return result;

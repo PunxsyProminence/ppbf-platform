@@ -23,14 +23,17 @@
 import { assertActorCanAccessAthlete, isOrganizationAdminRole, type ActorIdentity } from './access';
 import { query, queryOne } from './db';
 import { accountNotDeletedSql } from './deletedAthletes';
+import { ValidationError } from './errors';
 import { storedStaffNameSql } from './staffDisplayNameRead';
-import { bareTypedStaffName } from '@/src/shared/coachDisplayName';
+import { bareTypedStaffName, deriveStaffDisplayName, isOwnAccountId } from '@/src/shared/coachDisplayName';
 import { guardianLinkEnded } from './guardianAccess';
 import {
+  FAMILY_NAME_FLOOR,
   normalizeCorner,
   normalizeProgram,
   type CornerChoice,
   type ProgramChoice,
+  NICKNAME_LOCK_HOURS,
 } from './profileIdentity';
 import {
   normalizePhotoReviewState,
@@ -182,8 +185,8 @@ export interface SubjectIdentity {
  * Names come from pilot.athletes for participants and from the account's login
  * email stem for staff, because the platform has no staff name field. That is
  * an honest gap rather than a papered-over one: the card prints what the
- * platform actually knows, and a coach whose account has no email shows as
- * their account id rather than as a fabricated name.
+ * platform actually knows, and an account whose login gives no name shows as
+ * "Gym member", never as its account id (A-016).
  *
  * Nothing here reads weight_class, gym_status or emergency_contact even though
  * they sit on the same row. A card carries who somebody is, not a record about
@@ -208,7 +211,7 @@ export async function getSubjectIdentity(
        -- portrait review queue reads (listPendingReviewPortraits): the login
        -- is not marked deleted, and neither is the athlete record it holds,
        -- so a deleted athlete whose login was left open does not fall
-       -- through to the staff branch and come back as their account id.
+       -- through to the staff branch and come back under a staff name.
        -- The athlete read below needs no filter of its own: this one already
        -- refused the account whose athlete row is marked.
        and ${accountNotDeletedSql('a')}`,
@@ -258,6 +261,13 @@ export async function getSubjectIdentity(
  * "jane.okafor@..." reads as "Jane Okafor" -- and an address that does not
  * decompose is left alone rather than mangled into something that looks like
  * a name and is not.
+ *
+ * With no name to give it answers FAMILY_NAME_FLOOR, never the account id
+ * (A-016; OD-2026-10-06-025). That floor and not "Staff member", because
+ * getSubjectIdentity also names parents here, and it is what buildFightCard
+ * already shows for no name. A name from the login that spells out the
+ * account id ("Mike Jones7" for mike.jones7) loses its digits, as the family
+ * readers' names do.
  */
 export function staffDisplayName(
   loginEmail: string | null,
@@ -266,18 +276,18 @@ export function staffDisplayName(
   // pass the reader's staff_display_name (storedStaffNameSql), or null.
   storedName: string | null,
 ): string {
-  const typed = bareTypedStaffName(storedName);
+  const typed = bareTypedStaffName(storedName, accountId);
   if (typed) return typed;
   const stem = (loginEmail ?? '').split('@')[0]?.trim() ?? '';
-  if (!stem) return accountId;
   const words = stem
     .split(/[._-]+/)
     .map((word) => word.trim())
     .filter((word) => /\p{L}/u.test(word));
-  if (words.length === 0) return accountId;
-  return words
+  const name = words
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join(' ');
+  const spellsId = isOwnAccountId(name, accountId.replace(/[._-]+/g, ' '));
+  return (spellsId ? deriveStaffDisplayName(loginEmail) : name) || FAMILY_NAME_FLOOR;
 }
 
 /* --------------------------------------------------------- RELATIONSHIP --- */
@@ -472,6 +482,9 @@ export async function setProgram(
  * gym by sending their account id. Touches the name and updated_at only; a row
  * created here has every other column at its default, which is what
  * emptyProfile reads anyway.
+ *
+ * Refuses, before writing, a name that is the person's own account id: a
+ * sign-in is not a name (OD-2026-10-06-025).
  */
 export async function setStaffDisplayName(
   organizationId: string,
@@ -479,6 +492,9 @@ export async function setStaffDisplayName(
   name: string | null,
   roles: readonly string[],
 ): Promise<boolean> {
+  if (isOwnAccountId(name, accountId)) {
+    throw new ValidationError('A display name cannot be the account ID. Type the person\'s name.');
+  }
   const row = await queryOne<{ account_id: string }>(
     `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
      select om.organization_id, om.account_id, $3
@@ -496,25 +512,35 @@ export async function setStaffDisplayName(
 }
 
 /**
- * Set a ring name. Clears the takedown lock in the same statement, because a
- * successful set is only reachable once the lock has expired -- leaving the
- * timestamp behind would keep the field looking locked forever.
+ * isNicknameLocked, asked of the row being written, inside the write. A read
+ * before the write cannot hold the lock: a takedown can land between the two.
+ */
+const NICKNAME_LOCK_ACTIVE_SQL =
+  `nickname_cleared_at > now() - make_interval(hours => ${NICKNAME_LOCK_HOURS})`;
+
+/**
+ * Set a ring name, unless a takedown lock is active on it; false when one is,
+ * and nothing is written. An expired lock's timestamp is cleared in the same
+ * statement -- decideRingName shows no name while one is stored.
  */
 export async function setNickname(
   organizationId: string,
   accountId: string,
   nickname: string,
-): Promise<void> {
+): Promise<boolean> {
   await ensureProfileRow(organizationId, accountId);
-  await query(
+  const row = await queryOne<{ account_id: string }>(
     `update pilot.account_profiles
      set display_nickname = $3,
          nickname_cleared_at = null,
          nickname_cleared_by_account_id = null,
          updated_at = now()
-     where organization_id = $1 and account_id = $2`,
+     where organization_id = $1 and account_id = $2
+       and (${NICKNAME_LOCK_ACTIVE_SQL}) is not true
+     returning account_id`,
     [organizationId, accountId, nickname],
   );
+  return row !== null;
 }
 
 /**
@@ -522,8 +548,9 @@ export async function setNickname(
  *
  * `clearedBy` is null when the member clears their own -- that is a member
  * changing their mind, not a moderation event, and it must not leave a record
- * that reads as staff having intervened. It also does not set the lock: nothing
- * is being enforced.
+ * that reads as staff having intervened. It sets no lock, and it does not end
+ * one: a takedown still in force keeps its time and who made it (#3005,
+ * WORK ITEM A-015).
  */
 export async function clearNickname(
   organizationId: string,
@@ -534,8 +561,14 @@ export async function clearNickname(
   await query(
     `update pilot.account_profiles
      set display_nickname = null,
-         nickname_cleared_at = case when $3::text is null then null else now() end,
-         nickname_cleared_by_account_id = $3,
+         nickname_cleared_at = case
+           when $3::text is not null then now()
+           when ${NICKNAME_LOCK_ACTIVE_SQL} then nickname_cleared_at
+         end,
+         nickname_cleared_by_account_id = case
+           when $3::text is not null then $3::text
+           when ${NICKNAME_LOCK_ACTIVE_SQL} then nickname_cleared_by_account_id
+         end,
          updated_at = now()
      where organization_id = $1 and account_id = $2`,
     [organizationId, accountId, clearedByAccountId],

@@ -348,8 +348,7 @@ export interface FightCardInput {
  * family is given is the routes' job (coachNameForViewer in
  * profileCardSubject.ts): it comes from getCoachDisplayName, the reader every
  * other family screen uses, because the staff name this file is otherwise
- * handed (profileDb.staffDisplayName) can be the account id, or the id with
- * its first letter capitalised.
+ * handed (profileDb.staffDisplayName) keeps the login's digits.
  *
  * The card's coach portrait does not need the id: it is fetched by the card's
  * own subject from /api/pilot/profile/card/coach-photo, which finds the coach
@@ -381,9 +380,10 @@ export function cardSubjectQuery(
 }
 
 /**
- * The name a family is shown when the only name the platform has is the
- * account id itself (profileDb.staffDisplayName's fallback for a login with no
- * usable email stem). A parent's id is email-shaped (F-119). PROPOSED copy.
+ * The name shown when the platform has none: what profileDb.staffDisplayName
+ * answers, to every reader, for a login that gives no name (A-016). The check
+ * in buildFightCard stays as a second guard for a family: a parent's id is
+ * email-shaped (F-119). PROPOSED copy.
  */
 export const FAMILY_NAME_FLOOR = 'Gym member';
 
@@ -415,9 +415,12 @@ export function buildFightCard(input: FightCardInput, now: Date): FightCard {
     photoAvailable: input.photoAvailable,
     portraitPath: query === null ? null : `/api/pilot/profile/card/photo${query}`,
     // coach_name binds the face to the name the card shows: coach-photo serves
-    // the portrait only while that is still the coach of record's name.
+    // the portrait only while that is still the coach of record's name. Two
+    // unnamed coaches share one name (FAMILY_NAME_FLOOR), so a staff viewer,
+    // who already holds coachAccountId, sends that too. A family never does.
     coachPortraitPath: query === null || !coachName
       ? null
-      : `/api/pilot/profile/card/coach-photo${query}${query ? '&' : '?'}coach_name=${encodeURIComponent(coachName)}`,
+      : `/api/pilot/profile/card/coach-photo${query}${query ? '&' : '?'}coach_name=${encodeURIComponent(coachName)}${
+        family || !input.coachAccountId ? '' : `&coach_account_id=${encodeURIComponent(input.coachAccountId)}`}`,
   };
 }

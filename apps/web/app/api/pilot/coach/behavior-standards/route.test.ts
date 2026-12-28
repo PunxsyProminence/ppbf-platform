@@ -205,3 +205,43 @@ test('an organization admin keeps organization-wide reach -- the route defers to
     'a-nobody-coaches',
   );
 });
+
+// RECOG-RETRY: the page's id for one intended send, the same optional field
+// and rule as the ordinary recognition route.
+const REQUEST_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+test('recognize hands the page\'s id on, and a request without one still works', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+  mockRecognize.mockResolvedValue({ recognition_id: 'rec-1' });
+
+  expect((await POST(post({
+    action: 'recognize', standard_id: 's1', athlete_id: 'a1', recognition_id: REQUEST_ID,
+  }))).status).toBe(200);
+  expect(mockRecognize).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: REQUEST_ID }));
+
+  expect((await POST(post({ action: 'recognize', standard_id: 's1', athlete_id: 'a1' }))).status).toBe(200);
+  expect(mockRecognize.mock.calls[1][0].requestId).toBeUndefined();
+});
+
+test('recognize refuses an id that is not a UUID and records nothing', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+
+  for (const recognitionId of ['', 'rec-1', 7, null, `${REQUEST_ID}x`]) {
+    const response = await POST(post({
+      action: 'recognize', standard_id: 's1', athlete_id: 'a1', recognition_id: recognitionId,
+    }));
+    expect(response.status).toBe(400);
+  }
+  expect(mockRecognize).not.toHaveBeenCalled();
+});
+
+test('an id does not get a caller past the athlete gate', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+  mockAccess.mockRejectedValue(new Error('Forbidden: coach not assigned to athlete'));
+
+  const response = await POST(post({
+    action: 'recognize', standard_id: 's1', athlete_id: 'a-not-mine', recognition_id: REQUEST_ID,
+  }));
+  expect(response.status).toBe(403);
+  expect(mockRecognize).not.toHaveBeenCalled();
+});

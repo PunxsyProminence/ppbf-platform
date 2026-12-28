@@ -428,7 +428,7 @@ describe('the pre-deploy schema verifier', () => {
       );
       expect(code).not.toBe(0);
     } finally {
-      await fs.rm(stray, { force: true });
+      await fs.rm(stray, { force: true }).catch(() => {});
     }
 
     // And the gate is working again once the tree is consistent, so the fixture

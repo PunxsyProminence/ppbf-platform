@@ -155,7 +155,7 @@ afterAll(async () => {
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
 });
 
 describe('the schema production runs can be built from this repository', () => {
@@ -287,8 +287,8 @@ describe('the schema production runs can be built from this repository', () => {
       await expect(helper.applyFullSchema(client, { infraDir: brokenDir, workflowPath: brokenWorkflowPath }))
         .rejects.toThrow(/deliberately_broken/);
     } finally {
-      await fs.rm(brokenDir, { recursive: true, force: true });
-      await fs.rm(brokenWorkflowPath, { force: true });
+      await fs.rm(brokenDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(brokenWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -316,7 +316,7 @@ describe('offline reused database schema evolution', () => {
         evolution.applyPendingMigrations(client, { infraDir: evolutionDir }),
       ).rejects.toThrow(/Explicit baseline is required/);
     } finally {
-      await fs.rm(evolutionDir, { recursive: true, force: true });
+      await fs.rm(evolutionDir, { recursive: true, force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -415,8 +415,8 @@ describe('offline reused database schema evolution', () => {
         evolved: 'applied',
       }]);
     } finally {
-      await fs.rm(evolutionDir, { recursive: true, force: true });
-      await fs.rm(evolutionWorkflowPath, { force: true });
+      await fs.rm(evolutionDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(evolutionWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -469,8 +469,8 @@ describe('offline reused database schema evolution', () => {
       // the proof that it was actually executed.
       expect(column.rows).toHaveLength(1);
     } finally {
-      await fs.rm(legacyDir, { recursive: true, force: true });
-      await fs.rm(legacyWorkflowPath, { force: true });
+      await fs.rm(legacyDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(legacyWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -518,8 +518,8 @@ describe('offline reused database schema evolution', () => {
       );
       expect(seeded.rows).toEqual([{ id: 'sentinel', note: 'seeded-after-column-exists' }]);
     } finally {
-      await fs.rm(orderDir, { recursive: true, force: true });
-      await fs.rm(orderWorkflowPath, { force: true });
+      await fs.rm(orderDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(orderWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -621,8 +621,8 @@ describe('offline reused database schema evolution', () => {
       );
       expect(afterRetry.rows[0].sha256).not.toBe(v1Sha);
     } finally {
-      await fs.rm(failureDir, { recursive: true, force: true });
-      await fs.rm(failureWorkflowPath, { force: true });
+      await fs.rm(failureDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(failureWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });
@@ -704,8 +704,8 @@ describe('offline reused database schema evolution', () => {
       } else {
         delete process.env[CONSENT_FLAG];
       }
-      await fs.rm(consentDir, { recursive: true, force: true });
-      await fs.rm(consentWorkflowPath, { force: true });
+      await fs.rm(consentDir, { recursive: true, force: true }).catch(() => {});
+      await fs.rm(consentWorkflowPath, { force: true }).catch(() => {});
       await client.end();
     }
   });

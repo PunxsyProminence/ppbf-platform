@@ -391,7 +391,7 @@ describe('a pathway-catalog package', () => {
       expect(out).toContain('pathway-catalog: 5 new');
       expect(out).toContain('RESULT: DRY RUN');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
     }
     expect(await stageRows(GYM)).toEqual([]);
   });

@@ -342,7 +342,7 @@ describe('a package with the label columns', () => {
       expect(out).toContain('stage link boxing T2');
       expect(out).toContain('RESULT: DRY RUN');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      try { rmSync(dir, { recursive: true, force: true }); } catch { /* cleanup is best-effort */ }
     }
     expect(await labelRows(ORG)).toEqual([]);
     expect(await linkRows(ORG)).toEqual([]);

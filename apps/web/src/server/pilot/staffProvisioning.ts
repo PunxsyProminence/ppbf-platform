@@ -7,7 +7,7 @@ import { query, queryOne, withTransaction } from './db';
 import { clearMicrosoftIdentityOnLoginEmailChangeTx } from './auth';
 import { accountDeletedSql, deletedLoginConflict, isDeletedAccount } from './deletedAccountSignIn';
 import { athleteNotDeletedSql } from './deletedAthletes';
-import { ConflictError } from './errors';
+import { ConflictError, LoginHeldElsewhereError, loginHeldElsewhereReason } from './errors';
 import { guardianLinkEnded, refuseGuardianLinkToAdult } from './guardianAccess';
 // The waiver_type string only, not the readers. Imported rather than
 // re-typed because a second copy of 'photo_media' is exactly how one of the
@@ -299,6 +299,27 @@ function deactivatedGuardianLoginConflict(loginEmail: string): ConflictError {
   );
 }
 
+interface GuardianAthleteRow {
+  athlete_id: string;
+  deleted: boolean;
+  dob: string | null;
+}
+
+// to_char, not ::text, whose shape follows the session DateStyle.
+const GUARDIAN_ATHLETE_SQL = `select athlete_id, deleted_at is not null as deleted, to_char(dob, 'YYYY-MM-DD') as dob
+   from pilot.athletes where organization_id = $1 and athlete_id = $2`;
+
+/** Refuses a parent invite naming an athlete this gym does not have, or one that is deleted. The caller refuses an adult. */
+function requireInvitedAthlete(athlete: GuardianAthleteRow | null | undefined, athleteId: string): GuardianAthleteRow {
+  if (!athlete) {
+    throw new Error(`Missing athlete_id: no athlete record "${athleteId}" in this organization`);
+  }
+  if (athlete.deleted) {
+    throw new Error(`Forbidden: athlete record "${athleteId}" is deleted; a guardian cannot be linked to it`);
+  }
+  return athlete;
+}
+
 /**
  * Creates or updates a Microsoft-authenticated staff account and its
  * organization membership.
@@ -424,6 +445,14 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     throw new Error('Missing organization_id: organization does not exist');
   }
 
+  // The named athlete before the address: refused after it, an invite for a
+  // made-up athlete told a free address (400) from one held elsewhere (403)
+  // while creating nothing (A-017). The locked read below decides the write.
+  if (guardian) {
+    const named = await readOne<GuardianAthleteRow>(GUARDIAN_ATHLETE_SQL, [organizationId, guardian.athleteId]);
+    refuseGuardianLinkToAdult(requireInvitedAthlete(named, guardian.athleteId).dob);
+  }
+
   const existing = await readOne<{
     account_id: string;
     organization_id: string | null;
@@ -444,14 +473,14 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // Never let an org-scoped invite touch the platform owner's account. That
     // account is managed solely by the bootstrap path.
     if (existing.is_platform_owner || existing.role === 'platform_owner') {
-      throw new Error('Forbidden: cannot modify a platform owner account');
+      throw new LoginHeldElsewhereError('Forbidden: cannot modify a platform owner account', 'platform_owner');
     }
 
     // Cross-organization takeover guard, matching the athlete create path: an
     // identity already provisioned in one organization cannot be silently
     // re-pointed at another by whoever invites that email next.
     if (existing.organization_id && existing.organization_id !== organizationId) {
-      throw new Error('Forbidden: account already exists in another organization');
+      throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
     }
 
     // Intake's guardian login (R5). After the cross-organization guard, so an
@@ -507,13 +536,16 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // The account_id is a separate primary key from the email. If the caller
     // supplied a hint that collides with an unrelated account, fail rather
     // than overwrite that account's role and organization.
-    const accountIdCollision = await readOne<{ account_id: string }>(
-      'select account_id from pilot.accounts where account_id = $1',
+    const accountIdCollision = await readOne<{ organization_id: string | null; role: PilotRole; is_platform_owner: boolean }>(
+      'select organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
       [accountId],
     );
 
     if (accountIdCollision) {
-      throw new Error('Forbidden: account_id is already in use by another identity');
+      const message = 'Forbidden: account_id is already in use by another identity';
+      const heldElsewhere = loginHeldElsewhereReason(accountIdCollision, organizationId);
+      if (heldElsewhere) throw new LoginHeldElsewhereError(message, heldElsewhere);
+      throw new Error(message);
     }
   }
 
@@ -534,7 +566,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
     // caller) and, for intake, a role change: each is a condition of the
     // update, so the row is written only if it is still what the read above
     // saw. Without the organization condition a login moved to another gym
-    // after the read was pulled back into this one.
+    // after the read was pulled back into this one. Without the owner ones, a
+    // login marked the platform owner's after the read lost that mark here.
     const written = await client.query<{ account_id: string }>(
       `insert into pilot.accounts as acct (
          account_id,
@@ -560,6 +593,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
          updated_at = now()
        where not ${accountDeletedSql('acct')}
          and acct.organization_id = excluded.organization_id
+         and not acct.is_platform_owner
+         and acct.role <> 'platform_owner'
          and (not $5::boolean or acct.active_flag)
          and (not $6::boolean or acct.role = excluded.role)
          and (not $7::boolean or acct.role = excluded.role or acct.role = $8::text)
@@ -582,15 +617,19 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // Which condition refused it, read in the same transaction and only
       // within this organization: a login that is now another gym's gets the
       // answer the read above gives for one, and nothing about it is said.
-      const current = await client.query<{ role: PilotRole; account_deleted: boolean }>(
-        `select role, ${accountDeletedSql('a')} as account_deleted
+      const current = await client.query<{ role: PilotRole; is_platform_owner: boolean; account_deleted: boolean }>(
+        `select role, is_platform_owner, ${accountDeletedSql('a')} as account_deleted
          from pilot.accounts a where account_id = $1 and organization_id = $2`,
         [accountId, organizationId],
       );
       const row = current.rows[0];
 
       if (!row) {
-        throw new Error('Forbidden: account already exists in another organization');
+        throw new LoginHeldElsewhereError('Forbidden: account already exists in another organization', 'other_organization');
+      }
+      // The lookup is scoped to this organization, so only the owner marks are left to tell.
+      if (loginHeldElsewhereReason({ ...row, organization_id: organizationId }, organizationId)) {
+        throw new LoginHeldElsewhereError('Forbidden: cannot modify a platform owner account', 'platform_owner');
       }
       if (isDeletedAccount(row)) {
         throw deletedLoginRefusal();
@@ -650,21 +689,13 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
       // the same locked read, so it cannot change before the link is written,
       // and the refusal comes before the guardian record and the link. The
       // whole invite rolls back with it, the account and membership included.
-      // to_char, not ::text, whose shape follows the session DateStyle.
-      const athlete = await client.query<{ athlete_id: string; deleted: boolean; dob: string | null }>(
-        `select athlete_id, deleted_at is not null as deleted, to_char(dob, 'YYYY-MM-DD') as dob
-           from pilot.athletes where organization_id = $1 and athlete_id = $2
-           for share`,
+      // The same three refusals ran before the address was looked up; these
+      // hold them for an athlete deleted or changed since.
+      const athlete = await client.query<GuardianAthleteRow>(
+        `${GUARDIAN_ATHLETE_SQL} for share`,
         [organizationId, guardian.athleteId],
       );
-
-      if (athlete.rowCount === 0) {
-        throw new Error(`Missing athlete_id: no athlete record "${guardian.athleteId}" in this organization`);
-      }
-      if (athlete.rows[0]?.deleted) {
-        throw new Error(`Forbidden: athlete record "${guardian.athleteId}" is deleted; a guardian cannot be linked to it`);
-      }
-      refuseGuardianLinkToAdult(athlete.rows[0]?.dob);
+      refuseGuardianLinkToAdult(requireInvitedAthlete(athlete.rows[0], guardian.athleteId).dob);
 
       // One pilot.parents record per account, reused across invites so a
       // guardian of two athletes ends up with two links rather than two
@@ -892,8 +923,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
  * has; this only moves the refusals earlier.
  *
  * Refused:
- *  - the platform owner's account, and an account in another organization --
- *    provisioning's own messages, word for word;
+ *  - the platform owner's account, and an account in another organization, by
+ *    email or by account_id -- LoginHeldElsewhereError, as provisioning does;
  *  - an existing account whose role is not parent (R5, Jason 2026-09-29) --
  *    409, and the account is left exactly as it was;
  *  - an existing parent login that was deleted (deleted_at set) -- 409.
@@ -909,8 +940,8 @@ export async function createOrUpdateMicrosoftStaffAccount(params: {
  *    intake linking the guardian record to it -- pointed at an account the
  *    email does not belong to, possibly another family's parent login;
  *  - for a new email, an account_id another identity already holds. When
- *    that identity is a non-parent account in this organization, the R5
- *    refusal names it.
+ *    that identity is a non-parent account in this organization, and not the
+ *    platform owner's, the R5 refusal names it.
  */
 export async function assertGuardianLoginProvisionable(params: {
   loginEmail: string;
@@ -939,12 +970,14 @@ export async function assertGuardianLoginProvisionable(params: {
   );
 
   if (existing) {
-    if (existing.is_platform_owner || existing.role === 'platform_owner') {
-      throw new Error('Forbidden: cannot modify a platform owner account');
-    }
-
-    if (existing.organization_id && existing.organization_id !== organizationId) {
-      throw new Error('Forbidden: account already exists in another organization');
+    const heldElsewhere = loginHeldElsewhereReason(existing, organizationId);
+    if (heldElsewhere) {
+      throw new LoginHeldElsewhereError(
+        heldElsewhere === 'platform_owner'
+          ? 'Forbidden: cannot modify a platform owner account'
+          : 'Forbidden: account already exists in another organization',
+        heldElsewhere,
+      );
     }
 
     if (existing.role !== role) {
@@ -975,25 +1008,47 @@ export async function assertGuardianLoginProvisionable(params: {
     return;
   }
 
-  const accountIdCollision = await queryOne<{ account_id: string; organization_id: string; role: PilotRole }>(
-    'select account_id, organization_id, role from pilot.accounts where account_id = $1',
+  const accountIdCollision = await queryOne<{
+    account_id: string;
+    organization_id: string;
+    role: PilotRole;
+    is_platform_owner: boolean;
+  }>(
+    'select account_id, organization_id, role, is_platform_owner from pilot.accounts where account_id = $1',
     [hint || loginEmail],
   );
 
   if (accountIdCollision) {
-    if (accountIdCollision.organization_id === organizationId && accountIdCollision.role !== role) {
+    // Provisioning's own message for the same refusal, word for word.
+    const message = 'Forbidden: account_id is already in use by another identity';
+    // Before the role is named: the platform owner's login may be homed here.
+    const heldElsewhere = loginHeldElsewhereReason(accountIdCollision, organizationId);
+    if (heldElsewhere) throw new LoginHeldElsewhereError(message, heldElsewhere);
+
+    if (accountIdCollision.role !== role) {
       throw existingRoleConflict({ accountId: accountIdCollision.account_id }, accountIdCollision.role, role);
     }
 
-    // Provisioning's own message for the same refusal, word for word.
-    throw new Error('Forbidden: account_id is already in use by another identity');
+    throw new Error(message);
   }
 }
+
+interface GuardianRecordRow {
+  parent_id: string;
+  account_id: string | null;
+  login_deleted: boolean;
+}
+
+const GUARDIAN_RECORD_SQL = `select p.parent_id, p.account_id, coalesce(${accountDeletedSql('a')}, false) as login_deleted
+   from pilot.parents p
+   left join pilot.accounts a on a.account_id = p.account_id
+  where p.organization_id = $1`;
 
 /**
  * Removes one guardian-to-athlete link.
  *
- * Refuses to remove the last one an account holds. A parent account with no
+ * Refuses to remove the last one an account holds, unless that login is
+ * deleted (it cannot sign in at all). A parent account with no
  * link is precisely the state this module exists to make impossible: it signs
  * in, reads as healthy, and shows an empty list of children. Correcting a
  * mislinked guardian is therefore link-the-right-athlete-then-remove, in that
@@ -1017,9 +1072,20 @@ export async function removeGuardianLink(params: {
    * below still protects them. A paper-only guardian signs in to nothing, so
    * removing their only link strands nobody, and that rule does not apply;
    * the withdrawn-consent refusal does, unchanged.
+   *
+   * Also taken for a record whose login is DELETED: the People page no longer
+   * lists that login. Every record of the login is then unlinked, as if named by
+   * account; the last-link rule does not apply, because a deleted login cannot
+   * sign in.
    */
   parentId?: string;
-}): Promise<{ parentId: string; parentIds?: string[]; athleteId: string }> {
+}): Promise<{
+  parentId: string;
+  parentIds?: string[];
+  athleteId: string;
+  /** Present only when the guardian's login is deleted, for the audit row. */
+  deletedLoginAccountId?: string;
+}> {
   const organizationId = params.organizationId.trim();
   const accountId = params.accountId?.trim() ?? '';
   const paperParentId = params.parentId?.trim() ?? '';
@@ -1033,15 +1099,25 @@ export async function removeGuardianLink(params: {
   }
 
   return withTransaction(async (client) => {
-    const parentRows = paperParentId
-      ? await client.query<{ parent_id: string; account_id: string | null }>(
-        'select parent_id, account_id from pilot.parents where organization_id = $1 and parent_id = $2',
-        [organizationId, paperParentId],
-      )
-      : await client.query<{ parent_id: string; account_id: string | null }>(
-        'select parent_id, account_id from pilot.parents where organization_id = $1 and account_id = $2',
+    // Held to commit, so this and a deletion of the login queue: every rule
+    // below reads one deletion state, and the audit row says that one. The
+    // login before the links, as deletion, the invite and the email move take
+    // it. NOT a login already deleted: that is not undone, and the purge takes
+    // links before such a login, so waiting on it here could deadlock. By
+    // record, a login that is not deleted is refused below, so none is taken.
+    if (accountId) {
+      await client.query(
+        `select 1 from pilot.accounts a
+          where a.account_id = $2 and not ${accountDeletedSql('a')}
+            and exists (select 1 from pilot.parents p where p.organization_id = $1 and p.account_id = a.account_id)
+            for share of a`,
         [organizationId, accountId],
       );
+    }
+
+    const parentRows = paperParentId
+      ? await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.parent_id = $2`, [organizationId, paperParentId])
+      : await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.account_id = $2`, [organizationId, accountId]);
 
     if (parentRows.rowCount === 0) {
       throw new Error(
@@ -1050,13 +1126,19 @@ export async function removeGuardianLink(params: {
           : 'Not found: this account holds no guardian record in your organization',
       );
     }
-    if (paperParentId && parentRows.rows[0].account_id !== null) {
+    const recordAccountId = parentRows.rows[0].account_id;
+    // Only an explicit yes: anything else keeps the refusal below.
+    const loginDeleted = parentRows.rows[0].login_deleted === true;
+    if (paperParentId && recordAccountId !== null && !loginDeleted) {
       throw new Error(
         'Forbidden: this guardian has a login. Remove the link from their account on the People page, where the rule against leaving an account that sees nothing applies.',
       );
     }
 
-    const parentIds = parentRows.rows.map((row) => row.parent_id);
+    const guardianRecords = paperParentId && recordAccountId !== null
+      ? await client.query<GuardianRecordRow>(`${GUARDIAN_RECORD_SQL} and p.account_id = $2`, [organizationId, recordAccountId])
+      : parentRows;
+    const parentIds = guardianRecords.rows.map((row) => row.parent_id);
 
     /*
      * A link to a deleted athlete is neither offered nor counted. It is not
@@ -1104,9 +1186,10 @@ export async function removeGuardianLink(params: {
      * `where organization_id = $1 and athlete_id = $2 for update` -- every
      * guardian of one athlete. Locking every athlete of one guardian here
      * would give two transactions overlapping sets acquired in opposite
-     * orders, which is a deadlock waiting for load. A transaction that takes
-     * exactly one row lock and waits on nothing else cannot be half of a
-     * deadlock cycle, so this locks precisely the row it is about to delete.
+     * orders, which is a deadlock waiting for load. So this locks precisely
+     * the row it is about to delete. By account it already holds the login row
+     * (above), so the order here is login, then links: a path that takes links
+     * and then a live login's row would cross it.
      *
      * WHAT THE LOCK CLOSES. Under READ COMMITTED each statement takes a fresh
      * snapshot, so the consent read below -- issued AFTER this lock is held --
@@ -1175,9 +1258,10 @@ export async function removeGuardianLink(params: {
     // Every target is checked before anything is deleted: a withdrawal on
     // either record refuses the whole removal.
     let withdrawn = false;
+    let photoOnly = false;
     for (const each of targets) {
-      const currentConsent = await client.query<{ status: string }>(
-        `select status
+      const currentConsent = await client.query<{ status: string; covers_video: boolean }>(
+        `select status, covers_video
            from pilot.waivers
           where organization_id = $1 and athlete_id = $2 and parent_id = $3 and waiver_type = $4
           order by created_at desc
@@ -1188,6 +1272,7 @@ export async function removeGuardianLink(params: {
         withdrawn = true;
         break;
       }
+      photoOnly ||= currentConsent.rows[0]?.covers_video === false;
     }
 
     if (withdrawn) {
@@ -1199,14 +1284,23 @@ export async function removeGuardianLink(params: {
       );
     }
 
-    // A guardian with no login signs in to nothing, so the last link is not
-    // protecting anyone; a paper-only record may be unlinked entirely. The
+    // A deleted guardian's photo-only choice keeps restricting the child, as a
+    // withdrawal does (OD-2026-10-05-023), so unlinking must not drop it.
+    if (loginDeleted && photoOnly) {
+      throw new Error(
+        'Forbidden: this deleted guardian allowed photos only for this athlete. Their choice still protects the '
+        + 'athlete after the deletion, and removing the link would drop it.',
+      );
+    }
+
+    // A guardian with no login, or a deleted one, signs in to nothing, so the
+    // last link is not protecting anyone and may be removed too. The
     // pilot.parents row itself stays: pilot.waivers.parent_id references it
     // and an earlier signed consent may still cite it.
     // Counted in ATHLETES, not link rows: a login reaching its only child
     // through two records holds two rows and still only one child (GUARDREC-1).
     const linkedAthletes = new Set(links.rows.map((row) => row.athlete_id));
-    if (linkedAthletes.size === 1 && !paperParentId) {
+    if (linkedAthletes.size === 1 && recordAccountId !== null && !loginDeleted) {
       throw new Error(
         'Forbidden: this is the only athlete this guardian is linked to, and removing it would leave an account that signs in and sees nothing. Link them to the correct athlete first, then remove this one.',
       );
@@ -1222,9 +1316,12 @@ export async function removeGuardianLink(params: {
     // parentId is the first, as before. parentIds is present only when more
     // than one record's link was removed, so the one-link answer every caller
     // and test already reads keeps its exact shape.
-    return targets.length > 1
-      ? { parentId: target.parent_id, parentIds: targets.map((row) => row.parent_id), athleteId }
-      : { parentId: target.parent_id, athleteId };
+    return {
+      parentId: target.parent_id,
+      ...(targets.length > 1 ? { parentIds: targets.map((row) => row.parent_id) } : {}),
+      athleteId,
+      ...(loginDeleted && recordAccountId !== null ? { deletedLoginAccountId: recordAccountId } : {}),
+    };
   });
 }
 
@@ -1295,6 +1392,11 @@ export async function listOrganizationMembers(
               where deleted_athlete.organization_id = om.organization_id
                 and deleted_athlete.athlete_id = a.athlete_id
                 and deleted_athlete.deleted_at is not null)))
+       -- A deleted guardian's login leaves the list too: it waits for the
+       -- retention purge. One an admin deactivated stays, because the admin
+       -- reactivates it on purpose (OD-2026-09-30-004 d1). A deleted staff
+       -- login is not decided here.
+       and not (om.role = 'parent' and ${accountDeletedSql('a')})
        ${athleteRowsSql}
      order by
        case om.role

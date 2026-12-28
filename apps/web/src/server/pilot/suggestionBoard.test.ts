@@ -10,7 +10,7 @@ import { readOnClient } from './db';
 import { findBlockingMedicalRestriction } from './medicalRestrictions';
 import { deriveFromInputs, readSuggestionInputs, type SuggestionInputs } from './progressionSuggestions';
 import { assertSuggestionStillConfirmable, getSuggestionBoard, sortBoard, type BoardSuggestion } from './suggestionBoard';
-import { getActiveTrainingHold } from './trainingHolds';
+import { getTrainingHoldAsOf, readBoardInstant } from './trainingHolds';
 import { readLoadWaiting, type WeeklyCoverageRow, type WeeklyLoadRow } from './weeklySessionLoad';
 
 jest.mock('./db', () => ({
@@ -21,7 +21,7 @@ jest.mock('./progressionSuggestions', () => {
   const actual = jest.requireActual('./progressionSuggestions');
   return { ...actual, readSuggestionInputs: jest.fn() };
 });
-jest.mock('./trainingHolds', () => ({ getActiveTrainingHold: jest.fn() }));
+jest.mock('./trainingHolds', () => ({ getTrainingHoldAsOf: jest.fn(), readBoardInstant: jest.fn() }));
 jest.mock('./medicalRestrictions', () => ({ findBlockingMedicalRestriction: jest.fn() }));
 jest.mock('./athleteContactCaps', () => ({ readCapForEntry: jest.fn() }));
 jest.mock('./athleteMinorLimits', () => ({
@@ -30,7 +30,7 @@ jest.mock('./athleteMinorLimits', () => ({
 }));
 
 const inputsRead = readSuggestionInputs as jest.Mock;
-const holdRead = getActiveTrainingHold as jest.Mock;
+const holdRead = getTrainingHoldAsOf as jest.Mock;
 const restrictionRead = findBlockingMedicalRestriction as jest.Mock;
 const capRead = readCapForEntry as jest.Mock;
 const limitsRead = readAthleteMinorLimits as jest.Mock;
@@ -44,6 +44,8 @@ const adult = {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  // No database here: its clock reads what this process's (faked) clock reads.
+  (readBoardInstant as jest.Mock).mockImplementation(async () => ({ asOf: new Date(), holds: new Map() }));
   holdRead.mockResolvedValue(null);
   restrictionRead.mockResolvedValue(null);
   capRead.mockResolvedValue({ state: 'none', cap: null });
@@ -97,6 +99,43 @@ describe('readLoadWaiting', () => {
 });
 
 describe('getSuggestionBoard', () => {
+  it('hands the warning readers the instant the board was read at', async () => {
+    const start = '2026-03-11T17:00:00Z';
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date(start) });
+    try {
+      inputsRead.mockImplementation(async () => {
+        jest.setSystemTime(new Date('2026-03-12T17:00:00Z'));
+        return waitingInputs();
+      });
+      await getSuggestionBoard(actor, ['w']);
+      expect(holdRead).toHaveBeenCalledWith('org-1', 'w', new Date(start));
+      expect(limitsRead).toHaveBeenCalledWith(actor, 'w', new Date(start));
+      expect(restrictionRead).toHaveBeenCalledWith('org-1', 'w', '2026-03-11');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('judges the rules by the instant it read at, not the clock after the reads', async () => {
+    // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
+    // 60-day window reaches back to that day: still on 2026-03-11, not on 03-12.
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'], now: new Date('2026-03-11T17:00:00Z') });
+    try {
+      inputsRead.mockImplementation(async () => {
+        jest.setSystemTime(new Date('2026-03-12T17:00:00Z'));
+        return inputs({
+          closedGapDays: new Map([['a', new Map([['skill', '2026-01-10']])]]),
+          transferFailures: [{
+            athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
+          }],
+        });
+      });
+      expect(await getSuggestionBoard(actor, ['a'])).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows a load comparison that is waiting on ratings as blocked, with what is missing and no number', async () => {
     inputsRead.mockResolvedValue(waitingInputs());
     const [card] = await getSuggestionBoard(actor, ['w']);
@@ -262,6 +301,18 @@ describe('getSuggestionBoard', () => {
     for (const warning of card.warnings) expect(warning).toContain('could not be read');
   });
 
+  it('says on every card that holds could not be read when the instant came without them', async () => {
+    inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01'), stalled('b', '2026-12-01')] }));
+    (readBoardInstant as jest.Mock).mockResolvedValue({ asOf: new Date('2026-12-24T12:00:00Z'), holds: null });
+    // The later read finds nothing, which must not read as "no hold".
+    holdRead.mockResolvedValue(null);
+    const board = await getSuggestionBoard(actor, ['a', 'b']);
+    expect(board).toHaveLength(2);
+    for (const card of board) {
+      expect(card.warnings).toEqual(['Training hold could not be read. Do not read this as none.']);
+    }
+  });
+
   it('puts gate-related first, then newest evidence, and waiting cards last', async () => {
     inputsRead.mockResolvedValue({
       ...waitingInputs(),
@@ -340,7 +391,26 @@ describe('assertSuggestionStillConfirmable', () => {
     inputsRead.mockResolvedValue(inputs({ stalled: [stalled('a', '2026-12-01')] }));
     await check('assignments_stalled', 'mental');
     expect(readOnClient).toHaveBeenCalledWith(client, expect.any(Function));
-    expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a']);
+    expect(inputsRead).toHaveBeenLastCalledWith('org-1', ['a'], undefined);
+  });
+
+  it('judges a closed gap by the asOf it is given, not the clock', async () => {
+    // A skill gap closed 2026-01-10 keeps the transfer rule quiet while its
+    // 60-day window reaches back to that gym day. The clocks moved on Mar 8, so
+    // the cutoff leaves Jan 10 at 1am on Mar 12, not at midnight.
+    const failing = inputs({
+      transferFailures: [{
+        athlete_id: 'a', metric_kind: 'jab', controlled_makes: 9, controlled_misses: 1, live_makes: 1, live_misses: 9,
+      }],
+    });
+    const [card] = deriveFromInputs('org-1', failing);
+    inputsRead.mockResolvedValue({ ...failing, closedGapDays: new Map([['a', new Map([['skill', '2026-01-10']])]]) });
+    const confirm = (asOf: string) => assertSuggestionStillConfirmable({
+      organizationId: 'org-1', athleteId: 'a', detectedFrom: `deterministic_rule:${card.rule}`, gapType: card.gap_type,
+      gapDescription: card.suggested_description, detectionData: card.evidence, asOf: new Date(asOf),
+    }, client as never);
+    await expect(confirm('2026-03-12T04:59:59Z')).rejects.toMatchObject({ status: 409 });
+    await expect(confirm('2026-03-12T05:00:00Z')).resolves.toBeUndefined();
   });
 
   it('passes while the rule still speaks, without reading any gate', async () => {

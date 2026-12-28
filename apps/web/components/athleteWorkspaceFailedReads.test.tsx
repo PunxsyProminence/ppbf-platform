@@ -19,7 +19,7 @@ jest.mock('next/link', () => ({
 
 import AthleteWorkspace from './AthleteWorkspace';
 
-type Fail = 'goals' | 'sessions';
+type Fail = 'goals' | 'goal-count' | 'goal-count-empty' | 'sessions';
 
 function jsonResponse(body: unknown, ok = true): Response {
   return { ok, status: ok ? 200 : 500, json: async () => body } as unknown as Response;
@@ -33,6 +33,12 @@ async function renderWith(fail: Fail | null): Promise<void> {
     }
     if (url.includes('/api/pilot/goals/list')) {
       return fail === 'goals' ? jsonResponse({ error: 'Internal server error' }, false) : jsonResponse({ items: [] });
+    }
+    if (url.includes('/api/pilot/goals/active-count')) {
+      if (fail === 'goal-count') return jsonResponse({ error: 'Internal server error' }, false);
+      // Answered, but with no own-words numbers in it.
+      if (fail === 'goal-count-empty') return jsonResponse({ smart_active: 0 });
+      return jsonResponse({ smart_active: 0, own_words_active: 0, own_words_total: 0 });
     }
     if (url.includes('/api/pilot/sessions/list')) {
       return fail === 'sessions' ? jsonResponse({ error: 'Internal server error' }, false) : jsonResponse({ items: [] });
@@ -61,6 +67,11 @@ afterEach(() => {
 describe('athlete home: a failed read is not an empty one', () => {
   test('a failed goals read does not show "Active Goals 0"', async () => {
     await renderWith('goals');
+    await waitFor(() => expect(activeGoalsTile()).toBe('Active GoalsUnavailable'));
+  });
+
+  test.each(['goal-count', 'goal-count-empty'] as const)('a goal count that did not arrive (%s) is not "Active Goals 0"', async (fail) => {
+    await renderWith(fail);
     await waitFor(() => expect(activeGoalsTile()).toBe('Active GoalsUnavailable'));
   });
 

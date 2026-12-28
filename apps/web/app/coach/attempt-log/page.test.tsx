@@ -873,6 +873,57 @@ describe('paging, return and the roster', () => {
     expect(screen.getByText('row 60')).toBeTruthy();
   });
 
+  // 27C-F7: more rows than ten pages of 200.
+  test('a re-read keeps every loaded row past 2,000, and reads rows added while it was out', async () => {
+    const many = Array.from({ length: 2101 }, (_, i) => ({
+      ...MISSED_ATTEMPT,
+      attempt_id: `att-${String(i).padStart(4, '0')}`,
+      note: `row ${i}`,
+      attempted_at: new Date(Date.UTC(2026, 8, 7, 18, 0, 0) - i * 60000).toISOString(),
+    }));
+    server = many;
+    const paged = pagedFetch() as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    // Show older is answered in pages of 1,050 here, so two presses load all.
+    // The first page of the re-read can be held back until the test releases it.
+    let holdReread = false;
+    let release = () => {};
+    const limits: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://x');
+      const older = url.searchParams.has('before_id') && !url.searchParams.has('limit');
+      if (older) url.searchParams.set('limit', '1050');
+      if (url.searchParams.get('limit') === '200') limits.push(url.search);
+      if (holdReread && url.searchParams.get('limit') === '200') {
+        holdReread = false;
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return paged(url.toString());
+    }) as unknown as typeof fetch;
+    const shown = () => screen.getByText(/^row 0$/).closest('ul')!.children.length;
+    const showOlder = async () => {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older' })); });
+    };
+
+    await pickAthlete();
+    await screen.findByText('row 0');
+    await showOlder();
+    expect(shown()).toBe(1100);
+
+    // A return starts the re-read; Show older lands while its first page is out.
+    holdReread = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    await showOlder();
+    expect(shown()).toBe(2101);
+    await act(async () => { release(); });
+
+    expect(limits.length).toBe(11);
+    expect(shown()).toBe(2101);
+    expect(screen.getByText('row 2100')).toBeTruthy();
+  }, 120000);
+
   test('a failed roster read says so and Try again fills the picker', async () => {
     rosterFails = 1;
     await act(async () => { render(<AttemptLogPage />); });

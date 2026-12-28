@@ -76,6 +76,7 @@ export const workoutTemplatesEngine: DatasetEngine = versionedDatasetEngine({
       },
     },
   ],
+  showChanges: { noun: 'step' },
   holdsName: (row) => row.active === true,
   // workoutTemplateEdit.ts records each in-app edit under this entity type.
   inAppEditAuditEntity: 'workout_template',

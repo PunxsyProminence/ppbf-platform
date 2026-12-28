@@ -4,6 +4,7 @@ import type { ImportPlan } from './plan';
 import { packageInputs } from './plan';
 import { FILE_SPECS } from './specs';
 import type { DatasetName, Finding, Warning } from './types';
+import type { FieldChange, RowChange } from './unitChanges';
 import { parsePackage } from './validate';
 
 // THE UPLOAD ROUTE'S HALF OF THE CORE (IMP-12; R1 "for future work it will be
@@ -293,6 +294,10 @@ export interface PlanUnitView {
   retires?: true;
   /** Why a held item is held (datasets/index.ts UnitPlan.heldBy). */
   held_by?: 'in_app_edit' | 'held_dependency';
+  /** For a revised drill or workout template only (27A-F1): the item's own fields that differ. */
+  changes?: FieldChange[];
+  /** The same for its child rows: template steps; a drill's scale levels, stop rules, cues and secondary skills. */
+  row_changes?: RowChange[];
 }
 
 export interface PlanView {
@@ -355,6 +360,8 @@ export function planView(plan: ImportPlan, files: Readonly<Record<string, string
         ...(unit.reasons?.length ? { reasons: unit.reasons } : {}),
         ...(unit.retires ? { retires: true as const } : {}),
         ...(unit.heldBy ? { held_by: unit.heldBy } : {}),
+        // Only while it is still a revision: plan.ts can turn a drill to reject after the engine looked.
+        ...(unit.outcome === 'new_version' && unit.detail ? { changes: unit.detail.changes, row_changes: unit.detail.rows } : {}),
       };
     }),
     blocking: plan.blocking,

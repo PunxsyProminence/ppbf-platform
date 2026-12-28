@@ -164,13 +164,16 @@ function execute(sql: string, params: unknown[] = []): StoredRow[] {
   }
 
   /* ---- executions ---- */
-  // The record's status and row version: what a correction reads first, and
+  if (sql === 'set transaction isolation level read committed') return [];
+  // The session an execution belongs to, held first. No execution here is logged in one.
+  if (/select run_id from pilot\.session_script_runs[\s\S]*for share/.test(sql)) return [];
+  // The record's status, row version and trained setting: what a correction reads first, and
   // reads again under its row lock. The lock itself is not modelled -- one
   // writer runs at a time here; interventionWriteRaces.pg.test.ts runs two.
-  if (/select status, xmin::text as row_version\s+from pilot\.intervention_executions/.test(sql)) {
+  if (/select status, xmin::text as row_version,\s+to_jsonb\(intervention_executions\) ->> 'trained_task_context_key' as trained_task_context_key\s+from pilot\.intervention_executions/.test(sql)) {
     return store.intervention_executions
       .filter((r) => r.organization_id === params[0] && r.execution_id === params[1])
-      .map((r) => ({ status: r.status, row_version: String(r.xmin ?? 0) }));
+      .map((r) => ({ status: r.status, row_version: String(r.xmin ?? 0), trained_task_context_key: r.trained_task_context_key ?? null }));
   }
   // The execution's status, read under the lock a review takes.
   if (/select status from pilot\.intervention_executions/.test(sql)) {

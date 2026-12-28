@@ -67,6 +67,7 @@ describe('the athlete home counts and draws goals the way the Goals tab does (UX
       const url = String(input);
       if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, athlete_id: 'ath_test' });
       if (url.includes('/api/pilot/goals/list')) return jsonResponse({ items: [smart, ownWords] });
+      if (url.includes('/api/pilot/goals/active-count')) return jsonResponse({ smart_active: 1, own_words_active: 1, own_words_total: 1 });
       if (url.includes('/api/pilot/goals/personal')) return jsonResponse({ items: [ownWords] });
       return jsonResponse({ ok: true, items: [] });
     }) as unknown as typeof fetch;
@@ -96,6 +97,7 @@ describe('the athlete home counts and draws goals the way the Goals tab does (UX
       const url = String(input);
       if (url.includes('/api/pilot/auth/session')) return jsonResponse({ authenticated: true, athlete_id: 'ath_test' });
       if (url.includes('/api/pilot/goals/list')) return jsonResponse({ items: [ownWords] });
+      if (url.includes('/api/pilot/goals/active-count')) return jsonResponse({ smart_active: 0, own_words_active: 1, own_words_total: 1 });
       if (url.includes('/api/pilot/goals/personal')) return jsonResponse({ items: [ownWords] });
       return jsonResponse({ ok: true, items: [] });
     }) as unknown as typeof fetch;

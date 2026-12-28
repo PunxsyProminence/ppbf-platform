@@ -125,10 +125,12 @@ afterEach(() => {
   gateRoles.length = 0;
 });
 
+const behaviourName = (key: string | null | undefined) => (key ? `name of ${key}` : 'not named');
+
 async function renderPanel(calls: Array<{ url: string; method: string }>, runs = RUNS) {
   global.fetch = mockFetch(calls, runs);
   await act(async () => {
-    render(<InterventionComparePanel lineageId="p-1" onClose={() => undefined} />);
+    render(<InterventionComparePanel lineageId="p-1" behaviourName={behaviourName} onClose={() => undefined} />);
   });
   await screen.findByText('What changed');
 }
@@ -273,7 +275,7 @@ test('the default left side follows supersedes, past a stray row between them', 
   }) as unknown as typeof fetch;
 
   await act(async () => {
-    render(<InterventionComparePanel lineageId="p-1" onClose={() => undefined} />);
+    render(<InterventionComparePanel lineageId="p-1" behaviourName={behaviourName} onClose={() => undefined} />);
   });
   await screen.findByText('What changed');
 
@@ -289,4 +291,27 @@ test('the same version on both sides is said in words', async () => {
     fireEvent.change(screen.getByLabelText('Left side'), { target: { value: 'p-2' } });
   });
   expect(screen.getByText('Both sides show the same version.')).toBeTruthy();
+});
+
+test('the behaviour each version targets is shown in the gym\'s words, and said to be changed only when it is', async () => {
+  const fetchFor = (left: string | null, right: string | null) => jest.fn(async (input: RequestInfo | URL) => ({
+    ok: true,
+    json: async () => ({
+      items: String(input).includes('lineage_id=') ? [{ ...V1, behaviour_key: left }, { ...V2, behaviour_key: right }] : [],
+    }),
+  } as Response)) as unknown as typeof fetch;
+  const mark = () => within(screen.getByText('Behaviour', { selector: 'dt' }));
+
+  global.fetch = fetchFor(null, 'hands_drop');
+  const view = render(<InterventionComparePanel lineageId="p-1" behaviourName={behaviourName} onClose={() => undefined} />);
+  await screen.findByText('What changed');
+  expect(mark().getByText('changed')).toBeTruthy();
+  expect(screen.getByText('not named')).toBeTruthy();
+  expect(screen.getByText('name of hands_drop')).toBeTruthy();
+  view.unmount();
+
+  global.fetch = fetchFor('hands_drop', 'hands_drop');
+  render(<InterventionComparePanel lineageId="p-1" behaviourName={behaviourName} onClose={() => undefined} />);
+  await screen.findByText('What changed');
+  expect(mark().getByText('same')).toBeTruthy();
 });

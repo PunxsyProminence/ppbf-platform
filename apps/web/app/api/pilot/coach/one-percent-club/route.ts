@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { assertActorCanAccessAthlete, assertAthleteBelongsToOrganization, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { ValidationError } from '@/src/server/pilot/errors';
+import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
   castVote,
@@ -45,6 +45,19 @@ export const runtime = 'nodejs';
 // (source 'self_peer_nomination'), and the central gate admits an athlete
 // only for themselves, which would delete peer nomination rather than secure
 // it. Narrowing that is an owner decision about the design, not a gate fix.
+//
+// WHAT AN ATHLETE NOMINATOR GETS BACK (F-01, API authorization audit
+// 2026-12-24; App Overwatch answered option A). Ungated nomination must not
+// become a way to read a peer's record: ORGANIZATION_ROLE_MODEL.md denies an
+// athlete "other athlete records". So an athlete is answered with a receipt
+// only, the new nomination's id and status, picked field by field so a column
+// added to the row later does not reach them. And every refusal
+// createNomination raises about the nominee's standing (already a member, an
+// open nomination, closed recently) reaches an athlete as one line with one
+// status, 409, so the answer does not say which case applied. Coach and
+// admin answers are unchanged. The role is the session's, never the body's.
+
+const ATHLETE_NOMINATION_REFUSED = "This nomination can't be filed right now.";
 
 const STAFF_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 const NOMINATOR_ROLES = ['coach', 'organization_admin', 'admin', 'athlete'] as const;
@@ -97,15 +110,25 @@ export async function POST(request: NextRequest) {
         await assertAthleteBelongsToOrganization(principal.organizationId, principal.athleteId);
       }
 
-      const item = await createNomination({
-        organizationId: principal.organizationId,
-        athleteId,
-        nominatorAccountId: principal.accountId,
-        nominatorRole: principal.role,
-        nominatorAthleteId: principal.athleteId,
-        note: text(body.note),
-        claimedMilestoneKey: text(body.milestone_key) ?? null,
-      });
+      let item: Awaited<ReturnType<typeof createNomination>>;
+      try {
+        item = await createNomination({
+          organizationId: principal.organizationId,
+          athleteId,
+          nominatorAccountId: principal.accountId,
+          nominatorRole: principal.role,
+          nominatorAthleteId: principal.athleteId,
+          note: text(body.note),
+          claimedMilestoneKey: text(body.milestone_key) ?? null,
+        });
+      } catch (error) {
+        // Every ConflictError createNomination throws is a sentence about the
+        // nominee's standing; a refusal added there later is covered too.
+        if (principal.role === 'athlete' && error instanceof ConflictError) {
+          throw new ConflictError(ATHLETE_NOMINATION_REFUSED);
+        }
+        throw error;
+      }
       if (!item) return hiddenNotFound();
 
       await audit(principal, 'create', item.nomination_id, {
@@ -114,11 +137,10 @@ export async function POST(request: NextRequest) {
         athlete_id: athleteId,
       });
       if (principal.role === 'athlete') {
-        // The athlete's own account id back is nothing they need, and nothing
-        // reads it (F-119). Staff keep the row as it was.
-        const athleteItem: Partial<typeof item> = { ...item };
-        delete athleteItem.nominated_by_account_id;
-        return NextResponse.json({ item: athleteItem });
+        // A receipt only (F-01, see the header): not the nominee's name,
+        // source or milestone, and not the caller's own account id (F-119) or
+        // stored name either. Staff keep the row as it was.
+        return NextResponse.json({ item: { nomination_id: item.nomination_id, status: item.status } });
       }
       return NextResponse.json({ item });
     }

@@ -984,7 +984,7 @@ describe('a weight is corrected only through the body mass correction (Jason 202
 
   test('another kind superseding a body_weight entry is refused, and nothing is written', async () => {
     mockQueryOne.mockImplementation(async (sql: string, params: unknown[]) => (
-      sql.includes('select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations')
+      sql.includes('select observation_kind, context_id from pilot.shadow_formula_observations')
         && params[0] === 'org-1' && params[1] === 'weight-1'
         ? { observation_kind: 'body_weight' }
         : null));
@@ -1027,7 +1027,7 @@ describe('check-in answers are written by the check-in only (personal baseline, 
 
   test('superseding a check-in answer is refused, and nothing is written', async () => {
     mockQueryOne.mockImplementation(async (sql: string, params: unknown[]) => (
-      sql.includes('select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations')
+      sql.includes('select observation_kind, context_id from pilot.shadow_formula_observations')
         && params[1] === 'sleep-1'
         ? { observation_kind: 'numeric', context_id: 'check-in:ci-1' }
         : null));
@@ -1043,6 +1043,92 @@ describe('check-in answers are written by the check-in only (personal baseline, 
       supersedesObservationId: 'sleep-1',
     }));
     expect(response.status).toBe(409);
+    expect(mockSaveObservation).not.toHaveBeenCalled();
+  });
+});
+
+// Audit F-09 (A-011): which kind of entry another athlete's id names is not
+// told. The fake table answers as the SQL asks it to: the athlete narrows the
+// read only when the statement binds one, so dropping that clause from the
+// route brings the 409 sentences back and fails the first test here.
+describe('F-09: a correction naming an id outside the athlete says one thing', () => {
+  const stored: Record<string, { athlete_id: string; observation_kind: string; context_id: string }> = {
+    'their-weight': { athlete_id: 'athlete-2', observation_kind: 'body_weight', context_id: 'check-in:ci-2' },
+    'their-check-in': { athlete_id: 'athlete-2', observation_kind: 'numeric', context_id: 'check-in:ci-2' },
+    'their-partner-note': { athlete_id: 'athlete-2', observation_kind: 'sparring_partner_note', context_id: 'sparring_2' },
+    'their-punches': { athlete_id: 'athlete-2', observation_kind: 'punch_landed', context_id: 'sparring_2' },
+    'own-weight': { athlete_id: 'athlete-1', observation_kind: 'body_weight', context_id: 'check-in:ci-1' },
+    'own-check-in': { athlete_id: 'athlete-1', observation_kind: 'numeric', context_id: 'check-in:ci-1' },
+    'own-partner-note': { athlete_id: 'athlete-1', observation_kind: 'sparring_partner_note', context_id: 'sparring_1' },
+  };
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockQueryOne.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (!sql.includes('from pilot.shadow_formula_observations')) return null;
+      const row = params[0] === 'org-1' ? stored[String(params[1])] : undefined;
+      if (!row) return null;
+      return sql.includes('athlete_id = $3') && params[2] !== row.athlete_id ? null : row;
+    });
+    // The store's own scope check (repository.ts loadObservationForUpdate).
+    mockSaveObservation.mockImplementation(async (input) => {
+      if (stored[String(input.supersedesObservationId)]?.athlete_id !== input.athleteId) {
+        throw new FormulaRepositoryError('OBSERVATION_NOT_FOUND', 'Superseded observation does not exist in this athlete scope.');
+      }
+      throw new Error('test bug: no own entry here should reach the store');
+    });
+  });
+
+  afterEach(() => warn.mockRestore());
+
+  async function correct(supersedesObservationId: string, base: Record<string, unknown> = nonContactObservationBody) {
+    const response = await postObservation(jsonRequest({ ...base, supersedesObservationId }));
+    return { status: response.status, headers: [...response.headers], body: await response.text() };
+  }
+
+  test.each([
+    ['athlete', principal({ role: 'athlete', athleteId: 'athlete-1' })],
+    ['coach', principal()],
+    ['organization_admin', principal({ role: 'organization_admin' })],
+  ] as const)('%s: every kind of another athlete\'s entry answers exactly as an unknown id does', async (_role, as) => {
+    mockRequirePrincipal.mockResolvedValue(as);
+    const unknown = await correct('no-such-observation');
+    expect(unknown.status).toBe(404);
+    expect(JSON.parse(unknown.body)).toEqual({ error: 'Not found' });
+    for (const id of ['their-weight', 'their-check-in', 'their-partner-note', 'their-punches']) {
+      expect(await correct(id)).toEqual(unknown);
+    }
+    // The reason is in the server log, with no id in it.
+    expect(warn).toHaveBeenCalledTimes(5);
+    expect(warn).toHaveBeenLastCalledWith('[formula-observations] correction refused', {
+      reason: 'Superseded observation does not exist in this athlete scope.',
+    });
+  });
+
+  test('a contact entry, whose gates run before the store, answers the same too', async () => {
+    mockMedicalStatus.mockResolvedValue(null);
+    const unknown = await correct('no-such-observation', contactObservationBody);
+    expect(unknown.status).toBe(404);
+    for (const id of ['their-weight', 'their-check-in', 'their-partner-note', 'their-punches']) {
+      expect(await correct(id, contactObservationBody)).toEqual(unknown);
+    }
+  });
+
+  test('the athlete\'s own entries keep their own sentences', async () => {
+    const own = async (id: string) => {
+      const answer = await correct(id);
+      return { status: answer.status, error: JSON.parse(answer.body).error };
+    };
+    expect(await own('own-weight')).toEqual({
+      status: 409, error: 'Body mass is corrected from the check-in or the coach\'s body mass panel.',
+    });
+    expect(await own('own-check-in')).toEqual({
+      status: 409, error: 'Check-in answers are recorded by the check-in itself.',
+    });
+    expect(await own('own-partner-note')).toEqual({
+      status: 409, error: 'A sparring partner note is not corrected.',
+    });
     expect(mockSaveObservation).not.toHaveBeenCalled();
   });
 });
