@@ -272,7 +272,7 @@ export interface LessonTakeBack {
 }
 
 export type LessonLabelWatch =
-  | { readonly state: 'refused'; readonly reasons: readonly (Extract<LessonLabelDecision, { state: 'refused' }>['reasons'][number] | 'TIME_NOT_AFTER_LOOK' | 'LOOK_READINGS_NOT_COUNTED')[] }
+  | { readonly state: 'refused'; readonly reasons: readonly (Extract<LessonLabelDecision, { state: 'refused' }>['reasons'][number] | 'TIME_NOT_AFTER_LOOK' | 'LOOK_READINGS_NOT_COUNTED' | 'SAVED_TAKE_BACK_UNREADABLE')[] }
   | {
     readonly state: 'watched';
     /** `watch_ended`: earned, no longer checked, and not to be shown as current (call L). */
@@ -316,7 +316,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
 }): LessonLabelWatch {
   const { lessons, policies, asOf } = input;
   const { labelRules, behaviourLesson } = policies;
-  const refuse = (reason: 'RECORD_OUT_OF_SCOPE' | 'TIME_NOT_AFTER_LOOK' | 'LOOK_READINGS_NOT_COUNTED'): LessonLabelWatch => (
+  const refuse = (reason: 'RECORD_OUT_OF_SCOPE' | 'TIME_NOT_AFTER_LOOK' | 'LOOK_READINGS_NOT_COUNTED' | 'SAVED_TAKE_BACK_UNREADABLE'): LessonLabelWatch => (
     Object.freeze({ state: 'refused' as const, reasons: Object.freeze([reason]) })
   );
   const decision = decideLessonLabel(input);
@@ -337,6 +337,9 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const { before = [], after = [] } = lessons.find((each) => each.executionId === executionId)?.look?.evaluation.compared ?? {};
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
+  if (decision.behind.some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some((each) => Number.isNaN(timeOf(each.at))))) {
+    return refuse('SAVED_TAKE_BACK_UNREADABLE');
+  }
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);
 
   const watch = (lesson: LessonForLabel) => {
@@ -358,14 +361,23 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const early = new Set(admitted.filter((reading) => at(reading) <= look).map((reading) => reading.sessionId));
     const sinceLook = sessions.filter((session) => !early.has(session.sessionId));
     const best = bestBaselineRate(lesson);
-    const saved = (input.savedTakeBacks.get(lesson.executionId) ?? []).filter((each) => !(Date.parse(each.at) > now))
+    // One from another lesson's time was never this lesson's: that lesson was recorded late, which is a correction. When the
+    // other lesson's start is not known, nothing says which came first, so what was saved stays.
+    const inOwnTime = (each: LessonTakeBack): boolean => (
+      until === Number.NEGATIVE_INFINITY || (Date.parse(each.at) < until && !outside.has(each.sessionId))
+    );
+    const saved = (input.savedTakeBacks.get(lesson.executionId) ?? []).filter((each) => Date.parse(each.at) <= now && inOwnTime(each))
       .map(({ rule, at: when, sessionId }) => Object.freeze({ rule, at: when, sessionId }));
     const found: LessonTakeBack[] = [];
 
+    // By time, then by reading id: one moment can be written in more than one way.
+    const inOrder = (left: BehaviourObservation, right: BehaviourObservation): number => (
+      at(left) - at(right) || left.observationId.localeCompare(right.observationId)
+    );
     // Rule 1 (calls G and K): faults in a row, in any setting, each in a session back inside the baseline range or worse.
     const backInside = new Set(sinceLook.filter((session) => session.rate >= best).map((session) => session.sessionId));
     let run = 0;
-    for (const chance of chances.filter(({ sessionId }) => !early.has(sessionId)).sort((left, right) => at(left) - at(right))) {
+    for (const chance of chances.filter(({ sessionId }) => !early.has(sessionId)).sort(inOrder)) {
       run = chance.polarity === 'occurrence' && backInside.has(chance.sessionId) ? run + 1 : 0;
       if (run === labelRules.regressionAfterConsecutive) {
         found.push(Object.freeze({ rule: 'FAULTS_IN_A_ROW' as const, at: chance.observedAt, sessionId: chance.sessionId }));

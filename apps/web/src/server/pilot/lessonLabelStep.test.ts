@@ -513,6 +513,46 @@ describe('watching a label', () => {
       const row = { ...saved, savedBy: 'coach-a' };
       expect(watch(bad, { savedTakeBacks: new Map([['one', [row]]]) }).takenBack).toEqual([saved]);
       expect(watch(bad, { savedTakeBacks, asOf: at(53) }).standing).toBe('standing');
+      expect(watch(bad, { counting: look, savedTakeBacks, asOf: before.at }).standing).toBe('taken_back');
+    });
+
+    test('a saved take-back from the time of a lesson recorded late is dropped; one from before that lesson stays', () => {
+      const savedTakeBacks = new Map([['one', watch(later(54, 4)).takenBack]]);
+      const late = (start: number, over: Partial<LessonForLabel> = {}) => ({ savedTakeBacks, lessons: [ONE, lesson('late', { start, protocolId: 'protocol-2' }, { look: null, ...over })] });
+      expect(watch(later(54, 4), late(53))).toMatchObject({ standing: 'watch_ended', takenBack: [] });
+      // Started at the very chance that took the label back, or later in that same session.
+      expect(watch(later(54, 4), late(54, { startedAt: at(54, 2 / 60) })).takenBack).toEqual([]);
+      expect(watch(later(54, 4), late(54, { startedAt: at(54, 2.5 / 60) })).takenBack).toEqual([]);
+      expect(watch(later(54, 4), late(55))).toMatchObject({ standing: 'taken_back', takenBack: [{ at: at(54, 2 / 60) }] });
+      // Its session is no longer among the readings: the time alone decides.
+      expect(watch([], late(53))).toMatchObject({ standing: 'watch_ended', takenBack: [] });
+      expect(watch([], late(55)).standing).toBe('taken_back');
+      // With no known start, nothing says which came first: it stays.
+      expect(watch(later(54, 4), late(53, { startedAt: null })).standing).toBe('taken_back');
+    });
+
+    test('a saved take-back whose time cannot be read is refused, never kept or dropped in silence', () => {
+      const all = [...pre, ...post];
+      expect(watchLessonLabel({
+        ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: all, counting: countAll(all),
+        savedTakeBacks: new Map([['one', [{ rule: 'FAULTS_IN_A_ROW', at: 'not a time', sessionId: 'x' }]]]), visitDays: [],
+      })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
+    });
+
+    test('chances at one moment go by reading id, however the moment is written', () => {
+      // The clear chance is second by id. Written without fractions, its time sorts after the others as text.
+      const whole = at(54).replace('.000Z', 'Z');
+      const four = inOrder(54, [1, 0, 1, 1]);
+      for (const clear of [at(54), whole]) {
+        for (const fault of [at(54), whole]) {
+          const same = four.map((reading, index) => ({ ...reading, observedAt: index === 1 ? clear : fault }));
+          expect(watch(same).standing).toBe('standing');
+          expect(watch([...same].reverse()).standing).toBe('standing');
+        }
+      }
+      // By rising id: a fault the day before and the first here make two, and the clear chance ends the run.
+      const same = inOrder(55, [1, 0, 1, 1]).map((reading) => ({ ...reading, observedAt: at(55) }));
+      expect(watch([...inOrder(54, [1]), ...same]).standing).toBe('standing');
     });
 
     test('a reading made after asOf has not happened yet', () => {
@@ -655,6 +695,12 @@ describe('watching a label', () => {
       });
     });
 
+    test('an earlier lesson that closed at the very moment of the look ends nothing', () => {
+      const other = lesson('next', { start: 30, look: 52, protocolId: 'protocol-2' });
+      expect(other.look!.evaluation.evaluatedAt).toBe(ONE.look!.evaluation.evaluatedAt);
+      expect(watch([], { lessons: [ONE, other] })).toMatchObject({ standing: 'standing', watchEnded: null });
+    });
+
     test('a session after it answers no follow-up', () => {
       const result = watch(later(69, 0), { lessons: [ONE, next(65)], asOf: at(72) });
       expect(week(result, 1).state).toBe('held');
@@ -688,6 +734,8 @@ describe('watching a label', () => {
     test('a follow-up missed before the next lesson started was missed; one still ahead of a lesson not started is open', () => {
       const next = (start: number) => lesson('next', { start, protocolId: 'protocol-2' }, { look: null });
       expect(watch([], { lessons: [ONE, next(130)], asOf: at(131) }).followUps.map((each) => each.state)).toEqual(['held', 'missed', 'not_checked']);
+      // One starting just as week 12 falls due leaves week 4 missed, not unchecked.
+      expect(week(watch([], { lessons: [ONE, { ...next(124), startedAt: at(124, 1) }], asOf: at(125) }), 4).state).toBe('missed');
       expect(watch([], { lessons: [ONE, next(80)], asOf: at(70) }).followUps.map((each) => each.state)).toEqual(['held', 'due', 'not_due_yet']);
     });
 
@@ -743,6 +791,11 @@ describe('watching a label', () => {
     test('a visit between the last coded reading and the look counts, and one after asOf does not', () => {
       expect(recheck([51], 64)).toEqual({ state: 'not_due', lastSeenOn: day(51) });
       expect(recheck([90], 64)).toEqual({ state: 'due', lastSeenOn: day(50) });
+    });
+
+    test('a coded reading that does not count still says the athlete was there', () => {
+      const uncounted = { visitDays: [], counting: countAll([...pre, ...post]) };
+      expect(watch(later(58, 0), { ...uncounted, asOf: at(71) }).recheck).toEqual({ state: 'not_due', lastSeenOn: day(58) });
     });
 
     test('after two long absences the later one decides', () => {
