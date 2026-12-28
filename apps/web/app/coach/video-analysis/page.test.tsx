@@ -2422,6 +2422,8 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       await makeDraft();
       await screen.findByText(NOT_KNOWN);
       expect(drawn('x')).toBe(false);
+      // Gone with the answer, not at the next list read, which may never settle.
+      expect(lines(SENDING)).toBe(0);
       const notes = proposalReads();
       await act(async () => { reread.answer(list()); });
       await settle();
@@ -2564,6 +2566,9 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       // d1 is first listed now, while the make is still out.
       expect(draftReads('d1')).toBeGreaterThan(0);
       expect(posted).toBe(1);
+      expect(ownLine(SENDING)).toBe(2);
+      expect(screen.getAllByText(/ · open$/)).toHaveLength(1);
+      expect(lines(HELD)).toBe(2);
       await act(async () => { lose(new Error('offline')); });
       await screen.findByText(NOT_KNOWN);
       await drain();

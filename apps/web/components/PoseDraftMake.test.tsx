@@ -248,11 +248,16 @@ describe('answers', () => {
     ['a fault', () => reply({ error: 'Internal server error' }, 500)],
     ['no answer', () => Promise.reject(new Error('offline'))],
   ])('after %s the run file is still not in the page, and nothing of it is kept in storage', async (_name, answer) => {
+    // Every write is seen, however late it lands or if it is taken back.
+    const writes = jest.spyOn(Storage.prototype, 'setItem');
     postAnswer = answer;
     mount();
     await fillAll();
     fireEvent.click(makeButton());
     await screen.findByText(/^It is not known whether the draft was made/);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
+    expect(JSON.stringify(writes.mock.calls)).not.toContain('RUN-FILE-CONTENT');
+    writes.mockRestore();
     expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
     for (const store of [window.sessionStorage, window.localStorage]) {
       for (let i = 0; i < store.length; i += 1) expect(String(store.getItem(store.key(i)!))).not.toContain('RUN-FILE-CONTENT');
