@@ -18,8 +18,9 @@ const DRAFT_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 /** The whole request. A run file of twelve chances is about a fifth of this. */
 const MAX_BODY_BYTES = 1024 * 1024;
 
-/** A string of a usable length, or undefined. */
-const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' && value.length <= 300 ? value : undefined);
+/** A string of a usable length, or undefined. No control character is in an id, and the database refuses a NUL as a fault. */
+const text = (value: unknown): string | undefined => (
+  typeof value === 'string' && value !== '' && value.length <= 300 && !/\p{Cc}/u.test(value) ? value : undefined);
 
 /** Exactly one of a library drill, a session block, or a training context. */
 function contextFrom(body: Record<string, unknown>): ContextRef | null {

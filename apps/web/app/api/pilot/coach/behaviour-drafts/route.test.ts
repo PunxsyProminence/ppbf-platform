@@ -84,6 +84,7 @@ test.each<[string, object]>([
   ['no behaviour', { behaviourKey: undefined }], ['no constraint', { taskConstraint: undefined }],
   ['no context', { attemptContext: undefined }], ['two contexts', { drillId: 'drill-1' }], ['a second context that is null', { drillId: null }],
   ['a context that is a number', { attemptContext: 1 }],
+  ['a drill id holding a NUL', { attemptContext: undefined, drillId: 'a\u0000b' }], ['a block id that is one', { attemptContext: undefined, blockId: '\u0000' }],
 ])('%s is refused, and nothing is made', async (_name, over) => {
   expect((await post(over)).status).toBe(400);
   expect(make).not.toHaveBeenCalled();
