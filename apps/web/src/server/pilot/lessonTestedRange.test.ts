@@ -191,7 +191,7 @@ describe('sessions since the tier was first reached', () => {
   });
 
   test('on a day with one session only its end is asked, as the nightly save asks', () => {
-    const asked = jest.fn((_asOf: string) => false);
+    const asked = jest.fn((asOf: string) => asOf === 'never');
     since([...on(50), ...session('one', at(52, '10:00:00')), ...session('two', at(52, '19:00:00'))], asked, null, at(53));
     expect(asked.mock.calls.map(([asOf]) => asOf)).toEqual([dayEnd(50), dayEnd(51), at(52, '10:00:00'), at(52, '19:00:00'), dayEnd(52)]);
   });
@@ -243,7 +243,7 @@ describe('sessions since the tier was first reached', () => {
   });
 
   test('nothing past the lesson\'s start is asked about', () => {
-    const asked = jest.fn((_asOf: string) => false);
+    const asked = jest.fn((asOf: string) => asOf === 'never');
     since([...on(60, 98), ...session('late', at(99, '23:00:00'), at(100, '00:30:00')), ...session('two', at(99, '12:00:00'))], asked, null, at(100, '00:20:00'));
     expect(asked.mock.calls.every(([asOf]) => asOf < at(100, '00:20:00'))).toBe(true);
     expect(asked).toHaveBeenCalledWith(at(99, '12:00:00'));
