@@ -621,53 +621,80 @@ def _changed(tally, changes):
     return {**tally, **{key: {**tally[key], **value} if isinstance(value, dict) else value for key, value in changes.items()}}
 
 
-@pytest.mark.parametrize("kind,changes", [
-    # athletes, taught, lessons and the cap
-    ("mixed", {"taught": 4_999}), ("mixed", {"athletes": 4_999}), ("mixed", {"athletes": 1_500_001}), ("mixed", {"capped": 1}),
-    ("mixed", {"taught": 4_950, "athletes": 60_000}), ("mixed", {"taught": 4_950, "athletes": 34_899, "capped": 1}),
-    ("mixed", {"taught": 4_800, "athletes": 60_000, "capped": 1}), ("mixed", {"taught": 4_950, "athletes": 1_500_001, "capped": 1}),
+# what ``whole`` refuses by itself, whatever the job: athletes, taught, lessons, the cap, one label, one against another
+OF_THE_COUNTS = [
+    ("mixed", {"taught": 4_999}),
+    ("mixed", {"athletes": 4_999}),
+    ("mixed", {"athletes": 1_500_001}),
+    ("mixed", {"capped": 1}),
+    ("mixed", {"taught": 4_950, "athletes": 60_000}),
+    ("mixed", {"taught": 4_950, "athletes": 34_899, "capped": 1}),
+    ("mixed", {"taught": 4_800, "athletes": 60_000, "capped": 1}),
+    ("mixed", {"taught": 4_950, "athletes": 1_500_001, "capped": 1}),
     ("mixed", {"taught": 4_940, "athletes": 1_500_000, "capped": 51}),
-    ("mixed", {"athletes": 9_000.0}), ("mixed", {"capped": -1, "taught": 5_001, "lessons": 8_301}),
-    ("all", {"athletes": 1_999}), ("all", {"athletes": 2_001}), ("all", {"capped": 1}), ("all", {"athletes": 30_000, "taught": 1_950, "lessons": 3_950, "capped": 1}),
+    ("mixed", {"athletes": 9_000.0}),
+    ("mixed", {"capped": -1, "taught": 5_001, "lessons": 8_301}),
+    ("all", {"athletes": 1_999}),
+    ("all", {"athletes": 2_001}),
+    ("all", {"capped": 1}),
+    ("all", {"athletes": 30_000, "taught": 1_950, "lessons": 3_950, "capped": 1}),
     ("all", {"taught": 2_001, "lessons": 4_001}),
-    ("mixed", {"lessons": 8_299}),  # an athlete's second label takes a second lesson
-    ("all", {REPLICATED: {"given": 1_500}}),  # nor is worked_replicated given on the second
-    ("mixed", {"lessons": 95_001}), ("nothing", {REPLICATED: {"athletes": 1, "false": 1}}),  # no more than a season holds
-    ("mixed", {LIKELY: {"given": 14_401, "given_false": 13_801}, IMPROVED: {"given": 19_401, "given_false": 14_401}, "lessons": 24_401}),
-    # one label by itself
-    ("nothing", {IMPROVED: {"false": 5_801}}), ("mixed", {IMPROVED: {"given_false": 2_401}}), ("all", {LIKELY: {"given_false": 1}}),
-    ("all", {REPLICATED: {"given": 300}}), ("mixed", {IMPROVED: {"true": 3_500}}),
-    # the weeks: within the season, and a stronger label a lesson later
-    ("mixed", {IMPROVED: {"weeks": {"1": 100, "6": 2_900, "9": 300}}}),
-    ("mixed", {IMPROVED: {"weeks": {"6": 3_000, "9": 200, "53": 100}}}),
-    ("all", {LIKELY: {"weeks": {"9": 599, "12": 1}}, "lessons": 3_901}),
-    # no lesson does anything, so nothing is true
-    ("nothing", {IMPROVED: {"true": 1, "given_false": 8_399, "weeks": {"6": 1}}}),
-    ("nothing", {IMPROVED: {"given_false": 8_399}}),  # a true one given to nobody
-    # one label against another
-    ("nothing", {IMPROVED: {"given": 6_999, "given_false": 6_999}}),  # a first lesson never gets likely_worked
-    ("mixed", {IMPROVED: {"given_false": 4_300}}),  # nor among the true ones
-    ("all", {LIKELY: {"athletes": 799, "false": 199, "given": 1_699, "given_false": 199}}),  # more false ones than improved_after
-    ("mixed", {REPLICATED: {"athletes": 600}}),  # both a true and a false one
-    ("mixed", {LIKELY: {"athletes": 1_599, "false": 1_399}}),  # false repeats
-    ("mixed", {LIKELY: {"true": 202, "weeks": {"9": 202}}, REPLICATED: {"false": 601}}),  # fewer false athletes
-    ("mixed", {LIKELY: {"given": 2_000}, REPLICATED: {"true": 100, "weeks": {"12": 100}, "athletes": 700, "given": 1_301}}),  # true repeats
+    ("mixed", {"lessons": 8_299}),
+    ("all", {REPLICATED: {"given": 1_500}}),
+    ("nothing", {IMPROVED: {"false": 5_801}}),
+    ("mixed", {IMPROVED: {"given_false": 2_401}}),
+    ("all", {LIKELY: {"given_false": 1}}),
+    ("all", {REPLICATED: {"given": 300}}),
+    ("mixed", {IMPROVED: {"true": 3_500}}),
+    ("nothing", {IMPROVED: {"given_false": 8_399}}),
+    ("nothing", {IMPROVED: {"given": 6_999, "given_false": 6_999}}),
+    ("mixed", {IMPROVED: {"given_false": 4_300}}),
+    ("all", {LIKELY: {"athletes": 799, "false": 199, "given": 1_699, "given_false": 199}}),
+    ("mixed", {REPLICATED: {"athletes": 600}}),
+    ("mixed", {LIKELY: {"athletes": 1_599, "false": 1_399}}),
+    ("mixed", {LIKELY: {"true": 202, "weeks": {"9": 202}}, REPLICATED: {"false": 601}}),
+    ("mixed", {LIKELY: {"given": 2_000}, REPLICATED: {"true": 100, "weeks": {"12": 100}, "athletes": 700, "given": 1_301}}),
     ("mixed", {"lessons": 11_200, IMPROVED: {"given": 11_000, "false": 4_700, "given_false": 6_000},
-               LIKELY: {"athletes": 4_801, "false": 4_601, "given": 6_101, "given_false": 5_501}}),  # more athletes than improved_after
-    ("mixed", {IMPROVED: {"false": 1_500}, LIKELY: {"athletes": 700}, REPLICATED: {"athletes": 700}}),  # both kinds
-    ("mixed", {"lessons": 91_401, IMPROVED: {"given": 91_201, "given_false": 86_201}}),  # one athlete's room, not the cell's
-    # worked_replicated by itself
-    ("all", {REPLICATED: {"athletes": 599, "false": -1, "given": 899, "given_false": -1}}), ("mixed", {REPLICATED: {"true": 199, "weeks": {"12": 199}}}),
-    ("all", {REPLICATED: {"given_false": -600}}), ("mixed", {REPLICATED: {"athletes": 200, "false": 0}}),
+               LIKELY: {"athletes": 4_801, "false": 4_601, "given": 6_101, "given_false": 5_501}}),
+    ("mixed", {IMPROVED: {"false": 1_500}, LIKELY: {"athletes": 700}, REPLICATED: {"athletes": 700}}),
+    ("all", {REPLICATED: {"athletes": 599, "false": -1, "given": 899, "given_false": -1}}),
+    ("mixed", {REPLICATED: {"true": 199, "weeks": {"12": 199}}}),
+    ("all", {REPLICATED: {"given_false": -600}}),
+    ("mixed", {REPLICATED: {"athletes": 200, "false": 0}}),
     ("mixed", {REPLICATED: {"athletes": 600, "true": 0, "weeks": {}, "given": 1_000}}),
     ("mixed", {REPLICATED: {"weeks": {"12": 199}}}),
-    ("mixed", {LIKELY: {"athletes": 601}}),  # fewer athletes than the stronger label
-    ("mixed", {REPLICATED: {"given": 1_100, "given_false": 599}}),  # fewer false labels than athletes with one
-    ("mixed", {LIKELY: {"false": 601}, REPLICATED: {"athletes": 199, "false": 0, "given_false": 0, "given": 300}}),  # more true than athletes
-    # the last week, and the lesson between improved_after and likely_worked
-    ("mixed", {LIKELY: {"athletes": 801, "true": 201, "weeks": {"9": 200, "53": 1}}}), ("mixed", {REPLICATED: {"weeks": {"12": 199, "53": 1}}}),
+    ("mixed", {LIKELY: {"athletes": 601}}),
+    ("mixed", {REPLICATED: {"given": 1_100, "given_false": 599}}),
+    ("mixed", {LIKELY: {"false": 601}, REPLICATED: {"athletes": 199, "false": 0, "given_false": 0, "given": 300}}),
+]
+# what takes the job: the season's room and weeks, no effect, and what only holds with the overlap rule on
+OF_THE_JOB = [
+    ("mixed", {"lessons": 95_001}),
+    ("nothing", {REPLICATED: {"athletes": 1, "false": 1}}),
+    ("mixed", {LIKELY: {"given": 14_401, "given_false": 13_801}, IMPROVED: {"given": 19_401, "given_false": 14_401}, "lessons": 24_401}),
+    ("mixed", {IMPROVED: {"weeks": {"4": 100, "6": 2_900, "9": 300}}}),
+    ("mixed", {IMPROVED: {"weeks": {"6": 3_000, "9": 200, "53": 100}}}),
+    ("all", {LIKELY: {"weeks": {"9": 599, "12": 1}}, "lessons": 3_901}),
+    ("nothing", {IMPROVED: {"true": 1, "given_false": 8_399, "weeks": {"6": 1}}}),
+    ("mixed", {"lessons": 91_401, IMPROVED: {"given": 91_201, "given_false": 86_201}}),
+    ("mixed", {LIKELY: {"athletes": 801, "true": 201, "given": 2_101, "weeks": {"9": 200, "53": 1}}}),
+    ("mixed", {REPLICATED: {"weeks": {"12": 199, "53": 1}}}),
     ("all", {LIKELY: {"weeks": {"9": 500, "6": 100}}}),
-])
+    ("all", {LIKELY: {"weeks": {"7": 1, "9": 599}}}),
+    ("nothing", {REPLICATED: {"given": 801, "given_false": 801}}),
+    ("mixed", {REPLICATED: {"given_false": 701}}),
+    ("mixed", {LIKELY: {"false": 700}}),
+]
+
+
+@pytest.mark.parametrize("kind,changes", OF_THE_COUNTS)
+def test_whole_refuses_these_by_itself(kind, changes):
+    """Without the job: with the overlap rule on some break a job's rule too, which must not hide the rule that holds them."""
+    of, size, base = {"all": (REAL_CELL, 2_000, "athletes"), "mixed": (MIXED, 5_000, "taught"), "nothing": (NOTHING, 5_000, "taught")}[kind]
+    assert repeat_lesson.whole(of, size, base) and not repeat_lesson.whole(_changed(of, changes), size, base)
+
+
+@pytest.mark.parametrize("kind,changes", OF_THE_COUNTS + OF_THE_JOB)
 def test_a_file_with_counts_that_cannot_be_is_refused(full, kind, changes):
     """Through ``load``, with both one-fault rules' counts changed alike."""
     args, records, meta = _files(full)
@@ -691,6 +718,7 @@ _SPARE = {IMPROVED: {"athletes": 4_799, "given": 8_098}}
     ("mixed", {}, {IMPROVED: {"true": 3_299, "weeks": {"6": 2_999, "9": 300}}}),  # fewer athletes with a true improved_after
     ("mixed", {}, {IMPROVED: {"given_false": 4_100}}),  # fewer true improved_after
     ("mixed", {}, {"athletes": 9_001}),  # not the same athletes
+    ("mixed", {}, {IMPROVED: {"weeks": {"6": 2_999, "9": 301}}}),  # a first true improved_after later than as built
 ])
 def test_the_one_fault_rule_off_cannot_give_less(full, kind, both, loose):
     args, records, meta = _files(full)
@@ -702,6 +730,57 @@ def test_the_one_fault_rule_off_cannot_give_less(full, kind, both, loose):
         repeat_lesson.load("both.json", args, *WHICH)
     record["tally"] = {"as_built": built, "one_fault_off": _changed(built, loose)}
     _refused(full, args, records, meta)
+
+
+def test_a_switch_file_with_the_one_fault_rule_already_off_holds_two_identical_tallies(full):
+    """Through ``load``. The second tally has the same athletes and lessons and labels the first left out, which is otherwise allowed."""
+    built = _cell_of(100, (800, (T, T), 10), (100, (T,), 10, False))  # 100 taught who earned nothing
+    loose = _cell_of(100, (800, (T, T), 10), (100, (T,), 10))
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": ["this"]}, out=full.out)
+    jobs = repeat_lesson.jobs("switches", 0, 8, None, False)
+    records = [{"cell": job[0], "off": list(job[3]), "tally": {rule: built for rule in run.FAULT_RULES}} for job in jobs]
+    meta = {**repeat_lesson.plan("switches", args), "pins": args.pins}
+    repeat_lesson.item8a._write(full.out, "same.json", meta, records)
+    assert len(repeat_lesson.load("same.json", args, "switches")) == len(jobs)
+    record = records[next(i for i, job in enumerate(jobs) if job[3] == ("one_fault",))]
+    record["tally"] = {"as_built": built, "one_fault_off": loose}
+    repeat_lesson.item8a._write(full.out, "apart.json", meta, records)
+    with pytest.raises(SystemExit, match="in full"):
+        repeat_lesson.load("apart.json", args, "switches")
+
+
+_GRID = {"level": 0.95, "phi": 0.6, "trend": 0.0, "trained": 1 / 3, "per_week": 2, "sessions": 208, "story": "steady", "effect": 0.1,
+         "works": "all", "carry": 0.0, "behaviours": 1, "onset": 0, "link": 0.0, "together": False, "waits": False}
+
+
+@pytest.mark.parametrize("cell,delay,off,seed", [  # runs that break one of the four with the overlap rule off
+    ({**_GRID, "chances": 2, "lasts": 100_000, "spread": 0.0}, 3, ("overlap",), 5288831091113287),  # likely twice, never replicated
+    ({**_GRID, "chances": 5, "lasts": 56, "spread": 1.0}, 3, ("overlap",), 7154836054876955),  # week 8 with the rule off, 7 as built
+    ({**_GRID, "chances": 5, "phi": 0.0, "sessions": 40, "effect": 0.3, "lasts": 28, "works": "not_third", "spread": 0.0},
+     8, ("overlap", "probe", "one_fault"), 4252081539185882),  # a false likely_worked beside a true worked_replicated
+])
+def test_what_only_holds_with_the_overlap_rule_on_is_not_asked_with_it_off(cell, delay, off, seed):
+    tallies = {rule: run.new_tally() for rule in run.FAULT_RULES}
+    for rule, without in zip(run.FAULT_RULES, (off, (*off, "one_fault"))):
+        run.count(tallies[rule], season.athlete(random.Random(seed), cell, 3, delay, without))
+    assert repeat_lesson.possible(tallies, (cell, 3, delay, off, 1, "athletes"))
+    with_it_on = tuple(each for each in off if each != "overlap")
+    assert not repeat_lesson.possible(tallies, (cell, 3, delay, with_it_on, 1, "athletes"))
+
+
+@pytest.mark.parametrize("name", rules.NEEDED)
+@pytest.mark.parametrize("key", ["athletes", "given"])
+def test_no_label_is_given_less_often_with_the_one_fault_rule_off(name, key):
+    """Each by itself: through ``load`` a smaller count of a stronger label also breaks what holds with the overlap rule on."""
+    less = _changed(MIXED, {name: {key: MIXED[name][key] - 1}})
+    assert not repeat_lesson.one_fault_agrees({"as_built": MIXED, "one_fault_off": less}, 3, ())
+
+
+def test_no_fewer_athletes_have_a_true_improved_after_with_the_one_fault_rule_off():
+    """With the overlap rule off, where their weeks are not compared."""
+    less = _changed(MIXED, {IMPROVED: {"true": 3_299, "weeks": {"6": 2_999, "9": 300}}})
+    assert repeat_lesson.one_fault_agrees({"as_built": MIXED, "one_fault_off": MIXED}, 3, ("overlap",))
+    assert not repeat_lesson.one_fault_agrees({"as_built": MIXED, "one_fault_off": less}, 3, ("overlap",))
 
 
 def test_how_far_the_two_one_fault_rules_must_agree():

@@ -172,7 +172,7 @@ Development, before this file: 2026122890, for times and for the share of athlet
   - Whoever has a label has the weaker ones too, truly if it is true, and no later. A false `worked_replicated` is also a false
     `likely_worked`. A lesson that did nothing makes any `likely_worked` it earns false as well.
   - Nor has a stronger label more repeats (labels given beyond an athlete's first) than the weaker one, in all or among the true
-    ones; `worked_replicated` has no more false ones than `likely_worked`. `improved_after` and `likely_worked` are not compared on false ones.
+    ones; `worked_replicated` has no more false ones than `likely_worked`. `improved_after` and `likely_worked` are not compared on false repeats.
   - `likely_worked` labels are no more than the repeated `improved_after` ones, in all and among the true ones. A stronger label has no more
     athletes with a false one, nor with both a true and a false one, than the weaker.
   - Within the cell's season: no first true label before the week of the 10th session or after that of the last one, no more lessons or
@@ -181,6 +181,9 @@ Development, before this file: 2026122890, for times and for the share of athlet
     Where no lesson does anything, nothing is true.
   - For options 0, 3 and 4, with the one-fault rule off: the same lessons, no fewer labels at any level, and no fewer true
     `improved_after`. When the rule is off already, both counts are identical.
+  - With the overlap rule on, lessons are looked at in the order they start, so also: whoever has `likely_worked` got it once more than
+    `worked_replicated`, in all and truly; `likely_worked` has no fewer athletes with no false one; and with the one-fault rule off no
+    athlete's first true `improved_after` comes later.
   - A record holds exactly the two one-fault rules, each with exactly the fields counted, and whole-number weeks.
   - The check takes every chunk of 100 athletes as full, so the registered sizes are multiples of 100 (a smaller size is one chunk).
   - Both one-fault rules saw the same athletes, the same number of them taught, and the same chunks at the cap.
@@ -214,4 +217,4 @@ bound is no longer divided by cells x 2 labels: comment 8142174990. The rest cam
 labels and the seed of each split are held by tests, and `benchmark` says its figure is a floor. Fix round 2 (comment 8146096844) again
 changed no option, cell, seed or rule: it completed the list of counts that must agree (see Checks), and no file can be written over on
 any system. Fix round 3 (comment 8147231216) again changed no option, cell, seed or rule of the design: it added the rules on repeated
-labels and, after that, the other count rules of comment 8148295719 to that list (see Checks). Option 0 runs at both delays, as the GO asked.
+labels and, after that, the other count rules of comment 8148295719 to that list (see Checks). Fix round 4 (comment 8154345807) added the four that hold only with the overlap rule on. Option 0 runs at both delays, as the GO asked.

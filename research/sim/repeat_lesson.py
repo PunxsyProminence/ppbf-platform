@@ -185,6 +185,9 @@ def of_the_job(tally: dict, job: tuple) -> bool:
     cell, option, delay, off, *_ = job
     points, per_week, sessions = run.rules.POINTS, cell["per_week"], cell["sessions"]
     labels = [tally[name] for name in run.rules.NEEDED]
+    _, likely, replicated = labels
+    in_turn = "overlap" not in off  # one lesson at a time: looked at in the order they start, on one drill
+    true_apart = likely["given"] - likely["given_false"] - (replicated["given"] - replicated["given_false"])
     if "overlap" in off:  # each unit can start one after every session that leaves time for it
         units = 3 if option == 3 else cell["behaviours"] if option == 4 else 1
         most = units * (sessions - 2 * points + 1)
@@ -201,7 +204,11 @@ def of_the_job(tally: dict, job: tuple) -> bool:
         and ("overlap" in off or all(  # one at a time, so the next label comes a lesson later
             by_week(weaker, int(week) - points // per_week) >= by_week(stronger, int(week))
             for weaker, stronger in zip(labels, labels[1:]) for week in stronger["weeks"]))
-        and (not nothing or all(each["true"] == 0 for each in labels)))
+        and (not nothing or all(each["true"] == 0 for each in labels))
+        # in turn, whoever got likely_worked got it once more than worked_replicated, truly if ever truly
+        and (not in_turn or likely["given"] - replicated["given"] == likely["athletes"])
+        and (not in_turn or true_apart == likely["true"])
+        and (not in_turn or likely["athletes"] - likely["false"] >= replicated["athletes"] - replicated["false"]))
 
 
 def one_fault_agrees(tallies: dict, option: int, off) -> bool:
@@ -216,7 +223,8 @@ def one_fault_agrees(tallies: dict, option: int, off) -> bool:
         built["lessons"] == loose["lessons"]  # the same lessons, more of them passed
         and all(loose[name][key] >= built[name][key] for name in run.rules.NEEDED for key in ("athletes", "given"))
         # only improved_after judges its lesson alone, so only its true ones cannot turn false
-        and more["true"] >= improved["true"] and more["given"] - more["given_false"] >= improved["given"] - improved["given_false"])
+        and more["true"] >= improved["true"] and more["given"] - more["given_false"] >= improved["given"] - improved["given_false"]
+        and ("overlap" in off or all(by_week(more, int(week)) >= by_week(improved, int(week)) for week in improved["weeks"])))
 
 
 def possible(tallies: dict, job: tuple) -> bool:
