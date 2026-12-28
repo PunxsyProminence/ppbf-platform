@@ -860,15 +860,21 @@ describe('watching a label', () => {
         // With nothing of it on record from before the window, or all of it inside, the look stands.
         expect(watch([], { lessons, readings: readings.slice(2) }).standing).toBe('standing');
         expect(watch([], { lessons: looked(edge), readings }).standing).toBe('standing');
+        // So it does when the one reading outside was a mistake its own coach has since corrected into the window.
+        const mistaken = { ...edge[2], observationId: 'mistaken', observedAt: at(10, 1 / 60) };
+        const corrected = { ...edge[2], supersedesObservationId: 'mistaken' };
+        expect(watch([], { lessons, readings: [mistaken, corrected, ...readings.slice(3)] }).standing).toBe('standing');
       });
 
-      test('nor does a label stand on an earlier lesson whose look did', () => {
+      test('nor does a label of two lessons stand when either look did', () => {
         const [one, two] = [lesson('one'), lesson('two', { start: 80 })];
         const readings = [readingsOf('one'), readingsOf('two', { start: 80 })].flatMap((made) => [...made.pre, ...made.post]);
         const over = { executionId: 'two', lessons: [one, two], asOf: at(93) };
         expect(watch([], { ...over, readings }).decision.label).toBe('likely_worked');
-        const outside = { ...readings[0], observationId: 'outside', observedAt: at(29) };
-        expect(watchAny([], { ...over, readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] });
+        for (const [id, day] of [['one', 29], ['two', 69]] as const) {
+          const outside = { ...readings.find((each) => each.sessionId === `${id}-pre-0`)!, observationId: 'outside', observedAt: at(day) };
+          expect(watchAny([], { ...over, readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] });
+        }
       });
 
       test('of a session across the window\'s start only what lies inside is named, so a wider window reads it whole', () => {

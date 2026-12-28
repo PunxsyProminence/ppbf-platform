@@ -291,7 +291,7 @@ type WatchRefusal =
   | 'TIME_NOT_AFTER_LOOK'
   | 'LOOK_READINGS_NOT_COUNTED' // a reading a look compared is gone, revised since, or no longer counts
   | 'LOOK_OUT_OF_DATE' // a look compared part of a session that began before its baseline window
-  | 'NO_BASELINE_SESSION_COUNTS' // every session left in the window was named as not counting, so there is no range
+  | 'NO_BASELINE_SESSION_COUNTS' // no whole session is left in the window with a chance that counts, so there is no range
   | 'SAVED_TAKE_BACK_UNREADABLE';
 
 export type LessonLabelWatch =
@@ -535,7 +535,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
 
   const byId = (executionId: string): LessonForLabel => lessons.find((each) => each.executionId === executionId)!;
   const watched = new Map(decision.behind.map(({ executionId }) => [executionId, watch(byId(executionId))]));
-  // Every session left in the window was named as not counting: no range is left either, and nothing could take the label back.
+  // No session left to count, most often because a saved take-back named each as not counting: no range, and nothing could take the label back.
   if ([...watched.values()].some((each) => !each.hasBaseline)) return refuse('NO_BASELINE_SESSION_COUNTS');
   const own = watched.get(decision.executionId)!;
   const standing = own.takenBack.length > 0 ? 'taken_back' as const : own.until <= now ? 'watch_ended' as const : 'standing' as const;
