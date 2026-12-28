@@ -40,7 +40,7 @@ export const LOOK_FOR_EVERYBODY = {
   classTimer: 'new',
   athleteCorner: 'old',
   checkIn: 'old',
-  familyHome: 'old',
+  familyHome: 'new',
   frontWindow: 'new',
   signIn: 'new',
   frontDesk: 'old',
