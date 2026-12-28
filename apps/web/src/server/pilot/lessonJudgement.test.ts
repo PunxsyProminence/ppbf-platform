@@ -212,6 +212,17 @@ describe('the baseline window', () => {
     expect(looked({ gymReadings: [...PAIR, ...teammate, ...FAULTS, ...CLEAR] }).look.baselineFrom).toBe(at(-53, '00:00:00'));
   });
 
+  test('one late date on the last session does not move it past an old session that showed no effect', () => {
+    const days = [-30, 0, 4, 7, 11, 14, 18, 21, 25, 28];
+    const last = session(28, 6);
+    const rows = [...PAIR, ...session(-55, 0), ...days.slice(0, -1).flatMap((day) => session(day, 6)), ...last, ...[35, 39, 42, 46, 49].flatMap((day) => session(day, 0))];
+    const whole = blockersOf({ gymReadings: rows });
+    expect(whole).toContain('SCD_NO_EFFECT_DETECTED');
+    const late = rows.map((row) => (row.observation_id === last[0].observation_id ? { ...row, observed_at: at(31) } : row));
+    expect(blockersOf({ gymReadings: late })).toContain('SCD_NO_EFFECT_DETECTED');
+    expect(blockersOf({ gymReadings: [...rows, { ...last[0], observation_id: 'stray', episode_id: 'stray', observer_account_id: 'coach-c', observed_at: at(31) }] })).toEqual(whole);
+  });
+
   test('a session after the lesson with one chance dated before the window can still block: it is not left out', () => {
     // Day 42 shows the fault again, and a sixth session makes up for the point it loses.
     const more = session(52, 0);
