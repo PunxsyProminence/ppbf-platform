@@ -120,9 +120,11 @@ export default function SignInRoom(page: SignInRoomProps) {
         <p className={`${s.or} ${s.last}`} aria-hidden="true">Or</p>
         <div className={s.card} data-paper>{page.microsoft}</div>
       </div>
-      {page.recorded}
-      {page.help}
-      {page.foot}
+      <div className={s.foot}>
+        {page.recorded}
+        {page.help}
+        {page.foot}
+      </div>
     </div>
   );
 }
