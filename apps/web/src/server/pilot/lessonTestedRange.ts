@@ -152,7 +152,8 @@ export function sessionsSinceTier(input: {
   const sessions = sessionsOf(input.readings).filter((session) => session.first < start);
   if (sessions.length === 0) return null;
   const startDay = gymDayOf(start);
-  const since = (reached: number): number => sessions.length - 1 - reached;
+  /** Those that began after it, and those begun earlier that end with it or later: one early reading must not take a session out of the count. */
+  const since = (reached: number): number => sessions.filter((session, index) => index > reached || (index < reached && session.last >= sessions[reached].last)).length;
   /** A whole day says only that the tier was reached during it, so the first session with a reading on it is taken as the one, or, with none, the last before it. */
   const reachedBy = (day: number): number => {
     const within = sessions.findIndex((session) => session.days.has(day));

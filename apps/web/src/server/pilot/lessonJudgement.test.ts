@@ -263,6 +263,22 @@ describe('the baseline window', () => {
     expect(engineRuns.mock.calls.flatMap(([input]) => input.preObservations!).some((each) => each.sessionId === 'across')).toBe(false);
   });
 
+  test('only a coach\'s own revision takes a fault away: not a failed capture\'s, another athlete\'s, another coach\'s or another moment\'s', () => {
+    // One coach saw the fault come back in the trained setting on day 42.
+    const fault = { ...CLEAR.find((row) => row.episode_id === 'athlete-1/42/0' && row.observer_account_id === 'coach-a')!, polarity: 'occurrence' as const };
+    const rows = [...PAIR, ...FAULTS, ...CLEAR.map((row) => (row.observation_id === fault.observation_id ? fault : row)), ...session(53, 0)];
+    const over = { executions: [lesson({ review: at(53, '20:00:00') })], reviewPoint: dayEnd(54) };
+    const revised = (change: Partial<StoredBehaviourReading>) => blockersOf({
+      ...over, gymReadings: [...rows, { ...fault, observation_id: 'revision', supersedes_observation_id: fault.observation_id, polarity: 'counterexample' as const, ...change }],
+    });
+    expect(blockersOf({ ...over, gymReadings: rows })).toContain('POST_INTERVENTION_REGRESSION');
+    for (const change of [{ source_quality: 'failed' as const }, { athlete_id: 'athlete-2' }, { observer_account_id: 'coach-b' }, { observed_at: at(42, '18:20:00') }, { behaviour_key: 'other' }]) {
+      expect(revised(change)).toContain('POST_INTERVENTION_REGRESSION');
+    }
+    // The coach's own does.
+    expect(revised({})).toEqual([]);
+  });
+
   test('a baseline session begun before the window stays out when only a reading after the look, or after tonight, reaches the lesson', () => {
     const moved = (chance: number, days: number) => (row: StoredBehaviourReading) => (
       row.episode_id === `athlete-1/10/${chance}` ? { ...row, observed_at: plus(String(row.observed_at), days * 24 * 60) } : row
@@ -314,6 +330,9 @@ describe('a lesson outside what was tested is looked at, blocked by name and clo
   test('begun more than 8 sessions after the tier: by the first saved snapshot when that is the earlier', () => {
     expect(blockersOf({ firstEstablishedCutoff: dayEnd(3) })).toEqual([]);
     expect(outside({ firstEstablishedCutoff: dayEnd(0) })).toEqual(['STARTED_LONGER_AFTER_TIER_THAN_TESTED']);
+    // One of its chances dated long before does not take a session out of the count.
+    const early = FAULTS.map((row) => (row.episode_id === 'athlete-1/14/1' ? { ...row, observed_at: plus(String(row.observed_at), -200 * 24 * 60) } : row));
+    expect(outside({ firstEstablishedCutoff: dayEnd(0), gymReadings: [...PAIR, ...early, ...CLEAR] })).toContain('STARTED_LONGER_AFTER_TIER_THAN_TESTED');
   });
 
   test('begun more than 8 sessions after the tier: by today\'s record, every session counted', () => {

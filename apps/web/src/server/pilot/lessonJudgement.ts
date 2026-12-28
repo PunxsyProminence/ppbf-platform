@@ -116,8 +116,13 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
   const { policies } = converted;
   const { verdictPolicy, dualCriterionRule, lessonPolicy } = policies.behaviourLesson;
 
-  const replaced = new Set(record.gymReadings.map((row) => row.supersedes_observation_id));
-  const liveRows = record.gymReadings.filter((row) => !replaced.has(row.observation_id));
+  // Only a coach's own revision replaces a reading: the same coach's, of the same athlete's same moment, and not a failed capture,
+  // which has no standing to remove evidence. The write path holds a revision to most of this; the judging does not rest on it.
+  const replaces = (id: string | null, row: StoredBehaviourReading): string => JSON.stringify([
+    id, row.organization_id, row.athlete_id, row.behaviour_key, row.observer_account_id, new Date(row.observed_at).getTime(),
+  ]);
+  const replaced = new Set(record.gymReadings.filter((row) => row.source_quality !== 'failed').map((row) => replaces(row.supersedes_observation_id, row)));
+  const liveRows = record.gymReadings.filter((row) => !replaced.has(replaces(row.observation_id, row)));
   const live = liveRows.map(observationFromStored);
   const own = live.filter((reading) => reading.athleteId === athleteId);
   /** Any coded reading, counting or not (lessonTestedRange.ts). */

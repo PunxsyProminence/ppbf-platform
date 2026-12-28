@@ -292,6 +292,17 @@ describe('sessions since the tier was first reached', () => {
     expect(since(readings, never, dayEnd(40))).toBe(4);
   });
 
+  test('a session after it with one reading dated long before is still after it', () => {
+    const readings = [...on(60, 63, 67, 70), ...session('day-63', at(5))];
+    // By the record, at the day's end, and by the first saved snapshot.
+    expect(since(readings, between([dayEnd(60), dayEnd(200)]))).toBe(3);
+    expect(since(readings, never, dayEnd(60))).toBe(3);
+    // One wholly before is not, nor is the one that reached it.
+    expect(since([...on(50), ...readings], never, dayEnd(60))).toBe(3);
+    // One that ends as the reaching one does counts, as on a day with two.
+    expect(since([...session('early', at(59, '23:00:00'), at(60, '18:30:00')), ...on(60, 63)], never, dayEnd(60))).toBe(2);
+  });
+
   test('sessions after the lesson began are not counted, and one under way at its start is', () => {
     const reached = between([at(60), dayEnd(200)]);
     expect(since(on(60, 63, 105, 110), reached)).toBe(1);
