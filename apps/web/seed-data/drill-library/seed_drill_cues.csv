@@ -53,7 +53,6 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_98b67e3312be26,drl_7e09f9990ea721,Lead glove at eyebrow height,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_5b13216889269d,drl_7e09f9990ea721,Elbows in on the ribs like they're carrying something,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_eeb5ad0f8b5164,drl_d418eb017730d7,Rear glove glued to your cheekbone,conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_f0c9869fc0d823,drl_d418eb017730d7,Lead glove at eyebrow height,conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_2997959652b788,drl_d418eb017730d7,Elbows in on the ribs like they're carrying something,conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_74452859c20ae7,drl_01fa10cd503857,Rear glove glued to your cheekbone,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_830d00df77581c,drl_01fa10cd503857,Lead glove at eyebrow height,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -61,9 +60,9 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_e65703ffd9acd4,drl_f44b6b2f12ba97,Rear glove glued to your cheekbone,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_7caa7ade6ead3b,drl_f44b6b2f12ba97,Lead glove at eyebrow height,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_ec976b495beb8c,drl_f44b6b2f12ba97,Elbows in on the ribs like they're carrying something,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_758b96fc64c3ac,drl_b37c52526817b7,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_ac5304e804e272,drl_b37c52526817b7,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_adf22c71310d15,drl_b37c52526817b7,"Punch, then leave through the side door",footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_6678f60f47e096,drl_b37c52526817b7,"Step, then drag",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_23839d62a4339a,drl_b37c52526817b7,Same width every time,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_3bf46d586dd092,drl_b37c52526817b7,Head stays level,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_731e479d3d94f8,drl_4347e2c1a20806,"Step, then drag",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_449d3068bd28f2,drl_4347e2c1a20806,Same stance after as before,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_e6835bfeb3224c,drl_d79b33ee316e09,"Step, slide, never cross",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
@@ -77,23 +76,22 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_eb86a0d165e691,drl_e0428b3066b8c2,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_bb31025010fd88,drl_e0428b3066b8c2,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_8d7935e16fefa6,drl_e0428b3066b8c2,Finish outside his lead foot,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
-{{PPBF_ORG_ID}},cue_16a0fc9abbeaec,drl_cae76c934d4067,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_2fed294987b30d,drl_cae76c934d4067,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_e93e6808c55fa0,drl_cae76c934d4067,"Punch, then leave through the side door",footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_d9b9b92da78fe8,drl_cae76c934d4067,"Cut, reset, cut",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_8a14ea02b89417,drl_cae76c934d4067,Do not guess the next one,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_bbfb07ada2ddf9,drl_cae76c934d4067,Hands stay up between cuts,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_7e1a0cf884ce82,drl_d54f831b93ec55,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_25d486cb626aa3,drl_d54f831b93ec55,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_f82b10297dceac,drl_d54f831b93ec55,"Pivot, then leave through the side door",,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
 {{PPBF_ORG_ID}},cue_f29b022d7a92eb,drl_87f94622479ae5,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_e1a2448064bb1a,drl_87f94622479ae5,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_ca2f1751dc3f1f,drl_87f94622479ae5,"Punch, then leave through the side door",footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_06f9e1a20bcf4d,drl_87f94622479ae5,"Turn off the ropes, never straight back",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_8d88506a739c82,drl_87f94622479ae5,"Hands up, eyes on him",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_069d7782d020b4,drl_e87143cad096a4,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_831a05ba387a98,drl_e87143cad096a4,"In, touch, out",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
-{{PPBF_ORG_ID}},cue_a6b9ed55460ee5,drl_ff1c5f67a3635b,Push off the back foot like pushing a door shut,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_0a92d8cbe5d5ed,drl_ff1c5f67a3635b,Move around him like you're circling a table,footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_ef86f871f17057,drl_ff1c5f67a3635b,"Punch, then leave through the side door",footwork,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_cc2f562b5db30c,drl_47e30881c7b416,Push off the back foot like pushing a door shut,conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_9fa688790eafd5,drl_47e30881c7b416,Move around him like you're circling a table,conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_f2b8fd33069764,drl_47e30881c7b416,"Punch, then leave through the side door",conditioning,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_63aa344b48dff2,drl_ff1c5f67a3635b,"Hand leads, foot lands with it",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_e6cdb611f9635d,drl_ff1c5f67a3635b,Same speed back out,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_71c69964d6e2ee,drl_47e30881c7b416,Same width every round,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_ce02e349fbd0c7,drl_47e30881c7b416,Quiet feet,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_f08b9bf65e8b59,drl_47e30881c7b416,"Step, then drag",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_9bef461a690163,drl_160ff16df2a668,"Throw it at the target, not to the target",technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_d0eac84a2cf935,drl_160ff16df2a668,Flick it out and pull it back like touching something hot,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_1affb891ce2277,drl_a8fcfc8f0a4c63,Flick it out and pull it back like touching something hot,technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -148,9 +146,9 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_748eced0ea42bb,drl_2268ec918e08c5,Move your head off the line like dodging a thrown ball,defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_0dc948895d5751,drl_2268ec918e08c5,Roll under it like ducking a low branch,defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_b16a51b9f9274e,drl_2268ec918e08c5,"Tap it off line - a small nudge, not a swat",defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_db70c7cec7081a,drl_f9e5a58017fd10,Move your head off the line like dodging a thrown ball,defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_9a2d8da6a5ec8b,drl_f9e5a58017fd10,Roll under it like ducking a low branch,defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_98c940eb909669,drl_f9e5a58017fd10,"Tap it off line - a small nudge, not a swat",defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_aa91f213e5e869,drl_f9e5a58017fd10,"Elbows in, gloves to cheekbones",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_c695fc53c11745,drl_f9e5a58017fd10,Eyes open behind the gloves,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_f34ec2541152dd,drl_f9e5a58017fd10,"Cover, then reset",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_d0b7051e054031,drl_87d9424cc9f2a3,Only as far as you need,,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
 {{PPBF_ORG_ID}},cue_7a3cae5975f666,drl_87d9424cc9f2a3,"Move your feet, not your waist",,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
 {{PPBF_ORG_ID}},cue_ae82182677d5af,drl_f0b1aab1457617,Move your head off the line like dodging a thrown ball,defense,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -169,9 +167,8 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_ff4ec1b3c26767,drl_c16cda24f9fce2,"Coach claps the tempo - work to it, then work against it",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_1d136aa5998a18,drl_c16cda24f9fce2,"Change the song, not the words",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_77c6156d8052c2,drl_c16cda24f9fce2,"Go on the half beat, not the beat",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_0f575068e7d27e,drl_22a255209c1c9b,"Punch, pivot, punch from the new door",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_ea8a04795eb860,drl_22a255209c1c9b,No two attacks from the same spot on the floor,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_cf1bdd0d4bbe91,drl_22a255209c1c9b,Step to where he isn't looking,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_7ff7558ce1c6e6,drl_22a255209c1c9b,"Feet land, then punch",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_293b024ebaad00,drl_c8fa1590a8649a,"Sell the first inch, keep the rest",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_26268c03129295,drl_c8fa1590a8649a,Move his feet before you move his hands,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_23e9c00dc8ece8,drl_c8fa1590a8649a,Which of your fakes did he actually buy?,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -183,10 +180,10 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_4844330b385d45,drl_c30d15370004ba,The block is the first half of the counter,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_cfb7ae1a5665e1,drl_9e0e66daf70fed,"Forehead to his shoulder, not his forehead",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_911d38bc54dc90,drl_9e0e66daf70fed,"Short punches, elbows stay home",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_a77a0d14a0d14a,drl_9e0e66daf70fed,"Punch your way out, don't back out",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_d4813d7d8a136a,drl_403a46cda65935,"Forehead to his shoulder, not his forehead",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_3cb18ab863b4a5,drl_403a46cda65935,"Short punches, elbows stay home",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_1d540f363e968a,drl_403a46cda65935,"Punch your way out, don't back out",tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_0eccf68fea0869,drl_9e0e66daf70fed,Stand on your own feet,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_a8dca08b7506de,drl_403a46cda65935,"Turn out, don't back out",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_97a0716d5d72ad,drl_403a46cda65935,Hands up till you're clear,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_1dcd2f64e1d972,drl_403a46cda65935,See him leave,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_4265dab5a959f5,drl_acf2fe66e284ff,"Who leads, how hard, what stops it",,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
 {{PPBF_ORG_ID}},cue_4528e5d615595e,drl_acf2fe66e284ff,Say it before you throw,,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
 {{PPBF_ORG_ID}},cue_f44679df23fddd,drl_3c9cf54f121e59,"Same punch until it's clean, then mix it, then random",technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -216,7 +213,6 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_f098e5446c5fd5,drl_dbde0fe502575d,"Next round: lead hand first, then get out",technical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_cadb8b38f7cd56,drl_2d85a3b7a132a7,We're watching this for one thing: your lead-hand exit,film,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_47cc42fb12c06f,drl_2d85a3b7a132a7,Show me where,,unspecified,,"AI draft, lane CONTENT-FIX-1, from this drill's own text"
-{{PPBF_ORG_ID}},cue_c59e9ac32abfe8,drl_1f5bf3a2ca967b,"Watch your rep, then the model rep, then say what's different",film,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_db26089a0173cf,drl_1f5bf3a2ca967b,We're watching this for one thing: your lead-hand exit,film,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_e26f3fae1441f1,drl_1f5bf3a2ca967b,Rate it yourself before I tell you,film,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_04cf6445e21b19,drl_1315b52f037c2a,Rate it yourself before I tell you,film,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
@@ -229,9 +225,8 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_3c08ba81dea4a4,drl_81c1dc6ae59852,Inside or outside his foot?,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_3b628cd4a6a7cd,drl_006134ad264754,Keep your lead foot outside his,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
 {{PPBF_ORG_ID}},cue_79b2f7fc43f136,drl_006134ad264754,Step when he steps,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
-{{PPBF_ORG_ID}},cue_9ef755144fcb95,drl_225e5d543beb1f,Keep your lead foot outside his,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_c1e23cb26a4f85,drl_225e5d543beb1f,Hook over the top of his lead hand,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
-{{PPBF_ORG_ID}},cue_baf5e2dc423c0b,drl_225e5d543beb1f,Whole round in open stance - switch partners if needed,tactical,external,From verified cue library; evidence attaches to cue CLASS. External focus CONTESTED (CT-01).,coach_cue_and_feedback_library.csv
+{{PPBF_ORG_ID}},cue_4ee5bc85c431c9,drl_225e5d543beb1f,Say the plan in one sentence,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_087e58fcb3e51e,drl_225e5d543beb1f,What changed? What will you change?,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
 {{PPBF_ORG_ID}},cue_ccac30c95def25,drl_b2fcf989112703,What does he keep doing?,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_4b1de6cf877ae9,drl_b2fcf989112703,"Same problem, new answer",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_4f4f12bc7bce2e,drl_0190c8c74acccc,Get set first.,,unspecified,,DOC-123 Primary Coaching Cue (all eight weeks)
@@ -951,3 +946,13 @@ organization_id,cue_id,drill_id,cue_text,cue_family,focus_type,evidence_note,sou
 {{PPBF_ORG_ID}},cue_e586fe902297cc,drl_681a54fa579bb1,Hands back to guard,,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_4ce230c91f94f9,drl_129b59c4f4dd76,"Hips first, hands last",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
 {{PPBF_ORG_ID}},cue_3446fe2d5c58c3,drl_129b59c4f4dd76,"Push the floor, then turn",,unspecified,,"AI draft, lane CONTENT-FIX-2, from this drill's own text"
+{{PPBF_ORG_ID}},cue_5e4c2fa37f4575,drl_ee5abe0d5aa056,Work to the bell,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_8867e04e39cf9f,drl_ee5abe0d5aa056,"Same pace, first minute and last",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_1a367ef3139e89,drl_3a682d5a98e954,"All out, every one",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_8e6480598a79ce,drl_3a682d5a98e954,Reset your stance in the rest,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_be15b8ed463785,drl_61ef34ab64a92c,"Hips stay, ribs turn",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_e52615796ff22b,drl_61ef34ab64a92c,"Slow turn, no bounce",,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_8d565ab0ed478a,drl_472ef7f81f3356,Load and go,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_13373e8b243274,drl_472ef7f81f3356,Land soft,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_4b019980fd6d3e,drl_ed59c17ae9a3b1,Hips level,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
+{{PPBF_ORG_ID}},cue_86bbb9a492e859,drl_ed59c17ae9a3b1,Knee over the foot,,unspecified,,"AI draft, lane CONTENT-FIX-3, from this drill's own text"
