@@ -136,6 +136,12 @@ const UNCALLED: readonly Probe[] = [
   },
   {
     id: 'SIA-04',
+    fixed: 'something calls the step that gives a lesson its label',
+    needle: 'decideLessonLabel',
+    today: ['src/server/pilot/lessonLabelStep.ts'],
+  },
+  {
+    id: 'SIA-04',
     fixed: 'something calls the intervention-ledger reader for lessons',
     needle: 'readLessonLedgerInputs',
     today: ['src/server/pilot/lessonLedgerInputs.ts'],
@@ -303,7 +309,7 @@ describe('SIA-14: the two tracks share no data (pinned, no expected failure)', (
   const GAP_TRACK = ['gapOutcome.ts', 'gapOutcomeVerdictPolicy.ts', 'gapOutcomeVerdictApprovedV2.ts', 'progressionSuggestions.ts', 'suggestionBoard.ts',
     'athleteCheckIns.ts', 'wellnessTrend.ts', 'weeklySessionLoad.ts'].map((name) => `${PILOT}/${name}`);
   const PATTERN_TRACK = [...under(`${PILOT}/patterns`), ...['knowledgeLadderWriter.ts', 'knowledgeLadderReader.ts', 'lessonPolicyApprovedV2.ts', 'lessonPolicyConverter.ts',
-    'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
+    'lessonLabelStep.ts', 'lessonLedgerInputs.ts', 'patternStanding.ts', 'behaviourObservations.ts', 'behaviourSampleWindows.ts'].map((name) => `${PILOT}/${name}`)];
 
   test('SIA-14 today: no pattern, ladder or lesson file reads check-ins or gaps, and no check-in or gap file reads the ladder or a behaviour', () => {
     expect(PATTERN_TRACK.length).toBeGreaterThan(15);

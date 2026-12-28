@@ -52,6 +52,9 @@ export interface DriftAssessment {
   readonly unavailableReason: 'INSUFFICIENT_HISTORY' | null;
 }
 
+/** All a session's rate is read from. */
+type RateReading = Pick<BehaviourObservation, 'sessionId' | 'observedAt' | 'polarity'>;
+
 /**
  * Collapses observations into one point per session, ordered by time.
  *
@@ -61,9 +64,9 @@ export interface DriftAssessment {
  * trend.
  */
 export function buildSessionRateSeries(
-  observations: readonly BehaviourObservation[],
+  observations: readonly RateReading[],
 ): readonly SessionRatePoint[] {
-  const groups = new Map<string, BehaviourObservation[]>();
+  const groups = new Map<string, RateReading[]>();
   for (const observation of observations) {
     const group = groups.get(observation.sessionId);
     if (group) group.push(observation);

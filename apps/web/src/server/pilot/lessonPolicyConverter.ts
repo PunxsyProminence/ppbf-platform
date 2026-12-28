@@ -86,9 +86,13 @@ export interface ConvertedLessonPolicies {
     dualCriterionRule: DualCriterionRule;
     lessonPolicy: AthleteLessonPolicy;
   }>;
-  /** D3: the existing label names with the bar's own conditions; read by the knowledge-ladder step, not the engine. */
-  readonly labels: AthleteLessonBar['labels'];
+  /** D3: the existing label names with the bar's own conditions; read by the label step (lessonLabelStep.ts), not the engine. */
+  readonly labelRules: LessonLabelRules;
 }
+
+/** What gives a label, takes it back and says a re-check is due: the bar's own fields, unchanged. */
+export type LessonLabelRules = Readonly<Pick<AthleteLessonBar,
+  'labels' | 'delayedProbe' | 'followUpWeeks' | 'regressionAfterConsecutive' | 'regressionWhenEffectRuleFails' | 'recheckAfterAbsenceDays'>>;
 
 export type LessonBarConversion =
   | { readonly state: 'converted'; readonly policies: ConvertedLessonPolicies }
@@ -215,7 +219,14 @@ export function convertLessonBarWith(
         dualCriterionRule: Object.freeze(dualCriterionRule),
         lessonPolicy: Object.freeze(lessonPolicy),
       }),
-      labels: approved.bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
+      labelRules: Object.freeze({
+        labels: approved.bar.labels,
+        delayedProbe: approved.bar.delayedProbe,
+        followUpWeeks: approved.bar.followUpWeeks,
+        regressionAfterConsecutive: approved.bar.regressionAfterConsecutive,
+        regressionWhenEffectRuleFails: approved.bar.regressionWhenEffectRuleFails,
+        recheckAfterAbsenceDays: approved.bar.recheckAfterAbsenceDays,
+      }),
     }),
   });
 }

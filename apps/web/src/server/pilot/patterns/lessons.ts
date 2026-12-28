@@ -66,6 +66,22 @@ export type LessonReasonCode =
 /** The lesson result, with the lesson-only blockers its shared shape (types.ts) does not name. */
 export interface AthleteLessonEvaluation extends Omit<ValidatedAthleteLessonEvaluation, 'blockers'> {
   readonly blockers: readonly LessonReasonCode[];
+  /**
+   * What the comparison counted, before and after the start; null when nothing was compared. For lessonLabelStep.ts, so
+   * it does not repeat the rules above for what counts. Not for the ladder row's `evaluation`, which holds ids and
+   * reason codes only (infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql).
+   */
+  readonly compared: { readonly before: readonly ComparedReading[]; readonly after: readonly ComparedReading[] } | null;
+}
+
+/** One counted attempt (episodes.ts), under the id of the reading that stands for it. No coach, no note, no name. */
+export type ComparedReading = Pick<BehaviourObservation, 'observationId' | 'sessionId' | 'observedAt' | 'polarity'>;
+
+/** The attempts the comparison counts: the disputed ones are gone. Each is copied field by field, so nothing else goes along. */
+function comparedReadings(readings: readonly BehaviourObservation[]): readonly ComparedReading[] {
+  return Object.freeze(collapseToEpisodes(readings).episodes.map(({ observationId, sessionId, observedAt, polarity }) => (
+    Object.freeze({ observationId, sessionId, observedAt, polarity })
+  )));
 }
 
 /**
@@ -762,6 +778,7 @@ export function evaluateValidatedAthleteLesson(
   // readings, improvement direction) abstains and blocks. This can only ever
   // add a blocker, and no p-value clears a human-review or authorization gate.
   let singleCase: RulingCAssessment | null = null;
+  let compared: AthleteLessonEvaluation['compared'] = null;
   if (
     !input.singleCaseDesignPolicy
     || !input.dualCriterionRule
@@ -794,8 +811,9 @@ export function evaluateValidatedAthleteLesson(
         // Checked on every comparison (without one the lesson is already
         // blocked); the converter refuses a bar that waives it.
         blockers.push(...seriesObserverBlockers(before, after), ...seriesTimingBlockers(before, after));
-        const baseline = buildSessionRateSeries(collapseToEpisodes(before).episodes).map((point) => point.rate);
-        const treatment = buildSessionRateSeries(collapseToEpisodes(after).episodes).map((point) => point.rate);
+        compared = Object.freeze({ before: comparedReadings(before), after: comparedReadings(after) });
+        const baseline = buildSessionRateSeries(compared.before).map((point) => point.rate);
+        const treatment = buildSessionRateSeries(compared.after).map((point) => point.rate);
         // Ruling C (OD-2026-12-20-001): the lesson's single-case result is
         // both tests together, each one's result and reasons kept inside it.
         // An abstention by either carries through to the verdict, and a
@@ -838,6 +856,7 @@ export function evaluateValidatedAthleteLesson(
     policyRatifiedByAccountId: policy.ratifiedByAccountId,
     evaluatedAt: asOf,
     singleCase,
+    compared,
   });
 }
 
