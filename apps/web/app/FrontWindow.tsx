@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { CSSProperties, ReactNode } from 'react';
 
 import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
-import { GEAR_AVAILABILITY_LABEL, GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine } from '@/src/shared/publicGear';
+import { GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine } from '@/src/shared/publicGear';
 
 import s from './FrontWindow.module.css';
 
@@ -72,7 +72,7 @@ function Shop({ products, href }: NonNullable<FrontWindowProps['shop']>) {
                   <h4>{item.name}</h4>
                   {item.brand ? <p>By {item.brand}</p> : null}
                   <p className={isWholeStore(item) ? undefined : s.price}>{gearPriceLine(item)}</p>
-                  <p className={s.stock}>{isWholeStore(item) ? null : GEAR_AVAILABILITY_LABEL[item.availability]}</p>
+                  <p className={s.stock}>{stockLine(item)}</p>
                   {canBuyOnline(item)
                     ? <a href={item.checkout_url} target="_blank" rel="noopener noreferrer" className={s.buy}>{buyWords(item)}<span className="sr-only">: {item.name}</span></a>
                     : <p>{noBuyLine(item)}</p>}

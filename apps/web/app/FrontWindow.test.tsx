@@ -252,6 +252,8 @@ describe('the gear store', () => {
       ['More gear', 'Bell By Ridge $35.00 In stock Not sold online. Ask at the gym.'],
     ]);
     expect(shop.querySelector('a[href="/store/punxsy_prominence"]')).toHaveTextContent('Open the store');
+    expect(shop).toHaveTextContent("You pay on the seller's own checkout page.");
+    expect([...shop.querySelectorAll('li a')].map((one) => [one.getAttribute('target'), one.getAttribute('rel')].join(' '))).toEqual(Array(4).fill('_blank noopener noreferrer'));
     // It asks for money apart from the donation sheet.
     expect(shop.compareDocumentPosition(page.querySelector('#interest-intake') as HTMLElement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });

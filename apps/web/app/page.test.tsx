@@ -378,6 +378,21 @@ describe('the Gear Store section', () => {
     expect(container.querySelector('#shop a[target="_blank"]')).toBeNull();
   });
 
+  test('the newcomer’s kit is first and never the one cut off; a whole store shows no price or stock of ours', async () => {
+    mockGear = [
+      item({ product_id: 'shop', name: 'A team shop', category: 'Bags', retail_price_cents: 0, checkout_url: `https://${'long'.repeat(9)}.loom.example/ppbf` }),
+      ...Array.from({ length: 5 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` })),
+      item({ product_id: 'kit', name: 'Zero to ready kit', category: 'Start here' }),
+    ];
+    const { container } = await renderPage();
+    const cards = [...container.querySelectorAll('#shop li')];
+    expect(cards.map((one) => one.querySelector('h3')?.textContent)).toEqual(['Zero to ready kit', 'A team shop', 'Item 0', 'Item 1', 'Item 2', 'Item 3']);
+    expect(cards[1].textContent).toContain('Prices are in their store');
+    expect(cards[1].textContent).not.toMatch(/\$0\.00|In stock/);
+    expect(cards[1].querySelector('a')?.className).toContain('[overflow-wrap:anywhere]');
+    expect(shopText(container)).toContain("You pay on the seller's own checkout page.");
+  });
+
   test('shows six and links the rest in this gym’s store', async () => {
     mockGear = Array.from({ length: 7 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` }));
     const { container } = await renderPage();

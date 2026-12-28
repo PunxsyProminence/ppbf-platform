@@ -5,7 +5,7 @@ import Link from 'next/link';
 
 import { apiBase } from '@/lib/apiBase';
 import {
-  GEAR_AVAILABILITY_LABEL, GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, type GearAvailability,
+  GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine, type GearAvailability,
 } from '@/src/shared/publicGear';
 
 /**
@@ -158,7 +158,7 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
                     <p className={isWholeStore(product) ? 'mt-3 text-sm' : 'mt-3 font-display text-2xl font-black'}>
                       {gearPriceLine(product)}
                     </p>
-                    {isWholeStore(product) ? null : <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">{GEAR_AVAILABILITY_LABEL[product.availability]}</p>}
+                    {stockLine(product) ? <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">{stockLine(product)}</p> : null}
 
                     <div className="mt-auto pt-4">
                       {canBuyOnline(product) ? (
@@ -169,7 +169,7 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
                           // opened page can reach back through window.opener.
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[44px] w-full items-center justify-center border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 text-xs font-black uppercase tracking-[0.12em] text-[var(--white)]"
+                          className="inline-flex min-h-[44px] w-full min-w-0 items-center justify-center border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 py-2 text-center text-xs [overflow-wrap:anywhere] font-black uppercase tracking-[0.12em] text-[var(--white)]"
                         >
                           {buyWords(product)}<span className="sr-only">: {product.name}</span>
                         </a>

@@ -32,12 +32,30 @@ export function noBuyLine(product: { checkout_url: string }): string {
   return product.checkout_url === '' ? 'Not sold online. Ask at the gym.' : 'Ask at the gym.';
 }
 
+/** Whose page a checkout link opens, or '' when it is not an address. */
+function sellerHost(checkoutUrl: string): string {
+  try {
+    return new URL(checkoutUrl).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/** The gym's own payment page. Anything else belongs to another company. */
+const isOwnCheckout = (host: string) => /(?:^|\.)stripe\.com$/.test(host);
+
 /**
  * A whole store at another company, listed as one line because its things cannot be listed one by one: a link, and
- * no price of ours (the gym leaves the price at 0).
+ * no price of ours (the gym leaves the price at 0). The gym's own payment page is never one: at 0 it is a price
+ * nobody typed, and it must look like it.
  */
 export function isWholeStore(product: { retail_price_cents: number; checkout_url: string }): boolean {
-  return product.retail_price_cents === 0 && product.checkout_url !== '';
+  return product.retail_price_cents === 0 && product.checkout_url !== '' && !isOwnCheckout(sellerHost(product.checkout_url));
+}
+
+/** Whether it can be had. Nothing to say of a whole store that is open: what is in stock there is on its own pages. */
+export function stockLine(product: { retail_price_cents: number; checkout_url: string; availability: GearAvailability }): string {
+  return isWholeStore(product) && canBuyOnline(product) ? '' : GEAR_AVAILABILITY_LABEL[product.availability];
 }
 
 export function gearPriceLine(product: { retail_price_cents: number; checkout_url: string }): string {
@@ -47,13 +65,8 @@ export function gearPriceLine(product: { retail_price_cents: number; checkout_ur
 /** What the button says: where it goes, before anybody presses it. The gym's own payment page is just "Buy". */
 export function buyWords(product: { retail_price_cents: number; checkout_url: string }): string {
   const verb = isWholeStore(product) ? 'Shop' : 'Buy';
-  let host = '';
-  try {
-    host = new URL(product.checkout_url).hostname.replace(/^www\./, '');
-  } catch {
-    // Not an address: the plain word.
-  }
-  return host === '' || /(?:^|\.)stripe\.com$/.test(host) ? verb : `${verb} at ${host}`;
+  const host = sellerHost(product.checkout_url);
+  return host === '' || isOwnCheckout(host) ? verb : `${verb} at ${host}`;
 }
 
 /** Said over the shelves, wherever they are shown. The seller is the gym's own payment page or another company's store. */

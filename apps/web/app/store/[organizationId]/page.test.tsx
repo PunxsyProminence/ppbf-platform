@@ -155,3 +155,18 @@ test('the store is laid out by what a person came for, the newcomer\'s shelf fir
   ]);
   expect(screen.getByText('Ridge')).toBeTruthy();
 });
+
+test('a link to a whole store shows no price or stock of ours, opens on its own, and says so when it is shut', async () => {
+  const store = { name: 'Our team shop', brand: 'Loom', retail_price_cents: 0, checkout_url: `https://${'long'.repeat(9)}.loom.example/ppbf` };
+  await renderStore([product({ product_id: 'a', ...store }), product({ product_id: 'b', ...store, name: 'Shut shop', availability: 'unavailable' })]);
+  const [open, shut] = (await screen.findAllByRole('listitem')).map((one) => one);
+  expect(open.textContent).toContain('Prices are in their store');
+  expect(open.textContent).not.toMatch(/\$0\.00|In stock/);
+  const link = open.querySelector('a') as HTMLAnchorElement;
+  expect([link.target, link.rel]).toEqual(['_blank', 'noopener noreferrer']);
+  // A long address folds inside its card instead of pushing the page sideways.
+  expect(link.className).toContain('[overflow-wrap:anywhere]');
+  expect(shut.querySelector('a')).toBeNull();
+  expect(shut.textContent).toContain('Not available just now');
+  expect(screen.getByText(/You pay on the seller's own checkout page/)).toBeTruthy();
+});

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
-import { GEAR_AVAILABILITY_LABEL, GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, isWholeStore, noBuyLine } from '@/src/shared/publicGear';
+import { GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine } from '@/src/shared/publicGear';
 
 /** Two rows on a computer. The rest are one tap away in the shop. */
 const SHOWN = 6;
@@ -34,7 +34,7 @@ export default function HomeShopSection({
         {GEAR_INTRO}
       </p>
       <ul className="mt-[var(--s6)] grid list-none gap-[var(--s4)] p-0 sm:grid-cols-2 lg:grid-cols-3">
-        {products.slice(0, SHOWN).map((product) => (
+        {gearShelves(products).flatMap((shelf) => shelf.items).slice(0, SHOWN).map((product) => (
           <li
             key={product.product_id}
             className="mat-paper flex flex-col rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_0.34)] p-[var(--s5)]"
@@ -43,10 +43,10 @@ export default function HomeShopSection({
             <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               {product.name}
             </h3>
-            <p className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-lg)' }}>
+            <p className={isWholeStore(product) ? 't-body mt-[var(--s3)]' : 't-command mt-[var(--s3)]'} style={isWholeStore(product) ? undefined : { fontSize: 'var(--t-lg)' }}>
               {gearPriceLine(product)}
             </p>
-            {isWholeStore(product) ? null : <p className="t-body">{GEAR_AVAILABILITY_LABEL[product.availability]}</p>}
+            {stockLine(product) ? <p className="t-body">{stockLine(product)}</p> : null}
             <div className="mt-auto pt-[var(--s4)]">
               {canBuyOnline(product) ? (
                 <a
@@ -55,7 +55,7 @@ export default function HomeShopSection({
                   rel="noopener noreferrer"
                   // Starts with the visible words, so a voice command for them still finds it.
                   aria-label={`${buyWords(product)}: ${product.name}`}
-                  className="btn text-sm sm:text-base"
+                  className="btn min-w-0 max-w-full text-sm [overflow-wrap:anywhere] sm:text-base"
                 >
                   {buyWords(product)}
                 </a>
