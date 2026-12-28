@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { Client } from 'pg';
+import { Client } from 'pg';
 
 import {
   ATHLETE, GYM_A, GYM_B, WEB_ROOT, call, isKey, keyValue, snake, startTwoGyms, stopTwoGyms, type DropRule, type Gym, type Handler,
@@ -36,7 +36,6 @@ const ONLY_CHILD = ATHLETE;
 const MOVED = [
   'account_profiles.account_id', 'coach_development_activities.coach_account_id', 'coach_development_goals.coach_account_id', 'email_alert_sends.account_id',
   'email_alert_switches.account_id', 'labeller_credentials.account_id', 'organization_memberships.account_id', 'parents.account_id', 'push_alert_sends.account_id',
-  'push_subscriptions.account_id',
 ];
 
 let db: Client;
@@ -77,6 +76,11 @@ async function reset(): Promise<void> {
   await db.query('set session_replication_role = origin');
 }
 beforeEach(reset);
+
+/** A browser's push address: deleted with the membership, not moved. */
+const PUSH = 'push_subscriptions.account_id';
+/** Pages where this gym's staff can tell a closed login by its id. In the plan, 1c. */
+const SHOWS_CLOSED_ID = ['/api/pilot/admin/staff', '/api/pilot/admin/data-quality/duplicate-guardians'];
 
 const other = (gym: Gym): Gym => (gym === GYM_A ? GYM_B : GYM_A);
 
@@ -125,10 +129,14 @@ async function opens(gym: Gym): Promise<string> {
   return (await call(GET, { id: '', path: '/api/pilot/athletes/list', file: '' }, 'parent', gym)).slice(0, 3);
 }
 
+/** Pages that showed a closed login's id, which this gym's staff can tell from an ordinary one. */
+const showedClosedId = new Set<string>();
+
 /** Every GET route, asked by each of the gym's own people but the parent: with no id, the child's, and each id alone. */
 async function staffPages(gym: Gym): Promise<Map<string, string>> {
   const answers = new Map<string, string>();
-  const steady = (answer: string) => answer.replace(/closed-[0-9a-f-]{36}/g, PARENT).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
+  // row_version is the database's own transaction number.
+  const steady = (answer: string) => answer.replace(/closed-[0-9a-f]{32}-[0-9a-f]{8}/g, PARENT).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/"row_version":"\d+"/g, '').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
   for (const entry of inventory.filter(({ method }) => method === 'GET')) {
     const file = entry.id.split('#')[0];
     const { GET } = await import(path.join(WEB_ROOT, file)) as { GET: Handler };
@@ -138,7 +146,9 @@ async function staffPages(gym: Gym): Promise<Map<string, string>> {
     for (const search of new Set([[], athlete, ...each].map((pairs) => new URLSearchParams(pairs).toString()))) {
       for (const uuidPath of entry.path.includes('[') ? [false, true] : [false]) {
         for (const role of ['organization_admin', 'coach', 'board', 'volunteer', 'athlete']) {
-          answers.set(`${entry.path} as ${role} ?${search} ${uuidPath}`, steady(await call(GET, { id: entry.id, path: entry.path, file }, role, gym, { search, uuidPath, pathGym: gym })));
+          const answer = await call(GET, { id: entry.id, path: entry.path, file }, role, gym, { search, uuidPath, pathGym: gym });
+          if (answer.includes('closed-')) showedClosedId.add(entry.path);
+          answers.set(`${entry.path} as ${role} ?${search} ${uuidPath}`, steady(answer));
         }
       }
     }
@@ -166,7 +176,7 @@ describe.each([['their home gym', GYM_A], ['the gym they joined second', GYM_B]]
   test('their record, membership and profile go to a deleted login with no email; what they wrote stays theirs', async () => {
     // One of each thing that hangs on a membership is the parent's, so a row lost with the membership shows.
     await db.query('set session_replication_role = replica');
-    for (const [table, column] of MOVED.map((one) => one.split('.'))) {
+    for (const [table, column] of [...MOVED, PUSH].map((one) => one.split('.'))) {
       const held = await db.query(`select 1 from pilot."${table}" where organization_id = $1 and "${column}" = $2`, [gym, PARENT]);
       if (held.rowCount === 0) await db.query(`update pilot."${table}" set "${column}" = $2 where ctid = (select ctid from pilot."${table}" where organization_id = $1 limit 1)`, [gym, PARENT]);
     }
@@ -180,29 +190,44 @@ describe.each([['their home gym', GYM_A], ['the gym they joined second', GYM_B]]
     expect(more).toEqual([]);
     expect(closed).toMatchObject({ deleted: true, login_email: null });
     expect(await named(gym, closed.account_id)).toEqual(MOVED);
-    expect(await named(gym, PARENT)).toEqual(held.filter((column) => !MOVED.includes(column)));
+    expect(held).toContain(PUSH);
+    expect(await named(gym, PARENT)).toEqual(held.filter((column) => !MOVED.includes(column) && column !== PUSH));
     expect((await db.query(`select role, active_flag from pilot.organization_memberships where organization_id = $1 and account_id = $2`, [gym, closed.account_id])).rows).toEqual([{ role: 'parent', active_flag: false }]);
     expect(await closedLogins(other(gym))).toEqual([]);
   });
 
-  test('every page that gym\'s staff can open answers as after an ordinary deletion', async () => {
+  test.each([['goes with them', false], ['stays with another guardian', true]])('every page that gym\'s staff can open answers as after an ordinary deletion, when the child %s', async (_child, anotherGuardian) => {
+    const others = async () => {
+      if (!anotherGuardian) return;
+      await db.query(
+        `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+         select organization_id, 'parent-duplicate-1', athlete_id, 'aunt' from pilot.guardian_links where organization_id = $1 and parent_id = $2
+         on conflict do nothing`, [gym, PARENT],
+      );
+    };
+    await others();
     // Ordinary: the other gym never used the login. The home gym is this one either way.
     await db.query('set session_replication_role = replica');
     await db.query(`update pilot.accounts set organization_id = $1 where account_id = $2`, [gym, PARENT]);
     await db.query(`delete from pilot.organization_memberships where organization_id = $1 and account_id = $2`, [other(gym), PARENT]);
     await db.query(`update pilot.parents set account_id = null where organization_id = $1 and account_id = $2`, [other(gym), PARENT]);
     await db.query('set session_replication_role = origin');
-    await deleteFrom(gym);
+    expect((await deleteFrom(gym)).deletedRecordsCounts.athletes === 0).toBe(anotherGuardian);
     expect(await login(PARENT)).toMatchObject({ deleted: true });
     const ordinary = await staffPages(gym);
 
     await reset();
+    await others();
     await deleteFrom(gym);
     expect(await login(PARENT)).toMatchObject({ deleted: false });
     const oneGym = await staffPages(gym);
 
     expect(ordinary.size).toBeGreaterThan(1000);
-    expect([...ordinary].filter(([request, answer]) => oneGym.get(request) !== answer).map(([request]) => request)).toEqual([]);
+    // Row by row, whatever their order: some pages sort by a time alone, and rows made in one moment tie.
+    const rows = (answer?: string) => answer?.split(/[[\]{}]/).sort().join('|');
+    expect([...ordinary].filter(([request, answer]) => rows(oneGym.get(request)) !== rows(answer)).map(([request]) => request)).toEqual([]);
+    // Known, and in the plan: the id itself shows on these.
+    expect([...showedClosedId].filter((page) => !SHOWS_CLOSED_ID.includes(page))).toEqual([]);
   });
 
   test('a year later the purge clears that gym\'s side and leaves the other\'s', async () => {
@@ -230,6 +255,30 @@ describe.each([['their home gym', GYM_A], ['the gym they joined second', GYM_B]]
     await expect(deleteFrom(gym)).rejects.toMatchObject({ status: 409, code: 'ALREADY_DELETED' });
     expect(await closedLogins(gym)).toHaveLength(1);
   });
+
+  test('two people deleting them at the same moment delete them once', async () => {
+    const answers = await Promise.allSettled([deleteFrom(gym), deleteFrom(gym)]);
+    expect(answers.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(answers.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { status: 409, code: 'ALREADY_DELETED' } });
+    expect(await closedLogins(gym)).toHaveLength(1);
+  });
+
+  test('a safeguarding flag from that gym holds their record for two years, and one from the other gym does not', async () => {
+    const stillThere = async () => (await db.query(`select 1 from pilot.parents where organization_id = $1 and parent_id = $2`, [gym, PARENT])).rowCount;
+    for (const [flaggedIn, months, kept] of [[gym, 15, 1], [gym, 25, 0], [other(gym), 15, 0]] as const) {
+      await reset();
+      await db.query('delete from pilot.shadow_human_review_queue');
+      await db.query(
+        `insert into pilot.shadow_human_review_queue (review_id, organization_id, account_id, category, severity, summary)
+         values (gen_random_uuid(), $1, $2, 'safeguarding', 'high', 'flag')`, [flaggedIn, PARENT],
+      );
+      await deleteFrom(gym);
+      await db.query(`update pilot.accounts set deleted_at = now() - make_interval(months => $2) where account_id = $1`, [(await closedLogins(gym))[0].account_id, months]);
+      await db.query(`update pilot.athletes set deleted_at = null where organization_id = $1`, [gym]);
+      await purge();
+      expect([flaggedIn === gym, months, await stillThere()]).toEqual([flaggedIn === gym, months, kept]);
+    }
+  });
 });
 
 test('everything that would be deleted with a membership is on the list that moves', async () => {
@@ -239,7 +288,7 @@ test('everything that would be deleted with a membership is on the list that mov
       where c.contype = 'f' and c.confrelid = 'pilot.organization_memberships'::regclass and a.attname <> 'organization_id' order by 1`,
   )).rows.map(({ link }) => link);
   expect(hangs.length).toBeGreaterThan(0);
-  expect(hangs.filter((link) => !MOVED.includes(link))).toEqual([]);
+  expect(hangs.filter((link) => !MOVED.includes(link))).toEqual([PUSH]);
 });
 
 /** The parent has one child in each gym, the same child, and nobody else does. */
@@ -283,6 +332,48 @@ test('a guardian here who coaches in the other gym goes on coaching there', asyn
   expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'coach', active_flag: true, deleted: false });
 });
 
+test('what a guardian reported here still reads as a guardian\'s after they are only a coach elsewhere', async () => {
+  const { listBarrierReports, listParentMessages } = await import('./intake');
+  await db.query('delete from pilot.coach_observations');
+  for (const type of ['transportation_barrier', 'parent_message']) {
+    await db.query(
+      `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text)
+       values ($1, gen_random_uuid(), $2, $3, 'parent', $4, 'no lift')`, [GYM_A, ONLY_CHILD, PARENT, type],
+    );
+  }
+  await db.query(`update pilot.organization_memberships set role = 'coach' where organization_id = $1 and account_id = $2`, [GYM_B, PARENT]);
+  await deleteFrom(GYM_A);
+  expect((await listBarrierReports(GYM_A, [ONLY_CHILD], 10)).reports.map(({ reporter_role }) => reporter_role)).toEqual(['parent']);
+  expect((await listParentMessages(GYM_A, [ONLY_CHILD])).map(({ sender_role }) => sender_role)).toEqual(['parent']);
+});
+
+test('a session signed in by email link does not open the other gym as its administrator', async () => {
+  await db.query(`update pilot.organization_memberships set role = 'organization_admin' where organization_id = $1 and account_id = $2`, [GYM_B, PARENT]);
+  await db.query(`update pilot.session_tokens set sign_in_method = 'magic_link' where account_id = $1`, [PARENT]);
+  expect(await opens(GYM_B)).toBe('401');
+  await deleteFrom(GYM_A);
+  expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, role: 'organization_admin' });
+  expect(await opens(GYM_B)).toBe('401');
+});
+
+test('an intake save on the child at the same moment is not aborted', async () => {
+  await oneChildEach();
+  const intake = new Client({ connectionString: process.env.AZURE_POSTGRES_CONNECTION_STRING });
+  await intake.connect();
+  try {
+    await intake.query('begin');
+    await intake.query('update pilot.athletes set updated_at = now() where organization_id = $1 and athlete_id = $2', [GYM_A, ONLY_CHILD]);
+    const deletion = deleteFrom(GYM_A);
+    // Until the deletion waits on the child's row.
+    for (let i = 0; i < 100 && !(await db.query(`select 1 from pg_stat_activity where wait_event_type = 'Lock'`)).rowCount; i += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await intake.query('update pilot.parents set updated_at = now() where organization_id = $1 and parent_id = $2', [GYM_A, PARENT]);
+    await intake.query('commit');
+    expect((await deletion).deletedRecordsCounts.athletes).toBe(1);
+  } finally {
+    await intake.end();
+  }
+});
+
 test('a login whose other membership has ended is deleted, and its children here are withdrawn', async () => {
   // Homed in gym A, which it has left; gym B is the only gym that still uses it.
   await db.query(`update pilot.organization_memberships set active_flag = false where organization_id = $1 and account_id = $2`, [GYM_A, PARENT]);
@@ -302,6 +393,34 @@ test('moving a guardian to a new email ends the old login in this gym only', asy
   expect(moved.oldLoginLeftGym).toBe(true);
   expect([await opens(GYM_A), await opens(GYM_B)]).toEqual(['401', '200']);
   expect(await login(PARENT)).toMatchObject({ organization_id: GYM_B, active_flag: true });
+  // And the old login can still be deleted here, as one switched off for good can.
+  await deleteFrom(GYM_A);
+  expect(await closedLogins(GYM_A)).toMatchObject([{ deleted: true }]);
+  expect(await opens(GYM_B)).toBe('200');
+});
+
+test('the purge clears the email they signed in with from this gym\'s notes, and an ordinary guardian\'s only as before', async () => {
+  const note = async () => (await db.query<{ summary: string }>(`select summary from pilot.shadow_human_review_queue where organization_id = $1 and category = 'noted'`, [GYM_A])).rows[0].summary;
+  for (const [ordinary, after] of [[false, 'gone'], [true, 'kept']] as const) {
+    await reset();
+    await db.query('delete from pilot.shadow_human_review_queue');
+    await db.query(
+      `insert into pilot.shadow_human_review_queue (review_id, organization_id, account_id, category, severity, summary)
+       values (gen_random_uuid(), $1, 'admin-a', 'noted', 'high', 'Told zebulon about it')`, [GYM_A],
+    );
+    // Ordinary: the login is gym A's alone and holds no email, only the record does. Else the login's email, which the record lacks.
+    await db.query('update pilot.accounts set login_email = $2 where account_id = $1', [PARENT, ordinary ? null : 'zebulon@example.org']);
+    await db.query('update pilot.parents set email = $2 where account_id = $1', [PARENT, ordinary ? 'zebulon@example.org' : null]);
+    if (ordinary) {
+      await db.query('delete from pilot.organization_memberships where organization_id = $1 and account_id = $2', [GYM_B, PARENT]);
+      await db.query('update pilot.parents set account_id = null where organization_id = $1 and account_id = $2', [GYM_B, PARENT]);
+    }
+    await deleteFrom(GYM_A);
+    await db.query(`update pilot.accounts set deleted_at = now() - interval '3 years' where deleted_at is not null`);
+    await db.query(`update pilot.athletes set deleted_at = null where organization_id = $1`, [GYM_A]);
+    await purge();
+    expect([ordinary, (await note()).includes('zebulon')]).toEqual([ordinary, after === 'kept']);
+  }
 });
 
 /** The real purge script, applied, as the scheduled job runs it. */

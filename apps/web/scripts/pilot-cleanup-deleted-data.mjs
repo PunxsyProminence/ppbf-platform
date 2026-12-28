@@ -2148,10 +2148,13 @@ async function attemptPurge(client, athletes, accountIds, { tables, blobStore })
            union all
            select login_email from pilot.accounts where account_id = $1 and login_email is not null
            union all
-           -- The record's own, for a login that holds none: one gym's side of a
-           -- login another gym still uses (loginLeavesGym.ts).
-           select p.email from pilot.parents p join pilot.accounts a on a.account_id = p.account_id
-            where p.account_id = $1 and a.login_email is null and p.email is not null
+           -- One gym's closed side of a login another gym still uses holds no
+           -- email (loginLeavesGym.ts closedSideOfSql): that login's, and the record's.
+           select o.login_email from pilot.accounts o
+            where $1 like 'closed-' || md5(o.account_id) || '-%' and o.login_email is not null
+           union all
+           select p.email from pilot.parents p
+            where p.account_id = $1 and $1 ~ '^closed-[0-9a-f]{32}-' and p.email is not null
            ${tables.profiles ? `union all
            select display_nickname from pilot.account_profiles
             where account_id = $1 and display_nickname is not null` : ''}`,
@@ -2428,7 +2431,11 @@ async function main() {
       `select to_regclass('pilot.shadow_human_review_queue') is not null as present`,
     )).rows[0].present;
     const flaggedGuardianSql = reviewQueue
-      ? `exists (select 1 from pilot.shadow_human_review_queue q where q.account_id = a.account_id)`
+      // Or, for one gym's closed side of a login another gym still uses, a flag
+      // from this gym on that login (loginLeavesGym.ts closedSideOfSql).
+      ? `exists (select 1 from pilot.shadow_human_review_queue q
+                  where q.account_id = a.account_id
+                     or (q.organization_id = a.organization_id and a.account_id like 'closed-' || md5(q.account_id) || '-%'))`
       : 'false';
     const expiredAccounts = await client.query(
       `select a.account_id from pilot.accounts a

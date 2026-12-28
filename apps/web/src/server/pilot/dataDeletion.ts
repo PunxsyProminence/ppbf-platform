@@ -6,7 +6,7 @@ import { deleteCycleTrackingForDeletedAthletes } from './athleteCycle';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
 import { ConflictError } from './errors';
-import { giveGymItsOwnLogin, makeHomeGym, otherGymUsingLogin } from './loginLeavesGym';
+import { closedSideOfSql, giveGymItsOwnLogin, makeHomeGym, otherGymUsingLogin } from './loginLeavesGym';
 
 export interface ActorIdentity {
   accountId: string;
@@ -190,11 +190,15 @@ export async function deleteGuardianAccount(
   }
 
   return withTransaction(async (client) => {
+    // Held until this transaction ends, and taken on its own: a second deletion
+    // racing this one waits here, and only then reads what this one wrote
+    // (the login's deleted_at, or its membership here gone), and is refused
+    // below instead of deleting twice.
+    await client.query('select 1 from pilot.accounts where account_id = $1 for update', [parentAccountId]);
+
     // Verify the parent account exists and belongs to this organization: homed
-    // here as a parent, or an active parent here with its home in another gym.
-    // `for update` holds the row until this transaction ends, so a second
-    // deletion racing this one waits, then reads the deleted_at this one wrote
-    // and is refused below instead of writing a second one.
+    // here as a parent, or a parent here, switched off or not, with its home in
+    // another gym.
     const parentRow = await client.query<{ account_id: string; organization_id: string; deleted_at: string | null }>(
       `select a.account_id, a.organization_id, a.deleted_at::text as deleted_at from pilot.accounts a
        where a.account_id = $1
@@ -202,20 +206,17 @@ export async function deleteGuardianAccount(
               or (not a.is_platform_owner
                   and exists (select 1 from pilot.organization_memberships m
                                where m.account_id = a.account_id and m.organization_id = $2
-                                 and m.role = 'parent' and m.active_flag)))
-       for update of a`,
+                                 and m.role = 'parent')))`,
       [parentAccountId, actor.organizationId],
     );
 
     if (parentRow.rows.length === 0) {
-      // Already deleted here while another gym kept the login: this gym's side of
-      // it is closed under another id, and its audit row says when. The same
-      // answer as for any guardian deleted twice.
+      // Already deleted here while another gym kept the login: this gym's closed
+      // side of it says when. The same answer as for any guardian deleted twice.
       const earlier = await client.query<{ deleted_at: string | null }>(
-        `select details->>'deleted_at' as deleted_at from pilot.audit_events
-          where organization_id = $2 and entity_id = $1
-            and event_type = 'data_deletion_initiated' and entity_type = 'parent_account'
-          order by audit_id desc limit 1`,
+        `select c.deleted_at::text as deleted_at from pilot.accounts c
+          where c.organization_id = $2 and ${closedSideOfSql('c.account_id', '$1::text')}
+          order by c.deleted_at desc limit 1`,
         [parentAccountId, actor.organizationId],
       );
       refuseAlreadyDeleted('guardian', earlier.rows[0]?.deleted_at);

@@ -40,6 +40,7 @@ import { query, queryOne, withTransaction } from './db';
 import { accountDeletedSql } from './deletedAccountSignIn';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors';
 import { guardianLinkEnded, guardianLinkedPredicateSql } from './guardianAccess';
+import { recordOfWriterSql } from './loginLeavesGym';
 
 export const FAMILY_THREAD_POST_MAX_LENGTH = 2000;
 
@@ -398,10 +399,10 @@ const OPENER_NAME_SQL = `coalesce(
                  join pilot.guardian_links gl
                    on gl.organization_id = pa.organization_id and gl.parent_id = pa.parent_id
                   and gl.athlete_id = o.athlete_id
-                where pa.organization_id = o.organization_id and pa.account_id = o.author_account_id),
+                where pa.organization_id = o.organization_id and ${recordOfWriterSql('pa.account_id', 'o.author_account_id')}),
               (select min(pa.full_name)
                  from pilot.parents pa
-                where pa.organization_id = o.organization_id and pa.account_id = o.author_account_id)
+                where pa.organization_id = o.organization_id and ${recordOfWriterSql('pa.account_id', 'o.author_account_id')})
             )`;
 
 /**

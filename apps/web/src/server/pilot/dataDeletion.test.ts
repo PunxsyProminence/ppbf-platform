@@ -299,8 +299,8 @@ describe('a person already deleted is refused and nothing is written', () => {
     const guardianClient = capturingClient(null);
     useClient(guardianClient);
     await deleteGuardianAccount(actor, 'parent-1');
-    const guardianSelect = guardianClient.statements.find((sql) => sql.includes('select a.account_id'));
-    expect(guardianSelect).toMatch(/for update of a\s*$/);
+    // Its own statement, and first: what the check reads next is what a racing deletion committed.
+    expect(guardianClient.statements[0]).toMatch(/^select 1 from pilot\.accounts where account_id = \$1 for update$/);
   });
 });
 

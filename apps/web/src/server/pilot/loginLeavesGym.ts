@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 import type { PilotRole } from './contracts';
+import { requiredCredentialFor } from './credentialPolicy';
 
 // ONE LOGIN, TWO GYMS (GYM-2 step 1c). Jason, 2026-12-28 (OD-2026-12-28-002): a
 // gym can only remove a person from itself, and the login goes away once no gym
@@ -15,6 +16,17 @@ export interface GymUsingLogin {
   organization_id: string;
   role: PilotRole;
 }
+
+/**
+ * SQL: is `closed` one gym's side of the login `living` (giveGymItsOwnLogin)?
+ * The id carries which login it came from, so what the person wrote in that gym
+ * can still find their guardian record. The purge script spells the same rule.
+ */
+export const closedSideOfSql = (closed: string, living: string): string => `${closed} like 'closed-' || md5(${living}) || '-%'`;
+
+/** SQL: the guardian record's login is `writer`, or this gym's closed side of it. */
+export const recordOfWriterSql = (recordLogin: string, writer: string): string =>
+  `(${recordLogin} = ${writer} or ${closedSideOfSql(recordLogin, writer)})`;
 
 /**
  * Another gym that still uses the login, or null: an active membership, or a
@@ -46,6 +58,10 @@ export async function otherGymUsingLogin(
 /**
  * Moves the login's home to the gym that still uses it, when this gym is its
  * home. A sign-in opens the home gym, and the home role is that gym's.
+ *
+ * A session is refused while its role needs a stronger credential than the home
+ * role's (auth.ts sessionCredentialFits). Raising the home role would let one
+ * signed in by email link through, so those end when the new role needs Microsoft.
  */
 export async function leaveHomeGym(
   client: PoolClient,
@@ -53,11 +69,18 @@ export async function leaveHomeGym(
   organizationId: string,
   next: GymUsingLogin,
 ): Promise<void> {
-  await client.query(
+  const moved = await client.query(
     `update pilot.accounts set organization_id = $3, role = $4, updated_at = now()
       where account_id = $1 and organization_id = $2`,
     [accountId, organizationId, next.organization_id, next.role],
   );
+  if (moved.rowCount && requiredCredentialFor({ role: next.role }) === 'microsoft') {
+    await client.query(
+      `update pilot.session_tokens set revoked_at = now()
+        where account_id = $1 and revoked_at is null and sign_in_method is distinct from 'microsoft'`,
+      [accountId],
+    );
+  }
 }
 
 /**
@@ -100,7 +123,6 @@ const MOVES: ReadonlyArray<readonly [table: string, column: string]> = [
   ['email_alert_switches', 'account_id'],
   ['email_alert_sends', 'account_id'],
   ['labeller_credentials', 'account_id'],
-  ['push_subscriptions', 'account_id'],
   ['push_alert_sends', 'account_id'],
 ];
 
@@ -120,6 +142,9 @@ const MOVES: ReadonlyArray<readonly [table: string, column: string]> = [
  * the audit trail is who did what. GYM2_PLAN.md, 1c, says what the purge must
  * learn about them before a guardian can join a second gym.
  *
+ * A browser's push address is not moved, so it is deleted with the membership
+ * row: the person may turn push on again in the other gym, on that browser.
+ *
  * The new login holds no name, email or credential.
  */
 export async function giveGymItsOwnLogin(
@@ -128,12 +153,25 @@ export async function giveGymItsOwnLogin(
   organizationId: string,
   next: GymUsingLogin,
 ): Promise<string> {
-  const closedId = `closed-${randomUUID()}`;
+  // The children first, then the guardian record: the order an intake save takes
+  // them in. The deletion's trigger reaches the children last.
   await client.query(
-    `insert into pilot.accounts (account_id, auth_provider, role, organization_id, is_platform_owner, active_flag)
-     values ($1, 'ppbf_local', 'parent', $2, false, false)`,
-    [closedId, organizationId],
+    `select 1 from pilot.athletes a
+      where a.organization_id = $2 and exists (
+        select 1 from pilot.guardian_links gl
+          join pilot.parents p on p.organization_id = gl.organization_id and p.parent_id = gl.parent_id
+         where gl.organization_id = a.organization_id and gl.athlete_id = a.athlete_id and p.account_id = $1)
+      order by a.athlete_id
+        for no key update of a`,
+    [accountId, organizationId],
   );
+  const closed = await client.query<{ account_id: string }>(
+    `insert into pilot.accounts (account_id, auth_provider, role, organization_id, is_platform_owner, active_flag)
+     values ('closed-' || md5($1) || '-' || $3, 'ppbf_local', 'parent', $2, false, false)
+     returning account_id`,
+    [accountId, organizationId, randomUUID().slice(0, 8)],
+  );
+  const closedId = closed.rows[0].account_id;
   await client.query(
     `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag, created_at, updated_at)
      select $3, organization_id, role, false, created_at, now()
