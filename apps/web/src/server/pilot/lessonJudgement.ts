@@ -144,14 +144,11 @@ export function judgeLessons(record: LessonRecord): LessonJudgement {
       && evaluateStoredPatternStanding({ ...scope, asOf, activePolicies, gymReadings: liveRows }).evaluation?.tier === 'established',
   );
   /** From the first saved snapshot's own day on, an earlier first reach is all today's record could add, so it is not asked. */
-  const sinceTier = (startedAt: string): number | null => {
-    const saved = Date.parse(record.firstEstablishedCutoff ?? '');
-    const until = saved < Date.parse(startedAt) ? saved : Number.POSITIVE_INFINITY;
-    return sessionsSinceTier({
-      readings: coded, startedAt, firstSavedCutoff: record.firstEstablishedCutoff,
-      establishedAt: (asOf) => Date.parse(asOf) < until && establishedAt(asOf),
-    });
-  };
+  const firstSaved = Date.parse(record.firstEstablishedCutoff ?? '');
+  const sinceTier = (startedAt: string): number | null => sessionsSinceTier({
+    readings: coded, startedAt, firstSavedCutoff: record.firstEstablishedCutoff,
+    establishedAt: (asOf) => !(Date.parse(asOf) >= firstSaved) && establishedAt(asOf),
+  });
 
   const calibration = calibrationBar(activePolicies);
   const at = (reading: BehaviourObservation): number => Date.parse(reading.observedAt);

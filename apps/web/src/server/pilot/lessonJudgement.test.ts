@@ -165,7 +165,7 @@ describe('whose readings count', () => {
     expect(watch).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
   });
 
-  test('a held attempt after the look is not counted by the watch', () => {
+  test('a reading in a held attempt is not counted by the watch, and neither is one beside a coach in no pair', () => {
     // A third coach, in no pair, reads one chance of day 52 the other way.
     const later = session(52, 0);
     const third = { ...later[0], observation_id: 'third', observer_account_id: 'coach-c', polarity: 'occurrence' as const };
@@ -174,6 +174,11 @@ describe('whose readings count', () => {
     expect(later.filter((row) => counting.has(row.observation_id)).map((row) => row.episode_id)).not.toContain(later[0].episode_id);
     expect(later.filter((row) => counting.has(row.observation_id))).toHaveLength(10);
     expect(counting.has('third')).toBe(false);
+    // A model reads it the other way: the two coaches still count by themselves, and the attempt is held.
+    watches.mockClear();
+    const model = { ...third, observation_id: 'model', observer_account_id: null, interpretation: 'model_inferred' as const };
+    looked({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...later, model], reviewPoint: dayEnd(53) });
+    expect(later.filter((row) => watches.mock.calls[0][0].counting.get('lesson-1')!.has(row.observation_id)).map((row) => row.episode_id)).not.toContain(later[0].episode_id);
   });
 });
 
