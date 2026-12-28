@@ -90,6 +90,8 @@ describe('the baseline window', () => {
     const whole = lessonBaselineWindow(readings, at(103))!;
     expect(whole.baselineFrom).toBe(at(16, '00:00:00'));
     for (const stray of [-200, 14, 90, 98, 101, 102]) expect(lessonBaselineWindow([...readings, ...session('day-100', at(stray))], at(103))!.baselineFrom).toBe(whole.baselineFrom);
+    // With one reading on each of two days nobody can say which is wrong: the later is taken, as the last day with any reading.
+    expect(lessonBaselineWindow([...on(12, 13, 16, 60, 97), ...session('two', at(14), at(100))], at(103))!.baselineFrom).toBe(whole.baselineFrom);
   });
 
   test('a session past midnight is of the day it began', () => {
