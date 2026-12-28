@@ -22,6 +22,8 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-28-003 | 2026-12-28 | Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app | PRIMARY |  | yes |
+| OD-2026-12-28-002 | 2026-12-28 | "remove these from the app for now": nine drills with no published source are hidden | PRIMARY |  | yes |
 | OD-2026-12-27-006 | 2026-12-27 | An AI call, not the owner's words: the v2 behaviour-lesson policy set may be entered in `APPROVED_LESSON_POLICY_SETS` | AI |  | yes |
 | OD-2026-12-27-005 | 2026-12-27 | An AI call, not the owner's words: "the same timing" in the lesson bar's `requireSameObserversAndTiming` = TIMING-4 | AI |  |  |
 | OD-2026-12-27-004 | 2026-12-27 | "you can have it use public clips": the pose model's test run may use public video clips | PRIMARY |  | yes |
@@ -828,6 +830,46 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-28-003 -- Youth are part of the program; the AAP/CPS position against youth boxing is acknowledged and does not block building the app
+
+**Provenance: PRIMARY.** Typed by Jason in his Claude chat session on drill and workout content, 2026-12-28 (branch `claude/park-unsourced-drills`). The message time in UTC was not visible to the session that recorded this.
+
+He was replying to this line from a research summary: "Youth boxing: the American Academy of Pediatrics and the Canadian Paediatric Society oppose boxing for under-19s, while USA Boxing sanctions youth competition. Whether you run youth sessions is a call for you and your board".
+
+**Jason** (typos kept): *"remove opposing research, it is aknolodge on y end but causes conflict while building the app, youth  will be part of the program"*
+
+**Ruling:**
+
+1. Youth are part of the program.
+2. He has acknowledged the AAP/CPS position. A session building the app does not raise it again as an open question or a reason to hold youth work.
+3. Drill, workout and research briefs for the content lane leave the position statement out.
+
+**What was found:** no drill or workout row carries the statement. It is in the research evidence files and the SHADOW library (claims A3-051, A3-052, A5-151, A6-058, A8-038, B3-048; conflict ledger CT-11).
+
+**Not ruled here:** whether those SHADOW records are taken out (not this lane's files; asked in the PR); ledger CT-11's note about a written, board-approved position. Findings on injury, head impact, age or dose are not the position statement and are still used.
+
+**Status:** recorded 2026-12-28 by PR.
+
+---
+
+## OD-2026-12-28-002 -- "remove these from the app for now": nine drills with no published source are hidden
+
+**Provenance: PRIMARY.** Typed by Jason in the same chat session, 2026-12-28. The message time in UTC was not visible to the session that recorded this.
+
+He was replying to this line from a research summary: "Drills with no published source (about a quarter of the cards): rope heights, the push/nudge balance drills, the loaded band hold, the weight-shift metronome, "touch to reposition," "chaos recognition," a beginner neck protocol, and coaching for one-armed boxers. These are marked "NO SOURCE FOUND - COACH INPUT NEEDED.""
+
+**Jason:** *"remove these from the app for now,"*
+
+**Ruling:** the drills named there come out of the app for now, and he will have them researched further.
+
+**How it was applied (the session's reading, open to his correction):** Roll Under, Slip the Line, Base Under Light Push, Off-Balance Recovery, Loaded Transfer Hold, Weight Shift Metronome, Touch to Reposition, Chaos Recognition and Single-Arm Adaptation are hidden from every list by `parkedDrills.ts`. They are not withdrawn, because a withdrawal cannot be undone. Work already issued on one still opens.
+
+**Not ruled here:** the neck drills. The list names a beginner neck protocol, which is not one card: neck work is a part of other drills and of many warm-ups. Nothing about them changes.
+
+**Status:** recorded 2026-12-28 by PR. Built in the same PR.
 
 ---
 
