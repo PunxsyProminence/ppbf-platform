@@ -36,6 +36,7 @@ function rulesOf(css: string): Rule[] {
       const on = text.slice(start, open).trim();
       const inside = text.slice(open + 1, i);
       if (/^@(media|container|supports|layer)\b/.test(on)) walk(inside);
+      else if (on.startsWith('@') && !/^@(font-face|(-webkit-)?keyframes|property)\b/.test(on)) rules.push({ on, says: '' });
       else if (!on.startsWith('@')) {
         rules.push({ on, says: inside.replace(/[^;{}]*\{[^{}]*\}/g, '') });
         // A rule written inside another starts at that one's class.
@@ -65,13 +66,15 @@ function faults(sheet: string, css: string): string[] {
   // The gym-floor sizes. A room used only at a desk says A DESK ROOM in its sheet, and may go down to these.
   const [type, tap, tooSmall] = css.includes('A DESK ROOM') ? [16, 44, /var\(--t-xs\)/] : [19.1, 55, /var\(--t-(?:xs|sm)\)/];
   for (const rule of rules) {
-    if (split(rule.on).some((one) => !/^\.[a-zA-Z]/.test(one))) say('reaches past its own room', rule);
-    if (sheet !== STANDS_ALONE && /:global/.test(rule.on)) say('restyles a shared part', rule);
+    const past = (one: string) => !/^(?::(?:is|where)\((?=\s*\.)(?!.*,\s*[^.\s]))?\s*\.[a-zA-Z]/.test(one) 
+      || (sheet !== STANDS_ALONE && /[~+]\s*[*a-z[]/.test(one.replace(/\([^()]*\)/g, '')));
+    if (split(rule.on).some(past)) say('reaches past its own room', rule);
+    if (sheet !== STANDS_ALONE && /:global|\[class/.test(rule.on)) say('restyles a shared part', rule);
     if (/--locked|\.stamp|card-restricted/.test(rule.on + rule.says)) say('touches the medical-stop mark', rule);
-    const sizes = [...rule.says.matchAll(/(?:font-size:|(?<![-\w])font:[^;]*?)\s*(?:(?:clamp|max|min)\()?(\d*\.?\d+)(px|r?em)/g)];
+    const sizes = [...rule.says.matchAll(/(?:font-size:|(?<![-\w])font:[^;]*?)\s*(?:(?:clamp|max|min)\()?(\d*\.?\d+)(px|rem)/g)];
     if (sizes.some(([, size, unit]) => Number(size) * (unit === 'px' ? 1 : 16) < type)) say(`sets type under ${type}px`, rule);
     if (/(?:font-size|(?<![-\w])font):/.test(rule.says) && tooSmall.test(rule.says)) say('sets type in a size too small for the floor', rule);
-    if ([...rule.says.matchAll(/min-height:\s*(\d+)px/g)].some(([, px]) => Number(px) < tap)) say(`sets a control under ${tap}px`, rule);
+    if ([...rule.says.matchAll(/min-height:\s*(\d*\.?\d+)(px|rem)/g)].some(([, size, unit]) => Number(size) * (unit === 'px' ? 1 : 16) < tap)) say(`sets a control under ${tap}px`, rule);
     if (/(?<![-\w])font:(?!\s*inherit\s*(?:;|$))[^;]*\binherit\b/.test(rule.says)) say('writes a font a browser drops whole', rule);
   }
   // An address from the root is a picture the app already serves.
@@ -100,6 +103,8 @@ describe('what it lets by, and what it stops', () => {
     ['a container and a feature query', '@container (min-width: 600px) { .face { width: 50%; } }\n@supports (display: grid) { .face { display: grid; } }'],
     ['sizes by name only', '.word { font-size: var(--t-md); }'],
     ['a rule inside a rule', '.face { color: red; &:hover { color: blue; } .hand { width: 4px; } }'],
+    ['one of two classes', ':is(.face, .back) { color: red; }'],
+    ['a size next to its own words', '.face small { font-size: 1em; }'],
     ['a class with a capital', '.Face, .face > b { font: 400 22px/1 var(--head); }'],
     ['small type in a room that says it is a desk', '/* A DESK ROOM */ .row { font-size: 16px; min-height: 44px; }'],
     ['a picture written into the sheet', ".face { background: url('data:image/svg+xml,%3Csvg/%3E'); }"],
@@ -111,13 +116,18 @@ describe('what it lets by, and what it stops', () => {
     ['reaches past its own room', 'button { color: red; }'],
     ['reaches past its own room', '.face, :global(.btn) { color: red; }'],
     ['reaches past its own room', '@media (max-width: 700px) { main { padding: 0; } }'],
+    ['reaches past its own room', ':is(.face, button) { color: red; }'],
+    ['reaches past its own room', '.face ~ * { color: red; }'],
+    ['reaches past its own room', '@scope (.face) { a { color: red; } }'],
     ['restyles a shared part', '.room :global(.btn) { background: red; }'],
+    ['restyles a shared part', ".room [class~='btn'] { background: red; }"],
     ['touches the medical-stop mark', '.face { color: var(--locked); }'],
     ['sets type under', '.face { font-size: 14px; }'],
     ['sets type under', '.face { font-size: .7rem; }'],
     ['sets type under', '.face { font: 400 clamp(12px, 2vw, 30px)/1 var(--head); }'],
     ['sets type in a size too small', '.face { font-size: var(--t-xs); }'],
     ['sets a control under', '.face { min-height: 40px; }'],
+    ['sets a control under', '.face { min-height: 2rem; }'],
     ['writes a font a browser drops whole', '.face { font: 400 22px/1 inherit; }'],
     ['points at nothing', ".face { background: url('./art/gone.webp'); }"],
     ['points at nothing', '.face { background: url(./art/gone.webp); }'],

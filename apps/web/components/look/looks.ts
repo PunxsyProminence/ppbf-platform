@@ -23,10 +23,13 @@ export type RoomLook = 'old' | 'new';
  *     server renders uses <RoomSwitch>. The old drawing stays whole.
  *  3. Stand on the house look: its wall, .btn, .badge, .alert, .mat-paper, fields
  *     and tables are drawn already. What the room draws itself goes inside
- *     `data-own`; a sheet of paper of its own says `data-paper`. A tag, a notice or
- *     a medical stop never goes inside data-own.
- *     Write a link's own colour with its class twice (.tile.tile): the family and
- *     public pages colour links harder than one class does.
+ *     `data-own`, where buttons and fields are the room's to draw too, and only
+ *     tags and stamps keep the house look. Its own sheet of paper says `data-paper`.
+ *     Write a link's own colour with its class twice, at rest and under the pointer
+ *     (.tile.tile, .tile.tile:hover): the family and public pages colour links
+ *     harder than one class does. Put the room in a <div> of its own, inside the
+ *     one a page may already have (.ge-family > div has no ground or border), and
+ *     its pictures beside its sheet, not in public/look.
  *  4. Leave it 'old' here, and look at it with ?look=try.
  */
 export const LOOK_FOR_EVERYBODY = {

@@ -50,15 +50,15 @@ const says = (on: string) => rules.filter((rule) => rule.on === on).map((rule) =
 
 it('keeps the medical stop in its own red, and that red for nothing else', () => {
   // It was once a cream tag like any other: the words were there, and it looked like the button under it.
-  expect(says('.badge--locked:not(:is(.cb, [data-own]) *)')).toMatch(/background: var\(--locked\); color: #fff8e6;/);
+  expect(says('.badge--locked:not(.cb *)')).toMatch(/background: var\(--locked\); color: #fff8e6;/);
   expect(says('.alert--critical')).toContain('border-color: var(--locked)');
   expect(rules.filter((rule) => rule.says.includes('--locked') || rule.on.includes('--locked')).map((rule) => rule.on)).toEqual([
-    '.badge--locked:not(:is(.cb, [data-own]) *)', '.alert--critical', '.alert--critical .alert-icon',
+    '.badge--locked:not(.cb *)', '.alert--critical', '.alert--critical .alert-icon',
   ]);
   // Every rule that colours a badge, in order: a heavier or a later one would take the stop's red away.
   expect(rules.filter((rule) => /\.badge(?![\w-]* \*)/.test(bare(rule.on)) && /(?:^|\s)(?:background|color):/.test(rule.says)).map((rule) => rule.on)).toEqual([
-    ':is(.badge, .plaque):not(:is(.cb, [data-own]) *)', ':is(.badge, .plaque):not(:is(.cb, [data-own]) *)::before', '.badge--locked:not(:is(.cb, [data-own]) *)', '.badge--restricted:not(:is(.cb, [data-own]) *)',
-    '.badge--cleared:not(:is(.cb, [data-own]) *)', '.badge--monitor:not(:is(.cb, [data-own]) *)', '.badge--filed:not(:is(.cb, [data-own]) *)',
+    ':is(.badge, .plaque):not(.cb *)', ':is(.badge, .plaque):not(.cb *)::before', '.badge--locked:not(.cb *)', '.badge--restricted:not(.cb *)',
+    '.badge--cleared:not(.cb *)', '.badge--monitor:not(.cb *)', '.badge--filed:not(.cb *)',
   ]);
   expect(sheet).not.toMatch(/!important|[\s{;]--locked(-ink|-deep)?:/);
 });
@@ -77,11 +77,14 @@ it('gives every kind and state of a button the same weight, so the last word is 
   expect(rules.filter((rule) => rule.on.includes('.btn') && rule.on.endsWith('::after')).every((rule) => rule.on.includes("[aria-busy='true']"))).toBe(true);
 });
 
-it('leaves alone what a room draws itself, wherever it leaves the class board alone', () => {
+it('leaves alone what a room draws itself, wherever it leaves the class board alone, but for tags and stamps', () => {
   const [, pages] = switches.map((one) => one.inside);
   expect(pages.split(':is(.cb, [data-own]) *').length).toBeGreaterThan(30);
-  // Off by one of these, and a room could draw everything of its own but that.
-  expect(pages).not.toMatch(/\.cb \*/);
+  // A "Not cleared" on a room's own tile once fell back to a small dark pill. Anything else here, and a room could draw everything of its own but that.
+  expect(rules.filter((rule) => /(?<!\[data-own\]\) |[\w-])\.cb \*/.test(rule.on)).map((rule) => rule.on)).toEqual([
+    ':is(.badge, .plaque):not(.cb *)', ':is(.badge, .plaque):not(.cb *)::before', '.stamp:not(.cb *)', '.stamp--green:not(.cb *)',
+    '.badge--locked:not(.cb *)', '.badge--restricted:not(.cb *)', '.badge--cleared:not(.cb *)', '.badge--monitor:not(.cb *)', '.badge--filed:not(.cb *)',
+  ]);
 });
 
 it('puts paper\'s inks wherever it puts paper', () => {

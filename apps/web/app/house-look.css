@@ -132,7 +132,8 @@
 
    A ROOM BUILT ON THIS LOOK keeps everything here for its buttons, fields, tags,
    notices and records, and says what is its own in the markup:
-     data-own     what is inside is drawn by the room, like the class board (.cb);
+     data-own     what is inside is drawn by the room, like the class board (.cb):
+                  its buttons and fields too, but never a tag or a stamp;
      data-paper   a sheet of the room's own: dark ink on it, and no shade under it. */
 :root[data-look='new'][data-look='new'][data-look='new']:not(:has([data-room='plain'], main[data-look='new'])) {
   /* A page's own ground gives way to the wall. */
@@ -194,6 +195,7 @@
   [data-room][data-room] .t-data:not(:is(.cb, [data-own]) *) { font-family: var(--font-body); font-weight: 600; letter-spacing: 0; }
   /* On the bare wall a word carries its own shade. */
   [data-room][data-room] :is(main, .room) { text-shadow: 0 1px 2px #120c07, 0 0 9px #120c07; }
+  [data-own] { text-shadow: none; }
   :is(.mat-leather, .mat-leather--raised, .mat-paper, .mat-wood, .pap, .note-torn, .tile, .stat, .alert, .empty, .btn, .btn--lever, .badge, .stamp, .plaque, .input, .select, .textarea, .job-bar__sheet, .frame-in, .pickconfirm, [data-paper], [class*=' bg-[rgb(var(--brass-400-rgb)']) { text-shadow: none; }
   [data-room][data-room] a:not(.btn, .badge, .job-bar *, :is(.cb, [data-own]) *, [data-session-bar] *, .house-look-back *) { color: var(--mark); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
 
@@ -303,17 +305,18 @@
   :is(input[type='checkbox'], input[type='radio']) { accent-color: #a3211a; color-scheme: light; }
 
   /* ------------------------------------------------------- stamps and tags */
-  :is(.badge, .plaque):not(:is(.cb, [data-own]) *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
-  :is(.badge, .plaque):not(:is(.cb, [data-own]) *)::before { background: none; }
+  /* The same everywhere, in what a room draws itself too: a medical stop on a room's own tile is still the stop. */
+  :is(.badge, .plaque):not(.cb *) { background: #fff8e6; background-image: none; color: #17120e; border: 3px solid currentColor; border-radius: 0; box-shadow: none; text-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .03em; }
+  :is(.badge, .plaque):not(.cb *)::before { background: none; }
   /* A stamp is ink on the sheet it was pressed on, so nobody takes it for a button; on a bare wall it has a plate of its own. */
-  .stamp:not(:is(.cb, [data-own]) *) { background: var(--under-stamp); color: var(--mark); border: 5px double currentColor; border-radius: 0; box-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .05em; }
-  .stamp--green:not(:is(.cb, [data-own]) *) { color: var(--cleared-ink); }
+  .stamp:not(.cb *) { background: var(--under-stamp); color: var(--mark); border: 5px double currentColor; border-radius: 0; box-shadow: none; filter: none; font-family: var(--head); font-weight: 400; letter-spacing: .05em; }
+  .stamp--green:not(.cb *) { color: var(--cleared-ink); }
   /* THE MEDICAL STOP, and nothing else: a stop sign, in the red that is kept for it. */
-  .badge--locked:not(:is(.cb, [data-own]) *) { background: var(--locked); color: #fff8e6; border-color: #fff8e6; box-shadow: 0 0 0 4px var(--locked); margin: 4px; }
-  .badge--restricted:not(:is(.cb, [data-own]) *) { background: #ffe2bf; color: #6b2a04; }
-  .badge--cleared:not(:is(.cb, [data-own]) *) { background: #dcefd9; color: #1c5230; }
-  .badge--monitor:not(:is(.cb, [data-own]) *) { background: #d5e8f2; color: #174a68; }
-  .badge--filed:not(:is(.cb, [data-own]) *) { background: #e9e1cd; color: #3b3126; }
+  .badge--locked:not(.cb *) { background: var(--locked); color: #fff8e6; border-color: #fff8e6; box-shadow: 0 0 0 4px var(--locked); margin: 4px; }
+  .badge--restricted:not(.cb *) { background: #ffe2bf; color: #6b2a04; }
+  .badge--cleared:not(.cb *) { background: #dcefd9; color: #1c5230; }
+  .badge--monitor:not(.cb *) { background: #d5e8f2; color: #174a68; }
+  .badge--filed:not(.cb *) { background: #e9e1cd; color: #3b3126; }
   .plaque *, .badge *, .stamp * { color: inherit; }
 
   /* ---------------------------------------------------- notices and blanks */
