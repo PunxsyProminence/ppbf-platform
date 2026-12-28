@@ -222,14 +222,19 @@ function changes(before: Trace, after: Trace): Partial<Record<Table, { gone: Row
   }
   return out;
 }
-/** A refusal: its exact answer, and nothing anywhere changed. */
-async function refusedWith(expected: { status: number; body: Row }, attempt: () => Promise<{ status: number; body: Row }>): Promise<void> {
+/**
+ * A refusal: its exact answer, and nothing anywhere changed. `first`, when given, runs after the baseline and before the
+ * attempt: a block applied there must not change what the tables, the reports route or the pattern review show.
+ */
+async function refusedWith(expected: { status: number; body: Row }, attempt: () => Promise<{ status: number; body: Row }>, first?: () => Promise<unknown>): Promise<Trace> {
   const before = await trace();
+  await first?.();
   const answer = await attempt();
   expect([answer.status, answer.body]).toEqual([expected.status, expected.body]);
   const after = await trace();
   expect(changes(before, after)).toEqual({});
   expect(after.answers).toEqual(before.answers);
+  return before;
 }
 /** The three rows an end of a draft writes: its audit row and the audit's two copies (audit.ts). */
 const endRows = (draftId: string, actor: PilotPrincipal, stopped: boolean) => {
@@ -311,6 +316,12 @@ beforeAll(async () => {
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionString(DB_NAME);
   process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
   await poolIsLocal(); // the pool is now on the local server, whatever lock 1 reads later
+  for (const [who, athlete] of [[PARENT, YOUTH], [ATHLETE_LOGIN, ADULT]] as const) {
+    const [row] = await query<{ id: string }>(
+      `insert into pilot.shadow_events (organization_id, event_name, entity_type, entity_id, payload)
+       values ($1, 'SHADOW_ATHLETE_TEST_EVENT', 'athlete', $2, '{}'::jsonb) returning shadow_event_id::text as id`, [ORG, athlete]);
+    ownEvent[who.accountId] = row.id;
+  }
   for (const [kind, parameters] of [['pattern_formation', APPROVED_PATTERN_FORMATION_V1], ['observer_calibration', APPROVED_OBSERVER_CALIBRATION_V1]] as const) {
     await ratifyLearningPolicy({ organizationId: ORG, kind, parameters, citations: APPROVED_CITATIONS_V1[kind], ratifiedByAccountId: ADMIN.accountId, ratifiedByRole: 'organization_admin' });
   }
@@ -375,6 +386,14 @@ const tapsOf = async (draftIds: string[]) => (await db.query<{ observation_id: s
 
 /** What the parent and the athlete are sent before any draft exists: C14 holds their answers to it. */
 const unseen: Record<string, Row[]> = {};
+/**
+ * One event each family reader may see, about their own athlete (R3141-11), written as the merged shadowEventAthleteScope
+ * suite writes one; named with SHADOW so the knowledge projection lists it too (shadowReadModels.ts:1178-1184).
+ */
+const ownEvent: Record<string, string> = {};
+/** Which rows a family reader's two answers hold: the feed's ids and the knowledge items' event names. */
+const ownRows = (answers: { body: { items: Row[] } }[]) => [answers[0].body.items.map((item) => item.id), answers[1].body.items.map((item) => item.source_event_name)];
+const ownRow = (who: PilotPrincipal) => [[`event-${ownEvent[who.accountId]}`], ['SHADOW_ATHLETE_TEST_EVENT']];
 async function projections(who: PilotPrincipal) {
   process.env.PPBF_KNOWLEDGE_LADDER_READER_ENABLED = 'true';
   try {
@@ -390,6 +409,8 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
     for (const who of [PARENT, ATHLETE_LOGIN]) {
       const answers = await projections(who);
       expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      // Each read returns a row about its own athlete, and only that one: an always-empty answer cannot pass C14.
+      expect(ownRows(answers)).toEqual(ownRow(who));
       unseen[who.accountId] = answers.map((answer) => answer.body.items as Row);
     }
     expect(REGISTERED_CLIPS.slice(0, 6)).toEqual(REAL.REGISTERED_CLIPS);
@@ -564,7 +585,7 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
       observers: [COACH_A.accountId, COACH_B.accountId].sort(), pairedJudgments: 36, observedAgreement: 1, kappa: 1,
       recent: { pairedJudgments: 30, observedAgreement: 1, kappa: 1 }, ongoing: { current: true, reason: 'met' }, calibrated: true,
     });
-    expect(pair.ongoing!.shares.every((share) => share === 1)).toBe(true);
+    expect(pair.ongoing!.shares).toEqual([1]); // one phase, fully double-coded (patterns/tiers.ts:268-277)
   });
 
   test('C12: the ladder writes emerging, and admits exactly the control\'s 72 reports', async () => {
@@ -597,10 +618,27 @@ async function groupC(maker = ADMIN) {
   return { clip, id };
 }
 const youthReview = async () => behaviourOf(await review(ADMIN, YOUTH), KEY_C);
-const finish = async (id: string) => {
-  if ((await draftRow(id)).closed_at === null) expect((await close(COACH_A, id, true)).status).toBe(200);
-  released.push(...await tapsOf([id]));
-};
+/**
+ * Section D's cleanup (part 3, section 5, step 4), in `finally` after the fixture's restore: closes the draft with `true`
+ * if it is still open and collects its released reports. It never throws, so a case's own failure stays the one reported;
+ * finished() then checks the close on the normal path.
+ */
+const failedClose = new Map<string, unknown>();
+async function finish(id: string): Promise<void> {
+  try {
+    if ((await draftRow(id)).closed_at === null) {
+      const answer = await close(COACH_A, id, true);
+      if (answer.status !== 200) throw new Error(`close answered ${answer.status}: ${answer.sent}`);
+    }
+    released.push(...await tapsOf([id]));
+  } catch (error) {
+    failedClose.set(id, error);
+  }
+}
+async function finished(id: string): Promise<void> {
+  if (failedClose.has(id)) throw failedClose.get(id);
+  expect((await draftRow(id)).closed_at).not.toBeNull();
+}
 /** What a release of one more tap changes: the reports route lists it, and the review counts it unverified, nowhere else. */
 async function releasedOne(before: Trace, after: Trace, id: string): Promise<void> {
   const [report] = await tapsOf([id]);
@@ -619,28 +657,32 @@ async function releasedOne(before: Trace, after: Trace, id: string): Promise<voi
 describe('after a draft exists: each refusal through the routes, with its whole change (section D)', () => {
   test('R25: the maker\'s account is removed; taps are refused, an early close asks, and the close releases the first tap', async () => {
     const { id } = await groupC(GONE_ADMIN);
-    expect(await youthReview()).toEqual([]);
-    await db.query('delete from pilot.accounts where account_id = $1', [GONE_ADMIN.accountId]);
-    expect((await draftRow(id)).created_by_account_id).toBeNull();
-    // The baseline is taken after the removal (S6R3-02).
-    const gone = { status: 409, body: { error: 'Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.' } };
-    await refusedWith(gone, () => tap(COACH_B, id, 1));
-    await refusedWith(gone, () => tap(ADMIN, id, 1));
-    await refusedWith({ status: 409, body: { error: 'No chance in this draft has been read by two coaches. Once it is closed, none can be. Close it anyway?', code: 'POSE_DRAFT_ONE_READER' } },
-      () => close(ADMIN, id, false));
-    const [before, row] = [await trace(), await draftRow(id)];
-    expect(await close(ADMIN, id, true)).toMatchObject({ status: 200, body: { ok: true, closed: true, stopped: false } });
-    const after = await trace();
-    expect(changes(before, after)).toEqual({
-      behaviour_observations_drafts: { gone: [row], added: [{ ...row, closed_at: expect.any(String) }] },
-      ...endRows(id, ADMIN, false),
-    });
-    // The first release: a KEY_C row appears, its one reading unverified (S6R3-01).
-    expect(behaviourOf({ body: (after.answers[YOUTH] as { review: { behaviours: Row[] } }).review }, KEY_C)).toEqual([expect.objectContaining({
-      tier: null, counts: expect.objectContaining({ codedChances: 0 }), unverifiedCounts: { codedChances: 1, occurrences: 1 },
-    })]);
-    await releasedOne(before, after, id);
-    await finish(id);
+    try {
+      expect(await youthReview()).toEqual([]);
+      await db.query('delete from pilot.accounts where account_id = $1', [GONE_ADMIN.accountId]);
+      expect((await draftRow(id)).created_by_account_id).toBeNull();
+      // The baseline is taken after the removal (S6R3-02).
+      const gone = { status: 409, body: { error: 'Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.' } };
+      await refusedWith(gone, () => tap(COACH_B, id, 1));
+      await refusedWith(gone, () => tap(ADMIN, id, 1));
+      await refusedWith({ status: 409, body: { error: 'No chance in this draft has been read by two coaches. Once it is closed, none can be. Close it anyway?', code: 'POSE_DRAFT_ONE_READER' } },
+        () => close(ADMIN, id, false));
+      const [before, row] = [await trace(), await draftRow(id)];
+      expect(await close(ADMIN, id, true)).toMatchObject({ status: 200, body: { ok: true, closed: true, stopped: false } });
+      const after = await trace();
+      expect(changes(before, after)).toEqual({
+        behaviour_observations_drafts: { gone: [row], added: [{ ...row, closed_at: expect.any(String) }] },
+        ...endRows(id, ADMIN, false),
+      });
+      // The first release: a KEY_C row appears, its one reading unverified (S6R3-01).
+      expect(behaviourOf({ body: (after.answers[YOUTH] as { review: { behaviours: Row[] } }).review }, KEY_C)).toEqual([expect.objectContaining({
+        tier: null, counts: expect.objectContaining({ codedChances: 0 }), unverifiedCounts: { codedChances: 1, occurrences: 1 },
+      })]);
+      await releasedOne(before, after, id);
+    } finally {
+      await finish(id);
+    }
+    await finished(id);
   });
 
   test('R26: the maker of an earlier, withdrawn draft of the clip may not tap it', async () => {
@@ -652,10 +694,14 @@ describe('after a draft exists: each refusal through the routes, with its whole 
     const again = await make(ADMIN, clip, run, { athleteId: YOUTH, behaviourKey: KEY_C });
     const id = again.body.draft.draftId as string;
     youthDrafts.push(id);
-    expect((await tap(COACH_A, id, 1)).status).toBe(200);
-    await refusedWith({ status: 403, body: { error: 'You made a draft of this clip, so you cannot tap it: your reading would not be blind.' } }, () => tap(SECOND_ADMIN, id, 1));
-    expect((await read(SECOND_ADMIN, id)).body.draft).toMatchObject({ state: 'open', mayTap: false, canTapNow: false });
-    await finish(id);
+    try {
+      expect((await tap(COACH_A, id, 1)).status).toBe(200);
+      await refusedWith({ status: 403, body: { error: 'You made a draft of this clip, so you cannot tap it: your reading would not be blind.' } }, () => tap(SECOND_ADMIN, id, 1));
+      expect((await read(SECOND_ADMIN, id)).body.draft).toMatchObject({ state: 'open', mayTap: false, canTapNow: false });
+    } finally {
+      await finish(id);
+    }
+    await finished(id);
   });
 
   const STOPS: [string, (clip: string) => Promise<unknown>, () => Promise<unknown>][] = [
@@ -681,8 +727,9 @@ describe('after a draft exists: each refusal through the routes, with its whole 
       expect([seen.state, seen.chances.map((chance: Row) => chance.reading)]).toEqual(['stopped', [null, null, null]]);
     } finally {
       await restore();
+      await finish(id);
     }
-    await finish(id);
+    await finished(id);
   });
 
   const BLOCKS: [string, { status: number; body: Row }, (clip: string) => Promise<unknown>, (clip: string) => Promise<unknown>][] = [
@@ -702,19 +749,22 @@ describe('after a draft exists: each refusal through the routes, with its whole 
   ];
   test.each(BLOCKS)('%s: the tap is refused, nothing changes, and once put right the same tap lands on the still open draft', async (_name, refusal, block, putRight) => {
     const { clip, id } = await groupC();
-    let righted = false;
+    const [openTap] = await tapsOf([id]);
     try {
-      await block(clip.id);
-      await refusedWith(refusal, () => tap(COACH_B, id, 1));
+      // The baseline is taken after the first tap and before the block (part 3, section 5): a read that showed the open
+      // tap while blocked would differ from it.
+      const before = await refusedWith(refusal, () => tap(COACH_B, id, 1), () => block(clip.id));
+      expect(JSON.stringify(before.answers)).not.toContain(openTap);
+      expect((await standing(YOUTH, KEY_C)).evaluation?.unverifiedObservationIds).not.toContain(openTap);
       expect((await draftRow(id))).toMatchObject({ closed_at: null, stopped_at: null });
       await putRight(clip.id);
-      righted = true;
       expect(await tap(COACH_B, id, 1)).toMatchObject({ status: 200, body: { ok: true, tap: { chance: 1, polarity: 'occurrence' } } });
       expect((await read(COACH_A, id)).body.draft.state).toBe('open');
     } finally {
-      if (!righted) await putRight(clip.id);
+      await putRight(clip.id);
+      await finish(id);
     }
-    await finish(id);
+    await finished(id);
   });
 
   // Cited, not run (PLAN part 2, sections A and E; part 3, section 4), each proven at function level on real Postgres:
@@ -781,22 +831,31 @@ describe('who else can see any of it (C14)', () => {
   });
 
   test.each([
-    ['YOUTH\'s guardian, about YOUTH', PARENT, YOUTH, () => youthDrafts, () => released],
-    ['the adult athlete, about themselves', ATHLETE_LOGIN, ADULT, () => [...control, wrongDraft], () => tapsOf(control)],
-  ] as [string, PilotPrincipal, string, () => string[], () => string[] | Promise<string[]>][])('%s: both projections answer 200 with none of it, and every staff route refuses (R1)', async (_name, who, athlete, drafts, reports) => {
-    const secrets = await strings(athlete, drafts(), await reports());
-    const answers = await projections(who);
-    // Exactly what they were sent before the first draft: nothing the chain wrote reaches them, redacted or not.
-    expect(answers.map((answer) => answer.body.items)).toEqual(unseen[who.accountId]);
-    for (const answer of answers) {
-      expect(answer).toMatchObject({ status: 200, body: { ok: true, items: expect.any(Array) } });
-      expect(answer.body).not.toHaveProperty('ladder');
-      for (const secret of secrets) expect(answer.sent).not.toContain(secret);
+    ['YOUTH\'s guardian, about YOUTH', PARENT, YOUTH, () => youthDrafts, () => released, true],
+    ['the adult athlete, about themselves', ATHLETE_LOGIN, ADULT, () => [...control, wrongDraft], () => tapsOf(control), false],
+  ] as [string, PilotPrincipal, string, () => string[], () => string[] | Promise<string[]>, boolean][])('%s: both projections answer 200 with none of it, and every staff route refuses (R1)', async (_name, who, athlete, drafts, reports, ownChild) => {
+    // For the guardian, an open draft of their own child, with a coach's tap in it (R3141-C11).
+    const childDraft = ownChild ? (await groupC()).id : null;
+    try {
+      const secrets = await strings(athlete, drafts(), await reports());
+      const answers = await projections(who);
+      // Exactly what they were sent before the first draft: nothing the chain wrote reaches them, redacted or not.
+      expect(answers.map((answer) => answer.body.items)).toEqual(unseen[who.accountId]);
+      for (const answer of answers) {
+        expect(answer).toMatchObject({ status: 200, body: { ok: true, items: expect.any(Array) } });
+        expect(answer.body).not.toHaveProperty('ladder');
+        for (const secret of secrets) expect(answer.sent).not.toContain(secret);
+      }
+      expect(ownRows(answers)).toEqual(ownRow(who)); // their own row, still, and only it
+      for (const id of [control[0], ...(childDraft ? [childDraft] : [])]) {
+        for (const attempt of [
+          () => list(who), () => read(who, id), () => tap(who, id, 1), () => close(who, id, true), () => act(who, id, { action: 'withdraw' }),
+        ]) await refusedWith(WRONG_ROLE, attempt);
+      }
+      for (const attempt of [() => make(who, clips[0], runs[0]), () => review(who, athlete), () => reportsOf(who, athlete)]) await refusedWith(WRONG_ROLE, attempt);
+    } finally {
+      if (childDraft) await finish(childDraft);
     }
-    const [id] = control;
-    for (const attempt of [
-      () => list(who), () => read(who, id), () => tap(who, id, 1), () => close(who, id, true), () => act(who, id, { action: 'withdraw' }),
-      () => make(who, clips[0], runs[0]), () => review(who, athlete), () => reportsOf(who, athlete),
-    ]) await refusedWith(WRONG_ROLE, attempt);
+    if (childDraft) await finished(childDraft);
   });
 });
