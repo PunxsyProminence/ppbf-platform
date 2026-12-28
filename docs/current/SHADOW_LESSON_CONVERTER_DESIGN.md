@@ -95,7 +95,7 @@ The engine counts `delivered_as_planned`, `delivered_with_deviations` and `under
 
 ## 8. The label step (`lessonLabelStep.ts`)
 
-One pure module, no database and no clock, that says which label a lesson may carry and why. **Nothing calls it yet, no row carries a label, and the three lesson holds stand.** It is built in two parts. **Built:** giving a label (calls A, B, D and E; that an earlier relapsed lesson still counts, from C; and the probe, from F). **Designed here, built next:** taking a label back, saying that an earlier lesson relapsed, follow-ups and the re-check (calls G to N, and the rest of C and F). Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
+One pure module, no database and no clock. `decideLessonLabel` says which label a lesson may carry and why (calls A to F); `watchLessonLabel` says whether it still stands, which follow-ups held and whether a re-check is due (calls C and F to N). **Nothing calls either yet, no row carries a label, and the three lesson holds stand.** Item 8133202229 and its GO, 8133712546 (both on issue 3013), ask for it. It changes no approved value.
 
 ### 8a. How a label is given
 
@@ -109,6 +109,14 @@ One pure module, no database and no clock, that says which label a lesson may ca
 - **The evaluator keeps the limits of the bar document's section 9** (a start within 8 sessions of the tier, 5 to 10 after points, and the rest). This step does not check them, so its label is right only for a lesson inside them.
 
 **The two compared lists are never stored as they are.** The engine's result now has `compared`: the attempts it counted before and after the lesson, each with only a reading id, a session, a time and a coded result. They let the label step read sessions without repeating the engine's rules. The ladder row's `evaluation` holds "ids and reason codes only" (`infra/azure/pilot_slice_postgres_knowledge_ladder_migration.sql`), so the evaluator must leave `compared` out of it.
+
+**How a label is watched.** The evaluator asks again with a time, the athlete's readings of the behaviour (whole, coach calibration applied) and the days with a recorded visit. The answer is worked out from the whole history each time:
+
+- `standing`; `taken_back`, with each rule that did it and when; or `watch_ended`, which is not to be shown as current. The label earned at the look stays in `decision` in every case, so a screen must read the standing first.
+- Only whole sessions after the look can take a label back, and only up to the next lesson's start.
+- `patternEstablishedWhenBegun` is handed in as it stood when the label was written. A bar replaced later stops a new label and takes none back (SIA-23).
+- The evaluator asks once a session is finished. A session still being coded can read worse than it ends.
+- The readings carry coaches' account ids, which the check that the same coaches recorded both sides needs. The answer carries none.
 
 ### 8b. The calls
 
@@ -129,7 +137,7 @@ AI calls under OD-2026-12-20-003, not the owner's words. Two AI reviewers agreed
 | **K. Which settings the 3 faults are counted in** | (a) the trained setting only; (b) any setting; (c) 3 in a row within any one setting | **b.** The bar names no setting, and the engine's before and after series are not split by setting either (`patterns/lessons.ts`). Its limit: clear chances on the bag between sparring faults break the run, so a fault back only in sparring can be missed |
 | **L. When another lesson on the behaviour starts** | (a) keep watching the first; (b) the watch ends; (c) the label drops | **b.** Later readings could be the new lesson's doing, so they can neither take the first label back nor support it. The label then says `WATCH_ENDED_BY_NEXT_LESSON`: earned, no longer checked, not to be shown as current. If the other lesson was already open at the look, or its start is not known, the label says so from the start. A session after the watch ends answers no follow-up either: a follow-up still open then reads as not checked, never as held. One recorded `not_delivered` ends nothing |
 | **M. Which session answers a follow-up** | (a) one a coach marks; (b) the first coded session from its due time until the next is due; (c) the nearest session either side | **b.** No record marks one, and the first cannot be chosen for its result. Weeks 1, 4 and 12 count from the lesson's recorded end. With no end, no follow-up is due or answered (`LESSON_NOT_ENDED`), so the lesson is never `stuck`. A session before the look can answer one but never takes a label back. With none, it is `missed`. Week 12 has no next one, so it stays `due`, and the answer gives the date of the session that answered it. When all three held, the lesson is `stuck` (`learningPolicies.ts`) |
-| **N. Days away** | (a) no coded reading of the behaviour; (b) no recorded visit in attendance; (c) only days marked absent | **b.** An athlete can train for weeks without this behaviour being coded. A day with no mark is "not marked", never an absence, so 14 days means "no recorded visit for 14 days", and it only prompts a re-check |
+| **N. Days away** | (a) no coded reading of the behaviour; (b) no recorded visit in attendance; (c) only days marked absent | **b.** An athlete can train for weeks without this behaviour being coded. A day with no mark is "not marked", never an absence, so 14 days means "14 days since the last recorded visit", and it only prompts a re-check. A day with a coded reading counts as a visit, because the athlete was there. Back at the gym, the prompt stays until the behaviour is coded again |
 
 ### 8c. What these rules cost, and what they cannot reach
 

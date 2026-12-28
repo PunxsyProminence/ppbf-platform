@@ -1,6 +1,7 @@
-import { decideLessonLabel, type LessonForLabel, type LessonLabelDecision } from './lessonLabelStep';
+import { decideLessonLabel, watchLessonLabel, type LessonForLabel, type LessonLabelDecision } from './lessonLabelStep';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import { convertLessonBar } from './lessonPolicyConverter';
+import { assessRulingC } from './patterns/inference/singleCase';
 import { evaluateValidatedAthleteLesson, summarizeRetentionEvidence } from './patterns/lessons';
 import type { BehaviourObservation, InterventionAdherence } from './patterns/types';
 
@@ -33,8 +34,17 @@ function session(id: string, day: number, faults: number, context: string): Beha
   }));
 }
 
+/** The readings before and after one lesson, as its look sees them. */
+function readingsOf(executionId: string, { start = 40, before = [4, 4, 4, 4, 4], after = [0, 0, 0, 0, 0], afterDays = [2, 4, 6, 8, 10] }: Made = {}) {
+  return {
+    pre: before.flatMap((faults, index) => session(`${executionId}-pre-${index}`, start - 2 * (before.length - index), faults, 'mitts')),
+    post: after.flatMap((faults, index) => session(`${executionId}-post-${index}`, start + afterDays[index], faults, 'sparring')),
+  };
+}
+
 function evaluate(executionId: string, made: Made) {
-  const { start = 40, end = start, look = start + 12, adherence = 'delivered_as_planned', before = [4, 4, 4, 4, 4], after = [0, 0, 0, 0, 0], afterDays = [2, 4, 6, 8, 10] } = made;
+  const { start = 40, end = start, look = start + 12, adherence = 'delivered_as_planned' } = made;
+  const { pre, post } = readingsOf(executionId, made);
   const { verdictPolicy, dualCriterionRule, lessonPolicy } = policies.behaviourLesson;
   return evaluateValidatedAthleteLesson({
     ...SCOPE, patternState: 'ESTABLISHED_IN_CONTEXT', policy: lessonPolicy, singleCaseDesignPolicy: verdictPolicy, dualCriterionRule,
@@ -44,8 +54,8 @@ function evaluate(executionId: string, made: Made) {
       trainedTaskContextKey: 'mitts', adherence, description: 'made up',
     },
     outcome: { outcomeId: `review-${executionId}`, interventionId: executionId, matchState: 'match', reviewedByAccountId: 'coach-a', reviewedAt: at(look) },
-    preObservations: before.flatMap((faults, index) => session(`${executionId}-pre-${index}`, start - 2 * (before.length - index), faults, 'mitts')),
-    postObservations: after.flatMap((faults, index) => session(`${executionId}-post-${index}`, start + afterDays[index], faults, 'sparring')),
+    preObservations: pre,
+    postObservations: post,
   });
 }
 
@@ -344,4 +354,277 @@ test('it changes nothing it is given, and its answer cannot be changed', () => {
   const result = decide(THREE);
   expect(JSON.stringify(THREE)).toBe(copy);
   expect([result, result.standings, result.standings[0], result.behind, result.notCounted].every(Object.isFrozen)).toBe(true);
+});
+
+describe('watching a label', () => {
+  // Starts day 40, ends an hour later, looked at day 52. Follow-ups fall due on days 47, 68 and 124. The baseline range is 3 to 4 faults of 4.
+  const MADE: Made = { start: 40, before: [4, 3, 4, 4, 3, 4, 4, 4] };
+  const ONE = lesson('one', MADE);
+  const { pre, post } = readingsOf('one', MADE);
+  const later = (day: number, faults: number, id = `later-${day}`) => session(id, day, faults, 'sparring');
+  /** One session whose chances are given in order: 1 a fault, 0 a clear chance. */
+  const inOrder = (day: number, chances: number[]) => session(`later-${day}`, day, 0, 'sparring').flatMap((reading, index) => (
+    index < chances.length ? [{ ...reading, polarity: chances[index] ? 'occurrence' as const : 'counterexample' as const }] : []));
+
+  function watch(readings: readonly BehaviourObservation[], over: Partial<Parameters<typeof watchLessonLabel>[0]> = {}) {
+    const result = watchLessonLabel({
+      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60, 2),
+      readings: [...pre, ...post, ...readings], visitDays: [], ...over,
+    });
+    if (result.state !== 'watched') throw new Error(JSON.stringify(result));
+    return result;
+  }
+  const week = (result: ReturnType<typeof watch>, number: number) => result.followUps.find((each) => each.week === number)!;
+
+  test('it stands with nothing new, and there is nothing to watch without a label', () => {
+    expect(watch([])).toMatchObject({ standing: 'standing', takenBack: [], watchEnded: null, stuck: false, relapsed: [], decision: { label: 'improved_after' } });
+    const failed = lesson('one', { after: [4, 4, 4, 4, 4] });
+    for (const lessons of [[failed], [{ ...ONE, look: null }]]) {
+      expect(watch([], { lessons })).toMatchObject({ standing: 'no_label', followUps: [], recheck: null, decision: { label: null } });
+    }
+  });
+
+  describe('rule 1 (calls G and K): three faults in a row, back inside the baseline range', () => {
+    test('three take it back at the third, two do not', () => {
+      const back = watch(inOrder(54, [1, 1, 1]));
+      expect(back).toMatchObject({ standing: 'taken_back', relapsed: [] });
+      expect(back.takenBack).toEqual([{ rule: 'FAULTS_IN_A_ROW', at: at(54, 2 / 60), sessionId: 'later-54' }]);
+      expect(watch(inOrder(54, [1, 1])).standing).toBe('standing');
+    });
+
+    test('the run carries from one session to the next, and into any setting', () => {
+      const mitts = inOrder(56, [1]).map((reading) => ({ ...reading, taskContextKey: 'mitts' }));
+      expect(watch([...inOrder(54, [1, 1]), ...mitts]).takenBack).toMatchObject([{ at: at(56) }]);
+    });
+
+    test('a clear chance breaks the run', () => {
+      expect(watch([...inOrder(54, [1, 1]), ...inOrder(56, [0, 1, 1, 1])]).takenBack).toMatchObject([{ at: at(56, 3 / 60) }]);
+      expect(watch([...inOrder(54, [0, 1, 1, 1]).slice(0, 3), ...inOrder(56, [0, 1, 1, 1]).slice(0, 3)]).standing).toBe('standing');
+    });
+
+    test('a fault in a session better than the range does not count, and breaks the run', () => {
+      // 3 of 4 is the range's edge and counts; 3 of 5 is better than it.
+      expect(watch(inOrder(54, [1, 1, 1, 0])).standing).toBe('taken_back');
+      const extra = { ...inOrder(54, [0])[0], observationId: 'later-54-x', observedAt: at(54, 1) };
+      expect(watch([...inOrder(54, [1, 1, 1, 0]), extra]).standing).toBe('standing');
+      expect(watch([...inOrder(54, [1, 1]), ...inOrder(55, [1, 0]), ...inOrder(56, [1, 1])]).standing).toBe('standing');
+    });
+
+    test('an attempt two coaches disagree on is skipped: it neither counts nor breaks the run', () => {
+      const [first, second, third, fourth] = inOrder(54, [1, 1, 1, 1]).map((reading, index) => ({ ...reading, opportunityKey: `rep-${index}` }));
+      const disagree = { ...second, observationId: 'other-coach', observerAccountId: 'coach-b', polarity: 'counterexample' as const };
+      expect(watch([first, second, disagree, third]).standing).toBe('standing');
+      expect(watch([first, second, disagree, third, fourth]).takenBack).toMatchObject([{ at: at(54, 3 / 60) }]);
+    });
+
+    test('a session before the look, or under way at it, takes nothing back', () => {
+      expect(watch(inOrder(51, [1, 1, 1])).standing).toBe('standing');
+      const underWay = inOrder(52, [1, 1, 1, 1]).map((reading, index) => ({ ...reading, observedAt: at(52, 1 + (index - 1) / 60 + 0.01) }));
+      expect(Date.parse(underWay[0].observedAt)).toBeLessThan(Date.parse(at(52, 1)));
+      expect(watch(underWay).standing).toBe('standing');
+    });
+
+    test('call J: good readings afterwards do not bring it back', () => {
+      const good = [56, 57, 58, 59].flatMap((day) => later(day, 0));
+      expect(watch([...later(54, 4), ...good]).standing).toBe('taken_back');
+    });
+
+    test('a reading made after asOf has not happened yet', () => {
+      expect(watch(later(54, 4), { asOf: at(53) }).standing).toBe('standing');
+    });
+  });
+
+  describe('rule 2 (call H): the effect rule, read at a follow-up on the latest five sessions since the look', () => {
+    const DAYS = [56, 60, 64, 67, 70];
+    const asOf = at(71);
+    /** Two faults of four, never three in a row, so rule 1 stays quiet whatever the baseline. */
+    const apart = DAYS.flatMap((day) => inOrder(day, [0, 1, 1, 0]));
+
+    test('back at the baseline level with both tests saying no effect: taken back at the week 4 follow-up', () => {
+      const flat: Made = { start: 40, before: Array(8).fill(2) };
+      const one = lesson('one', flat);
+      const all = readingsOf('one', flat);
+      const result = watch([], { lessons: [one], readings: [...all.pre, ...all.post, ...apart], asOf });
+      expect(result.decision.label).toBe('improved_after');
+      expect(result.standing).toBe('taken_back');
+      expect(result.takenBack).toEqual([{ rule: 'EFFECT_RULE_FAILS', at: at(70), sessionId: 'later-70' }]);
+      expect(week(result, 4)).toMatchObject({ state: 'not_held', effectRuleFails: true, answeredBy: { sessionId: 'later-70' }, reasons: [] });
+
+      // Without the follow-up session nothing is read, though four sessions look the same.
+      const four = [...all.pre, ...all.post, ...apart.filter((reading) => reading.sessionId !== 'later-70')];
+      expect(watch([], { lessons: [one], readings: four, asOf: at(67, 2) })).toMatchObject({ standing: 'standing' });
+      // Four sessions since the look are too few, even at the follow-up.
+      const short = [...all.pre, ...all.post, ...apart.filter((reading) => reading.sessionId !== 'later-56')];
+      const tooFew = watch([], { lessons: [one], readings: short, asOf });
+      expect(tooFew.standing).toBe('standing');
+      expect(week(tooFew, 4)).toMatchObject({ effectRuleFails: null, reasons: ['TOO_FEW_SESSIONS_SINCE_LOOK'] });
+
+      // Another coach, another time of day, or a baseline that was not handed in: no reading of the rule.
+      const byAnother = apart.map((reading) => ({ ...reading, observerAccountId: 'coach-b' }));
+      const evening = apart.map((reading) => ({ ...reading, observedAt: new Date(Date.parse(reading.observedAt) + 8 * 3_600_000).toISOString() }));
+      for (const [readings, reason] of [
+        [[...all.pre, ...all.post, ...byAnother], 'SERIES_OBSERVERS_DIFFER'],
+        [[...all.pre, ...all.post, ...evening], 'SERIES_TIMING_DIFFERS'],
+        [[...all.post, ...apart], 'BASELINE_READINGS_MISSING'],
+      ] as const) {
+        const result = watch([], { lessons: [one], readings, asOf });
+        expect(result.standing).toBe('standing');
+        expect(week(result, 4)).toMatchObject({ effectRuleFails: null, reasons: [reason] });
+      }
+    });
+
+    test('an effect that still holds, or a split between the two tests, is no regression', () => {
+      expect(week(watch(DAYS.flatMap((day) => later(day, 0)), { asOf }), 4)).toMatchObject({ state: 'held', effectRuleFails: false });
+      const uneven: Made = { start: 40, before: [2, 2, 3, 2, 2, 3, 2, 2] };
+      const all = readingsOf('one', uneven);
+      const { verdictPolicy, dualCriterionRule } = policies.behaviourLesson;
+      const verdict = assessRulingC({ baseline: uneven.before!.map((faults) => faults / 4), treatment: Array(5).fill(0.5), direction: 'decrease' }, verdictPolicy, dualCriterionRule);
+      expect([verdict.verdict, verdict.singleCase!.verdict, verdict.dualCriterion!.verdict]).toEqual(['no_effect_detected', 'no_effect_detected', 'effect']);
+      const split = watch([], { lessons: [lesson('one', uneven)], readings: [...all.pre, ...all.post, ...apart], asOf });
+      expect(split.standing).toBe('standing');
+      expect(week(split, 4)).toMatchObject({ state: 'not_held', effectRuleFails: false, reasons: [] });
+    });
+
+    test('only the latest five sessions are read: three bad ones before them do not fail the rule', () => {
+      const flat: Made = { start: 40, before: Array(8).fill(2) };
+      const all = readingsOf('one', flat);
+      const bad = [53, 54, 55].flatMap((day) => inOrder(day, [0, 1, 1, 0]));
+      const result = watch([], { lessons: [lesson('one', flat)], readings: [...all.pre, ...all.post, ...bad, ...DAYS.flatMap((day) => later(day, 0))], asOf });
+      expect(week(result, 4)).toMatchObject({ state: 'held', effectRuleFails: false });
+      expect(result.standing).toBe('standing');
+    });
+
+    test('both rules are reported, in the order they happened', () => {
+      const result = watch(DAYS.flatMap((day) => later(day, 4)), { asOf });
+      expect(result.takenBack.map((each) => each.rule)).toEqual(['FAULTS_IN_A_ROW', 'EFFECT_RULE_FAILS']);
+      expect(result.takenBack.map((each) => each.sessionId)).toEqual(['later-56', 'later-70']);
+      const flat: Made = { start: 40, before: Array(8).fill(2) };
+      const all = readingsOf('one', flat);
+      const other = watch([], { lessons: [lesson('one', flat)], readings: [...all.pre, ...all.post, ...apart, ...later(80, 4)], asOf: at(81) });
+      expect(other.takenBack.map((each) => each.rule)).toEqual(['EFFECT_RULE_FAILS', 'FAULTS_IN_A_ROW']);
+    });
+  });
+
+  describe('call L: the watch ends when another lesson on the behaviour starts', () => {
+    const next = (start: number, over: Partial<LessonForLabel> = {}) => lesson('next', { start, protocolId: 'protocol-2' }, { look: null, ...over });
+    const relapsedAt54 = later(54, 4);
+
+    test('a relapse before it counts, one after it does not, and nor does the session it started in', () => {
+      expect(watch(relapsedAt54, { lessons: [ONE, next(55)] })).toMatchObject({ standing: 'taken_back', watchEnded: { reason: 'WATCH_ENDED_BY_NEXT_LESSON', at: at(55) } });
+      expect(watch(relapsedAt54, { lessons: [ONE, next(53)] })).toMatchObject({ standing: 'watch_ended', takenBack: [], recheck: null });
+      expect(watch(relapsedAt54, { lessons: [ONE, next(54, { startedAt: at(54, 2.5 / 60) })] }).standing).toBe('watch_ended');
+    });
+
+    test('one that has not started by asOf, or was never delivered, ends nothing', () => {
+      expect(watch([], { lessons: [ONE, next(61)] })).toMatchObject({ standing: 'standing', watchEnded: null });
+      expect(watch(relapsedAt54, { lessons: [ONE, next(53, { adherence: 'not_delivered' })] })).toMatchObject({ standing: 'taken_back', watchEnded: null });
+    });
+
+    test('one already open at the look, or whose start is unknown, ends it from the start; one closed by then does not', () => {
+      expect(watch([], { lessons: [ONE, next(45)] })).toMatchObject({ standing: 'watch_ended', watchEnded: { at: at(45) }, decision: { label: 'improved_after' } });
+      expect(watch([], { lessons: [ONE, next(20)] })).toMatchObject({ standing: 'watch_ended', watchEnded: { at: at(40) } });
+      expect(watch([], { lessons: [ONE, next(20, { startedAt: null })] })).toMatchObject({ standing: 'watch_ended', watchEnded: { reason: 'OTHER_LESSON_START_UNKNOWN', at: null } });
+      expect(watch([], { lessons: [ONE, lesson('next', { start: 20, protocolId: 'protocol-2' })] }).standing).toBe('standing');
+    });
+
+    test('a session after it answers no follow-up', () => {
+      const result = watch(later(69, 0), { lessons: [ONE, next(65)], asOf: at(72) });
+      expect(week(result, 1).state).toBe('held');
+      expect(week(result, 4)).toMatchObject({ state: 'not_checked', answeredBy: null });
+      expect(week(result, 12).state).toBe('not_checked');
+      expect(result.stuck).toBe(false);
+    });
+  });
+
+  describe('call M: the follow-ups', () => {
+    test('due from its week, answered by the first coded session until the next is due, else missed; the last stays due', () => {
+      expect(watch([]).followUps.map(({ week: number, dueAt, state }) => [number, dueAt, state])).toEqual([
+        [1, at(47, 1), 'held'], [4, at(68, 1), 'not_due_yet'], [12, at(124, 1), 'not_due_yet'],
+      ]);
+      expect(week(watch([], { asOf: at(68, 1) }), 4).state).toBe('due');
+      expect(week(watch([], { asOf: at(124, 0.9) }), 4).state).toBe('due');
+      expect(watch([], { asOf: at(124, 1) }).followUps.map((each) => each.state)).toEqual(['held', 'missed', 'due']);
+      expect(week(watch([], { asOf: at(400) }), 12).state).toBe('due');
+      // The first in the window answers, and an earlier session does not.
+      const several = watch([...later(68, 0), ...later(69, 2), ...later(75, 0)], { asOf: at(80) });
+      expect(week(several, 4)).toMatchObject({ answeredBy: { sessionId: 'later-69', at: at(69) }, state: 'held' });
+    });
+
+    test('held means better than every baseline session, and not holding is not by itself a take-back', () => {
+      const result = watch(inOrder(69, [1, 0, 1, 1]), { asOf: at(70) });
+      expect(week(result, 4).state).toBe('not_held');
+      expect(result.standing).toBe('standing');
+    });
+
+    test('a baseline that reaches zero can say nothing', () => {
+      const made: Made = { start: 40, before: [...Array(12).fill(4), 0, ...Array(12).fill(4)] };
+      const all = readingsOf('one', made);
+      const result = watch([], { lessons: [lesson('one', made)], readings: [...all.pre, ...all.post] });
+      expect(week(result, 1)).toMatchObject({ state: 'cannot_tell', reasons: ['BASELINE_RANGE_REACHES_ZERO', 'TOO_FEW_SESSIONS_SINCE_LOOK'] });
+    });
+
+    test('all held is stuck; one missed is not', () => {
+      expect(watch([...later(69, 0), ...later(125, 0)], { asOf: at(126) }).stuck).toBe(true);
+      expect(watch(later(125, 0), { asOf: at(126) }).stuck).toBe(false);
+      expect(watch(later(69, 0), { asOf: at(126) }).stuck).toBe(false);
+      expect(watch([...later(54, 4), ...later(69, 0), ...later(125, 0)], { asOf: at(126) })).toMatchObject({ stuck: false, standing: 'taken_back' });
+    });
+
+    test('with no recorded end nothing is due, answered or stuck', () => {
+      const result = watch([...later(69, 0), ...later(125, 0)], { lessons: [{ ...ONE, endedAt: null }], asOf: at(126) });
+      expect(result.followUps).toEqual([1, 4, 12].map((number) => ({
+        week: number, dueAt: null, state: 'not_checked', answeredBy: null, effectRuleFails: null, reasons: ['LESSON_NOT_ENDED'],
+      })));
+      expect(result.stuck).toBe(false);
+    });
+  });
+
+  describe('call N: a re-check after 14 days with no recorded visit', () => {
+    const day = (number: number) => at(number).slice(0, 10);
+    const recheck = (visits: number[], asOfDay: number, readings: readonly BehaviourObservation[] = []) => (
+      watch(readings, { visitDays: visits.map(day), asOf: at(asOfDay, 2) }).recheck);
+
+    test('13 days is not due, 14 is, counted from the last visit or coded reading', () => {
+      // The last coded reading before the look is on day 50.
+      expect(recheck([], 63)).toEqual({ state: 'not_due', lastSeenOn: day(50) });
+      expect(recheck([], 64)).toEqual({ state: 'due', lastSeenOn: day(50) });
+      expect(recheck([58], 71)).toEqual({ state: 'not_due', lastSeenOn: day(58) });
+      expect(recheck([58], 72)).toEqual({ state: 'due', lastSeenOn: day(58) });
+    });
+
+    test('back at the gym it stays due until the behaviour is coded again', () => {
+      expect(recheck([70, 72], 73)).toMatchObject({ state: 'due', lastSeenOn: day(72) });
+      expect(recheck([70, 72], 75, later(74, 0))).toMatchObject({ state: 'not_due' });
+      expect(recheck([70], 71, later(70, 0))).toMatchObject({ state: 'not_due' });
+    });
+
+    test('attendance nobody read, or cannot be read, says so', () => {
+      for (const visitDays of [null, ['not a day']]) expect(watch([], { visitDays }).recheck).toEqual({ state: 'ATTENDANCE_NOT_GIVEN', lastSeenOn: null });
+    });
+  });
+
+  test('call C: an earlier lesson that relapsed still counts, and is named', () => {
+    const one = lesson('one', { start: 40 });
+    const two = lesson('two', { start: 60 });
+    const [first, second] = [readingsOf('one', { start: 40 }), readingsOf('two', { start: 60 })];
+    // Lesson two's baseline runs from day 50 to 58, every chance a fault: the relapse after lesson one's look on day 52.
+    const input = { executionId: 'two', lessons: [one, two], readings: [...first.pre, ...first.post, ...second.pre, ...second.post], asOf: at(73) };
+    const result = watch([], input);
+    expect(result).toMatchObject({ standing: 'standing', relapsed: ['one'], decision: { label: 'likely_worked' } });
+    const without = input.readings.filter((reading) => !/^two-pre-[2-4]/.test(reading.sessionId));
+    expect(watch([], { ...input, readings: without }).relapsed).toEqual([]);
+  });
+
+  test('it refuses what the label refuses, another athlete\'s reading, and a time before the look or that cannot be read', () => {
+    const ask = (over: Partial<Parameters<typeof watchLessonLabel>[0]>) => watchLessonLabel({
+      ...SCOPE, improvementDirection: 'decrease', policies, executionId: 'one', lessons: [ONE], asOf: at(60), readings: [...pre, ...post], visitDays: [], ...over,
+    });
+    expect(ask({ improvementDirection: 'increase' })).toEqual({ state: 'refused', reasons: ['BETTER_IS_NOT_LESS_OFTEN'] });
+    expect(ask({ readings: [{ ...pre[0], athleteId: 'athlete-2' }] })).toEqual({ state: 'refused', reasons: ['RECORD_OUT_OF_SCOPE'] });
+    for (const asOf of [at(51), 'not a time']) expect(ask({ asOf })).toEqual({ state: 'refused', reasons: ['TIME_NOT_AFTER_LOOK'] });
+  });
+
+  test('its answer names no coach and carries no note', () => {
+    expect(JSON.stringify(watch([...later(54, 4), ...later(69, 0)], { asOf: at(126) }))).not.toMatch(/coach-a|a private note/);
+  });
 });
