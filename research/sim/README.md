@@ -319,6 +319,8 @@ python -I research/sim/item8c.py report
 Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
 proposal; nothing is switched on here.
 
+The registered run was made on 2026-12-28: nothing proposed. `results/item8c/FINDINGS.md` says what it shows.
+
 ## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
 
 `ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
@@ -333,6 +335,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 ```
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+The registered run was made on 2026-12-28: `results/item8d/FINDINGS.md` says what it shows.
 
 ## Item 8e: can a gym's own records tell K?
 
@@ -350,6 +354,8 @@ python -I research/sim/item8e.py report
 
 Seeds, cells, the rule and the policies it covers are in `results/item8e/PREREGISTRATION.md`, finalised before the full
 exploration and the hold-out, after the pilot it discloses.
+
+The registered run was made on 2026-12-28: `moments` was picked and confirmed. `results/item8e/FINDINGS.md` says what it shows.
 
 **For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
 command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
