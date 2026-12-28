@@ -119,15 +119,15 @@ describe('what it says', () => {
 });
 
 describe('where it leads', () => {
-  it('is where the old page leads, and one more way to the store', async () => {
+  it('is where the old page leads, no more and no less', async () => {
     const old = links(await open('old'));
     cleanup();
     const page = await open('try');
     const now = links(page);
-    expect([...now].sort()).toEqual([...old, 'Equipment Store | /store'].sort());
+    expect([...now].sort()).toEqual([...old].sort());
     expect(now).toEqual([
       'Get in Touch | #interest-intake',
-      'Learn About Our Programs | #programs', 'Donate | #support', 'Log In | /login', 'Equipment Store | /store',
+      'Learn About Our Programs | #programs', 'Donate | #support', 'Log In | /login',
       ...Array<string>(8).fill('the form below | #interest-intake'),
       'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org', 'Privacy: interest form | /privacy',
       'Donate | https://donate.stripe.com/28E5kw6HV69t5AQaR8gQE00 | _blank | noopener noreferrer',
@@ -136,7 +136,7 @@ describe('where it leads', () => {
       'treasurer@punxsyprominence.org | mailto:treasurer@punxsyprominence.org', 'grants@punxsyprominence.org | mailto:grants@punxsyprominence.org',
       'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org',
       'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org',
-      'Equipment Store | /store', 'Privacy: interest form | /privacy', 'Donations, refunds and cancellations | /refund-policy', 'Log In | /login',
+      'Gear Store | /store', 'Privacy: interest form | /privacy', 'Donations, refunds and cancellations | /refund-policy', 'Log In | /login',
     ]);
     // The code beside each donation button opens what the button opens.
     const codes = [...page.querySelectorAll<SVGSVGElement>('#support svg')];
@@ -220,6 +220,52 @@ describe('the form in the window', () => {
     await send();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The connection dropped and this was not sent. Try again, or just come by: 220 N Jefferson St, Punxsutawney, PA 15767.'));
     expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+describe('the gear store', () => {
+  const item = (name: string, over: Partial<PublicGearProduct> = {}): PublicGearProduct => ({
+    product_id: name, name, brand: 'Ridge', description: '', category: 'Gloves and wraps', retail_price_cents: 3500, availability: 'in_stock', checkout_url: 'https://www.ridge.example/buy', ...over,
+  });
+  afterEach(() => { mockGear = []; });
+
+  it('is not on the page, nor a door to it, while nothing is for sale', async () => {
+    const page = await open('try');
+    expect(page.querySelector('#shop')).toBeNull();
+    expect(page.querySelector('a[href="#shop"]')).toBeNull();
+    // The store itself is still one link away, at the foot.
+    expect(page.querySelector('footer a[href="/store"]')).toHaveTextContent('Gear Store');
+  });
+
+  it('hangs things by what a person came for, the newcomer\'s first, each with its company and where Buy goes', async () => {
+    mockGear = [
+      item('Our team shop', { category: 'Shirts', brand: 'Loom', retail_price_cents: 0, checkout_url: 'https://loom.example/ppbf' }),
+      item('Gloves'), item('First kit', { category: 'start here', brand: '', checkout_url: 'https://buy.stripe.com/x' }),
+      item('Shirt', { category: 'Shirts', brand: 'Loom', availability: 'order_only' }), item('Bell', { category: 'general', checkout_url: '' }),
+    ];
+    const page = await open('try');
+    expect(page.querySelector('a[href="#shop"]')).toHaveTextContent('Gear Store');
+    const shop = page.querySelector('#shop') as HTMLElement;
+    expect([...shop.querySelectorAll('.rail')].map((rail) => [rail.querySelector('h3')?.textContent, ...[...rail.querySelectorAll('li')].map((one) => flat([...one.children].map((part) => part.textContent).join(' ')))])).toEqual([
+      ['start here', 'First kit $35.00 In stock Buy: First kit'],
+      ['Gloves and wraps', 'Gloves By Ridge $35.00 In stock Buy at ridge.example: Gloves'],
+      ['Shirts', 'Shirt By Loom $35.00 To order Buy at ridge.example: Shirt', 'Our team shop By Loom Prices are in their store Shop at loom.example: Our team shop'],
+      ['More gear', 'Bell By Ridge $35.00 In stock Not sold online. Ask at the gym.'],
+    ]);
+    expect(shop.querySelector('a[href="/store/punxsy_prominence"]')).toHaveTextContent('Open the store');
+    expect(shop).toHaveTextContent("You pay on the seller's own checkout page.");
+    expect([...shop.querySelectorAll('li a')].map((one) => [one.getAttribute('target'), one.getAttribute('rel')].join(' '))).toEqual(Array(4).fill('_blank noopener noreferrer'));
+    // It asks for money apart from the donation sheet.
+    expect(shop.compareDocumentPosition(page.querySelector('#interest-intake') as HTMLElement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('shows six, whole shelves first, and says there is more', async () => {
+    mockGear = [...Array(7)].map((_, i) => item(`Thing ${i}`, { category: i === 6 ? 'Start here' : 'Gloves' }));
+    const page = await open('try');
+    const names = [...page.querySelectorAll('#shop h4')].map((one) => one.textContent);
+    expect(names).toHaveLength(6);
+    expect(names[0]).toBe('Thing 6');
+    expect(page.querySelector('#shop')).toHaveTextContent('See more in the store');
   });
 });
 

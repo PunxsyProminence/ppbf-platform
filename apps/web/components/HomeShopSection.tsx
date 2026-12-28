@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
-import { GEAR_AVAILABILITY_LABEL, canBuyOnline, formatGearPrice, noBuyLine } from '@/src/shared/publicGear';
+import { GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine } from '@/src/shared/publicGear';
 
 /** Two rows on a computer. The rest are one tap away in the shop. */
 const SHOWN = 6;
@@ -28,14 +28,13 @@ export default function HomeShopSection({
       className="mx-auto w-full max-w-[1000px] px-[var(--s5)] py-[var(--s7)] lg:px-[var(--s6)]"
     >
       <h2 id="shop-heading" className="t-command" style={{ fontSize: 'var(--t-xl)' }}>
-        Equipment Store
+        Gear Store
       </h2>
       <p className="t-body mt-[var(--s3)] max-w-[68ch]">
-        Every purchase supports the gym. Checkout is handled by our payment provider &mdash; your card details are
-        never entered on this site.
+        {GEAR_INTRO}
       </p>
       <ul className="mt-[var(--s6)] grid list-none gap-[var(--s4)] p-0 sm:grid-cols-2 lg:grid-cols-3">
-        {products.slice(0, SHOWN).map((product) => (
+        {gearShelves(products).flatMap((shelf) => shelf.items).slice(0, SHOWN).map((product) => (
           <li
             key={product.product_id}
             className="mat-paper flex flex-col rounded-[var(--r-md)] border border-[color:rgb(var(--brass-800-rgb)_/_0.34)] p-[var(--s5)]"
@@ -44,21 +43,21 @@ export default function HomeShopSection({
             <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
               {product.name}
             </h3>
-            <p className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-lg)' }}>
-              {formatGearPrice(product.retail_price_cents)}
+            <p className={isWholeStore(product) ? 't-body mt-[var(--s3)]' : 't-command mt-[var(--s3)]'} style={isWholeStore(product) ? undefined : { fontSize: 'var(--t-lg)' }}>
+              {gearPriceLine(product)}
             </p>
-            <p className="t-body">{GEAR_AVAILABILITY_LABEL[product.availability]}</p>
+            {stockLine(product) ? <p className="t-body">{stockLine(product)}</p> : null}
             <div className="mt-auto pt-[var(--s4)]">
               {canBuyOnline(product) ? (
                 <a
                   href={product.checkout_url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  // Starts with the visible word, so a voice command for "Buy" still finds it.
-                  aria-label={`Buy ${product.name}`}
-                  className="btn text-sm sm:text-base"
+                  // Starts with the visible words, so a voice command for them still finds it.
+                  aria-label={`${buyWords(product)}: ${product.name}`}
+                  className="btn min-w-0 max-w-full text-sm [overflow-wrap:anywhere] sm:text-base"
                 >
-                  Buy
+                  {buyWords(product)}
                 </a>
               ) : (
                 <p className="t-body">{noBuyLine(product)}</p>

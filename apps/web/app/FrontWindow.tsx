@@ -1,5 +1,8 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+
+import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
+import { GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine } from '@/src/shared/publicGear';
 
 import s from './FrontWindow.module.css';
 
@@ -26,6 +29,8 @@ export interface FrontWindowProps {
   readonly technology: ReactNode;
   readonly registry: ReactNode;
   readonly giving: ReactNode;
+  /** What the gym has for sale, and the store it is in. Null while there is nothing: no shelf, and no door to one. */
+  readonly shop: { readonly products: readonly PublicGearProduct[]; readonly href: string } | null;
   readonly smallPrint: ReactNode;
 }
 
@@ -42,6 +47,43 @@ function Cards({ of, className }: { readonly of: readonly Worded[]; readonly cla
         </article>
       ))}
     </div>
+  );
+}
+
+/** What fits in the window. The rest is one press away, in the store. */
+const IN_THE_WINDOW = 6;
+
+/** The shop's rail: a price tag on a string for each thing, under the name of what a person came for. */
+function Shop({ products, href }: NonNullable<FrontWindowProps['shop']>) {
+  const shelves = gearShelves(products);
+  // Whole shelves in order, so "Start here" is never the one cut off.
+  const shown = new Set(shelves.flatMap((shelf) => shelf.items).slice(0, IN_THE_WINDOW));
+  return (
+    <section id="shop" className={s.shop} data-own aria-labelledby="shop-heading">
+      <h2 id="shop-heading">Gear Store</h2>
+      <p>{GEAR_INTRO}</p>
+      <div className={s.rails}>
+        {shelves.map((shelf) => ({ ...shelf, items: shelf.items.filter((item) => shown.has(item)) })).filter((shelf) => shelf.items.length > 0).map((shelf) => (
+          <div key={shelf.name} className={s.rail} style={{ '--n': Math.min(shelf.items.length, 3) } as CSSProperties}>
+            <h3>{shelf.name}</h3>
+            <ul>
+              {shelf.items.map((item) => (
+                <li key={item.product_id} data-paper>
+                  <h4>{item.name}</h4>
+                  {item.brand ? <p>By {item.brand}</p> : null}
+                  <p className={isWholeStore(item) ? undefined : s.price}>{gearPriceLine(item)}</p>
+                  <p className={s.stock}>{stockLine(item)}</p>
+                  {canBuyOnline(item)
+                    ? <a href={item.checkout_url} target="_blank" rel="noopener noreferrer" className={s.buy}>{buyWords(item)}<span className="sr-only">: {item.name}</span></a>
+                    : <p>{noBuyLine(item)}</p>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <Link href={href} className={s.shopDoor}>{products.length > IN_THE_WINDOW ? 'See more in the store' : 'Open the store'}</Link>
+    </section>
   );
 }
 
@@ -70,8 +112,8 @@ export default function FrontWindow(page: FrontWindowProps) {
               <div className={s.doors}>
                 <a href="#programs">Learn About Our Programs</a>
                 <a href="#support">Donate</a>
+                {page.shop ? <a href="#shop">Gear Store</a> : null}
                 <Link href="/login">Log In</Link>
-                <Link href="/store">Equipment Store</Link>
               </div>
               <p>{page.statement}</p>
             </div>
@@ -103,6 +145,9 @@ export default function FrontWindow(page: FrontWindowProps) {
           </section>
         </div>
 
+        {/* Away from the donation sheet, so neither asks over the other. */}
+        {page.shop ? <Shop {...page.shop} /> : null}
+
         <section id="interest-intake" className={s.intake} data-paper aria-labelledby="interest-heading">
           <div>
             <h2 id="interest-heading">Get in Touch</h2>
@@ -133,20 +178,21 @@ export default function FrontWindow(page: FrontWindowProps) {
         </div>
 
         <div className={s.pair}>
-          <section id="support" className={s.giving} data-paper aria-labelledby="support-heading">
-            <h2 id="support-heading">Support {page.shortName}</h2>
-            {page.giving}
-          </section>
+          <div className={s.stack}>
+            <section id="support" className={s.giving} data-paper aria-labelledby="support-heading">
+              <h2 id="support-heading">Support {page.shortName}</h2>
+              {page.giving}
+            </section>
+            <section id="technology" className={s.wall} aria-labelledby="technology-heading">
+              <h2 id="technology-heading">Technology Supporting Development</h2>
+              <p>{page.technology}</p>
+            </section>
+          </div>
           <section id="about" className={s.registry} data-paper aria-labelledby="about-heading">
             <h2 id="about-heading">Nonprofit &amp; Leadership</h2>
             <dl>{page.registry}</dl>
           </section>
         </div>
-
-        <section id="technology" className={s.wall} aria-labelledby="technology-heading">
-          <h2 id="technology-heading">Technology Supporting Development</h2>
-          <p>{page.technology}</p>
-        </section>
 
         <footer className={s.foot}>{page.smallPrint}</footer>
       </div>

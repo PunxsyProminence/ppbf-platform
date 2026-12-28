@@ -5,7 +5,7 @@ import Link from 'next/link';
 
 import { apiBase } from '@/lib/apiBase';
 import {
-  GEAR_AVAILABILITY_LABEL, canBuyOnline, formatGearPrice, noBuyLine, type GearAvailability,
+  GEAR_INTRO, buyWords, canBuyOnline, gearPriceLine, gearShelves, isWholeStore, noBuyLine, stockLine, type GearAvailability,
 } from '@/src/shared/publicGear';
 
 /**
@@ -51,7 +51,7 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
   const [errorMessage, setErrorMessage] = useState('');
   // The gym's name, from the public list of shops (app scrub FAM-22; AS-9
   // Q12 = A, no server change). Until it answers, or if it cannot, the
-  // heading says "Equipment" and names no gym.
+  // heading says "Gear Store" and names no gym.
   const [gymName, setGymName] = useState('');
 
   useEffect(() => {
@@ -91,7 +91,7 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
         const name = payload.stores?.find((store) => store.organization_id === organizationId)?.organization_name?.trim();
         if (live && name) setGymName(name);
       } catch {
-        // The heading stays "Equipment"; the products read is the page.
+        // The heading stays "Gear Store"; the products read is the page.
       }
     })();
     return () => {
@@ -110,11 +110,10 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
         </Link>
 
         <h1 className="mt-2 font-display text-3xl font-black tracking-tight">
-          {gymName ? `${gymName} Equipment` : 'Equipment'}
+          {gymName ? `${gymName} Gear Store` : 'Gear Store'}
         </h1>
         <p className="mt-2 text-sm leading-6 text-[var(--gray-dark)]">
-          Every purchase supports the gym. Checkout is handled by our payment provider &mdash; your
-          card details are never entered on this site.
+          {GEAR_INTRO}
         </p>
 
         {/* Not blank while the read is out (app scrub FAM-22). */}
@@ -136,57 +135,57 @@ export default function GymStorePage({ params }: { params: Promise<{ organizatio
           </p>
         ) : null}
 
-        <ul className="mt-6 grid gap-4 sm:grid-cols-2">
-          {products.map((product) => {
-            return (
-              <li
-                key={product.product_id}
-                className="flex flex-col border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4"
-              >
-                <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
-                  {product.category}
-                </p>
-                {product.brand ? (
-                  <p className="mt-1 text-[11px] font-mono uppercase tracking-[0.12em] text-[color:var(--brass-800)]">
-                    {product.brand}
-                  </p>
-                ) : null}
-                <h2 className="mt-1 font-display text-lg font-black tracking-tight">{product.name}</h2>
-                {product.description ? (
-                  <p className="mt-2 text-sm leading-6 text-[var(--gray-dark)]">{product.description}</p>
-                ) : null}
+        {gearShelves(products).map((shelf) => (
+          <section key={shelf.name} aria-label={shelf.name} className="mt-8">
+            <h2 className="font-display text-2xl font-black tracking-tight">{shelf.name}</h2>
+            <ul className="mt-3 grid gap-4 sm:grid-cols-2">
+              {shelf.items.map((product) => {
+                return (
+                  <li
+                    key={product.product_id}
+                    className="flex flex-col border-2 border-[var(--black)] bg-[var(--canvas-tan-light)] p-4"
+                  >
+                    {product.brand ? (
+                      <p className="mt-1 text-[11px] font-mono uppercase tracking-[0.12em] text-[color:var(--brass-800)]">
+                        {product.brand}
+                      </p>
+                    ) : null}
+                    <h3 className="mt-1 font-display text-lg font-black tracking-tight">{product.name}</h3>
+                    {product.description ? (
+                      <p className="mt-2 text-sm leading-6 text-[var(--gray-dark)]">{product.description}</p>
+                    ) : null}
 
-                <p className="mt-3 font-display text-2xl font-black">
-                  {formatGearPrice(product.retail_price_cents)}
-                </p>
-                <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">
-                  {GEAR_AVAILABILITY_LABEL[product.availability]}
-                </p>
+                    <p className={isWholeStore(product) ? 'mt-3 text-sm' : 'mt-3 font-display text-2xl font-black'}>
+                      {gearPriceLine(product)}
+                    </p>
+                    {stockLine(product) ? <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[var(--gray-dark)]">{stockLine(product)}</p> : null}
 
-                <div className="mt-auto pt-4">
-                  {canBuyOnline(product) ? (
-                    <a
-                      href={product.checkout_url}
-                      // Opens the processor's own hosted checkout. noopener is
-                      // not optional on a target=_blank link: without it the
-                      // opened page can reach back through window.opener.
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[44px] w-full items-center justify-center border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 text-xs font-black uppercase tracking-[0.12em] text-[var(--white)]"
-                    >
-                      Buy
-                    </a>
-                  ) : (
-                    /* FAM-21 (lane U1): a line of text, not a button. It was drawn
-                       as a 44px bordered plate beside real Buy buttons, so it
-                       read as a control that did nothing when tapped. */
-                    <p className="text-center text-sm text-[var(--gray-dark)]">{noBuyLine(product)}</p>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    <div className="mt-auto pt-4">
+                      {canBuyOnline(product) ? (
+                        <a
+                          href={product.checkout_url}
+                          // Opens the processor's own hosted checkout. noopener is
+                          // not optional on a target=_blank link: without it the
+                          // opened page can reach back through window.opener.
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] w-full min-w-0 items-center justify-center border-2 border-[var(--black)] bg-[color:var(--brass-800)] px-4 py-2 text-center text-xs [overflow-wrap:anywhere] font-black uppercase tracking-[0.12em] text-[var(--white)]"
+                        >
+                          {buyWords(product)}<span className="sr-only">: {product.name}</span>
+                        </a>
+                      ) : (
+                        /* FAM-21 (lane U1): a line of text, not a button. It was drawn
+                           as a 44px bordered plate beside real Buy buttons, so it
+                           read as a control that did nothing when tapped. */
+                        <p className="text-center text-sm text-[var(--gray-dark)]">{noBuyLine(product)}</p>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
       </div>
     </main>
   );
