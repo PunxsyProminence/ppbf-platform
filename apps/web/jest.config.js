@@ -19,6 +19,9 @@ module.exports = {
   // dependency and no "@/" alias, so they need no additional mapping here.
   roots: ['<rootDir>', '<rootDir>/../../packages'],
   moduleNameMapper: {
+    // Stylesheets: a CSS Module (app/coach/drills/DrillCabinet.module.css) and the ones app/layout.tsx
+    // imports for their effect. Before "@/", so an "@/....css" import finds it too.
+    '\\.css$': '<rootDir>/src/testing/cssModuleStub.js',
     // Must mirror tsconfig.json's "paths", which resolves "@/*" against
     // ./src/* before ./*. Mapping only to the root meant any module importing
     // "@/lib/..." (which lives at src/lib) was resolvable by tsc and the Next

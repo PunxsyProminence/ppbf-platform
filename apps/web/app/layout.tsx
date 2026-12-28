@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
+import "./house-look.css";
 import GlobalRoleHeader from "@/components/GlobalRoleHeader";
 import JobBar from "@/components/JobBar";
 import PlateVariantGround from "@/components/PlateVariantGround";
+import { HOUSE_LOOK_SCRIPT } from "@/components/look/houseLookScript";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
 import {
@@ -101,9 +103,12 @@ export default async function RootLayout({
        faces never reached the screen. */
     <html
       lang="en"
+      /* The script below may add data-look before React takes the page over. */
+      suppressHydrationWarning
       className={`${tacticalDisplay.variable} ${tacticalBody.variable} ${geistMono.variable}`}
     >
       <body className="antialiased">
+        <script dangerouslySetInnerHTML={{ __html: HOUSE_LOOK_SCRIPT }} />
         <ThemeProvider>
           {/* The route-derived plate variant is marked here and nowhere else.
               78 surfaces paint a room class of their own and 73 of those are
