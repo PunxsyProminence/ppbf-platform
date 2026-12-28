@@ -40,8 +40,9 @@ export interface LessonForLabel {
   readonly look: {
     readonly evaluation: AthleteLessonEvaluation;
     /**
-     * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 days back from the last
-     * session before the lesson, whether or not that one counts, so a change in who counts never moves it).
+     * The start of the baseline window the look was given (SHADOW_LESSON_BAR_V2.md section 9: 84 gym days back from the last
+     * session before the lesson, whether or not that one counts, so a change in who counts never moves it). It is the
+     * `baselineFrom` the calibration is judged with too (patterns/lessonCalibration.ts).
      */
     readonly baselineFrom: string;
     /**
@@ -276,7 +277,7 @@ export interface LessonTakeBack {
   readonly week: number | null;
   readonly at: string;
   readonly sessionId: string;
-  /** Every reading of the whole sessions up to its own: and whether it counted when first named. */
+  /** Every reading from the baseline window on, of the whole sessions up to its own, and whether it counted when first named. */
   readonly restedOn: readonly { readonly observationId: string; readonly sessionId: string; readonly counted: boolean }[];
 }
 
@@ -314,7 +315,7 @@ const takeBackOf = ({ rule, week, at, sessionId }: Omit<LessonTakeBack, 'restedO
  */
 export function watchLessonLabel(input: LessonLabelInput & {
   readonly asOf: string;
-  /** This athlete's readings of the behaviour, whole: from before the earliest lesson behind the label up to `asOf`, whether or not they count. */
+  /** Every reading of this athlete's of the behaviour up to `asOf`, whether or not it counts, those before any `baselineFrom` included. */
   readonly readings: readonly BehaviourObservation[];
   /**
    * For each lesson behind the label, by execution id, the readings that count (lessonCalibration.ts, verdict `counting`,
@@ -339,13 +340,18 @@ export function watchLessonLabel(input: LessonLabelInput & {
   if (!input.readings.every((reading) => sameScope(input, reading))) return refuse('RECORD_OUT_OF_SCOPE');
   const now = timeOf(asOf);
   if (Number.isNaN(now) || now < timeOf(decision.lookedAt)) return refuse('TIME_NOT_AFTER_LOOK');
+  // Stored rows, so nothing about their shape is taken on trust. Array.from, because a gap in a list is skipped otherwise.
+  const text = (value: unknown): boolean => typeof value === 'string' && value !== '';
   const unreadable = (each: LessonTakeBack): boolean => (
-    !Array.isArray(each.restedOn) || each.restedOn.length === 0 || each.restedOn.some((one) => typeof one?.counted !== 'boolean') || Number.isNaN(Date.parse(each.at))
-    || (each.rule === 'FAULTS_IN_A_ROW' ? each.week !== null : !Number.isFinite(each.week))
+    !text(each?.sessionId) || !text(each.at) || Number.isNaN(Date.parse(each.at))
+    || !(each.rule === 'FAULTS_IN_A_ROW' ? each.week === null : each.rule === 'EFFECT_RULE_FAILS' && Number.isFinite(each.week))
+    || !Array.isArray(each.restedOn) || each.restedOn.length === 0
+    || Array.from(each.restedOn).some((one) => !text(one?.observationId) || !text(one.sessionId) || typeof one.counted !== 'boolean')
   );
-  if ([decision, ...decision.behind].some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some(unreadable))) {
-    return refuse('SAVED_TAKE_BACK_UNREADABLE');
-  }
+  if ([decision, ...decision.behind].some(({ executionId }) => {
+    const saved = input.savedTakeBacks.get(executionId) ?? [];
+    return !Array.isArray(saved) || Array.from(saved).some(unreadable);
+  })) return refuse('SAVED_TAKE_BACK_UNREADABLE');
   if (decision.label === null) {
     return Object.freeze({
       state: 'watched' as const, standing: 'no_label' as const, decision, takenBack: Object.freeze([]), watchEnded: null,
@@ -409,11 +415,12 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const baseline = episodes.filter((episode) => !outsideBaseline.has(episode.sessionId));
     const best = bestBaselineRate(baseline);
 
-    /** What a take-back found then names: every reading of the whole sessions up to it, those before the baseline's first included. */
+    // A reading from before the window has no verdict yet (patterns/lessonCalibration.ts), so none is saved for it.
+    const judged = admitted.filter((reading) => at(reading) >= from);
+    /** What a take-back found then names: the judged readings of the whole sessions up to it. */
     const span = (when: string): LessonTakeBack['restedOn'] => {
-      const upTo = Date.parse(when);
-      const ids = new Set(admitted.filter((reading) => at(reading) <= upTo).map((reading) => reading.sessionId));
-      return [...verdicts.values()].filter((each) => ids.has(each.sessionId));
+      const ids = new Set(judged.filter((reading) => at(reading) <= Date.parse(when)).map((reading) => reading.sessionId));
+      return judged.filter((reading) => ids.has(reading.sessionId)).map((reading) => verdicts.get(reading.observationId)!);
     };
 
     /** The watch, with the sessions that are another lesson's left out. */
@@ -494,17 +501,20 @@ export function watchLessonLabel(input: LessonLabelInput & {
     // A saved one keeps what it named, and takes in what its sessions hold since, whether or not it still holds.
     const grown = given.map((each) => {
       const sessionIds = new Set(each.restedOn.map(({ sessionId }) => sessionId));
-      const now = new Map([...span(each.at), ...[...verdicts.values()].filter(({ sessionId }) => sessionIds.has(sessionId))]
+      const now = new Map([...span(each.at), ...judged.filter(({ sessionId }) => sessionIds.has(sessionId)).map(({ observationId }) => verdicts.get(observationId)!)]
         .map((one) => [one.observationId, one]));
       return takeBackOf(each, [...each.restedOn.filter(({ observationId }) => !now.has(observationId)), ...now.values()]);
     });
     // A follow-up that another session answers now is saved again, so that session's readings are named too.
     const saved = [...grown, ...takenBack.filter((one) => !given.some((each) => isIt(each, one) && one.sessionId === each.sessionId))].sort(byTime);
-    return { until, sinceLook, followUps, takenBack, saved };
+    return { until, sinceLook, followUps, takenBack, saved, hasBaseline: baseline.length > 0 };
   };
 
   const byId = (executionId: string): LessonForLabel => lessons.find((each) => each.executionId === executionId)!;
-  const own = watch(byId(decision.executionId));
+  const watched = new Map(decision.behind.map(({ executionId }) => [executionId, watch(byId(executionId))]));
+  // Every session left in the window was named as not counting: no range is left either, and nothing could take the label back.
+  if ([...watched.values()].some((each) => !each.hasBaseline)) return refuse('LOOK_READINGS_NOT_COUNTED');
+  const own = watched.get(decision.executionId)!;
   const standing = own.takenBack.length > 0 ? 'taken_back' as const : own.until <= now ? 'watch_ended' as const : 'standing' as const;
 
   /** Call N. A day with a coded reading counts as a visit: the athlete was there. */
@@ -536,7 +546,7 @@ export function watchLessonLabel(input: LessonLabelInput & {
     followUps: Object.freeze(own.followUps),
     stuck: own.followUps.length > 0 && own.takenBack.length === 0 && own.followUps.every((followUp) => followUp.state === 'held'),
     relapsed: Object.freeze(decision.behind.map((each) => each.executionId)
-      .filter((executionId) => executionId !== decision.executionId && watch(byId(executionId)).takenBack.length > 0)),
+      .filter((executionId) => executionId !== decision.executionId && watched.get(executionId)!.takenBack.length > 0)),
     recheck: standing === 'standing' ? recheck() : null,
   });
 }
