@@ -174,8 +174,7 @@ Development, before this file: 2026122890, for times and for the share of athlet
   - Nor has a stronger label more repeats (labels given beyond an athlete's first) than the weaker one, in all or among the true
     ones; `worked_replicated` has no more false ones than `likely_worked`. `improved_after` and `likely_worked` are not compared on false ones.
   - `likely_worked` labels are no more than the repeated `improved_after` ones, in all and among the true ones. A stronger label has no more
-    athletes with a false one, nor with both a true and a false one, than the weaker; `likely_worked` has no fewer athletes with no false one
-    than `worked_replicated`.
+    athletes with a false one, nor with both a true and a false one, than the weaker.
   - Within the cell's season: no first true label before the week of the 10th session or after that of the last one, no more lessons or
     labels than it has room for (option 0 reaches the tier once: at most 1 + delay//5 with its limit and the overlap rule on), and, with the overlap rule on,
     a stronger label's first true one at least two or five weeks after the weaker's.

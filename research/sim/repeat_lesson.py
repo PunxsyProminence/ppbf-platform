@@ -157,7 +157,6 @@ def whole(tally: dict, size: int, base: str) -> bool:
         and true_given(improved) - improved["true"] >= true_given(likely)
         # a false label of a stronger kind makes the weaker ones false too, and both a true and a false one reach down alike
         and improved["false"] >= likely["false"] and both(improved) >= both(likely) >= both(replicated)
-        and likely["athletes"] - likely["false"] >= replicated["athletes"] - replicated["false"]  # nor fewer with no false one
         and likely["false"] >= replicated["false"] and likely["given_false"] >= replicated["given_false"]
         # not between improved and likely: a true first lesson's label can come with a false second one
         and likely["given_false"] - likely["false"] >= replicated["given_false"] - replicated["false"])

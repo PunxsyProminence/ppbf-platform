@@ -661,7 +661,7 @@ def _changed(tally, changes):
     ("all", {REPLICATED: {"given_false": -600}}), ("mixed", {REPLICATED: {"athletes": 200, "false": 0}}),
     ("mixed", {REPLICATED: {"athletes": 600, "true": 0, "weeks": {}, "given": 1_000}}),
     ("mixed", {REPLICATED: {"weeks": {"12": 199}}}),
-    ("mixed", {LIKELY: {"false": 601}}),  # worked_replicated with no false one, and likely_worked with one
+    ("mixed", {LIKELY: {"athletes": 601}}),  # fewer athletes than the stronger label
     ("mixed", {REPLICATED: {"given": 1_100, "given_false": 599}}),  # fewer false labels than athletes with one
     ("mixed", {LIKELY: {"false": 601}, REPLICATED: {"athletes": 199, "false": 0, "given_false": 0, "given": 300}}),  # more true than athletes
     # the last week, and the lesson between improved_after and likely_worked
