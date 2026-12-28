@@ -36,7 +36,7 @@ export type RoomLook = 'old' | 'new';
 export const LOOK_FOR_EVERYBODY = {
   house: 'new',
   drills: 'new',
-  coachHome: 'old',
+  coachHome: 'new',
   classTimer: 'old',
   athleteCorner: 'old',
   checkIn: 'old',

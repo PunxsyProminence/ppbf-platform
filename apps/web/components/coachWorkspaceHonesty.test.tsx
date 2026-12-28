@@ -10,6 +10,9 @@ import { armOnly, pressArmed } from '@/src/testing/pressArmed';
 import type { AnnouncementItem } from './AnnouncementBanner';
 import CoachWorkspace from './CoachWorkspace';
 import { BUILDING } from './buildingMap';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 // The floor view at the top of the dashboard repeats names and reports that
 // the panels below also show, which would make every query here ambiguous. It
@@ -395,6 +398,7 @@ describe('the hub does not deny a capability the platform has', () => {
   });
 
   test('a session in progress is shown with the server\'s own clock, not a local count', async () => {
+    wearTheOldLook();
     await renderWorkspace({ liveRun: () => jsonResponse({ run: liveRunRow() }) });
 
     // 1530s from the server -> 25m 30s. The component must never derive this
@@ -513,6 +517,7 @@ describe('the "class scheduled today" fixture is scheduled today, at every hour'
 
 describe("today's schedule comes from the scheduler, and a failed read is not an empty evening", () => {
   test("a class scheduled today is named with its real title and time", async () => {
+    wearTheOldLook();
     await renderWorkspace({ scheduler: () => jsonResponse({ ok: true, classes: [classToday()] }) });
 
     expect(screen.queryByText('Foundations Boxing')).not.toBeNull();
@@ -551,6 +556,7 @@ describe("today's schedule comes from the scheduler, and a failed read is not an
   // The coach reads whose it is and when, as on the Schedule page, from the coaching requests and
   // the roster the page already reads. No new reader.
   test('a private session today reads "Private session: <athlete>, <time>"; a group class keeps its title', async () => {
+    wearTheOldLook();
     const privateToday = classToday({ class_id: 'class-private', title: 'Private session', coaching_request_id: 'req-1' });
     await renderWorkspace({
       athletesList: () => jsonResponse({ items: [{ athlete_id: 'ath_private', full_name: 'Private Athlete' }] }),
@@ -568,6 +574,7 @@ describe("today's schedule comes from the scheduler, and a failed read is not an
   });
 
   test('a private session whose athlete is not on the roster never shows an id', async () => {
+    wearTheOldLook();
     const privateToday = classToday({ class_id: 'class-private', title: 'Private session', coaching_request_id: 'req-1' });
     await renderWorkspace({
       scheduler: () => jsonResponse({
@@ -583,6 +590,7 @@ describe("today's schedule comes from the scheduler, and a failed read is not an
   });
 
   test('a failed schedule read never renders as "nothing is on tonight"', async () => {
+    wearTheOldLook();
     await renderWorkspace({ scheduler: () => jsonResponse({}, { ok: false, status: 500 }) });
 
     expect(screen.queryByText(/schedule could not be loaded/i)).not.toBeNull();
@@ -2104,6 +2112,7 @@ describe('authored announcements on the coach workspace', () => {
   });
 
   test('a failed announcements read leaves the rest of the workspace working', async () => {
+    wearTheOldLook();
     await renderWorkspace({
       announcements: async () => {
         throw new Error('announcements offline');
@@ -2303,6 +2312,7 @@ describe('roster readiness comes from the board feed, honestly', () => {
   // Was "reads as no signal": "No fresh readiness check-ins" is still a claim a
   // failed read cannot support (Lane 14, batch 3), so the tile says it failed.
   test('a failed feed reads as could-not-be-read, never as zero flags or no check-ins', async () => {
+    wearTheOldLook();
     await renderWorkspace({
       athletesList: threeAthletes,
       readinessBoard: () => jsonResponse({}, { ok: false, status: 500 }),
@@ -2951,6 +2961,7 @@ describe('the roster shows today\'s marks, and says which ones it does not have'
   });
 
   test('an athlete nobody has marked reads "No mark yet", never "Absent"', async () => {
+    wearTheOldLook();
     /* THE ONE THAT MATTERS MOST. Before the register is taken every athlete
        is in this state. Rendering it as Absent would report a child missed
        training because a coach had not got to the tablet yet. */
@@ -2969,6 +2980,7 @@ describe('the roster shows today\'s marks, and says which ones it does not have'
   });
 
   test('a register that could not be read says so, for everyone', async () => {
+    wearTheOldLook();
     await renderWorkspace({
       athletesList: roster,
       attendanceToday: () => jsonResponse({}, { ok: false, status: 503 }),
@@ -2982,6 +2994,7 @@ describe('the roster shows today\'s marks, and says which ones it does not have'
   });
 
   test('a failed register does not take the roster down with it', async () => {
+    wearTheOldLook();
     // The reason this is a separate read from the athlete list at all: the
     // names are the more important half and must survive.
     await renderWorkspace({
@@ -2994,6 +3007,7 @@ describe('the roster shows today\'s marks, and says which ones it does not have'
   });
 
   test('a genuinely absent athlete is still shown as absent', async () => {
+    wearTheOldLook();
     /* The other direction. A feed that rendered everything as "No mark yet"
        would satisfy every test above while telling a coach nothing -- a
        recorded absence is a real mark and must survive. */
@@ -3040,6 +3054,7 @@ describe('an athlete the register did not cover is not an athlete with no mark',
   });
 
   test('an athlete outside the covered set reads "Not your athlete", never "No mark yet"', async () => {
+    wearTheOldLook();
     await renderWorkspace({
       athletesList: wholeOrgRoster,
       attendanceToday: () => jsonResponse({
@@ -3057,6 +3072,7 @@ describe('an athlete the register did not cover is not an athlete with no mark',
   });
 
   test('a covered athlete with no mark still reads "No mark yet"', async () => {
+    wearTheOldLook();
     /* The other direction. A build that rendered everything unmarked as
        "Not your athlete" would satisfy the test above while telling a coach
        their own athletes are somebody else's. */
@@ -3075,6 +3091,7 @@ describe('an athlete the register did not cover is not an athlete with no mark',
   });
 
   test('a failed register still covers everyone, uncovered athletes included', async () => {
+    wearTheOldLook();
     // The read failed, so nothing on this column rests on anything -- the
     // covered/uncovered distinction is not knowable either.
     await renderWorkspace({

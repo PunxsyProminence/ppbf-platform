@@ -10,6 +10,9 @@ import type { ReactNode } from 'react';
 import { act, render, screen } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 const floorProps: Array<{ athletes: ReadonlyArray<{ id: string; unvalidatedReading?: boolean }> }> = [];
 
@@ -64,6 +67,7 @@ function marked(): boolean | undefined {
 
 describe('READYTILE-1 failed readiness refresh', () => {
   test('READYTILE-1 a failed re-read shows Unavailable, never 0 alerts, and clears the stale mark; a good read restores it', async () => {
+    wearTheOldLook();
     let mode: 'good' | 'fail' = 'good';
     global.fetch = jest.fn(async (input: unknown) => {
       const url = String(input);

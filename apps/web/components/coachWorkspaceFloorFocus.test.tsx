@@ -13,6 +13,9 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { pressArmed } from '@/src/testing/pressArmed';
 
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): Response {
   return {
@@ -234,6 +237,7 @@ describe('the coach home reads the pain feed on a timer (REREAD-1)', () => {
 });
 
 test('an unvalidated GREEN reading shows as "Not validated" on the floor, never as a band', async () => {
+    wearTheOldLook();
   await renderWorkspace({
     athletesList: roster,
     readinessBoard: () => jsonResponse({
@@ -254,6 +258,7 @@ test('an unvalidated GREEN reading shows as "Not validated" on the floor, never 
 });
 
 test('choosing an athlete on the floor reads nothing and opens nothing', async () => {
+    wearTheOldLook();
   const fetchMock = await renderWorkspace({ athletesList: roster });
   const before = fetchMock.mock.calls.length;
   Element.prototype.scrollIntoView = jest.fn();
@@ -424,6 +429,7 @@ test('neither the board nor any tab offers a Group / One-on-One toggle, and ther
 });
 
 test('a readiness feed that failed shows the readings dial as unread, never 0 of N', async () => {
+    wearTheOldLook();
   await renderWorkspace({
     athletesList: roster,
     readinessBoard: () => jsonResponse({ error: 'boom' }, { ok: false, status: 500 }),
@@ -482,6 +488,7 @@ test('an athlete the register says this coach does not cover is marked "Not your
    no longer says whose athlete is whose. The route sends the coach's own
    athletes as `mine`, and the floor marks the rest "Not your athlete". */
 test('with the whole gym covered, an athlete outside the coach own set (`mine`) is still "Not your athlete"', async () => {
+    wearTheOldLook();
   await renderWorkspace({
     athletesList: () => jsonResponse({ items: [
       { athlete_id: 'ath_1', full_name: 'Jordan P.' },
@@ -528,6 +535,7 @@ test('the floor shows a pain report as its number only (#1528)', async () => {
 });
 
 test('an athlete who checked in today reads as a fresh reading on the tile and the chip (F-040)', async () => {
+    wearTheOldLook();
   // The board's items come from staff intake scores; this athlete has none,
   // only their own check-in for today, which the board now names.
   await renderWorkspace({
@@ -539,6 +547,7 @@ test('an athlete who checked in today reads as a fresh reading on the tile and t
 });
 
 test('without a check-in today the athlete still has no reading', async () => {
+    wearTheOldLook();
   await renderWorkspace({
     athletesList: roster,
     readinessBoard: () => jsonResponse({ items: [], checked_in_today: [] }),
@@ -559,6 +568,7 @@ test('a check-in today keeps the Readiness Alerts tile from saying there are no 
 // F-057. The roster answer carries active_flag; the workspace dropped it, so an
 // athlete an admin marked inactive looked like everyone else on the floor.
 test('an athlete an admin marked inactive is marked on the floor roster, and is still listed', async () => {
+    wearTheOldLook();
   await renderWorkspace({
     athletesList: () => jsonResponse({
       items: [
@@ -625,6 +635,7 @@ describe('the Needs You Now strip on the coach home (7b)', () => {
   });
 
   test('the strip sits under the tab row and above the floor board and every list; each count opens a list that is on the page', async () => {
+    wearTheOldLook();
     await renderWorkspace({ athletesList: roster });
     const strip = screen.getByRole('region', { name: /^Needs you now/ });
     const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);

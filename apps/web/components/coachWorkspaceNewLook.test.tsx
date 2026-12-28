@@ -61,7 +61,8 @@ let answers: Record<string, unknown> = {};
 
 async function open(look: Look, { over = {}, failed = false }: { over?: Record<string, unknown>; failed?: boolean } = {}) {
   cleanup();
-  if (look === 'new') window.localStorage.setItem(LOOK_KEY, 'try');
+  // The new one is what a coach gets who asked for nothing.
+  if (look === 'old') window.localStorage.setItem(LOOK_KEY, 'old');
   else window.localStorage.removeItem(LOOK_KEY);
   asked = [];
   answers = { ...ANSWERS, ...over };
@@ -107,15 +108,11 @@ const tabNamed = (box: HTMLElement, name: string) => within(box.querySelector('.
 const drawer = (name: string) => screen.getByText(name, { selector: 'summary > b' }).closest('details') as HTMLDetailsElement;
 
 describe('which look the page wears', () => {
-  it('everybody has the old one: this room is not switched on', async () => {
-    expect(LOOK_FOR_EVERYBODY.coachHome).toBe('old');
-    expect(isNew(await open('old'))).toBe(false);
-    expect(screen.getByRole('button', { name: 'Start or pick a session' })).toHaveClass('cb-plate');
-  });
-
-  it('a device that asked to try what is coming has the new one, once', async () => {
+  it('everybody has the new one, once', async () => {
+    expect(LOOK_FOR_EVERYBODY.coachHome).toBe('new');
     const box = await open('new');
     expect(isNew(box)).toBe(true);
+    expect(box).not.toHaveTextContent(/old look|new look/i);
     expect(box.querySelector('.coach-floor-focus--board')).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Start or pick a session' })).toHaveLength(1);
   });
@@ -125,9 +122,9 @@ describe('which look the page wears', () => {
     const before = { ...asked };
     try {
       for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'old' : 'new';
-      expect(isNew(await open('old'))).toBe(false);
+      expect(isNew(await open('new'))).toBe(false);
       for (const room of Object.keys(asked) as LookRoom[]) asked[room] = room === 'coachHome' ? 'new' : 'old';
-      expect(isNew(await open('old'))).toBe(true);
+      expect(isNew(await open('new'))).toBe(true);
     } finally {
       Object.assign(asked, before);
     }

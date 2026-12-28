@@ -28,6 +28,9 @@ import { BUILDING } from './buildingMap';
 import { takeArrivalAthlete } from './decisionLoopArrival';
 import { jobBarFor } from './jobBars';
 import { ui } from './uiStyles';
+import { openDrawersAsTheyAreDrawn, wearTheOldLook } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 function jsonResponse(body: unknown, init?: { ok?: boolean; status?: number }): Response {
   return {
@@ -105,6 +108,7 @@ afterEach(() => {
 
 describe('the tab row sits directly under the masthead (CF-03)', () => {
   test('it comes before the floor board, the safety lists and the jobs', async () => {
+    wearTheOldLook();
     await renderWorkspace();
 
     const dashboardTab = screen.getByRole('button', { name: /^Dashboard/ });
@@ -157,6 +161,7 @@ describe('the four jobs and More, from the coach job bar (stage 2 3.9; #2029)', 
   });
 
   test('the Clinic row moved into Safety: its pages are there (row 22; three since lane AS-5 made Sparring and Limits one page)', async () => {
+    wearTheOldLook();
     await renderWorkspace();
 
     const safety = within(screen.getByRole('group', { name: 'Safety' }));
@@ -218,6 +223,7 @@ describe('who is on the floor now (lane W4-3, FN-3; Jason Q3.3 A)', () => {
     fetchMock.mock.calls.filter(([input]) => String(input).endsWith('/api/pilot/on-the-floor')).length;
 
   test('the line sits below every safety list, on the home and on another tab, and a tab change does not read it again', async () => {
+    wearTheOldLook();
     const fetchMock = installFetch();
     await act(async () => {
       render(<CoachWorkspace />);
