@@ -26,7 +26,7 @@ jest.mock('next/link', () => ({
 }));
 
 import AthleteWorkspace from './AthleteWorkspace';
-import { answerShortQuestion, openMoreDetail, showShortQuestion } from '@/src/testing/checkInSteps';
+import { answerShortQuestion, openMoreDetail, showShortQuestion, showSleep, typeSleep } from '@/src/testing/checkInSteps';
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };
 
@@ -251,10 +251,10 @@ test('with a training hold, the hold notice comes right after Report pain, insid
 test('unsaved How I feel today answers survive Report pain and the way back, and nothing is written', async () => {
   await renderWorkspace();
   const sore4 = /^How sore are you\? 4:/;
-  await screen.findByText('1 of 4');
+  await waitFor(() => expect(document.querySelector('[data-check-in-step="1"]')).not.toBeNull());
   answerShortQuestion('How sore are you?', 4);
+  typeSleep('7.5');
   openMoreDetail();
-  fireEvent.change(screen.getByLabelText('How many hours did you sleep?'), { target: { value: '7.5' } });
 
   fireEvent.click(corner().getByRole('button', { name: 'Report pain or soreness' }));
   expect(screen.getByRole('button', { name: 'Dashboard' }).getAttribute('aria-current')).toBe('page');
@@ -262,7 +262,8 @@ test('unsaved How I feel today answers survive Report pain and the way back, and
 
   fireEvent.click(screen.getByRole('button', { name: 'How I feel today' }));
   // Back on the answers, with the detail open as it was left (ARRIVAL-1 PR a).
-  expect((await screen.findByLabelText('How many hours did you sleep?') as HTMLInputElement).value).toBe('7.5');
+  await screen.findByLabelText('Body mass (optional)');
+  expect(showSleep().value).toBe('7.5');
   showShortQuestion('How sore are you?');
   expect(screen.getByRole('button', { name: sore4 }).getAttribute('aria-pressed')).toBe('true');
   // Kept, not sent: no check-in, pain report or session write.

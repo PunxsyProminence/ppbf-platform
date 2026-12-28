@@ -52,7 +52,7 @@ describe('the check-in panel', () => {
     expect(fatigue.previousElementSibling?.textContent).toContain('How tired do you feel?');
     // and nothing else on the panel carries a line: not energy, hours slept, body mass, mood, soreness, stress, the note
     for (const id of ['#check-in-sleep', '#check-in-body-mass', '#check-in-note']) {
-      expect(document.querySelector(id)?.parentElement?.querySelector('[data-seen-by-line]')).toBeNull();
+      expect(document.querySelector(`div:has(> ${id}) [data-seen-by-line], div:has(> div > ${id}) > [data-seen-by-line]`)).toBeNull();
     }
     for (const question of ['How much energy do you have?', 'How sore are you?', 'How stressed do you feel?', 'How is your mood?']) {
       const text = screen.queryByText(question);

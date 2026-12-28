@@ -39,7 +39,7 @@ jest.mock('@/src/lib/signOut', () => ({
   ...jest.requireActual('@/src/lib/signOut'),
   leaveForLogin: jest.fn(),
 }));
-import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
+import { showSleep, skipToAnswers } from '@/src/testing/checkInSteps';
 
 /* How I feel today asks its short questions one at a time (ARRIVAL-1 PR a).
    Tests about what is saved go straight to the answers, where Save is; sleep
@@ -50,8 +50,7 @@ async function formAtSave(): Promise<HTMLElement> {
   return screen.getByRole('button', { name: 'Save how I feel' });
 }
 function sleepField(): HTMLElement {
-  if (!screen.queryByLabelText('How many hours did you sleep?')) openMoreDetail();
-  return screen.getByLabelText('How many hours did you sleep?');
+  return showSleep();
 }
 
 type FetchCall = { url: string; method: string; body: Record<string, unknown> };

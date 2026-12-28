@@ -8,7 +8,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 
 import AthleteCheckInPanel, { type AthleteCheckInRecord } from './AthleteCheckInPanel';
-import { openMoreDetail, skipToAnswers } from '@/src/testing/checkInSteps';
+import { skipToAnswers, typeSleep } from '@/src/testing/checkInSteps';
 
 // UXB-06: a Wellness read that failed used to replace the panel with one line
 // and no way back, and the Floor opens on this check. The form stays, with Try
@@ -65,8 +65,7 @@ test('already checked in earlier: the athlete is told what they just entered was
   answering(true);
   render(<Harness />);
 
-  openMoreDetail();
-  fireEvent.change(screen.getByLabelText('How many hours did you sleep?'), { target: { value: '5' } });
+  typeSleep('5');
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /save how i feel/i }));
   });
