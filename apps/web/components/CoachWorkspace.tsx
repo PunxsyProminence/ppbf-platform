@@ -10,7 +10,8 @@ import { buildStepsBoard, type StepsTarget } from '@/src/lib/coachBoardSteps';
 import { BOARD_WORDS, boardDayView, buildBoardDay, buildClassBoard, classesToday, nextBoardMoment, type ClassBoardView } from '@/src/lib/coachBoardClasses';
 import { boardSaying } from './class-board/saying';
 import type { LibraryQuote } from './gymSayings';
-import CoachFloorFocus, { type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
+import CoachFloorFocus, { type CoachFloorFocusProps, type FocusBadge, type FocusFeed, type FocusItem, type RegisterMark, type RegisterRead, type ShownClass } from './CoachFloorFocus';
+import CoachHomeBoard from './CoachHomeBoard';
 import CoachNeedsYouStrip, { type NeedsYouCount } from './CoachNeedsYouStrip';
 import OnTheFloorStaffLine from './OnTheFloorStaffLine';
 import PainReportsPanel, {
@@ -34,6 +35,7 @@ import ProfilePortrait from './ProfilePortrait';
 import SessionStaffNotesPanel from './SessionStaffNotesPanel';
 import WorkAxis from './WorkAxis';
 import { CoachSummaryPanel, HelpPanel, RoleSpecificShadow } from './RoleSummaryPanels';
+import { useRoomLook } from './look/roomLook';
 import { cx, ui } from './uiStyles';
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
@@ -1229,6 +1231,7 @@ const PREVIOUS_ATHLETE_SEND_FAILED =
   'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
 
 export default function CoachWorkspace() {
+  const newLook = useRoomLook('coachHome') === 'new';
   const [activeTab, setActiveTab] = useState<TabID>('dashboard');
   const activeTabLabel = COACH_TABS.find((tab) => tab.id === activeTab)?.label ?? 'Dashboard';
   const [coachAccountId, setCoachAccountId] = useState('');
@@ -3624,6 +3627,71 @@ export default function CoachWorkspace() {
     }
   };
 
+  /* What the floor board draws, the same for both looks. */
+  const floorProps: CoachFloorFocusProps = {
+    athletes: athletes.map((athlete) => ({
+      id: athlete.id,
+      name: athlete.name,
+      readiness: athlete.readiness,
+      unvalidatedReading: contextualReadiness.some((entry) => entry.athleteId === athlete.id),
+      checkedInToday: checkedInToday.has(athlete.id),
+      // The roster row says "Not your athlete" from the register's
+      // coverage; the floor says it from the same place, or from the
+      // faces read when that is all there is.
+      isMine: athlete.isMine === false || athlete.attendance === 'NotCovered' ? false : athlete.isMine,
+      isInactive: athlete.inactive === true,
+    })),
+    readinessState: readinessFeedState,
+    athletesState: athletesLoading ? 'loading' : athletesError ? 'error' : 'loaded',
+    athletesError,
+    onSelectAthlete: showAthleteOnRoster,
+    sessionState: liveRunState === 'unavailable' ? 'error' : liveRunState,
+    sessionLive: liveRunState === 'loaded' && liveRun !== null,
+    sessionPaused: liveRun?.is_paused ?? false,
+    everythingElseHref: '#coach-dashboard-details',
+    classBoard,
+    accountRead,
+    stepsBoard,
+    onRetrySteps: retryStepsBoard,
+    stepsReading: stepsRead.reading || liveReading,
+    register: registerRead,
+    floor: floorRead.names,
+    todayPresent,
+    shownClass,
+    day: boardDay,
+    saying: homeSaying,
+    liveRead: liveRun ? {
+      currentBlockId: liveRun.current_block_id ?? null,
+      elapsedSeconds: liveRun.elapsed_seconds,
+      readAt: liveReadAt,
+      mayBeOld: liveRunMayBeOld,
+      openGym: !liveRun.class_id,
+      planned: liveRun.script_id !== null,
+    } : null,
+    stepsPlan: stepsRead.read?.state === 'loaded' ? stepsRead.read.plan : null,
+    onRetryReads: () => {
+      reloadLiveRun();
+      reloadReadiness();
+      reloadClasses();
+      floorRead.reload();
+      if (accountRead === 'failed' && !accountRetrying) {
+        setAccountRetrying(true);
+        void loadAccount();
+      }
+    },
+    readsRetrying: liveReading || scheduleReading || accountRetrying || floorRead.reading,
+  };
+  /* A tag's own mark in the new look: a hold or an injury this page has already read. An open training hold
+     escalation ends with its hold (trainingHolds.ts); the picked athlete's hold comes with the check-in. */
+  const tagBadges = new Map<string, FocusBadge>();
+  for (const athlete of athletes) if (athlete.injuryFlag) tagBadges.set(athlete.id, { tone: 'restricted', label: 'Injury flag active' });
+  for (const escalation of escalations) {
+    if (escalation.source_type === 'training_hold' && escalation.status !== 'resolved') tagBadges.set(escalation.athlete_id, { tone: 'restricted', label: 'Training hold' });
+  }
+  if (wellnessShown?.status === 'loaded' && wellnessShown.holdWarning !== null) {
+    tagBadges.set(wellnessShown.athleteId, { tone: 'restricted', label: wellnessShown.holdWarning === 'unreadable' ? 'Training hold: could not be read' : 'Training hold' });
+  }
+
   return (
     <div className="text-[color:var(--bone-200)]">
       <div className="max-w-7xl mx-auto p-[var(--s4)] space-y-[var(--s6)]">
@@ -3720,59 +3788,9 @@ export default function CoachWorkspace() {
         )}
 
         {activeTab === 'dashboard' && (
-          <CoachFloorFocus
-            athletes={athletes.map((athlete) => ({
-              id: athlete.id,
-              name: athlete.name,
-              readiness: athlete.readiness,
-              unvalidatedReading: contextualReadiness.some((entry) => entry.athleteId === athlete.id),
-              checkedInToday: checkedInToday.has(athlete.id),
-              // The roster row says "Not your athlete" from the register's
-              // coverage; the floor says it from the same place, or from the
-              // faces read when that is all there is.
-              isMine: athlete.isMine === false || athlete.attendance === 'NotCovered' ? false : athlete.isMine,
-              isInactive: athlete.inactive === true,
-            }))}
-            readinessState={readinessFeedState}
-            athletesState={athletesLoading ? 'loading' : athletesError ? 'error' : 'loaded'}
-            athletesError={athletesError}
-            onSelectAthlete={showAthleteOnRoster}
-            sessionState={liveRunState === 'unavailable' ? 'error' : liveRunState}
-            sessionLive={liveRunState === 'loaded' && liveRun !== null}
-            sessionPaused={liveRun?.is_paused ?? false}
-            everythingElseHref="#coach-dashboard-details"
-            classBoard={classBoard}
-            accountRead={accountRead}
-            stepsBoard={stepsBoard}
-            onRetrySteps={retryStepsBoard}
-            stepsReading={stepsRead.reading || liveReading}
-            register={registerRead}
-            floor={floorRead.names}
-            todayPresent={todayPresent}
-            shownClass={shownClass}
-            day={boardDay}
-            saying={homeSaying}
-            liveRead={liveRun ? {
-              currentBlockId: liveRun.current_block_id ?? null,
-              elapsedSeconds: liveRun.elapsed_seconds,
-              readAt: liveReadAt,
-              mayBeOld: liveRunMayBeOld,
-              openGym: !liveRun.class_id,
-              planned: liveRun.script_id !== null,
-            } : null}
-            stepsPlan={stepsRead.read?.state === 'loaded' ? stepsRead.read.plan : null}
-            onRetryReads={() => {
-              reloadLiveRun();
-              reloadReadiness();
-              reloadClasses();
-              floorRead.reload();
-              if (accountRead === 'failed' && !accountRetrying) {
-                setAccountRetrying(true);
-                void loadAccount();
-              }
-            }}
-            readsRetrying={liveReading || scheduleReading || accountRetrying || floorRead.reading}
-          />
+          newLook
+            ? <CoachHomeBoard floor={floorProps} counts={needsYouCounts} badges={tagBadges} />
+            : <CoachFloorFocus {...floorProps} />
         )}
 
         {/* ATHLETE PAIN REPORTS -- deliberately outside the tab switch and above
