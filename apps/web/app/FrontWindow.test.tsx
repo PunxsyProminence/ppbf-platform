@@ -1,0 +1,213 @@
+/** @jest-environment jsdom */
+
+// THE FRONT WINDOW: the home page in the new look. It may hang things elsewhere,
+// and it may not say, ask or link anything else: each check here holds the rebuilt
+// page against the old one, or against words written out in this file.
+
+import '@testing-library/jest-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { AnchorHTMLAttributes } from 'react';
+
+import { LOOK_FOR_EVERYBODY } from '@/components/look/looks';
+import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
+import type { OrganizationProfile } from '@/src/shared/organizationProfile';
+import { decodeQr } from '@/src/testing/decodeQr';
+import { PPBF_PROFILE, SECOND_GYM_PROFILE } from '@/src/testing/organizationProfileFixtures';
+
+import HomePage from './page';
+
+jest.mock('next/link', () => ({ __esModule: true, default: (props: AnchorHTMLAttributes<HTMLAnchorElement>) => <a {...props} /> }));
+jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
+let mockProfile: OrganizationProfile;
+jest.mock('@/src/server/pilot/organizationProfileStore', () => ({ getOperatingOrganizationProfile: async () => mockProfile }));
+
+/** A stored row with nothing filled in. */
+const BLANK: OrganizationProfile = {
+  brand: '', legalName: '', shortName: '', commonName: '', ein: '', url: '', domain: '', email: '', donationsEmail: '', grantsEmail: '',
+  established: '', town: '', serviceArea: '', serviceAreaShort: '', physical: { street: '', city: '', region: '', postalCode: '' }, mailing: '', headCoachName: '',
+};
+
+const flat = (words: string | null | undefined) => (words ?? '').replace(/\s+/g, ' ').trim();
+async function open(look: 'try' | 'old' | null, profile = PPBF_PROFILE) {
+  mockProfile = profile;
+  window.localStorage.clear();
+  window.history.replaceState(null, '', look ? `/?look=${look}` : '/');
+  return render(<OrganizationProfileProvider profile={profile}>{await HomePage()}</OrganizationProfileProvider>).container;
+}
+/** Everything a page says: every scrap of text, as the whole line it stands in, and then its pictures and fields. */
+const lines = (page: HTMLElement) => [
+  ...[...page.querySelectorAll('main *')]
+    .filter((one) => [...one.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && flat(node.textContent)))
+    .map((one) => flat((one.closest('p, dd') ?? one).textContent)),
+  ...[...page.querySelectorAll('img')].map((one) => `picture: ${one.getAttribute('src')} ${one.alt}`),
+  ...[...page.querySelectorAll('input, textarea, select')].map((one) => `field: ${one.id.replace(/.*-/, '')} ${one.getAttribute('type')} ${one.getAttribute('placeholder')} ${one.hasAttribute('required')}`),
+];
+/** What `these` has that `those` lacks. */
+const without = (these: string[], those: string[]) => [...new Set(these)].filter((one) => one && !those.includes(one));
+const links = (page: HTMLElement) => [...page.querySelectorAll('a')].map((one) => [flat(one.textContent), one.getAttribute('href'), one.getAttribute('target'), one.getAttribute('rel')].filter((said) => said !== null).join(' | '));
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('who sees it', () => {
+  it('is nobody yet: it is turned on when Jason says so, and today\'s page is what a visitor gets', async () => {
+    expect(LOOK_FOR_EVERYBODY.frontWindow).toBe('old');
+    const page = await open(null);
+    expect(page.querySelector('main')).toHaveClass('on-canvas');
+    expect(page).not.toHaveTextContent('Come on in');
+  });
+
+  it('is a device that asked to try what is coming', async () => {
+    const page = await open('try');
+    expect(page.querySelectorAll('main')).toHaveLength(1);
+    expect(page.querySelector('main')).not.toHaveClass('on-canvas');
+    expect(page).toHaveTextContent('Come on in');
+  });
+});
+
+describe('what it says', () => {
+  it.each([['our gym', PPBF_PROFILE], ['another gym', SECOND_GYM_PROFILE], ['a gym with nothing filled in', BLANK]])('is every word of the old page and no other fact: %s', async (_, profile) => {
+    const old = lines(await open('old', profile));
+    cleanup();
+    const page = await open('try', profile);
+    const now = lines(page);
+    expect(old.length).toBeGreaterThan(120);
+    // The rules are numbered by the list itself.
+    expect(without(old, now)).toEqual(['01', '02', '03', '04', '05']);
+    expect(without(now, old)).toEqual(['Come on in Kids train free.']);
+    expect(old.some((one) => one.includes(' Kids train free.'))).toBe(true);
+    // A name nobody filled in leaves no empty board over the window.
+    expect(page.querySelector('[aria-labelledby="front-window"] > p')?.textContent).toBe(profile.brand || undefined);
+  });
+
+  it('keeps the promises to a parent, word for word', async () => {
+    const page = await open('try');
+    for (const words of [
+      'Children participate at no charge. Financial circumstances do not determine whether a child can train.',
+      'Every kid starts non-contact -- footwork, technique, conditioning -- supervised the whole time. Contact comes later, only when a coach confirms a kid is ready for it, with the right gear and a coach running it. You are welcome to stay and watch any session, start to finish, and you should.',
+      'Youth train free. Whether a child can train here is not decided by what their family can pay. Adults are asked for a suggested donation of $20 a month.',
+      'Cost is never a barrier to training here. Youth train free, and the adult $20 a month is a suggested donation, not a fee.',
+      'This is not an application and it does not sign you or your kid up for anything. Tell us what you are looking for and a person here will get back to you. Your name and an email are all we need. You can also email admin@punxsyprominence.org or come by 220 N Jefferson St, Punxsutawney, PA 15767.',
+      'This form is for people 13 or older; a parent or guardian can send it for a younger child.',
+      'We use what you send only to answer you. We do not sell or share it. Privacy: interest form',
+    ]) expect(lines(page)).toContain(words);
+    expect(page.textContent).not.toMatch(/tax-deductible/i);
+  });
+});
+
+describe('where it leads', () => {
+  it('is where the old page leads, and one more way to the store', async () => {
+    const old = links(await open('old'));
+    cleanup();
+    const page = await open('try');
+    const now = links(page);
+    expect([...now].sort()).toEqual([...old, 'Equipment Store | /store'].sort());
+    expect(now).toEqual([
+      'Get in Touch | #interest-intake',
+      'Learn About Our Programs | #programs', 'Donate | #support', 'Log In | /login', 'Equipment Store | /store',
+      ...Array<string>(8).fill('the form below | #interest-intake'),
+      'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org', 'Privacy: interest form | /privacy',
+      'Donate | https://donate.stripe.com/28E5kw6HV69t5AQaR8gQE00 | _blank | noopener noreferrer',
+      'Suggested monthly donation | https://donate.stripe.com/5kQ6oAeanapJbZe0cugQE01 | _blank | noopener noreferrer',
+      'Donations, refunds and cancellations | /refund-policy',
+      'treasurer@punxsyprominence.org | mailto:treasurer@punxsyprominence.org', 'grants@punxsyprominence.org | mailto:grants@punxsyprominence.org',
+      'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org',
+      'admin@punxsyprominence.org | mailto:admin@punxsyprominence.org',
+      'Equipment Store | /store', 'Privacy: interest form | /privacy', 'Donations, refunds and cancellations | /refund-policy', 'Log In | /login',
+    ]);
+    // The code beside each donation button opens what the button opens.
+    const codes = [...page.querySelectorAll<SVGSVGElement>('#support svg')];
+    expect(codes.map((code) => [code.getAttribute('aria-label'), decodeQr(code)])).toEqual([
+      ['QR code: Donate', 'https://donate.stripe.com/28E5kw6HV69t5AQaR8gQE00'],
+      ['QR code: Suggested monthly donation', 'https://donate.stripe.com/5kQ6oAeanapJbZe0cugQE01'],
+    ]);
+  });
+
+  it('keeps every place on the page an address can point at, once', async () => {
+    const places = (page: HTMLElement) => [...page.querySelectorAll('section[id]')].map((one) => one.id).sort();
+    const old = places(await open('old'));
+    cleanup();
+    const page = await open('try');
+    expect(places(page)).toEqual(old);
+    const ids = [...page.querySelectorAll('[id]')].map((one) => one.id);
+    expect(ids).toEqual([...new Set(ids)]);
+    for (const link of page.querySelectorAll('a[href^="#"]')) expect(page.querySelector(link.getAttribute('href') as string)).not.toBeNull();
+    for (const named of page.querySelectorAll('[aria-labelledby]')) expect(flat(page.querySelector(`#${named.getAttribute('aria-labelledby')}`)?.textContent)).not.toBe('');
+  });
+
+  it('has one form, and it is below everything that says "the form below"', async () => {
+    const page = await open('try');
+    expect(page.querySelectorAll('form')).toHaveLength(1);
+    const form = page.querySelector('#interest-intake form') as HTMLElement;
+    const saying = [...page.querySelectorAll('p')].filter((one) => /the form below/.test(one.textContent ?? ''));
+    expect(saying).toHaveLength(9);
+    for (const one of saying) expect(one.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('the form in the window', () => {
+  const sending = jest.fn();
+  beforeEach(() => { sending.mockReset(); global.fetch = sending as unknown as typeof fetch; });
+  const answers = (ok: boolean, body: object) => sending.mockResolvedValue({ ok, json: async () => body });
+  async function send() {
+    const page = await open('try');
+    const form = within(page.querySelector('#interest-intake') as HTMLElement);
+    const write = (label: string, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+    write('Your name', 'Sam Rivera');
+    write('Email', 'sam@example.com');
+    write('Phone (only if you want a call)', '555 0100');
+    write('Who you are', 'Parent / Guardian');
+    write('What you are interested in', 'Youth Development');
+    write('How to reach you', 'Either');
+    write('Message', 'He is nine.');
+    await act(async () => { fireEvent.click(form.getByRole('button', { name: 'Send this to a coach' })); });
+  }
+
+  it('sends what was written, once, and says so', async () => {
+    answers(true, { ok: true });
+    await send();
+    expect(await screen.findByRole('status')).toHaveTextContent('Got it -- thanks. A staff member reads every one of these, and someone will get back to you the way you asked.');
+    expect(sending).toHaveBeenCalledTimes(1);
+    const [where, how] = sending.mock.calls[0];
+    expect([where, how.method, how.credentials]).toEqual(['/api/pilot/public-interest', 'POST', 'omit']);
+    expect(JSON.parse(how.body)).toEqual({
+      full_name: 'Sam Rivera', email: 'sam@example.com', phone: '555 0100', visitor_type: 'Parent / Guardian',
+      program_interest: 'Youth Development', preferred_contact_method: 'Either', message: 'He is nine.', website: '',
+    });
+  });
+
+  it('says what the gym\'s server refused, and keeps what was written', async () => {
+    answers(false, { error: 'Too many messages from here. Try again in an hour.' });
+    await send();
+    expect(await screen.findByRole('alert')).toHaveTextContent('FailedToo many messages from here. Try again in an hour.');
+    expect(screen.getByLabelText('Message')).toHaveValue('He is nine.');
+  });
+
+  it('says a dropped connection sent nothing, and where to come instead', async () => {
+    sending.mockRejectedValue(new TypeError('Failed to fetch'));
+    await send();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The connection dropped and this was not sent. Try again, or just come by: 220 N Jefferson St, Punxsutawney, PA 15767.'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+});
+
+it('has one title, and no heading skips a step', async () => {
+  const page = await open('try');
+  const steps = [...page.querySelectorAll('h1, h2, h3, h4, h5, h6')].map((one) => Number(one.tagName[1]));
+  expect(steps.filter((step) => step === 1)).toHaveLength(1);
+  expect(steps[0]).toBe(1);
+  steps.forEach((step, i) => expect(step - (steps[i - 1] ?? 0)).toBeLessThanOrEqual(1));
+  expect(page.querySelector('h1')).toHaveTextContent('Boxing is the engagement platform.Youth development is the objective.');
+});
+
+it('moves only for somebody who has not asked for less movement', () => {
+  const sheet = readFileSync(path.join(__dirname, 'FrontWindow.module.css'), 'utf8');
+  const moving = sheet.slice(sheet.indexOf('@media (prefers-reduced-motion: no-preference)'));
+  expect(moving).toMatch(/^[^@]*@media[^@]*animation: hung 2\.6s ease-out 1;/);
+  expect(sheet.match(/animation|transition/g)).toHaveLength(1);
+});

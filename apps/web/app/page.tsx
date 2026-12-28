@@ -3,12 +3,15 @@ import Link from "next/link";
 
 import DonationQr from "@/components/DonationQr";
 import PhotoSlot from "@/components/PhotoSlot";
+import RoomSwitch from "@/components/look/RoomSwitch";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
 import PublicInterestForm from "@/components/PublicInterestForm";
 import { programInterestLabels } from "@/components/publicInterestOptions";
 import { gymPhotoSlotsFor } from "@/src/shared/gymPhotos";
 import { getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
 import { physicalAddressLine, type OrganizationProfile } from "@/src/shared/organizationProfile";
+
+import FrontWindow from "./FrontWindow";
 
 /* The registry facts, stated once -- in the gym's stored profile
    (pilot.organization_profiles, lane L31 #1469; seeded from the constant
@@ -228,9 +231,9 @@ export default async function HomePage() {
   const domainStatement = `${org.domain} is the official website and application of ${org.legalName}.`;
   const structuredData = structuredDataFor(org);
 
-  /* What the page says, piece by piece, each made once. The page is drawn below;
-     a second drawing of it (the new look) hangs these same pieces, so a price, a
-     promise or a donation link cannot differ between the two. */
+  /* Both drawings of this page show the same pieces: today's, below, and the
+     front window (FrontWindow.tsx, the new look). Each is made once, here, so a
+     price, a promise or a donation link cannot differ between the two. */
   const motto = <>Boxing is the engagement platform.<br />Youth development is the objective.</>;
   const statement = (
     <>
@@ -399,6 +402,14 @@ export default async function HomePage() {
       </p>
     </>
   );
+  const newLook = (
+    <FrontWindow
+      {...{ motto, statement, mission, promise, theRoom, photos, record, figures, programsIntro, programs, principles, intake, form, questions, technology, registry, giving, smallPrint }}
+      brand={org.brand}
+      shortName={org.shortName}
+    />
+  );
+
   return (
     <>
       <script
@@ -411,6 +422,7 @@ export default async function HomePage() {
           side of the two-ground split, not the ink leather the staff consoles
           use. Section separation is brass rope trim rather than the 3px black
           rules and alternating tans it replaces — a rule is hardware here. */}
+      <RoomSwitch room="frontWindow" rebuilt={newLook} old={
       <main className="on-canvas min-h-screen">
         {/* Hero */}
         <section className="px-[var(--s5)] py-[var(--s6)] sm:py-[var(--s7)] lg:py-[var(--s8)] lg:px-[var(--s6)]">
@@ -741,6 +753,7 @@ export default async function HomePage() {
           </div>
         </footer>
       </main>
+      } />
     </>
   );
 }
