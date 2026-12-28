@@ -16,6 +16,7 @@ import { assertFilmStudyConsent } from './filmStudyConsent';
 import { REGISTERED_CLIPS, REGISTERED_MODELS } from './poseDrafts/registered';
 import { readRearGloveChin, REAR_GLOVE_CHIN_RULE } from './poseDrafts/rules';
 import { readRunFile } from './poseDrafts/runFile';
+import { roleEquals } from './roleAlias';
 import { assertConsentCoversVideo } from './videoPlaybackConsent';
 
 // ALGO-POSE-SLICE-3B (issue #3005, PLAN 8134691118, GO 8134910539; docs/current/SHADOW_POSE_LINK_DESIGN.md 5.4): a POSE
@@ -57,11 +58,11 @@ function refusalFrom(error: unknown): unknown {
   return error;
 }
 
-const STAFF_ROLES = ['coach', 'organization_admin', 'admin'];
+const STAFF_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
 /** Fail closed: an active account whose membership in this gym is the staff role it is signed in with. */
 async function assertDraftStaff(actor: ActorIdentity): Promise<void> {
-  const rows = !STAFF_ROLES.includes(actor.role) ? [] : await query(
+  const rows = !STAFF_ROLES.some((role) => roleEquals(actor.role, role)) ? [] : await query(
     `select 1 from pilot.organization_memberships om
        join pilot.accounts acc on acc.account_id = om.account_id
       where om.account_id = $1 and om.organization_id = $2 and om.active_flag and om.role = $3
