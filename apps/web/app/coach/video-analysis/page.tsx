@@ -248,18 +248,6 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/**
- * A 409 from GET /api/pilot/video/[videoId] is a STATED refusal -- a guardian
- * consent condition the route authored a specific, safe-to-show message for
- * (photo-only consent, or a standing withdrawal). Those must reach the coach
- * verbatim: "Could not load video" for a consent refusal tells them nothing
- * they can act on and reads as a fault to retry, when the actual answer is
- * that a guardian has to sign. Every other status keeps the generic text --
- * 404 is deliberately indistinguishable between "not there" and "not yours"
- * (the route's own 403-vs-404 rule), and a 500 body is a fixed
- * "Internal server error" with nothing useful in it. Same shape the
- * calibration console's readError already uses against this same route.
- */
 /*
  * POSE DRAFTS (ALGO-POSE-SLICE-5; design 5.4; #3128 R3128-03). While a draft is
  * open, the server leaves the Film Study notes on its video out of every read,
@@ -289,6 +277,18 @@ type PoseDraftList =
 const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
 
+/**
+ * A 409 from GET /api/pilot/video/[videoId] is a STATED refusal -- a guardian
+ * consent condition the route authored a specific, safe-to-show message for
+ * (photo-only consent, or a standing withdrawal). Those must reach the coach
+ * verbatim: "Could not load video" for a consent refusal tells them nothing
+ * they can act on and reads as a fault to retry, when the actual answer is
+ * that a guardian has to sign. Every other status keeps the generic text --
+ * 404 is deliberately indistinguishable between "not there" and "not yours"
+ * (the route's own 403-vs-404 rule), and a 500 body is a fixed
+ * "Internal server error" with nothing useful in it. Same shape the
+ * calibration console's readError already uses against this same route.
+ */
 async function openVideoRefusal(response: Response): Promise<string> {
   if (response.status !== 409) return 'Could not load video';
   try {
@@ -347,8 +347,10 @@ export default function CoachVideoAnalysisPage() {
   // corrected rows, the accepted section is its accepted rows.
   const [allProposals, setAllProposals] = useState<FilmStudyProposal[]>([]);
   const [proposalsError, setProposalsError] = useState('');
-  // Numbered, so only the newest proposals read is drawn.
+  // Numbered, so only the newest proposals read is drawn. `proposalsUnread`: that read failed (a
+  // verdict's or an escalation's error also lands in proposalsError, and says nothing of the read).
   const proposalsRead = useRef(0);
+  const [proposalsUnread, setProposalsUnread] = useState(false);
 
   // The draft list (null until it answers), and the held set: each open draft
   // read, by id, to its video. A draft's video is fixed when it is made (the
@@ -373,7 +375,7 @@ export default function CoachVideoAnalysisPage() {
   const poseDraftUnchecked = poseDrafts?.kind === 'refused' || poseDrafts?.kind === 'unreadable';
   const poseDraftLine = notesHeldBack === 'checking' ? 'Checking for open pose drafts.'
     : notesHeldBack === 'failed' ? 'Which Film Study notes are held for an open pose draft could not be checked, so none are shown here.'
-    : proposalsError ? ''
+    : proposalsUnread ? ''
     : poseDraftUnchecked ? 'Whether any Film Study notes are held for an open pose draft could not be checked.'
     : poseDrafts?.kind === 'list' && poseDrafts.drafts.some((d) => d.state === 'open' && d.athleteId !== null)
       ? 'While a pose draft is open, Film Study notes on its video are not listed here. They come back when it is closed or withdrawn.'
@@ -446,8 +448,10 @@ export default function CoachVideoAnalysisPage() {
         if (read !== proposalsRead.current) return;
         setAllProposals(data.proposals ?? []);
         setProposalsError('');
+        setProposalsUnread(false);
       } catch (err) {
         if (read !== proposalsRead.current) return;
+        setProposalsUnread(true);
         setProposalsError(err instanceof Error ? err.message : 'Unable to load the Film Study review queue');
       }
     })();
@@ -489,7 +493,9 @@ export default function CoachVideoAnalysisPage() {
           const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts/${encodeURIComponent(draftId)}`, { credentials: 'include', cache: 'no-store' });
           const body = (await res.json().catch(() => ({}))) as { draft?: { videoSessionId?: unknown } };
           const video = body.draft?.videoSessionId;
+          // Only while the draft is unresolved: one let go since, or held by another read, is not taken back.
           if (res.ok && (typeof video === 'string' || video === null)) {
+            if (!(draftId in unresolvedRef.current)) return true;
             setHeld({ ...heldRef.current, [draftId]: video });
             const rest = { ...unresolvedRef.current };
             delete rest[draftId];
@@ -499,12 +505,12 @@ export default function CoachVideoAnalysisPage() {
         } catch {
           // No answer: still unresolved.
         }
-        if (!(draftId in heldRef.current)) setUnresolved({ ...unresolvedRef.current, [draftId]: 'failed' });
+        if (draftId in unresolvedRef.current) setUnresolved({ ...unresolvedRef.current, [draftId]: 'failed' });
         return false;
       }));
       if (read !== poseDraftsRead.current || readsOk.includes(false)) return;
       const openIds = new Set(open.map((draft) => draft.draftId));
-      const released = Object.keys(heldRef.current).some((draftId) => !openIds.has(draftId));
+      const released = [...Object.keys(heldRef.current), ...Object.keys(unresolvedRef.current)].some((draftId) => !openIds.has(draftId));
       setHeld(keepDrafts(heldRef.current, openIds));
       setUnresolved(keepDrafts(unresolvedRef.current, openIds));
       if (released) loadProposals();
@@ -1114,7 +1120,7 @@ export default function CoachVideoAnalysisPage() {
   const poseDraftNote = poseDraftLine ? (
     <div data-surface="kiosk" className="mt-[var(--s3)]">
       <p className="t-body text-[color:var(--bone-300)]">{poseDraftLine}</p>
-      {notesHeldBack === 'failed' || (!notesHeldBack && poseDraftUnchecked) ? (
+      {notesHeldBack === 'failed' || (!notesHeldBack && poseDrafts?.kind === 'unreadable') ? (
         <button type="button" onClick={() => loadPoseDrafts()} className="btn btn--tap mt-[var(--s2)]">
           Read pose drafts again
         </button>
