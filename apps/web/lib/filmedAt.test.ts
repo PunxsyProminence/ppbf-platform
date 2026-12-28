@@ -104,6 +104,8 @@ describe('the zone guard (positive control)', () => {
     // string behind the way Date asks first.
     ['new Date({ [Symbol.toPrimitive], valueOf })', () => new Date({ [Symbol.toPrimitive]: () => '2026-12-01T18:00', valueOf: () => 0 } as unknown as string)],
     ['new Date({ valueOf, toString })', () => new Date({ valueOf: () => '2026-12-01T18:00', toString: () => '2026-12-01T18:00Z' } as unknown as string)],
+    // A valueOf that is not a function is passed over, and toString is asked.
+    ['new Date({ valueOf: null, toString })', () => new Date({ valueOf: null, toString: () => '2026-12-01T18:00' } as unknown as string)],
   ])('throws on %s', (_name, call) => {
     expect(() => underGuard(call)).toThrow(ZoneRead);
   });

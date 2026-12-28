@@ -747,6 +747,22 @@ describe('5-B: when a chosen file was filmed', () => {
     }
   });
 
+  test('with no upload id a stored send still empties the boxes, so another file takes no time', async () => {
+    const realCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      await renderPage();
+      await choose(T1, 'ath-1', clip('one.mp4'));
+      expect(uploads[0]!.get('video_session_id')).toBeNull();
+      await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
+      expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
+      await chooseAgain(clip('two.mp4'), 2);
+      expect(sentAt(1)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
+  });
+
   test('after a send already kept, a refusal under that id empties the boxes the coach typed again', async () => {
     uploadAnswers = [{ status: 0, error: '' }, { status: 403, error: 'Forbidden.' }];
     await renderPage();
@@ -768,6 +784,19 @@ describe('5-B: when a chosen file was filmed', () => {
     await pick(clip('one.mp4'));
     await waitFor(() => expect(uploads).toHaveLength(1));
     expect(uploads[0]!.get('athlete_id')).toBe('ath-1');
+    await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
+    expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
+  });
+
+  test('after a lost answer too, the boxes are emptied whatever athlete is chosen now', async () => {
+    uploadAnswers = [{ status: 0, error: '' }];
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    await pick(clip('one.mp4'));
+    await waitFor(() => expect(uploads).toHaveLength(1));
     await waitFor(() => expect((screen.getByLabelText('Day filmed') as HTMLInputElement).value).toBe(''));
     expect((screen.getByLabelText('Time filmed') as HTMLInputElement).value).toBe('');
   });
