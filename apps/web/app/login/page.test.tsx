@@ -112,7 +112,7 @@ test('meets nobody with a door that cannot open for them', async () => {
 test.each([
   ['old', 'old'],
   ['try', 'new'],
-  [null, 'old'],
+  [null, 'new'],
 ])('a device that asked for %s gets the %s drawing', async (asked, drawn) => {
   if (asked) window.localStorage.setItem('ppbf.look', asked);
   await renderPage(async () => jsonResponse({ ok: true, announcements: [] }));
