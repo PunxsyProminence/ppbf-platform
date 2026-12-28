@@ -6,7 +6,7 @@
 // per press for the chance shown, a skip sends nothing, the end names what this coach has not answered, close always
 // sends a boolean, and every change asks the page to read the list again. The held notes are tested on the page.
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import PoseDraftReader, { type PoseDraftList } from './PoseDraftReader';
 
@@ -221,7 +221,19 @@ describe('the clip', () => {
     expect(await screen.findByText('This video is being checked.')).toBeTruthy();
     expect(clipRefusal).toHaveBeenCalledTimes(1);
     noButton(/Shown/);
+    // A refusal is not a fault: loading it again would only be refused again (5-A2 review).
+    noButton('Load the clip again');
     expect(button('Close this draft')).toBeTruthy();
+  });
+
+  test('a playback read that fails, not refused, offers Load the clip again', async () => {
+    videoAnswer = () => reply({ error: 'Internal server error' }, 500);
+    mount();
+    fireEvent.click(button('Open'));
+    expect(await screen.findByText('This video is being checked.')).toBeTruthy();
+    videoAnswer = () => reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' });
+    fireEvent.click(button('Load the clip again'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
   });
 
   test('a clip that will not play takes the answer buttons away, and Load the clip again reads a new link', async () => {
@@ -304,6 +316,9 @@ describe('answering', () => {
     expect(await screen.findByText(words)).toBeTruthy();
     expect(onChanged).toHaveBeenCalledTimes(2);
     expect(draftReads('d1')).toBe(2);
+    // Only a 2xx moves on: the re-read keeps the chance the refusal was for.
+    await waitFor(() => expect((button('Shown') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText('Chance 1 of 3')).toBeTruthy();
   });
 
   test('a tap that stops the draft shows the words, and the re-read shows it stopped with no model column', async () => {
@@ -339,6 +354,7 @@ describe('closing', () => {
     await openAndLoad();
     fireEvent.click(button('Close this draft'));
     expect(screen.getByText('Closing ends this draft for every coach, and no one can tap it again.')).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Close this draft' })).getByText('Test Athlete One · Jab return · filmed July 30, 2026')).toBeTruthy();
     expect(patches()).toEqual([]);
     await act(async () => { fireEvent.click(button('Close it')); fireEvent.click(button('Close it')); });
     expect(await screen.findByText(question)).toBeTruthy();
@@ -364,21 +380,213 @@ describe('closing', () => {
 });
 
 describe('blind on screen', () => {
-  test('an open draft whose answer wrongly carries taps and readings draws neither', async () => {
-    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { chances: chances(3, ['occurrence'], { taps: { shown: 4, notShown: 0 }, reading: 'not_shown' }) }) });
-    mount();
-    await openAndLoad();
+  // By state, never by mayTap (R3140-06): the maker's view of an open draft is as blind as any coach's. The answer
+  // carries a reading and counts that appear nowhere else on screen, so any format of either is caught (5-A2 review).
+  test.each([
+    ['a coach who may tap', { mayTap: true, canTapNow: true }],
+    ['the maker, who may not', { mayTap: false, canTapNow: false }],
+  ])('an open draft whose answer wrongly carries taps and readings draws neither, for %s', async (_name, gate) => {
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { ...gate, chances: chances(3, ['occurrence'], { taps: { shown: 7, notShown: 9 }, reading: 'cannot_tell' }) }) });
+    mount({ kind: 'list', drafts: [row('d1', gate)] });
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    fireEvent.loadedMetadata(document.querySelector('video')!);
+    const blind = () => {
+      const text = document.body.textContent ?? '';
+      expect(text).not.toMatch(/model|could not tell|cannot_tell|differs|coaches/i);
+      expect(text).not.toMatch(/[79]/);
+    };
+    await screen.findByText('Chance 2 of 3');
+    blind();
     fireEvent.click(button(/Back/));
     expect(screen.getByText('Your answer: Shown')).toBeTruthy();
-    expect(screen.queryByText(/coaches,|model,|differs|Could not tell/)).toBeNull();
-    expect(document.body.textContent).not.toMatch(/\b4 shown\b|not_shown/);
+    blind();
+    for (let i = 0; i < 3; i += 1) fireEvent.click(button(/Skip this chance/));
+    expect(screen.getByText(/No answer from you yet/)).toBeTruthy();
+    blind();
   });
 
-  test('every control takes the tap floor, and the section opts into the type floor', async () => {
+  test('every control takes the tap floor in every state, the answers twice it, and all text is t-body', async () => {
+    const question = 'No chance in this draft has been read by two coaches. Once it is closed, none can be. Close it anyway?';
+    patchAnswer = () => reply({ ok: false, error: question, code: 'POSE_DRAFT_ONE_READER' }, 409);
+    keysAnswer = () => reply({ error: 'Internal server error' }, 500);
+    const floors = () => {
+      for (const each of screen.getAllByRole('button')) expect(each.className).toContain('btn--tap');
+      for (const each of document.querySelectorAll('section p')) expect(each.className).toContain('t-body');
+    };
+    mount({ kind: 'list', drafts: [row('d1'), row('d9', { athleteId: null, mayTap: false, canTapNow: false })] });
+    await screen.findByRole('button', { name: 'Read the names again' });
+    floors();
+    keysAnswer = () => reply({ ok: true, keys: [{ behaviour_key: 'bk_jab', label: 'Jab return' }] });
+    fireEvent.click(button('Read the names again'));
+    await openAndLoad();
+    for (const name of ['Shown', /Not shown/]) expect((button(name) as HTMLElement).style.minHeight).toBe('calc(var(--tap) * 2)');
+    floors();
+    fireEvent.error(document.querySelector('video')!);
+    await screen.findByRole('button', { name: 'Load the clip again' });
+    floors();
+    for (let i = 0; i < 3; i += 1) fireEvent.click(button(/Skip this chance/));
+    await screen.findByRole('button', { name: 'Go to chance 1' });
+    floors();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close this draft' })[1]!);
+    fireEvent.click(button('Close it'));
+    await screen.findByRole('button', { name: 'Close anyway' });
+    floors();
+    expect(document.querySelector('section')?.getAttribute('data-surface')).toBe('kiosk');
+  });
+});
+
+// THE 5-A2 REVIEWS' CASES (two fresh-context reviews at 24400070): each pins a hold, a guard or a state the plan names.
+describe('the reviews\' cases', () => {
+  test('a names read that lacks the draft\'s behaviour: no answer buttons, the line, and a retry that reads the names again', async () => {
+    keysAnswer = () => reply({ ok: true, keys: [{ behaviour_key: 'bk_other', label: 'Guard up' }] });
+    mount();
+    expect(await screen.findByText('The behaviour name could not be read.')).toBeTruthy();
+    expect(screen.getByText(/ · a behaviour whose name could not be read · /)).toBeTruthy();
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    fireEvent.loadedMetadata(document.querySelector('video')!);
+    await settle();
+    noButton(/Shown/);
+    expect(button('Close this draft')).toBeTruthy();
+    keysAnswer = () => reply({ ok: true, keys: [{ behaviour_key: 'bk_jab', label: 'Jab return' }] });
+    fireEvent.click(button('Read the names again'));
+    expect(await screen.findByRole('button', { name: 'Shown' })).toBeTruthy();
+    expect(screen.queryByText('The behaviour name could not be read.')).toBeNull();
+  });
+
+  test.each([
+    [{ mayTap: false, canTapNow: false }, 'This draft takes no taps from you.'],
+    [{ mayTap: false, canTapNow: true }, 'This draft takes no taps from you.'],
+    [{ mayTap: true, canTapNow: false }, 'The clip or a consent does not pass a check just now. That can be put right.'],
+  ])('an open draft that takes no tap from this coach now: no answer buttons, and the line says why (%o)', async (gate, line) => {
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', gate) });
+    mount({ kind: 'list', drafts: [row('d1', gate)] });
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    fireEvent.loadedMetadata(document.querySelector('video')!);
+    expect(await screen.findByText(line)).toBeTruthy();
+    expect(button('Play this chance')).toBeTruthy();
+    noButton(/Shown/);
+  });
+
+  test('switching drafts while a playback link is out drops the first link', async () => {
+    const slow = later();
+    draftRead.d2 = () => reply({ ok: true, draft: view('d2', { chances: chances(5) }) });
+    videoAnswer = (url) => (url.endsWith('/vid-d1') ? slow.promise : reply({ stream_url: 'https://blob.example/d2.mp4', title: 'Clip' }));
+    mount({ kind: 'list', drafts: [row('d1'), row('d2')] });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[0]!);
+    await waitFor(() => expect(urls()).toContain('/api/pilot/video/vid-d1'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]!);
+    await waitFor(() => expect(document.querySelector('video')?.getAttribute('src')).toBe('https://blob.example/d2.mp4'));
+    await act(async () => { slow.answer(reply({ stream_url: 'https://blob.example/d1.mp4', title: 'Clip' })); });
+    await settle();
+    expect(document.querySelector('video')?.getAttribute('src')).toBe('https://blob.example/d2.mp4');
+    expect(screen.getByText('Chance 1 of 5')).toBeTruthy();
+  });
+
+  test.each(['tap', 'close'] as const)('Open is held while a %s is out, even pressed in the same frame', async (kind) => {
+    const held = later();
+    patchAnswer = () => held.promise;
+    draftRead.d2 = () => reply({ ok: true, draft: view('d2', { chances: chances(5) }) });
+    mount({ kind: 'list', drafts: [row('d1'), row('d2')] });
+    await openAndLoad(0);
+    if (kind === 'close') fireEvent.click(button('Close this draft'));
+    const send = kind === 'tap' ? button('Shown') : button('Close it');
+    await act(async () => { fireEvent.click(send); fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]!); });
+    expect(draftReads('d2')).toBe(0);
+    for (const each of screen.getAllByRole('button', { name: 'Open' })) expect((each as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      held.answer(kind === 'tap' ? reply({ ok: true, tap: { chance: 1, polarity: 'occurrence' } }) : reply({ ok: true, closed: true, stopped: false }));
+    });
+    await settle();
+    expect((screen.getAllByRole('button', { name: 'Open' })[1] as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText('Chance 1 of 5')).toBeNull();
+  });
+
+  test.each(['close first', 'tap first'] as const)('a tap and a close pressed in the same frame send only the first (%s)', async (order) => {
+    patchAnswer = () => later().promise;
     mount();
     await openAndLoad();
     fireEvent.click(button('Close this draft'));
-    for (const each of screen.getAllByRole('button')) expect(each.className).toContain('btn--tap');
-    expect(document.querySelector('section')?.getAttribute('data-surface')).toBe('kiosk');
+    await act(async () => {
+      if (order === 'close first') { fireEvent.click(button('Close it')); fireEvent.click(button('Shown')); }
+      else { fireEvent.click(button('Shown')); fireEvent.click(button('Close it')); }
+    });
+    expect(patches()).toEqual([order === 'close first' ? { action: 'close', evenIfOneReader: false } : { action: 'tap', chance: 1, polarity: 'occurrence' }]);
+  });
+
+  test('every answer and move is held until a refused tap\'s re-read settles, which keeps its chance', async () => {
+    const reread = later();
+    patchAnswer = () => reply({ ok: false, error: 'This draft is closed.' }, 400);
+    mount();
+    await openAndLoad();
+    fireEvent.click(button(/Skip this chance/));
+    draftRead.d1 = () => reread.promise;
+    fireEvent.click(button('Shown'));
+    await screen.findByText('This draft is closed.');
+    for (const name of ['Shown', /Not shown/, /Skip this chance/, /Back/, 'Close this draft', 'Open']) expect((button(name) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { reread.answer(reply({ ok: true, draft: view('d1') })); });
+    await waitFor(() => expect((button('Shown') as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText('Chance 2 of 3')).toBeTruthy();
+  });
+
+  test('while a close is out, every control that moves or closes is held', async () => {
+    const held = later();
+    patchAnswer = () => held.promise;
+    mount();
+    await openAndLoad();
+    for (let i = 0; i < 3; i += 1) fireEvent.click(button(/Skip this chance/));
+    fireEvent.click(button('Close this draft'));
+    fireEvent.click(button('Close it'));
+    for (const name of ['Go to chance 1', /Back/, 'Close this draft', 'Close it', 'Keep it open', 'Open']) expect((button(name) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { held.answer(reply({ ok: true, closed: true, stopped: false })); });
+    await settle();
+  });
+
+  test('a move pressed in the same frame as the clip loading keeps both', async () => {
+    mount();
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+    await act(async () => { fireEvent.loadedMetadata(document.querySelector('video')!); fireEvent.click(button(/Skip this chance/)); });
+    expect(screen.getByText('Chance 2 of 3')).toBeTruthy();
+    expect(button('Play this chance')).toBeTruthy();
+  });
+
+  test('the comparison: Could not tell is its own word, and differs needs the coach\'s answer and a Shown or Not shown reading', async () => {
+    const base = chances(1)[0]!;
+    const closed = { state: 'closed', mayTap: false, canTapNow: false };
+    draftRead.d1 = () => reply({ ok: true, draft: view('d1', { ...closed, chances: [
+      { ...base, chance: 1, mine: 'occurrence', taps: { shown: 1, notShown: 0 }, reading: 'cannot_tell' },
+      { ...base, chance: 2, mine: null, taps: { shown: 0, notShown: 1 }, reading: 'shown' },
+      { ...base, chance: 3, mine: 'occurrence', taps: { shown: 1, notShown: 0 }, reading: 'shown' },
+      { ...base, chance: 4, mine: 'occurrence', taps: { shown: 1, notShown: 0 }, reading: 'not_shown' },
+    ] }) });
+    mount({ kind: 'list', drafts: [row('d1', closed)] });
+    fireEvent.click(button('Open'));
+    expect(await screen.findByText('Chance 1: you, Shown · coaches, 1 shown, 0 not shown · model, Could not tell')).toBeTruthy();
+    expect(screen.getByText('Chance 2: you, no answer · coaches, 0 shown, 1 not shown · model, Shown')).toBeTruthy();
+    expect(screen.getByText('Chance 3: you, Shown · coaches, 1 shown, 0 not shown · model, Shown')).toBeTruthy();
+    expect(screen.getByText('Chance 4: you, Shown · coaches, 1 shown, 0 not shown · model, Not shown · differs')).toBeTruthy();
+  });
+
+  test.each([
+    ['leaves this coach\'s reach', [row('d1', { athleteId: null, mayTap: false, canTapNow: false })]],
+    ['leaves the list', [row('d2')]],
+  ])('an open panel whose row %s is not drawn, and closing reads nothing back', async (_name, drafts) => {
+    const props = { athleteName: (id: string) => roster[id] ?? null, onChanged: jest.fn(), clipRefusal: jest.fn(async () => '') };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    await openAndLoad();
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts }} {...props} />);
+    expect(document.querySelector('video')).toBeNull();
+    noButton(/Shown/);
+    noButton('Play this chance');
+    if (drafts[0]!.draftId === 'd1') {
+      fireEvent.click(button('Close this draft'));
+      fireEvent.click(button('Close it'));
+      await settle();
+      expect(patches()).toEqual([{ action: 'close', evenIfOneReader: false }]);
+    }
+    expect(draftReads('d1')).toBe(1);
   });
 });

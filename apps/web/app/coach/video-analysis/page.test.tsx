@@ -2216,6 +2216,20 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     expect(screen.queryByRole('heading', { name: 'Pose drafts' })).toBeNull();
   });
 
+  test('the reader names an athlete from the page\'s roster, and one the roster lacks never by id', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      athletes: () => [{ athlete_id: 'ath-1', full_name: 'Roster Athlete One' }],
+      poseDrafts: drafts([list(row('d1'), row('d2', { athleteId: 'ath-off-roster' }))], { d1: readOf('vid-x'), d2: readOf('vid-y') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    const reader = await screen.findByRole('region', { name: 'Pose drafts' });
+    expect(await within(reader).findByText(/^Roster Athlete One · /)).toBeTruthy();
+    expect(within(reader).getByText(/^An athlete whose name could not be read · /)).toBeTruthy();
+    expect(within(reader).queryByText(/ath-off-roster/)).toBeNull();
+  });
+
   test('closing the last open draft brings its note back, and the lines go, once a list read shows it closed (S5-04)', async () => {
     let closed = false;
     const closedState = () => (closed ? { state: 'closed', mayTap: false, canTapNow: false } : {});

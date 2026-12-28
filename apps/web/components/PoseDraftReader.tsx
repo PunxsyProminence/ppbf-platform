@@ -25,15 +25,13 @@ export type PoseDraftList =
   | { kind: 'unreadable' };
 
 interface Chance {
-  chance: number; startMs: number; middleMs: number; endMs: number;
-  mine: string | null;
-  taps: { shown: number; notShown: number } | null;
-  reading: string | null;
+  chance: number; startMs: number; middleMs: number; endMs: number; mine: string | null; taps: { shown: number; notShown: number } | null; reading: string | null;
 }
 interface DraftView extends PoseDraftRow { videoSessionId: string | null; chances: Chance[] }
 interface Panel {
   draftId: string; draft: DraftView | null;
-  clip: string | null; clipError: string; clipLoaded: boolean;
+  /** clipRetry: the clip failed, not a 409 refusal, so loading it again can help. */
+  clip: string | null; clipError: string; clipLoaded: boolean; clipRetry: boolean;
   /** The chance shown, by index; chances.length is the end. */
   at: number;
 }
@@ -55,12 +53,7 @@ const patch = (draftId: string, body: unknown) => call(`${DRAFTS}/${encodeURICom
 const wordsOf = (body: { error?: unknown }, status: number) => (typeof body.error === 'string' && body.error ? body.error : `The server answered ${status}.`);
 
 function Retry({ words, label, onClick }: { words: string; label: string; onClick: () => void }) {
-  return (
-    <div>
-      <p className={TEXT}>{words}</p>
-      <button type="button" className={`${BUTTON} mt-[var(--s2)]`} onClick={onClick}>{label}</button>
-    </div>
-  );
+  return <div><p className={TEXT}>{words}</p><button type="button" className={`${BUTTON} mt-[var(--s2)]`} onClick={onClick}>{label}</button></div>;
 }
 
 export default function PoseDraftReader({ list, athleteName, onChanged, clipRefusal }: {
@@ -105,25 +98,32 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     }
   }, [hasRows]);
   const nameOf = (key: string) => (names && names !== 'failed' ? names[key] ?? null : null);
+  // A names read without a listed draft's key counts as unread: the key may be newer than the read (plan section 5).
+  const namesShort = names === 'failed' || (names !== null && list.kind === 'list' && list.drafts.some((row) => names[row.behaviourKey] === undefined));
+  const describe = (row: PoseDraftRow) => [
+    row.athleteId === null ? 'An athlete you cannot see' : athleteName(row.athleteId) ?? 'An athlete whose name could not be read',
+    nameOf(row.behaviourKey) ?? 'a behaviour whose name could not be read',
+    `filmed ${formatGymDay(row.filmedOn) ?? 'on a day that could not be read'}`,
+  ].join(' · ');
 
   const update = (mine: number, change: (p: Panel) => Panel) => {
     if (mine === opening.current) setPanel((p) => (p ? change(p) : p));
   };
 
   const loadClip = async (videoSessionId: string, mine: number) => {
-    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false }));
+    update(mine, (p) => ({ ...p, clip: null, clipError: '', clipLoaded: false, clipRetry: false }));
     try {
       const res = await call(`/api/pilot/video/${encodeURIComponent(videoSessionId)}`);
       if (!res.ok) {
         const words = await clipRefusal(res);
-        update(mine, (p) => ({ ...p, clipError: words }));
+        update(mine, (p) => ({ ...p, clipError: words, clipRetry: res.status !== 409 }));
         return;
       }
       const data = (await res.json()) as { stream_url?: unknown };
       if (typeof data.stream_url !== 'string') throw new Error('no link');
       update(mine, (p) => ({ ...p, clip: data.stream_url as string }));
     } catch {
-      update(mine, (p) => ({ ...p, clipError: 'Could not load video' }));
+      update(mine, (p) => ({ ...p, clipError: 'Could not load video', clipRetry: true }));
     }
   };
 
@@ -140,9 +140,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         setPanel((p) => (p ? { ...p, draft, at: at ?? (first < 0 ? 0 : first) } : p));
         return draft;
       }
-    } catch {
-      // No answer: the words above.
-    }
+    } catch { /* No answer: the words above. */ }
     if (mine === opening.current) {
       setMessage(words);
       setPanel(null);
@@ -150,14 +148,14 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     return null;
   };
 
+  // Not while a tap or a close is out: its answer belongs to the panel it was sent from.
   const open = async (draftId: string) => {
+    if (tapping.current || closingNow.current) return;
     const mine = ++opening.current;
-    tapping.current = false;
     stopAt.current = null;
-    setBusy(false);
     setMessage('');
     setClosing(null);
-    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, at: 0 });
+    setPanel({ draftId, draft: null, clip: null, clipError: '', clipLoaded: false, clipRetry: false, at: 0 });
     onChanged();
     const draft = await readDraft(draftId, mine);
     if (draft?.videoSessionId) await loadClip(draft.videoSessionId, mine);
@@ -165,7 +163,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
 
   const tap = async (polarity: 'occurrence' | 'counterexample') => {
     const chance = panel?.draft?.chances[panel.at];
-    if (!panel || !chance || tapping.current) return;
+    if (!panel || !chance || tapping.current || closingNow.current) return;
     const { draftId, at } = panel;
     const mine = opening.current;
     tapping.current = true;
@@ -200,7 +198,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   };
 
   const close = async (evenIfOneReader: boolean) => {
-    if (!closing || closingNow.current) return;
+    if (!closing || closingNow.current || tapping.current) return;
     const { draftId } = closing;
     const mine = opening.current;
     closingNow.current = true;
@@ -222,7 +220,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       setBusy(false);
     }
     onChanged();
-    if (panel?.draftId === draftId) await readDraft(draftId, mine, 0);
+    if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
   };
 
   const play = (from: number, to: number | null) => {
@@ -240,6 +238,9 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     </button>
   );
 
+  // A panel whose row has left the list, or left this coach's reach, is not drawn (the server refuses it anyway).
+  const panelGone = Boolean(panel && list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null));
+  const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;
   const draft = panel?.draft ?? null;
   const name = draft ? nameOf(draft.behaviourKey) : null;
   const chance = draft && panel ? draft.chances[panel.at] : undefined;
@@ -252,18 +253,14 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       {list.kind === 'refused' ? <p className={TEXT}>{list.words}</p> : null}
       {list.kind === 'unreadable' ? <Retry words="Pose drafts could not be read." label="Read pose drafts again" onClick={onChanged} /> : null}
       {list.kind === 'list' && list.drafts.length === 0 ? <p className={TEXT}>No pose drafts for athletes you can see.</p> : null}
-      {names === 'failed' ? <Retry words="The behaviour name could not be read." label="Read the names again" onClick={() => void readNames()} /> : null}
+      {namesShort ? <Retry words="The behaviour name could not be read." label="Read the names again" onClick={() => void readNames()} /> : null}
       {list.kind === 'list' && list.drafts.length > 0 ? (
         <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
           {list.drafts.map((row) => (
             <li key={row.draftId} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
-              <p className="t-body">
-                {row.athleteId === null ? 'An athlete you cannot see' : athleteName(row.athleteId) ?? 'An athlete whose name could not be read'}
-                {' · '}{nameOf(row.behaviourKey) ?? 'a behaviour whose name could not be read'}
-                {' · filmed '}{formatGymDay(row.filmedOn) ?? 'on a day that could not be read'}{' · '}{row.state}
-              </p>
+              <p className="t-body">{`${describe(row)} · ${row.state}`}</p>
               {row.athleteId === null ? closeButton(row.draftId) : (
-                <button type="button" className={`${BUTTON} mt-[var(--s2)]`} onClick={() => void open(row.draftId)}>Open</button>
+                <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy} onClick={() => void open(row.draftId)}>Open</button>
               )}
             </li>
           ))}
@@ -272,6 +269,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       {message ? <p role="status" className={TEXT}>{message}</p> : null}
       {closing ? (
         <div role="group" aria-label="Close this draft" className="mt-[var(--s3)]">
+          {closingRow ? <p className="t-body">{describe(closingRow)}</p> : null}
           <p className="t-body">{closing.ask === 'one_reader' ? closing.words : 'Closing ends this draft for every coach, and no one can tap it again.'}</p>
           <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
             <button type="button" className={BUTTON} disabled={busy} onClick={() => void close(closing.ask === 'one_reader')}>
@@ -281,7 +279,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           </div>
         </div>
       ) : null}
-      {panel ? (
+      {panel && !panelGone ? (
         <div className="mt-[var(--s4)]">
           {!draft ? <p className={TEXT}>Reading the draft.</p> : null}
           {draft && draft.videoSessionId === null ? <p className={TEXT}>This draft&apos;s video is no longer on file, so it cannot be played.</p> : null}
@@ -290,7 +288,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
               ref={video} src={panel.clip} controls preload="metadata"
               className="mt-[var(--s3)] w-full max-h-[480px] rounded-[var(--r-sm)] bg-[var(--hide-950)]"
               onLoadedMetadata={() => update(opening.current, (p) => ({ ...p, clipLoaded: true }))}
-              onError={() => update(opening.current, (p) => ({ ...p, clipLoaded: false, clipError: 'The clip could not be played.' }))}
+              onError={() => update(opening.current, (p) => ({ ...p, clipLoaded: false, clipError: 'The clip could not be played.', clipRetry: true }))}
               onTimeUpdate={(event) => {
                 if (stopAt.current !== null && event.currentTarget.currentTime >= stopAt.current) {
                   stopAt.current = null;
@@ -301,8 +299,9 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
               <track kind="captions" />
             </video>
           ) : null}
-          {panel.clipError && draft?.videoSessionId
-            ? <Retry words={panel.clipError} label="Load the clip again" onClick={() => void loadClip(draft.videoSessionId as string, opening.current)} /> : null}
+          {panel.clipError && panel.clipRetry && draft?.videoSessionId
+            ? <Retry words={panel.clipError} label="Load the clip again" onClick={() => void loadClip(draft.videoSessionId as string, opening.current)} />
+            : panel.clipError ? <p className={TEXT}>{panel.clipError}</p> : null}
           {draft?.state === 'open' && chance ? (
             <div className="mt-[var(--s3)]">
               <p className="t-body">Chance {chance.chance} of {draft.chances.length}</p>
@@ -329,11 +328,11 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
                 </div>
               ) : null}
               <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => setPanel({ ...panel, at: panel.at + 1 })}>
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => setPanel((p) => p && { ...p, at: p.at + 1 })}>
                   <span aria-hidden="true">↷ </span>Skip this chance
                 </button>
                 {panel.at > 0 ? (
-                  <button type="button" className={BUTTON} disabled={busy} onClick={() => setPanel({ ...panel, at: panel.at - 1 })}>
+                  <button type="button" className={BUTTON} disabled={busy} onClick={() => setPanel((p) => p && { ...p, at: p.at - 1 })}>
                     <span aria-hidden="true">↶ </span>Back
                   </button>
                 ) : null}
@@ -346,13 +345,13 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
                 <>
                   <p className="t-body">No answer from you yet for {unanswered.map((each) => `chance ${each.chance}`).join(', ')}.</p>
                   <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy}
-                    onClick={() => setPanel({ ...panel, at: draft.chances.indexOf(unanswered[0]!) })}>
+                    onClick={() => setPanel((p) => p && { ...p, at: draft.chances.indexOf(unanswered[0]!) })}>
                     Go to chance {unanswered[0]!.chance}
                   </button>
                 </>
               )}
               {draft.chances.length > 0 ? (
-                <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy} onClick={() => setPanel({ ...panel, at: draft.chances.length - 1 })}>
+                <button type="button" className={`${BUTTON} mt-[var(--s2)]`} disabled={busy} onClick={() => setPanel((p) => p && { ...p, at: draft.chances.length - 1 })}>
                   <span aria-hidden="true">↶ </span>Back
                 </button>
               ) : null}
