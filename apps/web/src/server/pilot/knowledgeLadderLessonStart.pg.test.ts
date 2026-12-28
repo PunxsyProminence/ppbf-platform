@@ -420,6 +420,40 @@ describe('SIA-23: a lesson stands on the pattern snapshot current when its inter
     });
   });
 
+  // research/sim/repeat_sim/rules.py snapshot_when_begun answers the same question for the repeated-lesson simulation. The SQL's own
+  // answers are kept in research/sim/golden/lesson_start.json, and the Python suite reads that file. To write it again after a
+  // deliberate change: PPBF_WRITE_GOLDEN=1 npm run test:migrations:knowledge-ladder-lesson-start
+  test('the simulation\'s golden file holds this function\'s own answers', async () => {
+    await withDatabase('kls_golden', async (client) => {
+      // The guard sets the clock itself, so it is off here: the times are made up, the third saved is dated before the second, and
+      // the first is replaced.
+      await client.query('alter table pilot.knowledge_ladder_snapshots disable trigger trg_knowledge_ladder_snapshots_guard');
+      const saves = [
+        { name: 'first', tier: 'established', at: '2026-03-02T17:00:00.000Z' }, { name: 'lapsed', tier: 'pattern', at: '2026-03-12T17:00:00.000Z' },
+        { name: 'dated back', tier: 'established', at: '2026-03-09T17:00:00.000Z' }, { name: 'again', tier: 'established', at: '2026-03-20T17:00:00.000Z' },
+        { name: 'lapsed again', tier: 'pattern', at: '2026-04-01T17:00:00.000Z' },
+      ];
+      const names = new Map<string | null, string>();
+      for (const save of saves) names.set(await addSnapshot(client, patternRow({ tier: save.tier, createdAt: save.at })), save.name);
+      const [first, lapsed] = [...names.keys()] as string[];
+      await supersede(client, first, lapsed);
+      await client.query('alter table pilot.knowledge_ladder_snapshots enable trigger trg_knowledge_ladder_snapshots_guard');
+      const answers = [];
+      for (const start of [null, '2026-03-02T16:59:59.999Z', '2026-03-02T17:00:00.000Z', '2026-03-09T16:59:59.999Z', '2026-03-09T17:00:00.000Z',
+        '2026-03-12T17:00:00.000Z', '2026-03-20T16:59:59.999Z', '2026-03-20T17:00:00.000Z', '2026-04-01T17:00:00.000Z', '2026-06-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z']) {
+        await setStart(client, start);
+        answers.push({ start, current: names.get(await whenBegun(client)) ?? null, established: await establishedWhenBegun(client) });
+      }
+      const text = `${JSON.stringify({
+        schema: 1, source: [`infra/azure/${MIGRATION_FILE}`], generatedBy: 'apps/web/src/server/pilot/knowledgeLadderLessonStart.pg.test.ts',
+        note: 'Made-up snapshots, in the order they were saved, and the one the SQL says was current at each start. 2099 is still to come.', saves, answers,
+      }, null, 1)}\n`;
+      const file = path.resolve(__dirname, '../../../../..', 'research/sim/golden/lesson_start.json');
+      if (process.env.PPBF_WRITE_GOLDEN === '1' && !process.env.CI) await fs.writeFile(file, text);
+      else expect((await fs.readFile(file, 'utf8')).replace(/\r\n/g, '\n')).toBe(text);
+    });
+  });
+
   test('with no start, or one still to come, there is no answer yet; a planned start is not a start', async () => {
     await withDatabase('kls_start', async (client) => {
       const pattern = await addSnapshot(client, patternRow());
