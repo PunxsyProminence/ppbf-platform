@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isPlainJsonData } from './gapOutcomeVerdictPolicy';
 import { barFor, type AthleteLessonBar, type LessonLabel, type PatternTier } from './learningPolicies';
 import { APPROVED_LESSON_POLICY_V2 } from './lessonPolicyApprovedV2';
 import type { LedgerReviewFacts } from './patterns/fromLedger';
@@ -53,11 +54,12 @@ const ENGINE_FIELD_NAMES: readonly (keyof LessonEngineFields)[] = [
 
 /**
  * The complete policies a gym admin may ratify: the bar and its engine fields
- * together. One today, the v2 set. Adding an entry is an AI call two reviewers
- * agree on (OD-2026-12-20-003), recorded in OWNER_DECISIONS.md first; the v2 set
+ * together. One today, the v2 set. Adding an entry takes the owner's decision, or
+ * an AI call two reviewers agree on (OD-2026-12-20-003), recorded in OWNER_DECISIONS.md first; the v2 set
  * is OD-2026-12-27-006. The v2 gap-outcome values (OD-2026-12-23-001) and item
  * 8b's plain-series 0.88/0.2 are not entries. Any other bar or fields are
- * refused with ENGINE_FIELDS_NOT_APPROVED. Deeply frozen: it cannot be changed
+ * refused: ENGINE_FIELDS_NOT_APPROVED, unless an earlier check already names why.
+ * Deeply frozen: it cannot be changed
  * at runtime. Tests of other values use `convertLessonBarWith`.
  */
 export interface ApprovedLessonPolicySet {
@@ -96,6 +98,43 @@ function refuse(reasons: string[], missingFields: string[] = []): LessonBarConve
   return Object.freeze({ state: 'refused' as const, reasons: Object.freeze(reasons), missingFields: Object.freeze(missingFields) });
 }
 
+/** The three objects the engine and test C read, from one bar and its engine fields. */
+function enginePolicies(
+  input: Pick<RatifiedLessonBar, 'policyVersion' | 'ratifiedByAccountId' | 'ratifiedAt'>,
+  bar: AthleteLessonBar,
+  fields: LessonEngineFields,
+) {
+  const verdictPolicy: SingleCaseDesignPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumBaselineObservations: bar.baselinePoints,
+    minimumTreatmentObservations: bar.afterPoints,
+    minimumNonoverlap: fields.minimumNonoverlap,
+    maximumBaselineTrend: fields.maximumBaselineTrend,
+    significanceLevel: bar.effectRule?.alpha,
+  };
+  const dualCriterionRule: DualCriterionRule = {
+    baselinePoints: bar.baselinePoints,
+    afterPoints: bar.afterPoints,
+    shiftSd: bar.effectRule?.shiftSd,
+    alpha: bar.effectRule?.alpha,
+    immediacyFirstPoints: bar.effectRule?.immediacyFirstPoints,
+    baselineTrendScreenMaxNap: bar.baselineTrendScreenMaxNap,
+  };
+  const lessonPolicy: AthleteLessonPolicy = {
+    policyVersion: input.policyVersion,
+    ratifiedByAccountId: input.ratifiedByAccountId,
+    ratifiedAt: input.ratifiedAt,
+    minimumTransferContexts: fields.minimumTransferContexts,
+    retentionWindowDays: fields.retentionWindowDays,
+    minimumRetentionObservations: fields.minimumRetentionObservations,
+    requireHumanReviewedOutcome: true,
+    acceptedMatchStates: fields.acceptedMatchStates,
+  };
+  return { verdictPolicy, dualCriterionRule, lessonPolicy };
+}
+
 /** Never throws: anything unusable is a refusal, so callers abstain. Reads only the frozen approved registry. */
 export function convertLessonBar(input: RatifiedLessonBar | null | undefined): LessonBarConversion {
   return convertLessonBarWith(input, APPROVED_LESSON_POLICY_SETS);
@@ -110,7 +149,10 @@ export function convertLessonBarWith(
   input: RatifiedLessonBar | null | undefined,
   approvedSets: readonly ApprovedLessonPolicySet[],
 ): LessonBarConversion {
-  if (!input || typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
+  if (input === null || input === undefined) return refuse(['NO_RATIFIED_BAR']);
+  // Before anything is read: no getter and no proxy, so a value checked below is the value used (#3013 comment 8129310674).
+  if (!isPlainJsonData(input)) return refuse(['NOT_PLAIN_DATA']);
+  if (typeof input !== 'object' || !input.bar || typeof input.bar !== 'object') {
     return refuse(['NO_RATIFIED_BAR']);
   }
   const { bar } = input;
@@ -146,51 +188,34 @@ export function convertLessonBarWith(
   }
   if (reasons.length > 0) return refuse(reasons);
 
-  const verdictPolicy: SingleCaseDesignPolicy = {
-    policyVersion: input.policyVersion,
-    ratifiedByAccountId: input.ratifiedByAccountId,
-    ratifiedAt: input.ratifiedAt,
-    minimumBaselineObservations: bar.baselinePoints,
-    minimumTreatmentObservations: bar.afterPoints,
-    minimumNonoverlap: fields.minimumNonoverlap,
-    maximumBaselineTrend: fields.maximumBaselineTrend,
-    significanceLevel: bar.effectRule?.alpha,
-  };
-  const dualCriterionRule: DualCriterionRule = {
-    baselinePoints: bar.baselinePoints,
-    afterPoints: bar.afterPoints,
-    shiftSd: bar.effectRule?.shiftSd,
-    alpha: bar.effectRule?.alpha,
-    immediacyFirstPoints: bar.effectRule?.immediacyFirstPoints,
-    baselineTrendScreenMaxNap: bar.baselineTrendScreenMaxNap,
-  };
-  const lessonPolicy: AthleteLessonPolicy = {
-    policyVersion: input.policyVersion,
-    ratifiedByAccountId: input.ratifiedByAccountId,
-    ratifiedAt: input.ratifiedAt,
-    minimumTransferContexts: fields.minimumTransferContexts,
-    retentionWindowDays: fields.retentionWindowDays,
-    minimumRetentionObservations: fields.minimumRetentionObservations,
-    requireHumanReviewedOutcome: true,
-    acceptedMatchStates: fields.acceptedMatchStates,
-  };
+  // Approval provenance: this exact bar with these exact engine fields must be an approved set.
+  const approved = approvedSets.find((set) => (
+    isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
+  ));
+  let policies: ReturnType<typeof enginePolicies>;
   try {
-    assertSingleCaseDesignPolicy(verdictPolicy);
-    assertDualCriterionRule(dualCriterionRule);
-    assertAthleteLessonPolicy(lessonPolicy);
+    // Read once, so what is checked is what is returned.
+    const signed = { policyVersion: input.policyVersion, ratifiedByAccountId: input.ratifiedByAccountId, ratifiedAt: input.ratifiedAt };
+    // The numbers are the approved set's, never the caller's object. An unapproved set is still checked, for its reason.
+    policies = enginePolicies(signed, approved?.bar ?? bar, approved?.engineFields ?? fields);
+    assertSingleCaseDesignPolicy(policies.verdictPolicy);
+    assertDualCriterionRule(policies.dualCriterionRule);
+    assertAthleteLessonPolicy(policies.lessonPolicy);
   } catch (error) {
     return refuse([`ENGINE_REFUSED: ${error instanceof Error ? error.message : 'invalid policy'}`]);
   }
-  // Approval provenance: this exact bar with these exact engine fields must be an approved set.
-  const approved = approvedSets.some((set) => (
-    isDeepStrictEqual(set.bar, bar) && isDeepStrictEqual(set.engineFields, fields)
-  ));
   if (!approved) return refuse(['ENGINE_FIELDS_NOT_APPROVED']);
+  const { verdictPolicy, dualCriterionRule, lessonPolicy } = policies;
   return Object.freeze({
     state: 'converted' as const,
     policies: Object.freeze({
-      behaviourLesson: Object.freeze({ use: 'behaviour_lesson' as const, verdictPolicy, dualCriterionRule, lessonPolicy }),
-      labels: bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
+      behaviourLesson: Object.freeze({
+        use: 'behaviour_lesson' as const,
+        verdictPolicy: Object.freeze(verdictPolicy),
+        dualCriterionRule: Object.freeze(dualCriterionRule),
+        lessonPolicy: Object.freeze(lessonPolicy),
+      }),
+      labels: approved.bar.labels as Record<LessonLabel, AthleteLessonBar['labels'][LessonLabel]>,
     }),
   });
 }

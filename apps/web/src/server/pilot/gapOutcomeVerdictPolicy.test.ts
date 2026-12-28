@@ -270,7 +270,7 @@ describe('review fixes (#2983 round 1)', () => {
   it('F1: nothing judges by a policy object: the module has no such entry, and a policy passed as a ratification is refused', () => {
     expect(Object.keys(verdictModule)).not.toContain('assessGapOutcomeVerdict');
     expect(Object.keys(verdictModule).sort()).toEqual([
-      'APPROVED_GAP_OUTCOME_VERDICT_SETS', 'assertApprovedGapOutcomeVerdictBar', 'convertGapOutcomeVerdictBar', 'judgeGapOutcome',
+      'APPROVED_GAP_OUTCOME_VERDICT_SETS', 'assertApprovedGapOutcomeVerdictBar', 'convertGapOutcomeVerdictBar', 'isPlainJsonData', 'judgeGapOutcome',
     ]);
     const fabricated = {
       use: 'gap_outcome',

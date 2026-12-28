@@ -20,7 +20,8 @@ import {
 // Pure: no database, no clock. It is SEPARATE from the lesson converter
 // (lessonPolicyConverter.ts): D4(a) is read as "gap outcomes share verdict test
 // C, not its numbers", so a lesson bar never sets a gap outcome's values and
-// this bar never reaches a behaviour lesson.
+// this bar never reaches a behaviour lesson. They share one check, not a number:
+// isPlainJsonData below, which the lesson bar's save and converter ask first.
 //
 // Fail-closed, in order: a ratified record from an organization admin, dated
 // in canonical UTC no earlier than the approval, the cited provenance, an exact
@@ -33,7 +34,7 @@ import {
 // F12): the policy judges only a JSON-compatible copy built from each value's
 // own data properties. Getters, proxies, coercion and non-JSON values are
 // refused before inspection. Objects whose kind Node cannot detect are judged
-// only by that copy. Every entry point passes each input through jsonCopy
+// only by that copy. Every entry point that judges passes each input through jsonCopy
 // below once and uses only the copy.
 //
 // ONE GUARDED OPERATION (ChatGPT review F1, #2983): judgeGapOutcome converts
@@ -286,6 +287,11 @@ function jsonCopy(value: unknown): unknown {
   } catch {
     return NOT_JSON;
   }
+}
+
+/** True when the JSON gate above takes this value: plain data all through, with no getter and no proxy. The lesson bar's save and converter ask it first. */
+export function isPlainJsonData(value: unknown): boolean {
+  return jsonCopy(value) !== NOT_JSON;
 }
 
 /** Equal JSON data: the same own keys and values at every depth, an array only where one is expected. */
