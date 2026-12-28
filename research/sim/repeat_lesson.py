@@ -110,7 +110,8 @@ def once(args, name: str, content: dict) -> None:
 
 
 def whole(tally: dict, size: int, base: str) -> bool:
-    """Whether one tally can be what ``run.count`` and ``run.run_chunk`` make of a full cell. PREREGISTRATION.md lists the rules."""
+    """Whether one tally can be what ``run.count`` and ``run.run_chunk`` make of a full cell. PREREGISTRATION.md lists the rules.
+    ``shaped`` has checked the weeks."""
     athletes, taught, lessons, capped = (tally[key] for key in ("athletes", "taught", "lessons", "capped"))
     chunk = min(CHUNK, size)
     chunks, short = -(-size // chunk), size - taught
@@ -130,8 +131,8 @@ def whole(tally: dict, size: int, base: str) -> bool:
     def true_repeats(each: dict) -> int:
         return true_given(each) - each["true"]
 
-    def by_week(each: dict, week: int) -> int:
-        return sum(n for key, n in each["weeks"].items() if int(key) <= week)
+    def both(each: dict) -> int:  # athletes with a true one and a false one
+        return each["true"] + each["false"] - each["athletes"]
     return (
         full and all(type(n) is int and n >= 0 for n in counts)
         and taught <= athletes and (taught > 0) == (lessons > 0)
@@ -142,7 +143,7 @@ def whole(tally: dict, size: int, base: str) -> bool:
             max(each["true"], each["false"]) <= each["athletes"] <= min(taught, each["true"] + each["false"])
             and each["false"] <= each["given_false"] and (each["false"] > 0) == (each["given_false"] > 0)
             and each["true"] <= true_given(each) and (each["true"] > 0) == (true_given(each) > 0)
-            and sum(each["weeks"].values()) == each["true"] and all(int(week) > 0 and n > 0 for week, n in each["weeks"].items())
+            and sum(each["weeks"].values()) == each["true"]
             for each in labels)
         and all(  # who has a label has the weaker ones too, and truly so, and no later
             weaker["athletes"] >= stronger["athletes"] and weaker["given"] >= stronger["given"]
@@ -151,9 +152,80 @@ def whole(tally: dict, size: int, base: str) -> bool:
             and true_repeats(weaker) >= true_repeats(stronger)
             and all(by_week(weaker, int(week)) >= by_week(stronger, int(week)) for week in stronger["weeks"])
             for weaker, stronger in ((improved, likely), (likely, replicated)))
+        # a first lesson never gets likely_worked: one lesson behind it is improved_after's alone, in all and among the true ones
+        and improved["given"] - improved["athletes"] >= likely["given"]
+        and true_given(improved) - improved["true"] >= true_given(likely)
+        # a false label of a stronger kind makes the weaker ones false too, and both a true and a false one reach down alike
+        and improved["false"] >= likely["false"] and both(improved) >= both(likely) >= both(replicated)
         and likely["false"] >= replicated["false"] and likely["given_false"] >= replicated["given_false"]
         # not between improved and likely: a true first lesson's label can come with a false second one
         and likely["given_false"] - likely["false"] >= replicated["given_false"] - replicated["false"])
+
+
+def by_week(each: dict, week: int) -> int:
+    """The athletes whose first true one of this label came by ``week``."""
+    return sum(n for key, n in each["weeks"].items() if int(key) <= week)
+
+
+def shaped(tallies) -> bool:
+    """Exactly the two one-fault rules, each with ``run.new_tally``'s fields, and weeks as ``run.count`` writes them."""
+    blank = run.new_tally()
+
+    def like(tally) -> bool:
+        return type(tally) is dict and tally.keys() == blank.keys() and all(
+            type(tally[name]) is dict and tally[name].keys() == blank[name].keys() and type(tally[name]["weeks"]) is dict
+            and all(week.isascii() and week.isdigit() and week[0] != "0" and type(n) is int and n > 0
+                    for week, n in tally[name]["weeks"].items())
+            for name in run.rules.NEEDED)
+    return type(tallies) is dict and tallies.keys() == set(run.FAULT_RULES) and all(like(each) for each in tallies.values())
+
+
+def of_the_job(tally: dict, job: tuple) -> bool:
+    """What a whole tally must also be for its own cell, option and switches."""
+    cell, option, delay, off, *_ = job
+    points, per_week, sessions = run.rules.POINTS, cell["per_week"], cell["sessions"]
+    labels = [tally[name] for name in run.rules.NEEDED]
+    if "overlap" in off:  # each unit can start one after every session that leaves time for it
+        units = 3 if option == 3 else cell["behaviours"] if option == 4 else 1
+        most = units * (sessions - 2 * points + 1)
+    else:  # one at a time, and the first only after the baseline's sessions
+        most = (sessions - points) // points
+        if option == 0 and "limit" not in off:  # the tier is reached once, and no lesson starts over ``delay`` sessions later
+            most = min(most, 1 + delay // points)
+    first_week, last_week = (2 * points - 1) // per_week + 1, (sessions - 1) * 7 // per_week // 7 + 1
+    nothing = not cell["effect"] or cell["works"] == "none"
+    return (
+        tally["lessons"] <= tally["taught"] * most
+        and all(each["given"] <= each["athletes"] * (most - weaker) for weaker, each in enumerate(labels))
+        and all(first_week <= int(week) <= last_week for each in labels for week in each["weeks"])
+        and ("overlap" in off or all(  # one at a time, so the next label comes a lesson later
+            by_week(weaker, int(week) - points // per_week) >= by_week(stronger, int(week))
+            for weaker, stronger in zip(labels, labels[1:]) for week in stronger["weeks"]))
+        and (not nothing or all(each["true"] == 0 for each in labels)))
+
+
+def one_fault_agrees(tallies: dict, option: int, off) -> bool:
+    """The two one-fault rules against each other. Options 1 and 2 go on differently after a pass, so nothing holds them."""
+    built, loose = (tallies[rule] for rule in run.FAULT_RULES)
+    if "one_fault" in off:
+        return built == loose
+    if option in (1, 2):
+        return True
+    improved, more = (tally["improved_after"] for tally in (built, loose))
+    return (
+        built["lessons"] == loose["lessons"]  # the same lessons, more of them passed
+        and all(loose[name][key] >= built[name][key] for name in run.rules.NEEDED for key in ("athletes", "given"))
+        # only improved_after judges its lesson alone, so only its true ones cannot turn false
+        and more["true"] >= improved["true"] and more["given"] - more["given_false"] >= improved["given"] - improved["given_false"])
+
+
+def possible(tallies: dict, job: tuple) -> bool:
+    """Whether one record's tallies can be what ``run.run_tasks`` makes of ``job``."""
+    _, option, _, off, size, base = job
+    return (shaped(tallies)
+            and len({(t["athletes"], t["taught"], t["capped"]) for t in tallies.values()}) == 1
+            and all(whole(tally, size, base) and of_the_job(tally, job) for tally in tallies.values())
+            and one_fault_agrees(tallies, option, off))
 
 
 def load(file: str, args, *which) -> list:
@@ -167,10 +239,8 @@ def load(file: str, args, *which) -> list:
     if any(doc[key] != value for key, value in want.items()) or doc["pins"]["code"] != args.pins["code"]:
         raise SystemExit(f"{file} is not the pre-registered run of this code.")
     expected = jobs(which[0], want["option"], want["delay"], want["part"], args.tiny, want["change"])
-    if [(r["cell"], r["off"]) for r in doc["results"]] != [(job[0], list(job[3])) for job in expected] or any(
-            len({(t["athletes"], t["taught"], t["capped"]) for t in record["tally"].values()}) != 1
-            or not all(whole(tally, n, base) for tally in record["tally"].values())
-            for record, (*_, n, base) in zip(doc["results"], expected)):
+    if [(r["cell"], r["off"]) for r in doc["results"]] != [(job[0], list(job[3])) for job in expected] or not all(
+            possible(record["tally"], job) for record, job in zip(doc["results"], expected)):
         raise SystemExit(f"{file} does not hold its pre-registered cells, each once and in full.")
     return doc["results"]
 
