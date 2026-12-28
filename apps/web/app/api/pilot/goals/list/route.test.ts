@@ -83,7 +83,9 @@ describe('GET /api/pilot/goals/list', () => {
 
     await GET(listRequest('athlete_id=ath-1'));
 
-    expect(mockQuery.mock.calls[0][0]).not.toContain('own_words');
+    // own_words is a column the coach is sent; the filter is what must not be there.
+    expect(mockQuery.mock.calls[0][0]).not.toContain("'own_words'");
+    expect(mockQuery.mock.calls[0][0]).not.toContain('goal_kind <>');
   });
 
   test('an explicit limit is clamped to the max', async () => {
