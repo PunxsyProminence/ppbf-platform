@@ -489,7 +489,11 @@ export default function CoachVideoAnalysisPage() {
         const body = (await res.json().catch(() => ({}))) as { drafts?: unknown; error?: unknown };
         if (res.ok && Array.isArray(body.drafts)) answer = { kind: 'list', drafts: body.drafts as PoseDraftRow[] };
         else if (res.status === 403 && body.error === POSE_DRAFTS_NOT_OPEN) answer = { kind: 'not_here' };
-        else if (res.status === 403 && typeof body.error === 'string' && body.error) answer = { kind: 'refused', words: body.error };
+        // Any refusal of access, with words or none, would only come back the same, and the reader drops an open panel
+        // on it (R3149-C03).
+        else if (res.status === 401 || res.status === 403 || res.status === 404) {
+          answer = { kind: 'refused', words: typeof body.error === 'string' && body.error ? body.error : `The server answered ${res.status}.` };
+        }
       } catch {
         // No answer: unreadable.
       }

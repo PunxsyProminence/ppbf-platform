@@ -49,11 +49,12 @@ const ANSWER_WORD: Record<string, string> = { occurrence: 'Shown', counterexampl
 const READING_WORD: Record<string, string> = { shown: 'Shown', not_shown: 'Not shown', cannot_tell: 'Could not tell' };
 const SAME_AS: Record<string, string> = { shown: 'occurrence', not_shown: 'counterexample' };
 
-// No clip: a stopped draft, or one the server refused, keeps no playback (R3149-C03). Barred: the draft stopped, or access
-// or a consent was refused (http.ts jsonError sends the code; consent codes name CONSENT). Open asks the server again.
+// No clip: a stopped draft, or one the server refused, keeps no playback (R3149-C03). Barred: the draft stopped or its clip
+// was lost, or access or a consent was refused (http.ts jsonError sends the code; consent codes name CONSENT). Open asks
+// the server again.
 const NO_CLIP = { clip: null, clipError: '', clipLoaded: false, clipRetry: false, barred: true };
 const clipBarred = (status: number, code: unknown) => status === 401 || status === 403 || status === 404
-  || code === 'POSE_DRAFT_STOPPED' || (typeof code === 'string' && code.includes('CONSENT'));
+  || code === 'POSE_DRAFT_STOPPED' || code === 'POSE_DRAFT_CLIP_LOST' || (typeof code === 'string' && code.includes('CONSENT'));
 const call = (path: string, init?: RequestInit) => fetch(`${apiBase()}${path}`, { credentials: 'include', ...init });
 const patch = (draftId: string, body: unknown) => call(`${DRAFTS}/${encodeURIComponent(draftId)}`, {
   method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -93,14 +94,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   const stopAt = useRef<number | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const namesAsked = useRef(false);
-  // A refused list takes the panel away, so a later list cannot bring its clip back without an Open (R3149-C03).
-  // Set while rendering, as React's guide does for a prop that changes; Open clears the stop time.
-  const listRefused = list.kind === 'refused';
-  const [refusalSeen, setRefusalSeen] = useState(listRefused);
-  if (refusalSeen !== listRefused) {
-    setRefusalSeen(listRefused);
-    if (listRefused) setPanel(null);
-  }
+  const reads = useRef(0);
 
   const readNames = async () => {
     setNames(null);
@@ -150,12 +144,15 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     }
   };
 
-  // Returns the draft read, or null when it was refused, failed, or answered for a panel since replaced.
+  // Returns the draft read, or null when it was refused, failed, or answered for a panel since replaced or after a newer
+  // read was sent: only the newest is drawn, so an Open's answer cannot land over a Withdraw's (R3149 L-04).
   const readDraft = async (draftId: string, mine: number, at?: number): Promise<DraftView | null> => {
+    const read = ++reads.current;
     let words = 'This draft could not be read.';
     try {
       const res = await call(`${DRAFTS}/${encodeURIComponent(draftId)}`, { cache: 'no-store' });
       const body = (await res.json().catch(() => ({}))) as { draft?: DraftView; error?: unknown };
+      if (read !== reads.current) return null;
       if (!res.ok) words = wordsOf(body, res.status);
       else if (body.draft && Array.isArray(body.draft.chances) && mine === opening.current) {
         const draft = body.draft;
@@ -164,7 +161,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         return draft;
       }
     } catch { /* No answer: the words above. */ }
-    if (mine === opening.current) {
+    if (read === reads.current && mine === opening.current) {
       setMessage(words);
       setPanel(null);
     }
@@ -236,7 +233,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           setClosing({ draftId, ask: 'one_reader', words: wordsOf(body, res.status) });
           return;
         }
-        if (res.ok ? body.stopped === true : clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
+        if (res.ok ? body.stopped === true : clipBarred(res.status, body.code)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
         setClosing(null);
         setMessage(res.ok ? '' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was closed.');
       } catch {
@@ -244,7 +241,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         setMessage('It is not known whether the draft was closed.');
       }
       onChanged();
-      if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
+      if (panel?.draftId === draftId) await readDraft(draftId, mine, 0);
     } finally {
       closingNow.current = false;
       setBusy(false);
@@ -262,14 +259,14 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
       try {
         const res = await patch(draftId, { action: 'withdraw' });
         const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
-        if (!res.ok && clipBarred(res.status, body.code)) update(mine, (p) => ({ ...p, ...NO_CLIP }));
+        if (!res.ok && clipBarred(res.status, body.code)) update(mine, (p) => (p.draftId === draftId ? { ...p, ...NO_CLIP } : p));
         setMessage(res.ok ? 'The draft was withdrawn.' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was withdrawn.');
       } catch {
         setMessage('It is not known whether the draft was withdrawn.');
       }
       setClosing(null);
       onChanged();
-      if (panel?.draftId === draftId && !panelGone) await readDraft(draftId, mine, 0);
+      if (panel?.draftId === draftId) await readDraft(draftId, mine, 0);
     } finally {
       closingNow.current = false;
       setBusy(false);
@@ -291,8 +288,17 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     </button>
   );
 
-  // A panel whose row has left the list, or left this coach's reach, is not drawn (the server refuses it anyway).
-  const panelGone = Boolean(panel && list.kind === 'list' && !list.drafts.some((row) => row.draftId === panel.draftId && row.athleteId !== null));
+  // The list is the server's word too (R3149-C03). A refused list, or one where this panel's row has left or left this
+  // coach's reach, drops the panel and its link, so no later list brings the clip back without an Open. A row that says
+  // stopped takes the clip at once, and the draft is read again. Set while rendering, as React's guide does for a prop
+  // that changes; Open clears the stop time.
+  const panelRow = panel && list.kind === 'list' ? list.drafts.find((row) => row.draftId === panel.draftId && row.athleteId !== null) : undefined;
+  if (panel && (list.kind === 'refused' || (list.kind === 'list' && !panelRow))) setPanel(null);
+  else if (panel && panelRow?.state === 'stopped' && !panel.barred) setPanel({ ...panel, ...NO_CLIP });
+  const stoppedInList = panel && panelRow?.state === 'stopped' && panel.draft?.state !== 'stopped' ? panel.draftId : null;
+  useEffect(() => {
+    if (stoppedInList) void readDraft(stoppedInList, opening.current);
+  }, [stoppedInList]);
   const closingRow = closing && list.kind === 'list' ? list.drafts.find((row) => row.draftId === closing.draftId) : undefined;
   const draft = panel?.draft ?? null;
   const name = draft ? nameOf(draft.behaviourKey) : null;
@@ -347,7 +353,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           </div>
         </div>
       ) : null}
-      {panel && !panelGone ? (
+      {panel ? (
         <div className="mt-[var(--s4)]">
           {!draft ? <p className={TEXT}>Reading the draft.</p> : null}
           {draft && draft.videoSessionId === null ? <p className={TEXT}>This draft&apos;s video is no longer on file, so it cannot be played.</p> : null}

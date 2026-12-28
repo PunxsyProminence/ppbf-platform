@@ -359,6 +359,7 @@ describe('answering', () => {
     ['a 404', 404, { error: 'That draft is not in this gym.' }],
     ['a 401', 401, { error: 'Sign in again.' }],
     ['a consent refusal', 409, { error: 'Consent no longer covers this video.', code: 'SHADOW_FILM_CONSENT_WITHDRAWN' }],
+    ['a lost clip (S-05)', 400, { error: 'That is not a Film Study video of this athlete.', code: 'POSE_DRAFT_CLIP_LOST' }],
   ])('R3149-C03 a tap refused with %s takes the video away, and the re-read does not bring it back', async (_name, status, body) => {
     patchAnswer = () => reply({ ok: false, ...body }, status);
     mount();
@@ -700,6 +701,84 @@ describe('the reviews\' cases', () => {
       expect(patches()).toEqual([{ action: 'close', evenIfOneReader: false }]);
     }
     expect(draftReads('d1')).toBe(1);
+    // S-02: the panel and its link are gone, not hidden: the row back in reach draws no clip until an Open asks again.
+    const clipCalls = urls().filter((url) => url.includes('/api/pilot/video/')).length;
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+    expect(screen.queryByText(/Chance \d of/)).toBeNull();
+    expect(urls().filter((url) => url.includes('/api/pilot/video/'))).toHaveLength(clipCalls);
+  });
+
+  test('R3149-C03 S-02 a clip link that lands while the row is out of the list is not drawn when the row comes back', async () => {
+    const slow = later();
+    videoAnswer = () => slow.promise;
+    const props = { athleteName: (id: string) => roster[id] ?? null, onChanged: jest.fn(), clipRefusal: jest.fn(async () => '') };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    fireEvent.click(button('Open'));
+    await waitFor(() => expect(urls().some((url) => url.includes('/api/pilot/video/'))).toBe(true));
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d2')] }} {...props} />);
+    await act(async () => { slow.answer(reply({ stream_url: 'https://blob.example/clip.mp4', title: 'Clip' })); });
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    await settle();
+    expect(document.querySelector('video')).toBeNull();
+  });
+
+  test('R3149-C03 S-01 a list that shows the open panel\'s draft stopped takes the clip at once and reads the draft again', async () => {
+    const props = { athleteName: (id: string) => roster[id] ?? null, onChanged: jest.fn(), clipRefusal: jest.fn(async () => '') };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} {...props} />);
+    await openAndLoad();
+    const reread = later();
+    draftRead.d1 = () => reread.promise;
+    const stopped = { state: 'stopped', mayTap: false, canTapNow: false };
+    rerender(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1', stopped)] }} {...props} />);
+    expect(document.querySelector('video')).toBeNull();
+    noButton(/Shown/);
+    await waitFor(() => expect(draftReads('d1')).toBe(2));
+    await act(async () => { reread.answer(reply({ ok: true, draft: view('d1', { ...stopped, chances: chances(1, ['occurrence'], { taps: { shown: 1, notShown: 0 } }) }) })); });
+    await screen.findByText(/This draft stopped/);
+    expect(document.querySelector('video')).toBeNull();
+    await settle();
+    expect(draftReads('d1')).toBe(2);
+  });
+
+  test.each([
+    ['the open view', () => reply({ ok: true, draft: view('d1') })],
+    ['a fault', () => reply({ error: 'Internal server error' }, 500)],
+  ])('R3149-C04 L-04 an Open read answered with %s after a Withdraw\'s re-read changes nothing: no open view, no clip', async (_name, late) => {
+    const first = later();
+    let reads = 0;
+    draftRead.d1 = () => { reads += 1; return reads === 1 ? first.promise : reply({ ok: true, draft: view('d1', { state: 'withdrawn', mayTap: false, canTapNow: false }) }); };
+    patchAnswer = () => reply({ ok: true });
+    render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1')] }} athleteName={(id: string) => roster[id] ?? null} onChanged={jest.fn()} clipRefusal={jest.fn(async () => '')} mayWithdraw />);
+    fireEvent.click(button('Open'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
+    fireEvent.click(button('Withdraw it'));
+    await screen.findByText('This draft was withdrawn.');
+    await act(async () => { first.answer(late()); });
+    await settle();
+    expect(screen.getByText('This draft was withdrawn.')).toBeTruthy();
+    expect(screen.queryByText(/Chance \d of/)).toBeNull();
+    expect(document.querySelector('video')).toBeNull();
+    expect(urls().some((url) => url.includes('/api/pilot/video/'))).toBe(false);
+  });
+
+  test.each([
+    ['a Close on another row, out of reach, answered stopped', 'close', () => reply({ ok: true, closed: true, stopped: true })],
+    ['a Withdraw on another row refused for access', 'withdraw', () => reply({ ok: false, error: 'Refused here.' }, 403)],
+  ])('R3149-C03 S-04 %s leaves the open panel\'s clip alone', async (_name, kind, answer) => {
+    patchAnswer = answer;
+    draftRead.d2 = () => reply({ ok: true, draft: view('d2') });
+    // A row offers Close only out of this coach's reach, and Withdraw only in it.
+    const other = kind === 'close' ? row('d2', { athleteId: null, mayTap: false, canTapNow: false }) : row('d2');
+    render(<PoseDraftReader list={{ kind: 'list', drafts: [row('d1'), other] }} athleteName={(id: string) => roster[id] ?? null} onChanged={jest.fn()} clipRefusal={jest.fn(async () => '')} mayWithdraw />);
+    await openAndLoad(0);
+    const second = within(screen.getAllByRole('listitem')[1]!);
+    fireEvent.click(second.getByRole('button', { name: kind === 'close' ? 'Close this draft' : 'Withdraw this draft' }));
+    fireEvent.click(button(kind === 'close' ? 'Close it' : 'Withdraw it'));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await settle();
+    expect(document.querySelector('video')).not.toBeNull();
   });
 });
 

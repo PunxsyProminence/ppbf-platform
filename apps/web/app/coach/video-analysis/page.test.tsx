@@ -1838,6 +1838,9 @@ describe('pose drafts hold back Film Study notes on their video', () => {
   test.each([
     ['the lock-1 403', reply({ ok: false, error: NOT_OPEN }, 403), 0, 0],
     ['another 403', reply({ ok: false, error: 'Only staff of this gym can use a draft.' }, 403), 2, 0],
+    ['R3149-C03 S-03 a 401', reply({ ok: false, error: 'Sign in again.' }, 401), 2, 0],
+    ['R3149-C03 S-03 a 404', reply({ ok: false, error: 'Not found' }, 404), 2, 0],
+    ['R3149-C03 S-03 a 403 with no words', reply({ ok: false }, 403), 2, 0],
     ['a fault', reply({ error: 'Internal server error' }, 500), 2, 1],
     ['a 200 with no drafts', reply({ ok: true }), 2, 1],
   ])('%s: the notes are drawn, and only a refusal other than lock 1 says it could not be checked', async (_name, answer, unchecked, retries) => {
@@ -1849,6 +1852,14 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     // A refusal would only come back the same, so it gets no retry (plan section 5); a list it could not
     // read gets the reader's own, and the notes lines none.
     expect(screen.queryAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(retries);
+  });
+
+  test('R3149-C03 S-03 a list refusal with no words is a refusal, named by its status', async () => {
+    global.fetch = mockFetch({ videos: () => [], proposals: () => NOTES, poseDrafts: drafts([reply({ ok: false }, 403)]) }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    const reader = await screen.findByRole('region', { name: 'Pose drafts' });
+    expect(await within(reader).findByText('The server answered 403.')).toBeTruthy();
+    expect(within(reader).queryByRole('button', { name: 'Read pose drafts again' })).toBeNull();
   });
 
   test('the held line stands beside both empty sections', async () => {
