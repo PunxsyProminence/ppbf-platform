@@ -325,14 +325,14 @@ describe('a visitor can reach the form from where they are reading', () => {
 
 // Lane AS4-4D4E (app scrub FAM-16): a visitor had no way to find the store.
 // The footer links it by the store page's title.
-test('the footer links the Equipment Store', async () => {
+test('the footer links the Gear Store', async () => {
   const { container } = await renderPage();
-  const link = [...container.querySelectorAll('footer a')].find((a) => a.textContent === 'Equipment Store');
+  const link = [...container.querySelectorAll('footer a')].find((a) => a.textContent === 'Gear Store');
   expect(link?.getAttribute('href')).toBe('/store');
 });
 
 // Jason, 2026-12-28: "lets get the store set up for the home page for the app".
-describe('the Equipment Store section', () => {
+describe('the Gear Store section', () => {
   const item = (overrides: Partial<PublicGearProduct> = {}): PublicGearProduct => ({
     product_id: 'wraps',
     name: 'Hand wraps',
@@ -363,8 +363,8 @@ describe('the Equipment Store section', () => {
     expect(shopText(container)).toContain('$12.05');
     expect(shopText(container)).toContain('In stock');
     const buy = container.querySelector('#shop a[target="_blank"]') as HTMLAnchorElement;
-    expect(buy.textContent).toBe('Buy');
-    expect(buy.getAttribute('aria-label')).toBe('Buy Hand wraps');
+    expect(buy.textContent).toBe('Buy at checkout.example');
+    expect(buy.getAttribute('aria-label')).toBe('Buy at checkout.example: Hand wraps');
     expect(buy.getAttribute('href')).toBe('https://checkout.example/wraps');
     expect(buy.getAttribute('rel')).toBe('noopener noreferrer');
     // It links out. It never takes a card, a name or an address.

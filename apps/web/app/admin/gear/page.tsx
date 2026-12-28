@@ -5,6 +5,7 @@ import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { START_SHELF } from '@/src/shared/publicGear';
 import BackHome from '@/components/BackHome';
 
 /**
@@ -404,10 +405,14 @@ function GearCatalogueConsole() {
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Category
               <input
-                type="text" aria-label="Category" value={category}
+                type="text" aria-label="Category" value={category} list="gear-shelves"
                 onChange={(e) => setCategory(e.target.value)}
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               />
+              {/* The store is laid out by these. "Start here" stands first: a newcomer's kit. */}
+              <datalist id="gear-shelves">
+                {[START_SHELF, 'Gloves and wraps', 'Mouthguards and headgear', 'Shirts and hoodies', 'Bags and training'].map((shelf) => <option key={shelf} value={shelf} />)}
+              </datalist>
             </label>
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Availability

@@ -388,7 +388,7 @@ export default async function HomePage() {
       <p className="t-body">
         {/* A visitor had no way to find the store (app scrub FAM-16; lane
             AS4-4D4E). The words are the store page's title. */}
-        <Link href="/store">Equipment Store</Link>
+        <Link href="/store">Gear Store</Link>
       </p>
       <p className="t-body">
         {/* The privacy page covers the interest form only (FAM-26; AS-9
@@ -408,6 +408,7 @@ export default async function HomePage() {
   const newLook = (
     <FrontWindow
       {...{ motto, statement, mission, promise, theRoom, photos, record, figures, programsIntro, programs, principles, intake, form, questions, technology, registry, giving, smallPrint }}
+      shop={gear.length > 0 ? { products: gear, href: `/store/${encodeURIComponent(OPERATING_ORGANIZATION_ID)}` } : null}
       brand={org.brand}
       shortName={org.shortName}
     />

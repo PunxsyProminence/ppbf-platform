@@ -55,6 +55,7 @@
 .plate:active { translate: 0 4px; }
 /* Two to a row, or one when the reader's own letters are too big for two. */
 .doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7em, 40%)), 1fr)); gap: 10px; margin-top: 4px; font-size: 20px; }
+.doors a:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
 .doors a { display: grid; place-items: center; min-height: 62px; padding: 8px 10px; background: #efe6d2; border: 4px solid #0d0906; font: 400 21px/1.12 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; }
 .doors.doors a, .doors.doors a:hover { color: var(--night); }
 .doors a:hover { background: #ffffff; }
@@ -99,6 +100,28 @@
 .rules li + li { padding-top: 18px; border-top: 2px solid rgb(23 16 11 / .4); }
 .rules li::before { content: counter(rule); position: absolute; left: 4px; color: #a3211a; font: 400 50px/.92 var(--letters); }
 
+/* -------------------------------------------------------------- the store */
+/* A plank wall with an iron rail for each kind of thing, and a manila price tag on a string for each thing. */
+.shop { padding: 26px 14px 28px; background: repeating-linear-gradient(1deg, rgb(0 0 0 / .22) 0 1px, transparent 1px 7px, rgb(255 190 120 / .05) 7px 9px, transparent 9px 15px), repeating-linear-gradient(90deg, #120904 0 3px, transparent 3px 172px), linear-gradient(#4a2814, #331a0b); box-shadow: inset 0 0 0 3px #1c0d05, inset 0 0 50px rgb(0 0 0 / .6), 0 14px 22px rgb(0 0 0 / .6); }
+.shop > p { max-width: 70ch; margin-top: 10px; }
+/* A rail is as wide as what hangs on it, so two short ones share a wall. */
+.rails { display: flex; flex-wrap: wrap; gap: 30px 26px; margin-top: 24px; }
+.rail { flex: var(--n) 1 calc(var(--n) * 250px); min-width: min(100%, 250px); }
+.rail > h3 { width: fit-content; max-width: 100%; padding: 8px 18px; background: var(--night); box-shadow: inset 0 0 0 2px #6b4a30, 0 4px 6px rgb(0 0 0 / .6); color: #ffd98c; }
+.rail > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 0 26px; margin: 12px 0 0; padding: 0; border-top: 9px solid #2b2722; box-shadow: inset 0 2px 0 rgb(255 255 255 / .16); list-style: none; }
+.rail li { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 4px; max-width: 420px; margin-top: 34px; padding: 46px 20px 22px; color: var(--night); text-align: center; rotate: -.7deg; transform-origin: 50% -34px; filter: drop-shadow(0 8px 6px rgb(0 0 0 / .6)); }
+.rail li:nth-child(even) { rotate: .8deg; }
+.rail li::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle at 50% 22px, #1c0d05 0 7px, #a3211a 8px 14px, transparent 15px), url('/look/manila.webp') 0 0 / 512px, #dec48e; clip-path: polygon(34px 0, calc(100% - 34px) 0, 100% 34px, 100% 100%, 0 100%, 0 34px); }
+.rail li::after { content: ''; position: absolute; left: calc(50% - 9px); top: -36px; width: 18px; height: 58px; border: 2px solid #e9dfc4; border-top: 0; border-radius: 0 0 9px 9px / 0 0 26px 26px; }
+.rail h4 { margin: 0; font: 400 25px/1.12 var(--letters); text-transform: uppercase; overflow-wrap: anywhere; }
+.rail .price { margin-bottom: 2px; font: 400 34px/1.1 var(--letters); color: #7a1510; }
+.rail .stock { margin-bottom: 12px; }
+.rail .buy { display: grid; place-items: center; min-height: 58px; margin-top: auto; padding: 8px 14px; background: #8e1c17; box-shadow: inset 0 2px 0 rgb(255 255 255 / .2), 0 4px 0 #4c0d0a; font: 400 21px/1.15 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; overflow-wrap: anywhere; }
+.rail .buy.buy, .rail .buy.buy:hover { color: #fff4d9; }
+.rail .buy:hover { filter: brightness(1.15); }
+.shopDoor { display: grid; place-items: center; width: fit-content; max-width: 100%; min-height: 62px; margin-top: 30px; padding: 8px 26px; background: #efe6d2; border: 4px solid #0d0906; font: 400 21px/1.12 var(--letters); text-align: center; text-decoration: none; text-transform: uppercase; }
+.shopDoor.shopDoor, .shopDoor.shopDoor:hover { color: var(--night); }
+
 /* --------------------------------------------------------------- the form */
 .intake { background: url('/look/bone.webp') 0 0 / 512px, #ece2c6; }
 .intake::before, .giving::before { content: ''; position: absolute; top: -15px; left: calc(50% - 76px); width: 152px; height: 33px; background: url('/look/duct.webp') 0 0 / 100% 100%; }
@@ -129,6 +152,7 @@
 
 .giving { --paper-mark: #4f0c08; background: url('/look/kraft.webp') 0 0 / 512px, #c49e6a; }
 .giving > div a, .foot > a { min-height: 58px; }
+.stack { display: grid; gap: 26px; min-width: 0; }
 .registry { background: url('/look/ledger.webp') 0 0 / 512px, #cbdabe; }
 .registry dl { display: grid; gap: 14px; margin: 16px 0 0; }
 .registry dl > div { padding-bottom: 12px; border-bottom: 2px solid rgb(23 16 11 / .3); }
@@ -152,7 +176,9 @@
   .board { padding: 20px 24px 28px; }
   .rules, .intake, .giving, .registry { padding: 40px 36px 38px; }
   .photos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stack { gap: 34px; }
   .wall, .foot { padding: 30px 32px 34px; }
+  .shop { padding: 34px 32px 38px; }
 }
 @media (min-width: 1000px) {
   .panes { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
