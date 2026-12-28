@@ -5,6 +5,7 @@ import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { START_SHELF } from '@/src/shared/publicGear';
 import BackHome from '@/components/BackHome';
 
 /**
@@ -102,7 +103,7 @@ function GearCatalogueConsole() {
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('general');
+  const [category, setCategory] = useState('');
   const [vendorId, setVendorId] = useState('');
   const [cost, setCost] = useState('');
   const [price, setPrice] = useState('');
@@ -172,7 +173,7 @@ function GearCatalogueConsole() {
     setName('');
     setBrand('');
     setDescription('');
-    setCategory('general');
+    setCategory('');
     setVendorId('');
     setCost('');
     setPrice('');
@@ -397,17 +398,22 @@ function GearCatalogueConsole() {
               What we charge
               <input
                 type="number" step="0.01" min="0" aria-label="What we charge" value={price}
-                onChange={(e) => setPrice(e.target.value)}
+                onChange={(e) => setPrice(e.target.value)} aria-describedby="price-hint"
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               />
+              <span id="price-hint" className="mt-1 block text-sm normal-case tracking-normal">For a link to another company&apos;s whole store, leave this at 0.</span>
             </label>
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Category
               <input
-                type="text" aria-label="Category" value={category}
+                type="text" aria-label="Category" value={category} list="gear-shelves"
                 onChange={(e) => setCategory(e.target.value)}
                 className="mt-1 w-full border-2 border-[var(--black)] bg-[var(--canvas-tan)] px-2 text-sm normal-case tracking-normal"
               />
+              {/* The store is laid out by these. "Start here" stands first: a newcomer's kit. */}
+              <datalist id="gear-shelves">
+                {[START_SHELF, 'Gloves and wraps', 'Mouthguards and headgear', 'Shirts and hoodies', 'Bags and training'].map((shelf) => <option key={shelf} value={shelf} />)}
+              </datalist>
             </label>
             <label className="block text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--gray-dark)]">
               Availability

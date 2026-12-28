@@ -1,0 +1,14 @@
+{
+ "head": "3383efa0b329b3e949faf95fef58714c4929b0cb",
+ "code": [
+  "1cbeda3ef73c4828813ae6d0c9e84cd4e3edc969",
+  "ebc5fdb8ae1bec89a686aa37b039b943ade6eb59",
+  "dc4cbf78a63b8443c799e49f137467d6c301cc24",
+  "6dc2915b0b253dd6c2159ba312e6e3e947f9c24e"
+ ],
+ "exploration_sha256": "e4a5c957f2a08655dbfcea474de6c4ebf8cbd9721477dd0303de1fab31976c26",
+ "result": "nothing proposed",
+ "pick": null,
+ "note": null,
+ "beats_today": []
+}

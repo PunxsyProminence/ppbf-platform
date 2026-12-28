@@ -141,6 +141,12 @@ const DETAIL = readFileSync(
   'utf8',
 );
 
+/** The new look of the same page (?look=new): the same bans, and its own one search, which draws in place of PAGE's. */
+const CABINET = readFileSync(
+  path.resolve(__dirname, '../../app/coach/drills/DrillCabinet.tsx'),
+  'utf8',
+);
+
 /**
  * The text of `source` from the first `start` through the next `end` after it.
  * Throws instead of returning '' when either is missing: every caller goes on
@@ -297,7 +303,7 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
       // 'Equipment' left this list at W-D4A: the card now labels the real
       // equipment_needed field with it. It is a field, not a filter chip.
     ];
-    for (const source of [PAGE, DETAIL]) {
+    for (const source of [PAGE, DETAIL, CABINET]) {
       for (const caption of INVENTED) {
         expect(source).not.toContain(caption);
       }
@@ -311,6 +317,7 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
     // the W-D4C name search, pinned by its terms in the next case.
     expect(DETAIL).not.toMatch(/type="search"/);
     expect(PAGE.match(/type="search"/g) ?? []).toHaveLength(1);
+    expect(CABINET.match(/type="search"/g) ?? []).toHaveLength(1);
   });
 
   describe('W-D4C discovery: name search and durable filters, on their stated terms', () => {
@@ -348,7 +355,9 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
 
     test('the search predicate reads the drill name and nothing else', () => {
       expect(PAGE).toContain('const searchTerm = search.trim().toLowerCase();');
-      const predicate = sliceFrom(PAGE, 'const visibleReferenceDrills = referenceDrills.filter(', '\n  });');
+      // One predicate for the old look's grid and the new look's cards and drawer counts.
+      const predicate = sliceFrom(PAGE, 'const matchesSearch = (', '\n  };');
+      expect(PAGE).toContain('const visibleReferenceDrills = referenceDrills.filter((drill) => matchesSearch(drill));');
       expect(predicate).toContain('if (searchTerm && !drill.name.toLowerCase().includes(searchTerm)) return false;');
       // `drill_id` is the key into the server's lifecycle map for the
       // "In this gym" filter; `name` is the search. Nothing else of the row.
@@ -387,7 +396,8 @@ describe('the 004B mockup did not delete or invent drill-library controls', () =
     });
 
     test('the page renders one select per FILTERS spec, so the specs are the whole filter set', () => {
-      const mapped = sliceFrom(PAGE, '{FILTERS.map((spec) => (', '</select>');
+      const mapped = sliceFrom(PAGE, 'const filterFields = (specs: FilterSpec[]) => specs.map((spec) => (', '</select>');
+      expect(PAGE).toContain('{filterFields(FILTERS)}');
       expect(mapped).toContain('<select');
       expect(mapped).toContain('id={`reference-filter-${spec.key}`}');
       expect(mapped).toContain('{spec.label}');

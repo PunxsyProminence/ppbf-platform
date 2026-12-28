@@ -319,6 +319,8 @@ python -I research/sim/item8c.py report
 Seeds, cells and the rule were fixed before any run in `results/item8c/PREREGISTRATION.md`. A proposed variant is a
 proposal; nothing is switched on here.
 
+The registered run was made on 2026-12-28: nothing proposed. `results/item8c/FINDINGS.md` says what it shows.
+
 ## Item 8d: how often Rule 7 speaks, and ruling C on whole answers
 
 `ppbf_sim/run_d.py` makes training loads and check-ins together and counts how often a coach sees Rule 7 (load up with
@@ -333,6 +335,8 @@ python -I research/sim/item8d.py ruling-c                 # no simulation: a tab
 ```
 
 Seeds, cells and measures were fixed before any run in `results/item8d/PREREGISTRATION.md`.
+
+The registered run was made on 2026-12-28: `results/item8d/FINDINGS.md` says what it shows.
 
 ## Item 8e: can a gym's own records tell K?
 
@@ -351,9 +355,45 @@ python -I research/sim/item8e.py report
 Seeds, cells, the rule and the policies it covers are in `results/item8e/PREREGISTRATION.md`, finalised before the full
 exploration and the hold-out, after the pilot it discloses.
 
+The registered run was made on 2026-12-28: `moments` was picked and confirmed. `results/item8e/FINDINGS.md` says what it shows.
+
 **For items 8c, 8d and 8e:** each result pins a hash of the whole `ppbf_sim/` folder, `item8a.py`, the item's own
 command file and its pre-registration (items 8d and 8e also `item8c.py`), and a later step refuses when one has
 changed. So make a branch at the commit `explore` runs on, and commit the result files and run every later step there.
+
+## Repeated lessons: can a second and a third lesson be credited?
+
+`repeat_sim/` makes athletes whose coach gives lesson after lesson, and counts the labels each of five rules would give and how many
+are false. Nothing here changes the app. Seeds, cells and the rule: `results/repeat_lesson/PREREGISTRATION.md`.
+
+**Run in this order, from a clean checkout of main after this is merged.** Each command first runs the whole suite here, refuses on uncommitted code,
+and never overwrites a file. Make a branch at that commit and stay on it: do not merge main into it, switch branch or edit code until
+the last step is done. Run every step on the same PC. A command holds its result as an
+`.unfinished` file while it runs. If one is left when no command is running:
+- the result file is there too: if the command said the file exists, stop and report it; otherwise delete the `.unfinished` one;
+- the command ended with an error from `os.link`: the `.unfinished` file is whole, so take `.unfinished` off its name by hand;
+- anything else: the run was cut off, so delete it and give the command again.
+
+At most two heavy commands at once. `benchmark` times only `explore`, on a sample of its cells that can miss the slowest
+(about 60 to 90 athletes drawn for each one taught), so read its figure as a floor; it prints the most drawn in its sample beside the time. If it says a command would take more than
+about 30 minutes, stop and say so before the run.
+
+| step | command, after `python -I research/sim/repeat_lesson.py` | files it makes, in `results/repeat_lesson/` |
+|---|---|---|
+| 1 | `benchmark --processes 1,6,12` | none; copy what it prints |
+| 2 | `switches --processes 12` | `switches.json` |
+| 3 | `explore --option N --delay D --part P --processes 12` for D = 3, 8 and every part: option 0 has parts 1 and 2; options 1, 2 and 3 have parts 1 to 3; option 4 has parts 1 to 8 | 38 files `exploration_optionN_delayD_partP.json` |
+| 4 | commit the 39 files, then `select` | `selection.json`; it prints the delay picked for each option, or none |
+| 5 | commit it, then `confirm --option N --part P --processes 12` for each option picked and every part of it | `holdout_optionN_delayD_partP.json` |
+| 6 | commit them, then `judge --option N` for each option picked | `confirmation_optionN.json` |
+| 7 | `sensitivity --option N --processes 12` for N = 0 to 4 (again after a stop: it keeps finished files) | 5 files an option, 8 for option 4: `sensitivity_optionN_CHANGE.json` |
+
+Steps 2 and 3 need no commit between them. Commit only files in `results/repeat_lesson/` during the run: a later step
+refuses if the code or the pre-registration has changed. To try a command: `--tiny --out <a folder outside research/sim>` before it.
+
+- `repeat_sim/rules.py`: the twins. `golden/lesson_repeat.json` (the lesson engine and the label step) and `golden/lesson_start.json` (the SQL
+  behind SIA-23) hold them to the app; the file says which two parts have no app code to hold them.
+- `repeat_sim/season.py`: one athlete and the coach. `repeat_sim/run.py`: the cells, the counts and the rule.
 
 ## The replay: a made-up gym, day by day
 

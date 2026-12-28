@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
 import HomePage, { generateMetadata } from './page';
 import RootLayout, { generateMetadata as generateRootMetadata } from './layout';
 import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
@@ -17,11 +18,17 @@ jest.mock('@/components/ThemeProvider', () => ({ ThemeProvider: ({ children }: {
 jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
   getOperatingOrganizationProfileOrNull: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
+  OPERATING_ORGANIZATION_ID: 'punxsy_prominence',
   // The real module loads pg, which jsdom cannot; the layout only needs the class to compare with.
   OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
+// What the gym has on public sale. Empty, as in production today, unless a test fills it.
+let mockGear: PublicGearProduct[] = [];
+jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => mockGear }));
 
-async function renderPage() {
+/** Today's page, or the one from before 2026-12-28 for what only that drawing has (the front window's own is FrontWindow.test.tsx). */
+async function renderPage(look: 'new' | 'old' = 'new') {
+  window.localStorage.setItem('ppbf.look', look);
   const { container } = render(await HomePage());
   // Visible text only: the JSON-LD script would otherwise satisfy every
   // parity check by itself.
@@ -88,7 +95,7 @@ test('support block links both monitored addresses and the two Stripe donation l
   expect(support.querySelectorAll('svg')).toHaveLength(2);
 });
 
-test('the hero has a ghost Donate button between Programs and Log In that jumps to #support', async () => {
+test('the hero has a Donate button between Programs and Log In that jumps to #support', async () => {
   const { container } = await renderPage();
   const links = Array.from(container.querySelectorAll('section a')).map((a) => a.textContent?.trim());
   const i = links.indexOf('Learn About Our Programs');
@@ -97,7 +104,6 @@ test('the hero has a ghost Donate button between Programs and Log In that jumps 
     (a) => a.textContent?.trim() === 'Donate' && a.getAttribute('href') === '#support',
   );
   expect(hero).toBeTruthy();
-  expect(hero?.className).toContain('btn--ghost');
 });
 
 test('unsupported claims are gone and Jason\'s figures replace them', async () => {
@@ -299,16 +305,14 @@ describe('a visitor can reach the form from where they are reading', () => {
     expect(container.querySelector('#interest-intake h2')?.textContent?.trim()).toBe('Get in Touch');
   });
 
-  test('the hero offers Get in Touch, after Programs, Donate and Log In', async () => {
+  test('the front of the page offers Programs, Donate, Log In and Get in Touch', async () => {
     const { container } = await renderPage();
-    const links = Array.from(container.querySelectorAll('section a')).map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
-    const i = links.findIndex(([name]) => name === 'Learn About Our Programs');
-    expect(links.slice(i, i + 4)).toEqual([
-      ['Learn About Our Programs', '#programs'],
-      ['Donate', '#support'],
-      ['Log In', '/login'],
-      ['Get in Touch', '#interest-intake'],
-    ]);
+    const links = Array.from(container.querySelectorAll('a')).map((a) => [a.textContent?.trim(), a.getAttribute('href')]);
+    // Before the first program, which has a link to the form of its own.
+    const front = links.slice(0, links.findIndex(([name]) => name === 'the form below'));
+    for (const way of [['Learn About Our Programs', '#programs'], ['Donate', '#support'], ['Log In', '/login'], ['Get in Touch', '#interest-intake']]) {
+      expect(front).toContainEqual(way);
+    }
   });
 
   test('the footer privacy link names what the privacy page covers', async () => {
@@ -320,8 +324,79 @@ describe('a visitor can reach the form from where they are reading', () => {
 
 // Lane AS4-4D4E (app scrub FAM-16): a visitor had no way to find the store.
 // The footer links it by the store page's title.
-test('the footer links the Equipment Store', async () => {
+test('the footer links the Gear Store', async () => {
   const { container } = await renderPage();
-  const link = [...container.querySelectorAll('footer a')].find((a) => a.textContent === 'Equipment Store');
+  const link = [...container.querySelectorAll('footer a')].find((a) => a.textContent === 'Gear Store');
   expect(link?.getAttribute('href')).toBe('/store');
+});
+
+// Jason, 2026-12-28: "lets get the store set up for the home page for the app".
+describe('the Gear Store section', () => {
+  const item = (overrides: Partial<PublicGearProduct> = {}): PublicGearProduct => ({
+    product_id: 'wraps',
+    name: 'Hand wraps',
+    brand: 'Example Brand',
+    description: '',
+    category: 'Wraps',
+    retail_price_cents: 1205,
+    availability: 'in_stock',
+    checkout_url: 'https://checkout.example/wraps',
+    ...overrides,
+  });
+  const shopText = (container: HTMLElement) => (container.querySelector('#shop')?.textContent ?? '').replace(/\s+/g, ' ');
+
+  afterEach(() => {
+    mockGear = [];
+  });
+
+  test('is not on the page while nothing is for sale', async () => {
+    const { container } = await renderPage('old');
+    expect(container.querySelector('#shop')).toBeNull();
+  });
+
+  test('shows each item with its price, and Buy opens the hosted checkout', async () => {
+    mockGear = [item()];
+    const { container } = await renderPage('old');
+    expect(shopText(container)).toContain('Example Brand');
+    expect(shopText(container)).toContain('Hand wraps');
+    expect(shopText(container)).toContain('$12.05');
+    expect(shopText(container)).toContain('In stock');
+    const buy = container.querySelector('#shop a[target="_blank"]') as HTMLAnchorElement;
+    expect(buy.textContent).toBe('Buy at checkout.example');
+    expect(buy.getAttribute('aria-label')).toBe('Buy at checkout.example: Hand wraps');
+    expect(buy.getAttribute('href')).toBe('https://checkout.example/wraps');
+    expect(buy.getAttribute('rel')).toBe('noopener noreferrer');
+    // It links out. It never takes a card, a name or an address.
+    expect(container.querySelectorAll('#shop form, #shop input, #shop button')).toHaveLength(0);
+  });
+
+  test('an item with no checkout says so, and has no Buy', async () => {
+    mockGear = [item({ checkout_url: '' })];
+    const { container } = await renderPage('old');
+    expect(shopText(container)).toContain('Not sold online. Ask at the gym.');
+    expect(container.querySelector('#shop a[target="_blank"]')).toBeNull();
+  });
+
+  test('the newcomer’s kit is first and never the one cut off; a whole store shows no price or stock of ours', async () => {
+    mockGear = [
+      item({ product_id: 'shop', name: 'A team shop', category: 'Bags', retail_price_cents: 0, checkout_url: `https://${'long'.repeat(9)}.loom.example/ppbf` }),
+      ...Array.from({ length: 5 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` })),
+      item({ product_id: 'kit', name: 'Zero to ready kit', category: 'Start here' }),
+    ];
+    const { container } = await renderPage('old');
+    const cards = [...container.querySelectorAll('#shop li')];
+    expect(cards.map((one) => one.querySelector('h3')?.textContent)).toEqual(['Zero to ready kit', 'A team shop', 'Item 0', 'Item 1', 'Item 2', 'Item 3']);
+    expect(cards[1].textContent).toContain('Prices are in their store');
+    expect(cards[1].textContent).not.toMatch(/\$0\.00|In stock/);
+    expect(cards[1].querySelector('a')?.className).toContain('[overflow-wrap:anywhere]');
+    expect(shopText(container)).toContain("You pay on the seller's own checkout page.");
+  });
+
+  test('shows six and links the rest in this gym’s store', async () => {
+    mockGear = Array.from({ length: 7 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` }));
+    const { container } = await renderPage('old');
+    expect(container.querySelectorAll('#shop li')).toHaveLength(6);
+    const all = [...container.querySelectorAll('#shop a')].find((a) => a.textContent === 'See more in the store');
+    expect(all?.getAttribute('href')).toBe('/store/punxsy_prominence');
+  });
 });

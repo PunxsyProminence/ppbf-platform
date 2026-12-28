@@ -1,0 +1,92 @@
+{
+ "schema": 1,
+ "source": [
+  "infra/azure/pilot_slice_postgres_knowledge_ladder_lesson_start_migration.sql"
+ ],
+ "generatedBy": "apps/web/src/server/pilot/knowledgeLadderLessonStart.pg.test.ts",
+ "note": "Made-up snapshots, in the order they were saved, and the one the SQL says was current at each start. 2099 is still to come.",
+ "saves": [
+  {
+   "name": "first",
+   "tier": "established",
+   "at": "2026-03-02T17:00:00.000Z"
+  },
+  {
+   "name": "lapsed",
+   "tier": "pattern",
+   "at": "2026-03-12T17:00:00.000Z"
+  },
+  {
+   "name": "dated back",
+   "tier": "established",
+   "at": "2026-03-09T17:00:00.000Z"
+  },
+  {
+   "name": "again",
+   "tier": "established",
+   "at": "2026-03-20T17:00:00.000Z"
+  },
+  {
+   "name": "lapsed again",
+   "tier": "pattern",
+   "at": "2026-04-01T17:00:00.000Z"
+  }
+ ],
+ "answers": [
+  {
+   "start": null,
+   "current": null,
+   "established": false
+  },
+  {
+   "start": "2026-03-02T16:59:59.999Z",
+   "current": null,
+   "established": false
+  },
+  {
+   "start": "2026-03-02T17:00:00.000Z",
+   "current": "first",
+   "established": true
+  },
+  {
+   "start": "2026-03-09T16:59:59.999Z",
+   "current": "first",
+   "established": true
+  },
+  {
+   "start": "2026-03-09T17:00:00.000Z",
+   "current": "dated back",
+   "established": true
+  },
+  {
+   "start": "2026-03-12T17:00:00.000Z",
+   "current": "dated back",
+   "established": true
+  },
+  {
+   "start": "2026-03-20T16:59:59.999Z",
+   "current": "dated back",
+   "established": true
+  },
+  {
+   "start": "2026-03-20T17:00:00.000Z",
+   "current": "again",
+   "established": true
+  },
+  {
+   "start": "2026-04-01T17:00:00.000Z",
+   "current": "lapsed again",
+   "established": false
+  },
+  {
+   "start": "2026-06-01T00:00:00.000Z",
+   "current": "lapsed again",
+   "established": false
+  },
+  {
+   "start": "2099-01-01T00:00:00.000Z",
+   "current": null,
+   "established": false
+  }
+ ]
+}

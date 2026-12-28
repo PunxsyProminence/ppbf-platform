@@ -44,6 +44,9 @@ jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
 
+// The shop reads the database (homepageGear.ts); nothing is for sale in these tests.
+jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => [] }));
+
 // The root layout's own imports, so its metadata can be read here.
 jest.mock('@/app/globals.css', () => ({}));
 jest.mock('next/font/local', () => () => ({ variable: '' }));
