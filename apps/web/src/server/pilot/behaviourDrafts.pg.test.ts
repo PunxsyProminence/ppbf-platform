@@ -141,7 +141,7 @@ const tap = (draftId: string) => reports.recordBehaviourObservation({
   organizationId: ORG, observerAccountId: COACH, authorRole: 'coach', polarity: 'occurrence', draftChance: { draftId, chance: 1, check: async () => {} },
 });
 
-const consent = (athlete: string, status: 'signed' | 'withdrawn', coversVideo: boolean, client: Client = db) => client.query(
+const consent = (athlete: string, status: 'signed' | 'withdrawn' | 'unclear', coversVideo: boolean, client: Client = db) => client.query(
   `insert into pilot.waivers (organization_id, waiver_id, athlete_id, parent_id, waiver_type, signed_by_name, signed_by_role, signed_at,
      consent_version, status, covers_video)
    values ($1, gen_random_uuid(), $2, 'parent-bm', 'photo_media', 'Fixture Guardian', 'parent', clock_timestamp(), 'v1', $3, $4)`, [ORG, athlete, status, coversVideo],
@@ -785,6 +785,21 @@ describe('tapping a draft', () => {
     }
   });
 
+  test('this athlete\'s own consent that cannot be read refuses it and leaves the draft open: a record to fix, not a decision', async () => {
+    const { draftId } = await make(await video());
+    // The table refuses such a status today; the consent gate still answers for one, so the draft must too.
+    const { rows: [{ rule }] } = await db.query(`select pg_get_constraintdef(oid) as rule from pg_constraint where conname = 'pilot_waivers_status_check'`);
+    await db.query('alter table pilot.waivers drop constraint pilot_waivers_status_check');
+    try {
+      await consent(ATHLETE, 'unclear', false);
+      await expect(press(draftId)).rejects.toMatchObject({ code: 'GUARDIAN_CONSENT_UNREADABLE' });
+    } finally {
+      await db.query(`delete from pilot.waivers where status = 'unclear'`);
+      await db.query(`alter table pilot.waivers add constraint pilot_waivers_status_check ${rule}`);
+    }
+    expect(await stateOf(draftId)).toBe('open');
+  });
+
   test('this athlete\'s own withdrawal stops the draft even when something else is refused first', async () => {
     const clip = await video();
     const { draftId } = await make(clip);
@@ -1155,6 +1170,18 @@ describe('a tap or a close, against something changing at the same moment', () =
     expect(await during((holder) => end(holder, draftId), async () => { ids = (await drafts.listBehaviourDrafts(COACH_A)).map((draft) => draft.draftId); })).toBe('done');
     expect(ids).toContain(other.draftId);
     expect(ids).not.toContain(draftId);
+  });
+
+  test('a lost draft withdrawn while it is read is shown as withdrawn', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await db.query('delete from pilot.video_sessions where video_session_id = $1', [clip.id]);
+    let state = '';
+    expect(await during(
+      (holder) => holder.query('update pilot.behaviour_observations_drafts set withdrawn_at = now() where draft_id = $1', [draftId]),
+      async () => { state = (await readDraft(draftId)).state; },
+    )).toBe('done');
+    expect(state).toBe('withdrawn');
   });
 
   test('two closes at once: one close, one audit event', async () => {
