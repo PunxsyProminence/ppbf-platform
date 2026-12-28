@@ -58,9 +58,13 @@ function refusalFrom(error: unknown): unknown {
   return error;
 }
 
+const NOT_OPEN = 'Pose drafts are not open here.';
 const STAFF_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
-/** Fail closed: an active account whose membership in this gym is the staff role it is signed in with. */
+/**
+ * Fail closed: an active account whose membership in this gym is the staff role it is signed in with, on the staging runtime.
+ * That is lock 1 on its own, whatever drafts a database holds (App Overwatch 8139951342); slice 10 opens it.
+ */
 async function assertDraftStaff(actor: ActorIdentity): Promise<void> {
   const rows = !STAFF_ROLES.some((role) => roleEquals(actor.role, role)) ? [] : await query(
     `select 1 from pilot.organization_memberships om
@@ -70,6 +74,7 @@ async function assertDraftStaff(actor: ActorIdentity): Promise<void> {
     [actor.accountId, actor.organizationId, actor.role],
   );
   if (rows.length === 0) throw new ForbiddenError('Only staff of this gym can use a draft.');
+  if (!isStagingRuntime(process.env)) throw new ForbiddenError(NOT_OPEN);
 }
 
 /** Fail closed: signed in as an organization admin, and an active one in this gym (design section 6, "Roles proposed"). */
@@ -145,7 +150,7 @@ export async function makeBehaviourDraft(input: {
   const { organizationId } = actor;
   await assertDraftAdmin(actor);
   // Locks 1 and 2, before anything the caller sent is read.
-  if (!isStagingRuntime(process.env) || !isTestAthlete(organizationId, athleteId)) throw new ForbiddenError('Pose drafts are not open here.');
+  if (!isStagingRuntime(process.env) || !isTestAthlete(organizationId, athleteId)) throw new ForbiddenError(NOT_OPEN);
   await assertAthleteBelongsToOrganization(organizationId, athleteId);
   if (!(TASK_CONSTRAINTS as readonly string[]).includes(input.taskConstraint)) {
     throw new ValidationError(`taskConstraint must be one of: ${TASK_CONSTRAINTS.join(', ')}.`);
@@ -399,8 +404,6 @@ const tapCheck = (actor: ActorIdentity, onClipFailure: () => void): DraftTapChec
 export async function tapBehaviourDraft(input: { actor: ActorIdentity; draftId: string; chance: number; polarity: string }): Promise<{ chance: number; polarity: string }> {
   const { actor, draftId, chance, polarity } = input;
   await assertDraftStaff(actor);
-  // Lock 1 on its own, whatever drafts a database holds: slice 10 opens it. Closing is not behind it, so none is ever stuck.
-  if (!isStagingRuntime(process.env)) throw new ForbiddenError('Pose drafts are not open here.');
   assertDraftId(draftId);
   let clipFailed = false;
   try {
@@ -430,14 +433,14 @@ export interface BehaviourDraftSummary {
   state: 'open' | 'closed' | 'stopped' | 'withdrawn';
   /** False for whoever made a draft of the clip, and for everyone once such a maker is off file. */
   mayTap: boolean;
-  /** Whether the server would take that person's tap now: false too while a block that can be put right stands. */
+  /** `mayTap`, and the clip and its consent pass every check now: false while a block that can be put right stands. */
   canTapNow: boolean;
 }
 const mayTap = (draft: DraftRow) => !draft.closed && !draft.withdrawn && !draft.held && !draft.maker_gone;
 const summaryOf = (draft: DraftRow & { clear: boolean }): BehaviourDraftSummary => ({
   draftId: draft.draft_id, athleteId: draft.athlete_id, behaviourKey: draft.behaviour_key, filmedOn: draft.filmed_on,
   state: draft.withdrawn ? 'withdrawn' : draft.stopped ? 'stopped' : draft.closed ? 'closed' : 'open',
-  mayTap: mayTap(draft), canTapNow: mayTap(draft) && draft.clear && isStagingRuntime(process.env),
+  mayTap: mayTap(draft), canTapNow: mayTap(draft) && draft.clear,
 });
 
 /**

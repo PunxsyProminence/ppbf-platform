@@ -1116,17 +1116,34 @@ describe('reading a draft', () => {
   test.each<[string, Record<string, string>]>([
     ['production\'s app name', { CONTAINER_APP_NAME: 'app-ppbf-production' }],
     ['a database that is not staging\'s', { AZURE_POSTGRES_CONNECTION_STRING: 'postgres://nobody:none@ppbf-pg-0.postgres.database.azure.com:5432/postgres' }],
-  ])('outside staging, by %s, a draft already there takes no tap, says so, and can still be closed', async (_name, env) => {
+  ])('outside staging, by %s, a draft already there takes no tap, read, list or close, and is left as it was', async (_name, env) => {
     const { draftId } = await make(await video());
     Object.assign(process.env, env);
     try {
-      await expect(press(draftId)).rejects.toThrow('Pose drafts are not open here.');
-      expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: false }));
-      expect(await taps(draftId)).toBe(0);
-      expect(await close(draftId)).toEqual({ closed: true, stopped: false });
+      for (const attempt of [press(draftId), readDraft(draftId), drafts.listBehaviourDrafts(COACH_A), close(draftId)]) {
+        await expect(attempt).rejects.toThrow('Pose drafts are not open here.');
+      }
     } finally {
       Object.assign(process.env, STAGING);
     }
+    expect([await taps(draftId), await stateOf(draftId)]).toEqual([0, 'open']);
+    await expect(press(draftId)).resolves.toMatchObject({ chance: 1 });
+  });
+
+  test('and so does a tagged athlete\'s withdrawn consent', async () => {
+    const clip = await video();
+    const { draftId } = await make(clip);
+    await consent(TEAMMATE, 'withdrawn', false);
+    try {
+      await db.query(
+        `insert into pilot.video_clip_tags (organization_id, tag_id, video_session_id, athlete_id, event_kind, note, tagged_by_account_id)
+         values ($1, $2, $3, $4, 'sparring', '', $5)`, [ORG, `vct_${randomUUID()}`, clip.id, TEAMMATE, COACH],
+      );
+      expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: false }));
+    } finally {
+      await consent(TEAMMATE, 'signed', true);
+    }
+    expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: true }));
   });
 
   test.each<[string, string, (draftId: string) => Promise<unknown>]>([
