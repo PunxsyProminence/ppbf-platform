@@ -534,7 +534,8 @@ test.describe('Coach journey', () => {
     await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
     // The job bar has a Safety button of its own, so the bar is up and the chip is asked for by its name.
     await expect(page.getByRole('button', { name: 'Safety', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Safety escalations needing acknowledgement/i })).toHaveCount(0);
+    // Either form of it: a count, or "Safety: unread".
+    await expect(page.getByRole('link', { name: /safety escalations/i })).toHaveCount(0);
   });
 
   /* THE OPERATIONS HUB IS ADMINISTRATION NOW (owner decision, 2026-08-26).

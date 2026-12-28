@@ -265,6 +265,14 @@ describe('the drawers', () => {
   it('reviews still open are counted on the front of their drawer', async () => {
     await open('new');
     expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Open reviews: 1$/);
+    // The server holds more than it sent.
+    await open('new', { over: { 'shadow/review-projection': { ...(ANSWERS['shadow/review-projection'] as object), total: 4 } } });
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Open reviews: 1\+$/);
+  });
+
+  it('readiness that was not read says so there too', async () => {
+    await open('new', { over: { 'coach/readiness-board': undefined } });
+    expect(drawer('Readiness, reviews and tasks').querySelector('small')).toHaveTextContent(/^Readiness could not be read\. Open reviews: 1$/);
   });
 
   it('a list that failed is named over the lists', async () => {

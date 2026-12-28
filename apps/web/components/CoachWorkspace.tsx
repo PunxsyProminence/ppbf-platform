@@ -5893,9 +5893,10 @@ export default function CoachWorkspace() {
   if (newLook) {
     // What the closed drawer holds that a coach would open it for, on its front.
     const alerts = readinessTrackingAvailable ? redReadinessCount + yellowReadinessCount : 0;
+    const moreWaiting = shadowQueueTotal !== null && shadowQueueTotal > shadowQueue.length;
     const workOpen = [
-      alerts > 0 && `Readiness alerts: ${alerts}`,
-      shadowQueueUnavailable ? 'The review queue could not be read' : reviewsNeeded > 0 && `Open reviews: ${reviewsNeeded}`,
+      readinessFeedState === 'error' ? 'Readiness could not be read' : alerts > 0 && `Readiness alerts: ${alerts}`,
+      shadowQueueUnavailable ? 'The review queue could not be read' : reviewsNeeded > 0 && `Open reviews: ${reviewsNeeded}${moreWaiting ? '+' : ''}`,
     ].filter(Boolean).join('. ') || 'The counts, and the work still open';
     return (
       <CoachHomeRoom
