@@ -719,6 +719,24 @@ describe('watching a label', () => {
         expect(watch(three, { savedTakeBacks, counting: countAll(all) }).takenBack).toEqual(savedTakeBacks.get('one'));
       });
 
+      test('nor does a baseline reading that started to count since change that range', () => {
+        const flat: Made = { start: 40, before: Array(8).fill(2) };
+        const { pre: before, post: after } = readingsOf('one', flat);
+        const full = lesson('one', flat);
+        const fault = before.find((reading) => reading.polarity === 'occurrence')!;
+        const compared = full.look!.evaluation.compared!;
+        const without = { ...full, look: { ...full.look!, evaluation: { ...full.look!.evaluation, compared: { ...compared, before: compared.before.filter((each) => each.observationId !== fault.observationId) } } } };
+        // 3 faults of 8 is inside a range that starts at 1 of 3, and outside one that starts at 2 of 4.
+        const relapse = session('later-54', 54, 0, 'sparring').flatMap((reading, index) => [
+          { ...reading, polarity: index < 3 ? 'occurrence' as const : reading.polarity }, { ...reading, observationId: `more-${index}`, observedAt: at(54, 0.5) },
+        ]);
+        const readings = [...before, ...after, ...relapse];
+        const { takenBack } = watch([], { lessons: [without], readings, counting: countAll(readings.filter((each) => each !== fault)) });
+        expect(takenBack).toHaveLength(1);
+        expect(watch([], { lessons: [full], readings }).standing).toBe('standing');
+        expect(watch([], { lessons: [full], readings, savedTakeBacks: new Map([['one', takenBack]]) }).standing).toBe('taken_back');
+      });
+
       test('a saved one never hides what the record shows today', () => {
         const flat: Made = { start: 40, before: Array(8).fill(2) };
         const { pre: before, post: after } = readingsOf('one', flat);
@@ -789,7 +807,7 @@ describe('watching a label', () => {
 
     test('a saved take-back that cannot be read is refused, never kept or dropped in silence', () => {
       const [saved] = watch(later(54, 4)).takenBack;
-      for (const broken of [{ at: 'not a time' }, { restedOn: [] }]) {
+      for (const broken of [{ at: 'not a time' }, { restedOn: [] }, { week: 4 }, { week: undefined as unknown as null }, { rule: 'EFFECT_RULE_FAILS' as const }]) {
         expect(watchAny(later(54, 4), { savedTakeBacks: new Map([['one', [{ ...saved, ...broken }]]]) })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
       }
     });

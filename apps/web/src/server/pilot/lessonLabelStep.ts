@@ -341,7 +341,10 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const { before = [], after = [] } = lessons.find((each) => each.executionId === executionId)?.look?.evaluation.compared ?? {};
     return [...before, ...after].every(({ observationId }) => present.has(observationId) && input.counting.get(executionId)?.has(observationId));
   })) return refuse('LOOK_READINGS_NOT_COUNTED');
-  const unreadable = (each: LessonTakeBack): boolean => each.restedOn.length === 0 || Number.isNaN(Date.parse(each.at));
+  const unreadable = (each: LessonTakeBack): boolean => (
+    each.restedOn.length === 0 || Number.isNaN(Date.parse(each.at))
+    || (each.rule === 'FAULTS_IN_A_ROW' ? each.week !== null : !Number.isFinite(each.week))
+  );
   if (decision.behind.some(({ executionId }) => input.savedTakeBacks.get(executionId)?.some(unreadable))) {
     return refuse('SAVED_TAKE_BACK_UNREADABLE');
   }
@@ -451,9 +454,10 @@ export function watchLessonLabel(input: LessonLabelInput & {
     const others = sessionsFrom(Math.min(Number.POSITIVE_INFINITY, ...takeOvers.filter((start) => start !== Number.NEGATIVE_INFINITY)));
     const again = (input.savedTakeBacks.get(lesson.executionId) ?? []).flatMap((each) => {
       const verdictThen = new Map(each.restedOn.map((one) => [one.observationId, one.counted]));
-      // The look, run again, leaves out what stopped counting: here it is still the baseline.
+      // The look, run again, leaves out what stopped counting and takes in what started to: here the baseline is as it was.
       const lapsed = each.restedOn.filter((one) => one.baseline && !countsNow(one.observationId)).map(({ observationId }) => observationId);
-      const { found: then } = read((id) => verdictThen.get(id) ?? countsNow(id), new Set([...comparedBefore, ...lapsed]), others);
+      const baseline = new Set([...comparedBefore].filter((id) => verdictThen.get(id) !== false).concat(lapsed));
+      const { found: then } = read((id) => verdictThen.get(id) ?? countsNow(id), baseline, others);
       const same = then.filter((one) => one.week === each.week);
       if (each.week !== null) return same;
       return same.find((one) => one.sessionId === each.sessionId) ?? same.filter((one) => Date.parse(one.at) <= Date.parse(each.at)).slice(-1);
