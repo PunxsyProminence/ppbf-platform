@@ -195,6 +195,23 @@ describe('sessions since the tier was first reached', () => {
     expect(since(readings, between([at(60, '18:30:00'), dayEnd(200)]))).toBe(2);
   });
 
+  test('two sessions that end at the same instant: one reached it, and the other counts as after it', () => {
+    const tied = [...session('long', at(60, '10:00:00'), at(60, '11:00:00')), ...session('short', at(60, '10:30:00'), at(60, '11:00:00'))];
+    const reached = between([at(60, '11:00:00'), dayEnd(200)]);
+    expect(since([...on(50), ...tied], reached)).toBe(1);
+    // A third with the same end counts too, and one that ended before does not.
+    expect(since([...tied, ...session('third', at(60, '10:45:00'), at(60, '11:00:00')), ...session('before', at(60, '08:00:00'))], reached)).toBe(2);
+    // The tie decides: 7 sessions later is 8 in all and passes, 8 later is 9 and abstains.
+    const later = on(63, 67, 70, 74, 77, 81, 84);
+    expect(outside(since([...tied, ...later], reached))).toEqual([]);
+    const nine = [...tied, ...later, ...on(88)];
+    expect(since(nine, reached)).toBe(9);
+    expect(outside(since(nine, reached))).toEqual(['STARTED_LONGER_AFTER_TIER_THAN_TESTED']);
+    // Lost that evening and reached again later: neither the later reach nor a later saved snapshot hides the first.
+    const lapsed = between([at(60, '11:00:00'), at(60, '11:00:00')], [dayEnd(84), dayEnd(200)]);
+    expect(since(nine, lapsed, dayEnd(84))).toBe(9);
+  });
+
   test('on a day with one session only its end is asked, as the nightly save asks', () => {
     const asked = jest.fn((asOf: string) => asOf === 'never');
     since([...on(50), ...session('one', at(52, '10:00:00')), ...session('two', at(52, '19:00:00'))], asked, null, at(53));

@@ -141,7 +141,11 @@ export function sessionsSinceTier(input: {
   readonly startedAt: string;
   /** Whether the record as it now stands gives `established` at a time. */
   readonly establishedAt: (asOf: string) => boolean;
-  /** `evidence_cutoff` of the first `established` snapshot ever saved, a replaced one included; never its created_at. */
+  /**
+   * `evidence_cutoff` of the first `established` snapshot ever saved, a replaced one included; never its created_at.
+   * It is taken to be the end of a gym day, as every caller saves it today (`lastClosedReviewPoint`): one in the middle of a
+   * day would be read as that whole day, and could name a session that began after it.
+   */
   readonly firstSavedCutoff: string | null;
 }): number | null {
   const start = instant(input.startedAt);
@@ -163,8 +167,9 @@ export function sessionsSinceTier(input: {
         // One that runs on past midnight has not ended by this day's end, and is asked about on the next.
         const inOrder = today.filter((session) => gymDayOf(session.last) === day).sort((left, right) => left.last - right.last);
         const reached = inOrder.find((session) => input.establishedAt(iso(session.last)));
-        // Every other session with a reading after that, one begun earlier and still under way included.
-        if (reached) return sessions.filter((session) => session !== reached && session.last > reached.last).length;
+        // Every other session that ends then or later, one begun earlier and still under way included. When several end at the
+        // same instant nobody can say which reached it, so one of them is left out and the rest count.
+        if (reached) return sessions.filter((session) => session !== reached && session.last >= reached.last).length;
       }
       if (input.establishedAt(iso(endOf(day)))) return since(reachedBy(day));
     }
