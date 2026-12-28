@@ -227,13 +227,18 @@ describe('convertLessonBar', () => {
       requireHumanReviewedOutcome: true, acceptedMatchStates: ['match'],
     });
     expect(() => assertAthleteLessonPolicy(lessonPolicy)).not.toThrow();
-    expect(Object.keys(result.policies.labels)).toEqual(['improved_after', 'likely_worked', 'worked_replicated']);
+    expect(Object.keys(result.policies.labelRules.labels)).toEqual(['improved_after', 'likely_worked', 'worked_replicated']);
+    expect(result.policies.labelRules).toEqual({
+      labels: APPROVED_ATHLETE_LESSON_V1.labels, delayedProbe: { minimumHours: 24, withinDays: 7 }, followUpWeeks: [1, 4, 12],
+      regressionAfterConsecutive: 3, regressionWhenEffectRuleFails: true, recheckAfterAbsenceDays: 14,
+    });
+    expect(Object.isFrozen(result.policies.labelRules)).toBe(true);
   });
 
   it('OD-2026-12-23-001: a lesson conversion is lesson-scoped and hands no verdict policy to suggestions or gap outcomes', () => {
     const result = convert(approve(ratified()));
     if (result.state !== 'converted') throw new Error('expected conversion');
-    expect(Object.keys(result.policies).sort()).toEqual(['behaviourLesson', 'labels']);
+    expect(Object.keys(result.policies).sort()).toEqual(['behaviourLesson', 'labelRules']);
     expect(result.policies.behaviourLesson.use).toBe('behaviour_lesson');
   });
 
