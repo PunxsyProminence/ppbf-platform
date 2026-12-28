@@ -19,7 +19,7 @@ import type { PilotRole } from './contracts';
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import type { QueryExecutor } from './guardianConsent';
-import { openDraftVideoIds } from './openDraftVideos';
+import { openDraftSql } from './openDraftVideos';
 
 export type FilmStudyProposalReviewState =
   | 'pending_review'
@@ -237,6 +237,7 @@ export async function listFilmStudyProposals(input: {
     return [];
   }
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
+  const held = await openDraftSql();
   return query<FilmStudyProposalRow>(
     `select ${PROPOSAL_COLUMNS}
      from pilot.shadow_film_study_proposals
@@ -246,13 +247,13 @@ export async function listFilmStudyProposals(input: {
        -- Scope B: a deleted athlete's proposals leave the queue with them,
        -- whichever athletes the caller authorized.
        and ${athleteNotDeletedSql('pilot.shadow_film_study_proposals')}
-       and video_session_id <> all($4::text[])
+       and not ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')}
      order by
        case when review_state in ('pending_review', 'corrected') then 0 else 1 end,
        case when review_state in ('pending_review', 'corrected') then created_at end asc,
        created_at desc
      limit ${limit}`,
-    [input.organizationId, input.state ?? 'pending', [...input.athleteIds], await openDraftVideoIds(input.organizationId)],
+    [input.organizationId, input.state ?? 'pending', [...input.athleteIds]],
   );
 }
 
@@ -312,6 +313,10 @@ export async function getFilmStudyProposal(
  * attestation already given -- a different feature from refining an unsettled
  * one. Returns null when nothing moved, which the caller distinguishes from
  * "no such proposal" by reading it back.
+ *
+ * `held` is whether a pose draft on the video is open as the verdict is
+ * recorded: a caller that answers a person leaves the wording out while it is
+ * (openDraftVideos.ts).
  */
 export async function resolveFilmStudyProposal(input: {
   organizationId: string;
@@ -321,7 +326,7 @@ export async function resolveFilmStudyProposal(input: {
   reviewerRole: PilotRole;
   notes?: string | null;
   correctedObservationText?: string | null;
-}): Promise<FilmStudyProposalRow | null> {
+}): Promise<(FilmStudyProposalRow & { held: boolean }) | null> {
   const correctedText = input.correctedObservationText?.trim() ?? '';
   // Checked here rather than left to the constraint so the caller gets a named
   // failure instead of a raw check violation, and so a correction can never be
@@ -333,7 +338,8 @@ export async function resolveFilmStudyProposal(input: {
     throw new Error('corrected_observation_text is only valid with a corrected verdict');
   }
 
-  const settled = await queryOne<FilmStudyProposalRow>(
+  const held = await openDraftSql();
+  const settled = await queryOne<FilmStudyProposalRow & { held: boolean }>(
     `update pilot.shadow_film_study_proposals
      set review_state = $3,
          reviewed_by_account_id = $4,
@@ -353,7 +359,7 @@ export async function resolveFilmStudyProposal(input: {
        -- Refining an unsettled proposal, not re-deciding a settled one:
        -- 'corrected' is a working state, 'accepted' and 'rejected' are not.
        and review_state in ('pending_review', 'corrected')
-     returning ${PROPOSAL_COLUMNS}`,
+     returning ${PROPOSAL_COLUMNS}, ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')} as held`,
     [
       input.organizationId,
       input.proposalId,
@@ -530,15 +536,16 @@ export async function listReviewedFilmStudyMaterial(input: {
   limit?: number;
 }): Promise<ReviewedFilmStudyRow[]> {
   const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
+  const held = await openDraftSql();
   return query<ReviewedFilmStudyRow>(
     `select ${REVIEWED_COLUMNS}
      from pilot.shadow_film_study_proposals
      where organization_id = $1
        and athlete_id = $2
        and ${REVIEWED_FILM_STUDY_SCOPE_SQL}
-       and video_session_id <> all($3::text[])
+       and not ${held('$1', 'pilot.shadow_film_study_proposals.video_session_id')}
      order by reviewed_at desc nulls last, created_at desc
      limit ${limit}`,
-    [input.organizationId, input.athleteId, await openDraftVideoIds(input.organizationId)],
+    [input.organizationId, input.athleteId],
   );
 }

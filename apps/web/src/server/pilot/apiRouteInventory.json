@@ -18773,7 +18773,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "ALGO-POSE-SLICE-4 (#3005). tap (answers with the chance and polarity only; never by whoever made a draft of the clip), close (evenIfOneReader must be true or false; any staff of the gym, so an athlete off the roster does not hold a draft open), or withdraw (organization admin only, in the server function).",
+    "notes": "ALGO-POSE-SLICE-4 (#3005). tap (answers with the chance and polarity only; never by whoever made a draft of the clip), close (evenIfOneReader must be true or false; any staff of the gym, so an athlete off the roster does not hold a draft open), or withdraw (organization admin only, and only on the staging runtime, both in the server function).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

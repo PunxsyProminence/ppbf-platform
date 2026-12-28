@@ -7,7 +7,6 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { listFilmStudyProposalEscalations } from '@/src/server/pilot/compliance';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { writeUnderFilmStudyConsent } from '@/src/server/pilot/filmStudyConsent';
-import { openDraftVideoIds } from '@/src/server/pilot/openDraftVideos';
 import {
   createCoachReportedObservation,
   getFilmStudyProposal,
@@ -49,8 +48,6 @@ jest.mock('@/src/server/pilot/filmStudyConsent', () => ({
 }));
 jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
 jest.mock('@/src/server/pilot/compliance', () => ({ listFilmStudyProposalEscalations: jest.fn() }));
-// Which videos have an open pose draft; what that holds is proven in openDraftVideos.pg.test.ts.
-jest.mock('@/src/server/pilot/openDraftVideos', () => ({ openDraftVideoIds: jest.fn(async () => []) }));
 jest.mock('@/src/server/pilot/shadowFilmStudyProposals', () => ({
   createCoachReportedObservation: jest.fn(),
   getFilmStudyProposal: jest.fn(),
@@ -308,13 +305,6 @@ describe('PATCH film study proposal verdict', () => {
       athlete_id: 'ATH-SOMEBODY-ELSE',
     }));
     expect(mockAccess).toHaveBeenCalledWith(expect.anything(), 'ATH-1');
-  });
-
-  test('when it cannot be known whether the video is held, no verdict is recorded', async () => {
-    jest.mocked(openDraftVideoIds).mockRejectedValueOnce(new Error('connection lost'));
-    const response = await PATCH(req('PATCH', { proposal_id: PROPOSAL_ID, verdict: 'accepted' }));
-    expect(response.status).toBe(500);
-    expect(mockResolve).not.toHaveBeenCalled();
   });
 
   test('an already-settled proposal answers 409, not a hidden 404', async () => {

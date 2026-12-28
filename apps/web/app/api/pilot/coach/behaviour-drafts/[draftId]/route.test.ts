@@ -58,6 +58,14 @@ test.each(['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff']
   expect(calls()).toEqual([]);
 });
 
+test('someone who may not change a draft is refused before their request is read', async () => {
+  for (const [who, status] of [[async () => principal('parent'), 403], [async () => { throw new Error('Unauthorized'); }, 401]] as const) {
+    signedIn.mockImplementation(who);
+    const request = new NextRequest(URL_BASE, { method: 'PATCH', body: JSON.stringify(TAP) });
+    expect([(await PATCH(request, context)).status, request.bodyUsed]).toEqual([status, false]);
+  }
+});
+
 test.each(['coach', 'organization_admin', 'admin'])('a %s reaches each server function as the session\'s own actor, on the draft in the address', async (role) => {
   signedIn.mockResolvedValue(principal(role));
   await get();

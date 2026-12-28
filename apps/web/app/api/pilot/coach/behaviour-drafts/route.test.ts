@@ -47,6 +47,15 @@ test.each(['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff']
   expect(calls()).toEqual([]);
 });
 
+test('someone who may not make one is refused before their request is read', async () => {
+  const body = 'x'.repeat(1024 * 1024 + 1);
+  for (const [who, status] of [[async () => principal('parent'), 403], [async () => { throw new Error('Unauthorized'); }, 401]] as const) {
+    signedIn.mockImplementation(who);
+    const request = new NextRequest(URL_BASE, { method: 'POST', body, headers: { 'content-length': String(body.length) } });
+    expect([(await POST(request)).status, request.bodyUsed]).toEqual([status, false]); // and not 413
+  }
+});
+
 test.each(['coach', 'organization_admin', 'admin'])('a %s reaches the server functions as the session\'s own actor', async (role) => {
   signedIn.mockResolvedValue(principal(role));
   expect((await get()).status).toBe(200);

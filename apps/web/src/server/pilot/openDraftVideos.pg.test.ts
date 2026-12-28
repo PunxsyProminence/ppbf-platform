@@ -36,6 +36,17 @@ import { REGISTERED_CLIPS, REGISTERED_MODELS } from './poseDrafts/registered';
 
 jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
 jest.mock('./blob', () => ({ ...jest.requireActual('./blob'), downloadPilotVideoFile: jest.fn() }));
+// Every statement still runs; `before` may do something first, and `seen` keeps the text of each.
+const statements = { seen: [] as string[], before: null as null | ((text: string) => Promise<void>) };
+jest.mock('./db', () => {
+  const actual = jest.requireActual('./db');
+  const first = async (text: string) => { statements.seen.push(text); await statements.before?.(text); };
+  return {
+    ...actual,
+    query: async (text: string, params?: unknown[]) => { await first(text); return actual.query(text, params); },
+    queryOne: async (text: string, params?: unknown[]) => { await first(text); return actual.queryOne(text, params); },
+  };
+});
 jest.mock('./poseDrafts/registered', () => ({ REGISTERED_CLIPS: [], REGISTERED_MODELS: [] }));
 const signedIn = jest.mocked(requirePrincipal);
 
@@ -141,8 +152,7 @@ function runFile(hash: string): string {
 }
 
 /** A Film Study note, and its words. `state` as stored; a coach's own report of what the model missed when `coach`. */
-async function note(videoId: string, state: 'pending_review' | 'accepted' = 'pending_review', { org = ORG, athlete = ATHLETE, coach = false, age = 0 } = {}) {
-  const id = randomUUID();
+async function note(videoId: string, state: 'pending_review' | 'accepted' = 'pending_review', { org = ORG, athlete = ATHLETE, coach = false, age = 0, id = randomUUID() as string } = {}) {
   const words = `made-up note ${id}`;
   await db.query(
     `insert into pilot.shadow_film_study_proposals
@@ -177,14 +187,15 @@ const READS: Record<string, (who?: PilotPrincipal) => Promise<{ status: number; 
   'the job list': (who = COACH) => ask(who, () => jobsRoute.GET(request('shadow/jobs?limit=100'))),
 };
 const PENDING_ONLY = 'the waiting proposals';
+const link = (noteId: string) => db.query(
+  `insert into pilot.intervention_evidence_links
+     (organization_id, link_id, execution_id, evidence_role, source_kind, source_id, status, removed_reason, linked_by_account_id)
+   values ($1, $2, 'exec-od-1', 'immediate_post', 'film_study', $3, 'active', '', $4)`, [ORG, `link-${noteId}`, noteId, COACH.accountId],
+);
 /** The notes on one video, one in each place a note can be read. */
 async function notesOn(videoId: string) {
   const [waiting, accepted] = [await note(videoId), await note(videoId, 'accepted')];
-  await db.query(
-    `insert into pilot.intervention_evidence_links
-       (organization_id, link_id, execution_id, evidence_role, source_kind, source_id, status, removed_reason, linked_by_account_id)
-     values ($1, $2, 'exec-od-1', 'immediate_post', 'film_study', $3, 'active', '', $4)`, [ORG, `link-${accepted.id}`, accepted.id, COACH.accountId],
-  );
+  await link(accepted.id);
   const jobId = await job(COACH, { proposalId: accepted.id, videoSessionId: videoId, athleteId: ATHLETE, observation: accepted.words });
   return { waiting, accepted, jobId, wordsIn: (name: string) => (name === PENDING_ONLY ? waiting.words : accepted.words) };
 }
@@ -478,11 +489,77 @@ describe('a Film Study note\'s text while a draft on its video is open', () => {
     const { words } = await note((await video(OTHER_ORG, FAR_ATHLETE)).id, 'pending_review', { org: OTHER_ORG, athlete: FAR_ATHLETE });
     const clip = await video();
     const id = await draftOn(clip);
-    const { openDraftVideoIds } = await import('./openDraftVideos');
-    expect(await openDraftVideoIds(ORG)).toContain(clip.id);
-    expect(await openDraftVideoIds(OTHER_ORG)).toEqual([]);
-    expect((await READS[PENDING_ONLY](FAR_ADMIN)).sent).toContain(words);
+    // Not a real state, since a video is one gym's: a note of the other gym that names this gym's video.
+    const crossed = await note(clip.id, 'pending_review', { org: OTHER_ORG, athlete: FAR_ATHLETE });
+    const theirs = (await READS[PENDING_ONLY](FAR_ADMIN)).sent;
+    expect([theirs.includes(words), theirs.includes(crossed.words)]).toEqual([true, true]);
     await close(id);
+  });
+
+  // What a list of held videos read beforehand would let through: a draft opened, and then a new note written, after a request
+  // began and just before the statement that reads the notes.
+  const justBefore = (reads: RegExp, happens: () => Promise<unknown>) => {
+    let times = 0;
+    statements.before = async (text) => {
+      if (!reads.test(text)) return;
+      statements.before = null;
+      times += 1;
+      await happens();
+    };
+    return () => { statements.before = null; return times; };
+  };
+  const NOTE_READS = Object.keys(READS).filter((name) => name !== 'the job list');
+  test.each(NOTE_READS)('%s: a note written once a draft is open is held, though the request began before the draft', async (name) => {
+    const clip = await video();
+    const id = randomUUID();
+    await link(id);
+    let draftId = '';
+    const done = justBefore(/observation_text/, async () => {
+      draftId = await draftOn(clip);
+      await note(clip.id, name === PENDING_ONLY ? 'pending_review' : 'accepted', { id });
+    });
+    const during = await READS[name]();
+    expect([done(), during.status]).toEqual([1, 200]);
+    expect(during.sent).not.toContain(`made-up note ${id}`);
+    await close(draftId);
+    expect((await READS[name]()).sent).toContain(`made-up note ${id}`);
+  });
+
+  test('a verdict given as a draft opens leaves the words out', async () => {
+    const clip = await video();
+    const { id, words } = await note(clip.id);
+    let draftId = '';
+    const done = justBefore(/update pilot\.shadow_film_study_proposals/, async () => { draftId = await draftOn(clip); });
+    const answer = await ask(COACH, () => proposalsRoute.PATCH(request('shadow/film-study/proposals', 'PATCH', { proposal_id: id, verdict: 'accepted' })));
+    expect([done(), answer.status, answer.body.proposal.observation_text]).toEqual([1, 200, null]);
+    expect(answer.sent).not.toContain(words);
+    await close(draftId);
+  });
+
+  test('every read asks for the draft in the one statement that reads the text, and in no other', async () => {
+    const { waiting, jobId } = await notesOn((await video()).id);
+    const asked: Record<string, () => Promise<unknown>> = {
+      ...READS,
+      'one job': () => readJob(COACH, jobId),
+      'a verdict': () => ask(COACH, () => proposalsRoute.PATCH(request('shadow/film-study/proposals', 'PATCH', { proposal_id: waiting.id, verdict: 'accepted' }))),
+    };
+    for (const [name, call] of Object.entries(asked)) {
+      statements.seen = [];
+      await call();
+      const holding = statements.seen.filter((text) => /behaviour_observations_drafts d\b/.test(text));
+      expect([name, holding.length, holding.every((text) => /observation_text|output_payload/.test(text))]).toEqual([name, 1, true]);
+    }
+  });
+
+  test('a job\'s output is the one read with the draft\'s state, not the one the job came with', async () => {
+    const clip = await video();
+    const { jobId, accepted } = await notesOn(clip.id);
+    let draftId = '';
+    const done = justBefore(/output_payload as output/, async () => { draftId = await draftOn(clip); });
+    const answer = await readJob(COACH, jobId);
+    expect([done(), answer.body.output]).toEqual([1, null]);
+    expect(answer.sent).not.toContain(accepted.words);
+    await close(draftId);
   });
 
   test('where the draft tables are not applied, every note is shown as before', async () => {

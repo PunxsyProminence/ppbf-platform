@@ -19,7 +19,6 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { listFilmStudyProposalEscalations } from '@/src/server/pilot/compliance';
 import { writeUnderFilmStudyConsent } from '@/src/server/pilot/filmStudyConsent';
 import { isUuid, jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { openDraftVideoIds } from '@/src/server/pilot/openDraftVideos';
 import {
   createCoachReportedObservation,
   getFilmStudyProposal,
@@ -147,11 +146,6 @@ export async function PATCH(request: NextRequest) {
     }
     await assertActorCanAccessAthlete(principal, existing.athlete_id);
 
-    // While a pose draft on this video is open its notes are held from every
-    // coach (openDraftVideos.ts). The verdict is still recorded; the answer
-    // leaves the wording out. Asked first, so a failed read records nothing.
-    const held = (await openDraftVideoIds(principal.organizationId)).includes(existing.video_session_id);
-
     const settled = await resolveFilmStudyProposal({
       organizationId: principal.organizationId,
       proposalId,
@@ -199,9 +193,13 @@ export async function PATCH(request: NextRequest) {
       },
     });
 
+    // While a pose draft on this video is open its notes are held from every
+    // coach (openDraftVideos.ts): the verdict is recorded, and the answer
+    // leaves the wording out.
+    const { held, ...proposal } = settled;
     return NextResponse.json({
       ok: true,
-      proposal: held ? { ...settled, observation_text: null, corrected_observation_text: null } : settled,
+      proposal: held ? { ...proposal, observation_text: null, corrected_observation_text: null } : proposal,
     });
   } catch (error) {
     return jsonError(error);
