@@ -3,7 +3,7 @@
 // gymWriteIsolation.pg.test.ts for writes) drive real route handlers over it.
 //
 // Every pilot table that has an organization_id gets up to twelve rows in each
-// gym. Wherever the keys allow, the two gyms' rows carry the SAME ids, so a
+// gym, and gym B one more. Wherever the keys allow, the two gyms' rows carry the SAME ids, so a
 // query that forgets the gym matches both. Free text in gym B's rows is marked.
 // The coach and the parent belong to BOTH gyms, which is the
 // case a second gym brings.
@@ -45,6 +45,8 @@ export const MARK = 'GYMB-MARK';
  */
 export const EXTRA_ROWS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const SHARED_ATHLETE_FROM = 6;
+/** One more row that only gym B holds, so every kind of id has one that points across. */
+export const ONLY_GYM_B = 12;
 
 export type Gym = typeof GYM_A | typeof GYM_B;
 /** Drops one named rule of a pilot table, whether a constraint or a unique index, in the throwaway database. */
@@ -78,6 +80,8 @@ const REAL_VALUES: Record<string, (words: string, extra: number, gym: Gym) => un
   'family_goals.created_by_role': (_, extra) => (extra % 2 === 0 ? 'parent' : 'coach'),
   'family_goals.created_by_account_id': (_, extra) => (extra % 2 === 0 ? 'parent-both' : 'coach-both'),
   'athlete_injuries.linked_rtt_plan_id': (_, extra, gym) => (extra === 0 ? null : keyValue('plan_id', 'text', gym, extra)),
+  // One active plan's step is already done, so the plan can be finished; the first plan's can be advanced.
+  'return_to_training_steps.advanced_at': (_, extra) => (extra === 6 ? new Date(Date.now()).toISOString() : null),
   // The first clip is one a coach can open; the rest are teaching footage in every state.
   'video_sessions.status': (_, extra) => (extra === 0 ? 'ready' : ['quarantined', 'infected', 'processing', 'ready'][extra % 4]),
   'video_sessions.capture_take_id': (_, extra, gym) => (extra === 0 ? null : keyValue('capture_take_id', 'uuid', gym, extra)),
@@ -86,7 +90,7 @@ const REAL_VALUES: Record<string, (words: string, extra: number, gym: Gym) => un
 /** Request parameters named differently from the column they are matched against. */
 export const PARAMETER_COLUMNS: Record<string, string> = { video_id: 'video_session_id', session_run_id: 'run_id' };
 
-/** Ids that are numbers. Gym B's first row holds 2. */
+/** Ids that are numbers. Gym B's first row holds 1, gym A's 2. */
 export const NUMBERED_IDS = new Set(['research_requirement_id', 'feedback_id', 'shadow_event_id', 'event_id']);
 
 /** Who is signed in. `accounts` differ per gym only where one login cannot belong to both. */
@@ -105,6 +109,8 @@ let server: ChildProcessByStdio<null, Readable, Readable>;
 const perGymKeys = new Set<string>();
 /** `table.column` keys that are unique only within a gym, whatever another table does with the same name. */
 const withinGymKeys = new Set<string>();
+/** Tables with one row per gym: its settings. */
+const settingsTables = new Set<string>();
 export const seededTables: string[] = [];
 export const athleteTables: string[] = [];
 /** `table.column` to the column it references, so rows join as real ones do. A row's optional link to its own table is null. */
@@ -154,7 +160,9 @@ function valueFor(table: string, column: Column, choices: Map<string, string[]>,
   const allowed = choices.get(name);
   if (allowed && !type.startsWith('json')) {
     const live = ['active', 'approved', 'published', 'current', 'open', 'granted'].find((value) => allowed.includes(value));
-    const value = extra === 0 ? live ?? allowed[0] : allowed[extra % allowed.length];
+    // Two gyms that chose the same setting would hide a reader that takes the wrong gym's.
+    const value = settingsTables.has(table) ? allowed[gym === GYM_B ? allowed.length - 1 : 0]
+      : extra === 0 ? live ?? allowed[0] : allowed[extra % allowed.length];
     return type.endsWith('[]') ? [value] : value;
   }
   if (type === 'uuid' || (isKey(name) && type === 'text')) return keyValue(name, type, gym, extra, withinGymKeys.has(`${table}.${name}`) || undefined);
@@ -176,8 +184,8 @@ function valueFor(table: string, column: Column, choices: Map<string, string[]>,
   }
   if (type.startsWith('time')) return '10:00';
   if (type.endsWith('[]')) return [];
-  // A numbered id follows the order the rows go in: gym A's first, then gym B's.
-  if (/int/.test(type) && /_id$/.test(name)) return 2 * extra + (gym === GYM_A ? 1 : 2);
+  // A numbered id follows the order the rows go in: gym B's first, then gym A's.
+  if (/int/.test(type) && /_id$/.test(name)) return 2 * extra + (gym === GYM_B ? 1 : 2);
   if (/int|numeric|double|real/.test(type)) return 1;
   if (type === 'bytea') return Buffer.from(words);
   return null;
@@ -203,7 +211,8 @@ async function seedTable(table: string, dropRule: DropRule): Promise<void> {
       if (values.length > 0 && !choices.has(name)) choices.set(name, values);
     }
   }
-  const rows = [0, ...EXTRA_ROWS].flatMap((extra) => [[GYM_A, extra], [GYM_B, extra]]) as Array<[Gym, number]>;
+  // Gym B's row goes in first, so a query that forgets the gym and takes the first row it meets takes gym B's.
+  const rows = [...[0, ...EXTRA_ROWS].flatMap((extra) => [[GYM_B, extra], [GYM_A, extra]]), [GYM_B, ONLY_GYM_B]] as Array<[Gym, number]>;
   const flags = columns.filter((column) => column.type === 'boolean').map((column) => column.name);
   for (const [gym, extra] of rows) {
     const row = new Map(columns.map((column) => [column.name, valueFor(table, column, choices, gym, extra, flags)]));
@@ -278,6 +287,7 @@ async function seedTwoGyms(dropRule: DropRule): Promise<void> {
   // A key unique across the platform in its own table can never be shared, even if a second index pairs it with the gym.
   const acrossPlatform = new Set(unique.filter(({ columns }) => columns.length === 1).map(({ table, columns }) => `${table}.${columns[0]}`));
   for (const { table, columns } of unique) {
+    if (columns.length === 1 && columns[0] === 'organization_id') settingsTables.add(table);
     if (columns.length === 1) perGymKeys.add(columns[0]);
     const key = columns.length === 2 && columns.includes('organization_id') ? columns.find((name) => name !== 'organization_id') : undefined;
     if (key && !acrossPlatform.has(`${table}.${key}`)) withinGymKeys.add(`${table}.${key}`);

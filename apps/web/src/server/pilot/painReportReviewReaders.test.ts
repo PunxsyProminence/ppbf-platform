@@ -42,7 +42,7 @@ const NEAR_MISS_FILES: readonly string[] = [
   'apps/web/src/server/pilot/painReportNotes.ts',
   'apps/web/src/server/pilot/privacyTiers.ts',
   'apps/web/src/server/pilot/shadowNearMisses.ts',
-  // GYM-2 (step 1b): the two-gym test setup, imported by the two gym isolation suites only. It writes made-up
+  // GYM-2 (step 1b): the two-gym test setup, imported by the gym isolation suites only. It writes made-up
   // rows to a throwaway database, a pain report among them, and serves no request.
   'apps/web/src/testing/twoGyms.ts',
   'infra/azure/pilot_slice_postgres_athlete_injuries_migration.sql',

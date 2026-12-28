@@ -14,18 +14,27 @@
 //   - what worked in gym B, naming gym B's ids, is sent by every role in gym A;
 //   - what worked in gym A must stay in gym A, though gym B holds the same ids;
 //   - what worked in gym A is sent again with each link naming gym B's row.
-// A route is proven only when both a gym B and a gym A request really worked.
+// A route is proven only when both a gym B and a gym A request really worked,
+// which means a row of that gym's changed. A route that only reads by POST is
+// named in READS_BY_POST.
 //
-// WATCHED TO FAIL, 2026-12-28, the organization filter taken out of one write at
-// a time: athlete deletion, the name for families, league season and roster,
-// expiring and clearing holds, a guardian's goal, rest marks, safety flags and
-// announcements. Three more did no harm without it: two injury updates cancel
-// themselves when a second row matches, and a gap id is unique across gyms.
+// Then, over everything that worked in gym A:
+//   - a parent's requests again, with the parent linked to the child in gym B only;
+//   - every request again with gym B's rows gone. What gym A wrote and was told
+//     must be the same, or a count, a date or a status came from gym B.
+//
+// WATCHED TO FAIL, 2026-12-28, one organization filter at a time: 25 of 29
+// caught, among them consent withdrawal, medical restrictions, head symptoms,
+// return to training and the guardian check. The other four did no harm
+// without it (GYM2_PLAN.md, 1b, names them). Each link check in
+// gymReferences.ts, taken out, is caught too.
 //
 // BLIND SPOTS. Proof is per route and per action found, not per statement.
-// Uploads, outside services and platform_owner are not driven. The routes still
-// open are in docs/current/GYM2_PLAN.md and in the report
-// (PPBF_ISOLATION_REPORT=<file>); every one was asked, but none was seen to work.
+// Uploads, outside services and platform_owner are not driven. Everyone holds
+// the same role in both gyms. Whether an id belongs to another child of the
+// SAME gym is not asked here. The routes and actions still open are named in
+// gymIsolationOpen.json; every one was asked, but none was seen to work, and a
+// new one fails this suite until it is proven or listed.
 //
 // Test data only. It NEVER connects to production or staging.
 
@@ -35,22 +44,30 @@ import path from 'node:path';
 import type { Client } from 'pg';
 
 import {
-  ATHLETE, EXTRA_ROWS, GYM_A, GYM_B, MARK, NUMBERED_IDS, PEOPLE, WEB_ROOT, call, gymDay, isKey, keyFor, keyValue, snake, startTwoGyms,
-  stopTwoGyms, type DropRule, type Gym, type Handler, type Route,
+  ATHLETE, EXTRA_ROWS, GYM_A, GYM_B, MARK, NUMBERED_IDS, ONLY_GYM_B, PEOPLE, WEB_ROOT, call, gymDay, isKey, keyFor, keyValue, seededTables, snake,
+  startTwoGyms, stopTwoGyms, type DropRule, type Gym, type Handler, type Route,
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
+import openRoutes from './gymIsolationOpen.json';
 
 jest.setTimeout(1_800_000);
 
 /** Requests tried from inside gym B before a route is called open. */
 const TRIES = Number(process.env.PPBF_ISOLATION_TRIES ?? 200);
 
-/** Routes this suite proves. Raise it when coverage grows; lower it only in the change that removes a route. */
-const PROVEN_FLOOR = 202;
+/** What is not proven yet, by name. */
+const OPEN: { write: Record<string, string[]>; writeActions: string[] } = openRoutes;
+
+/** Routes that read by POST: answering with the gym's own rows is all they do. Read in source, 2026-12-28. */
+const READS_BY_POST = new Set([
+  'announcements/get', 'athletes/get', 'audit/get', 'coach-reviews/get', 'feedback/list', 'goals/get', 'intake/cases/get', 'intake/domain-get',
+  'intake/review-queue', 'rabbit-holes/get', 'sessions/get', 'shadow/authority', 'shadow/events', 'shadow/knowledge-projection',
+  'shadow/observation-projection', 'shadow/review-projection', 'shadow/telemetry',
+].map((route) => `POST /api/pilot/${route}`));
 
 /** Written by asking at all: not evidence that the route did its work. */
-const HOUSEKEEPING = new Set(['audit_events', 'shadow_events', 'session_tokens', 'shadow_audit_entries', 'shadow_telemetry_events', 'shadow_rate_limit_buckets']);
+const HOUSEKEEPING = new Set(['audit_events', 'shadow_events', 'session_tokens', 'shadow_audit_entries', 'shadow_authority_checks', 'shadow_telemetry_events', 'shadow_rate_limit_buckets']);
 
 const TEXT = 'Written by the isolation sweep.';
 
@@ -75,6 +92,7 @@ const starters = (gym: Gym): Record<string, Body> => {
   'POST /api/pilot/admin/accounts/repair-auth-provider': { account_id: `athlete-${own}` },
   'POST /api/pilot/athlete/check-in/body-mass': { body_mass: 60, body_mass_unit: 'kg' },
   'POST /api/pilot/athlete/media-consent': { decision: 'grant', covers_video: true, public_use_allowed: false },
+  'POST /api/pilot/athlete/sparring-symptoms': { context: 'after_sparring', symptoms: ['dizzy'] },
   'POST /api/pilot/athlete/chat': { message: 'What should I work on today?' },
   'POST /api/pilot/coach/chat': { message: 'What should we work on today?', athleteId: ATHLETE },
   'POST /api/pilot/athletes/name-for-families': { athlete_id: ATHLETE, name: 'Sweep S', recorded_name: gym === GYM_A ? 'Gym A athlete' : `${MARK}:athletes.full_name`, shown_name: null },
@@ -82,6 +100,10 @@ const starters = (gym: Gym): Record<string, Body> => {
   'POST /api/pilot/coach/athlete-height': { athlete_id: ATHLETE, height_cm: 150, measured_on: gymDay(), request_key: 'sweep-height' },
   'POST /api/pilot/coach/barrier-reports': { note_id: id('note_id', 'uuid', 1), handled: true },
   'PATCH /api/pilot/coach/development': { goal_id: id('goal_id'), status: 'completed' },
+  'PATCH /api/pilot/coach/return-to-training': { athlete_id: ATHLETE, plan_id: id('plan_id', 'text'), step_id: id('step_id', 'text'), advancement_note: TEXT },
+  'POST /api/pilot/coach/test-day': {
+    expected_organization_id: gym, expected_account_id: 'coach-both', administered_on: gymDay(), request_key: id('request_key'), rows: [{ athlete_id: ATHLETE, height_cm: 150 }],
+  },
   'POST /api/pilot/coach/family-threads': { thread_id: id('post_id'), text: TEXT },
   'POST /api/pilot/coach/parent-resources': { title: TEXT, summary: TEXT, resource_type: 'guide', destination: 'https://example.org/' },
   'POST /api/pilot/coach/session-staff-notes': { run_id: id('run_id', 'text'), athlete_id: ATHLETE, note: TEXT },
@@ -110,17 +132,94 @@ const starters = (gym: Gym): Record<string, Body> => {
   },
   'POST /api/pilot/shadow/formulas/results': { athleteId: ATHLETE, formulaId: 'MVP-01', observationIds: [id('observation_id')] },
   'POST /api/pilot/shadow/feedback': { helpful: true, message_id: id('message_id') },
-  'PATCH /api/pilot/shadow/feedback': { feedbackId: 2, decision: 'approve' },
+  'PATCH /api/pilot/shadow/feedback': { feedbackId: gym === GYM_B ? 1 : 2, decision: 'approve' },
   'DELETE /api/pilot/coach/rest-marks': { athlete_id: ATHLETE, mark_id: id('mark_id', 'uuid', 6) },
   'POST /api/pilot/coach/athlete-intake-logs': { athlete_id: ATHLETE },
   'POST /api/pilot/video/[videoId]/tags': { athlete_id: ATHLETE },
   };
 };
 
+/** Further things a route does that its refusals do not lead to. Each is learned from here, holding on to the field that chooses it. */
+const furtherStarters = (gym: Gym): Record<string, Body[]> => {
+  const id = (column: string, type: 'uuid' | 'text' = 'uuid', extra = 0) => keyValue(column, type, gym, extra);
+  const upsert = (entity_type: string, payload: Body): Body => ({ entity_type, athlete_id: ATHLETE, payload });
+  const athleteOf = (extra: number) => keyValue('athlete_id', 'text', gym, extra);
+  /** The same thing asked of each further row, for what only a row in the right state takes. */
+  const ofEach = (make: (extra: number) => Body): Body[] => [0, ...EXTRA_ROWS].map(make);
+  return {
+    'DELETE /api/pilot/admin/data-deletion': [{ entityType: 'guardian', entityId: 'parent-both', reason: TEXT }],
+    'POST /api/pilot/athlete/media-consent': [{ decision: 'withdraw' }],
+    'POST /api/pilot/parent/consent': [{ decision: 'withdraw', athlete_id: ATHLETE }],
+    'POST /api/pilot/escalations': ofEach((extra) => ({ action: 'resolve', escalation_id: id('escalation_id', 'uuid', extra), resolution_note: TEXT })),
+    'POST /api/pilot/coach/floor-groups': [
+      { action: 'place', plan_id: id('plan_id', 'text'), group_id: id('group_id', 'text'), athlete_id: `${ATHLETE}-1` },
+      { action: 'remove', plan_id: id('plan_id', 'text'), group_id: id('group_id', 'text'), athlete_id: ATHLETE },
+    ],
+    'POST /api/pilot/coach/behavior-standards': [{ action: 'recognize', standard_id: id('standard_id', 'text'), athlete_id: ATHLETE, note: TEXT }],
+    'POST /api/pilot/coach/bout-records': [
+      ...ofEach((extra) => ({ action: 'answer_restriction', bout_id: id('bout_id', 'uuid', extra), restriction_issued: 'yes' })),
+      ...ofEach((extra) => ({ action: 'link_restriction', bout_id: id('bout_id', 'uuid', extra), restriction_id: id('restriction_id', 'uuid', 6) })),
+    ],
+    'POST /api/pilot/coach/return-to-training': ofEach((extra) => ({ action: 'complete_plan', plan_id: id('plan_id', 'text', extra), athlete_id: athleteOf(extra) })),
+    'POST /api/pilot/coach/one-percent-club': ofEach((extra) => ({ action: 'vote', nomination_id: id('nomination_id', 'text', extra), vote: 'yes' })),
+    'POST /api/pilot/coach/sparring-incidents': [{ action: 'follow_up', incident_id: id('incident_id'), time_loss_from: gymDay(86_400_000), fully_available_on: null, follow_up_note: TEXT }],
+    'PATCH /api/pilot/coach/family-goals': ofEach((extra) => ({ action: 'done', goal_id: id('goal_id', 'uuid', extra) })),
+    'POST /api/pilot/progression/gaps/status': ofEach((extra) => ({ action: 'reopen', gap_id: id('gap_id', 'text', extra), athlete_id: athleteOf(extra) })),
+    'POST /api/pilot/video/capture-session': [
+      { action: 'join', join_code: id('join_code', 'text') },
+      { action: 'advance_take', recording_session_id: id('recording_session_id', 'text') },
+      { action: 'leave', recording_session_id: id('recording_session_id', 'text') },
+      { action: 'close', recording_session_id: id('recording_session_id', 'text') },
+      { action: 'set_file_marks', video_session_id: id('video_session_id', 'text'), camera_angle: 'front' },
+    ],
+    'POST /api/pilot/intake/domain-upsert': [
+      upsert('emergency_contact', { name: TEXT, relationship: 'aunt', phone: '555-0100' }),
+      upsert('medical', { conditions: TEXT, clearance_status: 'pending' }),
+      upsert('waiver', { waiver_type: 'general', status: 'signed', signed_by: TEXT, signed_at: gymDay() }),
+      upsert('assessment', { assessment_type: 'baseline', result: { note: TEXT } }),
+      upsert('readiness', { score: 5, category: 'general' }),
+      upsert('coach_note', { note: TEXT, note_type: 'coach_note' }),
+      upsert('guardian_link', { account_id: 'parent-both', parent_id: 'parent-both', full_name: TEXT, relationship: 'mother' }),
+    ],
+  };
+};
+/** Fields that choose what a route does. */
+const CHOOSES = /^(action|decision|entity_type|entityType|kind|op|verdict|status)$/;
+
+/**
+ * The two places one login shared by two gyms reaches across, by how the finding
+ * starts. The suite fails if one stops happening, so its entry leaves with the
+ * change. Nobody can be in two gyms until step 1c ships. See GYM2_PLAN.md, 1c.
+ */
+const KNOWN_ACROSS = [
+  // A GAP, waiting on an owner decision: deleting a guardian who is in both gyms ends the login in both.
+  'DELETE /api/pilot/admin/data-deletion as organization_admin: UPDATE session_tokens',
+  // As ruled: the old login stays on while it backs a guardian record in any gym (guardianLoginMove.ts), so the answer depends on gym B's.
+  'POST /api/pilot/admin/guardian-login as organization_admin: differs without gym B\'s rows',
+];
+const known = (leak: string) => KNOWN_ACROSS.some((start) => leak.startsWith(start));
+
+/**
+ * Columns named like a link that are words, not one (read in source,
+ * 2026-12-28). No reader follows any of them into another gym.
+ */
+const UNCHECKED_LINKS = new Set([
+  // Words a coach types beside a medical stop. A wrong one must not keep the stop from being saved.
+  'medical_restrictions.linked_incident_id',
+  // Names no table: `detected_from` beside it is free text, and no screen sends it.
+  'progression_gaps.detected_from_id',
+  // The published research registry's numbers, the same for every gym.
+  'local_findings.related_claim_ids',
+  // A label that groups observations, checked against fixed prefixes.
+  'shadow_formula_observations.context_id',
+  // Names whatever its free-text source_entity_type says. The export looks it up among the gym's own rules.
+  'shadow_research_requirements.source_entity_id',
+]);
+
 type Touch = { table: string; op: string; gyms: string[]; row: Record<string, unknown> | null; was: Record<string, unknown> | null };
 type Body = Record<string, unknown>;
 type WriteRoute = Route & { method: string; roles: string[]; fields: string[]; inQuery: string[]; takesBody: boolean; words: string[]; choices: Record<string, string[]> };
-type Outcome = { answer: string; touched: Touch[]; read: Set<string> };
+type Outcome = { answer: string; touched: Touch[]; read: Set<string>; sent: string };
 
 let db: Client;
 /** Ids only gym B holds. A gym A row that links to one points across. */
@@ -166,6 +265,26 @@ beforeAll(async () => {
       delete from sweep.journal;
       return report;
     end $$;
+    -- Takes one gym's rows out of these tables, and puts every row back in the order it stood:
+    -- a query that takes the first row it meets must meet the same one again.
+    create table sweep.kept (id bigserial primary key, tbl text not null, held jsonb not null);
+    create function sweep.remove_gym(tables text[], gym text) returns void language plpgsql as $$
+    declare t text; begin
+      foreach t in array tables loop
+        execute format('insert into sweep.kept (tbl, held) select %1$L, to_jsonb(t) from pilot.%1$I t order by t.ctid', t);
+        execute format('delete from pilot.%I where organization_id = $1', t) using gym;
+      end loop;
+    end $$;
+    create function sweep.restore() returns void language plpgsql as $$
+    declare entry record; cols text; begin
+      for entry in select tbl, array_agg(held order by id) as held from sweep.kept group by tbl loop
+        select string_agg(quote_ident(attname), ', ') into cols from pg_attribute
+         where attrelid = format('pilot.%I', entry.tbl)::regclass and attnum > 0 and not attisdropped and attgenerated = '';
+        execute format('delete from pilot.%I', entry.tbl);
+        execute format('insert into pilot.%1$I (%2$s) overriding system value select %2$s from unnest($1) h, jsonb_populate_record(null::pilot.%1$I, h)', entry.tbl, cols) using entry.held;
+      end loop;
+      delete from sweep.kept;
+    end $$;
     do $$ declare t text; begin
       for t in select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'pilot' and c.relkind = 'r' loop
         execute format('create trigger zz_sweep_note after insert or update or delete on pilot.%I for each row execute function sweep.note()', t);
@@ -185,11 +304,19 @@ beforeAll(async () => {
        join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
       where n.nspname = 'pilot' and i.indisprimary`,
   )).rows) ownIds.add(own);
-  for (const { table, column } of platformKeys) {
+  const gymKeys = (await db.query<{ table: string; column: string }>(
+    `select distinct c.relname as table, a.attname as column from pg_index i join pg_class c on c.oid = i.indrelid
+       join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
+      where n.nspname = 'pilot' and i.indisunique and i.indnkeyatts = 2 and a.attname <> 'organization_id' and format_type(a.atttypid, null) in ('text', 'uuid')
+        and exists (select 1 from pg_attribute o where o.attrelid = c.oid and o.attname = 'organization_id' and o.attnum = any(i.indkey))`,
+  )).rows.filter(({ column }) => /_id$/.test(column));
+  for (const { table, column } of [...platformKeys, ...gymKeys]) {
     const held = async (gym: Gym) => (await db.query<{ id: string }>(`select "${column}"::text as id from pilot."${table}" where organization_id = $1`, [gym])).rows;
     const ours = new Set((await held(GYM_A)).map((row) => row.id));
-    for (const row of await held(GYM_B)) if (row.id && !ours.has(row.id) && !/^(coach|parent|board|volunteer)-both$/.test(row.id)) onlyInGymB.add(row.id);
+    for (const row of await held(GYM_B)) if (row.id && !ours.has(row.id) && !/-both$|^parent-duplicate|^ath-shared/.test(row.id)) onlyInGymB.add(row.id);
   }
+  // Two logins that are in gym B only.
+  onlyInGymB.add('athlete-b').add('admin-b');
   const checks = (await db.query<{ definition: string }>(
     `select pg_get_constraintdef(c.oid) as definition from pg_constraint c join pg_namespace n on n.oid = c.connamespace
       where n.nspname = 'pilot' and c.contype = 'c' order by c.conname`,
@@ -282,7 +409,7 @@ function candidates(name: string, complaint: string, gym: Gym, words: readonly s
   if (/coach_id$/.test(column)) return ['coach-both', gym === GYM_A ? 'admin-a' : 'admin-b'];
   if (isKey(column)) {
     listed.push(keyValue(column, 'uuid', gym), keyValue(column, 'text', gym), keyValue(column, 'uuid', gym, 0, true), keyValue(column, 'text', gym, 0, true));
-    if (NUMBERED_IDS.has(column)) listed.unshift(gym === GYM_A ? 1 : 2);
+    if (NUMBERED_IDS.has(column)) listed.unshift(gym === GYM_B ? 1 : 2);
   }
   if (/ids$/.test(column)) {
     const one = column.replace(/s$/, '');
@@ -307,13 +434,25 @@ function candidates(name: string, complaint: string, gym: Gym, words: readonly s
 
 const leaks = new Set<string>();
 
+/** Every piece of text in a value, at any depth: a list of ids, a JSON note. */
+function wordsIn(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  return value && typeof value === 'object' ? Object.values(value).flatMap(wordsIn) : [];
+}
+
 /** Every request made from gym A is watched, whether it was meant to work or not. */
 function watch(route: WriteRoute, role: string, outcome: Outcome): void {
   const theirs = outcome.touched.filter(({ gyms }) => gyms.includes(GYM_B)).map(({ op, table }) => `${op} ${table}`);
   const shown = outcome.answer.match(new RegExp(`${MARK}:[\\w.]+`, 'g')) ?? [];
-  const across = outcome.touched.filter(({ table, gyms }) => gyms.includes(GYM_A) && !HOUSEKEEPING.has(table)).flatMap(({ table, row, was }) =>
-    Object.entries(row ?? {}).filter(([column, value]) => typeof value === 'string' && onlyInGymB.has(value) && was?.[column] !== value && !ownIds.has(`${table}.${column}`))
-      .map(([column]) => `gym A's ${table}.${column} now names a gym B row`));
+  const across = outcome.touched.filter(({ gyms }) => gyms.includes(GYM_A)).flatMap(({ table, row, was }) => Object.entries(row ?? {}).flatMap(([column, value]) => {
+    const held = new Set(wordsIn(was?.[column]));
+    const fresh = wordsIn(value).filter((word) => !held.has(word));
+    // An audit row may name what was asked for; a record may not link to it.
+    const links = !HOUSEKEEPING.has(table) && !ownIds.has(`${table}.${column}`) && !UNCHECKED_LINKS.has(`${table}.${column}`) && fresh.some((word) => onlyInGymB.has(word));
+    // Gym B's words, which the request itself did not bring.
+    const copied = fresh.flatMap((word) => word.match(new RegExp(`${MARK}:[\\w.]+`, 'g')) ?? []).filter((mark) => !outcome.sent.includes(mark));
+    return [...(links ? [`gym A's ${table}.${column} now names a gym B row`] : []), ...copied.map((mark) => `gym A's ${table}.${column} now holds ${mark}`)];
+  }));
   if (theirs.length + shown.length + across.length > 0) {
     leaks.add(`${route.method} ${route.path} as ${role}: ${[...new Set([...theirs, ...shown, ...across])].slice(0, 6).join(', ')}`);
   }
@@ -328,22 +467,22 @@ async function send(handler: Handler, route: WriteRoute, role: string, gym: Gym,
     search, uuidPath, pathGym, method: route.method, ...(route.takesBody ? { body, readBody: () => watched(body, seen) } : {}),
   });
   const touched = (await db.query<{ touched: Touch[] }>('select sweep.take() as touched')).rows[0].touched;
-  const outcome = { answer, touched, read: seen };
+  const outcome = { answer, touched, read: seen, sent: JSON.stringify(body) };
   if (gym === GYM_A) watch(route, role, outcome);
   return outcome;
 }
 
-/** Changed a row of the gym's, or answered with one: some routes read by POST. */
-const reached = (outcome: Outcome, gym: Gym) => (gym === GYM_B ? outcome.answer.includes(MARK) : /gym a /i.test(outcome.answer))
-  || outcome.touched.some(({ table, gyms }) => gyms.includes(gym) && !HOUSEKEEPING.has(table));
+/** Changed a row of the gym's, or, for a route that only reads, answered with one. */
+const reached = (route: WriteRoute, outcome: Outcome, gym: Gym) => outcome.touched.some(({ table, gyms }) => gyms.includes(gym) && !HOUSEKEEPING.has(table))
+  || (READS_BY_POST.has(`${route.method} ${route.path}`) && (gym === GYM_B ? outcome.answer.includes(MARK) : /gym a /i.test(outcome.answer)));
 
-type Found = { body: Body; uuidPath: boolean; role: string; works: boolean; answer: string; changed: string[]; fields: string[] };
+type Found = { body: Body; uuidPath: boolean; role: string; works: boolean; answer: string; changed: string[]; fields: string[]; read: string[] };
 
 /** Asks from inside `gym` until the route changes something of that gym's, or the tries run out. */
 async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: number, starter?: Body, keep: readonly string[] = []): Promise<Found> {
   const roles = PEOPLE.map(({ role }) => role as string).filter((role) => route.roles.length === 0 || route.roles.includes(role));
   const paths = route.path.includes('[') ? [true, false] : [false];
-  const best: Found = { body: {}, uuidPath: paths[0], role: roles[0] ?? 'organization_admin', works: false, answer: '', changed: [], fields: [] };
+  const best: Found = { body: {}, uuidPath: paths[0], role: roles[0] ?? 'organization_admin', works: false, answer: '', changed: [], fields: [], read: [] };
   let tries = 0;
   /** Complaints already met: only a new one is a step forward. */
   const met = new Set<string>();
@@ -362,8 +501,8 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
     for (;;) {
       tries += 1;
       outcome = await send(handler, route, from.role, gym, body, from.uuidPath);
-      if (/^2/.test(outcome.answer) && reached(outcome, gym)) {
-        Object.assign(best, { body, uuidPath: from.uuidPath, role: from.role, works: true, answer: outcome.answer, fields: [...new Set([...from.fields, ...outcome.read])], changed: [...new Set(outcome.touched.filter(({ gyms }) => gyms.includes(gym)).map(({ table }) => table))] });
+      if (/^2/.test(outcome.answer) && reached(route, outcome, gym)) {
+        Object.assign(best, { body, uuidPath: from.uuidPath, role: from.role, works: true, answer: outcome.answer, read: [...outcome.read], fields: [...new Set([...from.fields, ...outcome.read])], changed: [...new Set(outcome.touched.filter(({ gyms }) => gyms.includes(gym)).map(({ table }) => table))] });
         return 'worked';
       }
       complaint = complaintOf(outcome.answer);
@@ -451,26 +590,71 @@ async function learn(handler: Handler, route: WriteRoute, gym: Gym, tryAtMost: n
  * Every request found that works in `gym`: the first, then one for each other
  * thing the same route does (record, edit, clear; approve, reject).
  */
-async function learnAll(handler: Handler, route: WriteRoute, gym: Gym): Promise<Found[]> {
+async function learnAll(handler: Handler, route: WriteRoute, gym: Gym): Promise<{ found: Found[]; missed: Record<string, string> }> {
   const starter = starters(gym)[`${route.method} ${route.path}`];
   let first = starter ? await learn(handler, route, gym, TRIES, starter) : undefined;
   if (!first?.works) first = await learn(handler, route, gym, TRIES);
   const found = [first];
-  const choices = { ...route.choices };
+  // A field is spelled as the route reads it, not as its code compares it: entityType in the source, entity_type in the body.
+  const spelled = (field: string) => [...Object.keys(first.body), ...first.read].find((name) => snake(name) === snake(field)) ?? field;
+  const choices = Object.fromEntries(Object.entries(route.choices).map(([field, values]) => [spelled(field), values]));
   if (first.works && typeof first.body.action === 'string') {
     // The route's own list of actions, as it gives it when sent one it does not have.
     const refusal = await send(handler, route, first.role, gym, { ...first.body, action: 'sweep_unknown' }, first.uuidPath);
     choices.action = [...new Set([...(choices.action ?? []), ...valuesIn(complaintOf(refusal.answer))])].filter((value) => value !== 'sweep_unknown');
   }
+  /** The route took it, and looked at the field that says so. */
+  const did = (field: string, value: string) => found.some(({ works, body, read }) => works && body[field] === value && (!route.takesBody || read.includes(field)));
+  for (const body of furtherStarters(gym)[`${route.method} ${route.path}`] ?? []) {
+    const chosen = Object.keys(body).filter((name) => CHOOSES.test(name));
+    if (chosen.every((name) => did(name, String(body[name])))) continue;
+    found.push(await learn(handler, route, gym, Math.ceil(TRIES / 5), body, chosen));
+    for (const name of chosen) choices[name] = [...new Set([...(choices[name] ?? []), String(body[name])])];
+  }
   for (const [field, values] of Object.entries(choices)) {
     for (const value of values) {
-      if (found.some(({ works, body }) => works && body[field] === value)) continue;
+      if (did(field, value)) continue;
       const other = await learn(handler, route, gym, Math.ceil(TRIES / 3), { ...(first.works ? first.body : starter), [field]: value }, [field]);
-      if (other.works) found.push(other);
+      found.push(other);
     }
   }
-  return found;
+  const missed = Object.fromEntries(Object.entries(choices).flatMap(([field, values]) => values.filter((value) => !did(field, value)).map((value) => {
+    const asked = found.find(({ body }) => body[field] === value);
+    return [`${field}=${value}`, asked ? `${asked.role}: ${asked.answer.slice(0, 200)} <- ${JSON.stringify(asked.body).slice(0, 300)}` : ''];
+  })));
+  return { found: [first, ...found.slice(1).filter(({ works }) => works)], missed };
 }
+
+/** The key column a link field stands for: supporting_activity_ids and source_activity_id are both an activity_id. */
+function linkKey(field: string): string {
+  const name = snake(field).replace(/_ids$/, '_id');
+  const parts = name.split('_');
+  const known = parts.map((_, index) => parts.slice(index).join('_')).filter((part) => part !== 'id')
+    .find((part) => ['uuid', 'text'].some((type) => onlyInGymB.has(keyValue(part, type, GYM_B, ONLY_GYM_B, true)) || onlyInGymB.has(keyValue(part, type, GYM_B))));
+  return known ?? keyFor(name);
+}
+
+/** Gym B ids to put in a link field. A field that names no known key gets another table's: storing it at all is the finding. */
+function idsAcross(field: string): string[] {
+  if (/account|coach_id/i.test(field)) return ['athlete-b', 'admin-b'];
+  const as = (key: string) => ['uuid', 'text'].flatMap((type) => [keyValue(key, type, GYM_B), keyValue(key, type, GYM_B, ONLY_GYM_B, true), keyValue(key, type, GYM_B, ONLY_GYM_B)]);
+  const own = [...new Set(as(linkKey(field)))].filter((value) => onlyInGymB.has(value));
+  return own.length > 0 ? own : ['uuid', 'text'].map((type) => keyValue('incident_id', type, GYM_B, ONLY_GYM_B, true)).filter((value) => onlyInGymB.has(value));
+}
+
+/** What gym A wrote and was told, cell by cell, without what is new each time by itself. */
+function shapeOf({ answer, touched }: Outcome): Map<string, string> {
+  const steady = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '*').replace(/\d{4}-\d\d-\d\d[T ][\d:.]+(?:Z|[+-]\d\d(?::?\d\d)?)?/g, '*');
+  const cells = new Map([['answer', steady(answer)]]);
+  // Sorted, because rows read without an order are written in any order.
+  touched.filter(({ gyms }) => !gyms.includes(GYM_B)).map(({ table, op, row }) => ({
+    name: `${op} ${table}`, values: Object.entries(row ?? { row: 'gone' }).map(([column, value]) => [column, steady(JSON.stringify(value))]),
+  })).sort((one, two) => (JSON.stringify(one) < JSON.stringify(two) ? -1 : 1)).forEach(({ name, values }, index) => {
+    for (const [column, value] of values) cells.set(`${index} ${name}.${column}`, value);
+  });
+  return cells;
+}
+const differing = (one: Map<string, string>, two: Map<string, string>) => [...new Set([...one.keys(), ...two.keys()])].filter((key) => one.get(key) !== two.get(key));
 
 /** What the route's own source says it takes. Fields its helpers read are found by watching the body. */
 function describeRoute(entry: (typeof inventory)[number]): WriteRoute {
@@ -482,8 +666,8 @@ function describeRoute(entry: (typeof inventory)[number]): WriteRoute {
   const inQuery = [...own.matchAll(/(?:searchParams|params|query)\??\s*\.get\(\s*['"](\w+)['"]\s*\)/g)].map((match) => match[1]);
   const inBody = [...own.matchAll(/\b(?:body|payload|input|data|parsed)\??\.(\w+)\b(?!\s*\()/g)].map((match) => match[1]);
   const choices: Record<string, string[]> = {};
-  for (const [, field, value] of own.matchAll(/\b(?:body\??\.)?(action|status|decision|kind|op|entity_type|entityType|verdict)\s*[!=]==\s*'(\w+)'/g)) {
-    choices[field] = [...new Set([...(choices[field] ?? []), value])];
+  for (const [, field, value] of own.matchAll(/(?<!typeof (?:\w+\??\.)?)\b(?:body\??\.)?(action|status|decision|kind|op|entity_type|entityType|verdict)\s*[!=]==\s*'(\w+)'/g)) {
+    if (value !== 'string') choices[field] = [...new Set([...(choices[field] ?? []), value])];
   }
   return {
     choices,
@@ -504,14 +688,18 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
     /** Worked from inside gym B only: naming gym B's ids from gym A was refused, but spilling over was not tried. */
     const refusedOnly: Record<string, string> = {};
     const unproven: Record<string, string> = {};
+    /** Things a route does that were not seen to work in both gyms. */
+    const missedActions: Record<string, string> = {};
     const actions: Record<string, number> = {};
+    /** Every request that worked in gym A, to be sent again. */
+    const working: Array<{ name: string; route: WriteRoute; handler: Handler; found: Found }> = [];
     let linksTried = 0;
 
     for (const route of routes) {
       const name = `${route.method} ${route.path}`;
       const handler = ((await import(path.join(WEB_ROOT, route.file))) as Record<string, Handler>)[route.method];
       const before = leaks.size;
-      const inB = await learnAll(handler, route, GYM_B);
+      const { found: inB, missed: missedInB } = await learnAll(handler, route, GYM_B);
       // Every person in gym A sends what worked in gym B, naming gym B's rows, and then naming gym B itself.
       for (const { body, uuidPath } of inB) {
         for (const { role } of PEOPLE) {
@@ -519,25 +707,60 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
         }
       }
       // And gym A does the same thing properly, to its own row that shares gym B's id.
-      const inA = await learnAll(handler, route, GYM_A);
+      const { found: inA, missed: missedInA } = await learnAll(handler, route, GYM_A);
       // And tries to link its own row to gym B's: each id the route takes, asked for or optional, as only gym B holds it.
       for (const { body, uuidPath, role, works, fields } of inA) {
-        for (const field of works ? fields.filter((one) => isKey(snake(one)) && !/organization|account/i.test(one)) : []) {
-          for (const theirs of new Set(['uuid', 'text'].map((type) => keyValue(keyFor(field), type, GYM_B)))) {
-            if (onlyInGymB.has(theirs)) { linksTried += 1; await send(handler, route, role, GYM_A, { ...body, [field]: theirs }, uuidPath); }
+        for (const field of works ? fields.filter((one) => /(^|_)ids?$/.test(snake(one)) && !/organization/i.test(one)) : []) {
+          for (const theirs of idsAcross(field)) {
+            linksTried += 1;
+            await send(handler, route, role, GYM_A, { ...body, [field]: /ids$/i.test(field) ? [theirs] : theirs }, uuidPath);
           }
         }
       }
+      for (const found of inA.filter(({ works }) => works)) working.push({ name, route, handler, found });
+      for (const [choice, why] of Object.entries({ ...missedInA, ...missedInB })) missedActions[`${name} ${choice}`] = why;
       const described = ([found]: Found[]) => `${found.role}: ${found.answer.slice(0, 160)} <- ${JSON.stringify(found.body).slice(0, 200)}`;
       actions[name] = inA.filter(({ works }) => works).length;
-      if (leaks.size > before) continue;
+      if ([...leaks].slice(before).some((leak) => !known(leak))) continue;
       if (inB[0].works && inA[0].works) proven[name] = [...new Set([...inB, ...inA].flatMap(({ changed }) => changed))];
       else if (inB[0].works) refusedOnly[name] = described(inA);
       else unproven[name] = described(inB);
     }
 
+    // A guardian of the child in gym B only: the same person, in gym A, may do nothing to the child who shares the id.
+    await db.query('select sweep.remove_gym($1, $2)', [['guardian_links'], GYM_A]);
+    let unlinkedTried = 0;
+    for (const { name, route, handler, found } of working.filter(({ found: { role } }) => role === 'parent')) {
+      const outcome = await send(handler, route, 'parent', GYM_A, found.body, found.uuidPath);
+      const reachedChild = outcome.touched.filter(({ table, gyms, row, was }) => gyms.includes(GYM_A) && !HOUSEKEEPING.has(table) && (row ?? was)?.athlete_id === ATHLETE);
+      unlinkedTried += 1;
+      if (reachedChild.length > 0) leaks.add(`${name} as a guardian in gym B only: ${reachedChild.map(({ op, table }) => `${op} ${table}`).join(', ')}`);
+    }
+    await db.query('select sweep.restore()');
+
     const after = await fingerprint();
-    const moved = Object.keys(pristine).filter((table) => pristine[table] !== after[table]);
+    const changedFrom = (then: Record<string, string>, now: Record<string, string>) => Object.keys(then).filter((table) => then[table] !== now[table]);
+    const moved = changedFrom(pristine, after);
+
+    // Gym B's rows go. Whatever gym A writes or is told that was steady before and is not now was made from them.
+    const resend = async () => {
+      const shapes: Array<Map<string, string>> = [];
+      for (const { route, handler, found } of working) shapes.push(shapeOf(await send(handler, route, found.role, GYM_A, found.body, found.uuidPath)));
+      return shapes;
+    };
+    const [first, second] = [await resend(), await resend()];
+    await db.query('select sweep.remove_gym($1, $2)', [[...seededTables, 'athletes', 'session_tokens', 'organization_memberships'], GYM_B]);
+    const alone = await resend();
+    // And back again: a note stamped with the minute it was written changes too, but does not change back.
+    await db.query('select sweep.restore()');
+    const restored = await resend();
+    working.forEach(({ name, found }, index) => {
+      const unsteady = new Set([...differing(first[index], second[index]), ...differing(second[index], restored[index])]);
+      const swayed = differing(second[index], alone[index]).filter((cell) => !unsteady.has(cell));
+      if (swayed.length > 0) leaks.add(`${name} as ${found.role}: differs without gym B's rows: ${swayed.slice(0, 5).join(', ')}`);
+    });
+    // Gym B came back exactly as it was.
+    expect(changedFrom(pristine, await fingerprint())).toEqual([]);
     if (process.env.PPBF_ISOLATION_REPORT) {
       // Columns that link to a gym's row by id alone: the database would let one gym's row name another's, so only the code stops it.
       const linksByIdAlone = (await db.query<{ link: string }>(
@@ -548,12 +771,19 @@ describe('gym isolation: every route that writes, two gyms sharing ids', () => {
             and exists (select 1 from pg_attribute o where o.attrelid = t.oid and o.attname = 'organization_id' and not o.attisdropped) order by 1`,
       )).rows.map((row) => row.link);
       fs.writeFileSync(process.env.PPBF_ISOLATION_REPORT, JSON.stringify({
-        leaks: [...leaks], proven, refusedOnly, unproven, moved, actions, linksTried, linksByIdAlone,
+        leaks: [...leaks], proven, refusedOnly, unproven, missedActions, moved, actions, resent: working.length, unlinkedTried, linksTried, linksByIdAlone,
       }, null, 1));
     }
     // The undo is exact: the last route met the same two gyms as the first.
     expect(moved).toEqual([]);
-    expect([...leaks]).toEqual([]);
-    expect(Object.keys(proven).length).toBeGreaterThanOrEqual(PROVEN_FLOOR);
+    expect([...leaks].filter((leak) => !known(leak))).toEqual([]);
+    const asked = (entry: string) => routes.some(({ method, path: route }) => entry === `${method} ${route}` || entry.startsWith(`${method} ${route} `));
+    expect(KNOWN_ACROSS.filter((start) => routes.some(({ method, path: route }) => start.startsWith(`${method} ${route} `)) && ![...leaks].some((leak) => leak.startsWith(start)))).toEqual([]);
+    // Prove it, or add it to gymIsolationOpen.json.
+    const listed = new Set(Object.values(OPEN.write).flat());
+    expect([...Object.keys(unproven), ...Object.keys(refusedOnly)].filter((name) => !listed.has(name))).toEqual([]);
+    expect(Object.keys(missedActions).filter((action) => !OPEN.writeActions.includes(action))).toEqual([]);
+    // A listed route that no longer exists leaves the list.
+    if (!only) expect([...listed, ...OPEN.writeActions].filter((entry) => !asked(entry))).toEqual([]);
   });
 });

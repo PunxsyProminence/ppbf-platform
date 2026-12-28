@@ -837,7 +837,7 @@ and should not try to.
 
 **Provenance: PRIMARY.** Jason's typed message on 2026-12-28 in the claude.ai chat session that built PR #3006, read directly in that session. The UTC time was not captured.
 
-Asked: "1. Are separate logins still what you want for people in both gyms? If you'd rather have one login with a switch, tell me before I build that part. 2. Is this gym Mat Hogs, or a new program under PPBF?" The message before the questions told him that OD-2026-10-01-007 had already ruled two emails, one account each, for a person on both sides.
+Asked: "1. Are separate logins still what you want for people in both gyms? If you'd rather have one login with a switch, tell me before I build that part. 2. Is this gym [another club], or a new program under PPBF?" (The club's name is left out here: this repository is public.) The message before the questions told him that OD-2026-10-01-007 had already ruled two emails, one account each, for a person on both sides.
 
 Jason, whole message: *"1 login 2 new under ppbf"*
 
@@ -848,7 +848,7 @@ Jason, whole message: *"1 login 2 new under ppbf"*
 
 **What this changes:** for two gyms, it replaces the separate-login reading App Overwatch applied in PR #3006 (comment 8036853595). OD-2026-10-01-007 item 2 itself is unchanged: inside one gym, one login still holds one role.
 
-**Not ruled here:** the program's name; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym.
+**Not ruled here:** the program's name; whether "under ppbf" means its own organization in the app, as `GYM2_PLAN.md` assumes; when real members' records go in; whether an athlete may be in both gyms on one login; who may add a person to the second gym; what deleting a guardian who is in both gyms does to the other gym.
 
 **Status:** recorded 2026-12-28 by PR.
 

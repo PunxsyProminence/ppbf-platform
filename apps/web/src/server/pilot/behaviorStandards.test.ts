@@ -10,7 +10,7 @@
 
 import { raiseConductConcern, recognizeStandardMet } from './behaviorStandards';
 import { fileEscalation } from './escalationLadder';
-import { queryOne } from './db';
+import { query, queryOne } from './db';
 
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 jest.mock('./escalationLadder', () => ({ fileEscalation: jest.fn() }));
@@ -76,6 +76,8 @@ test('a retired standard or an out-of-org athlete recognizes nothing', async () 
 
 test('a conduct concern goes to the safeguarding ladder as an incident -- never to a behavior log', async () => {
   mockFileEscalation.mockResolvedValue({ escalation_id: 'esc-1' });
+  // The standard named is this gym's.
+  (query as jest.Mock).mockResolvedValue([{ id: 'std-1' }]);
 
   const result = await raiseConductConcern({
     organizationId: 'org-1',

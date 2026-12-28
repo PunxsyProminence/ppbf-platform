@@ -45,6 +45,7 @@ import {
 } from '@/src/testing/twoGyms';
 
 import inventory from './apiRouteInventory.json';
+import openRoutes from './gymIsolationOpen.json';
 
 jest.setTimeout(900_000);
 
@@ -56,8 +57,8 @@ const PUBLIC_BY_DESIGN: Record<string, string> = {
   '/api/public/store': 'addressed per gym, signed out; the same exception organizationScope.convention.test.ts records',
 };
 
-/** Read routes this suite proves. Raise it when coverage grows; lower it only in the change that removes a route. */
-const PROVEN_FLOOR = 267;
+/** What is not proven yet, by name. A new route is proven or added here. */
+const OPEN: Record<string, string[]> = openRoutes.read;
 
 /** Athlete tables whose answers hold no text, only numbers and dates: shown to be read by emptying them alone. */
 const NUMBERS_ONLY = ['sparring_symptom_reports', 'family_message_reads'];
@@ -90,7 +91,7 @@ function requestsFor(route: Route): string[] {
     const columns = [snake(name), PARAMETER_COLUMNS[snake(name)]].filter((column) => column !== undefined);
     const asked = columns.flatMap((column) => [
       keyValue(column, 'text', GYM_B), keyValue(column, 'uuid', GYM_B), keyValue(column, 'text', GYM_B, 0, true), keyValue(column, 'uuid', GYM_B, 0, true),
-      ...(NUMBERED_IDS.has(column) ? ['2'] : [])]);
+      ...(NUMBERED_IDS.has(column) ? ['1'] : [])]);
     return [...new Set(asked)].map((value) => [name, value] as const);
   });
   const athlete = names.filter((name) => /athlete/i.test(name)).map((name) => [name, ATHLETE] as const);
@@ -105,14 +106,14 @@ function requestsFor(route: Route): string[] {
 type Answers = Map<string, string>;
 
 /** Every route, request and role, answered as people signed in to `gym`. */
-async function askAll(routes: readonly Route[], gym: Gym): Promise<Map<string, Answers>> {
+async function askAll(routes: readonly Route[], gym: Gym, people: ReadonlyArray<{ role: string }> = PEOPLE): Promise<Map<string, Answers>> {
   const byRoute = new Map<string, Answers>();
   for (const route of routes) {
     const handler = ((await import(path.join(WEB_ROOT, route.file))) as { GET: Handler }).GET;
     const answers: Answers = new Map();
     for (const search of requestsFor(route)) {
       for (const uuidPath of route.path.includes('[') ? [false, true] : [false]) {
-        for (const { role } of PEOPLE) {
+        for (const { role } of people) {
           const answer = await call(handler, route, role, gym, { search, uuidPath });
           answers.set(`${role} ?${search}${uuidPath ? ' (uuid path)' : ''}`, answer.replace(TIME_OF_ASKING[route.path] ?? '', ''));
         }
@@ -121,6 +122,19 @@ async function askAll(routes: readonly Route[], gym: Gym): Promise<Map<string, A
     byRoute.set(route.path, answers);
   }
   return byRoute;
+}
+
+/**
+ * What a guardian is told in gym A while linked to the child in gym B only. The
+ * link in gym A is put back afterwards.
+ */
+async function askUnlinkedGuardian(routes: readonly Route[]): Promise<Map<string, Answers>> {
+  await db.query('set session_replication_role = replica');
+  const links = (await db.query<{ link: string }>(`delete from pilot.guardian_links t where organization_id = $1 returning to_jsonb(t)::text as link`, [GYM_A])).rows;
+  const answers = await askAll(routes, GYM_A, [{ role: 'parent' }]);
+  for (const { link } of links) await db.query('insert into pilot.guardian_links select * from jsonb_populate_record(null::pilot.guardian_links, $1::jsonb)', [link]);
+  await db.query('set session_replication_role = origin');
+  return answers;
 }
 
 const differences = (one: Answers, two: Answers) => [...one.keys()].filter((key) => one.get(key) !== two.get(key));
@@ -146,6 +160,8 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     const before = await askAll(routes, GYM_A);
     const again = await askAll(routes, GYM_A);
     const bFull = await askAll(routes, GYM_B);
+    const unlinked = await askUnlinkedGuardian(routes);
+    const unlinkedAgain = await askUnlinkedGuardian(routes);
     // Which athlete tables any answer to gym B is made of: by its marked text, or,
     // for a table of numbers and dates, by an answer that moves when it is emptied.
     const surfaced = new Set<string>();
@@ -166,6 +182,7 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     }
     await emptyGymB();
     const after = await askAll(routes, GYM_A);
+    const unlinkedAfter = await askUnlinkedGuardian(routes);
     const bEmpty = await askAll(routes, GYM_B);
 
     const leaks: string[] = [];
@@ -177,6 +194,9 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
       const marked = [...before.get(route)!].filter(([, answer]) => answer.includes(MARK)).map(([key]) => key);
       const moved = differences(again.get(route)!, after.get(route)!).filter((key) => !unstable.has(key));
       for (const key of new Set([...marked, ...moved])) leaks.push(`${route} as ${key}`);
+      // Linked in gym B only: if that link opened anything in gym A, the answer changes when the link goes.
+      const wavering = new Set(differences(unlinked.get(route)!, unlinkedAgain.get(route)!));
+      for (const key of differences(unlinkedAgain.get(route)!, unlinkedAfter.get(route)!)) if (!wavering.has(key)) leaks.push(`${route} as a guardian in gym B only: ${key}`);
       if (unstable.size > 0) noisy.push(route);
       // Proof needs a request whose answer is made of gym B's rows when B asks,
       // and whose answer to A held still while those rows went away.
@@ -189,6 +209,9 @@ describe('gym isolation: every GET route, two gyms sharing ids', () => {
     }
     expect(leaks).toEqual([]);
     expect(MUST_SURFACE.filter((table) => !surfaced.has(table))).toEqual([]);
-    expect(proven.length).toBeGreaterThanOrEqual(PROVEN_FLOOR);
+    // Prove it, or add it to gymIsolationOpen.json. A listed route that no longer exists leaves the list.
+    const listed = new Set(Object.values(OPEN).flat());
+    expect(unproven.filter((route) => !listed.has(route))).toEqual([]);
+    expect([...listed].filter((route) => !routes.some(({ path: known }) => known === route))).toEqual([]);
   });
 });

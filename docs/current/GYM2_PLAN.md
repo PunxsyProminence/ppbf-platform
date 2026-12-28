@@ -10,42 +10,61 @@ No real member's record goes into the second gym until step 1 is done, 1a's open
 
 | PR | What | State |
 |---|---|---|
-| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 315 proven, 1 public by design, 47 open (below) |
-| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 202 of 381 proven, 179 open (below) |
+| 1a | Read isolation: `gymIsolationSweep.pg.test.ts` asks every GET route from gym A with gym B's rows present, then gone | PR #3006. 267 of 317 proven, 1 public by design, 49 open (below) |
+| 1b | Write isolation: `gymWriteIsolation.pg.test.ts` finds a request that works on each POST, PATCH, PUT and DELETE route, then sends it from gym A | This PR. 201 of 383 proven, 182 open (below) |
 | 1c | One login for a person in both gyms, with a gym switch | Next. Jason's answer below. Touches sign-in: two reviewers |
 | 1d | Each gym's own name on its own screens | Next |
 
-### 1a: the 47 GET routes the sweep does not prove
+### What is still open, by name
 
-Measured 2026-12-28. Not proven is not leaking: gym A's answers held still on all of them. It means gym B's own answer never depended on its rows, so the sweep cannot tell. 1a is not done for a route until it is proven, or its queries are read by hand and noted here.
+`apps/web/src/server/pilot/gymIsolationOpen.json` names every route and action the two suites do not prove. Both suites fail on an unproven route or action that is not in it, so a new one is proven or listed. Measured 2026-12-28:
 
-**Young people's records, read by hand 2026-12-28 (SOURCE-INSPECTED: the query that fetches the record takes the session's organization; not every helper around it was read):** `admin/portrait-review/photo/[accountId]`, `profile/photo/[accountId]`, `profile/card/coach-photo`, `athlete/assessments`, `coach/barrier-attendance`, `coach/cards`, `shadow/family-reply-draft`, `shadow/video-analysis`, `teach-shadow/footage/[videoId]/stream`, `video/refused-team-clips`.
+| List | Reads (GET) | Writes |
+|---|---|---|
+| Young people's records | 9 | 110 |
+| Young people's records, queries read by hand | 10 | |
+| Gym settings, staff, library and tools | 16 | 45 |
+| Always the operating gym, signed in or not (1d) | 3 | |
+| Sign-in, platform owner, signed out, or no gym's records | 11 | 27 |
+| **Total** | **49** | **182** |
 
-**Young people's records, still open:** `admin/track-assignments`, `calibration/gold`, `coach/session-block-links`, `coach/session-objective-links`, `nutrition-information`, `progression/suggestions`, `tv/session`.
+`writeActions` holds 99 more: a thing a route can be asked to do that was not seen to work in both gyms, 27 of them on proven routes. Some are only a status the code compares.
 
-**Gym settings and staff, still open:** `admin/capabilities`, `admin/credentials`, `admin/gym-capabilities`, `admin/gym-photos`, `email-alerts/gym`, `email-alerts/me`, `gym-photos`, `gym-photos/[slot]`, `push/subscription`, `room-names`, `shadow/capabilities`, `shadow/library/archive-original`, `shadow/library/review-flags`, `shadow/research-bridge/export`, `shadow/research-bridge/session-export`, `teach-shadow/labelling-mode`.
+Not proven is not leaking: every route was asked from gym A, and none of these showed or touched gym B. It means the suite never saw the route do its work, so it cannot tell. A route is done when it is proven, or when its queries are read by hand and noted here.
 
-**Always the operating gym, signed in or not (1d):** `announcements/public`, `floor-hours/public`, `wall`.
-
-**No gym's records, or platform owner only:** `auth/magic-link/consume`, `auth/microsoft/callback`, `auth/microsoft/start`, `ops/readiness`, `payments/connect/callback`, `payments/connect/start`, `platform/gym-summary`, `platform/organizations`, `platform/overview`, `platform/staff`, `shadow/models`.
+Read by hand means (SOURCE-INSPECTED) the query that fetches the record takes the session's organization. Not every helper around it was read.
 
 ### 1a: athlete tables no GET answer showed
 
 Of 118 tables that name an athlete, 94 changed an answer when gym B's rows were there. These 24 did not (`PPBF_ISOLATION_EVERY_TABLE=1`): `app_note_events`, `assessments`, `athlete_competence`, `athlete_earned_choices`, `athlete_earned_item_display`, `athlete_floor_plans`, `athlete_pathway_minor_allowances`, `athlete_reached_out_marks`, `athlete_release_restrictions`, `athlete_weight_cut_plans`, `behaviour_observations`, `behaviour_observations_drafts`, `capture_participants`, `knowledge_ladder_snapshots`, `medical_intake`, `nutrition_recovery_alerts`, `nutrition_recovery_rule_runs`, `progression_gap_start_day_attempts`, `retained_media_consent_restrictions`, `session_load`, `shadow_formula_baseline_snapshots`, `shadow_formula_observations`, `skill_rating_pair_reviews`, `waivers`. `shadow_message_citations` names no athlete and showed no text either; its join carries the organization (`shadowConversations.ts`).
 
-### 1b: what the write sweep does, and what is open
+### 1b: what the write sweep does, and what it found
 
-Measured 2026-12-28. Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Each working gym A request is also resent with gym B's ids in its links.
+Every row a request touches is journaled with its gym, then put back. A route is proven when a request that works in gym B, and one that works in gym A, both leave the other gym's rows alone. Working means a row of that gym's changed. Then:
 
-It found one gap, fixed in the same PR: `POST shadow/recommendations` stored any formula result id it was given, so a recommendation about one child could name another child's result, or another gym's. No reader follows that link, so nothing was shown. Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the sweep's report); there only the code stops a wrong link.
+- each working gym A request is sent again with gym B's ids in its links, lists included;
+- a parent's requests are sent again with the parent linked to the child in gym B only;
+- every working request is sent again with gym B's rows gone, so a count, a date or a status taken from gym B shows.
 
-179 routes are open: the sweep found no request that works, so it cannot tell. Every one was still asked from gym A, and none touched gym B.
+**Links that were stored unchecked, fixed in the same PR.** Each could name another gym's record, or one nobody holds. Every reader of these links found by a text search stays inside the gym (SOURCE-INSPECTED), so none was seen to show the other gym's record.
 
-**Young people's records, open:** `achievements/independent` (POST), `achievements/milestones` (POST), `admin/accounts/deactivate` (POST), `admin/coach-coverage` (POST), `admin/floor-hours` (POST), `admin/guardian-login` (POST), `admin/memberships` (POST), `admin/portrait-review` (POST), `admin/roster-import` (POST), `admin/staff` (POST), `admin/video-compliance` (POST), `athlete/check-in/body-mass` (POST), `athlete/intake-amounts` (POST), `athlete/intake-log` (POST), `athlete/media-consent` (POST), `athletes/update` (POST), `board/chat` (POST), `calibration/adjudication` (POST), `calibration/annotation-set/submit` (POST), `calibration/body-points/moments` (POST/PUT/DELETE), `calibration/body-points/points` (PUT/DELETE), `calibration/body-points/stance` (PUT/DELETE), `calibration/clips` (POST), `calibration/events` (POST/PUT/PATCH/DELETE), `calibration/gold` (POST), `calibration/held-out-boxers` (POST), `coach/adult-pathway` (POST), `coach/app-notes` (POST), `coach/assessments` (POST), `coach/athlete-body-mass` (POST), `coach/athlete-capacity-notes` (DELETE), `coach/athlete-dose-ranges` (POST), `coach/athlete-intake-amounts` (POST), `coach/athlete-intake-logs` (POST), `coach/athlete-physicals` (POST), `coach/athlete-supplements` (POST), `coach/behaviour-observations` (POST), `coach/behaviour-windows` (POST), `coach/cards` (POST), `coach/class-plans/progress` (DELETE/POST), `coach/class-plans/redate` (POST), `coach/class-plans/start` (POST), `coach/development-block-objectives` (POST), `coach/goal-overlap` (POST), `coach/intervention-review` (POST), `coach/knowledge-ladder` (POST), `coach/return-to-training` (PATCH), `coach/session-block-links` (DELETE), `coach/session-objective-links` (POST/DELETE), `coach/session-objective-outcomes` (POST), `coach/session-staff-notes` (PATCH), `coach/sparring-exposure` (POST), `coach/usab-membership` (POST), `data-collection-requests` (DELETE), `email-alerts/me/address` (POST/PUT), `individual/chat` (POST), `intake/document-link` (POST), `intake/review-action` (POST), `operations/external-competition/entries` (POST), `operations/wrestling-league/roster` (POST), `parent/family-thread-reads` (POST), `parent/message-reads` (POST), `profile/photo` (POST/DELETE), `profile/photo/review` (POST), `progression/gaps/start-day` (POST), `publications/create` (POST), `publications/publish` (POST), `push/subscription` (POST/PUT/DELETE), `scheduler` (POST), `session-scripts/runs/[runId]` (PATCH), `session-scripts/runs/[runId]/athletes` (POST), `shadow/chat` (POST), `shadow/evidence/review` (PATCH), `shadow/family-reply-draft` (POST), `shadow/film-study/proposals` (PATCH/POST), `shadow/formulas/results` (POST), `shadow/library/chunks` (POST), `shadow/library/documents` (POST), `shadow/library/search` (POST), `shadow/recommendations/draft` (POST), `shadow/research-projection` (POST), `shadow/upload` (POST), `shadow/video-analysis` (POST), `stopped-coming` (PUT), `teach-shadow/training-exports` (POST), `video/[videoId]/release` (POST), `video/[videoId]/tags` (POST/PATCH/DELETE), `video/review-link` (POST), `video/scan-review` (POST), `video/upload` (POST), `workout-templates/issue` (POST).
+| Record | Link |
+|---|---|
+| SHADOW recommendation | formula result (also another child's) |
+| Safety flag | activity (also another child's) |
+| New athlete, a change of coach, a coach review | coach |
+| Data collection request | assessment protocol |
+| Conduct concern | behavior standard |
+| Local finding | activities, assessments |
+| Session run | activity |
 
-**Gym settings, library and tools, open:** `admin/accounts/microsoft-unbind` (POST), `admin/accounts/repair-auth-provider` (POST), `admin/accounts/revoke` (POST), `admin/content-import` (POST), `admin/gear` (POST), `admin/gear-vendors` (POST), `admin/gym-photos` (POST/DELETE), `admin/learning-policies` (POST), `admin/local-findings` (PATCH), `admin/organization-profile` (POST), `admin/program-phases` (POST), `coach/behaviour-keys` (PATCH), `coach/credentials` (POST), `coach/development` (PATCH), `coach/doctrine` (PATCH), `coach/parent-resources` (PATCH), `coach/regression-library/easier-links` (POST), `drill-library` (PATCH), `drills/promote` (POST), `drills/proposals` (POST), `drills/proposals/review` (POST), `email-alerts/gym` (PUT), `gym-tablet/idle` (PUT), `gym-tvs/[tvId]/session` (POST), `rabbit-holes/post` (POST), `rabbit-holes/update` (POST), `room-names` (PUT), `session-scripts` (PATCH/POST), `session-scripts/runs/[runId]/timer` (POST), `shadow/feedback` (POST/PATCH), `shadow/film-study/diagnostic` (POST), `shadow/library/archive-original` (POST), `shadow/library/pdf-text` (POST), `shadow/library/review-flags` (PATCH), `shadow/library/sources` (POST), `shadow/research-submissions` (POST), `shadow/unlocks` (POST), `teach-shadow/labeller-pin` (PUT/DELETE), `teach-shadow/labelling-mode` (POST/PUT/DELETE).
+**Left unchecked on purpose:** the incident id on a medical restriction. A coach types it by hand, and a wrong one must not stop a medical stop from being saved.
 
-**Sign-in, platform owner or signed out, open:** `admin/bootstrap` (POST), `admin/bootstrap/platform-owner-microsoft` (POST), `auth/activate` (POST), `auth/change-pin` (POST), `auth/dev-sign-in` (POST), `auth/login` (POST), `auth/logout` (POST), `auth/logout-all` (POST), `auth/magic-link/consume` (POST), `auth/magic-link/request` (POST), `auth/password/login` (POST), `auth/password/set` (POST), `auth/session` (POST), `payments/webhook` (POST), `platform/organizations` (POST), `platform/organizations/assign-admin` (POST), `platform/organizations/memberships` (POST), `platform/organizations/status` (POST), `platform/organizations/transfer-admin` (POST), `platform/staff` (POST), `platform/users/create` (POST), `platform/users/master-shadow-access` (POST), `platform/users/microsoft-unbind` (POST), `platform/users/status` (POST), `public-interest` (POST), `shadow/jobs/process` (POST), `tv/pair` (POST).
+**The first version of this suite overstated its result.** It said 202 proven. Two independent reviews showed that 22 of those had changed nothing, that several routes had only one of their actions tried, and that a break in a consent withdrawal, a sign-off, a pain-report count and a list of links went unseen. All four are caught now.
+
+**Deliberate breaks, one at a time, 2026-12-28:** the organization filter taken out of 29 writes and checks: 25 caught. Four did no harm without it: two injury updates cancel themselves when a second row matches, a gap id is unique across gyms, and one read still met its own gym's row first. Each of the seven new link checks taken out: caught. With the guardian check broken, the read sweep reports 31 routes.
+
+Thirty-five columns link to a gym's row by id alone (`linksByIdAlone` in the report), and others have no foreign key at all. There only the code stops a wrong link. Whether a link names another child of the SAME gym is checked where the table above says so, and is not swept.
 
 ### 1c: one login, a gym switch
 
@@ -55,6 +74,8 @@ What is there: `pilot.organization_memberships` holds one role per person per gy
 
 What is missing:
 
+- **OWNER DECISION: deleting a guardian who is in both gyms.** Today one gym's admin deleting that guardian marks the shared login deleted, so they lose the other gym too (`dataDeletion.ts`; the sweep holds it as a known gap). Recommended: the gym that deletes removes its own membership and links, and the login goes only when no gym holds it.
+- The same question when a guardian's login is moved to a new email (`guardianLoginMove.ts`): the old login is switched off once it backs no guardian record in any gym, even if that person coaches in the other gym.
 - A switch. Every sign-in mints the session in the account's home gym, and no route changes it.
 - A safe way to add a second membership. `/api/pilot/platform/organizations/memberships` moves the login's home gym instead, `/api/pilot/platform/staff` refuses a login that exists in another gym, and an athlete's login is refused a second gym.
 - Code that treats the home gym as the only one. By a text count, 43 statements in 28 files match on `accounts.organization_id`. Seen in the sweep: a coach whose home is gym A is not an active coach in gym B for `admin/coach-coverage`. Each needs reading before the switch ships.

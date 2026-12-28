@@ -352,6 +352,8 @@ describe('createProvisionalRecommendation: a cited formula result must be this g
     ["another gym's result for a same-named athlete", 'result-other-gym'],
     ["another athlete's result in this gym", 'result-other-athlete'],
     ['a result that does not exist', 'result-missing'],
+    // Nothing saves such a result (requireFormulaResultScope), so none is accepted here.
+    ['a result about no one athlete', 'result-no-one'],
   ])('refuses %s and writes nothing', async (_label, resultId) => {
     const before = await stored();
     await expect(recommend(resultId)).rejects.toMatchObject({ status: 404, code: 'SHADOW_RECOMMENDATION_SOURCE_NOT_FOUND' });
@@ -360,7 +362,6 @@ describe('createProvisionalRecommendation: a cited formula result must be this g
 
   test.each([
     ["the athlete's own result", 'result-own'],
-    ['a result about no one athlete', 'result-no-one'],
     ['no result at all', undefined],
   ])('positive control: %s is accepted', async (_label, resultId) => {
     expect((await recommend(resultId)).source_formula_result_id).toBe(resultId ?? null);

@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import { assertActivityOfAthlete } from './gymReferences';
 import { hasUnsafeBehaviorPrefix, isUnsafeBehaviorFlagCode } from './unsafeBehaviorFlags';
 
 // pilot.safety_flags, pilot.v_flag_calibration, pilot.return_to_training_plans
@@ -153,6 +154,8 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
       );
     }
   }
+
+  await assertActivityOfAthlete(input.organizationId, input.sourceActivityId, input.athleteId, 'source_activity_id');
 
   const flagId = randomUUID();
   const row = await queryOne<SafetyFlagRow>(

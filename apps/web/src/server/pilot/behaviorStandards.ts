@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { query, queryOne } from './db';
 import { ConflictError } from './errors';
 import { fileEscalation, type SafetyEscalationSeverity } from './escalationLadder';
+import { assertRecordsOfGym } from './gymReferences';
 
 // Behavior standards (register module 125). Two paths, deliberately
 // asymmetric:
@@ -203,6 +204,7 @@ export async function raiseConductConcern(input: {
   raisedByAccountId: string;
   raisedByRole: string;
 }): Promise<{ escalation_id: string }> {
+  await assertRecordsOfGym(input.organizationId, 'a behavior standard', [input.standardId], 'standard_id');
   const escalation = await fileEscalation({
     organizationId: input.organizationId,
     sourceType: 'incident',

@@ -4,6 +4,7 @@ import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { validateAthleteCreatePayload } from '@/src/server/pilot/validation';
 import { insertAthleteIfAbsent } from '@/src/server/pilot/entities';
+import { assertCoachOfGym } from '@/src/server/pilot/gymReferences';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -20,6 +21,8 @@ export async function POST(request: NextRequest) {
     if (principal.role === 'coach' && payload.coach_id !== principal.accountId) {
       throw new Error('Forbidden: coach can only create athletes assigned to self');
     }
+
+    await assertCoachOfGym(principal.organizationId, payload.coach_id, 'coach_id');
 
     // Create-only, and enforced by the primary key rather than by a prior
     // read: an "on conflict do update" here would silently overwrite an

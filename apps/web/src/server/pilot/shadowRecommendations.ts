@@ -78,15 +78,15 @@ export async function createProvisionalRecommendation(input: {
     : DEFAULT_EXPIRY_HOURS;
 
   return withTransaction(async (client) => {
-    // A cited formula result must be this gym's, and about this athlete or
-    // about no one athlete. The column's foreign key is on result_id alone, so
-    // nothing else stopped a recommendation about one child from pointing at
-    // another child's result, or at another gym's (GYM-2 step 1b; the same
-    // rule flagNearMiss holds for a cited decision). All answer the same 404.
+    // A cited formula result must be this gym's and about this athlete, the rule
+    // flagNearMiss holds for a cited decision. The column's foreign key is on
+    // result_id alone, so nothing else stopped a recommendation about one child
+    // from pointing at another child's result, or at another gym's (GYM-2 step
+    // 1b). All answer the same 404.
     if (input.sourceFormulaResultId) {
       const source = await client.query(
         `select 1 from pilot.shadow_formula_results
-         where organization_id = $1 and result_id = $2 and (athlete_id = $3 or athlete_id is null)`,
+         where organization_id = $1 and result_id = $2 and athlete_id = $3`,
         [input.organizationId, input.sourceFormulaResultId, input.athleteId],
       );
       if (source.rows.length === 0) {

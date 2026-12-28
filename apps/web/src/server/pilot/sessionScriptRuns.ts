@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { query, queryOne, withTransaction } from './db';
+import { assertRecordsOfGym } from './gymReferences';
 import { lockTieableClass, type TieableClassPlan } from './sessionRunClass';
 import { SESSION_RUN_DEFAULT_NIGHT, sessionRunNight } from './sessionRunNight';
 
@@ -502,6 +503,7 @@ async function insertLiveRun(
   classId: string | null,
   script: StartedScript | null,
 ): Promise<LiveSessionScriptRun> {
+  await assertRecordsOfGym(organizationId, 'an activity', [input.activityId], 'activity_id', client);
   const runId = `ssrun_${Date.now()}_${randomUUID().substring(0, 8)}`;
   try {
     const { rows } = await client.query<SessionScriptRunRow>(

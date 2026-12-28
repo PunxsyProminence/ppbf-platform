@@ -7,6 +7,7 @@ import type { PilotAthlete } from '@/src/server/pilot/contracts';
 import { withTransaction } from '@/src/server/pilot/db';
 import { getAthleteForUpdate, upsertAthlete } from '@/src/server/pilot/entities';
 import { ConflictError } from '@/src/server/pilot/errors';
+import { assertCoachOfGym } from '@/src/server/pilot/gymReferences';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { ATHLETE_OPENED_FIELDS, validateAthleteUpdatePayload } from '@/src/server/pilot/validation';
 
@@ -76,6 +77,8 @@ export async function POST(request: NextRequest) {
 
       // The record is as opened now; the guard holds against it as before.
       assertAthleteUpdateAllowed(principal, current, payload);
+      // Only a change of coach is asked about: a record whose coach has left can still be corrected.
+      if (payload.coach_id !== current.coach_id) await assertCoachOfGym(principal.organizationId, payload.coach_id, 'coach_id', client);
       await upsertAthlete(principal.organizationId, payload, client);
 
       // Field names only, never their values: audit details are mirrored into

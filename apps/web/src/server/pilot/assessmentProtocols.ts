@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
+import { assertRecordsOfGym } from './gymReferences';
 
 // pilot.assessment_protocols and pilot.data_collection_requests, plus the
 // additive columns on pilot.assessments, are owned by
@@ -164,6 +165,8 @@ export async function createDataCollectionRequest(
   if (!input.athleteId && !input.personAccountId) {
     throw new Error('A data collection request requires an athlete_id or a person_account_id.');
   }
+
+  await assertRecordsOfGym(input.organizationId, 'an assessment protocol', [input.protocolId], 'protocol_id');
 
   const requestId = randomUUID();
   const row = await queryOne<DataCollectionRequestRow>(
