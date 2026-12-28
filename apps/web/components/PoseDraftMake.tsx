@@ -90,7 +90,7 @@ export default function PoseDraftMake({ athletes, videos, onMake }: {
     setMessage('');
     const sent = { ...form };
     let outcome: MakeOutcome = 'not_known';
-    let words = 'It is not known whether the draft was made, so that video\'s Film Study notes are not shown on this page until it is opened again.';
+    let words = 'It is not known whether the draft was made, so that video\'s Film Study notes are not shown here until this page is opened again.';
     let answered: ((outcome: MakeOutcome) => void) | null = null;
     try {
       const runFile = await readText(chosen).catch(() => null);

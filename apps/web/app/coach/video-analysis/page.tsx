@@ -263,7 +263,7 @@ const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
 const SENDING_KEY = 'sending-';
 const MADE_KEY = 'made-';
 const MAYBE_KEY = 'maybe-';
-const SENDING_LINE = 'A pose draft is being made on a video here, so its Film Study notes are not listed until the make is answered.';
+const SENDING_LINE = 'A pose draft is being made on a video here, so its Film Study notes are not listed for now.';
 const MAYBE_LINE = 'It is not known whether a pose draft was made on a video here, so its Film Study notes are not listed until this page is opened again.';
 
 const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>

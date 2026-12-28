@@ -244,8 +244,11 @@ describe('answers', () => {
     expect(posts).toHaveLength(1);
   });
 
-  test('after a fault the run file is still not in the page, and nothing of it is kept in storage', async () => {
-    postAnswer = () => reply({ error: 'Internal server error' }, 500);
+  test.each([
+    ['a fault', () => reply({ error: 'Internal server error' }, 500)],
+    ['no answer', () => Promise.reject(new Error('offline'))],
+  ])('after %s the run file is still not in the page, and nothing of it is kept in storage', async (_name, answer) => {
+    postAnswer = answer;
     mount();
     await fillAll();
     fireEvent.click(makeButton());
@@ -275,7 +278,7 @@ describe('answers', () => {
     const { onMake } = mount();
     await fillAll();
     fireEvent.click(makeButton());
-    expect(await screen.findByText("It is not known whether the draft was made, so that video's Film Study notes are not shown on this page until it is opened again.")).toBeTruthy();
+    expect(await screen.findByText("It is not known whether the draft was made, so that video's Film Study notes are not shown here until this page is opened again.")).toBeTruthy();
     expect(onMake.mock.calls).toEqual([['vid-1', 'sending'], ['vid-1', 'not_known']]);
     expect(makeButton().disabled).toBe(false);
   });
