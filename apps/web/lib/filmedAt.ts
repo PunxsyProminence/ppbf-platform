@@ -39,24 +39,27 @@ export function readFilmedAt(day: string, time: string, now: Date): FilmedAt {
   return { ok: true, instant: instant.toISOString() };
 }
 
-/*
- * ONE FILE KEEPS THE TIME IT WAS FIRST SENT WITH (R3140-05, S5-01, S5R-01, S5R-08). The same file for the same athlete
- * reuses its upload id, and the server keeps the first stored copy, so a later send under that id carries the time
- * first sent with it, in page memory. A 2xx never forgets it: `already_saved` does not return the stored time, so
- * this is the page's only record of it. A lost answer might have stored it. A 4xx forgets it only while every send
- * under the id was refused. A 409 is no exception: the plan's case for one that settles a lost answer is dropped, as
- * this path sends no take (OVERWATCH 8154658873), so it is kept like any other 4xx. No upload id, nothing kept.
- */
 /** One chosen file for one athlete, as the page's retry memory knows it. */
 export function fileKey(file: File, athleteId: string): string {
   return JSON.stringify([file.name, file.size, file.lastModified, athleteId]);
 }
 
 /*
+ * ONE FILE KEEPS THE TIME IT WAS FIRST SENT WITH (R3140-05, S5-01, S5R-01, S5R-08). The same file for the same athlete
+ * reuses its upload id, and the server keeps the first stored copy, so a later send under that id carries the time
+ * first sent with it, in page memory. A 2xx never forgets it: `already_saved` does not return the stored time, so
+ * this is the page's only record of it. A lost answer might have stored it. A 4xx forgets it only while every send
+ * under the id was refused. A 409 is no exception: the plan's case for one that settles a lost answer is dropped, as
+ * this path sends no take (OVERWATCH 8154658873), so it is kept like any other 4xx. With no upload id this keeps
+ * nothing; the retry time below is kept either way.
+ */
+
+/*
  * A RETRY KEEPS ITS TIME, ANOTHER FILE DOES NOT (OVERWATCH 8162127853, R3148-C02). The boxes are emptied after every
  * answer, so a time typed for one file never goes with another. After a refusal or a lost answer, the time that send
  * carried is kept for that file alone (its name, size, date and athlete, `fileKey`), with or without an upload id:
- * chosen again with the boxes empty, it goes with that time. A time typed now goes instead, as before.
+ * chosen again with the boxes empty, it goes with that time. A time typed now goes instead, unless the upload id's kept
+ * time goes (above).
  */
 export function filmedAtMemory() {
   const kept = new Map<string, { at: string | null; perhapsStored: boolean }>();

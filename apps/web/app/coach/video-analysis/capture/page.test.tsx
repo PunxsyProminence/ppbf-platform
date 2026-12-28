@@ -741,6 +741,57 @@ describe('5-B: when a chosen file was filmed', () => {
     expect(sentAt(1)).toBeNull();
   });
 
+  test.each([['with an upload id', true], ['with no upload id', false]])('after a refused send, the same file for another athlete takes no time (%s)', async (_name, withId) => {
+    const realCrypto = globalThis.crypto;
+    if (!withId) Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
+      await renderPage();
+      await choose(T1, 'ath-1', clip('one.mp4'));
+      fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+      await chooseAgain(clip('one.mp4'), 2);
+      expect(uploads[1]!.get('athlete_id')).toBe('ath-2');
+      expect(sentAt(1)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
+  });
+
+  test('with no upload id, a refused send at T1 and then a stored one at T2: the same file again takes neither', async () => {
+    const realCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
+      await renderPage();
+      await choose(T1, 'ath-1', clip('one.mp4'));
+      boxes(T2.day, T2.time);
+      await chooseAgain(clip('one.mp4'), 2);
+      expect(sentAt(1)).toBe(T2.iso);
+      await waitFor(() => expect(dayBox().value).toBe(''));
+      await chooseAgain(clip('one.mp4'), 3);
+      expect(sentAt(2)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: realCrypto });
+    }
+  });
+
+  test('a refused send for an athlete changed while the picker was open: the same file for the new athlete takes no time', async () => {
+    uploadAnswers = [{ status: 400, error: 'That file is not a video.' }];
+    await renderPage();
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
+    boxes(T1.day, T1.time);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-2' } });
+    await pick(clip('one.mp4'));
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('athlete_id')).toBe('ath-1');
+    expect(sentAt(0)).toBe(T1.iso);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose a file instead' })).not.toBeDisabled());
+    await chooseAgain(clip('one.mp4'), 2);
+    expect(uploads[1]!.get('athlete_id')).toBe('ath-2');
+    expect(sentAt(1)).toBeNull();
+  });
+
   test('changing the athlete empties both boxes: a time typed for one athlete\'s file does not go with another\'s', async () => {
     await renderPage();
     fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });

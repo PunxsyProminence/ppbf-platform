@@ -41,7 +41,7 @@ export default function FilmStudyCapturePage() {
     athleteIdRef.current = athleteId;
   }, [athleteId]);
   const [title, setTitle] = useState('');
-  // When a chosen file was filmed, in gym time (5-B). Both empty sends none, as before.
+  // When a chosen file was filmed, in gym time (5-B). Both empty send none, but for a retry of the same file (filmedAtMemory).
   const [filmedDay, setFilmedDay] = useState('');
   const [filmedTime, setFilmedTime] = useState('');
   const filmedDayRef = useRef<HTMLInputElement | null>(null);
