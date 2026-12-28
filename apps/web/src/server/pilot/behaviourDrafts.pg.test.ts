@@ -282,6 +282,10 @@ describe('making a draft', () => {
     // The audit says who and which draft, and nothing that names the athlete or the video.
     const audit = (await db.query('select event_type, actor_account_id, entity_type, details from pilot.audit_events where entity_id = $1', [draftId])).rows;
     expect(audit).toEqual([{ event_type: 'create', actor_account_id: ADMIN.accountId, entity_type: 'behaviour_draft', details: {} }]);
+    // Written in the draft's own transaction, so neither is kept without the other.
+    expect((await db.query(
+      `select a.xmin::text = d.xmin::text as same from pilot.audit_events a, pilot.behaviour_observations_drafts d where a.entity_id = $1 and d.draft_id = $1::uuid`, [draftId],
+    )).rows).toEqual([{ same: true }]);
     // Nor do its mirrors.
     for (const table of ['audit_events', 'shadow_events', 'shadow_telemetry_events']) {
       const rows = JSON.stringify((await db.query(`select to_jsonb(t) as row from pilot.${table} t where to_jsonb(t)::text like '%' || $1 || '%'`, [draftId])).rows);
@@ -436,11 +440,15 @@ describe('what else is refused, in plain words', () => {
     await refused('That is not a Film Study video of this athlete.', () => make(clip));
   });
 
-  test('a live report filed under the filmed day and written on another', async () => {
+  test.each([
+    ['filed under the filmed day and written on another', FILMED, undefined],
+    ['of a moment that day, filed under another', DAY_BEFORE, RECORDED_AT],
+  ])('a live report %s', async (_name, date, observedAt) => {
     const behaviourKey = await addKey();
     await reports.recordBehaviourObservation({
-      organizationId: ORG, athleteId: ATHLETE, behaviourKey, observerAccountId: COACH, authorRole: 'coach', session: { date: FILMED },
+      organizationId: ORG, athleteId: ATHLETE, behaviourKey, observerAccountId: COACH, authorRole: 'coach', session: { date },
       context: { attemptContext: 'open_floor' }, taskConstraint: 'live', polarity: 'occurrence', attributionTarget: 'athlete', attributionCertainty: 'stated',
+      observedAt,
     });
     await refused('This athlete already has a report on that behaviour from the day this was filmed.', async () => make(await video(), { behaviourKey }));
   });
