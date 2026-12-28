@@ -1011,7 +1011,7 @@ describe('closing a draft', () => {
     try {
       await expect(retire(behaviourKey)).rejects.toThrow('A draft is open on this behaviour.');
       const given = async () => (await drafts.listBehaviourDrafts(COACH_A)).filter((draft) => draft.behaviourKey === behaviourKey);
-      expect(await given()).toEqual([{ draftId, athleteId: null, behaviourKey, filmedOn: FILMED, state: 'open', mayTap: false }]);
+      expect(await given()).toEqual([{ draftId, athleteId: null, behaviourKey, filmedOn: FILMED, state: 'open', mayTap: false, canTapNow: false }]);
       expect(await close(draftId)).toMatchObject({ closed: true });
       expect(await given()).toEqual([]);
       await expect(retire(behaviourKey)).resolves.toMatchObject({ status: 'retired' });
@@ -1043,9 +1043,9 @@ describe('reading a draft', () => {
     const times = [1, 2, 3].map((n) => ({ chance: n, startMs: n * 1000, middleMs: n * 1000 + 100, endMs: n * 1000 + 200 }));
     const blind = { draftId, athleteId: ATHLETE, behaviourKey: KEY, filmedOn: FILMED, state: 'open', videoSessionId: clip.id, taskContextKey: 'context:film_study', taskConstraint: 'controlled' };
     const sees = (mine: (string | null)[]) => times.map((time, i) => ({ ...time, mine: mine[i], taps: null, reading: null }));
-    expect(await readDraft(draftId)).toEqual({ ...blind, mayTap: true, chances: sees(['counterexample', null, null]) });
-    expect(await readDraft(draftId, COACH_B)).toEqual({ ...blind, mayTap: true, chances: sees([null, null, null]) });
-    expect(await readDraft(draftId, ADMIN)).toEqual({ ...blind, mayTap: false, chances: sees([null, null, null]) });
+    expect(await readDraft(draftId)).toEqual({ ...blind, mayTap: true, canTapNow: true, chances: sees(['counterexample', null, null]) });
+    expect(await readDraft(draftId, COACH_B)).toEqual({ ...blind, mayTap: true, canTapNow: true, chances: sees([null, null, null]) });
+    expect(await readDraft(draftId, ADMIN)).toEqual({ ...blind, mayTap: false, canTapNow: false, chances: sees([null, null, null]) });
   });
 
   test('once it is closed: the model\'s readings beside every coach\'s latest tap', async () => {
@@ -1086,12 +1086,47 @@ describe('reading a draft', () => {
     expect(await stateOf(draftId)).toBe('open');
   });
 
-  test('a block that can be put right leaves it open', async () => {
+  const answers = async (draftId: string) => {
+    const pick = ({ state, mayTap, canTapNow }: { state: string; mayTap: boolean; canTapNow: boolean }) => ({ state, mayTap, canTapNow });
+    return [pick(await readDraft(draftId)), pick((await drafts.listBehaviourDrafts(COACH_A)).find((draft) => draft.draftId === draftId)!)];
+  };
+  test('a video archived for now leaves it open: the coach may tap it, but not now', async () => {
     const clip = await video();
     const { draftId } = await make(clip);
     await setVideo(clip.id, `status = 'archived'`);
-    expect((await readDraft(draftId)).state).toBe('open');
+    expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: false }));
+    await expect(press(draftId)).rejects.toThrow('That video is not ready to use.');
+    await setVideo(clip.id, `status = 'ready'`);
+    expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: true }));
     expect(await stateOf(draftId)).toBe('open');
+  });
+
+  test('so does a new guardian who has not signed yet', async () => {
+    const { draftId } = await make(await video());
+    await db.query(`insert into pilot.parents (organization_id, parent_id, full_name) values ($1, 'parent-bm-3', 'Third Fixture Guardian')`, [ORG]);
+    await db.query(`insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-bm-3', $2, 'father')`, [ORG, ATHLETE]);
+    try {
+      expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: false }));
+      await expect(press(draftId)).rejects.toMatchObject({ code: 'GUARDIAN_CONSENT_MISSING' });
+    } finally {
+      await db.query(`delete from pilot.guardian_links where parent_id = 'parent-bm-3'`);
+    }
+  });
+
+  test.each<[string, Record<string, string>]>([
+    ['production\'s app name', { CONTAINER_APP_NAME: 'app-ppbf-production' }],
+    ['a database that is not staging\'s', { AZURE_POSTGRES_CONNECTION_STRING: 'postgres://nobody:none@ppbf-pg-0.postgres.database.azure.com:5432/postgres' }],
+  ])('outside staging, by %s, a draft already there takes no tap, says so, and can still be closed', async (_name, env) => {
+    const { draftId } = await make(await video());
+    Object.assign(process.env, env);
+    try {
+      await expect(press(draftId)).rejects.toThrow('Pose drafts are not open here.');
+      expect(await answers(draftId)).toEqual(Array(2).fill({ state: 'open', mayTap: true, canTapNow: false }));
+      expect(await taps(draftId)).toBe(0);
+      expect(await close(draftId)).toEqual({ closed: true, stopped: false });
+    } finally {
+      Object.assign(process.env, STAGING);
+    }
   });
 
   test.each<[string, string, (draftId: string) => Promise<unknown>]>([
@@ -1111,14 +1146,14 @@ describe('reading a draft', () => {
     const mine = (list: { draftId: string }[]) => list.filter(({ draftId }) => ids.includes(draftId));
     const facts = { athleteId: ATHLETE, behaviourKey: KEY, filmedOn: FILMED };
     expect(mine(await drafts.listBehaviourDrafts(COACH_A))).toEqual([
-      { ...facts, draftId: ids[2], state: 'stopped', mayTap: false }, { ...facts, draftId: ids[0], state: 'open', mayTap: true },
+      { ...facts, draftId: ids[2], state: 'stopped', mayTap: false, canTapNow: false }, { ...facts, draftId: ids[0], state: 'open', mayTap: true, canTapNow: true },
     ]);
     expect(await stateOf(ids[2])).toBe('stopped and closed');
     expect(await drafts.listBehaviourDrafts(FAR_ADMIN)).toEqual([]);
     await expect(drafts.listBehaviourDrafts({ ...COACH_A, accountId: GUARDIAN, role: 'parent' })).rejects.toThrow('Only staff of this gym');
     await db.query('update pilot.athletes set deleted_at = now() where athlete_id = $1', [ATHLETE]);
     try {
-      expect(mine(await drafts.listBehaviourDrafts(COACH_A))).toEqual([{ ...facts, draftId: ids[0], athleteId: null, state: 'open', mayTap: false }]);
+      expect(mine(await drafts.listBehaviourDrafts(COACH_A))).toEqual([{ ...facts, draftId: ids[0], athleteId: null, state: 'open', mayTap: false, canTapNow: false }]);
       await expect(readDraft(ids[0])).rejects.toThrow('Forbidden');
     } finally {
       await db.query('update pilot.athletes set deleted_at = null where athlete_id = $1', [ATHLETE]);

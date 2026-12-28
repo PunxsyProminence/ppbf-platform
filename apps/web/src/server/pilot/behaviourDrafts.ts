@@ -364,19 +364,19 @@ async function endDraft(actor: ActorIdentity, draftId: string, ask?: { evenIfOne
   });
 }
 
-/** Before staff are shown an open draft: one that must stop is closed first. */
-async function stopIfLost(actor: ActorIdentity, draft: DraftRow): Promise<DraftRow> {
-  if (draft.closed || draft.withdrawn) return draft;
+/** Before staff are shown an open draft: one that must stop is closed first. `clear` is whether its clip passes every check now. */
+async function stopIfLost(actor: ActorIdentity, draft: DraftRow): Promise<DraftRow & { clear: boolean }> {
+  if (draft.closed || draft.withdrawn) return { ...draft, clear: false };
   try {
     await checkClip(actor.organizationId, draft);
-    return draft;
+    return { ...draft, clear: true };
   } catch (error) {
     if (!(error instanceof PilotError)) throw error;
-    if (!(await isLost(actor.organizationId, draft, error))) return draft;
+    if (!(await isLost(actor.organizationId, draft, error))) return { ...draft, clear: false };
   }
   // Withdrawn, or tagged, at this moment: what it is now is answered below.
   await endDraft(actor, draft.draft_id).catch((error) => { if (!(error instanceof PilotError)) throw error; });
-  return draftIn(actor, draft.draft_id);
+  return { ...await draftIn(actor, draft.draft_id), clear: false };
 }
 
 /** The writer's required check (DraftTapCheck): run first in the tap's own transaction, it takes the links and the video. */
@@ -399,6 +399,8 @@ const tapCheck = (actor: ActorIdentity, onClipFailure: () => void): DraftTapChec
 export async function tapBehaviourDraft(input: { actor: ActorIdentity; draftId: string; chance: number; polarity: string }): Promise<{ chance: number; polarity: string }> {
   const { actor, draftId, chance, polarity } = input;
   await assertDraftStaff(actor);
+  // Lock 1 on its own, whatever drafts a database holds: slice 10 opens it. Closing is not behind it, so none is ever stuck.
+  if (!isStagingRuntime(process.env)) throw new ForbiddenError('Pose drafts are not open here.');
   assertDraftId(draftId);
   let clipFailed = false;
   try {
@@ -428,11 +430,14 @@ export interface BehaviourDraftSummary {
   state: 'open' | 'closed' | 'stopped' | 'withdrawn';
   /** False for whoever made a draft of the clip, and for everyone once such a maker is off file. */
   mayTap: boolean;
+  /** Whether the server would take that person's tap now: false too while a block that can be put right stands. */
+  canTapNow: boolean;
 }
-const summaryOf = (draft: DraftRow): BehaviourDraftSummary => ({
+const mayTap = (draft: DraftRow) => !draft.closed && !draft.withdrawn && !draft.held && !draft.maker_gone;
+const summaryOf = (draft: DraftRow & { clear: boolean }): BehaviourDraftSummary => ({
   draftId: draft.draft_id, athleteId: draft.athlete_id, behaviourKey: draft.behaviour_key, filmedOn: draft.filmed_on,
   state: draft.withdrawn ? 'withdrawn' : draft.stopped ? 'stopped' : draft.closed ? 'closed' : 'open',
-  mayTap: !draft.closed && !draft.withdrawn && !draft.held && !draft.maker_gone,
+  mayTap: mayTap(draft), canTapNow: mayTap(draft) && draft.clear && isStagingRuntime(process.env),
 });
 
 /**
@@ -449,7 +454,7 @@ export async function listBehaviourDrafts(actor: ActorIdentity): Promise<Behavio
     const draft = await stopIfLost(actor, each).catch((error) => { if (error instanceof PilotError) return null; throw error; });
     if (!draft || draft.withdrawn) continue;
     if (reachable.has(draft.athlete_id)) listed.push(summaryOf(draft));
-    else if (!draft.closed) listed.push({ ...summaryOf(draft), athleteId: null, mayTap: false });
+    else if (!draft.closed) listed.push({ ...summaryOf(draft), athleteId: null, mayTap: false, canTapNow: false });
   }
   return listed;
 }
