@@ -1843,8 +1843,53 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     await screen.findByText('Note x');
     expect(lines(UNCHECKED)).toBe(unchecked);
     expect(lines(HELD)).toBe(0);
-    // The reader's own retry, for a list it could not read; none on the notes lines.
+    // A refusal would only come back the same, so it gets no retry (plan section 5); a list it could not
+    // read gets the reader's own, and the notes lines none.
     expect(screen.queryAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(retries);
+  });
+
+  test('the held line stands beside both empty sections', async () => {
+    global.fetch = mockFetch({ videos: () => [], proposals: () => [], poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }) }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText(EMPTY_QUEUE_TEXT);
+    expect(screen.getByText('No accepted notes yet for athletes you can see.')).toBeTruthy();
+    expect(lines(HELD)).toBe(2);
+  });
+
+  test('a verdict refused on the page leaves the held line standing: only the proposals read failing takes it away', async () => {
+    global.fetch = mockFetch({ videos: () => [], proposals: () => NOTES, poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }) }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note z');
+    fireEvent.click(screen.getByRole('button', { name: 'Correct' }));
+    await screen.findByText('Write the corrected observation before recording a correction.');
+    expect(lines(HELD)).toBe(2);
+  });
+
+  test('a 200 draft read that names no video is not an answer: the notes stay held back', async () => {
+    global.fetch = mockFetch({ videos: () => [], proposals: () => NOTES, poseDrafts: drafts([list(row('d1'))], { d1: () => reply({ ok: true, draft: {} }) }) }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    expect(drawn('x') || drawn('z')).toBe(false);
+  });
+
+  test('a stale proposals failure that lands after a newer read is dropped', async () => {
+    const mount = later();
+    let asked = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposalsGet: () => {
+        asked += 1;
+        return asked === 1 ? mount.promise : reply({ ok: true, proposals: [note('z', 'vid-z')] });
+      },
+      poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note z');
+    await act(async () => { mount.answer(reply({ error: 'Internal server error' }, 500)); });
+    await settle();
+    expect(screen.queryByText('Unable to load the Film Study review queue')).toBeNull();
+    expect(drawn('z')).toBe(true);
+    expect(lines(HELD)).toBe(2);
   });
 
   test('a proposals answer that lands before the drafts are known draws nothing until they are', async () => {
@@ -1972,6 +2017,107 @@ describe('pose drafts hold back Film Study notes on their video', () => {
     await screen.findByText('Note z');
     expect(drawn('x') || drawn('y')).toBe(false);
     expect(draftReads('d1')).toBe(1);
+  });
+
+  test('a delayed proposals answer carrying a held video\'s note lands after the list: not drawn', async () => {
+    const slow = later();
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposalsGet: () => slow.promise,
+      poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(draftReads('d1')).toBe(1));
+    await settle();
+    await act(async () => { slow.answer(reply({ ok: true, proposals: NOTES })); });
+    await screen.findByText('Note z');
+    expect(drawn('x')).toBe(false);
+  });
+
+  test('a held draft whose athlete leaves reach stays held, with no draft read for it (S5R-10)', async () => {
+    let yFails = true;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts(
+        [list(row('d1'), row('d2')), list(row('d1', { athleteId: null, mayTap: false, canTapNow: false }), row('d2'))],
+        { d1: readOf('vid-x'), d2: () => (yFails ? reply({ error: 'Internal server error' }, 500) : readOf('vid-y')()) },
+      ),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    yFails = false;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note z');
+    expect(drawn('x')).toBe(false);
+    expect(drawn('y')).toBe(false);
+    expect(draftReads('d1')).toBe(1);
+  });
+
+  test('a superseded list read never lets go a draft that a newer read holds', async () => {
+    const slowY = later();
+    let yReads = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [...NOTES, note('v3', 'vid-3')],
+      poseDrafts: drafts(
+        [list(row('d1'), row('d4')), list(row('d1'), row('d4', { athleteId: null }), row('d2')), list(row('d1'), row('d2'), row('d3'))],
+        {
+          d1: readOf('vid-x'),
+          d4: () => reply({ error: 'Internal server error' }, 500),
+          d2: () => { yReads += 1; return yReads === 1 ? slowY.promise : readOf('vid-y')(); },
+          d3: readOf('vid-3'),
+        },
+      ),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await waitFor(() => expect(yReads).toBe(1));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note z');
+    // The second list read's slow answer lands last: its open set is old, and must let go of nothing.
+    await act(async () => { slowY.answer(readOf('vid-y')()); });
+    await settle();
+    expect(drawn('z')).toBe(true);
+    expect(drawn('v3') || drawn('x') || drawn('y')).toBe(false);
+  });
+
+  test.each([
+    ['answers', () => reply({ ok: true, draft: { videoSessionId: 'vid-x' } })],
+    ['fails', () => reply({ error: 'Internal server error' }, 500)],
+  ])('a stale draft read that %s after its draft was let go takes nothing back', async (_name, late) => {
+    const slowX = later();
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts(
+        [list(row('d1'), row('d2')), list(row('d1', { state: 'closed' }), row('d2', { state: 'closed' }))],
+        { d1: () => slowX.promise, d2: () => reply({ error: 'Internal server error' }, 500) },
+      ),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note x');
+    await act(async () => { slowX.answer(late()); });
+    await settle();
+    expect(drawn('x')).toBe(true);
+    expect(lines(FAILED) + lines(CHECKING) + lines(HELD)).toBe(0);
+  });
+
+  test('a draft whose video was never learned, once closed, brings a fresh proposals read', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([list(row('d1')), list(row('d1', { state: 'closed' }))], { d1: () => reply({ error: 'Internal server error' }, 500) }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    const before = proposalReads();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note x');
+    expect(proposalReads()).toBeGreaterThan(before);
   });
 
   test('an out-of-reach open row the page never met holds nothing back and gets no draft read', async () => {
