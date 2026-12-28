@@ -97,7 +97,7 @@ export function CheckInSleep({ value, onChange, onHalfHour, count, countId, lege
 }) {
   const hours = value.trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value);
   // The first press on a blank box says 8, as the mockup does. Nothing is there until it is pressed.
-  const by = (more: number) => String(hours === null ? 8 : Math.min(SLEEP_HOURS_MAX, Math.max(SLEEP_HOURS_MIN, hours + more)));
+  const by = (more: number) => String(hours === null ? 8 : Math.min(SLEEP_HOURS_MAX, Math.max(SLEEP_HOURS_MIN, Math.round((hours + more) * 10) / 10)));
   return (
     <div className={s.ask} data-check-in-step={step}>
       <p id={countId} className={s.count}>{count}</p>

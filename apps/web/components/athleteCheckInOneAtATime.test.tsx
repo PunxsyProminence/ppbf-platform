@@ -240,6 +240,9 @@ describe.each([['old', 4], ['try', 5]] as const)('?look=%s', (look, COUNT) => {
       expect(box.value).toBe('8');
       fireEvent.click(sleepButton('Half an hour less'));
       expect(box.value).toBe('7.5');
+      fireEvent.change(box, { target: { value: '4.1' } });
+      fireEvent.click(sleepButton('Half an hour less'));
+      expect(box.value).toBe('3.6');
       fireEvent.change(box, { target: { value: '3' } });
       fireEvent.click(sleepButton('Half an hour less'));
       expect(box.value).toBe('2.5');

@@ -17,11 +17,14 @@
 .ask { display: grid; grid-template-columns: minmax(200px, 290px) minmax(0, 1fr); grid-template-areas: 'count ask' 'gauge ask' '. ways'; gap: 8px 30px; align-items: start; }
 .ask fieldset { grid-area: ask; display: grid; gap: 10px; min-width: 0; padding: 0; border: 0; }
 .ask legend { margin-bottom: 10px; padding: 0; font: 400 clamp(26px, 3.6vw, 36px)/1.12 var(--head); outline-offset: 6px; }
+/* The app's bar stays at the top of the window: a question that takes the focus stops under it. */
+.door :is(h3, legend) { scroll-margin-top: 210px; }
 .count { grid-area: count; font: 700 30px/1 var(--marker); color: #ffd98c; }
-.ways { grid-area: ways; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ways { grid-area: ways; max-width: 500px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 
-.strips { display: grid; gap: 6px; }
-.strips > button { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 62px; padding: 8px 32px; border: 0; background: url('/look/tape.webp') center / 100% 100% no-repeat; color: #17100b; font: 700 28px/1.05 var(--marker); text-align: left; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .6)); }
+/* The tape's torn ends stretch with it, so a strip stays short enough for its number to be on it. */
+.strips { display: grid; gap: 6px; max-width: 500px; }
+.strips > button { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 62px; padding: 8px 46px; border: 0; background: url('/look/tape.webp') center / 100% 100% no-repeat; color: #17100b; font: 700 28px/1.05 var(--marker); text-align: left; filter: drop-shadow(0 3px 3px rgb(0 0 0 / .6)); }
 .strips > button:nth-child(3n + 2) { rotate: .5deg; }
 .strips > button:nth-child(3n) { rotate: -.5deg; }
 .strips > button > b { font: 400 26px/1 var(--head); color: #7a1510; }
@@ -29,18 +32,13 @@
 .strips > button[aria-pressed='true'] > span { text-decoration: underline 4px #7a1510; text-underline-offset: 4px; }
 .strips > button[aria-pressed='true']::after { content: '✓'; margin-left: auto; font: 700 34px/1 var(--marker); }
 
-/* The gauge: a brass rim, an ivory face, and a needle that follows what is picked or pointed at. */
+/* The gauge: a brass rim, an ivory face, and a needle on the answer picked, and nothing else. */
 .gauge { grid-area: gauge; position: relative; width: min(100%, 270px); aspect-ratio: 1; margin: 4px auto 0; border: 13px solid #b98a35; border-radius: 50%; background: radial-gradient(circle, #17100b 0 7%, transparent 8%), repeating-conic-gradient(from -121deg, #17100b 0 1.6deg, transparent 2deg 30deg) , radial-gradient(circle, #efe5ca 60%, #d3c398); box-shadow: 0 8px 12px rgb(0 0 0 / .65), inset 0 3px 9px rgb(0 0 0 / .65), inset 0 0 0 3px #5e3c10; }
 .gauge::before { content: ''; position: absolute; inset: 9px; border-radius: 50%; background: radial-gradient(circle, #efe5ca 60%, #e2d5b2); }
 .gauge > b { position: absolute; inset: 18px; text-align: center; }
 .gauge > b > span { display: inline-block; font: 400 28px/1 var(--head); color: #17100b; }
 .needle { position: absolute; left: calc(50% - 5px); top: 17%; width: 10px; height: 33%; transform-origin: 50% 100%; background: #8e1f16; clip-path: polygon(50% 0, 100% 100%, 0 100%); transition: rotate .4s cubic-bezier(.3, 1.6, .5, 1); }
 .gauge::after { content: ''; position: absolute; inset: calc(50% - 13px); border-radius: 50%; background: radial-gradient(circle at 38% 32%, #ffe2a0, #a87422 70%); box-shadow: 0 2px 3px #000; }
-.ask:has(.strips > button:nth-child(1):is(:hover, :focus-visible)) .needle { rotate: -120deg !important; }
-.ask:has(.strips > button:nth-child(2):is(:hover, :focus-visible)) .needle { rotate: -60deg !important; }
-.ask:has(.strips > button:nth-child(3):is(:hover, :focus-visible)) .needle { rotate: 0deg !important; }
-.ask:has(.strips > button:nth-child(4):is(:hover, :focus-visible)) .needle { rotate: 60deg !important; }
-.ask:has(.strips > button:nth-child(5):is(:hover, :focus-visible)) .needle { rotate: 120deg !important; }
 
 .hours { display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; gap: 10px; }
 .hours > :is(button, input) { min-height: 76px; border: 4px solid #0e1413; color: #17100b; font: 400 40px/1 var(--head); text-align: center; }
@@ -67,7 +65,7 @@
   .gauge { width: 150px; border-width: 8px; margin-top: -34px; }
   .gauge > b { inset: 11px; }
   .gauge > b > span { font-size: 19.2px; }
-  .strips > button { min-height: 58px; padding-inline: 26px; font-size: 25px; }
+  .strips > button { min-height: 58px; padding-inline: 32px; font-size: 24px; }
   .card { padding: 8px 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .needle { transition: none; } }
