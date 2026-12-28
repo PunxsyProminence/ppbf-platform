@@ -78,6 +78,10 @@ function mockFetch(options: {
   complianceRules?: () => Response;
   fileViolation?: () => Response;
   onFileViolation?: (body: Record<string, unknown>) => void;
+  /** GET /api/pilot/coach/behaviour-drafts and /{id}. Unset, the list answers lock 1's 403, as in production. */
+  poseDrafts?: (url: string) => Response | Promise<Response>;
+  /** GET proposals, when a test needs to hold its answer back. Unset, `proposals` answers. */
+  proposalsGet?: () => Response | Promise<Response>;
 }) {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -143,6 +147,11 @@ function mockFetch(options: {
     if (url.includes('/api/pilot/shadow/film-study/validation') && options.validation) {
       return options.validation();
     }
+    if (url.includes('/api/pilot/coach/behaviour-drafts')) {
+      return options.poseDrafts
+        ? options.poseDrafts(url)
+        : ({ ok: false, status: 403, json: async () => ({ ok: false, error: 'Pose drafts are not open here.' }) } as Response);
+    }
     if (url.includes('/api/pilot/shadow/film-study/proposals')) {
       if (init?.method === 'PATCH') {
         const body = JSON.parse(String(init.body ?? '{}')) as {
@@ -166,6 +175,7 @@ function mockFetch(options: {
           ? options.reportObservation()
           : ({ ok: true, status: 201, json: async () => ({ ok: true, proposal: {} }) } as Response);
       }
+      if (options.proposalsGet) return options.proposalsGet();
       return { ok: true, json: async () => ({ ok: true, proposals: options.proposals ? options.proposals() : [] }) } as Response;
     }
     // The rules read behind Escalate to Compliance. Defaults to none, so a
@@ -1757,5 +1767,280 @@ describe('Coach Video Analysis -- the library pages back', () => {
     expect(await screen.findByText('Newest bag work')).toBeTruthy();
     expect(screen.queryByTestId('videos-cut')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  });
+});
+
+// ALGO-POSE-SLICE-5, 5-A1. While a pose draft is open, its video's Film Study
+// notes stay off this page whatever order the answers arrive in (R3140-01,
+// S5-03), and both notes sections say so (R3128-03). The server holds them too;
+// these answers deliberately carry held notes, as a late or stale one would.
+describe('pose drafts hold back Film Study notes on their video', () => {
+  const HELD = 'While a pose draft is open, Film Study notes on its video are not listed here. They come back when it is closed or withdrawn.';
+  const UNCHECKED = 'Whether any Film Study notes are held for an open pose draft could not be checked.';
+  const FAILED = 'Which Film Study notes are held for an open pose draft could not be checked, so none are shown here.';
+  const CHECKING = 'Checking for open pose drafts.';
+  const NOT_OPEN = 'Pose drafts are not open here.';
+
+  const reply = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+  function later() {
+    let answer!: (response: Response) => void;
+    const promise = new Promise<Response>((resolve) => { answer = resolve; });
+    return { promise, answer };
+  }
+  const note = (id: string, videoSessionId: string, reviewState = 'pending_review') => ({
+    proposal_id: id, athlete_id: 'ath-1', video_session_id: videoSessionId, origin: 'model_proposed',
+    observation_text: `Note ${id}`, model_deployment: 'film-study-test', frames_analyzed: 3,
+    review_state: reviewState, corrected_observation_text: null, created_at: '2026-07-30T00:00:00.000Z',
+  });
+  const row = (draftId: string, overrides: Record<string, unknown> = {}) => ({
+    draftId, athleteId: 'ath-1', behaviourKey: 'jab-return', filmedOn: '2026-07-30', state: 'open', mayTap: true, canTapNow: true, ...overrides,
+  });
+  const list = (...rows: Array<Record<string, unknown>>) => reply({ ok: true, drafts: rows });
+  const readOf = (video: string | null) => () => reply({ ok: true, draft: { ...row('any'), videoSessionId: video, chances: [] } });
+  // The list answers from `lists` in turn (the last repeats); each draft read from `reads`.
+  function drafts(lists: Array<Response | Promise<Response>>, reads: Record<string, () => Response | Promise<Response>> = {}) {
+    let listed = 0;
+    return (url: string) => {
+      const id = url.split('/behaviour-drafts/')[1];
+      if (id) return reads[decodeURIComponent(id)]?.() ?? reply({ ok: false, error: 'Not found' }, 404);
+      const answer = lists[Math.min(listed, lists.length - 1)]!;
+      listed += 1;
+      return answer;
+    };
+  }
+  const urls = () => (global.fetch as unknown as jest.Mock).mock.calls.map((call) => String(call[0]));
+  const draftReads = (id: string) => urls().filter((url) => url.endsWith(`/behaviour-drafts/${id}`)).length;
+  const proposalReads = () => urls().filter((url) => url.includes('/film-study/proposals')).length;
+  const drawn = (id: string) => screen.queryAllByText(`Note ${id}`).length > 0;
+  const lines = (text: string) => screen.queryAllByText(text).length;
+  const settle = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+
+  const NOTES = [note('x', 'vid-x'), note('y', 'vid-y', 'accepted'), note('z', 'vid-z'), note('z2', 'vid-z', 'accepted')];
+
+  test('every open draft holds its video, opened here or not, in both sections, with the held line in each', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([list(row('d1'), row('d2'), row('d3', { state: 'closed' }))], { d1: readOf('vid-x'), d2: readOf('vid-y') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note z');
+    expect(drawn('z2')).toBe(true);
+    expect(drawn('x')).toBe(false);
+    expect(drawn('y')).toBe(false);
+    expect(lines(HELD)).toBe(2);
+    expect(draftReads('d3')).toBe(0);
+  });
+
+  test.each([
+    ['the lock-1 403', reply({ ok: false, error: NOT_OPEN }, 403), 0],
+    ['another 403', reply({ ok: false, error: 'Only staff of this gym can use a draft.' }, 403), 2],
+    ['a fault', reply({ error: 'Internal server error' }, 500), 2],
+    ['a 200 with no drafts', reply({ ok: true }), 2],
+  ])('%s: the notes are drawn, and only a refusal other than lock 1 says it could not be checked', async (_name, answer, unchecked) => {
+    global.fetch = mockFetch({ videos: () => [], proposals: () => NOTES, poseDrafts: drafts([answer]) }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note x');
+    expect(lines(UNCHECKED)).toBe(unchecked);
+    expect(lines(HELD)).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(unchecked);
+  });
+
+  test('a proposals answer that lands before the drafts are known draws nothing until they are', async () => {
+    const first = later();
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([first.promise], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(proposalReads()).toBe(1));
+    await settle();
+    expect(lines(CHECKING)).toBe(2);
+    expect(drawn('x') || drawn('z')).toBe(false);
+    expect(screen.queryByText(EMPTY_QUEUE_TEXT)).toBeNull();
+    expect(screen.queryByText('No accepted notes yet for athletes you can see.')).toBeNull();
+    await act(async () => { first.answer(list(row('d1'))); });
+    await screen.findByText('Note z');
+    expect(drawn('x')).toBe(false);
+    expect(lines(CHECKING)).toBe(0);
+  });
+
+  test('a refresh that finds a new open draft holds the notes back until its slow read answers', async () => {
+    const slowRead = later();
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([reply({ ok: true }), list(row('d1'))], { d1: () => slowRead.promise }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(UNCHECKED)).toBe(2));
+    expect(drawn('x')).toBe(true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await waitFor(() => expect(draftReads('d1')).toBe(1));
+    await settle();
+    expect(lines(CHECKING)).toBe(2);
+    expect(drawn('x') || drawn('z')).toBe(false);
+    await act(async () => { slowRead.answer(readOf('vid-x')()); });
+    await screen.findByText('Note z');
+    expect(drawn('x')).toBe(false);
+  });
+
+  test('an older proposals answer that lands after a newer one is dropped', async () => {
+    const mount = later();
+    let asked = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposalsGet: () => {
+        asked += 1;
+        return asked === 1 ? mount.promise : reply({ ok: true, proposals: [note('z', 'vid-z')] });
+      },
+      poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note z');
+    await act(async () => { mount.answer(reply({ ok: true, proposals: [note('w', 'vid-w')] })); });
+    await settle();
+    expect(drawn('w')).toBe(false);
+    expect(drawn('z')).toBe(true);
+  });
+
+  test('a note on a held video stays off when a finished Film Study job reads the queue again', async () => {
+    jest.useFakeTimers();
+    try {
+      global.fetch = mockFetch({
+        videos: () => [video({ status: 'ready', video_session_id: 'vid-x' })],
+        proposals: () => NOTES,
+        poseDrafts: drafts([list(row('d1'))], { d1: readOf('vid-x') }),
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
+      await settle();
+      await settle();
+      expect(drawn('z')).toBe(true);
+      const before = proposalReads();
+      fireEvent.click(screen.getByRole('button', { name: 'Request Film Study' }));
+      await settle();
+      await act(async () => { jest.advanceTimersByTime(3_000); });
+      await settle();
+      expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+      expect(proposalReads()).toBeGreaterThan(before);
+      expect(drawn('x')).toBe(false);
+      expect(drawn('z')).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a draft read that fails shows no notes and says so, and Read pose drafts again recovers', async () => {
+    let failing = true;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([list(row('d1'))], { d1: () => (failing ? reply({ error: 'Internal server error' }, 500) : readOf('vid-x')()) }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    expect(drawn('x') || drawn('z')).toBe(false);
+    expect(screen.queryByText(EMPTY_QUEUE_TEXT)).toBeNull();
+    failing = false;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note z');
+    expect(drawn('x')).toBe(false);
+    expect(lines(FAILED)).toBe(0);
+  });
+
+  test('an unresolved hold stays through a failed list retry, and only a read that succeeds lets the notes back', async () => {
+    let yFails = true;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts(
+        [list(row('d1'), row('d2')), reply({ error: 'Internal server error' }, 500), list(row('d1'), row('d2'))],
+        { d1: readOf('vid-x'), d2: () => (yFails ? reply({ error: 'Internal server error' }, 500) : readOf('vid-y')()) },
+      ),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    expect(drawn('y') || drawn('z')).toBe(false);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await settle();
+    expect(lines(FAILED)).toBe(2);
+    expect(drawn('y') || drawn('z') || drawn('x')).toBe(false);
+    yFails = false;
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note z');
+    expect(drawn('x') || drawn('y')).toBe(false);
+    expect(draftReads('d1')).toBe(1);
+  });
+
+  test('an out-of-reach open row the page never met holds nothing back and gets no draft read', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([list(row('d9', { athleteId: null, mayTap: false, canTapNow: false }))]),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note x');
+    expect(drawn('z')).toBe(true);
+    expect(draftReads('d9')).toBe(0);
+    expect(lines(HELD) + lines(FAILED) + lines(CHECKING)).toBe(0);
+  });
+
+  test('an answer from a superseded list read is dropped', async () => {
+    const slow = later();
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: drafts([reply({ ok: true }), slow.promise, list()], { d1: readOf('vid-x') }),
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(UNCHECKED)).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await settle();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await waitFor(() => expect(lines(UNCHECKED)).toBe(0));
+    await act(async () => { slow.answer(list(row('d1'))); });
+    await settle();
+    expect(draftReads('d1')).toBe(0);
+    expect(lines(HELD)).toBe(0);
+    expect(drawn('x')).toBe(true);
+  });
+
+  test('once its draft is no longer open, a held video\'s notes come back, read afresh, and the lines go', async () => {
+    let lists = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => NOTES,
+      poseDrafts: (url) => {
+        if (url.endsWith('/behaviour-drafts/d1')) return readOf('vid-x')();
+        if (url.endsWith('/behaviour-drafts/d2')) return reply({ error: 'Internal server error' }, 500);
+        lists += 1;
+        return lists === 1 ? list(row('d1'), row('d2')) : list(row('d1', { state: 'closed' }), row('d2', { state: 'stopped' }));
+      },
+    }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await waitFor(() => expect(lines(FAILED)).toBe(2));
+    const before = proposalReads();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Read pose drafts again' })[0]!);
+    await screen.findByText('Note x');
+    expect(proposalReads()).toBeGreaterThan(before);
+    expect(lines(HELD) + lines(FAILED) + lines(UNCHECKED)).toBe(0);
+  });
+
+  test('a platform owner makes no drafts read and gets no line', async () => {
+    global.fetch = mockFetch({ videos: () => [], role: 'platform_owner', proposals: () => NOTES }) as unknown as typeof fetch;
+    render(<CoachVideoAnalysisPage />);
+    await screen.findByText('Note x');
+    expect(urls().some((url) => url.includes('/behaviour-drafts'))).toBe(false);
+    expect(lines(UNCHECKED) + lines(HELD) + lines(CHECKING)).toBe(0);
+  });
+
+  test('the page reads lock 1 by the server\'s own words', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require('node:fs') as typeof import('node:fs');
+    const server = readFileSync(require.resolve('@/src/server/pilot/behaviourDrafts.ts'), 'utf8');
+    const page = readFileSync(require.resolve('./page.tsx'), 'utf8');
+    expect(server).toContain(`const NOT_OPEN = '${NOT_OPEN}';`);
+    expect(page).toContain(`const POSE_DRAFTS_NOT_OPEN = '${NOT_OPEN}';`);
   });
 });

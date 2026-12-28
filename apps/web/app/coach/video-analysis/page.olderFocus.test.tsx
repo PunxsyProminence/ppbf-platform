@@ -47,6 +47,9 @@ beforeEach(() => {
       } else {
         reply(firstPage);
       }
+    } else if (url.includes('/api/pilot/coach/behaviour-drafts')) {
+      // A 200 with no list: the page cannot tell which notes are held, and offers "Read pose drafts again".
+      reply({ ok: true });
     } else {
       reply({ items: [], proposals: [] });
     }
@@ -62,6 +65,12 @@ async function open() {
 }
 
 describe('Coach Video Analysis -- Show older keeps the reader\'s place', () => {
+  it('the pose-draft retry is its own button, never taken for Show older (S5-06)', async () => {
+    await open();
+    expect(await screen.findAllByRole('button', { name: 'Read pose drafts again' })).toHaveLength(2);
+    expect(showOlder().textContent).toBe('Show older');
+  });
+
   it('is aria-disabled and never disabled while the read is out; a second press sends nothing', async () => {
     const button = await open();
     expect(button.hasAttribute('disabled')).toBe(false);

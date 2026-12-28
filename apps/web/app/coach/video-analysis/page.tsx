@@ -260,6 +260,35 @@ function formatBytes(bytes: number): string {
  * "Internal server error" with nothing useful in it. Same shape the
  * calibration console's readError already uses against this same route.
  */
+/*
+ * POSE DRAFTS (ALGO-POSE-SLICE-5; design 5.4; #3128 R3128-03). While a draft is
+ * open, the server leaves the Film Study notes on its video out of every read,
+ * and this page holds them back too, by video, whatever order the answers
+ * arrive in. Only the server's lock-1 words (behaviourDrafts.ts NOT_OPEN) mean
+ * drafts are not open here at all; any other refusal says nothing about them.
+ */
+const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
+
+interface PoseDraftRow {
+  draftId: string;
+  athleteId: string | null;
+  behaviourKey: string;
+  filmedOn: string;
+  state: 'open' | 'closed' | 'stopped' | 'withdrawn';
+  mayTap: boolean;
+  canTapNow: boolean;
+}
+
+/* 'not_here': lock 1, or a platform owner, whom every drafts route refuses. */
+type PoseDraftList =
+  | { kind: 'list'; drafts: PoseDraftRow[] }
+  | { kind: 'not_here' }
+  | { kind: 'refused'; words: string }
+  | { kind: 'unreadable' };
+
+const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
+  Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
+
 async function openVideoRefusal(response: Response): Promise<string> {
   if (response.status !== 409) return 'Could not load video';
   try {
@@ -317,9 +346,38 @@ export default function CoachVideoAnalysisPage() {
   // Everything the read returns (state=all): the queue below is its pending and
   // corrected rows, the accepted section is its accepted rows.
   const [allProposals, setAllProposals] = useState<FilmStudyProposal[]>([]);
-  const proposals = allProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
-  const acceptedProposals = allProposals.filter((p) => p.review_state === 'accepted');
   const [proposalsError, setProposalsError] = useState('');
+  // Numbered, so only the newest proposals read is drawn.
+  const proposalsRead = useRef(0);
+
+  // The draft list (null until it answers), and the held set: each open draft
+  // read, by id, to its video. A draft's video is fixed when it is made (the
+  // row is append-only), so a known id is not read again. `unresolved` is an
+  // open draft whose video is not known yet; while there is one, no note shows.
+  const [poseDrafts, setPoseDrafts] = useState<PoseDraftList | null>(null);
+  const [heldByDraft, setHeldByDraft] = useState<Record<string, string | null>>({});
+  const [unresolvedDrafts, setUnresolvedDrafts] = useState<Record<string, 'reading' | 'failed'>>({});
+  const heldRef = useRef(heldByDraft);
+  const unresolvedRef = useRef(unresolvedDrafts);
+  const poseDraftsRead = useRef(0);
+  const setHeld = (next: Record<string, string | null>) => { heldRef.current = next; setHeldByDraft(next); };
+  const setUnresolved = (next: Record<string, 'reading' | 'failed'>) => { unresolvedRef.current = next; setUnresolvedDrafts(next); };
+
+  const unresolvedStates = Object.values(unresolvedDrafts);
+  const notesHeldBack = unresolvedStates.includes('failed') ? 'failed'
+    : poseDrafts === null || unresolvedStates.includes('reading') ? 'checking' : '';
+  const heldVideos = new Set(Object.values(heldByDraft));
+  const shownProposals = notesHeldBack ? [] : allProposals.filter((p) => !heldVideos.has(p.video_session_id));
+  const proposals = shownProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
+  const acceptedProposals = shownProposals.filter((p) => p.review_state === 'accepted');
+  const poseDraftUnchecked = poseDrafts?.kind === 'refused' || poseDrafts?.kind === 'unreadable';
+  const poseDraftLine = notesHeldBack === 'checking' ? 'Checking for open pose drafts.'
+    : notesHeldBack === 'failed' ? 'Which Film Study notes are held for an open pose draft could not be checked, so none are shown here.'
+    : proposalsError ? ''
+    : poseDraftUnchecked ? 'Whether any Film Study notes are held for an open pose draft could not be checked.'
+    : poseDrafts?.kind === 'list' && poseDrafts.drafts.some((d) => d.state === 'open' && d.athleteId !== null)
+      ? 'While a pose draft is open, Film Study notes on its video are not listed here. They come back when it is closed or withdrawn.'
+      : '';
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
   const [correctionDrafts, setCorrectionDrafts] = useState<Record<string, string>>({});
   const [missedAthleteId, setMissedAthleteId] = useState('');
@@ -377,6 +435,7 @@ export default function CoachVideoAnalysisPage() {
   };
 
   const loadProposals = () => {
+    const read = ++proposalsRead.current;
     void (async () => {
       try {
         const res = await fetch(`${apiBase()}/api/pilot/shadow/film-study/proposals?state=all`, {
@@ -384,11 +443,71 @@ export default function CoachVideoAnalysisPage() {
         });
         if (!res.ok) throw new Error('Unable to load the Film Study review queue');
         const data = (await res.json()) as { proposals?: FilmStudyProposal[] };
+        if (read !== proposalsRead.current) return;
         setAllProposals(data.proposals ?? []);
         setProposalsError('');
       } catch (err) {
+        if (read !== proposalsRead.current) return;
         setProposalsError(err instanceof Error ? err.message : 'Unable to load the Film Study review queue');
       }
+    })();
+  };
+
+  // The gym's draft list, and the video of every open draft in it. A failed or
+  // refused read never shrinks the held set: only a list read that succeeds,
+  // with every one of its draft reads, lets go of a draft it no longer shows open.
+  const loadPoseDrafts = () => {
+    if (session.role === 'platform_owner') {
+      setPoseDrafts({ kind: 'not_here' });
+      return;
+    }
+    const read = ++poseDraftsRead.current;
+    void (async () => {
+      let answer: PoseDraftList = { kind: 'unreadable' };
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts`, { credentials: 'include', cache: 'no-store' });
+        const body = (await res.json().catch(() => ({}))) as { drafts?: unknown; error?: unknown };
+        if (res.ok && Array.isArray(body.drafts)) answer = { kind: 'list', drafts: body.drafts as PoseDraftRow[] };
+        else if (res.status === 403 && body.error === POSE_DRAFTS_NOT_OPEN) answer = { kind: 'not_here' };
+        else if (res.status === 403 && typeof body.error === 'string' && body.error) answer = { kind: 'refused', words: body.error };
+      } catch {
+        // No answer: unreadable.
+      }
+      if (read !== poseDraftsRead.current) return;
+      setPoseDrafts(answer);
+      if (answer.kind !== 'list') return;
+      const open = answer.drafts.filter((draft) => draft.state === 'open');
+      if (open.length > 0) loadProposals();
+      // An out-of-reach row cannot be read (the server refuses it), and its
+      // athlete's notes are not in this coach's queue, so a row never met holds
+      // nothing back. One that was unresolved stays so until it is closed.
+      const toRead = open.filter((draft) => draft.athleteId !== null && !(draft.draftId in heldRef.current));
+      setUnresolved({ ...unresolvedRef.current, ...Object.fromEntries(toRead.map((draft) => [draft.draftId, 'reading' as const])) });
+      // Every answer counts, even after a newer list read: a draft's video cannot change.
+      const readsOk = await Promise.all(toRead.map(async ({ draftId }) => {
+        try {
+          const res = await fetch(`${apiBase()}/api/pilot/coach/behaviour-drafts/${encodeURIComponent(draftId)}`, { credentials: 'include', cache: 'no-store' });
+          const body = (await res.json().catch(() => ({}))) as { draft?: { videoSessionId?: unknown } };
+          const video = body.draft?.videoSessionId;
+          if (res.ok && (typeof video === 'string' || video === null)) {
+            setHeld({ ...heldRef.current, [draftId]: video });
+            const rest = { ...unresolvedRef.current };
+            delete rest[draftId];
+            setUnresolved(rest);
+            return true;
+          }
+        } catch {
+          // No answer: still unresolved.
+        }
+        if (!(draftId in heldRef.current)) setUnresolved({ ...unresolvedRef.current, [draftId]: 'failed' });
+        return false;
+      }));
+      if (read !== poseDraftsRead.current || readsOk.includes(false)) return;
+      const openIds = new Set(open.map((draft) => draft.draftId));
+      const released = Object.keys(heldRef.current).some((draftId) => !openIds.has(draftId));
+      setHeld(keepDrafts(heldRef.current, openIds));
+      setUnresolved(keepDrafts(unresolvedRef.current, openIds));
+      if (released) loadProposals();
     })();
   };
 
@@ -790,6 +909,13 @@ export default function CoachVideoAnalysisPage() {
     }
   };
 
+  // The draft list waits for the session's role: a platform owner makes no read.
+  // Once, when the role is known; loadPoseDrafts is remade every render.
+  useEffect(() => {
+    if (!session.loading) loadPoseDrafts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.loading]);
+
   useEffect(() => {
     loadVideos();
     loadProposals();
@@ -983,6 +1109,18 @@ export default function CoachVideoAnalysisPage() {
       setLoadingVideoId(null);
     }
   };
+
+  // R3128-03: both notes sections say when notes may be held for a pose draft.
+  const poseDraftNote = poseDraftLine ? (
+    <div data-surface="kiosk" className="mt-[var(--s3)]">
+      <p className="t-body text-[color:var(--bone-300)]">{poseDraftLine}</p>
+      {notesHeldBack === 'failed' || (!notesHeldBack && poseDraftUnchecked) ? (
+        <button type="button" onClick={() => loadPoseDrafts()} className="btn btn--tap mt-[var(--s2)]">
+          Read pose drafts again
+        </button>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/video-analysis" allowedRoles={['coach', 'admin']} showShellHeader={false} room="floor">
@@ -1278,7 +1416,8 @@ export default function CoachVideoAnalysisPage() {
               GET filters by athlete access), while the accept-rate line above
               counts the whole gym's outstanding proposals. The empty state
               names its scope, so the two cannot read as a contradiction. */}
-          {!proposalsError && proposals.length === 0 ? (
+          {poseDraftNote}
+          {notesHeldBack ? null : !proposalsError && proposals.length === 0 ? (
             <p className="t-muted mt-[var(--s3)] text-[color:var(--bone-300)]">
               No Film Study observations awaiting review for athletes you can see.
             </p>
@@ -1401,7 +1540,8 @@ export default function CoachVideoAnalysisPage() {
             wording where one was carried forward, else the original. */}
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
           <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
-          {proposalsError ? null : acceptedProposals.length === 0 ? (
+          {poseDraftNote}
+          {proposalsError || notesHeldBack ? null : acceptedProposals.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
           ) : (
             <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">
