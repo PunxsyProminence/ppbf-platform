@@ -41,16 +41,11 @@ export default function PlateVariantGround({ children }: { readonly children: Re
   const pathname = usePathname();
   const room = roomOf(pathname);
   // Keeps a look asked for on any page. What draws it is house-look.css, off <html data-look>.
-  const look = useRoomLook('house');
-  // The cabinet has a link of its own, and a plain room wears no look.
-  const wayBack = look === 'new' && room !== 'plain' && room !== 'cabinet';
+  useRoomLook('house');
 
   return (
     <div className="contents" data-plate-variant={plateVariantTokens(pathname)} data-room={room}>
       {children}
-      {/* A whole new page load, not a <Link>: a look never changes under a page in use.
-          Hidden until house-look.css shows it, so it is never on paper, nor for a moment on a device that keeps the old look. */}
-      {wayBack ? <p className="house-look-back hidden"><a href="?look=old">Use the old look</a></p> : null}
     </div>
   );
 }

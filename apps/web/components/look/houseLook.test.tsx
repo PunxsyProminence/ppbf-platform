@@ -3,7 +3,7 @@
  */
 
 // THE NEW LOOK FOR EVERY PAGE: who gets it, where it is kept, which room a page
-// stands in, and the way back. How it is drawn is app/houseLookSheet.test.ts.
+// stands in, and that no page offers a choice. How it is drawn is app/houseLookSheet.test.ts.
 
 import '@testing-library/jest-dom';
 import { render, screen } from '@testing-library/react';
@@ -92,29 +92,12 @@ describe('who gets it', () => {
   });
 });
 
-describe('the way back', () => {
-  const link = () => screen.queryByRole('link', { name: 'Use the old look' });
-  const open = (page: string) => {
-    at.mockReturnValue(page);
-    window.history.replaceState(null, '', page);
-    return render(<PlateVariantGround><main /></PlateVariantGround>);
-  };
-
-  it('is at the foot of a page in the new look, and nowhere in the old one', () => {
-    const page = open('/coach');
-    expect(link()).toHaveAttribute('href', '?look=old');
-    // Only the sheet shows it, on a screen: it once took a sheet of paper of its own.
-    expect(link()?.parentElement).toHaveClass('house-look-back', 'hidden');
-    page.unmount();
-    window.localStorage.setItem(LOOK_KEY, 'old');
-    open('/coach');
-    expect(link()).toBeNull();
-  });
-
-  it.each(['/wall', '/print', '/coach/drills'])('is not added to %s, which draws itself', (page) => {
-    open(page);
-    expect(link()).toBeNull();
-  });
+// Jason, 2026-12-28: "let it go live right away not turn off or on".
+it.each(['/', '/coach', '/wall', '/print', '/coach/drills'])('offers nobody a choice of looks on %s', (page) => {
+  at.mockReturnValue(page);
+  render(<PlateVariantGround><main>the page</main></PlateVariantGround>);
+  expect(document.body).toHaveTextContent(/^the page$/);
+  expect(screen.queryByRole('link')).toBeNull();
 });
 
 describe('which room a page stands in', () => {
