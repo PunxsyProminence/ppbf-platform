@@ -212,7 +212,7 @@ describe('the baseline window', () => {
     expect(looked({ gymReadings: [...PAIR, ...teammate, ...FAULTS, ...CLEAR] }).look.baselineFrom).toBe(at(-53, '00:00:00'));
   });
 
-  test('one late date on the last session does not move it past an old session that showed no effect', () => {
+  test('no late date on the last session moves it past an old session that showed no effect (R3155-C06)', () => {
     const days = [-30, 0, 4, 7, 11, 14, 18, 21, 25, 28];
     const last = session(28, 6);
     const rows = [...PAIR, ...session(-55, 0), ...days.slice(0, -1).flatMap((day) => session(day, 6)), ...last, ...[35, 39, 42, 46, 49].flatMap((day) => session(day, 0))];
@@ -221,6 +221,13 @@ describe('the baseline window', () => {
     const late = rows.map((row) => (row.observation_id === last[0].observation_id ? { ...row, observed_at: at(31) } : row));
     expect(blockersOf({ gymReadings: late })).toContain('SCD_NO_EFFECT_DETECTED');
     expect(blockersOf({ gymReadings: [...rows, { ...last[0], observation_id: 'stray', episode_id: 'stray', observer_account_id: 'coach-c', observed_at: at(31) }] })).toEqual(whole);
+    // Two chances only, each coded by both coaches, and one of them dated day 31: as many readings on the wrong day as on the right.
+    const two = rows.filter((row) => row.session_key !== 'athlete-1/28' || ['athlete-1/28/0', 'athlete-1/28/1'].includes(row.episode_id))
+      .map((row) => (row.episode_id === 'athlete-1/28/1' ? { ...row, observed_at: at(31) } : row));
+    const { look, watch } = looked({ gymReadings: two });
+    expect(look.baselineFrom).toBe(at(-56, '00:00:00'));
+    expect(look.evaluation.blockers).toContain('SCD_NO_EFFECT_DETECTED');
+    expect(watch).toMatchObject({ standing: 'no_label' });
   });
 
   test('a session after the lesson with one chance dated before the window can still block: it is not left out', () => {

@@ -85,20 +85,17 @@ describe('the baseline window', () => {
     expect(inWindow([...on(98), ...session('at-start', start)], start)).toEqual(['day-98']);
   });
 
-  test('it is counted from the last session, whatever wrong date one of its readings has', () => {
-    const readings = [...on(12, 13, 16, 60, 97, 100), ...session('day-100', at(100, '18:10:00'))];
-    const whole = lessonBaselineWindow(readings, at(103))!;
-    expect(whole.baselineFrom).toBe(at(16, '00:00:00'));
-    for (const stray of [-200, 14, 90, 98, 101, 102]) expect(lessonBaselineWindow([...readings, ...session('day-100', at(stray))], at(103))!.baselineFrom).toBe(whole.baselineFrom);
-    // With one reading on each of two days nobody can say which is wrong: the later is taken, as the last day with any reading.
-    expect(lessonBaselineWindow([...on(12, 13, 16, 60, 97), ...session('two', at(14), at(100))], at(103))!.baselineFrom).toBe(whole.baselineFrom);
+  test('no late date on the last session moves it (R3155-C06), and an early one moves it back to the session before', () => {
+    const readings = [...on(12, 13, 16, 60, 97), ...session('two', at(100), at(100, '18:10:00'))];
+    expect(lessonBaselineWindow(readings, at(103))!.baselineFrom).toBe(at(16, '00:00:00'));
+    const dated = (day: number) => lessonBaselineWindow([...on(12, 13, 16, 60, 97), ...session('two', at(100), at(day))], at(103))!.baselineFrom;
+    for (const late of [101, 102]) expect(dated(late)).toBe(at(16, '00:00:00'));
+    expect(dated(50)).toBe(at(13, '00:00:00'));
   });
 
   test('a session past midnight is of the day it began', () => {
     const readings = [...on(16), ...session('last', at(100, '23:50:00'), at(101, '00:20:00'))];
     expect(inWindow(readings, at(101))).toEqual(['day-16', 'last']);
-    // Whichever side of it most of the readings are on.
-    for (const more of [at(100, '23:55:00'), at(101, '00:10:00')]) expect(inWindow([...readings, ...session('last', more)], at(101))).toEqual(['day-16', 'last']);
   });
 
   test('no session wholly before the lesson, no window', () => {
