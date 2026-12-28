@@ -7,6 +7,7 @@
 // sends a boolean, and every change asks the page to read the list again. The held notes are tested on the page.
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 
 import PoseDraftReader, { type PoseDraftList } from './PoseDraftReader';
 
@@ -645,6 +646,8 @@ describe('5-C: withdraw and the make form', () => {
   test.each([
     ['a refusal', () => reply({ ok: false, error: 'That draft is closed, so it cannot be withdrawn.' }, 409), 'That draft is closed, so it cannot be withdrawn.'],
     ['a refusal of the role', () => reply({ ok: false, error: 'Only an organization admin of this gym can make or withdraw a draft.' }, 403), 'Only an organization admin of this gym can make or withdraw a draft.'],
+    ['a fault', () => reply({ error: 'Internal server error' }, 500), 'It is not known whether the draft was withdrawn.'],
+    ['a 503', () => reply({ error: 'Service unavailable' }, 503), 'It is not known whether the draft was withdrawn.'],
     ['no answer', () => Promise.reject(new Error('offline')), 'It is not known whether the draft was withdrawn.'],
   ])('after %s the words are shown and the page reads again', async (_name, answer, words) => {
     patchAnswer = answer;
@@ -703,6 +706,32 @@ describe('5-C: withdraw and the make form', () => {
     fireEvent.click(button('Withdraw this draft'));
     await act(async () => { fireEvent.click(button('Shown')); fireEvent.click(button('Withdraw it')); });
     expect(patches()).toEqual([{ action: 'tap', chance: 1, polarity: 'occurrence' }]);
+  });
+
+  test('a close answered with a fault says it is not known whether the draft was closed', async () => {
+    patchAnswer = () => reply({ error: 'Service unavailable' }, 503);
+    mount();
+    await openAndLoad();
+    fireEvent.click(button('Close this draft'));
+    fireEvent.click(button('Close it'));
+    expect(await screen.findByText('It is not known whether the draft was closed.')).toBeTruthy();
+    expect(screen.queryByText('Service unavailable')).toBeNull();
+  });
+
+  test('a re-read that fails or is refused hides the make form but keeps it, so a make out keeps its guard and its answer', () => {
+    function Pressed() {
+      const [count, setCount] = useState(0);
+      return <button type="button" className="btn btn--tap" onClick={() => setCount(count + 1)}>{`Pressed ${count}`}</button>;
+    }
+    const props = { athleteName: () => null, onChanged: jest.fn(), clipRefusal: jest.fn(), make: <Pressed /> };
+    const { rerender } = render(<PoseDraftReader list={{ kind: 'list', drafts: [] }} {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pressed 0' }));
+    for (const list of [{ kind: 'unreadable' }, { kind: 'refused', words: 'Only staff of this gym can use a draft.' }] as const) {
+      rerender(<PoseDraftReader list={list} {...props} />);
+      expect(screen.queryByRole('button', { name: /^Pressed/ })).toBeNull();
+      rerender(<PoseDraftReader list={{ kind: 'list', drafts: [] }} {...props} />);
+      expect(screen.getByRole('button', { name: 'Pressed 1' })).toBeTruthy();
+    }
   });
 
   test('the make form is drawn inside the kiosk section after a list read, and never on a refused or unreadable list', () => {

@@ -259,6 +259,10 @@ function formatBytes(bytes: number): string {
  */
 const POSE_DRAFTS_NOT_OPEN = 'Pose drafts are not open here.';
 
+// 5-C's own keys in the held set: never a draft id (a uuid), so no list shows one open.
+const MADE_KEY = 'made-';
+const MAYBE_KEY = 'maybe-';
+
 const keepDrafts = <T,>(from: Record<string, T>, ids: Set<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(from).filter(([id]) => ids.has(id)));
 
@@ -495,19 +499,25 @@ export default function CoachVideoAnalysisPage() {
       }));
       if (read !== poseDraftsRead.current || readsOk.includes(false)) return;
       const openIds = new Set(open.map((draft) => draft.draftId));
-      const released = [...Object.keys(heldRef.current), ...Object.keys(unresolvedRef.current)].some((draftId) => !openIds.has(draftId));
-      setHeld(keepDrafts(heldRef.current, openIds));
+      const held = keepDrafts(heldRef.current, openIds);
+      for (const [key, video] of Object.entries(heldRef.current)) {
+        if (key.startsWith(MAYBE_KEY) && !Object.values(held).includes(video)) held[key] = video;
+      }
+      const released = Object.keys(heldRef.current).some((key) => !(key in held))
+        || Object.keys(unresolvedRef.current).some((draftId) => !openIds.has(draftId));
+      setHeld(held);
       setUnresolved(keepDrafts(unresolvedRef.current, openIds));
       if (released) loadProposals();
     })();
   };
 
-  // 5-C: a draft made, or one that may have been, holds its video at once. A list read that settles lets go of the key,
-  // which no list shows open, once its own draft read holds the video by the draft's id.
+  // 5-C: a draft made, or one that may have been, holds its video at once. A list read that settles lets go of a made
+  // key, which no list shows open, once its own draft read holds the video by the draft's id. A make whose answer was not
+  // known may still commit after that read, so its key goes only once a draft in a settled read holds the video.
   const madeHolds = useRef(0);
-  const holdMade = (videoSessionId: string) => {
+  const holdMade = (videoSessionId: string, known: boolean) => {
     madeHolds.current += 1;
-    setHeld({ ...heldRef.current, [`made-${madeHolds.current}`]: videoSessionId });
+    setHeld({ ...heldRef.current, [`${known ? MADE_KEY : MAYBE_KEY}${madeHolds.current}`]: videoSessionId });
     loadPoseDrafts();
   };
   const draftAdmin = session.role === 'organization_admin';

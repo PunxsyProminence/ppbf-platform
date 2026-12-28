@@ -67,10 +67,13 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
   clipRefusal: (response: Response) => Promise<string>;
   /** Withdraw on an open row: the page passes true only for the organization admin. */
   mayWithdraw?: boolean;
-  /** The make form, drawn only after a list read that succeeded. */
+  /** The make form, shown only while the latest list read succeeded, and kept mounted from the first one. */
   make?: ReactNode;
 }) {
   const headingId = useId();
+  // Once a list is read, the make form stays mounted, hidden while a re-read fails, so a make out keeps its guard and its answer.
+  const [listSeen, setListSeen] = useState(false);
+  if (list.kind === 'list' && !listSeen) setListSeen(true);
   const [names, setNames] = useState<Record<string, string> | 'failed' | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [message, setMessage] = useState('');
@@ -216,7 +219,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
         return;
       }
       setClosing(null);
-      setMessage(res.ok ? '' : wordsOf(body, res.status));
+      setMessage(res.ok ? '' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was closed.');
     } catch {
       setClosing(null);
       setMessage('It is not known whether the draft was closed.');
@@ -238,7 +241,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
     try {
       const res = await patch(draftId, { action: 'withdraw' });
       const body = (await res.json().catch(() => ({}))) as { error?: unknown };
-      setMessage(res.ok ? 'The draft was withdrawn.' : wordsOf(body, res.status));
+      setMessage(res.ok ? 'The draft was withdrawn.' : REFUSAL_STATUSES.has(res.status) ? wordsOf(body, res.status) : 'It is not known whether the draft was withdrawn.');
     } catch {
       setMessage('It is not known whether the draft was withdrawn.');
     } finally {
@@ -425,7 +428,7 @@ export default function PoseDraftReader({ list, athleteName, onChanged, clipRefu
           ) : null}
         </div>
       ) : null}
-      {list.kind === 'list' ? make : null}
+      {make && listSeen ? <div hidden={list.kind !== 'list'}>{make}</div> : null}
     </section>
   );
 }

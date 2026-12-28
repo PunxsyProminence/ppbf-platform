@@ -9,7 +9,7 @@ import { apiBase } from '@/lib/apiBase';
 // and the page asks for it only for a session whose role is exactly organization_admin. That is a display choice: the
 // server decides who may make a draft, and the four locks. The run file is read as text when it is sent, and is never
 // drawn, logged or kept. Refusals show as the route sent them. A draft made, or one that may have been, has its video's
-// notes held back at once by the page. Every control is on the kiosk surface's floors. Wording PROPOSED.
+// notes held back at once by the page. Every control takes the kiosk floors (.btn--tap, .input--kiosk). Wording PROPOSED.
 
 // The window's lists (BehaviourSampleWindow.tsx); the test pins them to the server's.
 export const CONTEXTS: Array<{ value: string; label: string }> = [
@@ -51,8 +51,8 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
   athletes: Array<{ athlete_id: string; full_name: string }>;
   /** The library the page holds. */
   videos: MakeVideo[];
-  /** A draft made, or one that may have been: the page holds this video's notes back and reads the list again. */
-  onMade: (videoSessionId: string) => void;
+  /** A draft made (known), or one that may have been: the page holds this video's notes back and reads the list again. */
+  onMade: (videoSessionId: string, known: boolean) => void;
 }) {
   const id = useId();
   const file = useRef<HTMLInputElement>(null);
@@ -87,7 +87,7 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
     setMessage('');
     const sent = { ...form };
     let outcome: 'made' | 'refused' | 'not_known' = 'not_known';
-    let words = 'It is not known whether the draft was made.';
+    let words = 'It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.';
     try {
       const runFile = await readText(chosen).catch(() => null);
       if (runFile === null) {
@@ -115,13 +115,13 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
     }
     making.current = false;
     setBusy(false);
-    if (outcome !== 'refused') onMade(sent.videoSessionId);
+    if (outcome !== 'refused') onMade(sent.videoSessionId, outcome === 'made');
   };
 
   const select = (field: Field, label: string, options: Array<{ value: string; label: string }>) => (
     <div className="flex flex-col">
       <label htmlFor={`${id}-${field}`} className="t-label">{label}</label>
-      <select id={`${id}-${field}`} className="select" value={form[field]} disabled={busy}
+      <select id={`${id}-${field}`} className="select input--kiosk" value={form[field]} disabled={busy}
         onChange={(event) => setForm({ ...form, [field]: event.target.value, ...(field === 'athleteId' ? { videoSessionId: '' } : {}) })}>
         <option value="">Choose</option>
         {options.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -135,7 +135,7 @@ export default function PoseDraftMake({ athletes, videos, onMade }: {
       <div className="mt-[var(--s2)] flex flex-wrap items-end gap-[var(--s3)]">
         <div className="flex flex-col">
           <label htmlFor={`${id}-file`} className="t-label">Run file</label>
-          <input id={`${id}-file`} ref={file} type="file" accept="application/json,.json" className="input" disabled={busy}
+          <input id={`${id}-file`} ref={file} type="file" accept="application/json,.json" className="input input--kiosk" disabled={busy}
             onChange={(event) => setFileChosen(Boolean(event.target.files?.length))} />
         </div>
         {select('athleteId', 'Athlete', athletes.map((athlete) => ({ value: athlete.athlete_id, label: athlete.full_name })))}

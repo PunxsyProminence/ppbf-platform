@@ -7,6 +7,9 @@
 // names; a refusal is shown as sent and holds nothing; any other answer asks the page to hold the video and read again.
 // Who sees the form is tested in the reader and on the page.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { ATTEMPT_CONTEXTS, TASK_CONSTRAINTS } from '@/src/server/pilot/behaviourObservations';
@@ -88,20 +91,31 @@ describe('the form', () => {
     expect(posts).toEqual([{
       runFile: RUN_TEXT, athleteId: 'ath-1', videoSessionId: 'vid-1', behaviourKey: 'bk_jab', attemptContext: 'film_study', taskConstraint: 'controlled',
     }]);
-    expect(onMade.mock.calls).toEqual([['vid-1']]);
+    expect(onMade.mock.calls).toEqual([['vid-1', true]]);
     expect(cleared).toHaveBeenCalledWith('');
     expect(box('Released video').value).toBe('');
     expect(makeButton().disabled).toBe(true);
+  });
+
+  test('after a good make, the next one waits for a run file to be chosen again', async () => {
+    mount();
+    await fillAll();
+    fireEvent.click(makeButton());
+    await screen.findByText('The draft was made, with 12 chances.');
+    fireEvent.change(box('Released video'), { target: { value: 'vid-3' } });
+    expect(makeButton().disabled).toBe(true);
+    chooseFile();
+    expect(makeButton().disabled).toBe(false);
   });
 
   test('the run file is never drawn or logged', async () => {
     const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => jest.spyOn(console, level).mockImplementation(() => undefined));
     mount();
     await fillAll();
-    expect(document.body.textContent).not.toContain('RUN-FILE-CONTENT');
+    expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
     fireEvent.click(makeButton());
     await screen.findByText('The draft was made, with 12 chances.');
-    expect(document.body.textContent).not.toContain('RUN-FILE-CONTENT');
+    expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
     for (const log of logs) {
       expect(JSON.stringify(log.mock.calls)).not.toContain('RUN-FILE-CONTENT');
       log.mockRestore();
@@ -138,6 +152,9 @@ describe('the form', () => {
   test('the two lists are the window\'s, and the server\'s', () => {
     expect(CONTEXTS.map((item) => item.value)).toEqual([...ATTEMPT_CONTEXTS]);
     expect(TASKS.map((item) => item.value)).toEqual([...TASK_CONSTRAINTS]);
+    // Each word as the sampled window draws it (its lists are not exported, so its source is read).
+    const window = readFileSync(join(__dirname, 'BehaviourSampleWindow.tsx'), 'utf8');
+    for (const item of [...CONTEXTS, ...TASKS]) expect(window).toContain(`{ value: '${item.value}', label: '${item.label}' }`);
   });
 
   test.each([
@@ -185,7 +202,9 @@ describe('the form', () => {
 describe('answers', () => {
   test.each([
     [400, 'That behaviour name is not on the active list.'],
+    [401, 'Sign in again.'],
     [403, 'Pose drafts are not open here.'],
+    [404, 'That video is not in this gym.'],
     [403, 'Only an organization admin of this gym can make or withdraw a draft.'],
     [409, 'This clip already has a draft for that behaviour.'],
     [413, 'Unsupported upload: the request is larger than 1,048,576 bytes. Send fewer files at a time.'],
@@ -219,8 +238,8 @@ describe('answers', () => {
     const { onMade } = mount();
     await fillAll();
     fireEvent.click(makeButton());
-    expect(await screen.findByText('It is not known whether the draft was made.')).toBeTruthy();
-    expect(onMade.mock.calls).toEqual([['vid-1']]);
+    expect(await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.')).toBeTruthy();
+    expect(onMade.mock.calls).toEqual([['vid-1', false]]);
     expect(makeButton().disabled).toBe(false);
   });
 
@@ -230,7 +249,7 @@ describe('answers', () => {
     await fillAll();
     fireEvent.click(makeButton());
     expect(await screen.findByText('The draft was made.')).toBeTruthy();
-    expect(onMade).toHaveBeenCalledTimes(1);
+    expect(onMade.mock.calls).toEqual([['vid-1', true]]);
   });
 
   test('a run file that cannot be read sends nothing and holds nothing', async () => {
@@ -260,7 +279,7 @@ describe('answers', () => {
 });
 
 describe('floors', () => {
-  test('every button is the tap floor, every line and label the body size', async () => {
+  test('every button is the tap floor, every box the kiosk input, every line and label the body size', async () => {
     keysAnswer = () => reply({ error: 'Internal server error' }, 500);
     postAnswer = () => reply({ ok: false, error: 'Pose drafts are not open here.' }, 403);
     mount([video('vid-held', { status: 'uploaded' })]);
@@ -270,6 +289,11 @@ describe('floors', () => {
     for (const each of screen.getAllByRole('button')) expect(each.className).toContain('btn--tap');
     for (const each of document.querySelectorAll('p')) expect(each.className).toContain('t-body');
     for (const each of document.querySelectorAll('label')) expect(each.className).toContain('t-label');
+    // .input and .select alone are 46px high; .input--kiosk is the design system's floor for a box.
+    const boxes = document.querySelectorAll('select, input');
+    expect(boxes.length).toBe(5);
+    for (const each of boxes) expect(each.className.split(' ')).toContain('input--kiosk');
+    expect(screen.getByRole('heading', { name: 'Make a pose draft' }).className).toBe('t-eyebrow');
     expect(document.querySelectorAll('p').length).toBeGreaterThanOrEqual(2);
   });
 });

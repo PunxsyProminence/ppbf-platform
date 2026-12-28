@@ -2384,19 +2384,56 @@ describe('pose drafts hold back Film Study notes on their video', () => {
       expect(drawn('x')).toBe(false);
     });
 
-    test('a make whose answer is lost holds the video until a list read that settles shows no such draft', async () => {
+    test('a make whose answer is lost keeps the video held after a settled read without it: the draft may commit later', async () => {
+      // The server may still be committing when that read runs; the next make of the clip is then refused, and reads nothing.
+      let posted = 0;
       const reread = later();
       global.fetch = mockFetch({
         videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
-        poseDrafts: routes(drafts([list(), reread.promise]), () => Promise.reject(new Error('offline'))),
+        poseDrafts: routes(drafts([list(), reread.promise]), () => (posted++ === 0
+          ? Promise.reject(new Error('offline'))
+          : reply({ ok: false, error: 'This clip already has a draft for that behaviour.' }, 409))),
       }) as unknown as typeof fetch;
       render(<CoachVideoAnalysisPage />);
       await screen.findByText('Note x');
       await makeDraft();
-      await screen.findByText('It is not known whether the draft was made.');
+      await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.');
       expect(drawn('x')).toBe(false);
+      const notes = proposalReads();
       await act(async () => { reread.answer(list()); });
+      await settle();
+      expect(drawn('x')).toBe(false);
+      expect(proposalReads()).toBe(notes);
+      await makeDraft();
+      await screen.findByText('This clip already has a draft for that behaviour.');
+      await settle();
+      expect(drawn('x')).toBe(false);
+      expect(drawn('z')).toBe(true);
+    });
+
+    test('a make whose answer is lost lets go once a settled read shows a draft on the video, so its withdraw brings the note back', async () => {
+      let withdrawn = false;
+      let listed = 0;
+      global.fetch = mockFetch({
+        videos: LIBRARY, athletes: ROSTER, proposals: () => NOTES, role: 'organization_admin', behaviourKeys: KEYS,
+        poseDrafts: (url, init) => {
+          if (init?.method === 'POST') return Promise.reject(new Error('offline'));
+          if (init?.method === 'PATCH') { withdrawn = true; return reply({ ok: true }); }
+          if (url.endsWith('/behaviour-drafts/d9')) return readOf('vid-x')();
+          listed += 1;
+          return listed === 1 || withdrawn ? list() : list(row('d9'));
+        },
+      }) as unknown as typeof fetch;
+      render(<CoachVideoAnalysisPage />);
       await screen.findByText('Note x');
+      await makeDraft();
+      await screen.findByText('It is not known whether the draft was made. Until the list shows a draft on that video, its Film Study notes stay off this page.');
+      fireEvent.click(await screen.findByRole('button', { name: 'Withdraw this draft' }));
+      expect(drawn('x')).toBe(false);
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw it' }));
+      await screen.findByText('The draft was withdrawn.');
+      await screen.findByText('Note x');
+      expect(lines(HELD)).toBe(0);
     });
 
     test('after a good make, a list re-read that fails keeps the video held', async () => {
