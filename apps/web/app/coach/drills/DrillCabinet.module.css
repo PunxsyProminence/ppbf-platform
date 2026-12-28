@@ -75,8 +75,7 @@
 .more:hover, .plain:hover { background: #fff; }
 .label .plain { margin-left: auto; }
 
-.below, .fold, .right > .plain { margin-top: 34px; }
-.right > .plain { display: inline-grid; align-content: center; text-decoration: none; }
+.below, .fold { margin-top: 34px; }
 .fold { background: #22140b; border: 5px solid #17100b; }
 .fold > summary { min-height: 68px; padding: 19px 24px 14px; cursor: pointer; font: 400 27px/1.1 var(--head); text-transform: uppercase; color: #ffe9b8; }
 .fold > :not(summary) { margin: 0 !important; padding: 8px 24px 26px !important; }
