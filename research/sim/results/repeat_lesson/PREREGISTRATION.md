@@ -182,8 +182,8 @@ Development, before this file: 2026122890, for times and for the share of athlet
   - For options 0, 3 and 4, with the one-fault rule off: the same lessons, no fewer labels at any level, and no fewer true
     `improved_after`. When the rule is off already, both counts are identical.
   - With the overlap rule on, lessons are looked at in the order they start, so also: whoever has `likely_worked` got it once more than
-    `worked_replicated`, in all and truly; `likely_worked` has no fewer athletes with no false one; and with the one-fault rule off no
-    athlete's first true `improved_after` comes later.
+    `worked_replicated`, in all and truly; `likely_worked` has no fewer athletes with no false one; and, for options 0, 3 and 4, with the
+    one-fault rule off no athlete's first true `improved_after` comes later.
   - A record holds exactly the two one-fault rules, each with exactly the fields counted, and whole-number weeks.
   - The check takes every chunk of 100 athletes as full, so the registered sizes are multiples of 100 (a smaller size is one chunk).
   - Both one-fault rules saw the same athletes, the same number of them taught, and the same chunks at the cap.

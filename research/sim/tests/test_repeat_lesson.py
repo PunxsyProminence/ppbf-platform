@@ -749,6 +749,25 @@ def test_a_switch_file_with_the_one_fault_rule_already_off_holds_two_identical_t
         repeat_lesson.load("apart.json", args, "switches")
 
 
+def test_a_switch_file_with_more_likely_worked_than_a_season_holds_is_refused(full):
+    """Through ``load``. With the overlap rule off nothing else bounds it: a season of 208 sessions leaves room for 208 - 9 lessons, and
+    one athlete for one likely_worked less than that."""
+    built = _cell_of(100, (800, (T, T), 10), (100, (T,), 10, False))
+    over = {"athletes": 1_000, "taught": 900, "lessons": 1_099, "capped": 0,
+            "improved_after": _label(900, 900, 0, 1_099, 0, {"6": 900}), "likely_worked": _label(1, 1, 0, 199, 0, {"9": 1}),
+            "worked_replicated": _label(0, 0, 0, 0, 0, {})}
+    args = SimpleNamespace(tiny=False, processes=1, pins={"code": ["this"]}, out=full.out)
+    jobs = repeat_lesson.jobs("switches", 0, 8, None, False)
+    records = [{"cell": job[0], "off": list(job[3]), "tally": {rule: built for rule in run.FAULT_RULES}} for job in jobs]
+    meta = {**repeat_lesson.plan("switches", args), "pins": args.pins}
+    repeat_lesson.item8a._write(full.out, "within.json", meta, records)
+    assert len(repeat_lesson.load("within.json", args, "switches")) == len(jobs)
+    records[next(i for i, job in enumerate(jobs) if job[3] == ("overlap",))]["tally"] = {rule: over for rule in run.FAULT_RULES}
+    repeat_lesson.item8a._write(full.out, "over.json", meta, records)
+    with pytest.raises(SystemExit, match="in full"):
+        repeat_lesson.load("over.json", args, "switches")
+
+
 _GRID = {"level": 0.95, "phi": 0.6, "trend": 0.0, "trained": 1 / 3, "per_week": 2, "sessions": 208, "story": "steady", "effect": 0.1,
          "works": "all", "carry": 0.0, "behaviours": 1, "onset": 0, "link": 0.0, "together": False, "waits": False}
 
