@@ -6,6 +6,7 @@ import GlobalRoleHeader from "@/components/GlobalRoleHeader";
 import JobBar from "@/components/JobBar";
 import PlateVariantGround from "@/components/PlateVariantGround";
 import { HOUSE_LOOK_SCRIPT } from "@/components/look/houseLookScript";
+import { LOOK_FOR_EVERYBODY } from "@/components/look/looks";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { OrganizationProfileProvider } from "@/components/OrganizationProfileProvider";
 import {
@@ -103,7 +104,9 @@ export default async function RootLayout({
        faces never reached the screen. */
     <html
       lang="en"
-      /* The script below may add data-look before React takes the page over. */
+      /* Everybody's look, for a browser that runs no script too. The script below takes it off, before React takes
+         the page over, on a device that keeps the old one. */
+      data-look={LOOK_FOR_EVERYBODY.house === 'new' ? 'new' : undefined}
       suppressHydrationWarning
       className={`${tacticalDisplay.variable} ${tacticalBody.variable} ${geistMono.variable}`}
     >

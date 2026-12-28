@@ -19,9 +19,9 @@ import { roomOf, ROOMS } from './roomOf';
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
 const at = usePathname as unknown as jest.Mock;
 
-/** What <html> wears before React runs, at an address. */
+/** What <html> wears before React runs, at an address: the server sends everybody's look, and the script puts this device's over it. */
 function firstPaint(address: string): string | null {
-  document.documentElement.removeAttribute('data-look');
+  document.documentElement.setAttribute('data-look', LOOK_FOR_EVERYBODY.house);
   window.history.replaceState(null, '', address);
   new Function(HOUSE_LOOK_SCRIPT)();
   return document.documentElement.getAttribute('data-look');
@@ -39,6 +39,14 @@ describe('who gets it', () => {
     // What everybody sees is Jason's to say, and he said it on 2026-12-27.
     expect(LOOK_FOR_EVERYBODY.house).toBe('new');
     expect(firstPaint('/coach')).toBe('new');
+  });
+
+  it('is a browser that runs no script, too: the server writes it, and the script can still write it where it is missing', () => {
+    // Pale old lettering on the new pale paper is what such a browser got, on half of the front page.
+    expect(readFileSync(path.join(__dirname, '../../app/layout.tsx'), 'utf8')).toMatch(/<html[^>]*data-look=\{LOOK_FOR_EVERYBODY\.house === 'new' \? 'new' : undefined\}/);
+    document.documentElement.removeAttribute('data-look');
+    new Function(HOUSE_LOOK_SCRIPT)();
+    expect(document.documentElement).toHaveAttribute('data-look', 'new');
   });
 
   it('is not a device that chose the old one, until it chooses again', () => {
