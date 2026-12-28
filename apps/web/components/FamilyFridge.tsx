@@ -47,7 +47,7 @@ export default function FamilyFridge({ safety, chosen, childLabel, schedule, nex
 
   return (
     <div className={s.door}>
-      <div className={s.note} data-paper>{safety}</div>
+      <div className={`${s.note} ${s.safe}`} data-paper>{safety}</div>
 
       <section className={`${s.note} ${s.manila}`} data-paper aria-labelledby="fridge-gym">
         <h2 id="fridge-gym">Next at the gym {about}</h2>

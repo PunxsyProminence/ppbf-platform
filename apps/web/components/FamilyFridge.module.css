@@ -27,6 +27,10 @@
 .jobs, .card { grid-column: span 3; }
 .kraft { grid-column: 1 / -1; }
 
+/* What the hub hands over is written for a desk; on the door it is read from across the kitchen. */
+.safe.safe p, .jobs.jobs :is(p, label span, label + span) { font-size: var(--t-md); }
+.safe.safe h3 { font-size: 27px; }
+
 .hand.hand { font: 700 clamp(30px, 3vw, 38px)/1.1 var(--font-hand); }
 .failed.failed { color: #6b1a12; font-weight: 700; }
 .ways { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; }
