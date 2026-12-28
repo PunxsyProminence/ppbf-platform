@@ -204,7 +204,11 @@ async function trace(): Promise<Trace> {
   const rows = {} as Record<Table, string[]>;
   for (const table of TABLES) rows[table] = (await db.query<{ row: string }>(`select to_jsonb(t)::text as row from pilot.${table} t order by 1`)).rows.map(({ row }) => row);
   const answers: Row = {};
-  for (const athlete of [ADULT, YOUTH]) answers[athlete] = { reports: (await reportsOf(ADMIN, athlete)).body, review: (await review(ADMIN, athlete)).body };
+  for (const athlete of [ADULT, YOUTH]) {
+    const [reports, said] = [await reportsOf(ADMIN, athlete), await review(ADMIN, athlete)];
+    expect([reports.status, said.status]).toEqual([200, 200]); // or two equal errors would pass as "nothing changed"
+    answers[athlete] = { reports: reports.body, review: said.body };
+  }
   return { rows, answers };
 }
 /** The rows each table lost and gained, as stored. */
@@ -316,9 +320,10 @@ beforeAll(async () => {
   jest.spyOn(nodeCrypto, 'createHash').mockImplementation((...args) => {
     const hasher = hashOf(...args);
     const [update, digest] = [hasher.update.bind(hasher), hasher.digest.bind(hasher)] as unknown as [(...a: unknown[]) => unknown, (...a: unknown[]) => unknown];
-    let given: string | undefined;
+    let [given, inputs] = [undefined as string | undefined, 0];
     Object.assign(hasher, {
-      update: (data: unknown, ...rest: unknown[]) => { given = standIns.get(data as Buffer) ?? given; update(data, ...rest); return hasher; },
+      // Only a stand-in that is the hasher's one input: anything hashed with it, or after it, gets its real hash.
+      update: (data: unknown, ...rest: unknown[]) => { inputs += 1; given = inputs === 1 ? standIns.get(data as Buffer) : undefined; update(data, ...rest); return hasher; },
       digest: (...rest: unknown[]) => (given !== undefined && rest[0] === 'hex' ? given : digest(...rest)),
     });
     return hasher;
@@ -339,6 +344,21 @@ afterAll(async () => {
 });
 
 const NOT_OPEN = { status: 403, body: { error: 'Pose drafts are not open here.' } };
+/** R5, lock 1: production's app name, none, and a database that is not staging's (the pool stays on the local server). */
+const OFF_STAGING = [['CONTAINER_APP_NAME', 'app-ppbf-production'], ['CONTAINER_APP_NAME', undefined], ['AZURE_POSTGRES_CONNECTION_STRING', 'local']] as const;
+async function offStaging(setting: string, value: string | undefined, run: () => Promise<void>): Promise<void> {
+  const before = process.env[setting];
+  if (value === undefined) delete process.env[setting]; else process.env[setting] = value === 'local' ? connectionString(DB_NAME) : value;
+  try {
+    await run();
+  } finally {
+    process.env[setting] = before;
+  }
+  await poolIsLocal();
+}
+/** The two consent refusals' words (guardianConsent.ts:235; videoPlaybackConsent.ts:282), each for one guardian. */
+const UNSIGNED_GUARDIAN = "Blocked: guardian media consent is missing or withdrawn for 1 of this athlete's guardians. Every guardian must have a current, signed photo/video consent on file before this can be approved.";
+const WITHDRAWN_GUARDIAN = "Blocked: 1 of this athlete's guardians has withdrawn media consent. Video of this athlete cannot be played back while a withdrawal stands. That is a decision on file, not missing paperwork -- only a newly signed consent from that guardian restores playback.";
 const STAFF_ONLY = { status: 403, body: { error: 'Only staff of this gym can use a draft.' } };
 const ADMINS_ONLY = { status: 403, body: { error: 'Only an organization admin of this gym can make or withdraw a draft.' } };
 const NOT_HERE = { status: 400, body: { error: 'That draft is not in this gym.' } };
@@ -353,9 +373,25 @@ let wrongDraft = '';
 const tapsOf = async (draftIds: string[]) => (await db.query<{ observation_id: string }>(
   'select observation_id::text from pilot.behaviour_observations where draft_id = any($1::uuid[])', [draftIds])).rows.map((row) => row.observation_id).sort();
 
+/** What the parent and the athlete are sent before any draft exists: C14 holds their answers to it. */
+const unseen: Record<string, Row[]> = {};
+async function projections(who: PilotPrincipal) {
+  process.env.PPBF_KNOWLEDGE_LADDER_READER_ENABLED = 'true';
+  try {
+    return [await feed(who), await knowledge(who)];
+  } finally {
+    delete process.env.PPBF_KNOWLEDGE_LADDER_READER_ENABLED;
+  }
+}
+
 describe('the chain, from run file to emerging (design 7.2)', () => {
   test('C0 and C1: the app is on the local test server, and the registered lists are the real ones', async () => {
     await poolIsLocal();
+    for (const who of [PARENT, ATHLETE_LOGIN]) {
+      const answers = await projections(who);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      unseen[who.accountId] = answers.map((answer) => answer.body.items as Row);
+    }
     expect(REGISTERED_CLIPS.slice(0, 6)).toEqual(REAL.REGISTERED_CLIPS);
     expect(REAL.REGISTERED_MODELS).toHaveLength(1);
     expect(REVIEW.reviewDate).toBe(REVIEW_DAY);
@@ -367,18 +403,13 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
       runs.push(runFile(CONTROL_CLIPS[k], controlReadings(k), k === 2 ? (file) => { file.altered = ALTERED; } : undefined));
     }
     const [clip] = clips;
-    // R5, lock 1: production's app name, none, and a database that is not staging's.
-    for (const [setting, value] of [['CONTAINER_APP_NAME', 'app-ppbf-production'], ['CONTAINER_APP_NAME', undefined], ['AZURE_POSTGRES_CONNECTION_STRING', connectionString(DB_NAME)]] as const) {
-      const before = process.env[setting];
-      if (value === undefined) delete process.env[setting]; else process.env[setting] = value;
-      try {
+    // R5, lock 1, before any draft exists; the verbs that need one are run in C6.
+    for (const [setting, value] of OFF_STAGING) {
+      await offStaging(setting, value, async () => {
         await refusedWith(NOT_OPEN, () => make(ADMIN, clip, runs[0]));
         await refusedWith(NOT_OPEN, () => list(COACH_A));
-      } finally {
-        process.env[setting] = before;
-      }
+      });
     }
-    await poolIsLocal();
     // R6, lock 2: unset, empty, another athlete, the gym alone.
     for (const value of [undefined, '', `${ORG}/${YOUTH}`, ORG]) {
       const before = process.env.PPBF_POSE_DRAFT_TEST_ATHLETES;
@@ -410,7 +441,6 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
     await refusedWith(ADMINS_ONLY, () => make(COACH_A, clip, runs[0]));
     await refusedWith(ADMINS_ONLY, () => make({ ...ADMIN, role: 'admin' } as PilotPrincipal, clip, runs[0]));
     await refusedWith(NOT_OPEN, () => make(FAR_ADMIN, clip, runs[0]));
-    expect(await list(FAR_ADMIN)).toMatchObject({ status: 200, body: { ok: true, drafts: [] } });
     // R15: a field missing.
     await refusedWith({ status: 400, body: { ok: false, error: 'runFile (its text), videoSessionId, athleteId, behaviourKey, taskConstraint, and one of drillId, blockId or attemptContext are required.' } },
       () => make(ADMIN, clip, runs[0], { behaviourKey: undefined }));
@@ -420,6 +450,9 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
     const wrong = await make(ADMIN, clips[0], runs[0], { taskConstraint: 'constrained_live' });
     expect(wrong.status).toBe(201);
     wrongDraft = wrong.body.draft.draftId;
+    // R2's withdraw half: a coach, and the older name `admin`, on an open draft nobody has tapped.
+    await refusedWith(ADMINS_ONLY, () => act(COACH_A, wrongDraft, { action: 'withdraw' }));
+    await refusedWith(ADMINS_ONLY, () => act({ ...ADMIN, role: 'admin' } as PilotPrincipal, wrongDraft, { action: 'withdraw' }));
     expect(await act(ADMIN, wrongDraft, { action: 'withdraw' })).toMatchObject({ status: 200, body: { ok: true } });
     await refusedWith(invalid('That draft was withdrawn.'), () => tap(COACH_A, wrongDraft, 1));
     await refusedWith({ status: 409, body: { error: 'That draft was already withdrawn.' } }, () => act(ADMIN, wrongDraft, { action: 'withdraw' }));
@@ -460,16 +493,18 @@ describe('the chain, from run file to emerging (design 7.2)', () => {
       for (const attempt of [() => list(who), () => read(who, id), () => tap(who, id, 1), () => close(who, id, true)]) await refusedWith(STAFF_ONLY, attempt);
     }
     for (const attempt of [() => read(FAR_ADMIN, id), () => tap(FAR_ADMIN, id, 1), () => close(FAR_ADMIN, id, true), () => act(FAR_ADMIN, id, { action: 'withdraw' })]) await refusedWith(NOT_HERE, attempt);
-    // R5 on the verbs that need a draft: outside staging, every one is refused and the draft is left as it was.
-    process.env.CONTAINER_APP_NAME = 'app-ppbf-production';
-    try {
-      for (const attempt of [() => list(COACH_B), () => read(COACH_B, id), () => tap(COACH_B, id, 1), () => close(COACH_A, id, true), () => act(ADMIN, id, { action: 'withdraw' }), () => make(ADMIN, clips[0], runs[0])]) {
-        await refusedWith(NOT_OPEN, attempt);
-      }
-    } finally {
-      process.env.CONTAINER_APP_NAME = STAGING.CONTAINER_APP_NAME;
+    // R4's list, with this gym's three open drafts in place: this gym's list holds exactly them, the other gym's none.
+    const listed = await list(COACH_B);
+    expect([listed.status, listed.body.drafts.map((draft: Row) => draft.draftId).sort()]).toEqual([200, [...control].sort()]);
+    await refusedWith({ status: 200, body: { ok: true, drafts: [] } }, () => list(FAR_ADMIN)); // answered, and nothing changed
+    // R5 on every verb, with drafts in place: outside staging, each is refused and the drafts are left as they were.
+    for (const [setting, value] of OFF_STAGING) {
+      await offStaging(setting, value, async () => {
+        for (const attempt of [() => list(COACH_B), () => read(COACH_B, id), () => tap(COACH_B, id, 1), () => close(COACH_A, id, true), () => act(ADMIN, id, { action: 'withdraw' }), () => make(ADMIN, clips[0], runs[0])]) {
+          await refusedWith(NOT_OPEN, attempt);
+        }
+      });
     }
-    await poolIsLocal();
   });
 
   test('C7: coach 2 reads each draft blind before their first tap, then taps all 36', async () => {
@@ -618,12 +653,9 @@ describe('after a draft exists: each refusal through the routes, with its whole 
     const id = again.body.draft.draftId as string;
     youthDrafts.push(id);
     expect((await tap(COACH_A, id, 1)).status).toBe(200);
-    try {
-      await refusedWith({ status: 403, body: { error: 'You made a draft of this clip, so you cannot tap it: your reading would not be blind.' } }, () => tap(SECOND_ADMIN, id, 1));
-      expect((await read(SECOND_ADMIN, id)).body.draft).toMatchObject({ state: 'open', mayTap: false, canTapNow: false });
-    } finally {
-      await finish(id);
-    }
+    await refusedWith({ status: 403, body: { error: 'You made a draft of this clip, so you cannot tap it: your reading would not be blind.' } }, () => tap(SECOND_ADMIN, id, 1));
+    expect((await read(SECOND_ADMIN, id)).body.draft).toMatchObject({ state: 'open', mayTap: false, canTapNow: false });
+    await finish(id);
   });
 
   const STOPS: [string, (clip: string) => Promise<unknown>, () => Promise<unknown>][] = [
@@ -649,18 +681,18 @@ describe('after a draft exists: each refusal through the routes, with its whole 
       expect([seen.state, seen.chances.map((chance: Row) => chance.reading)]).toEqual(['stopped', [null, null, null]]);
     } finally {
       await restore();
-      await finish(id);
     }
+    await finish(id);
   });
 
   const BLOCKS: [string, { status: number; body: Row }, (clip: string) => Promise<unknown>, (clip: string) => Promise<unknown>][] = [
     ['R17a: the video is archived', invalid('That video is not ready to use.'),
       (clip) => db.query(`update pilot.video_sessions set status = 'archived' where video_session_id = $1`, [clip]),
       (clip) => db.query(`update pilot.video_sessions set status = 'ready' where video_session_id = $1`, [clip])],
-    ['R17b: a new guardian is linked who has not signed', { status: 409, body: expect.objectContaining({ code: 'GUARDIAN_CONSENT_MISSING' }) },
+    ['R17b: a new guardian is linked who has not signed', { status: 409, body: { error: UNSIGNED_GUARDIAN, code: 'GUARDIAN_CONSENT_MISSING' } },
       () => db.query(`insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-pc-new', $2, 'father')`, [ORG, YOUTH]),
       () => db.query(`delete from pilot.guardian_links where organization_id = $1 and parent_id = 'parent-pc-new'`, [ORG])],
-    ['R17c: a tagged athlete\'s consent is withdrawn', { status: 409, body: expect.objectContaining({ code: 'GUARDIAN_CONSENT_WITHDRAWN' }) },
+    ['R17c: a tagged athlete\'s consent is withdrawn', { status: 409, body: { error: WITHDRAWN_GUARDIAN, code: 'GUARDIAN_CONSENT_WITHDRAWN' } },
       async (clip) => {
         await consent(OTHER, 'parent-pc-other', 'withdrawn', false);
         await db.query(`insert into pilot.video_clip_tags (organization_id, tag_id, video_session_id, athlete_id, event_kind, note, tagged_by_account_id)
@@ -681,11 +713,19 @@ describe('after a draft exists: each refusal through the routes, with its whole 
       expect((await read(COACH_A, id)).body.draft.state).toBe('open');
     } finally {
       if (!righted) await putRight(clip.id);
-      await finish(id);
     }
+    await finish(id);
   });
 
-  // R22's tap-time half (an athlete off the roster) is cited, not run: behaviourDrafts.pg.test.ts:976.
+  // Cited, not run (PLAN part 2, sections A and E; part 3, section 4), each proven at function level on real Postgres:
+  //   R18, a video not ready, undated or dated in the future: behaviourDrafts.pg.test.ts:484-487.
+  //   R19, teaching footage or another athlete's video: behaviourDrafts.pg.test.ts:483, :517.
+  //   R20, a retired name: behaviourDrafts.pg.test.ts:490-494.
+  //   R21, a same-day live report: behaviourDrafts.pg.test.ts:528-539, :612.
+  //   R22, the athlete off the roster, at make: behaviourDrafts.pg.test.ts:497; at a tap: :976.
+  //   A make with consent withdrawn, photo only, no guardian or an unsigned one: behaviourDrafts.pg.test.ts:541-578 (one runs here, E).
+  //   The Film Study notes held while a draft is open: openDraftVideos.pg.test.ts:390 onwards.
+  //   The ladder route's switch and role refusals: app/api/pilot/coach/knowledge-ladder/route.test.ts:64, :76.
   test('section D released twelve reports, one or two a case, every one unverified', async () => {
     expect(released).toHaveLength(12);
     expect((await standing(YOUTH, KEY_C)).evaluation?.unverifiedObservationIds).toEqual([...released].sort());
@@ -698,7 +738,7 @@ describe('a make for an athlete whose consent is withdrawn, through the route (s
     await consent(OTHER, 'parent-pc-other', 'withdrawn', false);
     try {
       download.mockClear();
-      await refusedWith({ status: 409, body: { error: expect.stringContaining('has withdrawn media consent'), code: 'GUARDIAN_CONSENT_WITHDRAWN' } },
+      await refusedWith({ status: 409, body: { error: WITHDRAWN_GUARDIAN, code: 'GUARDIAN_CONSENT_WITHDRAWN' } },
         () => make(ADMIN, clip, runFile(clip.hash, ['shown']), { athleteId: OTHER, behaviourKey: KEY_C }));
       expect(download).not.toHaveBeenCalled();
     } finally {
@@ -712,7 +752,8 @@ describe('who else can see any of it (C14)', () => {
     const snapshots = (await db.query<{ id: string }>('select snapshot_id::text as id from pilot.knowledge_ladder_snapshots where athlete_id = $1', [athlete])).rows.map((row) => row.id);
     expect(snapshots.length).toBeGreaterThan(0);
     return [
-      KEY, KEY_C, ...Object.values(LABELS), ...drafts, ...reports, ...snapshots, '"emerging"', '"pattern"', '"established"', MODEL.name, ...REAL.REGISTERED_CLIPS,
+      KEY, KEY_C, ...Object.values(LABELS), ...drafts, ...reports, ...snapshots, 'emerging', '"pattern"', 'established', MODEL.name, ...REAL.REGISTERED_CLIPS,
+      'behaviour_draft', 'BEHAVIOUR_DRAFT', 'behaviour_observation',
       ...(await db.query<{ hash: string }>('select clip_sha256 as hash from pilot.behaviour_observations_drafts where clip_sha256 is not null')).rows.map((row) => row.hash),
     ];
   };
@@ -729,8 +770,9 @@ describe('who else can see any of it (C14)', () => {
       const [fed, answer] = [await feed(ADMIN), await knowledge(ADMIN)];
       for (const each of [fed, answer]) {
         expect(each).toMatchObject({ status: 200, body: { ok: true, items: expect.any(Array) } });
-        // The drafts' audit copies carry their ids (audit.ts): what the parent's and the athlete's answers must not.
+        // The drafts' audit copies carry their ids and their kind (audit.ts): what the parent's and the athlete's answers must not.
         for (const id of [...control, ...youthDrafts]) expect(each.sent).toContain(id);
+        expect(each.sent).toContain('behaviour_draft');
       }
       expect(answer.body.ladder.items.map(({ athlete_id, behaviour_key }: Row) => `${athlete_id}/${behaviour_key}`).sort()).toEqual([`${ADULT}/${KEY}`, `${YOUTH}/${KEY_C}`]);
     } finally {
@@ -743,15 +785,13 @@ describe('who else can see any of it (C14)', () => {
     ['the adult athlete, about themselves', ATHLETE_LOGIN, ADULT, () => [...control, wrongDraft], () => tapsOf(control)],
   ] as [string, PilotPrincipal, string, () => string[], () => string[] | Promise<string[]>][])('%s: both projections answer 200 with none of it, and every staff route refuses (R1)', async (_name, who, athlete, drafts, reports) => {
     const secrets = await strings(athlete, drafts(), await reports());
-    process.env.PPBF_KNOWLEDGE_LADDER_READER_ENABLED = 'true';
-    try {
-      for (const answer of [await feed(who), await knowledge(who)]) {
-        expect(answer).toMatchObject({ status: 200, body: { ok: true, items: expect.any(Array) } });
-        expect(answer.body).not.toHaveProperty('ladder');
-        for (const secret of secrets) expect(answer.sent).not.toContain(secret);
-      }
-    } finally {
-      delete process.env.PPBF_KNOWLEDGE_LADDER_READER_ENABLED;
+    const answers = await projections(who);
+    // Exactly what they were sent before the first draft: nothing the chain wrote reaches them, redacted or not.
+    expect(answers.map((answer) => answer.body.items)).toEqual(unseen[who.accountId]);
+    for (const answer of answers) {
+      expect(answer).toMatchObject({ status: 200, body: { ok: true, items: expect.any(Array) } });
+      expect(answer.body).not.toHaveProperty('ladder');
+      for (const secret of secrets) expect(answer.sent).not.toContain(secret);
     }
     const [id] = control;
     for (const attempt of [
