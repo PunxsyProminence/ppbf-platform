@@ -162,7 +162,7 @@ export function sessionsSinceTier(input: {
       if (today.length > 1) {
         // One that runs on past midnight has not ended by this day's end, and is asked about on the next.
         const inOrder = today.filter((session) => gymDayOf(session.last) === day).sort((left, right) => left.last - right.last);
-        const reached = inOrder.find((session) => session.last < start && input.establishedAt(iso(session.last)));
+        const reached = inOrder.find((session) => input.establishedAt(iso(session.last)));
         // Every other session with a reading after that, one begun earlier and still under way included.
         if (reached) return sessions.filter((session) => session !== reached && session.last > reached.last).length;
       }
