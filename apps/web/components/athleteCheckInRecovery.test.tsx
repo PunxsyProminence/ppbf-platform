@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import AthleteCheckInPanel, { CHECK_IN_YESTERDAY_LINE, type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
-import { openMoreDetail, showShortQuestion, skipToAnswers } from '@/src/testing/checkInSteps';
+import { openMoreDetail, showShortQuestion, showSleep, skipToAnswers } from '@/src/testing/checkInSteps';
 
 // NUTRI-1 PR 2 (docs/current/NUTRI1_PLAN.md, sections 3 and 4.3): fatigue and
 // the hours set aside for sleep are behind "+ Add more detail", optional, sent
@@ -147,7 +147,7 @@ describe('the hours box keeps to the form\'s draft and day rules', () => {
         />,
       );
     });
-    expect(screen.queryAllByText(/of 4$/)).toHaveLength(0);
+    expect(screen.queryAllByText(/^\d of \d$/)).toHaveLength(0);
     expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(8.5);
     expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ sleepOpportunityHours: '8.5' }));
   });
@@ -158,7 +158,8 @@ describe('the hours box keeps to the form\'s draft and day rules', () => {
     await act(async () => {
       render(<AthleteCheckInPanel today={null} recent={[]} loading={false} loadError="" onSaved={() => undefined} readDraft={() => older} />);
     });
-    expect(screen.getByLabelText('How many hours did you sleep?')).toHaveValue(7);
+    expect(showSleep()).toHaveValue(7);
+    openMoreDetail();
     expect(screen.getByLabelText(OPPORTUNITY_LABEL)).toHaveValue(null);
   });
 

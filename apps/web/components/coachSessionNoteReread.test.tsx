@@ -15,6 +15,9 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
+import { openDrawersAsTheyAreDrawn } from '@/src/testing/openDrawers';
+
+openDrawersAsTheyAreDrawn();
 
 jest.mock('./CoachFloorFocus', () => ({ __esModule: true, default: () => null }));
 
@@ -87,7 +90,9 @@ async function renderAndPick(name: string): Promise<jest.Mock> {
   await screen.findAllByText(name);
   const row = screen.getAllByText(name)
     .map((element) => element.closest('button'))
-    .find((button): button is HTMLButtonElement => button !== null);
+    .filter((button): button is HTMLButtonElement => button !== null)
+    // The roster's row: a name's tag on the board, above it, only goes there.
+    .at(-1);
   if (!row) throw new Error(`No roster row for ${name}`);
   await act(async () => {
     fireEvent.click(row);

@@ -36,15 +36,15 @@ export type RoomLook = 'old' | 'new';
 export const LOOK_FOR_EVERYBODY = {
   house: 'new',
   drills: 'new',
-  coachHome: 'old',
-  classTimer: 'old',
-  athleteCorner: 'old',
-  checkIn: 'old',
-  familyHome: 'old',
+  coachHome: 'new',
+  classTimer: 'new',
+  athleteCorner: 'new',
+  checkIn: 'new',
+  familyHome: 'new',
   frontWindow: 'new',
-  signIn: 'old',
-  frontDesk: 'old',
-  safetyDesk: 'old',
+  signIn: 'new',
+  frontDesk: 'new',
+  safetyDesk: 'new',
   schedule: 'old',
 } as const satisfies Record<string, RoomLook>;
 export type LookRoom = keyof typeof LOOK_FOR_EVERYBODY;

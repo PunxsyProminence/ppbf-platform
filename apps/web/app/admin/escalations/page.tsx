@@ -21,6 +21,8 @@ import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
 import Link from 'next/link';
 import { CLEARANCE_BOARD_PAGE, DECISION_LOOP_PAGE, handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopArrival';
+import { useRoomLook } from '@/components/look/roomLook';
+import s from './SafetyDesk.module.css';
 import PainNoteReader, { painNoteEscalationTarget } from '@/components/PainNoteReader';
 
 type EscalationSeverity = 'low' | 'moderate' | 'high' | 'critical';
@@ -87,6 +89,9 @@ const STATUS_TABS: Array<{ value: EscalationStatus | 'all'; label: string }> = [
   { value: 'all', label: 'All' },
 ];
 
+const TILE = 'border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]';
+const TILE_FIGURE = 'mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]';
+
 function formatDate(value: string): string {
   return formatGymDateTimeShort(value) ?? value;
 }
@@ -134,6 +139,8 @@ type EscalationRecordRead = { kind: 'found'; item: SafetyEscalation } | { kind: 
 const fitsTab = (status: EscalationStatus, tab: EscalationStatus | 'all') => tab === 'all' || status === tab;
 
 export default function EscalationsPage() {
+  // The new look is a drawing (SafetyDesk.module.css): the same parts in the same order, laid out another way.
+  const desk = useRoomLook('safetyDesk') === 'new';
   const [role, setRole] = useState<string | null>(null);
   const [roleFetchFailed, setRoleFetchFailed] = useState(false);
   const [items, setItems] = useState<SafetyEscalation[] | null>(null);
@@ -512,7 +519,7 @@ export default function EscalationsPage() {
   return (
     <RoleSessionGate allowedRoles={['admin', 'coach']}>
       <main className="room room--clinic min-h-screen">
-        <div className="mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]">
+        <div className={desk ? s.desk : 'mx-auto w-full max-w-6xl px-[var(--s5)] py-[var(--s6)] lg:px-[var(--s6)]'}>
           {/* Room DNA (clinic): the room's own cabinetry under the masthead, its
               green banker's shade, and the blackletter reserved for the clinic
               masthead at display size only. The eyebrow states --brass-200
@@ -522,8 +529,8 @@ export default function EscalationsPage() {
           {/* Never nearer the edge than 73px: the shade is 89px and its pool of
               light 233px, centred, so 8% alone put the light past a phone's
               screen and widened the page (#1482 item 5). Unchanged above ~900px. */}
-          <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />
-          <header className="mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
+          {desk ? null : <i aria-hidden="true" className="lamp lamp--green right-[max(8%,73px)]" />}
+          <header className={desk ? s.top : 'mat-wood rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]'}>
             <p className="t-eyebrow text-[color:var(--brass-200)]">Safety</p>
             <h1
               className="t-gothic mt-[var(--s3)] text-[color:var(--bone-100)]"
@@ -576,26 +583,26 @@ export default function EscalationsPage() {
             {actionMessage ? <p className="t-body mt-[var(--s3)] font-semibold text-[color:var(--brass-300)]">{actionMessage}</p> : null}
           </header>
 
-          <section className="mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-4">
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
+          <section className={desk ? s.tally : 'mt-[var(--s5)] grid gap-[var(--s4)] md:grid-cols-4'}>
+            <article className={desk ? undefined : TILE}>
               <p className="t-eyebrow">Critical (this view)</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.critical}</p>
+              <p className={desk ? undefined : TILE_FIGURE}>{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.critical}</p>
             </article>
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
+            <article className={desk ? undefined : TILE}>
               <p className="t-eyebrow">High (this view)</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.high}</p>
+              <p className={desk ? undefined : TILE_FIGURE}>{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.high}</p>
             </article>
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
+            <article className={desk ? undefined : TILE}>
               <p className="t-eyebrow">Pain reports (this view)</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.pain}</p>
+              <p className={desk ? undefined : TILE_FIGURE}>{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.pain}</p>
             </article>
-            <article className="border border-[color:var(--hide-700)] bg-[var(--hide-900)] px-[var(--s4)] py-[var(--s4)]">
+            <article className={desk ? undefined : TILE}>
               <p className="t-eyebrow">Total (this view)</p>
-              <p className="mt-[var(--s3)] text-[length:var(--t-xl)] font-black text-[color:var(--bone-100)]">{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.total}</p>
+              <p className={desk ? undefined : TILE_FIGURE}>{isLoading ? '—' : listUnavailable ? 'Unavailable' : counts.total}</p>
             </article>
           </section>
 
-          <div className="mt-[var(--s5)] flex flex-wrap items-center gap-[var(--s3)]">
+          <div className={desk ? s.tabs : 'mt-[var(--s5)] flex flex-wrap items-center gap-[var(--s3)]'}>
             {STATUS_TABS.map((tab) => (
               <button
                 key={tab.value}
@@ -608,7 +615,8 @@ export default function EscalationsPage() {
                   setListStale(false);
                   setStatusFilter(tab.value);
                 }}
-                className={`btn ${statusFilter === tab.value ? '' : 'btn--ghost'}`}
+                aria-current={desk && statusFilter === tab.value ? 'true' : undefined}
+                className={desk ? s.tab : `btn ${statusFilter === tab.value ? '' : 'btn--ghost'}`}
               >
                 {tab.label}
               </button>
@@ -669,28 +677,30 @@ export default function EscalationsPage() {
                 </div>
               </div>
             ) : null}
-            <section className="mat-leather mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)]">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="t-eyebrow border-b border-[color:var(--hide-700)]">
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Severity</th>
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Source</th>
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Athlete</th>
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Reason</th>
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Filed</th>
-                    <th className="px-[var(--s4)] py-[var(--s3)]">Actions</th>
+            {/* In the new look the same table is a column of pinned sheets. Its roles are written out because a
+                browser drops them from a table that is not laid out as one. */}
+            <section className={desk ? undefined : 'mat-leather mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)]'}>
+              <table role="table" className={desk ? s.sheets : 'w-full text-left'}>
+                <thead role="rowgroup">
+                  <tr role="row" className="t-eyebrow border-b border-[color:var(--hide-700)]">
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Severity</th>
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Source</th>
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Athlete</th>
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Reason</th>
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Filed</th>
+                    <th role="columnheader" className="px-[var(--s4)] py-[var(--s3)]">Actions</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {items.map((item) => {
                     const badge = SEVERITY_BADGE[item.severity];
                     return (
-                      <tr key={item.escalation_id} className="border-b border-[color:var(--hide-800)] last:border-b-0 align-top">
-                        <td className="px-[var(--s4)] py-[var(--s3)]">
+                      <tr key={item.escalation_id} role="row" data-paper={desk ? true : undefined} className="border-b border-[color:var(--hide-800)] last:border-b-0 align-top">
+                        <td role="cell" data-what="Severity" className="px-[var(--s4)] py-[var(--s3)]">
                           <span className={`badge ${badge.rung}`}><i>{badge.glyph}</i>{severityText(item)}</span>
                         </td>
-                        <td className="t-body px-[var(--s4)] py-[var(--s3)]">{SOURCE_LABEL[item.source_type]}</td>
-                        <td className="t-body px-[var(--s4)] py-[var(--s3)]">
+                        <td role="cell" data-what="Source" className="t-body px-[var(--s4)] py-[var(--s3)]">{SOURCE_LABEL[item.source_type]}</td>
+                        <td role="cell" data-what="Athlete" className="t-body px-[var(--s4)] py-[var(--s3)]">
                           {athleteCell(item.athlete_id)}
                           {/* This athlete's records (app scrub CS-08), named by the
                               pages' own titles. Both pages admit exactly the
@@ -720,7 +730,7 @@ export default function EscalationsPage() {
                             </Link>
                           </span>
                         </td>
-                        <td className="t-body px-[var(--s4)] py-[var(--s3)] max-w-[40ch]">
+                        <td role="cell" data-what="Reason" className="t-body px-[var(--s4)] py-[var(--s3)] max-w-[40ch]">
                           {item.reason}
                           {/* DR-25 (Q12 A on #2139): a pain note's escalation opens its note here. */}
                           {(() => {
@@ -728,8 +738,8 @@ export default function EscalationsPage() {
                             return nearMissId ? <PainNoteReader nearMissId={nearMissId} /> : null;
                           })()}
                         </td>
-                        <td className="t-body px-[var(--s4)] py-[var(--s3)]">{formatDate(item.created_at)}</td>
-                        <td className="px-[var(--s4)] py-[var(--s3)]">
+                        <td role="cell" data-what="Filed" className="t-body px-[var(--s4)] py-[var(--s3)]">{formatDate(item.created_at)}</td>
+                        <td role="cell" data-what="Actions" className="px-[var(--s4)] py-[var(--s3)]">
                           {item.status === 'open' ? (
                             <div className="flex flex-col gap-[var(--s2)]">
                               {/* The armed second press, as on the coach home and the

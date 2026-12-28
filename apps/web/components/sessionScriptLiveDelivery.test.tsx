@@ -364,12 +364,14 @@ describe("the coach's console in look B", () => {
     expect(pain.getByText('Pain reports: not checked').previousSibling).toHaveTextContent(/^\?$/);
   });
 
-  it('sits in the frame with the kit scope on an ancestor, where the kit rules reach it', async () => {
+  it('in the old look, sits in the frame with the kit scope on an ancestor, where the kit rules reach it', async () => {
+    window.localStorage.setItem('ppbf.look', 'old');
     await renderLive(liveRun());
     const console_ = screen.getByRole('region', { name: 'Live session delivery' });
     expect(console_).toHaveClass('ge-frame');
     expect(console_).not.toHaveClass('ge-wallboard');
     expect(console_.parentElement?.closest('.ge-wallboard')).not.toBeNull();
+    window.localStorage.removeItem('ppbf.look');
   });
 });
 
