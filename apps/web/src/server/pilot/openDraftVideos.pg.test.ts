@@ -340,6 +340,7 @@ describe('the pose-draft routes, over the real server functions', () => {
         await list(COACH), await read(COACH, id), await make(ADMIN, spare),
         await act(COACH, id, { action: 'tap', chance: 1, polarity: 'occurrence' }),
         await act(COACH, id, { action: 'close', evenIfOneReader: true }),
+        await act(ADMIN, id, { action: 'withdraw' }),
       ]) expect([answer.status, answer.body]).toEqual([403, { error: 'Pose drafts are not open here.' }]);
     } finally {
       process.env.CONTAINER_APP_NAME = STAGING.CONTAINER_APP_NAME;
