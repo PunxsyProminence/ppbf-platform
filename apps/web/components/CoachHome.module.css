@@ -63,7 +63,7 @@
 .glass > small { font: 700 21px/1.2 var(--font-body); letter-spacing: .03em; color: #ffd58a; }
 
 /* The plate that starts it. */
-.start { display: grid; place-content: center; width: 100%; min-height: 84px; padding: 12px 40px; border: 0; background: linear-gradient(rgb(238 178 74 / .5), rgb(196 122 30 / .42)), #c98f35 url('/class-board/brass-plate-button.webp') center / 100% 100% no-repeat; box-shadow: 0 7px 12px rgb(0 0 0 / .6); font: 400 28px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; text-decoration: none; cursor: pointer; }
+.start { display: grid; place-content: center; width: 100%; min-height: 84px; padding: 12px 40px; border: 0; background: linear-gradient(rgb(244 188 88 / .6), rgb(214 146 52 / .55)), #c98f35 url('/class-board/brass-plate-button.webp') center / 100% 100% no-repeat; box-shadow: 0 7px 12px rgb(0 0 0 / .6); font: 400 28px/1.1 var(--head); letter-spacing: .02em; text-align: center; text-transform: uppercase; text-decoration: none; cursor: pointer; }
 .start.start { font-size: 28px; }
 .start.start, .start.start:hover { color: #1e1408; text-shadow: 0 1px 0 rgb(255 232 178 / .7); }
 .start:hover { filter: brightness(1.08); }
@@ -76,7 +76,7 @@
 .tag { cursor: pointer; position: relative; display: grid; margin-top: 28px; padding: 5px; border: 0; border-radius: 22px; font: inherit; text-align: center; box-shadow: 0 7px 9px rgb(0 0 0 / .6), inset 0 2px 1px rgb(255 255 255 / .35); }
 .tag[role] { cursor: default; }
 .tag::before { content: ''; position: absolute; left: calc(50% - 10px); top: -28px; width: 20px; height: 40px; border: 5px solid #a9a99f; border-radius: 10px; background: linear-gradient(#a9a99f, #a9a99f) center 6px / 0 0 no-repeat; box-shadow: 0 2px 3px rgb(0 0 0 / .8); }
-.here { background: linear-gradient(155deg, #edc268, #c98f35 40%, #a86f22 78%, #d6a146); color: #1e1408; }
+.here { background: linear-gradient(155deg, #edc268, #cf963c 40%, #b87d2c 78%, #d9a54c); color: #1e1408; }
 .out { background: linear-gradient(155deg, #3d362d, #241d16 55%, #2f281f); color: #fff4d9; }
 .out::before { border-color: #67645a; }
 .face { display: grid; align-content: center; justify-items: center; gap: 4px; min-height: 104px; padding: 14px 6px 8px; border: 2px solid rgb(30 20 8 / .5); border-radius: 18px; }
