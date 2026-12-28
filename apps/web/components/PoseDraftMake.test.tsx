@@ -256,8 +256,9 @@ describe('answers', () => {
     fireEvent.click(makeButton());
     await screen.findByText(/^It is not known whether the draft was made/);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 100)); });
-    expect(JSON.stringify(writes.mock.calls)).not.toContain('RUN-FILE-CONTENT');
+    const written = JSON.stringify(writes.mock.calls);
     writes.mockRestore();
+    expect(written).not.toContain('RUN-FILE-CONTENT');
     expect(document.body.innerHTML).not.toContain('RUN-FILE-CONTENT');
     for (const store of [window.sessionStorage, window.localStorage]) {
       for (let i = 0; i < store.length; i += 1) expect(String(store.getItem(store.key(i)!))).not.toContain('RUN-FILE-CONTENT');
