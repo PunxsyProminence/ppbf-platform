@@ -85,6 +85,10 @@ test.describe('Public homepage', () => {
         for (let node: Element | null = el; node; node = node.parentElement) {
           const cs = getComputedStyle(node);
           if (cs.backgroundImage !== 'none') return null;
+          // Paper with torn edges is drawn by the element's own ::before, laid over the whole of it: a picture too.
+          const sheet = getComputedStyle(node, '::before');
+          if (sheet.content !== 'none' && sheet.position === 'absolute' && sheet.backgroundImage !== 'none'
+            && [sheet.top, sheet.right, sheet.bottom, sheet.left].every((side) => side === '0px')) return null;
           // Parse the alpha rather than splitting on commas. `rgba(0, 0, 0,
           // 0.043)`.split(',')[3] is " 0.043)" — the closing paren rides along
           // and Number() gives NaN, so neither the ===1 nor the >0 branch fires
