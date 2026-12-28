@@ -356,6 +356,8 @@ describe('a lesson outside what was tested is looked at, blocked by name and clo
     // Day 40 by a coach in no pair: it adds no point, and the week from day 38 has three sessions.
     const third = session(40, 0, { observer_account_id: 'coach-c' }).filter((_row, index) => index % 2 === 0);
     expect(outside({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...third] })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
+    // Nor does a wrong date on one of its readings take that session out of the week.
+    expect(outside({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...third, { ...third[0], observation_id: 'stray', episode_id: 'stray', observed_at: at(-10) }] })).toContain('CODED_MORE_OFTEN_THAN_TESTED');
     // Before the lesson as well as after it, a session left out of the baseline too.
     expect(outside({ gymReadings: [...PAIR, ...FAULTS, ...session(5, 6), ...CLEAR] })).toEqual(['CODED_MORE_OFTEN_THAN_TESTED']);
     const across = session(-53, 6, { session_key: 'across' }, plus(at(-53, '00:00:00'), -3)).map((row) => ({ ...row, observation_id: `across-${row.observation_id}`, episode_id: `across-${row.episode_id}` }));

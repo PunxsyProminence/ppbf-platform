@@ -85,6 +85,13 @@ describe('the baseline window', () => {
     expect(inWindow([...on(98), ...session('at-start', start)], start)).toEqual(['day-98']);
   });
 
+  test('it is counted from the session that ends last, whatever wrong date one of its readings has', () => {
+    const readings = on(12, 13, 16, 60, 97, 100);
+    const whole = lessonBaselineWindow(readings, at(103))!;
+    expect(whole.baselineFrom).toBe(at(16, '00:00:00'));
+    for (const stray of [-200, 14, 90]) expect(lessonBaselineWindow([...readings, ...session('day-100', at(stray))], at(103))!.baselineFrom).toBe(whole.baselineFrom);
+  });
+
   test('a session past midnight is of the day it began', () => {
     const readings = [...on(16), ...session('last', at(100, '23:50:00'), at(101, '00:20:00'))];
     expect(inWindow(readings, at(101))).toEqual(['day-16', 'last']);
@@ -299,6 +306,11 @@ describe('sessions since the tier was first reached', () => {
     expect(since(readings, never, dayEnd(60))).toBe(3);
     // One wholly before is not, nor is the one that reached it.
     expect(since([...on(50), ...readings], never, dayEnd(60))).toBe(3);
+    // Nothing was coded on the day it was reached, or on the day before: a stray reading there makes no later session the one.
+    const none = on(50, 63, 67, 70);
+    for (const stray of [59, 60, 61]) expect(since([...none, ...session('day-67', at(stray))], never, dayEnd(60))).toBe(3);
+    // One still going at midnight has readings after the day, so it is after it.
+    expect(since([...session('past', at(60, '23:50:00'), at(61, '00:20:00')), ...on(63)], never, dayEnd(60))).toBe(2);
     // Two that overlap and are both over by the day before it is reached are neither of them after it.
     const overlap = [...session('long', at(59, '10:00:00'), at(59, '12:00:00')), ...session('short', at(59, '10:30:00'), at(59, '11:00:00'))];
     expect(since([...overlap, ...on(63)], never, dayEnd(60))).toBe(1);
@@ -341,8 +353,16 @@ describe('sessions in a week', () => {
     // Both ends are in.
     const single = (day: number) => session(`day-${day}`, at(day));
     expect(busiestWeek([...single(0), ...single(3), ...single(6)], at(0), at(6))).toBe(3);
-    // One past midnight is of the day it began.
-    expect(busiestWeek([...session('past', at(0, '23:50:00'), at(1, '00:20:00')), ...on(4, 7)], at(0, '00:00:00'), dayEnd(60))).toBe(2);
+  });
+
+  test('a session is in every week it has a reading in, so one wrong date takes it out of none', () => {
+    const busy = (...readings: CodedReading[][]) => busiestWeek(readings.flat(), at(-60), dayEnd(60));
+    expect(busy(on(38, 40, 42))).toBe(3);
+    for (const stray of [-50, 10, 37, 39, 55]) expect(busy(on(38, 40, 42), session('day-40', at(stray)))).toBe(3);
+    // One past midnight is in the weeks of both its days, and is one session in a week with both.
+    const past = session('past', at(0, '23:50:00'), at(1, '00:20:00'));
+    expect(busy(past, on(4, 7))).toBe(3);
+    expect(busy(past, on(4, 8))).toBe(2);
   });
 });
 

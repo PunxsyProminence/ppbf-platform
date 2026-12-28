@@ -312,7 +312,7 @@ I ran this set through `convertLessonBarWith` in a throwaway test: it converts w
 | is the 84th day in | yes: a session exactly 84 gym days before the last one is in the baseline, as it was in the runs (`current` in `research/sim/ppbf_sim/lesson_series.py`) |
 | which look | the end of the first gym day by which 5 session points after the lesson count, on that day's own verdicts. A later change in who counts does not move it. More than 10 by then abstains |
 | "3 or more times a week" | 3 or more sessions with any coded reading, counting or not, in any 7 gym days in a row, from the baseline's start to the look |
-| "first reached" | the earlier of what today's record gives, asked at each gym day's end and, on a day with several sessions, at the end of each; and the day the first saved `established` snapshot was evidence for. The session that reached it is not counted: 8 after it pass, 9 abstain. A first reach that cannot be shown abstains |
+| "first reached" | the earlier of what today's record gives, asked at each gym day's end and, on a day with several sessions, at the end of each; and the day the first saved `established` snapshot was evidence for. The session that reached it is not counted: 8 after it pass, 9 abstain. Known only by the day, one session that ended that day is taken as the one, and any with a reading on a later day is after it. A first reach that cannot be shown abstains |
 | the shortest baseline | 9 session points, the fewest in the runs the values were chosen and confirmed on. Fewer came up only in the sensitivity run at one session a week |
 
 The cost of the weekly rule: one extra session in one week turns a lesson away.
