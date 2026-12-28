@@ -391,7 +391,8 @@ describe('answering', () => {
   });
 
   test('R3149-C03 a re-read that is refused takes the panel and its video away (passes unchanged: the panel closes on a refused read)', async () => {
-    patchAnswer = () => reply({ ok: false, error: 'You may not tap this draft.' }, 403);
+    // A refusal the tap check leaves alone, so only the refused re-read can take the video.
+    patchAnswer = () => reply({ ok: false, error: 'Whoever made a draft of this clip is no longer on file, so it takes no more taps. It can still be closed.' }, 409);
     mount();
     await openAndLoad();
     draftRead.d1 = () => reply({ ok: false, error: 'That draft is not in this gym.' }, 404);
