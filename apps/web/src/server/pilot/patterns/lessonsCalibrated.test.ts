@@ -169,6 +169,9 @@ describe('improvement in the trained setting, before transfer', () => {
     const only = AFTER.filter((each) => !mitts(each) || each.observationId === 'd6-0');
     expect(evaluate({ postObservations: only }).blockers).toEqual([]);
     expect(evaluate({ postObservations: only, calibration: verdictsOf([...BEFORE, ...only], ['d6-0']) }).blockers).toEqual(blocked);
+    // Nor are the baseline's faults there, when nobody who counts saw them.
+    const seen = BEFORE.filter(mitts).map((each) => each.observationId);
+    expect(evaluate({ calibration: verdictsOf([...BEFORE, ...AFTER], seen) }).blockers).toEqual(blocked);
   });
 
   test('a smaller share is enough, an equal one is not', () => {
