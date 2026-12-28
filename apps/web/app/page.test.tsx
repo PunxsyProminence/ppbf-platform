@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import type { PublicGearProduct } from '@/src/server/pilot/gearCatalog';
 import HomePage, { generateMetadata } from './page';
 import RootLayout, { generateMetadata as generateRootMetadata } from './layout';
 import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
@@ -17,9 +18,13 @@ jest.mock('@/components/ThemeProvider', () => ({ ThemeProvider: ({ children }: {
 jest.mock('@/src/server/pilot/organizationProfileStore', () => ({
   getOperatingOrganizationProfile: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
   getOperatingOrganizationProfileOrNull: async () => jest.requireActual('@/src/testing/organizationProfileFixtures').PPBF_PROFILE,
+  OPERATING_ORGANIZATION_ID: 'punxsy_prominence',
   // The real module loads pg, which jsdom cannot; the layout only needs the class to compare with.
   OrganizationProfileUnavailableError: class OrganizationProfileUnavailableError extends Error {},
 }));
+// What the gym has on public sale. Empty, as in production today, unless a test fills it.
+let mockGear: PublicGearProduct[] = [];
+jest.mock('@/src/server/pilot/homepageGear', () => ({ getHomepageGear: async () => mockGear }));
 
 async function renderPage() {
   const { container } = render(await HomePage());
@@ -324,4 +329,60 @@ test('the footer links the Equipment Store', async () => {
   const { container } = await renderPage();
   const link = [...container.querySelectorAll('footer a')].find((a) => a.textContent === 'Equipment Store');
   expect(link?.getAttribute('href')).toBe('/store');
+});
+
+// Jason, 2026-12-28: "lets get the store set up for the home page for the app".
+describe('the Equipment Store section', () => {
+  const item = (overrides: Partial<PublicGearProduct> = {}): PublicGearProduct => ({
+    product_id: 'wraps',
+    name: 'Hand wraps',
+    brand: 'Example Brand',
+    description: '',
+    category: 'Wraps',
+    retail_price_cents: 1205,
+    availability: 'in_stock',
+    checkout_url: 'https://checkout.example/wraps',
+    ...overrides,
+  });
+  const shopText = (container: HTMLElement) => (container.querySelector('#shop')?.textContent ?? '').replace(/\s+/g, ' ');
+
+  afterEach(() => {
+    mockGear = [];
+  });
+
+  test('is not on the page while nothing is for sale', async () => {
+    const { container } = await renderPage();
+    expect(container.querySelector('#shop')).toBeNull();
+  });
+
+  test('shows each item with its price, and Buy opens the hosted checkout', async () => {
+    mockGear = [item()];
+    const { container } = await renderPage();
+    expect(shopText(container)).toContain('Example Brand');
+    expect(shopText(container)).toContain('Hand wraps');
+    expect(shopText(container)).toContain('$12.05');
+    expect(shopText(container)).toContain('In stock');
+    const buy = container.querySelector('#shop a[target="_blank"]') as HTMLAnchorElement;
+    expect(buy.textContent).toBe('Buy');
+    expect(buy.getAttribute('aria-label')).toBe('Buy Hand wraps');
+    expect(buy.getAttribute('href')).toBe('https://checkout.example/wraps');
+    expect(buy.getAttribute('rel')).toBe('noopener noreferrer');
+    // It links out. It never takes a card, a name or an address.
+    expect(container.querySelectorAll('#shop form, #shop input, #shop button')).toHaveLength(0);
+  });
+
+  test('an item with no checkout says so, and has no Buy', async () => {
+    mockGear = [item({ checkout_url: '' })];
+    const { container } = await renderPage();
+    expect(shopText(container)).toContain('Not sold online. Ask at the gym.');
+    expect(container.querySelector('#shop a[target="_blank"]')).toBeNull();
+  });
+
+  test('shows six and links the rest in this gym’s store', async () => {
+    mockGear = Array.from({ length: 7 }, (_, i) => item({ product_id: `p${i}`, name: `Item ${i}` }));
+    const { container } = await renderPage();
+    expect(container.querySelectorAll('#shop li')).toHaveLength(6);
+    const all = [...container.querySelectorAll('#shop a')].find((a) => a.textContent === 'See all 7 items');
+    expect(all?.getAttribute('href')).toBe('/store/punxsy_prominence');
+  });
 });

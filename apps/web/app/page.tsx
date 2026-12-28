@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import DonationQr from "@/components/DonationQr";
+import HomeShopSection from "@/components/HomeShopSection";
 import PhotoSlot from "@/components/PhotoSlot";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
 import PublicInterestForm from "@/components/PublicInterestForm";
 import { programInterestLabels } from "@/components/publicInterestOptions";
 import { gymPhotoSlotsFor } from "@/src/shared/gymPhotos";
-import { getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
+import { getHomepageGear } from "@/src/server/pilot/homepageGear";
+import { OPERATING_ORGANIZATION_ID, getOperatingOrganizationProfile } from "@/src/server/pilot/organizationProfileStore";
 import { physicalAddressLine, type OrganizationProfile } from "@/src/shared/organizationProfile";
 
 /* The registry facts, stated once -- in the gym's stored profile
@@ -223,7 +225,8 @@ const faqItemsFor = (org: OrganizationProfile) => [
 ];
 
 export default async function HomePage() {
-  const org = await getOperatingOrganizationProfile();
+  // Side by side, so the shop adds no wait of its own. It never throws (homepageGear.ts).
+  const [org, gear] = await Promise.all([getOperatingOrganizationProfile(), getHomepageGear()]);
   const physicalAddress = physicalAddressLine(org);
   const domainStatement = `${org.domain} is the official website and application of ${org.legalName}.`;
   const structuredData = structuredDataFor(org);
@@ -474,6 +477,16 @@ export default async function HomePage() {
             ))}
           </div>
         </section>
+
+        {/* The shop, only while something is for sale. */}
+        {gear.length > 0 ? (
+          <>
+            <div className="flex justify-center">
+              <div className="rope w-[var(--s8)]" />
+            </div>
+            <HomeShopSection products={gear} organizationId={OPERATING_ORGANIZATION_ID} />
+          </>
+        ) : null}
 
         {/* Get in touch: the interest form moved from /public. */}
         <div className="flex justify-center">
