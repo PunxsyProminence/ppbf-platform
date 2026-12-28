@@ -106,3 +106,19 @@ test('meets nobody with a door that cannot open for them', async () => {
   expect(screen.getByPlaceholderText('account-001')).toBeTruthy();
   expect(screen.getByPlaceholderText('you@example.com')).toBeTruthy();
 });
+
+/* What stands round the panel goes with the look the panel wears, and what
+   everybody sees is the switch in components/look/looks.ts. */
+test.each([
+  ['old', 'old'],
+  ['try', 'new'],
+  [null, 'old'],
+])('a device that asked for %s gets the %s drawing', async (asked, drawn) => {
+  if (asked) window.localStorage.setItem('ppbf.look', asked);
+  await renderPage(async () => jsonResponse({ ok: true, announcements: [] }));
+  window.localStorage.clear();
+
+  expect(document.querySelectorAll('main')).toHaveLength(1);
+  expect(Boolean(document.querySelector('main.ge-bell'))).toBe(drawn === 'old');
+  expect(Boolean(document.querySelector('main .lockers'))).toBe(drawn === 'new');
+});
