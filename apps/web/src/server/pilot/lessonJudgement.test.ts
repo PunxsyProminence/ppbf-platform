@@ -176,7 +176,7 @@ describe('whose readings count', () => {
     expect(counting.has('third')).toBe(false);
     // A model reads it the other way: the two coaches still count by themselves, and the attempt is held.
     watches.mockClear();
-    const model = { ...third, observation_id: 'model', observer_account_id: null, interpretation: 'model_inferred' as const };
+    const model = { ...third, observation_id: 'model', observer_account_id: null, interpretation:  as const };
     looked({ gymReadings: [...PAIR, ...FAULTS, ...CLEAR, ...later, model], reviewPoint: dayEnd(53) });
     expect(later.filter((row) => watches.mock.calls[0][0].counting.get('lesson-1')!.has(row.observation_id)).map((row) => row.episode_id)).not.toContain(later[0].episode_id);
   });
