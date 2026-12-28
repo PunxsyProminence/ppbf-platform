@@ -1,34 +1,52 @@
-// A REBUILT ROOM'S STYLESHEET STAYS IN ITS OWN ROOM. It restyles classes the
-// whole app wears (.btn, .input, .mat-leather), so a rule that lost its room
-// would repaint every page; and it is outside the design system, so the design
-// system's own guards never read it.
+// A ROOM'S STYLESHEET STAYS IN ITS OWN ROOM. Every `.module.css` in the app is a
+// room of the new look, and is found here by itself: a new one needs no line in
+// this test. Two kinds:
 //
-// Every file that draws a <Room> is found here by itself, with its sheets: a new
-// room needs no line in this test.
+// - a room built on the house look (app/house-look.css) draws only what is its
+//   own, and leaves the shared parts (.btn, .badge, .alert ...) to that sheet;
+// - the drill cabinet came first. It stands alone and restyles those parts, which
+//   the whole app wears, so a rule of its that lost its room would repaint every
+//   page.
+//
+// The design system's own guards read neither.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const WEB = path.join(__dirname, '../..');
-const KIT = 'components/look/Room.module.css';
-const read = (file: string) => readFileSync(path.join(WEB, file), 'utf8');
-
-/** The files that draw a room, and the sheets each brings. */
-const rooms = ['app', 'components', 'src']
+const STANDS_ALONE = 'app/coach/drills/DrillCabinet.module.css';
+const sheets = ['app', 'components', 'src', 'lib']
   .flatMap((top) => (readdirSync(path.join(WEB, top), { recursive: true }) as string[]).map((file) => path.join(top, file)))
-  .filter((file) => /(?<!\.test)\.tsx$/.test(file))
-  .map((file) => ({ file, source: read(file) }))
-  .filter(({ source }) => /<Room[\s>]/.test(source) && /from '[^']*look\/Room'/.test(source))
-  .map(({ file, source }) => ({
-    file,
-    source,
-    sheets: [...source.matchAll(/from '([^']+\.module\.css)'/g)]
-      .map(([, one]) => (one.startsWith('@/') ? one.slice(2) : path.join(path.dirname(file), one)))
-      .filter((one) => one !== KIT),
-  }));
-const sheets = [...new Set([KIT, ...rooms.flatMap((room) => room.sheets)])];
+  .filter((file) => file.endsWith('.module.css'));
 
-const rulesOf = (sheet: string) => read(sheet).replace(/\/\*[\s\S]*?\*\//g, '');
+const read = (sheet: string) => readFileSync(path.join(WEB, sheet), 'utf8');
+
+interface Rule { readonly on: string; readonly says: string }
+/** Every rule of a sheet, the ones inside @media, @container and @supports included. Not fonts, and not the steps of an animation. */
+function rulesOf(css: string): Rule[] {
+  const rules: Rule[] = [];
+  const walk = (text: string) => {
+    let depth = 0; let start = 0; let open = 0;
+    [...text].forEach((character, i) => {
+      if (character === ';' && depth === 0) start = i + 1;
+      if (character === '{') { if (depth === 0) open = i; depth += 1; }
+      if (character !== '}') return;
+      depth -= 1;
+      if (depth > 0) return;
+      const on = text.slice(start, open).trim();
+      const inside = text.slice(open + 1, i);
+      if (/^@(media|container|supports|layer)\b/.test(on)) walk(inside);
+      else if (!on.startsWith('@')) {
+        rules.push({ on, says: inside.replace(/[^;{}]*\{[^{}]*\}/g, '') });
+        // A rule written inside another starts at that one's class.
+        for (const [, nested, says] of inside.matchAll(/([^;{}]*)\{([^{}]*)\}/g)) rules.push({ on: nested.trim().startsWith('@') ? on : `${on} ${nested.trim()}`, says });
+      }
+      start = i + 1;
+    });
+  };
+  walk(css.replace(/\/\*[\s\S]*?\*\//g, ''));
+  return rules;
+}
 /** One selector per comma that is not inside brackets. */
 function split(list: string): string[] {
   let depth = 0;
@@ -36,65 +54,75 @@ function split(list: string): string[] {
     depth += character === '(' ? 1 : character === ')' ? -1 : 0;
     if (character === ',' && depth === 0) return [...parts, ''];
     return [...parts.slice(0, -1), parts[parts.length - 1] + character];
-  }, ['']);
+  }, ['']).map((one) => one.trim());
 }
-/** Every selector, the ones inside a media query included. */
-const selectorsOf = (css: string) => [...css.replace(/@media[^{]+\{/g, '').replace(/@font-face\s*\{[^}]*\}/g, '').matchAll(/([^{}]+)\{/g)]
-  .flatMap(([, list]) => split(list)).map((one) => one.trim()).filter(Boolean);
 
-it('finds the rooms', () => {
-  expect(rooms.map((room) => room.file)).toContain('app/coach/drills/DrillCabinet.tsx');
-  expect(sheets).toContain('app/coach/drills/DrillCabinet.module.css');
-  // The reader below reads all of a sheet, not its first rule.
-  expect(sheets.flatMap((one) => selectorsOf(rulesOf(one))).length).toBeGreaterThan(80);
-});
-
-it.each(rooms)('$file has a sheet of its own, and a way back', ({ source, sheets: own }) => {
-  expect(own.length).toBeGreaterThan(0);
-  expect(source).toMatch(/<WayBack[\s/]/);
-});
-
-describe.each(sheets)('%s', (sheet) => {
-  const css = rulesOf(sheet);
-
-  it('starts every rule at a class of its own, so none reaches another page or the old look', () => {
-    const selectors = selectorsOf(css);
-    expect(selectors.length).toBeGreaterThan(0);
-    expect(selectors.filter((one) => !/^\.[a-z]/.test(one))).toEqual([]);
-  });
-
-  it('takes no setting by accident from the look every page wears', () => {
-    // A setting with a fallback is one a room may leave out. Under a name house-look.css sets, it would never fall back: the wall once lost its shade that way.
-    const optional = [...css.matchAll(/var\((--[\w-]+)\s*,/g)].map(([, name]) => name);
-    const house = rulesOf('app/house-look.css');
-    expect(optional.filter((name) => new RegExp(`${name}\\s*:`).test(house))).toEqual([]);
-  });
-
-  it('leaves the medical-stop mark alone', () => {
-    expect(css).not.toMatch(/--locked|\.stamp|card-restricted/);
-  });
-
+/** What is wrong with a sheet, in words. */
+function faults(sheet: string, css: string): string[] {
+  const rules = rulesOf(css);
+  const found: string[] = [];
+  const say = (what: string, rule: Rule) => found.push(`${what}: ${rule.on}`);
   // The gym-floor sizes. A room used only at a desk says A DESK ROOM in its sheet, and may go down to these.
-  const atADesk = read(sheet).includes('A DESK ROOM');
-  const [type, tap] = atADesk ? [16, 44] : [19.1, 55];
+  const [type, tap, tooSmall] = css.includes('A DESK ROOM') ? [16, 44, /var\(--t-xs\)/] : [19.1, 55, /var\(--t-(?:xs|sm)\)/];
+  for (const rule of rules) {
+    if (split(rule.on).some((one) => !/^\.[a-zA-Z]/.test(one))) say('reaches past its own room', rule);
+    if (sheet !== STANDS_ALONE && /:global/.test(rule.on)) say('restyles a shared part', rule);
+    if (/--locked|\.stamp|card-restricted/.test(rule.on + rule.says)) say('touches the medical-stop mark', rule);
+    const sizes = [...rule.says.matchAll(/(?:font-size:|(?<![-\w])font:[^;]*?)\s*(?:(?:clamp|max|min)\()?(\d*\.?\d+)(px|r?em)/g)];
+    if (sizes.some(([, size, unit]) => Number(size) * (unit === 'px' ? 1 : 16) < type)) say(`sets type under ${type}px`, rule);
+    if (/(?:font-size|(?<![-\w])font):/.test(rule.says) && tooSmall.test(rule.says)) say('sets type in a size too small for the floor', rule);
+    if ([...rule.says.matchAll(/min-height:\s*(\d+)px/g)].some(([, px]) => Number(px) < tap)) say(`sets a control under ${tap}px`, rule);
+    if (/(?<![-\w])font:(?!\s*inherit\s*(?:;|$))[^;]*\binherit\b/.test(rule.says)) say('writes a font a browser drops whole', rule);
+  }
+  // An address from the root is a picture the app already serves.
+  const art = [...new Set([...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)].map(([, one]) => one).filter((one) => !/^(?:data:|#)/.test(one)))]
+    .map((one) => path.join(WEB, one.startsWith('/') ? 'public' : path.dirname(sheet), one));
+  found.push(...art.filter((one) => !existsSync(one)).map((one) => `points at nothing: ${path.relative(WEB, one)}`));
+  const weight = art.filter((one) => existsSync(one)).reduce((bytes, one) => bytes + statSync(one).size, 0);
+  if (weight > 120_000) found.push(`too heavy for the gym's connection: ${weight} bytes of pictures and fonts`);
+  return found;
+}
 
-  it(`sets no type under ${type}px, and no control under ${tap}px`, () => {
-    const sizes = [...css.matchAll(/(?:font-size:|font:[^;]*?)\s*(?:clamp\()?(\d+(?:\.\d+)?)px/g)].map(([, px]) => Number(px));
-    expect(sizes.length).toBeGreaterThan(0);
-    expect(sizes.filter((px) => px < type)).toEqual([]);
-    const heights = [...css.matchAll(/min-height:\s*(\d+)px/g)].map(([, px]) => Number(px));
-    expect(heights.filter((px) => px < tap)).toEqual([]);
+it('finds the sheets, and reads all of one', () => {
+  expect(sheets).toContain(STANDS_ALONE);
+  expect(rulesOf(read(STANDS_ALONE)).length).toBeGreaterThan(80);
+});
+
+it.each(sheets)('%s stays in its room', (sheet) => {
+  expect(faults(sheet, read(sheet))).toEqual([]);
+});
+
+describe('what it lets by, and what it stops', () => {
+  const inARoom = (css: string) => faults('components/look/Any.module.css', css);
+
+  it.each([
+    ['an animation', '@keyframes swing { from { rotate: -2deg; } 50% { rotate: 2deg; } }\n.bag { animation: swing 2s; }'],
+    ['a container and a feature query', '@container (min-width: 600px) { .face { width: 50%; } }\n@supports (display: grid) { .face { display: grid; } }'],
+    ['sizes by name only', '.word { font-size: var(--t-md); }'],
+    ['a rule inside a rule', '.face { color: red; &:hover { color: blue; } .hand { width: 4px; } }'],
+    ['a class with a capital', '.Face, .face > b { font: 400 22px/1 var(--head); }'],
+    ['small type in a room that says it is a desk', '/* A DESK ROOM */ .row { font-size: 16px; min-height: 44px; }'],
+    ['a picture written into the sheet', ".face { background: url('data:image/svg+xml,%3Csvg/%3E'); }"],
+  ])('lets by %s', (_what, css) => {
+    expect(inARoom(css)).toEqual([]);
   });
 
-  it('writes no font shorthand a browser would drop whole', () => {
-    expect(css.match(/font:[^;{}]*\binherit\b/g)?.filter((one) => one.trim() !== 'font: inherit') ?? []).toEqual([]);
-  });
-
-  it('points only at files that are here, and light enough for the gym\'s connection', () => {
-    // An address from the root is a picture the app already serves.
-    const at = (one: string) => path.join(WEB, one.startsWith('/') ? 'public' : path.dirname(sheet), one);
-    const art = [...new Set([...css.matchAll(/url\('([^']+)'\)/g)].map(([, one]) => at(one)))];
-    expect(art.filter((one) => !existsSync(one))).toEqual([]);
-    expect(art.reduce((bytes, one) => bytes + statSync(one).size, 0)).toBeLessThan(120_000);
+  it.each([
+    ['reaches past its own room', 'button { color: red; }'],
+    ['reaches past its own room', '.face, :global(.btn) { color: red; }'],
+    ['reaches past its own room', '@media (max-width: 700px) { main { padding: 0; } }'],
+    ['restyles a shared part', '.room :global(.btn) { background: red; }'],
+    ['touches the medical-stop mark', '.face { color: var(--locked); }'],
+    ['sets type under', '.face { font-size: 14px; }'],
+    ['sets type under', '.face { font-size: .7rem; }'],
+    ['sets type under', '.face { font: 400 clamp(12px, 2vw, 30px)/1 var(--head); }'],
+    ['sets type in a size too small', '.face { font-size: var(--t-xs); }'],
+    ['sets a control under', '.face { min-height: 40px; }'],
+    ['writes a font a browser drops whole', '.face { font: 400 22px/1 inherit; }'],
+    ['points at nothing', ".face { background: url('./art/gone.webp'); }"],
+    ['points at nothing', '.face { background: url(./art/gone.webp); }'],
+    ['too heavy', ".face { background: url('/look/wall-cork.webp'), url('/look/wall-matblue.webp'); }"],
+  ])('%s: %s', (what, css) => {
+    expect(inARoom(css).join('\n')).toContain(what);
   });
 });

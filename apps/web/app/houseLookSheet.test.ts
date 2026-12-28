@@ -42,12 +42,6 @@ it('keeps every rule behind the switch, off the gym TV and the print sheets', ()
   expect(switches.every((one) => blocks(one.inside.replace(/^[^{}]*;(?=[^;{}]*\{)/, '')).length > 20)).toBe(true);
 });
 
-it('shows its way back on a page it draws, and not in a rebuilt room, which has its own', () => {
-  const [walls, pages] = switches.map((one) => one.inside);
-  expect(pages).toMatch(/\.house-look-back \{ display: flex; \}/);
-  expect(walls.match(/\.house-look-back \{[^}]*display:/)).toBeNull();
-});
-
 /** Every rule of the sheet: its selector, and what it says. */
 const rules = [...sheet.matchAll(/([^{};]+)\{([^{}]*)\}/g)].map(([, on, says]) => ({ on: on.trim(), says }));
 /** A selector without what it leaves out. */
@@ -56,15 +50,15 @@ const says = (on: string) => rules.filter((rule) => rule.on === on).map((rule) =
 
 it('keeps the medical stop in its own red, and that red for nothing else', () => {
   // It was once a cream tag like any other: the words were there, and it looked like the button under it.
-  expect(says('.badge--locked:not(.cb *)')).toMatch(/background: var\(--locked\); color: #fff8e6;/);
+  expect(says('.badge--locked:not(:is(.cb, [data-own]) *)')).toMatch(/background: var\(--locked\); color: #fff8e6;/);
   expect(says('.alert--critical')).toContain('border-color: var(--locked)');
   expect(rules.filter((rule) => rule.says.includes('--locked') || rule.on.includes('--locked')).map((rule) => rule.on)).toEqual([
-    '.badge--locked:not(.cb *)', '.alert--critical', '.alert--critical .alert-icon',
+    '.badge--locked:not(:is(.cb, [data-own]) *)', '.alert--critical', '.alert--critical .alert-icon',
   ]);
   // Every rule that colours a badge, in order: a heavier or a later one would take the stop's red away.
   expect(rules.filter((rule) => /\.badge(?![\w-]* \*)/.test(bare(rule.on)) && /(?:^|\s)(?:background|color):/.test(rule.says)).map((rule) => rule.on)).toEqual([
-    ':is(.badge, .plaque):not(.cb *)', ':is(.badge, .plaque):not(.cb *)::before', '.badge--locked:not(.cb *)', '.badge--restricted:not(.cb *)',
-    '.badge--cleared:not(.cb *)', '.badge--monitor:not(.cb *)', '.badge--filed:not(.cb *)',
+    ':is(.badge, .plaque):not(:is(.cb, [data-own]) *)', ':is(.badge, .plaque):not(:is(.cb, [data-own]) *)::before', '.badge--locked:not(:is(.cb, [data-own]) *)', '.badge--restricted:not(:is(.cb, [data-own]) *)',
+    '.badge--cleared:not(:is(.cb, [data-own]) *)', '.badge--monitor:not(:is(.cb, [data-own]) *)', '.badge--filed:not(:is(.cb, [data-own]) *)',
   ]);
   expect(sheet).not.toMatch(/!important|[\s{;]--locked(-ink|-deep)?:/);
 });
@@ -74,7 +68,7 @@ it('gives every kind and state of a button the same weight, so the last word is 
   const buttons = rules.filter((rule) => bare(rule.on).includes('.btn') && /(?:^|\s)background:/.test(rule.says));
   expect(buttons.length).toBeGreaterThan(5);
   expect(buttons.filter((rule) => !rule.on.startsWith('[data-room][data-room]')).map((rule) => rule.on)).toEqual([]);
-  const order = ['.btn--ghost, .btn--secondary, .btn--lever):not(.cb *) {', '.btn--danger:not(.cb *) {', "[aria-pressed='true'], [aria-current], [aria-selected='true']):not(.cb *) { background: #17100b", ":is(:disabled, [aria-disabled='true']):not(.cb *) {", "[aria-busy='true']:not(.cb *) {"].map((one) => sheet.indexOf(one));
+  const order = ['.btn--ghost, .btn--secondary, .btn--lever):not(:is(.cb, [data-own]) *) {', '.btn--danger:not(:is(.cb, [data-own]) *) {', "[aria-pressed='true'], [aria-current], [aria-selected='true']):not(:is(.cb, [data-own]) *) { background: #17100b", ":is(:disabled, [aria-disabled='true']):not(:is(.cb, [data-own]) *) {", "[aria-busy='true']:not(:is(.cb, [data-own]) *) {"].map((one) => sheet.indexOf(one));
   expect(order).not.toContain(-1);
   expect(order).toEqual([...order].sort((a, b) => a - b));
   // What is inside a button takes the button's colour, by a heavier rule than the one that colours words on paper.
@@ -83,13 +77,20 @@ it('gives every kind and state of a button the same weight, so the last word is 
   expect(rules.filter((rule) => rule.on.includes('.btn') && rule.on.endsWith('::after')).every((rule) => rule.on.includes("[aria-busy='true']"))).toBe(true);
 });
 
+it('leaves alone what a room draws itself, wherever it leaves the class board alone', () => {
+  const [, pages] = switches.map((one) => one.inside);
+  expect(pages.split(':is(.cb, [data-own]) *').length).toBeGreaterThan(30);
+  // Off by one of these, and a room could draw everything of its own but that.
+  expect(pages).not.toMatch(/\.cb \*/);
+});
+
 it('puts paper\'s inks wherever it puts paper', () => {
   const inks = rules.find((rule) => rule.says.includes('--ink: #17120e; --ink-soft: var(--paper-soft)'))?.on ?? '';
   // The block a class is on now was once pale words on pale paper.
-  for (const paper of ['.mat-leather--raised', '.mat-paper', '.mat-wood', '.pickconfirm', "[class*=' bg-[rgb(var(--brass-400-rgb)']", "[class*=' bg-[var(--canvas-tan']"]) expect(inks).toContain(paper);
+  for (const paper of ['.mat-leather--raised', '.mat-paper', '.mat-wood', '[data-paper]', '.pickconfirm', "[class*=' bg-[rgb(var(--brass-400-rgb)']", "[class*=' bg-[var(--canvas-tan']"]) expect(inks).toContain(paper);
   // A sheet's words do not wear the shade that words on a bare wall need. The delete warning once did, and smeared.
   const shades = rules.filter((rule) => rule.says.trim() === 'text-shadow: none;').map((rule) => rule.on).join(' ');
-  for (const paper of ['.mat-leather--raised', '.mat-paper', '.mat-wood', '.alert', '.btn', '.badge', '.stamp', '.pickconfirm', "[class*=' bg-[rgb(var(--brass-400-rgb)']"]) expect(shades).toContain(paper);
+  for (const paper of ['.mat-leather--raised', '.mat-paper', '.mat-wood', '[data-paper]', '.alert', '.btn', '.badge', '.stamp', '.pickconfirm', "[class*=' bg-[rgb(var(--brass-400-rgb)']"]) expect(shades).toContain(paper);
 });
 
 it('lets a warning keep its colour, dark enough to read on paper', () => {
@@ -112,12 +113,12 @@ it('hides no words: what it drops is a rivet, an unlit lamp or a pseudo-element'
 it('sets type nobody has to squint at, and none under the gym tablet\'s floor on a gym tablet', () => {
   // Everything under 19.1px, by name. None of it is on a gym tablet: levers and table buttons have a size of their own there, two lines down.
   const small = rules.filter((rule) => [...rule.says.matchAll(/(?:font-size:|font:[^;]*?|--t-[a-z]+:)\s*(?:clamp\()?(\d+(?:\.\d+)?)px/g)].some(([, px]) => Number(px) < 19.1));
-  expect(small.map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(.cb *)']);
+  expect(small.map((rule) => rule.on)).toEqual(['.catalog-row-hint, .catalog-foot, .catalog-empty span', '[data-room][data-room] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)']);
   expect(sheet.match(/--t-xs: 14\.5px; --t-sm: 16\.5px;/g)).toHaveLength(1);
   expect(sheet.match(/--t-(?:xs|sm|md|lg)\b\s*:/g)).toHaveLength(2);
   // The rows of links to a page's neighbours are on 17 tablet pages; levers and table buttons are smaller at a desk only.
   expect(says('ul:has(> li > .tap-link)')).toContain('font-size: var(--t-md)');
-  expect(Number(says("[data-room][data-room] [data-surface='kiosk'] :is(.btn--lever, td .btn):not(.cb *)").match(/font-size: (\d+)px/)?.[1])).toBeGreaterThanOrEqual(19.1);
+  expect(Number(says("[data-room][data-room] [data-surface='kiosk'] :is(.btn--lever, td .btn):not(:is(.cb, [data-own]) *)").match(/font-size: (\d+)px/)?.[1])).toBeGreaterThanOrEqual(19.1);
 });
 
 it('points only at pictures that are here, keeps none it does not use, and none is heavy', () => {

@@ -14,7 +14,6 @@ import path from 'node:path';
 import PlateVariantGround from '../PlateVariantGround';
 import { HOUSE_LOOK_SCRIPT } from './houseLookScript';
 import { isLookAsked, LOOK_FOR_EVERYBODY, LOOK_KEY, lookOf } from './looks';
-import Room, { WayBack } from './Room';
 import { roomOf, ROOMS } from './roomOf';
 
 jest.mock('next/navigation', () => ({ usePathname: jest.fn(() => '/coach') }));
@@ -112,15 +111,7 @@ describe('the way back', () => {
     expect(link()).toBeNull();
   });
 
-  it('is the room\'s own in a rebuilt room, which tells the sheet to leave the page alone', () => {
-    render(<Room className="mine"><h1>A room</h1><WayBack /></Room>);
-    expect(screen.getByRole('main')).toHaveAttribute('data-look', 'new');
-    expect(screen.getByRole('main')).toHaveClass('mine');
-    expect(screen.getByRole('main')).toContainElement(screen.getByRole('heading', { name: 'A room' }));
-    expect(link()).toHaveAttribute('href', '?look=old');
-  });
-
-  it.each(['/wall', '/print'])('is not added to %s, which draws itself', (page) => {
+  it.each(['/wall', '/print', '/coach/drills'])('is not added to %s, which draws itself', (page) => {
     open(page);
     expect(link()).toBeNull();
   });

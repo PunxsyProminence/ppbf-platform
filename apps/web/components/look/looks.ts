@@ -14,6 +14,20 @@ export type RoomLook = 'old' | 'new';
  *
  * A room at 'old' is built or being built, and nobody meets it by accident. Until
  * it is 'new' here, only a device that asked to try what is coming sees it.
+ *
+ * HOW A ROOM IS REBUILT (nothing in this folder, and no shared sheet, is edited):
+ *  1. Draw the new layout as a component of its own, with a `.module.css` of its
+ *     own. The page's reads, actions, refusals and guards stay where they are and
+ *     are handed to it, as app/coach/drills/page.tsx does for the cabinet.
+ *  2. Where the page draws, choose: useRoomLook('coachHome') === 'new'. A page the
+ *     server renders uses <RoomSwitch>. The old drawing stays whole.
+ *  3. Stand on the house look: its wall, .btn, .badge, .alert, .mat-paper, fields
+ *     and tables are drawn already. What the room draws itself goes inside
+ *     `data-own`; a sheet of paper of its own says `data-paper`. A tag, a notice or
+ *     a medical stop never goes inside data-own.
+ *     Write a link's own colour with its class twice (.tile.tile): the family and
+ *     public pages colour links harder than one class does.
+ *  4. Leave it 'old' here, and look at it with ?look=try.
  */
 export const LOOK_FOR_EVERYBODY = {
   house: 'new',

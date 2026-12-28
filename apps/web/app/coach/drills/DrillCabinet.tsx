@@ -6,10 +6,6 @@ import { flushSync } from 'react-dom';
 import { humanizeContactLevel, LIFECYCLE_LABELS } from '@/src/lib/drillPresentation';
 import type { DrillLibraryRow, ReferenceLifecycle } from '@/src/server/pilot/drillLibraryV3';
 
-import { keepInSight } from '@/components/look/keepInSight';
-import Room, { WayBack } from '@/components/look/Room';
-import kit from '@/components/look/Room.module.css';
-
 import styles from './DrillCabinet.module.css';
 
 /**
@@ -81,6 +77,32 @@ export function drawersInOrder(categories: Iterable<string>): string[] {
   return [...new Set(categories)].sort((a, b) => place(a) - place(b) || drawerName(a).localeCompare(drawerName(b)));
 }
 
+/** The edge of the app's own bar at the top (`y` near 0) or the foot of the screen, whatever its height for this role and phone. */
+function barAt(y: number): DOMRect | null {
+  let bar: Element | null = document.elementFromPoint?.(window.innerWidth / 2, y) ?? null;
+  while (bar && !/sticky|fixed/.test(window.getComputedStyle(bar).position)) bar = bar.parentElement;
+  const box = bar?.getBoundingClientRect() ?? null;
+  // The room's wall is sticky too, and fills the screen: not a bar.
+  return box && box.height < window.innerHeight * 0.9 ? box : null;
+}
+
+/**
+ * Moves what the keyboard landed on clear of those bars. A browser counts a field
+ * under a sticky header as on screen, and lets somebody type into it unseen.
+ * Never for a mouse press, which would move the button out from under it.
+ */
+function keepInSight(target: Element) {
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== target || !target.matches(':focus-visible')) return;
+    const room = 12;
+    const top = (barAt(2)?.bottom ?? 0) + room;
+    const foot = (barAt(window.innerHeight - 2)?.top ?? window.innerHeight) - room;
+    const at = target.getBoundingClientRect();
+    const move = at.top < top ? at.top - top : Math.max(0, Math.min(at.bottom - foot, at.top - top));
+    if (move) window.scrollBy(0, move);
+  });
+}
+
 const cards = (count: number) => `${count} ${count === 1 ? 'card' : 'cards'}`;
 
 export default function DrillCabinet({
@@ -106,7 +128,9 @@ export default function DrillCabinet({
   const table = drawer ? drawerName(drawer) : 'Every drawer';
 
   return (
-    <Room className={styles.room} wallClassName={styles.posts}>
+    <main className={styles.room} data-look="new">
+      <div className={styles.wall} aria-hidden="true" />
+      <div className={styles.inside}>
         <header className={styles.top}>
           <div>
             {/* The page's own name for this heading: where Back puts focus when the library could not be read. */}
@@ -183,7 +207,7 @@ export default function DrillCabinet({
                       <div className={styles.label}>
                         <h2 ref={headingRef} tabIndex={-1}>{table}</h2>
                         <p>{cards(laidOut.length)} of {drills.length}</p>
-                        <button type="button" className={`${kit.plain} ${styles.plain}`} onClick={onClear}>
+                        <button type="button" className={styles.plain} onClick={onClear}>
                           {drawer && !narrowed ? 'Shut the drawer' : 'Clear it all'}
                         </button>
                       </div>
@@ -208,10 +232,12 @@ export default function DrillCabinet({
             </details>
             <div className={styles.below}>{gymDrills}</div>
             <div className={styles.below}>{whatToScore}</div>
-            <WayBack className={styles.back} />
+            {/* A link, not a switch: the page loads again in the old look, like leaving it any other way. */}
+            <a className={styles.plain} href="?look=old">Use the old look</a>
           </div>
         </div>
-    </Room>
+      </div>
+    </main>
   );
 }
 
@@ -284,7 +310,7 @@ function Handful({ drills, lifecycle, showDrawer, shut, onOpen }: Pick<DrillCabi
         })}
       </ul>
       {left > 0 && (
-        <button type="button" className={`${kit.plain} ${styles.more}`} onClick={layOutMore}>
+        <button type="button" className={styles.more} onClick={layOutMore}>
           Lay out more ({left} left)
         </button>
       )}

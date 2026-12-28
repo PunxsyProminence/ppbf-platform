@@ -141,7 +141,7 @@ const DETAIL = readFileSync(
   'utf8',
 );
 
-/** The new look of the same page: the same bans, and its own one search, which draws in place of PAGE's. */
+/** The new look of the same page (?look=new): the same bans, and its own one search, which draws in place of PAGE's. */
 const CABINET = readFileSync(
   path.resolve(__dirname, '../../app/coach/drills/DrillCabinet.tsx'),
   'utf8',
