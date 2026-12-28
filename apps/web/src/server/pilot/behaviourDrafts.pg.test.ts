@@ -1197,6 +1197,24 @@ describe('reading a draft', () => {
     await expect(press(draftId)).resolves.toMatchObject({ chance: 1 });
   });
 
+  test.each<[string, string | undefined]>([['production\'s app name', 'app-ppbf-production'], ['no app name', undefined]])(
+    'outside staging, by %s, an organization admin cannot withdraw one, and its row is unchanged', async (_name, app) => {
+      const { draftId } = await make(await video());
+      const before = await draftOf(draftId);
+      if (app === undefined) delete process.env.CONTAINER_APP_NAME; else process.env.CONTAINER_APP_NAME = app;
+      try {
+        // Refused before the id is looked at: one that is not a draft's gets the same answer.
+        for (const id of [draftId, 'not-a-draft']) {
+          await expect(drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId: id })).rejects.toMatchObject({ status: 403, message: 'Pose drafts are not open here.' });
+        }
+      } finally {
+        Object.assign(process.env, STAGING);
+      }
+      expect(await draftOf(draftId)).toEqual(before);
+      await expect(drafts.withdrawBehaviourDraft({ actor: ADMIN, draftId })).resolves.toBeUndefined();
+    },
+  );
+
   test('and so does a tagged athlete\'s withdrawn consent', async () => {
     const clip = await video();
     const { draftId } = await make(clip);

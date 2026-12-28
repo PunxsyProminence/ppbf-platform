@@ -14,7 +14,12 @@ import { query, queryOne } from '@/src/server/pilot/db';
 import { isGuardianLinkedToAthlete } from '@/src/server/pilot/guardianAccess';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
-jest.mock('@/src/server/pilot/db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+// A transaction's statements go through the same query mock.
+jest.mock('@/src/server/pilot/db', () => {
+  const query = jest.fn();
+  const client = { query: async (sql: string, params: unknown[]) => ({ rows: await query(sql, params) }) };
+  return { query, queryOne: jest.fn(), withTransaction: (fn: (c: unknown) => unknown) => fn(client) };
+});
 jest.mock('@/src/server/pilot/http', () => ({
   ...jest.requireActual('@/src/server/pilot/http'),
   requirePrincipal: jest.fn(),

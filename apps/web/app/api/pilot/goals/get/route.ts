@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ found: false });
     }
 
-    // select * carries own_words and why_it_matters, which the owner ruling
+    // The full row carries own_words and why_it_matters, which the owner ruling
     // gives to the coach only: the gym admin is sent named fields (F-100).
     if (!readsFullGoals(principal.role)) {
       return NextResponse.json({ found: true, goal: toFamilyGoal(goal) });
