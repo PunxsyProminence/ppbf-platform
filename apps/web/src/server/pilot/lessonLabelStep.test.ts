@@ -157,7 +157,11 @@ describe('giving a label', () => {
       expect(standing(result, 'improved_after').reasons).toContain('LOOK_OUT_OF_DATE');
     }
     // Nor one with a reading from before its baseline window, or with no window that can be read.
-    for (const baselineFrom of [at(50, 1), 'not a time']) {
+    // A window is one full instant: a day alone would be UTC midnight, hours before the gym's, and '1' a year.
+    const right = at(40);
+    expect(decide([THREE[0], withLook(THREE[1], { baselineFrom: right })]).label).toBe('likely_worked');
+    const loose = [right.slice(0, 10), right.slice(0, 19), right.replace('.000Z', 'Z'), right.replace('Z', '+00:00'), '1', '2026-02-31T05:00:00.000Z', '', null, undefined, Date.parse(right)];
+    for (const baselineFrom of [at(50, 1), 'not a time', ...loose as string[]]) {
       expect(standing(decide([THREE[0], withLook(THREE[1], { baselineFrom })]), 'improved_after').reasons).toContain('LOOK_OUT_OF_DATE');
     }
     const unreadable = withLook(THREE[1], { evaluation: { ...THREE[1].look!.evaluation, evaluatedAt: 'not a time' } });
@@ -783,7 +787,7 @@ describe('watching a label', () => {
         // The window moves past all of coach a's, and by then only coach b counts.
         const moved = { lessons: [looked(mine, before[20].observedAt)], readings, counting: countingBut(mine) };
         expect(watch([], moved).standing).toBe('taken_back');
-        expect(watchAny([], { ...moved, savedTakeBacks: new Map([['one', first.saved]]) })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
+        expect(watchAny([], { ...moved, savedTakeBacks: new Map([['one', first.saved]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
       });
 
       test('a correction that moves the window is followed both ways, whoever counts by then', () => {
@@ -835,6 +839,36 @@ describe('watching a label', () => {
         // Day 56 was coded by then, but no saved one reaches it.
         expect(first.saved.flatMap((each) => each.restedOn).some((each) => each.sessionId === 'later-56')).toBe(false);
         expect(watch([...bad, ...later(56, 0)], { asOf: at(57), savedTakeBacks: new Map([['one', first.saved]]) }).saved).toEqual(first.saved);
+      });
+
+      test('a look that compared part of a session begun before its window is out of date: the watch would set another baseline against it', () => {
+        // Two clear chances before the window, then four inside it. The look was given only what is inside.
+        const edge = [...inOrder(10, [0, 0]), ...inOrder(10, [0, 1, 1, 1]).map((each, index) => ({ ...each, observationId: `inside-${index}`, observedAt: at(10, (index + 2) / 60) }))];
+        const { before, after, without } = allBut(12, {});
+        const made: Made = { start: 40, before: Array(12).fill(4) };
+        const looked = (first: readonly BehaviourObservation[]) => {
+          const evaluation = evaluate('one', made, [...first, ...before]);
+          expect(evaluation.eligible).toBe(true);
+          return [withLook(without(null), { evaluation, baselineFrom: first[0].observedAt })];
+        };
+        const lessons = looked(edge.slice(2));
+        const readings = [...edge, ...before, ...after];
+        const refused = { state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] };
+        expect(watchAny([], { lessons, readings })).toEqual(refused);
+        // Whether or not the part outside counts.
+        expect(watchAny([], { lessons, readings, counting: countAll(readings.slice(2)) })).toEqual(refused);
+        // With nothing of it on record from before the window, or all of it inside, the look stands.
+        expect(watch([], { lessons, readings: readings.slice(2) }).standing).toBe('standing');
+        expect(watch([], { lessons: looked(edge), readings }).standing).toBe('standing');
+      });
+
+      test('nor does a label stand on an earlier lesson whose look did', () => {
+        const [one, two] = [lesson('one'), lesson('two', { start: 80 })];
+        const readings = [readingsOf('one'), readingsOf('two', { start: 80 })].flatMap((made) => [...made.pre, ...made.post]);
+        const over = { executionId: 'two', lessons: [one, two], asOf: at(93) };
+        expect(watch([], { ...over, readings }).decision.label).toBe('likely_worked');
+        const outside = { ...readings[0], observationId: 'outside', observedAt: at(29) };
+        expect(watchAny([], { ...over, readings: [outside, ...readings] })).toEqual({ state: 'refused', reasons: ['LOOK_OUT_OF_DATE'] });
       });
 
       test('of a session across the window\'s start only what lies inside is named, so a wider window reads it whole', () => {
@@ -1195,7 +1229,8 @@ describe('watching a label', () => {
       const unmarked = [{ ...saved.restedOn[0], counted: undefined }];
       for (const broken of [{ at: 'not a time' }, { restedOn: [] }, { restedOn: undefined }, { restedOn: unmarked }, { restedOn: [null] },
         { restedOn: Array(1) }, { restedOn: [{ ...saved.restedOn[0], observationId: '' }] }, { restedOn: [{ ...saved.restedOn[0], sessionId: undefined }] },
-        { rule: undefined }, { rule: 'ANOTHER', week: 4 }, { at: 5 }, { sessionId: undefined }, { week: 4 }, { week: undefined as unknown as null }, { rule: 'EFFECT_RULE_FAILS' as const }]) {
+        { rule: undefined }, { rule: 'ANOTHER', week: 4 }, { at: 5 }, { sessionId: undefined }, { week: 4 }, { week: undefined as unknown as null },
+        ...[null, undefined, Number.NaN, Number.POSITIVE_INFINITY, '4'].map((week) => ({ rule: 'EFFECT_RULE_FAILS' as const, week }))]) {
         const savedTakeBacks = new Map([['one', [{ ...saved, ...broken } as unknown as LessonTakeBack]]]);
         // With no label too: what comes back to be stored is never unreadable.
         for (const lessons of [[ONE], [failed]]) {
@@ -1206,7 +1241,7 @@ describe('watching a label', () => {
 
     test('nor is a saved value that is no list of take-backs, or has a gap', () => {
       const [saved] = watch(later(54, 4)).takenBack;
-      for (const broken of [{}, 'text', [null], [undefined], Array(1), [saved, null]]) {
+      for (const broken of [null, undefined, {}, 'text', [null], [undefined], Array(1), [saved, null]]) {
         const savedTakeBacks = new Map([['one', broken as unknown as readonly LessonTakeBack[]]]);
         for (const lessons of [[ONE], [lesson('one', { after: [4, 4, 4, 4, 4] })]]) {
           expect(watchAny(later(54, 4), { lessons, savedTakeBacks })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
@@ -1223,7 +1258,7 @@ describe('watching a label', () => {
       expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, at: 'not a time' }]]]) })).toEqual({ state: 'refused', reasons: ['SAVED_TAKE_BACK_UNREADABLE'] });
       // Nor is it read with no baseline left: all of the earlier lesson's was named as not counting.
       const restedOn = readingsOf('one').pre.map(({ observationId, sessionId }) => ({ observationId, sessionId, counted: false }));
-      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) })).toEqual({ state: 'refused', reasons: ['LOOK_READINGS_NOT_COUNTED'] });
+      expect(watchAny([], { ...over, savedTakeBacks: new Map([['one', [{ ...saved, restedOn }]]]) })).toEqual({ state: 'refused', reasons: ['NO_BASELINE_SESSION_COUNTS'] });
     });
 
     test('chances at one moment go by reading id, however the moment is written', () => {
