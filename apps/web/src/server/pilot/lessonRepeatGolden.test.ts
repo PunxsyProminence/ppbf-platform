@@ -63,7 +63,7 @@ function forLabel(lesson: Lesson, index: number): LessonForLabel {
   });
   return {
     ...SCOPE, executionId, protocolId: lesson.drill, startedAt, endedAt, adherence: 'delivered_as_planned',
-    look: lesson.looked ? { evaluation, patternSnapshotId: `snapshot-${index}`, patternEstablishedWhenBegun: lesson.standing } : null,
+    look: lesson.looked ? { evaluation, baselineFrom: iso(-10_000 * DAY), patternSnapshotId: `snapshot-${index}`, patternEstablishedWhenBegun: lesson.standing } : null,
   };
 }
 
