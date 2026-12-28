@@ -299,8 +299,9 @@ describe('sessions since the tier was first reached', () => {
     expect(since(readings, never, dayEnd(60))).toBe(3);
     // One wholly before is not, nor is the one that reached it.
     expect(since([...on(50), ...readings], never, dayEnd(60))).toBe(3);
-    // One that ends as the reaching one does counts, as on a day with two.
-    expect(since([...session('early', at(59, '23:00:00'), at(60, '18:30:00')), ...on(60, 63)], never, dayEnd(60))).toBe(2);
+    // Two that overlap and are both over by the day before it is reached are neither of them after it.
+    const overlap = [...session('long', at(59, '10:00:00'), at(59, '12:00:00')), ...session('short', at(59, '10:30:00'), at(59, '11:00:00'))];
+    expect(since([...overlap, ...on(63)], never, dayEnd(60))).toBe(1);
   });
 
   test('sessions after the lesson began are not counted, and one under way at its start is', () => {

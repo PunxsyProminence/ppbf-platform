@@ -152,12 +152,15 @@ export function sessionsSinceTier(input: {
   const sessions = sessionsOf(input.readings).filter((session) => session.first < start);
   if (sessions.length === 0) return null;
   const startDay = gymDayOf(start);
-  /** Those that began after it, and those begun earlier that end with it or later: one early reading must not take a session out of the count. */
-  const since = (reached: number): number => sessions.filter((session, index) => index > reached || (index < reached && session.last >= sessions[reached].last)).length;
-  /** A whole day says only that the tier was reached during it, so the first session with a reading on it is taken as the one, or, with none, the last before it. */
-  const reachedBy = (day: number): number => {
+  /**
+   * A whole day says only that the tier was reached during it, so the first session with a reading on it is taken as the one, or,
+   * with none, the last before it. After it come those that began later, and any begun earlier that still has a reading on a later
+   * day: one reading dated long before must not take a session out of the count.
+   */
+  const sinceDay = (day: number): number => {
     const within = sessions.findIndex((session) => session.days.has(day));
-    return within >= 0 ? within : sessions.filter((session) => session.day < day).length - 1;
+    const reached = within >= 0 ? within : sessions.filter((session) => session.day < day).length - 1;
+    return sessions.filter((session, index) => index > reached || (index < reached && gymDayOf(session.last) > day)).length;
   };
 
   const recorded = (): number | null => {
@@ -172,14 +175,14 @@ export function sessionsSinceTier(input: {
         // same instant nobody can say which reached it, so one of them is left out and the rest count.
         if (reached) return sessions.filter((session) => session !== reached && session.last >= reached.last).length;
       }
-      if (input.establishedAt(iso(endOf(day)))) return since(reachedBy(day));
+      if (input.establishedAt(iso(endOf(day)))) return sinceDay(day);
     }
     return null;
   };
   const saved = (): number | null => {
     if (input.firstSavedCutoff === null) return null;
     const cutoff = instant(input.firstSavedCutoff);
-    return cutoff < start ? since(reachedBy(gymDayOf(cutoff))) : null;
+    return cutoff < start ? sinceDay(gymDayOf(cutoff)) : null;
   };
   const counts = [recorded(), saved()].filter((count): count is number => count !== null);
   return counts.length > 0 ? Math.max(...counts) : null;
